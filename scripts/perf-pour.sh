@@ -5,8 +5,9 @@
 #   editToScreen p95  <= 50   a single-object edit to its correct copper painted on the active canvas
 #   dragLongTasks     == 0    main-thread long tasks over 50 ms while a part is dragged
 #   dragFrame p95     <= 34   rAF interval while dragging (two 60 Hz frames; the display rate is reported)
-# Reported, not gated: tileRepour (the worker's affected-tile repour), editToExact (to the exact commit
-# Gerber reads), dragPatch, dropToScreen, dropToExact, repourAll, tileInit.
+# Reported, not gated: editToClear (as editToScreen, but nothing may cover the changed copper: Online DRC
+# markers have caught up too), tileRepour (the worker's affected-tile repour), editToExact (to the exact
+# commit Gerber reads), dragPatch, dropToScreen, dropToExact, repourAll, tileInit.
 # Each metric is the median over RUNS fresh browser launches (default 3), as in perf-canvas.sh.
 # Usage: scripts/perf-pour.sh [--json] [--measure-only]
 # Env: CHROME=/path/to/chrome  APP=/path/to/app  DRAG=always|live|drop  RUNS=3  TILES=0 (the exact path only, for comparison)

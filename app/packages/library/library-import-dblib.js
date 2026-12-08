@@ -630,12 +630,13 @@ globalThis.WaffleLibraryImportDbLib = (() => {
           if (!state.built.library.length) return false;
           const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
           if (!project) return false;
+          const added = state.built.library;
           ctx.edit(() => {
-            for (const def of state.built.library) {
+            for (const def of added) {
               project.library.push(def);
               globalThis.WaffleLibraryStore?.hoist(project, def);
             }
-          });
+          }, undefined, [{library: added}, {fields: ["blobs"]}]);   // the new definitions and their 3D models stored once
           ctx.info?.(`Imported ${state.built.library.length} database library component${state.built.library.length === 1 ? "" : "s"} as drafts.`);
           opts.done?.("project");
           return true;

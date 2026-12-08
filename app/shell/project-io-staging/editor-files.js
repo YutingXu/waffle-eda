@@ -194,7 +194,7 @@ globalThis.WaffleEditorFiles = (() => {
     if (host.folderProject()?.standalone) { host.info("Rename this document in the file manager after closing it."); return; }
     promptValue("Rename document",doc.name,name => {
       if (host.docById(doc.id) === doc && doc.name !== name && validName(host,name,doc.kind,doc.id))
-        host.edit(() => {doc.name = name;},"Rename document",[],{documents:[doc.id]});
+        host.edit(() => {doc.name = name;},"Rename document",[{doc,items:[],fields:["name"]}],{documents:[doc.id]});
       host.canvas().focus();
     },"Rename");
   }

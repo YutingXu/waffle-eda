@@ -227,6 +227,71 @@ async function autosave() {
   assert.equal(await A.restore(m2.id, {force: true}), true);
 }
 
+// Chunks that start alike. Equal nodes share one cached entry, and a chunk is found again by its
+// first node: every earlier chunk that starts with it is tried, so each unchanged chunk keeps its key.
+{
+  // A short row that many chunks start with, then a long row of its own that ends the chunk.
+  const S = SC.create(), same = {nets: ["A"]};
+  const rows = Array.from({length: 40}, (_, k) => k % 2 ? {own: k, note: "y".repeat(110)} : {...same});
+  const p = {documents: [{classes: rows}]};
+  const first = S.state(p), c0 = S.chunks(first, null, {mask: 0xffffffff, maxBytes: 150});
+  const starts = new Set(c0.list.map(c => first.ents[c.first + 1] || first.ents[c.first] || first.segs[c.first]));
+  assert.ok(c0.list.length > 15 && starts.size < 5, "the chunks start alike: " + c0.list.length + " chunks, " + starts.size + " first nodes");
+  c0.list.forEach((c, i) => { c.key = "k" + i; });
+  rows[21].own = -1;
+  const next = S.state(p), c1 = S.chunks(next, c0, {mask: 0xffffffff, maxBytes: 150});
+  assert.equal(S.text(next), ECO.serialize(p));
+  assert.ok(c1.list.filter(c => !c.key).length <= 1, "one chunk is written again, not every chunk that starts with an equal row: " + c1.list.filter(c => !c.key).length);
+}
+// Items the journal certifies. A pass for autosave (journal: true) reads again only the items the
+// undo journal names as changed since the pass before it; its text must be the canonical text of
+// the project as it is. Seeded random edits run through the real journal (moves, new and removed
+// objects, an object replaced under its id, fields of the board, undo and redo, some declared and
+// some left to the journal to find), on a small board and on one of thousands of objects.
+{
+  require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+  const U = WaffleUndoStore;
+  const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  for (const [size, steps, seed, label] of [[5, 300, 3, "small board"], [70, 120, 9, "board of thousands"]]) {
+    const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
+    const S = SC.create(), {d} = makeWaffleBenchmarkBoard(size), p = {name: "Certified", documents: [d], library: []};
+    const sheet = Waffle.sheet("schematic", "Other"); sheet.items.push({id: "s1", kind: "label", text: "A", x: 0, y: 0}); p.documents.push(sheet);
+    U.reset(); U.touch(p); U.sync(p);
+    const history = [], future = [];
+    let uid = 0, passes = 0, read = 0, kept = 0;
+    const ops = [
+      ["move", () => { const i = pick(d.items); if (i.points) i.points = i.points.map(q => [q[0] + .1, q[1]]); else i.x += .1; return [i]; }],
+      ["two move", () => { const a = pick(d.items), b = pick(d.items); a.note = "n" + (++uid); b.note = "m" + uid; return [a, b]; }],
+      ["one comes", () => { const v = {id: "n" + (++uid), kind: "via", x: r() * 9, y: r() * 9, diameter: .6, drill: .3, layer: "Multi"}; d.items.splice(Math.floor(r() * (d.items.length + 1)), 0, v); return [v]; }],
+      ["one goes", () => { if (d.items.length < 8) return undefined; const i = pick(d.items); d.items.splice(d.items.indexOf(i), 1); return [i]; }],
+      ["one is replaced under its id", () => { const k = Math.floor(r() * d.items.length), was = d.items[k], now = {...was, note: "r" + (++uid)}; d.items[k] = now; return [was, now]; }],
+      ["the other document", () => { sheet.items[0].text = "T" + (++uid); return null; }],
+      ["a field of the board", () => { d.grid = pick([.5, 1, 2.54]); return null; }],
+      ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(p), -1)); return "jump"; }],
+      ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(p), 1)); return "jump"; }]];
+    const pass = name => {
+      const job = S.job(p, {journal: true}); while (!job.step(0.5)) { /* sliced, as autosave runs it */ }
+      assert.equal(S.text(job.result()), ECO.serialize(p), label + ", " + name + ": the pass gives the canonical text");
+      const st = S.stats(); passes++; read += st.nodes - st.certified; kept += st.certified;
+      return st;
+    };
+    pass("first");
+    for (let k = 0; k < steps; k++) {
+      const [name, apply] = pick(ops), before = U.mark(p), told = apply();
+      if (told === undefined) continue;
+      if (told !== "jump") U.checkpoint(history, future, before, name);
+      if (Array.isArray(told) && r() < .6) U.record(p, {doc: d, items: told}); else U.record(p);
+      // Several edits between two passes, as a burst before the autosave runs.
+      if (r() < .3) continue;
+      const st = pass(name + " (step " + k + ")");
+      if (told !== "jump" && Array.isArray(told)) assert.ok(st.nodes - st.certified <= 12 + sheet.items.length, label + ", " + name + ": only the changed items are read again (" + (st.nodes - st.certified) + " of " + st.nodes + ")");
+    }
+    assert.ok(kept > read * 3, label + ": most items stayed certified (" + kept + " certified, " + read + " read)");
+    console.log("save-cache: " + label + ", " + d.items.length + " objects, " + passes + " journal passes equal the canonical text; " + kept + " items certified, " + read + " read again");
+    U.reset();
+  }
+}
+
 globalThis.__testDone = (async () => {
   await folderSaves();
   await autosave();

@@ -235,7 +235,10 @@ globalThis.WaffleHDI = (() => {
       try {
         read();
         let out;
-        ctx.edit(() => {out = apply(doc, defs, {config:H().cleanConfig(state), pairs:writePairs, rules:writeRules}, ctx.project);});
+        // The undo journal is told the build-up and the layer stack's drill pairs and, when rules were added, the
+        // rule book: fields of the board and of the project, no object's content.
+        ctx.edit(() => {out = apply(doc, defs, {config:H().cleanConfig(state), pairs:writePairs, rules:writeRules}, ctx.project);}, undefined,
+          () => out?.rules?.length ? [{doc, items:[], fields:true}, {fields:true}] : [{doc, items:[], fields:["hdi", "stackup"]}]);
         const bits = [out.config ? t("hdi.set", {name: H().name(H().config(doc, defs))}) : t("hdi.removed")];
         if (out.pairs) bits.push(t(out.pairs.length === 1 ? "hdi.pairs_one" : "hdi.pairs_other", {count: out.pairs.length}));
         if (out.rules.length) bits.push(t("hdi.rules_added", {rules: out.rules.join(", ")}));

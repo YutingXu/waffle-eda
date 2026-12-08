@@ -9,7 +9,7 @@
 //   - online DRC reads the journal from its own cursor (engine.update, as drc-view.js check() does) and
 //     must equal a full check of the same types (WaffleRules.drc), every field (shorts as in
 //     drc-certs-online.cjs: per sub-board);
-//   - the pour-clearance session reads the journal from its own cursor (as the pour-drc client does)
+//   - the pour-clearance session reads the journal's change summary from its own cursor (as the pour-drc client does)
 //     and must equal WaffleDRCPours.verify(): the same violations, every field, in the same order.
 // Reports how each kind of edit reached the engines. SEEDS=n adds seeds; --quick runs fewer steps.
 // Run: node tests/checks/drc-copper-incremental.cjs [--quick]
@@ -17,7 +17,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-pours", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
+  "rules", "viastack", "polygon-pour", "connectivity", "connectivity-live", "drc", "drc-pours", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
 const A = Waffle, R = WaffleRules, V = WaffleDRCView, U = WaffleUndoStore, PP = WafflePolygonPour, DP = WaffleDRCPours;
@@ -93,6 +93,12 @@ function ops(docOf) {
     ["delete", (ed, r) => { const doc = docOf(ed), o = pick(r, doc.items.filter(i => ["track", "via", "part", "pad"].includes(i.kind))); if (!o) return false; ed.edit(() => { doc.items.splice(doc.items.indexOf(o), 1); }); return true; }],
     ["paste 4", (ed, r) => { const doc = docOf(ed), start = Math.floor(r() * doc.items.length), src = doc.items.slice(start, start + 6).filter(i => ["track", "via", "part"].includes(i.kind)).slice(0, 4); if (!src.length) return false;
       ed.edit(() => { for (const s of src) { const c = JSON.parse(JSON.stringify(s)); c.id = fresh(s.kind); if (c.points) c.points = c.points.map(q => [q[0] + .7, q[1] + 1.3]); else { c.x += .7; c.y += 1.3; } if (c.ref) c.ref += "_" + uid; doc.items.push(c); } }); return true; }],
+    // Copper dropped across nets: a fill of one net, or of no net, over the board's copper (a short per pair
+    // of nets in contact, per copper of no net that joins nets).
+    ["drop a fill across nets", (ed, r) => { const doc = docOf(ed), w = doc.outline[1][0], h = doc.outline[2][1], x = r() * w * .8, y = r() * h * .8, s = 2 + r() * 5;
+      const f = {id: fresh("fill"), kind: "graphic", layer: pick(r, ["Top", "Bottom"]), net: pick(r, ["N5", "N9", "GND", ""]), fill: true, closed: true, width: 0, points: [[x, y], [x + s, y], [x + s, y + s], [x, y + s]]};
+      ed.edit(() => { doc.items.push(f); }, touched(ed, [f])); return true; }],
+    ["move a dropped fill", (ed, r) => { const f = pick(r, kinds(ed, "graphic").filter(g => g.fill)); if (!f) return false; ed.edit(() => { f.points = f.points.map(q => [q[0] + (r() - .5) * 3, q[1] + (r() - .5) * 3]); }, touched(ed, [f])); return true; }],
     ["pour outline", (ed, r) => { const p = pick(r, kinds(ed, "polygon")); if (!p) return false; ed.edit(() => { const k = Math.floor(r() * p.points.length); p.points = p.points.map((q, j) => j === k ? [q[0] + (r() - .5) * 3, q[1] + (r() - .5) * 3] : q); }, touched(ed, [p])); return true; }],
     ["pour clearance", (ed, r) => { const p = pick(r, kinds(ed, "polygon")); if (!p) return false; ed.edit(() => { if (p.clearance) delete p.clearance; else p.clearance = .12; }, touched(ed, [p])); return true; }],
     ["peer edit (touched)", (ed, r) => { const t = near(ed, r, "track", true); if (!t) return false; ed.peer(() => { t.points[0] = [t.points[0][0] + .4, t.points[0][1]]; }, touched(ed, [t])); return true; }],
@@ -113,25 +119,28 @@ function run(label, project, {seed, steps}) {
   let E = V.online(), S = DP.session(), at = null, doc = docOf(ed);
   refill(ed, doc);
   const versionKey = v => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : null;
-  let found = {drc: 0, pours: 0};
+  let found = {drc: 0, pours: 0, shorts: 0};
   const check = (step, kind) => {
     doc = docOf(ed);
     const defs = defsOf(ed.project), ch = U.changed(doc, at), v = U.documentVersions(doc, ed.project, true);
     let t = clock();
     const res = E.update(doc, defs, rules, {from: at, to: ch.seq, ids: at == null ? null : ch.ids, items: at == null ? null : ch.items,
-      outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, project: ed.project});
+      outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, project: ed.project, journal: U});
     note("drc", kind, res.mode, clock() - t);
     at = ch.seq;
-    const types = E.types(), want = R.drc(doc, defs, rules, {types, limit: 5000, project: ed.project}).violations.filter(x => x.type !== "short").map(key).sort();
-    const have = res.violations.filter(x => x.type !== "short").map(key).sort();
+    // (every type, Short-Circuit too: the engine takes the whole board's shorts from the connectivity the
+    // journal keeps, as the editor's online DRC does)
+    const types = E.types(), full = R.drc(doc, defs, rules, {types, limit: 5000, project: ed.project}).violations, want = full.map(key).sort();
+    const have = res.violations.map(key).sort();
     if (want.join("\n") !== have.join("\n")) {
       const w = new Set(want), h = new Set(have);
       assert.fail(label + " seed " + seed + " step " + step + " (" + kind + ", online " + res.mode + (res.why ? " " + res.why : "") + "): online DRC differs from a full check\n  missing " +
         (want.filter(x => !h.has(x)).slice(0, 2).join("\n          ") || "-") + "\n  extra   " + (have.filter(x => !w.has(x)).slice(0, 2).join("\n          ") || "-"));
     }
+    // (changed() records an edit the journal has not read yet, as the check scheduler does before a run.)
     const pch = U.changed(doc, S.since());
     t = clock();
-    const it = S.steps(doc, defs, rules, {project: ed.project, changes: pch.ids ? pch : null, seq: pch.seq, key: versionKey(v)});
+    const it = S.steps(doc, defs, rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v)});
     let pr = it.next(); while (!pr.done) pr = it.next();
     note("pours", kind, pr.value.mode, clock() - t);
     const ref = DP.verify(doc, defs, rules, {project: ed.project});
@@ -142,7 +151,7 @@ function run(label, project, {seed, steps}) {
         (a.filter(x => !bs.has(x)).slice(0, 2).join("\n    ") || "-") + "\n  only full: " + (b.filter(x => !as.has(x)).slice(0, 2).join("\n    ") || "-") +
         (a.length === b.length && a.every(x => bs.has(x)) ? "\n  (same violations, different order)" : ""));
     }
-    found = {drc: Math.max(found.drc, want.length), pours: Math.max(found.pours, b.length)};
+    found = {drc: Math.max(found.drc, want.length), pours: Math.max(found.pours, b.length), shorts: Math.max(found.shorts, full.filter(x => x.type === "short").length)};
     for (const x of res.violations) seenTypes.add(x.type);
   };
   check(0, "open");
@@ -152,7 +161,7 @@ function run(label, project, {seed, steps}) {
     let running = null;
     if (r() < .25) {
       const d0 = docOf(ed), pch = U.changed(d0, S.since()), v0 = U.documentVersions(d0, ed.project, true);
-      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, changes: pch.ids ? pch : null, seq: pch.seq, key: versionKey(v0)});
+      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v0)});
       running.next();
     }
     let kind, guard = 0;
@@ -161,16 +170,16 @@ function run(label, project, {seed, steps}) {
     if (running) { let x = running.next(); while (!x.done) x = running.next(); }
     check(s, kind[0] + (running ? " (during a run)" : ""));
   }
-  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + found.drc + " DRC and " + found.pours + " pour clearance violations");
+  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + found.drc + " DRC (" + found.shorts + " shorts) and " + found.pours + " pour clearance violations");
   return found;
 }
 
 const steps = quick ? 10 : 30;
 const more = (from, n = +(process.env.SEEDS || 0)) => Array.from({length: n}, (_, i) => from + i);
 test("netted board with pours (1,600 objects): incremental equals full after every random edit and refill", () => {
-  let most = {drc: 0, pours: 0};
-  for (const seed of [1, 2, 3, 4, 5, 6, ...more(100)]) { const f = run("board 40", board(40), {seed, steps}); most = {drc: Math.max(most.drc, f.drc), pours: Math.max(most.pours, f.pours)}; }
-  assert.ok(most.drc > 0 && most.pours > 0, "the board has findings to compare " + JSON.stringify(most));
+  let most = {drc: 0, pours: 0, shorts: 0};
+  for (const seed of [1, 2, 3, 4, 5, 6, ...more(100)]) { const f = run("board 40", board(40), {seed, steps}); most = {drc: Math.max(most.drc, f.drc), pours: Math.max(most.pours, f.pours), shorts: Math.max(most.shorts, f.shorts)}; }
+  assert.ok(most.drc > 0 && most.pours > 0 && most.shorts > 1, "the board has findings to compare " + JSON.stringify(most));
 });
 test("larger board (6,400 objects)", () => {
   for (const seed of [7, ...more(200)]) run("board 80", board(80), {seed, steps: quick ? 5 : 12});

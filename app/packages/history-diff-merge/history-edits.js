@@ -166,12 +166,13 @@ globalThis.WaffleHistoryEdits = (() => {
     return !occupant || ops.some(other=>other.path.length===8 && other.path[6]==="cells" &&
       other.path[7]?.id===occupant.id && other.after===undefined && prefix(tablePath,other.path));
   }
-  function put(project, op) {
+  // moved (optional): a list that receives the ids of the objects a reorder put in another place.
+  function put(project, op, moved) {
     const part=op.path.at(-1), owner=at(project,op.path.slice(0,-1));
     if (op.order) {
       const list=at(project,op.path), records=byId(list), keys=new Set(op.after);
       const ordered=op.after.filter(key=>records.has(key)).map(key=>records.get(key));
-      let i=0; for (let j=0;j<list.length;j++) if (keys.has(list[j].id)) list[j]=ordered[i++];
+      let i=0; for (let j=0;j<list.length;j++) if (keys.has(list[j].id)) { const next=ordered[i++]; if (list[j]!==next) moved?.push(next.id); list[j]=next; }
     } else if (typeof part === "string") {
       if (op.after === undefined) delete owner[part];
       else Object.defineProperty(owner,part,{value:clone(op.after),enumerable:true,configurable:true,writable:true});
@@ -184,7 +185,8 @@ globalThis.WaffleHistoryEdits = (() => {
       }
     }
   }
-  function apply(project, ops, detachTables=false) {
+  // moved (optional): op -> the ids of the objects its reorder moved (put()).
+  function apply(project, ops, detachTables=false, moved) {
     const detached=new Set();
     for (const op of ops) {
       if (detachTables && op.path.length>6 && tableStatePath(op.path)) {
@@ -194,7 +196,7 @@ globalThis.WaffleHistoryEdits = (() => {
           detached.add(item);
         }
       }
-      put(project,op);
+      if (op.order && moved) { const ids=[]; moved.set(op,ids); put(project,op,ids); } else put(project,op);
     }
     return project;
   }
@@ -298,21 +300,45 @@ globalThis.WaffleHistoryEdits = (() => {
       if (!cells) globalThis.Waffle.validate(trial,{normalize:false});
     } catch (error) { throw Error("Restoring this history step would leave the design invalid. "+error.message); }
 
-    const itemScopes=new Map();
-    let precise=true;
+    // What the restore declares to the undo journal: the objects it changes, adds or removes, by document;
+    // the fields it sets on a document or on the project; the library definitions it changes, adds or removes.
+    // A document's objects or the library's definitions put in another order are declared as a reorder of
+    // those the restore moved (order: true, the ids put() reports). A document that comes or goes, and the
+    // order of the documents, are seen in the project's list of documents.
+    const itemScopes=new Map(), docFields=new Map(), projectFields=new Set(), itemOrders=new Map(), moved=new Map();
+    let precise=true, library=null, libraryOrder=null;
     for (const op of ops) {
       const [root,d,field,item]=op.path;
       if (root === "documents" && d?.id) {
         docs.add(d.id);
         if (!field) for (const row of op.before?.items || []) ids.add(row.id);
       }
-      if (root !== "documents" || !d?.id || field !== "items" || !item?.id) {precise=false;continue;}
-      ids.add(item.id);
+      if (root === "library") {
+        if (op.order && op.path.length === 1) { libraryOrder=op; library ??= new Set(); continue; }
+        if (library !== true) library = typeof d?.id === "string" ? (library || new Set()).add(d.id) : true;
+        continue;
+      }
+      if (root !== "documents") {if (typeof root === "string") projectFields.add(root); else precise=false; continue;}
+      if (op.path.length === 1 || d?.id && !field) continue;
+      if (!d?.id || typeof field !== "string") {precise=false;continue;}
       if (!itemScopes.has(d.id)) itemScopes.set(d.id,new Set());
+      if (field !== "items") {
+        if (!docFields.has(d.id)) docFields.set(d.id,new Set());
+        docFields.get(d.id).add(field);continue;
+      }
+      if (op.order && op.path.length === 3) {itemOrders.set(d.id,op);continue;}
+      if (!item?.id) {precise=false;continue;}
+      ids.add(item.id);
       itemScopes.get(d.id).add(item.id);
     }
-    const hint=precise ? () => cells?.hints ?? [...itemScopes].map(([did,keys]) => ({doc:host.docById(did),items:[...keys]})) : undefined;
-    const changed=host.edit(cells?.apply ?? (()=>apply(p,ops,true)),label,hint,{documents:[...docs],items:[...ids]});
+    const scopeOf=(did,keys)=>{
+      const order=itemOrders.get(did), items=order ? [...keys,...moved.get(order) || []] : [...keys];
+      return {doc:host.docById(did),items,...(docFields.has(did) && {fields:[...docFields.get(did)]}),...(order && {order:true})};
+    };
+    const libraryScope=()=>library === true ? {library:true} : {library:[...library,...moved.get(libraryOrder) || []],...(libraryOrder && {order:true})};
+    const hint=precise ? () => cells?.hints ?? [...[...itemScopes].filter(([did]) => host.docById(did)).map(([did,keys]) => scopeOf(did,keys)),
+      ...(library ? [libraryScope()] : []),{fields:[...projectFields]}] : undefined;
+    const changed=host.edit(cells?.apply ?? (()=>apply(p,ops,true,moved)),label,hint,{documents:[...docs],items:[...ids]});
     return {applied:changed === false ? 0 : ops.length,preserved:preserved()};
   }
   // One reviewed restore. Later records and the retained branch stay in the undo store.

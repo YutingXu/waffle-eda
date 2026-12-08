@@ -1507,12 +1507,13 @@ globalThis.WaffleLength = (() => {
   function meandersOfTrack(board, trackId) {
     return meanders(board).filter(d => d.source?.trackId === trackId || d.source?.partnerTrackId === trackId || d.source?.itemIds?.includes(trackId));
   }
-  function meanderOfSelection(board, ids) {
+  // (A caller that holds the selected items gives them, and the board's list is not read.)
+  function meanderOfSelection(board, ids, items) {
     const list = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : []);
     if (!list.size) return null;
     let id = null;
-    for (const item of board?.items || []) {
-      if (!list.has(item.id)) continue;
+    for (const item of items || board?.items || []) {
+      if (!items && !list.has(item.id)) continue;
       const m = meanderOfItem(board, item);
       if (!m || (id && m !== id)) return null;
       id = m;
@@ -1698,11 +1699,23 @@ globalThis.WaffleLength = (() => {
     return list;
   }
   // Apply an edit plan to the board (call inside ctx.edit).
-  function applyPlan(board, plan) {
+  // What applying a plan writes, for the edit that applies it: the items it names (those it
+  // changes and removes; the ones it adds are at the end of the list) and the board's meander records.
+  const planHint = (board, items) => [{doc: board, items, fields: ["lengthTuning"]}];
+  const planIds = plan => [...(plan?.modify || []).map(m => m.id), ...(plan?.remove || [])];
+  // Storing targets writes the board's length tuning record and no object.
+  const targetsHint = board => [{doc: board, items: [], fields: ["lengthTuning"]}];
+  // byId: the board's objects by id when the caller keeps them (the editor's journal index); without it
+  // the list is read once. A few removals are taken out by their place.
+  function applyPlan(board, plan, {byId} = {}) {
     if (!plan) return;
-    const byId = new Map((board.items || []).map(i => [i.id, i]));
+    byId ??= new Map((board.items || []).map(i => [i.id, i]));
     for (const m of plan.modify || []) { const i = byId.get(m.id); if (i) Object.assign(i, JSON.parse(JSON.stringify(m.set))); }
-    if (plan.remove?.length) { const gone = new Set(plan.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
+    if (plan.remove?.length) {
+      const objects = plan.remove.length <= 32 ? plan.remove.map(id => byId.get(id)) : null;
+      if (objects?.every(Boolean) && new Set(objects).size === objects.length) for (const i of objects) { const at = board.items.indexOf(i); if (at >= 0) board.items.splice(at, 1); }
+      else { const gone = new Set(plan.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
+    }
     for (const i of plan.add || []) board.items.push(JSON.parse(JSON.stringify(i)));
     const mx = plan.meanders;
     if (mx && (mx.remove?.length || mx.set?.length)) {
@@ -2370,11 +2383,15 @@ globalThis.WaffleLength = (() => {
   }
 
   // ------------------------------------------------------------------ groups, targets, evaluation
+  // o.groups: the groups, read once for several nets; o.evaluations (a Map): each group's evaluation, kept
+  // for the next net of the same group.
   function targetFor(board, defs, net, o = {}) {
     const out = {target: null, tolerance: null, pairTolerance: null};
     for (const g of o.groups || groups(board, defs, o)) {
       if (!g.members.some(m => m.nets.includes(net))) continue;
-      const ev = evaluateGroup(board, defs, g, o), m = ev.members.find(x => x.nets.includes(net));
+      let ev = o.evaluations?.get(g);
+      if (!ev) { ev = evaluateGroup(board, defs, g, o); o.evaluations?.set(g, ev); }
+      const m = ev.members.find(x => x.nets.includes(net));
       out.target = ev.target; out.tolerance = ev.tolerance ?? g.tolerance; out.pairTolerance = ev.pairTolerance ?? g.pairTolerance;
       // An xSignal member: the net's own target is the path target less the rest of the path.
       if (m && m.kind === "xsignal" && !m.unrouted) { const own = netLength(board, defs, net, o).length; out.target = (m.lengthTarget ?? ev.target) - (m.length - own); out.xSignal = m.name; out.offset = m.length - own; }
@@ -3008,7 +3025,7 @@ globalThis.WaffleLength = (() => {
         const title = el("div"); title.append(el("strong", g.name), el("small", (({matched: "Matched Lengths rule", delay: "Matched Delays rule", pairs: "Differential pairs", class: "Net class", custom: "Group"})[g.kind] || "Group") +
           " · target " + target.toFixed(prec) + unit + " ±" + tolerance.toFixed(prec) + unit + " · " + (g.fails ? g.fails + " failing" : "all pass")));
         const acts = el("div", null, "length-group-actions");
-        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts())); invalidate(board); paint(); }, "Store this group's largest measured value as its target");
+        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Store this group's largest measured value as its target");
         const tuneGroup = button("Tune group", () => runTune([g.key]), "Add patterns to every short member of this group");
         fromMax.dataset.groupAction = "target"; tuneGroup.dataset.groupAction = "tune";
         acts.append(fromMax, tuneGroup);
@@ -3048,7 +3065,7 @@ globalThis.WaffleLength = (() => {
       const ids = new Set([...res.plan.modify.map(m => m.id), ...(res.plan.remove || [])]);
       const touched = board.items.filter(i => ids.has(i.id));
       if (touched.length || res.plan.add?.length || res.plan.meanders?.set?.length || res.plan.meanders?.remove?.length)
-        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", touched);
+        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", planHint(board, touched));
       const netCount = new Set(touched.map(i => i.net)).size;
       invalidate(board);
       report.replaceChildren();
@@ -3059,7 +3076,7 @@ globalThis.WaffleLength = (() => {
     }
     const done = button("Done", () => d.close());
     done.dataset.variant = "primary";
-    foot.append(button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts())); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group"),
+    foot.append(button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group"),
       button("Auto-tune all", () => runTune(null)),
       button("Export CSV", async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } }),
       done);
@@ -3071,7 +3088,7 @@ globalThis.WaffleLength = (() => {
 
   function matchPhase(doc, defs, {rounding, edit, info}) {
     const result = autoTune(doc, defs, {phase: {tolerance: .025, distance: 5}, rounding});
-    if (result.plan.modify.length || result.plan.add?.length || result.plan.remove?.length) edit(() => applyPlan(doc, result.plan));
+    if (result.plan.modify.length || result.plan.add?.length || result.plan.remove?.length) edit(() => applyPlan(doc, result.plan), undefined, planHint(doc, planIds(result.plan)));
     const bumps = result.phase.reduce((count, pair) => count + pair.bumps, 0);
     const bad = result.phase.filter(pair => !pair.ok).length;
     info(result.phase.length ? "Static phase matching: " + bumps + " compensation" + (bumps === 1 ? "" : "s") +
@@ -3106,7 +3123,7 @@ globalThis.WaffleLength = (() => {
           return;
         }
         const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", touched);
+        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", planHint(doc, touched));
         const next = meanderById(doc, id);
         if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
         ctx.info?.(p.failed.length ? p.failed[0].reason : "Meander regenerated");
@@ -3114,7 +3131,7 @@ globalThis.WaffleLength = (() => {
       ui.button("Remove meander", () => {
         const p = removeMeanderPlan(doc, [id]);
         const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", touched);
+        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", planHint(doc, touched));
         const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
         ctx.select?.(sel);
         ctx.info?.("Meander removed");

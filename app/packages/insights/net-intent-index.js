@@ -131,22 +131,38 @@ globalThis.WaffleNetIntentIndex = (() => {
     return {kind: "schematic", doc: sheet, names, pins, twoPin, aliases};
   }
   // A board, by object: each object's contribution (nets, pins with names, a two-pin part) is kept so an
-  // edit patches only the objects it changed.
+  // edit patches only the objects it changed, and an edit that leaves an object's contribution as it was
+  // (a move) changes nothing. A part's print is a hash of what the facts and the analyses of them read
+  // of it (its designator, definition, pins, value and parameters; not where it is); another object
+  // contributes its net only.
   function contribution(item, defs, doc) {
     if (item.kind === "part") {
       const def = defs.get(item.def), names = pinNameMap(def), pins = [], nets = new Set();
       for (const [num, net] of Object.entries(item.pinNets || {})) if (net) { nets.add(net); pins.push({part: item, ref: String(item.ref || ""), number: num, name: names?.get(num) ?? "", net, doc}); }
-      return {nets: [...nets], pins, two: pins.length === 2 ? {part: item, def, ref: String(item.ref || ""), nets: [pins[0].net, pins[1].net], pins, doc} : null};
+      return {item, print: printOf(JSON.stringify([item.ref, item.def, item.pinNets, item.value, item.parameters, item.description, item.partType, item.type])),
+        nets: [...nets], pins, two: pins.length === 2 ? {part: item, def, ref: String(item.ref || ""), nets: [pins[0].net, pins[1].net], pins, doc} : null};
     }
     return item.net ? {nets: [item.net], pins: [], two: null} : null;
   }
+  // Two 32-bit lanes of a text (FNV-1a and djb2) as one number.
+  function printOf(s) {
+    let h1 = 2166136261, h2 = 5381;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
+    return (h1 >>> 0) * 2097152 + ((h2 >>> 0) & 2097151);
+  }
+  const unchanged = (a, b) => a.item ? a.item === b.item && a.print === b.print : !b.item && a.nets[0] === b.nets[0];
+  // f.shape: a number that changes whenever the board's facts change other than in how many objects
+  // name a net (a net named or no longer named, a pin, a two-pin part): what the naming conventions
+  // and the voltages read of them (F.shape).
+  let shapes = 0;
   function boardApply(f, id, c, sign) {
     if (!c) return;
     for (const n of c.nets) {
       let e = f.names.get(n);
-      if (sign > 0) { if (!e) f.names.set(n, e = nameEntry()); e.n++; e.board++; }
-      else if (e && --e.n <= 0) f.names.delete(n); else if (e) e.board--;
+      if (sign > 0) { if (!e) { f.names.set(n, e = nameEntry()); f.shape = ++shapes; } e.n++; e.board++; }
+      else if (e && --e.n <= 0) { f.names.delete(n); f.shape = ++shapes; } else if (e) e.board--;
     }
+    if (c.pins.length || c.two) f.shape = ++shapes;
     for (const p of c.pins) {
       let s = f.pins.get(p.net);
       if (sign > 0) { if (!s) f.pins.set(p.net, s = new Set()); s.add(p); } else if (s) { s.delete(p); if (!s.size) f.pins.delete(p.net); }
@@ -154,7 +170,7 @@ globalThis.WaffleNetIntentIndex = (() => {
     if (c.two) { if (sign > 0) f.two.set(id, c.two); else f.two.delete(id); }
   }
   function boardFacts(board, defs) {
-    const f = {kind: "pcb", doc: board, names: new Map(), pins: new Map(), two: new Map(), by: new Map(), defs};
+    const f = {kind: "pcb", doc: board, names: new Map(), pins: new Map(), two: new Map(), by: new Map(), defs, shape: ++shapes};
     for (const i of board.items) { const c = contribution(i, defs, board.id); if (c) { f.by.set(i.id, c); boardApply(f, i.id, c, 1); } }
     return f;
   }
@@ -163,7 +179,7 @@ globalThis.WaffleNetIntentIndex = (() => {
     for (const id of ids) {
       const previous = f.by.get(id);
       const live = items.get(id), c = live && contribution(live, f.defs, f.doc.id);
-      if (!previous && !c) continue;
+      if (!previous && !c || previous && c && unchanged(previous, c)) continue;
       changed = true;
       boardApply(f, id, previous, -1); f.by.delete(id);
       if (c) { f.by.set(id, c); boardApply(f, id, c, 1); }
@@ -212,6 +228,9 @@ globalThis.WaffleNetIntentIndex = (() => {
   const merged = new WeakMap();
   // The project's facts: every sheet's names and pins joined by name (the default global net scope), and
   // every board's nets. Memoised on the documents' facts (identity and generation).
+  const defsIds = new WeakMap();
+  let defsSeq = 0;
+  const defsId = d => d && typeof d === "object" ? defsIds.get(d) ?? (defsIds.set(d, ++defsSeq), defsSeq) : 0;
   function facts(project, defs) {
     defs ||= defsOf(project);
     const docs = (project?.documents || []).filter(d => d && (d.kind === "schematic" || d.kind === "pcb") && Array.isArray(d.items));
@@ -233,7 +252,9 @@ globalThis.WaffleNetIntentIndex = (() => {
         twoPin.push(...f.twoPin); aliases.push(...f.aliases);
       }
     }
-    const F = {names, pins, boardPins, twoPin, boardTwo, aliases, defs, gen: (old?.F.gen || 0) + 1, hasSchematic: docs.some(d => d.kind === "schematic")};
+    // (a sheet's facts are made anew for any change of them: its generation is its shape)
+    const shape = per.map(f => f.doc.id + ":" + (f.kind === "pcb" ? f.shape : "g" + f.gen)).join("|") + "|" + defsId(defs);
+    const F = {names, pins, boardPins, twoPin, boardTwo, aliases, defs, gen: (old?.F.gen || 0) + 1, shape, hasSchematic: docs.some(d => d.kind === "schematic")};
     if (project) merged.set(project, {stamp, per, F});
     return F;
   }
@@ -286,7 +307,8 @@ globalThis.WaffleNetIntentIndex = (() => {
     F ||= facts(project);
     const raw = project?.signals?.conventions, sigs = project?.signals?.signals || null;
     const old = project && convMemo.get(project);
-    if (old && old.F === F && old.raw === raw && old.sigs === sigs) return old.out;
+    // (the conventions read the names of the nets, in order: facts of the same shape name the same)
+    if (old && (old.F === F || old.F.shape === F.shape) && old.raw === raw && old.sigs === sigs) { old.F = F; return old.out; }
     const stored = storedConventions(project), group = selectedGroup(raw), grouped = withGroup(stored, group);
     /** @returns {[Map<any, number>, Map<any, string[]>]} counts and examples by value */
     const tally = () => [new Map(), new Map()], NI = N();
@@ -933,7 +955,9 @@ globalThis.WaffleNetIntentIndex = (() => {
     return null;
   }
 
-  return Object.freeze({facts, conventions, storedConventions, classify, suggest, offers, complete, accept, acceptAll, decline, restore, setConventions, conventionEdits,
+  // A board part's entry in facts().boardTwo when it has two pins with nets, else null.
+  const twoPinOf = (part, defs, docId) => part?.kind === "part" ? contribution(part, defs, docId).two : null;
+  return Object.freeze({facts, conventions, storedConventions, classify, twoPinOf, suggest, offers, complete, accept, acceptAll, decline, restore, setConventions, conventionEdits,
     exportConventions, planImport, importConventions, createFrom, planCreate, checkedCreate, localTerminals, regulatorVoltages, regulatorMatchesName, closeVoltage,
     portableConventions, groupProposal, useGroupConventions,
     acceptInto, declineInto, renderRail, railStyleOf, renderLow, lowStyleOf, hash, headless, stats: () => ({...stats}), resetStats: () => { stats = {sheets: 0, boards: 0, patched: 0, reused: 0, buckets: 0}; }});

@@ -185,7 +185,7 @@ globalThis.WaffleMultiRoute = (() => {
       const starts = startsFrom(d, ids, to), layer = host.activeLayer?.();
       const r = plan(d, host.defs(), {starts, to, layer: R6Layer(layer, starts), project: host.project()});
       if (!r.routed) { host.info("No track of the bus could be routed to that point (" + (r.members[0]?.status || "blocked") + ")."); return; }
-      host.edit(() => { RT().apply(d, r.plan); });
+      const touched = []; host.edit(() => { RT().apply(d, r.plan, touched); }, undefined, () => RT().planHint(d, r.plan, touched));
       RT().invalidate?.(d);
       const failed = r.members.filter(m => !m.ok).map(m => m.net);
       host.info("Multi-routed " + r.routed + " of " + r.members.length + " nets at " + r.width + " mm, gap " + r.gap + " mm" + (failed.length ? " · not routed: " + failed.join(", ") : "") + ".");

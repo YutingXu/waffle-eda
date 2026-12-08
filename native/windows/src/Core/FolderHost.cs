@@ -223,13 +223,13 @@ namespace Waffle.Windows
                             if (memberPath != null) file["memberPath"] = memberPath;
                             Reply(id, asFile ? (object)new List<object> { file } : opened.Info);
                         }
-                        catch (Exception e) { opened.Dispose(); openingProject = false; Reply(id, null, Message(e)); }
+                        catch (Exception e) { opened.Dispose(); if (asFile) ClearOpening(); Reply(id, null, Message(e)); }
                     });
                 }
                 catch (Exception e)
                 {
                     project?.Dispose();
-                    ui.Main(() => { if (generation == pageGeneration) { if (asFile) openingProject = false; Reply(id, null, Message(e)); } });
+                    ui.Main(() => { if (generation == pageGeneration) { if (asFile) ClearOpening(); Reply(id, null, Message(e)); } });
                 }
             });
         }

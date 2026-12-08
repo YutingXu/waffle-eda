@@ -92,6 +92,8 @@ MODULES = {
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
+    # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
+    "edit-summary": _app("kernel/transactions/edit-summary"),
     "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
     "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves"),
@@ -288,7 +290,7 @@ MODULES = {
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
     "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
-    "drc-fixes": _app("packages/drc/drc-fixes", "rules"),
+    "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "waivers": _app("kernel/records/waivers", "model", optional=True),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
@@ -305,7 +307,7 @@ MODULES = {
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
     "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
-    "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", optional=True),
+    "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", "edit-summary", optional=True),
     "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),
     # Net intent index (suggestions, conventions, completion) and the insights that read it (docs/design/net-intent.md P1/P2),
     # registered after the schematic checks, as the editor loads them.
@@ -1001,10 +1003,7 @@ class BoardRunner:
         # quoting the entire project as a JSON string would duplicate its storage.
         header = _frame_header(parts)
         try:
-            worker.stdin.write(header)
-            for part in parts:
-                worker.stdin.write(part)
-            worker.stdin.flush()
+            _write_parts(worker.stdin, (header, *parts))
             line = self._read_node_reply(worker, timeout)
             if not line:
                 raise BrokenPipeError()
@@ -1128,6 +1127,38 @@ def _frames(parts):
     return _frame_header(parts) + b"".join(parts)
 
 
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from pipe_io import write_parts as _write_parts
+
+
+def _communicate_parts(process, parts, timeout):
+    """Stream framed parts via writev(2) on a feeder thread while communicate() reads stdout."""
+    from threading import Thread
+    header = _frame_header(parts)
+    stdin, process.stdin = process.stdin, None
+
+    def feed():
+        try:
+            _write_parts(stdin, (header, *parts))
+        except OSError:
+            pass
+        finally:
+            try:
+                stdin.close()
+            except OSError:
+                pass
+
+    feeder = Thread(target=feed, daemon=True)
+    feeder.start()
+    try:
+        out, _ = process.communicate(timeout=timeout)
+        return out
+    finally:
+        if process.poll() is not None:
+            feeder.join(timeout=1.0)
+
+
 class TranslationCancelled(ValueError):
     code = "cancelled"
 
@@ -1168,7 +1199,7 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
                         return
         Thread(target=monitor, daemon=True).start()
     try:
-        out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
+        out = _communicate_parts(process, parts, timeout + SCRIPT_GRACE)
     except subprocess.TimeoutExpired:
         kill_tree()
         process.communicate()
@@ -1267,9 +1298,9 @@ def _script_child():
             head, body = {"log": [], "error": "The script did not finish within its time limit. Headless scripts cannot wait on timers.", "result": None}, None
     except ValueError as error:
         head, body = ({"log": [], "error": str(error), "result": None} if "time limit" in str(error) else {"error": str(error)}), None
-    out = json.dumps(head, ensure_ascii=True).encode("ascii") + (b"\n" + body.encode("utf-8", "surrogatepass") if body is not None else b"")
-    sys.stdout.buffer.write(out)
-    sys.stdout.buffer.flush()
+    head_bytes = json.dumps(head, ensure_ascii=True).encode("ascii")
+    out_parts = (head_bytes, b"\n", body.encode("utf-8", "surrogatepass")) if body is not None else (head_bytes,)
+    _write_parts(sys.stdout.buffer, out_parts)
 
 
 def _translate_child():
@@ -1293,14 +1324,13 @@ def _translate_child():
             if request["streamOutput"]:
                 result = json.loads(out)
                 stream_out = sys.stdout.buffer
-                stream_out.write(out.encode("utf-8") + b"\n")
+                _write_parts(stream_out, (out.encode("utf-8"), b"\n"))
                 del parts, out
                 for index, file in enumerate(result["files"]):
                     query = json.dumps({"op": "translated_file", "args": {"index": index}}).encode("ascii")
                     _, data = _split(context.run((query,), "WaffleHeadless", timeout=timeout))
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
-                    stream_out.write(struct.pack("<I", len(raw)))
-                    stream_out.write(raw)
+                    _write_parts(stream_out, (struct.pack("<I", len(raw)), raw))
                     del data, raw
                 return
             success = True

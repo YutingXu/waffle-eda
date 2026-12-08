@@ -1104,7 +1104,7 @@ class RootFolder:
             self.header()
         return self.manifest_version[1]
 
-    def read(self, token, paths):
+    def read(self, token, paths, *, raw=False):
         observed = self.verify_lease(token)
         if not isinstance(paths, list) or not 1 <= len(paths) <= READ_COUNT:
             raise FolderError("Choose a bounded set of project members to read.")
@@ -1151,7 +1151,8 @@ class RootFolder:
                 compatible = (version == "2.0" and member_kind in MEMBER_SUFFIX) or 0 < minor <= snapshot["minor"]
                 if not compatible or (header.get("id"), header.get("kind")) != (member_id, member_kind):
                     raise FolderError("The saved owner and newer manifest identity disagree.", paths=[path])
-            files.append({"path": path, "data": base64.b64encode(data).decode("ascii"), "sha256": sha, "length": length})
+            encoded = bytes(data) if raw else base64.b64encode(data).decode("ascii")
+            files.append({"path": path, "data": encoded, "sha256": sha, "length": length})
         self.verify_lease(token)
         return {"files": files}
 

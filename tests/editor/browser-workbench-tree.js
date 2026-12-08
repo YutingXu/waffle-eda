@@ -410,6 +410,8 @@ module.exports = async function workbenchTree(browser) {
         return container;
       }
       function verify(label) {
+        // The explorer and tabs follow an edit in the animation frame; bring that frame's views now.
+        host.flushChrome?.();
         const p = host.project(), id = host.currentId();
         const expected = [...freshRows(p, id).children].map(present);
         check(JSON.stringify([...explorer.querySelectorAll(".doc-row[role=treeitem]")].map(present)) === JSON.stringify(expected), label + " explorer differs from a fresh render");

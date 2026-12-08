@@ -293,7 +293,8 @@ globalThis.WaffleFolderProject = (() => {
         const results = await worker.run("owners",{records,refs:group});
         check(signal); check(readAbort.signal);
         const apply = () => {for (const result of results) if (!owners.has(result.id)) install(result,false,true);};
-        if (o.installDefinitions) o.installDefinitions(project,apply); else apply();
+        // ids: the definitions the batch installs, for the undo journal.
+        if (o.installDefinitions) o.installDefinitions(project,apply,results.map(result => result.id)); else apply();
       }
       // An old derived footprint can have an unplaced original. Open only
       // that saved dependency, before first paint, so the reader can verify

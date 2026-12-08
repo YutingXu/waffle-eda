@@ -2457,7 +2457,7 @@ globalThis.WaffleExtensions = (() => {
     const e = exts.get(id), files = e && await code.get(id);
     if (!files) throw Error("Install the extension first.");
     const bundle = {manifest: e.manifest, files: Object.fromEntries(Object.entries(files).filter(([k]) => k !== "waffle-extension.json"))};
-    host.edit(() => { const p = host.project(); p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]); });
+    host.edit(() => { const p = host.project(); p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]); }, undefined, [{fields: ["extensions"]}]);
     const set = trustSet(); set.add(id + "@" + bundleDigest(bundle.manifest, bundle.files)); ls.set(TRUST, [...set]);
     host.info?.(e.manifest.name + " is now saved with the project.");
   }
@@ -2471,6 +2471,7 @@ globalThis.WaffleExtensions = (() => {
     if (kind && events.includes("onDocumentKind:" + kind)) later(() => activate(e.id, "onDocumentKind:" + kind).catch(() => {}));
   }
   const queued = new Map();
+  let whenAsked = false, whenRead = null;
   function notify(name, payload) {
     if (!registry) return;
     if (name === "documentChanged") syncProject();
@@ -2478,7 +2479,17 @@ globalThis.WaffleExtensions = (() => {
       const kind = host.project().documents.find(d => d.id === host.documentId())?.kind;
       if (kind !== lastKind) { lastKind = kind; for (const id of kindWatchers) { const e = exts.get(id); if (e?.enabled && e.status === "inactive" && (e.manifest.activationEvents || []).includes("onDocumentKind:" + kind)) activate(id, "onDocumentKind:" + kind).catch(() => {}); } }
     }
-    if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged")) syncWhen();
+    // The `when` clauses are read once for a burst (many edits or selections before a frame), in the next
+    // frame, and only when what they read (the kind of document, whether anything is selected) or the nodes
+    // that carry them changed since they were last read. A menu reads its own when it opens.
+    if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged") && !whenAsked) {
+      whenAsked = true;
+      (globalThis.requestAnimationFrame ? f => globalThis.requestAnimationFrame(f) : f => Promise.resolve().then(f))(() => {
+        whenAsked = false; if (!whenNodes || !doc) return;
+        const ctx = whenContext(), key = whenNodes + " " + ctx.pcb + " " + ctx.schematic + " " + ctx.selection;
+        if (key !== whenRead) { whenRead = key; syncWhen(doc, ctx); }
+      });
+    }
     if (!registry.has(name)) return;
     // Coalesce bursts (a drag can change selection many times in one task).
     if (queued.has(name)) { queued.set(name, payload); return; }
@@ -2490,8 +2501,7 @@ globalThis.WaffleExtensions = (() => {
     });
   }
   // Menu entries with a `when` clause are disabled, Active Bar buttons hidden, when it is false.
-  function syncWhen(scope = doc) {
-    const ctx = whenContext();
+  function syncWhen(scope = doc, ctx = whenContext()) {
     for (const n of scope.querySelectorAll("[data-extension][data-when]")) { const ok = when(n.dataset.when, ctx); if (n.classList.contains("ext-tool")) n.hidden = !ok; else n.disabled = !ok; }
   }
   function defaultPayload(name) {
@@ -2503,7 +2513,7 @@ globalThis.WaffleExtensions = (() => {
 
   // ----------------------------------------------------------------- attach
   function attach(h, opts = {}) {
-    host = h; options = opts || {};
+    host = h; options = opts || {}; whenRead = null;
     registry = WaffleAPI.createRegistry();
     if (globalThis.WaffleExtensionPalette) notebookHost().then(h=>h.connect());
     loadBuiltins();
@@ -2513,7 +2523,7 @@ globalThis.WaffleExtensions = (() => {
     lastProject = null; syncProject();
     lastKind = host.project().documents.find(d => d.id === host.documentId())?.kind;
     for (const e of exts.values()) if (e.enabled && e.status !== "blocked") { registerContributions(e); startupCheck(e); }
-    globalThis.WaffleScripting?.bind?.({project: () => host.project(), edit: fn => host.edit(() => fn(host.project()), undefined, [])});
+    globalThis.WaffleScripting?.bind?.({project: () => host.project(), edit: (fn, touched) => host.edit(() => fn(host.project()), undefined, touched)});
     doc?.addEventListener("toggle", ev => { if (whenNodes && ev.target?.open && ev.target.matches?.("details.work-menu")) syncWhen(ev.target); }, true);
     globalThis.WaffleWorkbench?.onOpen?.(tidyExtGroup); // menu-groups: extension group last, before the menu is fitted
     // Kill switch, registered on the window in the capture phase so it works while any

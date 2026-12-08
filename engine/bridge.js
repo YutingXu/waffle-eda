@@ -22,7 +22,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   }
   function accept(instance, module) {
     const e = instance.exports;
-    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 4) throw Error("Unsupported Waffle engine module");
+    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 5) throw Error("Unsupported Waffle engine module");
     api = e; memory = e.memory; compiled = module;
   }
   if (base64 && mode !== "js") {
@@ -112,11 +112,15 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       if (edges < 0) return refuse();
       const pairs = u32(api.out_u32(0), 2 * edges), lengths = f64(api.out_f64(0), edges), counts = u32(api.out_u32(1), nets.length);
       const out = [];
+      // In the order airwireEdges gives: by length, then by the key of the two ends.
+      const cmp = (x, y) => x < y ? -1 : x > y ? 1 : 0, keyOf = e => JSON.stringify([anchors[pairs[2 * e]].key, anchors[pairs[2 * e + 1]].key]);
       for (let k = 0, e = 0; k < nets.length; k++) {
-        const links = [], net = names[k];
-        for (let end = e + counts[k]; e < end; e++) {
-          const a = anchors[pairs[2 * e]], b = anchors[pairs[2 * e + 1]];
-          links.push({net, from: a.at, to: b.at, fromId: a.id, toId: b.id, fromLabel: a.label, toLabel: b.label, distance: Math.sqrt(lengths[e])});
+        const links = [], net = names[k], order = [];
+        for (let end = e + counts[k]; e < end; e++) order.push(e);
+        order.sort((x, y) => lengths[x] - lengths[y] || cmp(keyOf(x), keyOf(y)));
+        for (const j of order) {
+          const a = anchors[pairs[2 * j]], b = anchors[pairs[2 * j + 1]];
+          links.push({net, from: a.at, to: b.at, fromId: a.id, toId: b.id, fromLabel: a.label, toLabel: b.label, distance: Math.sqrt(lengths[j])});
         }
         out.push(links);
       }
@@ -151,6 +155,11 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // One polygon pour task (polygon-pour.js PourCore().solve): the same {islands, stats} the JS
   // core returns, or null. Timings in stats: tSolve is the whole call; the per-phase ones are 0.
+  // task.inside (0, absent: the pour's copper; 1, 2: the last overlay of Remove Necks, of Outlines
+  // Only, with K 3) names the copper predicate. Modes 4 and 5 are island shaping's per-island steps
+  // (pour.rs erode, dilate): the shapes name islands (class 0 an outer ring, class 1 a hole of it),
+  // task.morph the templates. Mode 4 returns per island {islands: [{ring, holes: [{ring}]}], convex:
+  // [hole index], areas: [number]}; mode 5 per island its grown rings.
   function pourSolve(task, mode = 0, componentData = EMPTY) {
     if (!api || mode && !api.pour_component) return null;
     stats.calls++;
@@ -171,11 +180,13 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
         for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); values += a.length; }
       }
       if (values > MAX_POUR_VALUES || !Number.isInteger(task.K) || task.K < 0) return refuse();
-      const pHeader = api.in_u32(0, 5 + meta), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
+      const inside = task.inside || 0;
+      if (inside !== 0 && inside !== 1 && inside !== 2) return refuse();
+      const pHeader = api.in_u32(0, 6 + meta), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
       if (!pHeader || !pData || !pParams) return refuse();
-      const header = u32(pHeader, 5 + meta), data = i32(pData, values);
-      header.set([task.K, task.hasBoard ? 1 : 0, task.removeDead ? 1 : 0, ns, na]);
-      let h = 5, o = 0;
+      const header = u32(pHeader, 6 + meta), data = i32(pData, values);
+      header.set([task.K, task.hasBoard ? 1 : 0, task.removeDead ? 1 : 0, ns, na, inside]);
+      let h = 6, o = 0;
       const shape = (cls, sign, n, tags) => {
         if (!Number.isInteger(cls) || cls < 0 || sign !== 1 && sign !== -1 || n < 0 || tags !== -1 && tags !== n / 2) return false;
         header[h++] = cls; header[h++] = sign === -1 ? 1 : 0; header[h++] = n; header[h++] = tags < 0 ? 0 : 1;
@@ -213,7 +224,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
         mv[o++] = mo.mode; mv[o++] = mo.t.length; mv.set(mo.t, o); o += mo.t.length; mv[o++] = u.length; mv.set(u, o); o += u.length; mv[o++] = mo.keep.length;
         for (const r of mo.keep) { mv[o++] = r.length; mv.set(r, o); o += r.length; }
       }
-      if (mode) {
+      if (mode && mode < 4) {
         if (!(componentData instanceof Int32Array) || componentData.length > MAX_POUR_VALUES) return refuse();
         const p = api.in_i32(2, componentData.length);
         if (!p) return refuse();
@@ -221,16 +232,38 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       }
       const status = mode ? api.pour_component(mode) : api.pour_solve();
       if (status === 0 && (mode === 1 || mode === 2)) {
-        return {edges: i32(api.out_i32(0), api.out_i32_len(0)).slice(), metrics: u32(api.out_u32(0), 5).slice()};
+        // stuck: where the ordinary split stopped ([x, y], polygon-pour.js stuckWitness), or null.
+        const m = u32(api.out_u32(0), api.out_u32_len(0));
+        return {edges: i32(api.out_i32(0), api.out_i32_len(0)).slice(), metrics: m.slice(0, 5), stuck: m.length > 7 && m[5] ? [m[6] | 0, m[7] | 0] : null};
       }
       if (status !== 0) return refuse();
-      const out = i32(api.out_i32(0), api.out_i32_len(0)), st = u32(api.out_u32(0), 9);
+      const out = i32(api.out_i32(0), api.out_i32_len(0));
       let at = 0;
       const ints = () => { const n = out[at++], r = out.slice(at, at + n); at += n; return r; };
-      const ring = () => ({ring: ints(), tags: ints()});
+      if (mode === 4 || mode === 5) {
+        const areas = mode === 4 ? f64(api.out_f64(0), api.out_f64_len(0)) : null, parts = [];
+        let a = 0;
+        while (at < out.length) {
+          if (mode === 5) { const rings = []; for (let n = out[at++]; n > 0; n--) rings.push(ints()); parts.push(rings); continue; }
+          const islands = [], convex = [], area = [];
+          for (let n = out[at++]; n > 0; n--) { const ring = ints(), holes = []; for (let k = out[at++]; k > 0; k--) holes.push({ring: ints()}); islands.push({ring, holes}); }
+          for (let n = out[at++]; n > 0; n--) { convex.push(out[at++]); area.push(areas[a++]); }
+          parts.push({islands, convex, areas: area});
+        }
+        return parts;
+      }
+      const st = u32(api.out_u32(0), 9);
+      // The rings and edge tags of a solution are views of one copy of the output: a pour has
+      // thousands of rings, and a copy and a buffer for each costs more than the solution's own
+      // bytes (to make here, and to hand to another thread). A holder that keeps a few rings of a
+      // solution and drops the rest copies those out (polygon-pour.js sameIslands).
+      const whole = out.slice();
+      const view = () => { const n = whole[at++], r = whole.subarray(at, at + n); at += n; return r; };
+      const ring = () => ({ring: view(), tags: view()});
       const islands = [];
       for (let n = out[at++]; n > 0; n--) {
-        const r = ring(), links = Array.from(ints()), holes = [];
+        const r = ring(), links = new Array(out[at++]), holes = [];
+        for (let q = 0; q < links.length; q++) links[q] = out[at++];
         for (let h = out[at++]; h > 0; h--) holes.push(ring());
         islands.push({ring: r.ring, tags: r.tags, links, holes});
       }

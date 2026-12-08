@@ -315,7 +315,7 @@ return parts.length + " rows";`}
         const entry = {name: name.value.trim() || "Untitled script", code: area.value};
         try {
           if (where.value === "user") { ls.set(SAVED, ls.get(SAVED, []).filter(s => s.name !== entry.name).concat([entry])); }
-          else editProject(p => { p.scripts = (Array.isArray(p.scripts) ? p.scripts : []).filter(s => s?.name !== entry.name).concat([entry]); });
+          else editProject(p => { p.scripts = (Array.isArray(p.scripts) ? p.scripts : []).filter(s => s?.name !== entry.name).concat([entry]); }, [{fields: ["scripts"]}]);
           write("info", "Saved “" + entry.name + "”" + (where.value === "project" ? " in the project." : "."));
         } catch (e) { write("error", e.message); }
         d.close(); fillScripts();
@@ -353,10 +353,11 @@ return parts.length + " rows";`}
     // The extension host owns the editor binding; ask it through the API.
     return globalThis.WaffleScripting._project?.() ?? null;
   }
-  function editProject(fn) {
+  // touched: what fn changes, for the undo journal.
+  function editProject(fn, touched) {
     const edit = globalThis.WaffleScripting._edit;
     if (!edit) throw Error("Saving into the project needs the editor.");
-    edit(fn);
+    edit(fn, touched);
   }
   function toggle(force) {
     if (!doc) return false;

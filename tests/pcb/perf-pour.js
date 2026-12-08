@@ -3,7 +3,10 @@
 // with nets and ten poured polygons (the board of tests/editor/perf-interact.js). Real clock: rAF, timers and
 // workers run as in the app. wafflePourProbe() resolves to {metrics, checks}.
 //   editToScreen   a single-object edit (move a part, a via or a track) to the first painted frame
-//                  whose changed copper pixels match the exact fill (p50/p95 ms)
+//                  whose changed copper pixels match the exact fill (p50/p95 ms). A pixel that
+//                  something else covers in that frame (a DRC marker not yet moved) is not judged.
+//   editToClear    the same, but every changed pixel must match: the copper and whatever is
+//                  drawn over it, such as the markers of the Online DRC reply (reported)
 //   tileRepour     the legacy worker's affected-tile repour when it supplied a patch (p50/p95 ms)
 //   editToExact    the same edits to the exact repour's commit (the copper Gerber reads)
 //   dragFrame      frame intervals while a part is dragged (rAF deltas, p50/p95/max ms)
@@ -33,6 +36,8 @@ function observeCopper(host, PP, doc, frame, wait) {
     sample.frames.push({pixels, at: performance.now(), tile: PP.tiles.last,
       exactCopper: doc.pcbDrawing.pours !== sample.copper});
   };
+  // A covered pixel is further than this from every blend of the two references (of 255).
+  const COVER_TOLERANCE = 12;
   const distance = (a, b, i) => Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
   const bounds = item => Waffle.bounds(Waffle.itemPoints(item, host.defs().get(item.def), "pcb"));
   const cropOf = (item, dx, dy) => {
@@ -92,19 +97,42 @@ function observeCopper(host, PP, doc, frame, wait) {
       } finally { sample = null; }
       const [before, exact] = references(capture.copper, crop), witnesses = [];
       if (before) for (let i = 0; i < before.length; i += 4) if (distance(before, exact, i) >= 24) witnesses.push(i);
-      const agrees = test => witnesses.length >= 3 && witnesses.filter(test).length >= witnesses.length * .8;
-      const settled = pixels => agrees(i => distance(pixels, exact, i) * 3 <= distance(pixels, before, i));
+      const agrees = (test, pool = witnesses) => pool.length >= 3 && pool.filter(test).length >= pool.length * .8;
+      const fits = (pixels, i) => distance(pixels, exact, i) * 3 <= distance(pixels, before, i);
+      const settled = pixels => agrees(i => fits(pixels, i));
       // Crossfades already reveal the right shape before full opacity. Require a visible move
       // towards the exact colour at the same pixels and a later paint that confirms the fit.
-      const visible = pixels => agrees(i => {
+      const moved = (pixels, i) => {
         const full = distance(before, exact, i);
         return distance(pixels, before, i) >= 8 && distance(pixels, exact, i) <= full - 6;
-      });
+      };
+      // Copper shows in a frame's pixel when its colour lies between the old and the exact
+      // reference (any stage of a crossfade). Any other colour is something drawn over the
+      // copper in that frame, such as a marker the DRC reply has not moved yet. Old copper
+      // is always between the references, so it is always judged.
+      const copper = (pixels, i) => {
+        let dot = 0, span = 0;
+        for (let c = 0; c < 3; c++) {const d = exact[i + c] - before[i + c]; dot += (pixels[i + c] - before[i + c]) * d; span += d * d;}
+        const t = Math.max(0, Math.min(1, dot / span));
+        for (let c = 0; c < 3; c++) if (Math.abs(pixels[i + c] - before[i + c] - t * (exact[i + c] - before[i + c])) > COVER_TOLERANCE) return false;
+        return true;
+      };
+      const uncovered = pixels => {
+        const pool = witnesses.filter(i => copper(pixels, i));
+        // A marker can cover most of a small change (a warning triangle over a moved track end).
+        // A tenth of the changed pixels, and the three that agrees() asks for, still decide.
+        return pool.length * 10 >= witnesses.length ? pool : [];
+      };
+      const visible = pixels => agrees(i => moved(pixels, i), uncovered(pixels));
+      const clear = pixels => agrees(i => moved(pixels, i));
       const alreadyVisible = settled(initial);
       const confirmed = capture.frames.some(f => settled(f.pixels));
       const shown = alreadyVisible || !confirmed ? null : capture.frames.find(f => visible(f.pixels));
+      const cleared = alreadyVisible || !confirmed ? null : capture.frames.find(f => clear(f.pixels));
       const tile = capture.frames.find(f => f.tile !== capture.tile)?.tile;
-      return {call, at: shown ? shown.at - start : null, tile, editToTile: tile ? tile.t0 - start : null,
+      return {call, at: shown ? shown.at - start : null, clearAt: cleared ? cleared.at - start : null,
+        covered: shown && witnesses.length ? 1 - uncovered(shown.pixels).length / witnesses.length : null,
+        tile, editToTile: tile ? tile.t0 - start : null,
         paintedBy: shown ? shown.exactCopper ? "exact" : "tile" : null,
         exactMs, commit, alreadyVisible, confirmed, witnesses: witnesses.length, frames: capture.frames.length};
     },
@@ -149,16 +177,17 @@ async function probe(options) {
   const doc = H().doc(), pick = kind => doc.items.filter(i => i.kind === kind && (i.x ?? i.points[0][0]) > 152 && (i.x ?? i.points[0][0]) < 208 && (i.y ?? i.points[0][1]) > 102 && (i.y ?? i.points[0][1]) < 138);
   const pool = [...pick("part").slice(0, 8), ...pick("via").slice(0, 8), ...pick("track").slice(0, 8)];
   const copper = observeCopper(H(), PP, doc, frame, wait);
-  const toScreen = [], tileMs = [], toExact = [], exactMain = [], exactLongest = [], exactWall = [], replyMs = [], editCall = [], toStart = [], diffMs = [], roundTrip = [];
+  const toScreen = [], toClear = [], tileMs = [], toExact = [], exactMain = [], exactLongest = [], exactWall = [], replyMs = [], editCall = [], toStart = [], diffMs = [], roundTrip = [];
   checks.editCopper = [];
   for (let n = 0; n < pool.length; n++) {
     const it = pool[n], dx = n % 2 ? .3 : -.3;
     const result = await copper.measure(() => H().edit(() => {
       if (it.points) it.points = it.points.map(q => [q[0] + dx, q[1]]); else it.x += dx;
     }, undefined, [it]), it, dx);
-    const {call, at, tile, editToTile, paintedBy, exactMs, commit, alreadyVisible, confirmed, witnesses, frames} = result;
+    const {call, at, clearAt, covered, tile, editToTile, paintedBy, exactMs, commit, alreadyVisible, confirmed, witnesses, frames} = result;
     editCall.push(call);
     if (at != null) toScreen.push(at);
+    if (clearAt != null) toClear.push(clearAt);
     if (tile) {
       if (tile.reply != null) replyMs.push(tile.reply);
       tileMs.push(tile.worker); toStart.push(editToTile); diffMs.push(tile.diff); roundTrip.push(tile.ms);
@@ -166,12 +195,12 @@ async function probe(options) {
     if (commit) {
       toExact.push(exactMs); exactMain.push(commit.main); exactLongest.push(commit.longest); exactWall.push(commit.ms);
     }
-    checks.editCopper.push({id: it.id, kind: it.kind, at, exactMs: exactMs ?? null, alreadyVisible, confirmed, witnesses, frames,
+    checks.editCopper.push({id: it.id, kind: it.kind, at, clearAt, covered: covered == null ? null : +covered.toFixed(2), exactMs: exactMs ?? null, alreadyVisible, confirmed, witnesses, frames,
       paintedBy, committedBy: commit?.transport ? "mirror" : commit ? "legacy" : null});
     await wait(60);
   }
   metrics.editCall = stat(editCall); metrics.editToDiff = stat(toStart); metrics.diff = stat(diffMs); metrics.tileRoundTrip = stat(roundTrip); metrics.tileReply = stat(replyMs);
-  metrics.editToScreen = stat(toScreen); metrics.tileRepour = stat(tileMs); metrics.editToExact = stat(toExact); metrics.exactJobWall = stat(exactWall); metrics.exactJobMain = stat(exactMain); metrics.exactSliceMax = stat(exactLongest);
+  metrics.editToScreen = stat(toScreen); metrics.editToClear = stat(toClear); metrics.tileRepour = stat(tileMs); metrics.editToExact = stat(toExact); metrics.exactJobWall = stat(exactWall); metrics.exactJobMain = stat(exactMain); metrics.exactSliceMax = stat(exactLongest);
   checks.editsVisible = toScreen.length;
   checks.editsExact = toExact.length;
   checks.editsExpected = pool.length;

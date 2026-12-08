@@ -33,9 +33,10 @@ G.Worker = Worker;
 const weigh = v => typeof v === "string" ? v.length : ArrayBuffer.isView(v) ? v.byteLength :
   Array.isArray(v) ? v.reduce((n, x) => n + weigh(x), 8) : v && typeof v === "object" ? Object.values(v).reduce((n, x) => n + weigh(x), 8) : 8;
 let sizes = [], parts = 0;
+const posted = [];   // what the editor sends the mirror
 G.WaffleWorkerPool = {script() {
   const w = new Worker(bootstrap, {eval: true, workerData: app});
-  const client = {postMessage: data => w.postMessage(data), terminate: () => w.terminate()};
+  const client = {postMessage: data => { posted.push(data); w.postMessage(data); }, terminate: () => w.terminate()};
   w.on("message", data => { if (data.type === "regions" || data.type === "regionField") sizes.push(weigh(data)); if (data.runs?.some(r => r.more)) parts++; client.onmessage?.({data}); });
   w.on("error", e => client.onerror?.(e));
   return client;
@@ -80,6 +81,18 @@ async function fill(label) {
   P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
   host.edit(() => { board.items.find(i => i.id === "v1").x += .01; });
   await fill("first fill");
+  // The board's copper reaches the mirror as runs (bytes) with each region's fields: no region's text
+  // is joined for it, and a message holds at most one run over the 128 KB a message aims at.
+  {
+    const copper = posted.filter(m => m.type === "copper").flatMap(m => m.rows), runs = posted.filter(m => m.type === "runs");
+    assert.ok(copper.length > 0 && runs.length > 0, "copper went to the mirror with its runs");
+    assert.ok(copper.every(row => row.fields && Array.isArray(row.runs) && row.fields.data === null), "every region went as fields and run ids");
+    assert.ok(!posted.some(m => m.type === "field" && m.field === "data"), "no copper text was sent");
+    assert.ok(runs.every(m => m.runs.every(run => run.bytes instanceof Uint8Array)), "runs are bytes");
+    assert.ok(runs.every(m => weigh(m) <= MAX || m.runs.length === 1), "run messages are bounded");
+    const ids = runs.flatMap(m => m.runs.map(run => run.id));
+    assert.equal(new Set(ids).size, ids.length, "a run is sent once");
+  }
   host.edit(() => { board.items.find(i => i.id === "v1300").x += .4; });
   await fill("one via moved");
   // A new pour over the same vias: all of its island's runs are new to the editor.

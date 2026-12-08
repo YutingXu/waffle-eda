@@ -26,7 +26,7 @@
 globalThis.WaffleSchSimilar = (() => {
   const A = () => globalThis.Waffle;
   const LABELS = {part:"Components", pin:"Pins", wire:"Wires", bus:"Buses", netlabel:"Net labels", power:"Power ports", port:"Ports", offsheet:"Off-sheet connectors",
-    junction:"Junctions", text:"Texts", label:"Texts", sheetsymbol:"Sheet symbols", busentry:"Bus entries", noerc:"No ERC markers", graphic:"Drawing objects"};
+    junction:"Junctions", text:"Texts", label:"Texts", sheetsymbol:"Sheet symbols", busentry:"Bus entries", noerc:"No ERC markers", directive:"Directives", graphic:"Drawing objects"};
   const NAMED = new Set(["netlabel", "power", "port", "offsheet"]);
   // Pin electrical types (pin.electrical, as library-panel.js and the symbol editor store it; default Passive).
   const ELECTRICAL = ["Input", "I/O", "Output", "Open Collector", "Passive", "HiZ", "Open Emitter", "Power"];
@@ -70,6 +70,12 @@ globalThis.WaffleSchSimilar = (() => {
       case "power": add("net", "Net", netOf(item, doc, defs, nets)); add("style", "Style", item.style || "bar"); break;
       case "port": add("net", "Net", netOf(item, doc, defs, nets)); add("io", "I/O type", item.io || "unspecified"); break;
       case "netlabel": case "offsheet": add("net", "Net", netOf(item, doc, defs, nets)); break;
+      case "directive":
+        add("directiveKind", "Directive type", item.directiveKind || "parameterSet");
+        if (item.netClass) add("netClass", "Net class", item.netClass);
+        if (item.diffPair) add("diffPair", "Differential pair", item.diffPair);
+        if (item.text) add("text", "Text", item.text);
+        break;
       default: if (item.text !== undefined || item.name !== undefined) add("text", "Text", String(item.text ?? item.name ?? ""));
     }
     add("sheet", "Sheet", doc.name || "");

@@ -1,0 +1,662 @@
+"use strict";
+// The signal-integrity analysis Design Insights keeps from pass to pass (app/packages/si/si.js
+// kept, read by app/packages/insights/insights-pcb.js) against a fresh one. Seeded random edits,
+// made the way the editor makes them (declared and undeclared edits, Undo, Redo, a replaced object,
+// a renamed id, an object removed and put back, refills), on a board with planes split between
+// nets, drawn and poured copper, buses of fast nets, differential pairs, stitching vias, partial
+// vias in chains, capacitors and plated holes; a small board and one of thousands of objects (the
+// journal indexes lists of 512 and more differently). After every step:
+//   * the engine's findings equal a from-scratch pass (WaffleInsights.analyze): every field, the
+//     fix of a missing stitching via included;
+//   * every net whose kept result the analysis calls current equals a fresh analysis of the net
+//     (si.js netSteps on a context of the whole board): its reference events, its return-path
+//     rows and their suggested vias, its crosstalk, its pair;
+//   * an edit of one object reads the objects around it, not the board;
+//   * the cases random edits seldom make: two aggressors of equal coupling, the nearest segment of
+//     an aggressor, partial vias in a chain, a suggested via a track comes to, the coupling of two
+//     pairs of widths with the same mean, a pass that stops before it ends, wide tracks, a pair
+//     split where its partner's segments end.
+// At the end, what the analysis keeps after the edits equals what one started on the final board
+// keeps (nothing is left behind by the edits).
+// Run: node tests/checks/insights-si-kept.cjs [--quick]
+const assert = require("node:assert/strict");
+const P = require("../support/app-source-paths.cjs");
+for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI, SG = WaffleSignals;
+const quick = process.argv.includes("--quick");
+let passed = 0;
+const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const pick = (r, list) => list[Math.floor(r() * list.length)];
+const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+const shown = x => JSON.stringify([x.key, x.check, x.severity, x.title, x.message, x.why, x.objects, x.at, x.net, x.netPair, x.line, x.land, x.box, x.layer, x.value, x.subject, x.fix?.label, x.fix?.preview, x.dismissalKeys]);
+
+// ---------------------------------------------------------------- the board
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const cap = {id: "c0402", name: "C", prefix: "C", footprint: {shapes: [], pads: [{number: "1", x: -.5, y: 0, w: .5, h: .6, shape: "rect"}, {number: "2", x: .5, y: 0, w: .5, h: .6, shape: "rect"}]}};
+const tht = {id: "tht", name: "Header", prefix: "J", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1.7, h: 1.7, drill: 1, shape: "round"}, {number: "2", x: 2.54, y: 0, w: 1.7, h: 1.7, drill: 1, shape: "round"}]}};
+const mount = {id: "mount", name: "Mounting hole", prefix: "H", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: 6, h: 6, drill: 3.2, shape: "round"}]}};
+const library = [cap, tht, mount], defs = new Map(library.map(d => [d.id, d]));
+const FAST = ["CLK0", "CLK1", "CLK2", "CLK3", "USB_P", "USB_N", "ETH_P", "ETH_N", "DDR_DQ0", "DDR_DQ1"], SLOW = ["LED_EN", "RESET", "SDA"], POWER = ["GND", "P3V3"];
+const NETS = [...FAST, ...SLOW, ...POWER];
+let uid = 0;
+const fresh = p => p + "-x" + (++uid);
+// count: about how many objects. Signal layers Top, Inner 2, Bottom; planes Inner 1 (GND), Inner 3
+// split between GND and P3V3, Inner 4 left without copper (a solid plane).
+function makeProject(count, seed) {
+  const r = rng(seed), d = A.sheet("pcb", "Board"), W = Math.max(60, Math.sqrt(count) * 6), H = W * .6;
+  d.outline = rect(0, 0, W, H);
+  d.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Plane", "Plane", "Signal"]).layers};
+  d.items.push({id: "g1", kind: "polygon", net: "GND", layer: "Inner 1", points: rect(0, 0, W, H)},
+    {id: "g3", kind: "polygon", net: "GND", layer: "Inner 3", points: rect(0, 0, W / 2, H)},
+    {id: "p3", kind: "polygon", net: "P3V3", layer: "Inner 3", points: rect(W / 2 + .4, 0, W, H)},
+    {id: "cut", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(W * .3, H * .3, W * .36, H * .4)},
+    {id: "fill1", kind: "graphic", fill: true, net: "GND", layer: "Inner 2", points: rect(W * .6, H * .6, W * .7, H * .7)});
+  const layers = ["Top", "Inner 2", "Bottom"];
+  // Buses: fast nets side by side 0.25 mm apart, each a few segments, with a via where it changes layer.
+  const buses = Math.max(2, Math.round(count / 120));
+  for (let b = 0; b < buses; b++) {
+    const x0 = r() * (W - 30) + 2, y0 = r() * (H - 8) + 2, len = 8 + r() * 20, L1 = pick(r, layers), L2 = pick(r, layers.filter(l => l !== L1)), nets = [];
+    const pair = pick(r, [["USB_P", "USB_N"], ["ETH_P", "ETH_N"], null]);
+    if (pair) nets.push(...pair);
+    while (nets.length < 4) nets.push(pick(r, [...FAST.slice(0, 4), ...FAST.slice(8), ...SLOW]));
+    nets.forEach((net, k) => {
+      const y = y0 + k * .25, xm = x0 + len * (.4 + r() * .2);
+      d.items.push({id: "b" + b + "t" + k + "a", kind: "track", net, layer: L1, width: .15, points: [[x0, y], [xm - 1, y], [xm, y + .001 * k]]},
+        {id: "b" + b + "v" + k, kind: "via", net, x: xm, y: y + .001 * k, diameter: .45, drill: .2, layer: "Multi", ...(r() < .15 && {fromLayer: L1, toLayer: L2})},
+        {id: "b" + b + "t" + k + "b", kind: "track", net, layer: L2, width: .15, points: [[xm, y + .001 * k], [x0 + len, y]]});
+    });
+  }
+  const make = {
+    track: () => { const x = r() * (W - 10), y = r() * (H - 4); return {id: fresh("t"), kind: "track", net: pick(r, NETS), layer: pick(r, layers), width: pick(r, [.1, .15, .2, .3]), points: [[x, y], [x + 2 + r() * 6, y + (r() - .5) * .2], [x + 4 + r() * 6, y + r() * 2]]}; },
+    via: () => ({id: fresh("v"), kind: "via", net: pick(r, NETS), x: r() * W, y: r() * H, diameter: pick(r, [.45, .6]), drill: .25, layer: "Multi", ...(r() < .1 && {fromLayer: "Top", toLayer: "Inner 2"})}),
+    // A blind via and a buried one 1 mm on, joined on Inner 2: one layer change from Top to Bottom.
+    chain: () => { const x = r() * (W - 10) + 2, y = r() * (H - 4) + 2, net = pick(r, FAST), a = fresh("v"), b = fresh("v");
+      return [{id: fresh("t"), kind: "track", net, layer: "Top", width: .15, points: [[x - 4, y], [x, y]]}, {id: a, kind: "via", net, x, y, diameter: .4, drill: .2, layer: "Multi", fromLayer: "Top", toLayer: "Inner 2"},
+        {id: fresh("t"), kind: "track", net, layer: "Inner 2", width: .15, points: [[x, y], [x + 1, y]]}, {id: b, kind: "via", net, x: x + 1, y, diameter: .4, drill: .2, layer: "Multi", fromLayer: "Inner 2", toLayer: "Bottom"},
+        {id: fresh("t"), kind: "track", net, layer: "Bottom", width: .15, points: [[x + 1, y], [x + 6, y]]}]; },
+    stitch: () => ({id: fresh("s"), kind: "via", net: "GND", x: r() * W, y: r() * H, diameter: .6, drill: .3, layer: "Multi"}),
+    cap: () => ({id: fresh("c"), kind: "part", def: "c0402", ref: "C" + (++uid), value: "100n", x: r() * W, y: r() * H, angle: pick(r, [0, 90]), pinNets: {"1": "GND", "2": "P3V3"}}),
+    header: () => ({id: fresh("j"), kind: "part", def: "tht", ref: "J" + (++uid), value: "J", x: r() * W, y: r() * H, angle: 0, pinNets: {"1": pick(r, ["GND", ...FAST]), "2": pick(r, NETS)}}),
+    pad: () => ({id: fresh("d"), kind: "pad", number: "1", net: pick(r, NETS), layer: "Multi", x: r() * W, y: r() * H, w: 1.2, h: 1.2, shape: "round", drill: .6}),
+    silk: () => { const x = r() * (W - 4), y = r() * (H - 2); return {id: fresh("k"), kind: "graphic", layer: "Silk", width: .15, points: [[x, y], [x + 3, y], [x + 3, y + 1]]}; }};
+  const share = {track: .45, via: .15, stitch: .1, cap: .08, header: .03, pad: .03, silk: .1, chain: .01};
+  for (const [kind, f] of Object.entries(share)) for (let k = 0; k < Math.max(2, Math.round(count * f)); k++) d.items.push(...[make[kind]()].flat());
+  d.items.push({id: "h1", kind: "part", def: "mount", ref: "H1", value: "", x: W * .5, y: H * .5, angle: 0, pinNets: {"1": "GND"}});
+  const p = A.project("Kept"); p.documents = [d]; p.library = library.slice();
+  p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]},
+    {id: "s-eth", name: "ETH", kind: "diff", legs: [{polarity: 1, nets: ["ETH_P"]}, {polarity: -1, nets: ["ETH_N"]}]}]};
+  SG.attach(p);
+  return {project: p, make, W, H};
+}
+
+// A small editor over the undo store, as editor.js uses it, and the editor's insights client.
+function editor(project) {
+  U.reset(); U.touch(project); U.sync(project);
+  const history = [], future = [];
+  return {
+    get project() { return project; },
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
+    derive(fn, touched) { fn(project); U.touch(project, touched); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+  };
+}
+const SI_CHECKS = ["returnPlane", "diffPair", "crosstalk"];
+function client(ed, docOf) {
+  const e = I.engine();
+  return {e, pass() { return drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS})); }};
+}
+const keptOf = (c, doc) => c.e.state(doc.id)?.memo?.get("si.kept") || null;
+
+// ---------------------------------------------------------------- what is compared
+function same(where, res, ed, doc) {
+  const a = res.insights.map(shown), b = I.analyze(ed.project, doc, defs, {checks: SI_CHECKS}).insights.map(shown);
+  if (a.join("\n") === b.join("\n")) return b.length;
+  const as = new Set(a), bs = new Set(b);
+  let at = 0;
+  while (a[at] === b[at]) at++;
+  assert.fail(where + " (" + res.mode + (res.why ? " " + res.why : "") + "): incremental differs from a full pass\n  only incremental: " + a.filter(x => !bs.has(x)).slice(0, 3).join("\n    ") +
+    "\n  only full: " + b.filter(x => !as.has(x)).slice(0, 3).join("\n    ") + "\n  first difference at " + at + ":\n    " + a.slice(at, at + 2).join("\n    ") + "\n  full:\n    " + b.slice(at, at + 2).join("\n    "));
+}
+// A net's result as the checks read it.
+const plain = v => JSON.stringify(v, (k, x) => k === "item" || k === "src" || k === "k" || k === "cell" || k === "sug" ? undefined : x);
+function figures(r) {
+  return {
+    events: plain(r.events.filter(x => x.kind !== "no-reference")),
+    returns: plain(r.returns.filter(x => x.status !== "ok")),
+    crosstalk: plain(r.crosstalk),
+    diff: r.diff ? plain([r.diff.lengthP, r.diff.lengthN, r.diff.skew, r.diff.uncoupledP, r.diff.uncoupledN, r.diff.uncoupled, r.diff.maxUncoupled, r.diff.runs, r.diff.status]) : "null"
+  };
+}
+// Every net the kept analysis calls current, against a fresh analysis of it.
+function kept(where, c, ed, doc) {
+  const K = keptOf(c, doc);
+  if (!K || K.dead) return 0;
+  const s = I.settingsFor(I.check("returnPlane"), {prefs: false}), o = {project: ed.project, returnRadius: s.viaDistance, capRadius: s.capDistance, minVoid: s.minVoid};
+  const ctx = drain(SI.contextSteps(doc, defs, o)), RP = WaffleReturnPath;
+  let n = 0;
+  for (const net of [...ctx.byNet.keys(), ...ctx.viasByNet.keys()]) {
+    const mine = K.result(net);
+    if (!mine) continue;
+    const r = drain(SI.netSteps(ctx, net)), a = figures(mine), b = figures(r);
+    for (const k of Object.keys(a)) if (a[k] !== b[k]) {
+      let at = 0;
+      while (a[k][at] === b[k][at]) at++;
+      at = Math.max(0, at - 200);
+      assert.fail(where + ": the kept " + k + " of " + net + " differs from a fresh analysis (from character " + at + ")\n  kept:  " + a[k].slice(at, at + 500) + "\n  fresh: " + b[k].slice(at, at + 500));
+    }
+    for (const row of mine.returns) if (row.kind === "missing-via") {
+      const want = RP.suggest(ctx, row, {distance: s.viaDistance, outline: doc.outline});
+      assert.equal(JSON.stringify(row.sug), JSON.stringify(want), where + ": the suggested stitching via of " + row.via + " differs from a fresh one");
+    }
+    n++;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- edits
+function ops(B, s) {
+  const doc = () => s.doc, of = k => doc().items.filter(i => i.kind === k), on = (...items) => ({doc: doc(), items}), {make, W, H} = B;
+  const parked = [];
+  const tracks = () => of("track").filter(t => t.points?.length > 1);
+  return [
+    // (Offsets on the bus's pitch as well as off it: two findings of two nets at one place are listed
+    // in the same order whichever pass found them.)
+    ["move track", r => { const t = pick(r, tracks()), dx = (r() - .5) * 2, dy = pick(r, [-.25, .25, -1, 1, 3]) + (r() < .5 ? 0 : r() * .01); s.ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); }, on(t)); return true; }],
+    // A track of another net drawn exactly on another one, and a via exactly on another via.
+    ["add track on another", r => { const o = pick(r, tracks()); const t = {...make.track(), layer: o.layer, net: pick(r, NETS.filter(n => n !== o.net)), width: o.width, points: o.points.map(q => q.slice())}; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, t); }, on(t)); return true; }],
+    // A layer change of another fast net on top of a bus's (its two tracks and its via): two nets'
+    // findings at one place.
+    ["add layer change on another", r => { const v = pick(r, of("via").filter(x => /^b\d+v\d+$/.test(x.id))); if (!v) return false; const k = v.id.replace(/v(\d+)$/, "t$1"), net = pick(r, FAST.filter(n => n !== v.net));
+      const parts = [doc().items.find(i => i.id === k + "a"), v, doc().items.find(i => i.id === k + "b")].filter(Boolean).map(o => ({...JSON.parse(JSON.stringify(o)), id: fresh("c"), net}));
+      s.ed.edit(() => { doc().items.push(...parts); }, on(...parts)); return true; }],
+    ["add via on another", r => { const o = pick(r, of("via")); if (!o) return false; const v = {...make.via(), net: pick(r, NETS.filter(n => n !== o.net)), x: o.x, y: o.y}; s.ed.edit(() => { doc().items.push(v); }, on(v)); return true; }],
+    ["nudge track end", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.points[0] = [t.points[0][0] + (r() - .5) * .4, t.points[0][1] + (r() - .5) * .4]; }, on(t)); return true; }],
+    ["bend track", r => { const t = pick(r, tracks()), k = Math.floor(r() * t.points.length); s.ed.edit(() => { t.points[k] = [t.points[k][0] + (r() - .5) * 3, t.points[k][1] + (r() - .5) * 2]; }, on(t)); return true; }],
+    ["track net", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.net = pick(r, NETS); }, on(t)); return true; }],
+    ["track width", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.width = pick(r, [.1, .15, .2, .5, 1]); }, on(t)); return true; }],
+    ["track layer", r => { const t = pick(r, tracks()); s.ed.edit(() => { t.layer = pick(r, ["Top", "Inner 2", "Bottom"]); }, on(t)); return true; }],
+    ["add track", r => { const t = make.track(); s.ed.edit(() => { doc().items.push(t); }, on(t)); return true; }],
+    ["add track beside a bus", r => { const o = pick(r, tracks().filter(t => FAST.includes(t.net))); if (!o) return false; const t = {...make.track(), layer: o.layer, net: pick(r, NETS), points: o.points.map(q => [q[0], q[1] + pick(r, [-.3, .3, .45]) + (r() < .5 ? 0 : r() * .01)])}; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, t); }, on(t)); return true; }],
+    ["move via", r => { const v = pick(r, of("via")); s.ed.edit(() => { v.x += (r() - .5) * 3; v.y += (r() - .5) * 3; }, on(v)); return true; }],
+    ["move partial via", r => { const v = pick(r, of("via").filter(x => x.fromLayer)); if (!v) return false; s.ed.edit(() => { v.x += pick(r, [-2, -.5, .5, 2, 4]); }, on(v)); return true; }],
+    ["via net and span", r => { const v = pick(r, of("via")); s.ed.edit(() => { v.net = pick(r, NETS); if (r() < .3) { v.fromLayer = "Top"; v.toLayer = pick(r, ["Inner 2", "Bottom"]); } else { delete v.fromLayer; delete v.toLayer; } }, on(v)); return true; }],
+    ["add stitching via", r => { const v = make.stitch(); s.ed.edit(() => { doc().items.push(v); }); return true; }],
+    ["add via", r => { const v = make.via(); s.ed.edit(() => { doc().items.push(v); }, on(v)); return true; }],
+    ["move part", r => { const p = pick(r, of("part")); s.ed.edit(() => { p.x += (r() - .5) * 4; p.y += (r() - .5) * 4; }, on(p)); return true; }],
+    ["part nets", r => { const p = pick(r, of("part")); s.ed.edit(() => { p.pinNets = {...p.pinNets, [pick(r, ["1", "2"])]: pick(r, NETS)}; }, on(p)); return true; }],
+    ["part definition (undeclared)", r => { const p = pick(r, of("part").filter(x => x.def !== "mount")); if (!p) return false; s.ed.edit(() => { p.def = p.def === "tht" ? "c0402" : "tht"; p.ref = (p.def === "tht" ? "J" : "C") + (++uid); }); return true; }],
+    ["add capacitor", r => { const c = make.cap(); s.ed.edit(() => { doc().items.push(c); }, on(c)); return true; }],
+    ["move pad", r => { const d = pick(r, of("pad")); if (!d) return false; s.ed.edit(() => { d.x += (r() - .5) * 3; d.net = pick(r, NETS); }, on(d)); return true; }],
+    ["reshape split", r => { const g = doc().items.find(i => i.id === "g3"); if (!g) return false; const x = W * (.35 + r() * .2); s.ed.edit(() => { g.points = rect(0, 0, x, H); }, on(g)); return true; }],
+    ["move cutout", r => { const c = doc().items.find(i => i.id === "cut"); if (!c) return false; const x = r() * (W - 6), y = r() * (H - 6); s.ed.edit(() => { c.points = rect(x, y, x + 2 + r() * 4, y + 2 + r() * 4); }, on(c)); return true; }],
+    ["filled shape", r => { const f = doc().items.find(i => i.id === "fill1"); if (!f) return false; const x = r() * (W - 8), y = r() * (H - 8); s.ed.edit(() => { f.points = rect(x, y, x + 3 + r() * 5, y + 3 + r() * 5); f.layer = pick(r, ["Inner 2", "Top", "Inner 4"]); }, on(f)); return true; }],
+    ["polygon net", r => { const g = doc().items.find(i => i.id === "p3"); if (!g) return false; s.ed.edit(() => { g.net = g.net === "P3V3" ? "GND" : "P3V3"; }, on(g)); return true; }],
+    ["delete (undeclared)", r => { const o = pick(r, doc().items.filter(i => ["track", "via", "part", "pad"].includes(i.kind))); if (doc().items.length < 40) return false; s.ed.edit(() => { doc().items.splice(doc().items.indexOf(o), 1); }); return true; }],
+    ["remove for later", r => { const o = pick(r, doc().items.filter(i => ["track", "via", "part"].includes(i.kind))); s.ed.edit(() => { doc().items.splice(doc().items.indexOf(o), 1); }, on(o)); parked.push(o); return true; }],
+    ["put back", r => { const o = parked.pop(); if (!o || doc().items.some(i => i.id === o.id)) return false; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, o); }, on(o)); return true; }],
+    ["replace object", r => { const o = pick(r, doc().items.filter(i => ["track", "via"].includes(i.kind))), at = doc().items.indexOf(o), c = JSON.parse(JSON.stringify(o));
+      if (c.points) c.points = c.points.map(q => [q[0] + .3, q[1]]); else c.x += .3;
+      s.ed.edit(() => { doc().items[at] = c; }, on(o, c)); return true; }],
+    ["rename id", r => { const o = pick(r, doc().items.filter(i => ["track", "via", "part"].includes(i.kind))); s.ed.edit(() => { o.id = o.id + "r" + (++uid); }, on(o)); return true; }],
+    ["undo", () => s.ed.go(-1)], ["undo", () => s.ed.go(-1)], ["redo", () => s.ed.go(1)]
+  ];
+}
+// A refill of the planes (a derived change: no object is edited).
+function refill(s) {
+  const stale = PP.inspectCopper(s.doc, defs, {project: s.ed.project}).stale.slice();
+  if (stale.length) s.ed.derive(() => PP.apply(s.doc, defs, {project: s.ed.project, only: stale, derived: true}));
+  return stale.length;
+}
+
+const how = new Map();
+function soak(label, count, seed, steps, {poured = false} = {}) {
+  const B = makeProject(count, seed), ed = editor(B.project), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+  const s = {ed, get doc() { return docOf(); }};
+  if (poured) { for (const i of s.doc.items) if (i.kind === "polygon") i.removeDeadCopper = false; ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); }); }
+  const r = rng(seed * 7 + 1), list = ops(B, s);
+  if (poured) list.push(["refill", () => refill(s) > 0]);
+  let res = c.pass(), most = same(label + " open", res, ed, s.doc), checked = 0;
+  for (let step = 1; step <= steps; step++) {
+    let kind, guard = 0;
+    do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+    const K0 = keptOf(c, s.doc), read0 = K0?.read ?? 0, items = s.doc.items.length;
+    res = c.pass();
+    const where = label + " seed " + seed + " step " + step + " (" + kind[0] + ")", K = keptOf(c, s.doc);
+    const h = how.get(kind[0]) || {incremental: 0, none: 0, full: 0, kept: 0, read: []};
+    how.set(kind[0], h); h[res.mode]++;
+    // An incremental pass the analysis followed reads the objects around the edit, not the board.
+    if (res.mode === "incremental" && K === K0 && K && !K.dead) { h.kept++; h.read.push(K.read - read0); if (count >= 2000 && !/delete|definition|net|span|split|polygon|cutout|filled|refill|undo|redo|rename|replace|put back/.test(kind[0])) assert.ok(K.read - read0 < items / 4, where + ": read " + (K.read - read0) + " objects of " + items); }
+    most = Math.max(most, same(where, res, ed, s.doc));
+    checked += kept(where, c, ed, s.doc);
+  }
+  // What the analysis keeps after the edits is what one started on the final board keeps.
+  const K = keptOf(c, s.doc);
+  if (K && !K.dead) {
+    const fresh = client(ed, docOf);
+    fresh.pass();
+    const a = K.stats(), b = keptOf(fresh, s.doc).stats();
+    for (const k of ["tracks", "vias", "contributions", "sugs", "aggressors", "links", "victimNets", "caps", "drawn", "bigHoles"]) assert.equal(a[k], b[k], label + " seed " + seed + ": kept " + k + " " + a[k] + ", a fresh analysis keeps " + b[k]);
+  }
+  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + most + " insights, " + checked + " kept nets compared");
+  return most;
+}
+
+// ---------------------------------------------------------------- cases the random edits seldom make
+function session(make) {
+  const ed = editor(make()), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+  const s = {ed, c, get doc() { return docOf(); }, on: items => ({doc: docOf(), items})};
+  s.check = where => { const res = c.pass(); same(where, res, ed, s.doc); kept(where, c, ed, s.doc); return res; };
+  return s;
+}
+function plainBoard(items) {
+  const d = A.sheet("pcb", "Board");
+  d.outline = rect(0, 0, 60, 40);
+  d.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Plane", "Plane", "Signal"]).layers};
+  d.items.push({id: "g1", kind: "polygon", net: "GND", layer: "Inner 1", points: rect(0, 0, 60, 40)}, {id: "g3", kind: "polygon", net: "P3V3", layer: "Inner 3", points: rect(0, 0, 60, 40)}, ...items);
+  const p = A.project("Cases"); p.documents = [d]; p.library = library.slice();
+  return p;
+}
+const track = (id, net, layer, points, width = .2) => ({id, kind: "track", net, layer, width, points});
+test("crosstalk a moved aggressor gives is put back in the order the neighbour search meets it", () => {
+  // CLK0 between two slow nets at the same gap: two aggressors of equal coupling, whose order is
+  // the order the search met them in. The first is moved and moved back.
+  const s = session(() => plainBoard([track("a1", "SDA", "Top", [[5, 10.35], [25, 10.35], [45, 10.35]]), track("v", "CLK0", "Top", [[5, 10], [45, 10]]),
+    track("a2", "RESET", "Top", [[5, 9.65], [25, 9.65], [45, 9.65]]), track("a3", "LED_EN", "Top", [[5, 10.7], [45, 10.7]])]));
+  s.check("open");
+  const a1 = s.doc.items.find(i => i.id === "a1");
+  for (const y of [10.4, 10.35]) { s.ed.edit(() => { a1.points = a1.points.map(q => [q[0], y]); }, s.on([a1])); s.check("aggressor at " + y); }
+  s.ed.edit(() => { a1.points[2] = [44, 10.35]; }, s.on([a1])); s.check("aggressor shortened");
+  s.ed.go(-1); s.check("undo");
+});
+test("a crosstalk finding names the nearest segment of its aggressor, whichever of the aggressor's tracks that is", () => {
+  const s = session(() => plainBoard([track("x", "CLK0", "Top", [[5, 10], [45, 10]]), track("y", "CLK1", "Top", [[5, 10.3], [45, 10.3]])]));
+  let res = s.check("open");
+  assert.ok(res.insights.some(x => x.check === "crosstalk"), "the pair is found");
+  // A short piece of CLK1 across the run: it couples with nothing, and is nearer than the run.
+  const z = track("z", "CLK1", "Top", [[25, 9.5], [25, 10.8]], .1);
+  s.ed.edit(() => { s.doc.items.push(z); }, s.on([z]));
+  res = s.check("a piece of the aggressor across the run");
+  assert.ok(res.insights.some(x => x.check === "crosstalk" && x.objects.includes("z")), "the finding names the nearer piece");
+  s.ed.edit(() => { z.points = [[40, 9.5], [40, 10.8]]; }, s.on([z])); s.check("moved along");
+  s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(z), 1); }, s.on([z])); s.check("removed");
+});
+test("a via's rows read again after the copper under its track changed read the track's pieces as they are", () => {
+  // CLK1 changes from Top to Inner 2 at v1, both over planes; a GND via 1 mm off stitches it. The via
+  // is read again when the GND via moves (its tracks' pieces are kept with the net), then the plane
+  // under the Top track's end is cut back (the track is read again, the via with it), then the GND
+  // via moves again (the via alone is read again, from the pieces kept for its tracks).
+  const s = session(() => plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK1", "Inner 2", [[20, 10], [40, 10]]), {id: "s1", kind: "via", net: "GND", x: 20, y: 11, diameter: .6, drill: .3, layer: "Multi"}]));
+  s.check("open");
+  const s1 = s.doc.items.find(i => i.id === "s1");
+  s.ed.edit(() => { s1.x = 20.3; }, s.on([s1])); s.check("the stitching via moved");
+  const g1 = s.doc.items.find(i => i.id === "g1"), all = g1.points;
+  s.ed.edit(() => { g1.points = rect(0, 0, 15, 40); }, s.on([g1])); let res = s.check("the plane cut back from under the track's end");
+  const rows = () => res.insights.filter(x => x.check === "returnPlane" && x.objects.includes("v1")).map(x => x.message).join();
+  const cut = rows();
+  s.ed.edit(() => { s1.x = 20.6; }, s.on([s1])); res = s.check("the stitching via moved again");
+  assert.equal(rows(), cut, "the via reads the track over the void");
+  s.ed.edit(() => { g1.points = all; }, s.on([g1])); s.check("the plane put back");
+  s.ed.edit(() => { s1.x = 20.2; }, s.on([s1])); s.check("the stitching via moved once more");
+});
+test("partial vias in a chain are read as one layer change, as the chain gains and loses a via", () => {
+  // CLK2 goes Top → Inner 2 through a blind via and on to Bottom through a buried one 1 mm away,
+  // joined on Inner 2: one layer change Top → Bottom, read at the chain's first via.
+  const s = session(() => plainBoard([track("t1", "CLK2", "Top", [[5, 10], [20, 10]]),
+    {id: "b1", kind: "via", net: "CLK2", x: 20, y: 10, diameter: .4, drill: .2, layer: "Multi", fromLayer: "Top", toLayer: "Inner 2"},
+    track("t2", "CLK2", "Inner 2", [[20, 10], [21, 10]]),
+    {id: "b2", kind: "via", net: "CLK2", x: 21, y: 10, diameter: .4, drill: .2, layer: "Multi", fromLayer: "Inner 2", toLayer: "Bottom"},
+    track("t3", "CLK2", "Bottom", [[21, 10], [40, 10]]),
+    {id: "b3", kind: "via", net: "CLK2", x: 30, y: 20, diameter: .4, drill: .2, layer: "Multi", fromLayer: "Inner 2", toLayer: "Bottom"}]));
+  s.check("open");
+  const b2 = s.doc.items.find(i => i.id === "b2"), t2 = s.doc.items.find(i => i.id === "t2"), t3 = s.doc.items.find(i => i.id === "t3"), b3 = s.doc.items.find(i => i.id === "b3");
+  s.ed.edit(() => { b2.x = 26; t2.points = [[20, 10], [26, 10]]; t3.points = [[26, 10], [40, 10]]; }, s.on([b2, t2, t3])); s.check("the buried via out of the staggered reach");
+  s.ed.edit(() => { b3.x = 21.5; b3.y = 10.5; }, s.on([b3])); s.check("another buried via comes within reach of the blind one");
+  s.ed.go(-1); s.check("undo"); s.ed.go(-1); s.check("undo"); s.ed.go(1); s.check("redo");
+});
+test("a suggested stitching via moves when a track comes where it was suggested", () => {
+  // CLK3 changes from Top (over GND on Inner 1) to Bottom (over GND on Inner 4) with no stitching via near.
+  const s = session(() => { const p = plainBoard([track("t1", "CLK3", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK3", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK3", "Bottom", [[20, 10], [40, 10]])]); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)}); return p; });
+  let res = s.check("open");
+  const fix = () => res.insights.find(x => x.check === "returnPlane" && x.objects.includes("v1") && x.fix)?.fix.preview.at;
+  const before = fix();
+  assert.ok(before, "a stitching via is suggested");
+  const t = track("t9", "SDA", "Top", [[before[0], 5], [before[0], 15]], .15);
+  s.ed.edit(() => { s.doc.items.push(t); }, s.on([t]));
+  res = s.check("a track where the via was suggested");
+  assert.notDeepEqual(fix(), before, "the suggestion keeps clear of the track");
+  s.ed.go(-1); res = s.check("undo");
+  assert.deepEqual(fix(), before);
+});
+test("a suggested stitching via moves when the track over its site leaves the reference net, in place", () => {
+  // As above; a GND track (the reference: it keeps no site out) crosses the suggested site, then
+  // becomes SDA where it is, and keeps the site out; then GND again.
+  const s = session(() => { const p = plainBoard([track("t1", "CLK3", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK3", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK3", "Bottom", [[20, 10], [40, 10]])]); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)}); return p; });
+  let res = s.check("open");
+  const fix = () => res.insights.find(x => x.check === "returnPlane" && x.objects.includes("v1") && x.fix)?.fix.preview.at;
+  const before = fix();
+  assert.ok(before, "a stitching via is suggested");
+  const t = track("t9", "GND", "Top", [[before[0], 5], [before[0], 15]], .15);
+  s.ed.edit(() => { s.doc.items.push(t); }, s.on([t]));
+  res = s.check("a GND track over the site");
+  assert.deepEqual(fix(), before, "the reference's own copper keeps the site");
+  s.ed.edit(() => { t.net = "SDA"; }, s.on([t]));
+  res = s.check("the track now SDA");
+  assert.notDeepEqual(fix(), before, "the suggestion keeps clear of the track");
+  s.ed.edit(() => { t.net = "GND"; }, s.on([t]));
+  res = s.check("GND again");
+  assert.deepEqual(fix(), before);
+});
+test("suggested stitching vias near edits, wherever the edit lies within their reach, as vias come and go", () => {
+  // Four layer changes with no stitching via near, each with a suggestion. Seeded short tracks of
+  // another net put in, moved and taken out around the suggested sites (in the site's cell and in
+  // cells next to it, within the suggestion's reach); vias moved away, taken out and put back.
+  const s = session(() => {
+    const items = [];
+    ["CLK0", "CLK1", "CLK2", "CLK3"].forEach((net, k) => {
+      const x = 12 + 11 * k, y = 8 + 7 * (k & 1);
+      items.push(track(net + "a", net, "Top", [[x - 8, y], [x, y]]), {id: "v" + k, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"}, track(net + "b", net, "Bottom", [[x, y], [x + 8, y]]));
+    });
+    const p = plainBoard(items); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)}); return p;
+  });
+  let res = s.check("open");
+  const r = rng(11), parked = [], added = [];
+  const sites = () => res.insights.filter(x => x.check === "returnPlane" && x.fix?.preview?.at).map(x => x.fix.preview.at);
+  for (let step = 0; step < (quick ? 24 : 60); step++) {
+    const x = r(), here = sites();
+    if (x < .4 && here.length) {
+      const at = pick(r, here), dx = (r() - .5) * 3, dy = (r() - .5) * 3, t = track(fresh("t"), "SDA", "Top", [[at[0] + dx, at[1] + dy - .6], [at[0] + dx, at[1] + dy + .6]], .15);
+      s.ed.edit(() => { s.doc.items.push(t); }, s.on([t])); added.push(t);
+      res = s.check("step " + step + " (a track near a site)");
+    } else if (x < .6 && added.length) {
+      const t = pick(r, added), dx = (r() - .5) * 2;
+      s.ed.edit(() => { t.points = t.points.map(q => [q[0] + dx, q[1]]); }, s.on([t]));
+      res = s.check("step " + step + " (a track moved)");
+    } else if (x < .72 && added.length) {
+      const t = added.splice(Math.floor(r() * added.length), 1)[0];
+      s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(t), 1); }, s.on([t]));
+      res = s.check("step " + step + " (a track taken out)");
+    } else if (x < .84) {
+      const vs = s.doc.items.filter(i => i.kind === "via");
+      if (!vs.length) continue;
+      const v = pick(r, vs);
+      s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(v), 1); }, s.on([v])); parked.push(v);
+      res = s.check("step " + step + " (via " + v.id + " taken out)");
+    } else if (parked.length) {
+      const v = parked.pop();
+      s.ed.edit(() => { s.doc.items.push(v); }, s.on([v]));
+      res = s.check("step " + step + " (via " + v.id + " put back)");
+    } else {
+      const v = pick(r, s.doc.items.filter(i => i.kind === "via")), dx = (r() - .5) * 2;
+      s.ed.edit(() => { v.x += dx; }, s.on([v]));
+      res = s.check("step " + step + " (via " + v.id + " moved)");
+    }
+  }
+});
+test("a coupling worked out for one pair of widths is the one a fresh analysis works out, whichever pair asked first", () => {
+  // CLK0 (0.15 mm) beside SDA (0.15 mm), CLK1 (0.1 mm) beside RESET (0.2 mm): the same mean width
+  // and gap, one of them as 0.15000000000000002. The pair that asked first goes.
+  const s = session(() => plainBoard([track("c0", "CLK0", "Top", [[5, 10], [45, 10]], .15), track("s0", "SDA", "Top", [[5, 10.4], [45, 10.4]], .15),
+    track("c1", "CLK1", "Top", [[5, 20], [45, 20]], .1), track("r1", "RESET", "Top", [[5, 20.4], [45, 20.4]], .2)]));
+  s.check("open");
+  // CLK1 read on its own, in a context of its own: the coupling it asks first is its own.
+  const alone = where => {
+    const st = I.settingsFor(I.check("returnPlane"), {prefs: false}), ctx = drain(SI.contextSteps(s.doc, defs, {project: s.ed.project, returnRadius: st.viaDistance, capRadius: st.capDistance, minVoid: st.minVoid}));
+    assert.equal(figures(keptOf(s.c, s.doc).result("CLK1")).crosstalk, figures(drain(SI.netSteps(ctx, "CLK1"))).crosstalk, where + ": CLK1's crosstalk read alone");
+  };
+  alone("open");
+  const s0 = s.doc.items.find(i => i.id === "s0");
+  s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(s0), 1); }, s.on([s0])); s.check("the first pair's aggressor removed"); alone("the first pair's aggressor removed");
+  s.ed.go(-1); s.check("undo");
+});
+test("a pass that stops before it ends: what it worked out with an edit since undone is read again", () => {
+  // A GND stitching via comes within reach of CLK3's layer change in one step; a pass works the
+  // change out and stops; the via is moved away; the next pass starts from where the last pass
+  // that ended stood.
+  const s = session(() => { const p = plainBoard([track("t1", "CLK3", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK3", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK3", "Bottom", [[20, 10], [40, 10]]), {id: "sv", kind: "via", net: "GND", x: 30, y: 30, diameter: .6, drill: .3, layer: "Multi"},
+    {id: "pg", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(30, 25, 40, 35)}]); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 25, 40)}); return p; });
+  let res = s.check("open");
+  const sv = s.doc.items.find(i => i.id === "sv"), pg = s.doc.items.find(i => i.id === "pg");
+  const stop = () => { const it = s.c.e.update(s.ed.project, s.doc, defs, {store: U}, {prefs: false, checks: SI_CHECKS}); let r; do r = it.next(); while (!r.done && !(r.value?.phase === "check" && r.value.id === "crosstalk")); return r.done; };
+  s.ed.edit(() => { sv.x = 21; sv.y = 10.5; pg.points = rect(15, 5, 25, 15); }, s.on([sv, pg]));
+  assert.equal(stop(), false, "the pass stopped before it ended");
+  s.ed.edit(() => { sv.x = 50; sv.y = 35; pg.points = rect(45, 25, 55, 35); }, s.on([sv, pg]));
+  res = s.check("moved away after a pass that stopped");
+  assert.ok(res.insights.some(x => x.check === "returnPlane" && x.objects.includes("v1") && /stitching via/.test(x.message)), "the layer change needs its stitching via again");
+  s.ed.edit(() => { sv.x = 21; sv.y = 10.5; }, s.on([sv])); stop(); stop();
+  s.ed.go(-1); s.check("undone after two passes that stopped");
+});
+test("wide tracks: a moved aggressor finds the victims its coupling reaches, edge to edge", () => {
+  const s = session(() => plainBoard([track("v", "CLK0", "Top", [[5, 10], [45, 10]], 1), track("a", "SDA", "Top", [[5, 11.2], [45, 11.2]], 1)]));
+  let res = s.check("open");
+  const a = s.doc.items.find(i => i.id === "a");
+  for (const y of [11.25, 11.3, 11.2]) { s.ed.edit(() => { a.points = a.points.map(q => [q[0], y]); }, s.on([a])); res = s.check("aggressor at " + y); }
+});
+test("a pair's pieces are split where the partner's segments end, as far as the partner search reaches", () => {
+  // USB_P runs beside USB_N to x = 20, then alone but for a wide piece of USB_N from 30 to 35,
+  // coupled edge to edge though its centre line is 0.6 mm off.
+  const s = session(() => { const p = plainBoard([track("p", "USB_P", "Top", [[5, 10], [45, 10]], .5), track("n1", "USB_N", "Top", [[5, 10.3], [20, 10.3], [20, 12.5], [45, 12.5]]),
+    track("n2", "USB_N", "Top", [[30, 10.6], [35, 10.6]], .5)]);
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; });
+  let res = s.check("open");
+  assert.ok(res.insights.some(x => x.check === "diffPair"), "the pair is found uncoupled");
+  const p = s.doc.items.find(i => i.id === "p");
+  for (const x of [46, 45]) { s.ed.edit(() => { p.points = [[5, 10], [x, 10]]; }, s.on([p])); s.check("positive net to " + x); }
+  // A cutout in the plane under it: the positive net's pieces are read again, and nothing else of it.
+  const cut = {id: "cut", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(24, 9, 26, 11)};
+  s.ed.edit(() => { s.doc.items.push(cut); }, s.on([cut])); s.check("a cutout under the pair");
+  s.ed.edit(() => { cut.points = rect(36, 9, 38, 11); }, s.on([cut])); s.check("the cutout moved along");
+});
+test("a pair beside a meandering partner: a moved segment re-reads the partner's segments that read it, and they equal a fresh analysis", () => {
+  // USB_N meanders beside USB_P in two-point tracks (bumps of 0.6 mm every 1.5 mm), with a run on
+  // Bottom under it; seeded nudges of either leg's segments, along, across, onto the other layer
+  // and back (the partner's segments that read a segment: its layer, an end along it, or parallel
+  // within the gap limit).
+  const s = session(() => {
+    const items = [track("p0", "USB_P", "Top", [[5, 10], [20, 10]], .15), track("p1", "USB_P", "Top", [[20, 10], [40, 10]], .15), track("pb", "USB_P", "Bottom", [[5, 11], [40, 11]], .15)];
+    let x = 5, k = 0;
+    while (x < 39) {
+      const y = 10.3 + (k & 1 ? .6 : 0);
+      items.push(track("m" + k + "a", "USB_N", "Top", [[x, y], [x + 1.5, y]], .15), track("m" + k + "b", "USB_N", "Top", [[x + 1.5, y], [x + 1.5, k & 1 ? 10.3 : 10.9]], .15));
+      x += 1.5; k++;
+    }
+    items.push(track("nb", "USB_N", "Bottom", [[5, 11.3], [40, 11.3]], .15));
+    const p = plainBoard(items);
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; });
+  s.check("open");
+  const r = rng(5), legs = s.doc.items.filter(i => i.kind === "track" && /^USB/.test(i.net));
+  for (let step = 0; step < (quick ? 16 : 40); step++) {
+    const t = pick(r, legs), k = Math.floor(r() * t.points.length), how = pick(r, ["along", "across", "layer", "end"]);
+    s.ed.edit(() => {
+      if (how === "along") t.points[k] = [t.points[k][0] + (r() - .5) * 2, t.points[k][1]];
+      else if (how === "across") t.points[k] = [t.points[k][0], t.points[k][1] + pick(r, [-.3, -.05, .05, .3])];
+      else if (how === "layer") t.layer = t.layer === "Top" ? "Bottom" : "Top";
+      else t.points = t.points.map(q => [q[0] + pick(r, [-1.5, 1.5]), q[1]]);
+    }, s.on([t]));
+    s.check("step " + step + " (" + how + " " + t.id + ")");
+  }
+  s.ed.go(-1); s.check("undo"); s.ed.go(-1); s.check("undo"); s.ed.go(1); s.check("redo");
+  // A run of the positive net moved across the meander as a whole: its ends fall along few of the
+  // partner's segments; the others read it as a parallel segment within (or out of) the gap limit.
+  const p0 = s.doc.items.find(i => i.id === "p0");
+  for (const dy of [.35, .6, -.95, 0]) { s.ed.edit(() => { p0.layer = "Top"; p0.points = [[5, 10 + dy], [20, 10 + dy]]; }, s.on([p0])); s.check("the run at " + (10 + dy)); }
+});
+test("a pair's walk is spliced as its tracks' ends move: an end detached and joined again, a branch, a loop made and broken", () => {
+  // Each leg a chain of tracks with a gap where they part (uncoupled runs along the walk). Each edit
+  // reads the leg's walk again from the places kept; the pair's lengths and runs equal a fresh
+  // analysis after each.
+  const s = session(() => {
+    const items = [];
+    for (const [net, y] of [["ETH_P", 10], ["ETH_N", 10.35]]) for (let k = 0; k < 6; k++) { const dy = k === 3 && net === "ETH_N" ? 1.5 : 0; items.push(track(net[4] + k, net, "Top", [[5 + 5 * k, y + dy], [10 + 5 * k, y + dy]], .15)); }
+    const p = plainBoard(items);
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-eth", name: "ETH", kind: "diff", legs: [{polarity: 1, nets: ["ETH_P"]}, {polarity: -1, nets: ["ETH_N"]}]}]}; SG.attach(p); return p; });
+  s.check("open");
+  const K = keptOf(s.c, s.doc), at = id => s.doc.items.find(i => i.id === id), before = {...K.walks};
+  const edit = (where, id, f) => { const t = at(id); s.ed.edit(() => f(t), s.on([t])); s.check(where); };
+  edit("an end detached", "P2", t => { t.points[1] = [t.points[1][0] - 1, t.points[1][1] + .4]; });
+  edit("joined again", "P2", t => { t.points[1] = [20, 10]; });
+  edit("a whole track moved off its neighbours", "P4", t => { t.points = t.points.map(q => [q[0], q[1] - .8]); });
+  edit("and back between them", "P4", t => { t.points = t.points.map(q => [q[0], q[1] + .8]); });
+  edit("a branch from a junction", "P5", t => { t.points = [[25, 10], [28, 12]]; });
+  edit("a loop made", "P5", t => { t.points = [[25, 10], [27, 12], [5, 12], [5, 10]]; });
+  edit("the loop broken", "P5", t => { t.points = [[25, 10], [27, 12], [5, 12], [5.5, 10.2]]; });
+  edit("a segment folded away", "P1", t => { t.points = [t.points[0], t.points[0].slice(), t.points[1]]; });
+  edit("a point added", "N0", t => { t.points = [t.points[0], [7.5, 10.35], t.points[1]]; });
+  edit("the partner's end that left the pair", "N3", t => { t.points[0] = [20, 10.35]; });
+  for (let k = 0; k < 3; k++) { s.ed.go(-1); s.check("undo " + k); }
+  for (let k = 0; k < 3; k++) { s.ed.go(1); s.check("redo " + k); }
+  assert.ok(K.walks.again - before.again >= 10, "the walks read again from the places kept: " + JSON.stringify(K.walks));
+});
+test("a pair's uncoupled runs read again around the tracks an edit changed, and its lengths taken apart and put together, equal a fresh analysis", () => {
+  // USB_N in short tracks beside USB_P, some pulled away (uncoupled runs of one or more tracks, on
+  // both nets); seeded edits pull a track away or back, slide it along, split a run or join two,
+  // change its layer, take it out and put it back. After each, the kept pair (lengths, uncoupled
+  // lengths, runs) equals a fresh analysis, and most passes read only the runs around the edit.
+  const s = session(() => {
+    const items = [];
+    for (let k = 0; k < 16; k++) {
+      const x = 4 + 2.5 * k, off = [3, 4, 9, 12, 13].includes(k) ? 1.2 : 0;
+      items.push(track("q" + k, "USB_P", "Top", [[x, 10], [x + 2.5, 10]], .15), track("n" + k, "USB_N", "Top", [[x, 10.35 + off], [x + 2.5, 10.35 + off]], .15));
+    }
+    const p = plainBoard(items);
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; });
+  s.check("open");
+  const K = keptOf(s.c, s.doc), before = {...K.pairs}, r = rng(17), parked = [];
+  // (the kept sums, whole picometres, equal those of a fresh analysis exactly: its runs' lengths and
+  // the nets' segments, each rounded to a picometre and summed)
+  const pm = x => Math.round(x * 1e9);
+  let summed = 0;
+  const sums = where => {
+    const mine = K.pairSums("USB_P");
+    if (!mine) return;
+    summed++;
+    const st = I.settingsFor(I.check("returnPlane"), {prefs: false}), ctx = drain(SI.contextSteps(s.doc, defs, {project: s.ed.project, returnRadius: st.viaDistance, capRadius: st.capDistance, minVoid: st.minVoid}));
+    const d = drain(SI.netSteps(ctx, "USB_P")).diff, len = n => (ctx.byNet.get(n) || []).reduce((t, x) => t + pm(x.len), 0), unc = role => d.runs.filter(x => x.role === role).reduce((t, x) => t + pm(x.length), 0);
+    assert.deepEqual(mine, {lp: len("USB_P"), ln: len("USB_N"), uncP: unc("P"), uncN: unc("N")}, where + ": the kept sums in pm");
+  };
+  for (let step = 0; step < (quick ? 30 : 90); step++) {
+    const legs = s.doc.items.filter(i => i.kind === "track" && /^USB/.test(i.net)), how = pick(r, ["away", "back", "along", "layer", "out", "in", "end"]);
+    if (how === "in") { if (!parked.length) continue; const t = parked.pop(); s.ed.edit(() => { s.doc.items.push(t); }, s.on([t])); s.check("step " + step + " (" + t.id + " put back)"); continue; }
+    const t = pick(r, legs);
+    if (how === "out") { s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(t), 1); }, s.on([t])); parked.push(t); s.check("step " + step + " (" + t.id + " taken out)"); continue; }
+    s.ed.edit(() => {
+      if (how === "away") t.points = t.points.map(q => [q[0], q[1] + (t.net === "USB_N" ? 1.2 : -1.2)]);
+      else if (how === "back") t.points = t.points.map(q => [q[0], t.net === "USB_N" ? 10.35 : 10]);
+      else if (how === "along") t.points = t.points.map(q => [q[0] + pick(r, [-.4, .4]), q[1]]);
+      else if (how === "layer") t.layer = t.layer === "Top" ? "Bottom" : "Top";
+      else t.points[1] = [t.points[1][0] + pick(r, [-.6, .6]), t.points[1][1]];
+    }, s.on([t]));
+    s.check("step " + step + " (" + how + " " + t.id + ")");
+    sums("step " + step);
+  }
+  for (let k = 0; k < 4; k++) { s.ed.go(-1); s.check("undo " + k); }
+  for (let k = 0; k < 4; k++) { s.ed.go(1); s.check("redo " + k); }
+  assert.ok(summed >= (quick ? 20 : 60), "the kept sums compared " + summed + " times");
+  console.log("  pair runs kept, read again around edits, read whole: " + (K.pairs.kept - before.kept) + ", " + (K.pairs.again - before.again) + ", " + (K.pairs.whole - before.whole));
+  assert.ok(K.pairs.again - before.again >= (quick ? 8 : 25), "the runs read again around the edits: " + JSON.stringify(K.pairs) + " walks " + JSON.stringify(K.walks));
+});
+test("a via read again keeps its suggested stitching via while its rows read alike, and the suggestion equals a fresh one", () => {
+  // CLK3 changes from Top to Bottom with no stitching via near; a via of another net comes within the
+  // return radius (its rows are read again: alike) and goes; a stitching via comes near (unlike).
+  const s = session(() => { const p = plainBoard([track("t1", "CLK3", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK3", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK3", "Bottom", [[20, 10], [40, 10]])]); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)}); return p; });
+  let res = s.check("open");
+  const fix = () => res.insights.find(x => x.check === "returnPlane" && x.objects.includes("v1") && x.fix)?.fix.preview.at;
+  const before = fix();
+  assert.ok(before, "a stitching via is suggested");
+  const away = [Math.sign(20 - before[0]) || 1, Math.sign(10 - before[1]) || 1], o = {id: "o1", kind: "via", net: "SDA", x: 20 + .9 * away[0], y: 10 + .9 * away[1], diameter: .45, drill: .2, layer: "Multi"};
+  s.ed.edit(() => { s.doc.items.push(o); }, s.on([o])); res = s.check("a via of another net within the return radius");
+  s.ed.edit(() => { o.x += .4; }, s.on([o])); res = s.check("moved");
+  const g = {id: "s1", kind: "via", net: "GND", x: 21, y: 11, diameter: .6, drill: .3, layer: "Multi"};
+  s.ed.edit(() => { s.doc.items.push(g); }, s.on([g])); res = s.check("a stitching via near");
+  s.ed.go(-1); res = s.check("undo");
+  assert.deepEqual(fix(), before);
+  s.ed.go(-1); s.ed.go(-1); res = s.check("undo twice");
+  assert.deepEqual(fix(), before);
+  // A via of another net where the stitching via was suggested: the rows read alike, the suggestion moves.
+  const q = {id: "q1", kind: "via", net: "SDA", x: before[0], y: before[1], diameter: .45, drill: .2, layer: "Multi"};
+  s.ed.edit(() => { s.doc.items.push(q); }, s.on([q])); res = s.check("a via where the stitching via was suggested");
+  assert.notDeepEqual(fix(), before, "the suggestion keeps clear of the via");
+  s.ed.go(-1); res = s.check("undo");
+  // A cutout in the plane under the layer change, and one in the plane on the other side, moved
+  // about: the via's rows are read again with other references.
+  const cut = {id: "cut1", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(18, 8, 22, 12)};
+  s.ed.edit(() => { s.doc.items.push(cut); }, s.on([cut])); res = s.check("a cutout under the via");
+  s.ed.edit(() => { cut.points = rect(19.5, 9.5, 20.5, 10.5); }, s.on([cut])); res = s.check("a small cutout at the via");
+  s.ed.edit(() => { cut.layer = "Inner 4"; }, s.on([cut])); res = s.check("the cutout on the other side");
+  s.ed.edit(() => { cut.points = rect(16, 6, 24, 14); }, s.on([cut])); res = s.check("a wide cutout on the other side");
+  s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(cut), 1); }, s.on([cut])); res = s.check("the cutout removed");
+  // The layer change moved: its rows read differently, and so does its suggestion.
+  const v1 = s.doc.items.find(i => i.id === "v1"), t1 = s.doc.items.find(i => i.id === "t1"), t2 = s.doc.items.find(i => i.id === "t2");
+  s.ed.edit(() => { v1.x = 24; t1.points = [[5, 10], [24, 10]]; t2.points = [[24, 10], [40, 10]]; }, s.on([v1, t1, t2])); res = s.check("the layer change moved along");
+  assert.notDeepEqual(fix(), before);
+});
+test("crosstalk between tracks on two signal layers next to each other (broadside), as either moves", () => {
+  // Top and Inner 1 are both signal layers: CLK0 on Top over SDA on Inner 1, 0.1 mm aside.
+  const s = session(() => { const p = plainBoard([track("c", "CLK0", "Top", [[5, 10], [45, 10]]), track("d", "SDA", "Inner 1", [[5, 10.1], [45, 10.1]]), track("e", "RESET", "Inner 2", [[5, 10.1], [45, 10.1]])]);
+    p.documents[0].stackup = {version: 1, layers: S.build(["Signal", "Signal", "Plane", "Signal", "Plane", "Signal"]).layers}; p.documents[0].items = p.documents[0].items.filter(i => i.id !== "g1"); return p; });
+  let res = s.check("open");
+  assert.ok(res.insights.some(x => x.check === "crosstalk"), "the broadside pair is found");
+  const c = s.doc.items.find(i => i.id === "c"), d = s.doc.items.find(i => i.id === "d");
+  for (const y of [10.3, 10.05, 12]) { s.ed.edit(() => { d.points = d.points.map(q => [q[0], y]); }, s.on([d])); res = s.check("the victim on Inner 1 at " + y); }
+  for (const y of [12.1, 10]) { s.ed.edit(() => { c.points = c.points.map(q => [q[0], y]); }, s.on([c])); res = s.check("the aggressor on Top at " + y); }
+  s.ed.go(-1); s.check("undo");
+});
+test("a part that joins a pair's next stage makes the stage's nets fast for the checks", () => {
+  // R1 and R2 join USB_P to LINE_A and USB_N to LINE_B (a series stage) once their pins say so;
+  // LINE_A then changes layer with no stitching via near, a finding of a fast net only.
+  const two = {id: "r0402", name: "0402", prefix: "R", footprint: {shapes: [], pads: [{number: "1", x: -.5, y: 0, w: .5, h: .6, shape: "rect"}, {number: "2", x: .5, y: 0, w: .5, h: .6, shape: "rect"}]}};
+  defs.set(two.id, two);
+  const s = session(() => { const p = plainBoard([track("p", "USB_P", "Top", [[5, 10], [20, 10]]), track("n", "USB_N", "Top", [[5, 10.3], [20, 10.3]]),
+    track("a1", "LINE_A", "Top", [[22, 10], [30, 10]]), {id: "va", kind: "via", net: "LINE_A", x: 30, y: 10, diameter: .6, drill: .3, layer: "Multi"}, track("a2", "LINE_A", "Bottom", [[30, 10], [45, 10]]),
+    track("b1", "LINE_B", "Top", [[22, 20], [45, 20]]),
+    {id: "r1", kind: "part", def: "r0402", ref: "R1", value: "0R", x: 21, y: 10, angle: 0, pinNets: {"1": "USB_P", "2": "LED_EN"}}, {id: "r2", kind: "part", def: "r0402", ref: "R2", value: "0R", x: 21, y: 11, angle: 0, pinNets: {"1": "USB_N", "2": "RESET"}}]);
+    p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 60, 40)});
+    p.library = [...p.library, two];
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; });
+  const fast = res => res.insights.some(x => x.check === "returnPlane" && x.objects.includes("va"));
+  assert.ok(!fast(s.check("open")), "LINE_A is not read as fast");
+  const r1 = s.doc.items.find(i => i.id === "r1"), r2 = s.doc.items.find(i => i.id === "r2");
+  s.ed.edit(() => { r1.pinNets = {"1": "USB_P", "2": "LINE_A"}; r2.pinNets = {"1": "USB_N", "2": "LINE_B"}; }, s.on([r1, r2]));
+  assert.ok(fast(s.check("the stage joined")), "LINE_A is read as a pair's net");
+  s.ed.go(-1); assert.ok(!fast(s.check("undo")));
+});
+
+test("Efficiency mode: the heavy pass after skipped ones reads what the edits changed, not the board", () => {
+  const B = makeProject(600, 77), ed = editor(B.project), docOf = () => ed.project.documents[0], e = I.engine();
+  const s = {ed, get doc() { return docOf(); }}, pass = heavy => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS, skipHeavy: !heavy}));
+  pass(true);
+  const K = e.state(s.doc.id).memo.get("si.kept"), r = rng(78), list = ops(B, s).filter(([k]) => /track|via|part|undo|redo/.test(k));
+  for (let step = 1; step <= (quick ? 12 : 36); step++) {
+    let kind, guard = 0;
+    do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+    const res = pass(step % 3 === 0);
+    if (step % 3) continue;
+    same("efficient step " + step + " (" + kind[0] + ")", res, ed, s.doc);
+    assert.equal(e.state(s.doc.id).memo.get("si.kept"), K, "step " + step + ": the analysis followed the skipped passes");
+  }
+});
+const steps = quick ? 20 : 60, seeds = n => Array.from({length: (quick ? 1 : n) + +(process.env.SEEDS || 0)}, (_, i) => i + 1);
+test("a small board: the kept analysis equals a fresh one after every random edit", () => {
+  let most = 0;
+  for (const seed of seeds(4)) most = Math.max(most, soak("small", 300, seed, steps));
+  assert.ok(most > 3, "the board has findings to compare");
+});
+test("a small board with poured planes and refills", () => {
+  for (const seed of seeds(2)) soak("poured", 250, 50 + seed, steps, {poured: true});
+});
+test("a board of thousands of objects", () => {
+  for (const seed of seeds(2)) soak("large", quick ? 2500 : 4000, 100 + seed, quick ? 15 : 30);
+});
+
+console.log("how each kind of edit reached the analysis (incremental / none / full; passes it followed; median objects read):");
+for (const [kind, h] of [...how].sort()) {
+  const read = h.read.sort((a, b) => a - b), med = read.length ? read[read.length >> 1] : "-";
+  console.log("  " + kind.padEnd(30) + " incremental " + String(h.incremental).padStart(3) + "  none " + String(h.none).padStart(2) + "  full " + String(h.full).padStart(2) + "  followed " + String(h.kept).padStart(3) + "  read " + med);
+}
+console.log(passed + " kept signal-integrity tests passed");

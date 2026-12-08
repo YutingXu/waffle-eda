@@ -10,6 +10,119 @@ globalThis.WaffleConnectivity = (() => {
   const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
   const dist2=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2;
   const compareKey=(a,b)=>cmp(a.key,b.key);
+  // A point of an entity an airwire may end at. Its id and label are its entity's, and its key (the
+  // entity's key and its place among the entity's anchors) is made when it is first read: most
+  // anchors never end an airwire.
+  class Anchor{
+    constructor(e,at,n){this.e=e;this.at=at;this.n=n;this.text=undefined;}
+    get id(){return this.e.id;}
+    get label(){return this.e.label;}
+    get key(){return this.text??=this.e.key+"/"+this.n;}
+  }
+  // Entities in a stable order: by key, then by place among the entities of their object (k), then by
+  // label and first anchor. Entities that compare equal report the same in a short (its ids, labels
+  // and points), so a short does not depend on the order the board lists or a pass visits them.
+  function order(a,b){
+    if(a===b)return 0;
+    if(a.key!==b.key)return a.key<b.key?-1:1;
+    if(a.k!==b.k)return a.k-b.k;
+    if(a.label!==b.label)return a.label<b.label?-1:1;
+    const p=a.anchors[0]?.at,q=b.anchors[0]?.at;if(!p||!q)return 0;
+    return p[0]<q[0]?-1:p[0]>q[0]?1:p[1]<q[1]?-1:p[1]>q[1]?1:0;
+  }
+  // A short's witness: the least pair of contacting entities of two nets on its island, the lesser of
+  // each pair first, pairs by their first then their second.
+  const witness=(a,b)=>order(a,b)<=0?[a,b]:[b,a];
+  const lessPair=(p,q)=>{const c=order(p[0],q[0]);return c<0||c===0&&order(p[1],q[1])<0;};
+  // The two ends a short reports: its witness, else (copper of no net joins the nets) its least named
+  // entity and the least of another net.
+  function ends(named){
+    let first=null,second=null;
+    for(const e of named){
+      if(!first||order(e,first)<0){if(first&&e.net!==first.net)second=first;first=e;}
+      else if(e.net!==first.net&&(!second||order(e,second)<0))second=e;
+    }
+    return [first,second];
+  }
+  // A short's row. A short through a contact (direct, given each entity's features: fsOf) is marked
+  // where its two entities meet (at; contactAt below). island: the ids of its island's least contact of
+  // two nets (else its ends), when they are not its own: the ids one short of the whole island named
+  // when an island reported one short, by which a waiver of that short still finds the island's shorts.
+  function shortRow(names,pair,direct,fsOf,island){
+    const row={nets:names,direct,from:pair[0].anchors[0].at,to:pair[1].anchors[0].at,fromId:pair[0].id,toId:pair[1].id,fromLabel:pair[0].label,toLabel:pair[1].label};
+    const at=direct&&fsOf?contactAt(pair[0],pair[1],fsOf):null;
+    if(at)row.at=at;
+    if(island&&island!==pair&&(island[0].id!==pair[0].id||island[1].id!==pair[1].id))row.island=[island[0].id,island[1].id];
+    return row;
+  }
+  // A run of copper of no net that joins nets no contact of theirs joins: one short naming its least
+  // object (bridge), marked at that object.
+  function bridgeRow(names,e,island){
+    const at=e.anchors[0].at,row={nets:names,direct:false,bridge:true,from:at,to:at,fromId:e.id,toId:e.id,fromLabel:e.label,toLabel:e.label};
+    if(island)row.island=[island[0].id,island[1].id];
+    return row;
+  }
+  // The shorts in a stable order: by everything they report.
+  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null,s.bridge?1:0,s.island??null]);
+  // ---- an island's shorts
+  // An island of two nets or more reports one short per pair of its nets that touch, at their least
+  // contact (witness order: the same whatever order the contacts were found in), and one per run of
+  // copper of no net (its objects in contact) that joins nets that neither contacts nor a lesser run
+  // join, naming its least object. An island of n nets of which p pairs touch reports p shorts and at
+  // most n - 1 runs, however many objects each contact or run has.
+  //   names     the island's nets, sorted
+  //   pairs     pair key (pairKey) -> the least contact of those two nets
+  //   netless() the island's runs of copper of no net that touch two nets or more: [{e: the run's least
+  //             entity (order), nets: Set}] (read only when some of the island's nets touch no other)
+  //   named()   the island's entities of a net (read only when no two of its nets touch)
+  // Returns the island's state: {names, pairs: key -> {pair, row}, bridges: [{e, nets, row}], loose: a
+  // short of the nets nothing above joins (copper of no net the island's contacts do not show: none
+  // expected), island: the pair of entities the island's legacy short named, rows: every row}.
+  const pairKey=(a,b)=>a<b?a+"\u0000"+b:b+"\u0000"+a;
+  function shortState(names,pairs,netless,named,fsOf){
+    let least=null;
+    for(const pair of pairs.values())if(!least||lessPair(pair,least))least=pair;
+    const island=least||ends(named());
+    const S={names,pairs:new Map(),bridges:[],loose:null,island,rows:[]};
+    for(const [k,pair] of pairs){const row=shortRow(pair[0].net<pair[1].net?[pair[0].net,pair[1].net]:[pair[1].net,pair[0].net],pair,true,fsOf,island);S.pairs.set(k,{pair,row});S.rows.push(row);}
+    // The nets the contacts join: one group each; runs of copper of no net join groups.
+    if(pairs.size<names.length-1||names.length>2){
+      const at=new Map(names.map((n,k)=>[n,k])),u=sets(names.length);let groups=names.length;
+      for(const pair of pairs.values())if(u.join(at.get(pair[0].net),at.get(pair[1].net)))groups--;
+      if(groups>1){
+        // The runs in order, each that joins groups no contact nor lesser run joined: at most one fewer
+        // than the island's nets, however many runs touch them.
+        const runs=netless().map(c=>({e:c.e,nets:[...c.nets].sort(cmp)})).sort((a,b)=>order(a.e,b.e));
+        for(const c of runs){
+          if(groups===1)break;
+          let joins=false;for(const n of c.nets)if(u.join(at.get(c.nets[0]),at.get(n))){groups--;joins=true;}
+          if(!joins)continue;
+          const row=bridgeRow(c.nets,c.e,island);S.bridges.push({e:c.e,nets:c.nets,row});S.rows.push(row);
+        }
+        if(groups>1){const pair=ends(named());S.loose={pair,row:shortRow(names,pair,false,null,island)};S.rows.push(S.loose.row);}
+      }
+    }
+    return S;
+  }
+  // The rows of an island's state again, with its entities as they are now (each named one replaced in
+  // place: an entity with the same contacts), or null when no row names one of `swapped`
+  // (Map old entity -> new).
+  function restate(S,swapped,fsOf){
+    const now=e=>swapped.get(e)||e,hit=p=>swapped.has(p[0])||swapped.has(p[1]);
+    let named=hit(S.island);
+    for(const s of S.pairs.values())if(hit(s.pair)){named=true;break;}
+    for(const b of S.bridges)if(swapped.has(b.e))named=true;
+    if(S.loose&&hit(S.loose.pair))named=true;
+    if(!named)return null;
+    const island=S.island.map(now),out={...S,pairs:new Map(),bridges:[],loose:null,island,rows:[]};
+    for(const [k,s] of S.pairs){const pair=s.pair.map(now);out.pairs.set(k,{pair,row:shortRow(s.row.nets,pair,true,fsOf,island)});}
+    for(const b of S.bridges){const e=now(b.e);out.bridges.push({e,nets:b.nets,row:bridgeRow(b.nets,e,island)});}
+    if(S.loose){const pair=S.loose.pair.map(now);out.loose={pair,row:shortRow(S.names,pair,false,null,island)};}
+    for(const s of out.pairs.values())out.rows.push(s.row);
+    for(const b of out.bridges)out.rows.push(b.row);
+    if(out.loose)out.rows.push(out.loose.row);
+    return out;
+  }
   function sets(n){
     const parent=Array.from({length:n},(_,i)=>i),sizes=parent.map(()=>1);
     function root(i){while(i!==parent[i]){parent[i]=parent[parent[i]];i=parent[i];}return i;}
@@ -27,8 +140,43 @@ globalThis.WaffleConnectivity = (() => {
     if(layer==="Multi")return i.kind==="pad"&&i.drill>0&&i.plated!==false?PCB.copperSpan(null):null;
     const n=PCB.index(layer);return n<0?null:[n,n];
   }
+  // A filled region's convex pieces, packed in one array: [count, start of each piece and the end of
+  // the last (indices into the array), then each piece's corners as x, y]. A piece is read through a
+  // view {xy, i0, i1, radius} (corners xy[i0..i1), two numbers each), which support(), farthest() and
+  // inBore() take as they take a core of points.
+  function packPieces(pieces){
+    let corners=0;for(const p of pieces)corners+=p.length;
+    const count=pieces.length,xy=new Float64Array(2+count+2*corners);
+    xy[0]=count;let o=2+count;
+    for(let k=0;k<count;k++){xy[1+k]=o;for(const q of pieces[k]){xy[o++]=q[0];xy[o++]=q[1];}}
+    xy[1+count]=o;
+    return xy;
+  }
+  const view=()=>({xy:null,i0:0,i1:0,radius:0});
+  const pieceView=(flat,k,radius,v)=>{v.xy=flat;v.i0=flat[1+k];v.i1=flat[2+k];v.radius=radius;return v;};
+  // A view's box, as boxOf gives a core's: its extreme corners less or plus the radius.
+  function viewBox(v,out){
+    const xy=v.xy,r=v.radius;let x0=xy[v.i0],y0=xy[v.i0+1],x1=x0,y1=y0,ok=Number.isFinite(x0)&&Number.isFinite(y0);
+    for(let i=v.i0+2;ok&&i<v.i1;i+=2){const x=xy[i],y=xy[i+1];if(!Number.isFinite(x)||!Number.isFinite(y)){ok=false;break;}if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+    if(ok){out[0]=x0+r*-1;out[1]=y0+r*-1;out[2]=x1+r;out[3]=y1+r;}
+    else{out[0]=support(v,[-1,0])[0];out[1]=support(v,[0,-1])[1];out[2]=support(v,[1,0])[0];out[3]=support(v,[0,1])[1];}
+    return out;
+  }
+  // One array per copper span, shared by every entity on it (nothing changes a span in place).
+  const spans=new Map();
+  function shared(span){
+    if(!span||!Number.isInteger(span[0])||!Number.isInteger(span[1])||span.length!==2)return span;
+    const k=span[0]*65536+span[1];let s=spans.get(k);
+    if(!s){if(spans.size>4096)spans.clear();spans.set(k,s=[span[0],span[1]]);}
+    return s;
+  }
   function support(shape,d) {
     const len=Math.hypot(...d)||1;
+    if(shape.xy){
+      const xy=shape.xy;let best=shape.i0,score=xy[best]*d[0]+xy[best+1]*d[1];
+      for(let i=best+2;i<shape.i1;i+=2){const next=xy[i]*d[0]+xy[i+1]*d[1];if(next>score){best=i;score=next;}}
+      return [xy[best]+shape.radius*d[0]/len,xy[best+1]+shape.radius*d[1]/len];
+    }
     if(shape.ellipse){
       const {a,b,c,s}=shape.ellipse,dx=c*d[0]+s*d[1],dy=-s*d[0]+c*d[1],den=Math.hypot(a*dx,b*dy)||1;
       const x=a*a*dx/den,y=b*b*dy/den;
@@ -67,6 +215,10 @@ globalThis.WaffleConnectivity = (() => {
   // Exact maximum radial extent for a rotated ellipse relative to a hole.
   // In the reflected first quadrant the stationary condition is monotonic.
   function farthest(shape,center){
+    if(shape.xy){
+      let maximum=0;const xy=shape.xy;for(let i=shape.i0;i<shape.i1;i+=2)maximum=Math.max(maximum,(xy[i]-center[0])**2+(xy[i+1]-center[1])**2);
+      return Math.sqrt(maximum)+shape.radius;
+    }
     if(!shape.ellipse){
       let maximum=0;for(const p of shape.core)maximum=Math.max(maximum,dist2(p,center));
       return Math.sqrt(maximum)+shape.radius;
@@ -83,6 +235,7 @@ globalThis.WaffleConnectivity = (() => {
     const limit=owner.hole-EPS;
     if(!owner.slot)return farthest(shape,owner.center)<limit;
     const [a,b]=owner.slot;
+    if(shape.xy){for(let i=shape.i0;i<shape.i1;i+=2)if(!(A.nearSegment([shape.xy[i],shape.xy[i+1]],a,b)+shape.radius<limit))return false;return true;}
     if(!shape.ellipse)return shape.core.every(p=>A.nearSegment(p,a,b)+shape.radius<limit);
     const {a:rx,b:ry,c,s}=shape.ellipse;
     const tolerance=Math.max(EPS,Math.max(rx,ry)*1e-7);
@@ -91,11 +244,25 @@ globalThis.WaffleConnectivity = (() => {
     // The capsule is convex. Reserve the curve projection error at its boundary.
     return boundary.every(p=>A.nearSegment(p,a,b)<limit-tolerance);
   }
+  // (views of the pieces of the two sides, and their boxes: contact() never meets pieces below pieces)
+  const sideA=view(),sideB=view(),boxA=new Float64Array(4),boxB=new Float64Array(4);
+  const pieceCount=s=>s.flat?s.flat[0]:s.pieces?s.pieces.length:1;
+  function pieceAt(s,k,v,out){
+    if(s.flat){pieceView(s.flat,k,s.radius,v);viewBox(v,out);return v;}
+    const p=s.pieces?s.pieces[k]:s;
+    if(p.box){out[0]=p.box[0];out[1]=p.box[1];out[2]=p.box[2];out[3]=p.box[3];}else out[0]=NaN;
+    return p;
+  }
   function contact(a,b){
-    if(a.pieces||b.pieces){
-      for(const p of a.pieces||[a])for(const q of b.pieces||[b]){
-        if(p.box&&q.box&&(p.box[0]>q.box[2]+EPS||q.box[0]>p.box[2]+EPS||p.box[1]>q.box[3]+EPS||q.box[1]>p.box[3]+EPS))continue;
-        if(contact(p,q))return true;
+    if(a.pieces||b.pieces||a.flat||b.flat){
+      const na=pieceCount(a),nb=pieceCount(b);
+      for(let i=0;i<na;i++){
+        const p=pieceAt(a,i,sideA,boxA);
+        for(let j=0;j<nb;j++){
+          const q=pieceAt(b,j,sideB,boxB);
+          if(boxA[0]===boxA[0]&&boxB[0]===boxB[0]&&(boxA[0]>boxB[2]+EPS||boxB[0]>boxA[2]+EPS||boxA[1]>boxB[3]+EPS||boxB[1]>boxA[3]+EPS))continue;
+          if(contact(p,q))return true;
+        }
       }
       return false;
     }
@@ -108,6 +275,89 @@ globalThis.WaffleConnectivity = (() => {
     if(!outerContact(a,b))return false;
     if(inBore(a,b)||inBore(b,a))return false;
     return true;
+  }
+  // ---- where two touching features meet: a short's marker
+  // A convex shape's core as corners (a view's, its core, or an ellipse's centre) and its reach from
+  // the core toward direction d (its radius, or an ellipse's radius along d).
+  function cornersOf(s){
+    if(s.xy){const out=[];for(let i=s.i0;i<s.i1;i+=2)out.push([s.xy[i],s.xy[i+1]]);return out;}
+    return s.ellipse?[s.center]:s.core;
+  }
+  function reach(s,d){
+    if(!s.ellipse)return s.radius||0;
+    const {a,b,c,s:n}=s.ellipse,len=Math.hypot(d[0],d[1]);
+    if(!len)return Math.min(a,b);
+    return 1/Math.hypot((c*d[0]+n*d[1])/len/a,(-n*d[0]+c*d[1])/len/b);
+  }
+  // The closest points of two segments (either may be a point), and their squared distance.
+  function segmentPoints(p1,q1,p2,q2){
+    const d1=sub(q1,p1),d2=sub(q2,p2),r=sub(p1,p2),a=dot(d1,d1),e=dot(d2,d2),f=dot(d2,r),clamp=x=>x<0?0:x>1?1:x;
+    let s=0,t=0;
+    if(a<=1e-24){if(e>1e-24)t=clamp(f/e);}
+    else{
+      const c=dot(d1,r);
+      if(e<=1e-24)s=clamp(-c/a);
+      else{
+        const b=dot(d1,d2),den=a*e-b*b;
+        s=den>0?clamp((b*f-c*e)/den):0;t=(b*s+f)/e;
+        if(t<0){t=0;s=clamp(-c/a);}else if(t>1){t=1;s=clamp((b-c)/a);}
+      }
+    }
+    const x=[p1[0]+d1[0]*s,p1[1]+d1[1]*s],y=[p2[0]+d2[0]*t,p2[1]+d2[1]*t];
+    return [x,y,dist2(x,y)];
+  }
+  function insideConvex(poly,p){
+    let pos=false,neg=false;
+    for(let n=0;n<poly.length;n++){const o=cross(sub(poly[(n+1)%poly.length],poly[n]),sub(p,poly[n]));if(o>0)pos=true;else if(o<0)neg=true;if(pos&&neg)return false;}
+    return true;
+  }
+  // The closest points of two convex cores (corner lists of one point, a segment or a polygon): a
+  // point of both when they meet.
+  function closestCores(P,Q){
+    if(Q.length>=3)for(const p of P)if(insideConvex(Q,p))return [p,p,0];
+    if(P.length>=3)for(const q of Q)if(insideConvex(P,q))return [q,q,0];
+    const edges=L=>L.length<3?[[L[0],L[L.length-1]]]:L.map((p,n)=>[p,L[(n+1)%L.length]]);
+    let best=null;
+    for(const [a,b] of edges(P))for(const [c,d] of edges(Q)){const m=segmentPoints(a,b,c,d);if(!best||m[2]<best[2])best=m;}
+    return best;
+  }
+  // Where two convex shapes that touch meet: a point of both cores when they cross, else the point
+  // between the closest points of their cores that is as far from each as its reach allows (inside both
+  // shapes when they overlap). A region with cutouts meets through its first edge that touches, else
+  // at the point of the other shape found inside it.
+  function meet(p,q){
+    if(p.rim||q.rim){
+      const [region,other]=p.rim?[p,q]:[q,p];
+      for(const edge of region.rim)if(contact(edge,other))return meet(edge,other);
+      return other.rim?[...other.core[0]]:support(other,[1,0]);
+    }
+    const [x,y,d]=closestCores(cornersOf(p),cornersOf(q));
+    if(!(d>0))return [x[0],x[1]];
+    const dir=sub(y,x),ra=reach(p,dir),rb=reach(q,[-dir[0],-dir[1]]),t=ra+rb>0?Math.min(1,ra/(ra+rb)):.5;
+    return [x[0]+dir[0]*t,x[1]+dir[1]*t];
+  }
+  // (views of the pieces of the two features, apart from contact()'s)
+  const meetA=view(),meetB=view(),meetBoxA=new Float64Array(4),meetBoxB=new Float64Array(4);
+  function contactPoint(f,g){
+    const na=pieceCount(f),nb=pieceCount(g);
+    for(let i=0;i<na;i++){
+      const p=pieceAt(f,i,meetA,meetBoxA);
+      for(let j=0;j<nb;j++){
+        const q=pieceAt(g,j,meetB,meetBoxB);
+        if(meetBoxA[0]===meetBoxA[0]&&meetBoxB[0]===meetBoxB[0]&&(meetBoxA[0]>meetBoxB[2]+EPS||meetBoxB[0]>meetBoxA[2]+EPS||meetBoxA[1]>meetBoxB[3]+EPS||meetBoxB[1]>meetBoxA[3]+EPS))continue;
+        if(contact(p,q))return meet(p,q);
+      }
+    }
+    return null;
+  }
+  // Where two entities in contact meet: their first features that touch (each entity's features in the
+  // order the builder makes them; fsOf gives them), at their point of contact. null when none touch.
+  function contactAt(a,b,fsOf){
+    for(const f of fsOf(a))for(const g of fsOf(b)){
+      if(f.box[0]>g.box[2]+EPS||g.box[0]>f.box[2]+EPS||f.box[1]>g.box[3]+EPS||g.box[1]>f.box[3]+EPS||f.layers[1]<g.layers[0]||g.layers[1]<f.layers[0])continue;
+      if(contact(f,g))return contactPoint(f,g);
+    }
+    return null;
   }
   // Convex pieces covering a simple polygon: itself when convex, else ear-clipped
   // triangles; null when the outline is not simple (rules.js has the same helper).
@@ -210,51 +460,57 @@ globalThis.WaffleConnectivity = (() => {
       let joins=0;
       for(const e of [...best.values()].sort((a,b)=>a.d-b.d||cmp(keyOf(a),keyOf(b)))){
         if(!group.join(e.a.index,e.b.index))continue;
-        joins++;out.push({net,from:e.a.at,to:e.b.at,fromId:e.a.id,toId:e.b.id,fromLabel:e.a.label,toLabel:e.b.label,distance:Math.sqrt(e.d)});
+        joins++;out.push(e);
       }
       if(!joins)break;
     }
-    return out;
+    // The wires in the order of their weight (length, then the key of their ends): the order is the
+    // tree's own, not the rounds', so a pass that keeps the tree (connectivity-live.js) gives it too.
+    out.sort((a,b)=>a.d-b.d||cmp(keyOf(a),keyOf(b)));
+    return out.map(e=>({net,from:e.a.at,to:e.b.at,fromId:e.a.id,toId:e.b.id,fromLabel:e.a.label,toLabel:e.b.label,distance:Math.sqrt(e.d)}));
   }
-  // Sweep over flat typed arrays: boxes along the sweep axis (lo, hi), across it (lo2, hi2)
-  // and the copper layer span of each feature.
-  // The sweep's candidates are the pairs n < j whose boxes meet within EPS on a shared layer, visited in
-  // (n, j) order. A uniform grid finds them without scanning every feature that shares the sweep axis
-  // (a dense board puts thousands there), and visits them in the same order, so the union, the
-  // witnesses and the shorts are the sweep's.
-  function visitCandidates(features,axis,visit){
-    const other=1-axis,count=features.length,lo=new Float64Array(count),hi=new Float64Array(count),lo2=new Float64Array(count),hi2=new Float64Array(count);
+  // The candidate pairs: features whose boxes meet within EPS on a shared copper layer, each pair
+  // visited once, in no order anything reads (the union, the witnesses and the shorts are the same in
+  // any order). A uniform grid of about twice the median feature extent finds them. A feature over BIG
+  // cells of it lives in a grid BIG times coarser (and so on), where it covers few cells, and the finer
+  // features find it there; a feature whose box is not finite (or too large for any level) is tested
+  // against every other.
+  function visitCandidates(features,visit){
+    const count=features.length,x0=new Float64Array(count),y0=new Float64Array(count),x1=new Float64Array(count),y1=new Float64Array(count);
     const l0=new Float64Array(count),l1=new Float64Array(count);
-    for(let n=0;n<count;n++){const f=features[n],b=f.box;lo[n]=b[axis];hi[n]=b[axis+2];lo2[n]=b[other];hi2[n]=b[other+2];l0[n]=f.layers[0];l1[n]=f.layers[1];}
-    const meets=(n,j)=>!(lo[j]>hi[n]+EPS||l1[n]<l0[j]||l1[j]<l0[n]||lo2[j]>hi2[n]+EPS||lo2[n]>hi2[j]+EPS);
-    // Cell: about twice the median feature extent; features over BIG cells (and non-finite boxes) are
-    // checked against every later feature by the sweep's own scan.
+    for(let n=0;n<count;n++){const f=features[n],b=f.box;x0[n]=b[0];y0[n]=b[1];x1[n]=b[2];y1[n]=b[3];l0[n]=f.layers[0];l1[n]=f.layers[1];}
+    const meets=(n,j)=>!(x0[j]>x1[n]+EPS||x0[n]>x1[j]+EPS||y0[j]>y1[n]+EPS||y0[n]>y1[j]+EPS||l1[n]<l0[j]||l1[j]<l0[n]);
     const sample=[],stride=Math.max(1,Math.floor(count/1024));
-    for(let n=0;n<count;n+=stride){const w=Math.max(hi[n]-lo[n],hi2[n]-lo2[n]);if(Number.isFinite(w))sample.push(w);}
+    for(let n=0;n<count;n+=stride){const w=Math.max(x1[n]-x0[n],y1[n]-y0[n]);if(Number.isFinite(w))sample.push(w);}
     sample.sort((a,b)=>a-b);
-    const cell=Math.max(2*(sample[sample.length>>1]||0),1e-3),BIG=64,OFF=1048576,SPAN=2097152;
-    const cx=v=>Math.floor(v/cell),grid=new Map(),big=new Uint8Array(count),bigs=[];
+    const BIG=64,LEVELS=6,OFF=1048576,SPAN=2097152,sizes=[Math.max(2*(sample[sample.length>>1]||0),1e-3)];
+    for(let m=1;m<LEVELS;m++)sizes.push(sizes[m-1]*BIG);
+    const grids=sizes.map(()=>new Map()),level=new Int8Array(count),odd=[];
     for(let n=0;n<count;n++){
-      const x0=cx(lo[n]-EPS),x1=cx(hi[n]+EPS),y0=cx(lo2[n]-EPS),y1=cx(hi2[n]+EPS);
-      if(!(x1-x0<BIG&&y1-y0<BIG)){big[n]=1;bigs.push(n);continue;}
-      for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){const k=(x+OFF)*SPAN+(y+OFF);let c=grid.get(k);if(!c)grid.set(k,c=[]);c.push(n);}
+      let m=0;
+      if(!(Number.isFinite(x0[n])&&Number.isFinite(y0[n])&&Number.isFinite(x1[n])&&Number.isFinite(y1[n])))m=LEVELS;
+      else while(m<LEVELS&&!(Math.floor((x1[n]+EPS)/sizes[m])-Math.floor((x0[n]-EPS)/sizes[m])<BIG&&Math.floor((y1[n]+EPS)/sizes[m])-Math.floor((y0[n]-EPS)/sizes[m])<BIG))m++;
+      level[n]=m;
+      if(m===LEVELS){odd.push(n);continue;}
+      const s=sizes[m],grid=grids[m],a=Math.floor((x0[n]-EPS)/s),b=Math.floor((x1[n]+EPS)/s),c=Math.floor((y0[n]-EPS)/s),d=Math.floor((y1[n]+EPS)/s);
+      for(let x=a;x<=b;x++)for(let y=c;y<=d;y++){const k=(x+OFF)*SPAN+(y+OFF);let l=grid.get(k);if(!l)grid.set(k,l=[]);l.push(n);}
     }
-    const stamp=new Int32Array(count).fill(-1),found=[];
+    // A pair is visited from the feature of the finer level, or of the lesser index on one level.
+    const stamp=new Int32Array(count).fill(-1);
     for(let n=0;n<count;n++){
-      if(big[n]){
-        const end=hi[n]+EPS;
-        for(let j=n+1;j<count;j++){if(lo[j]>end)break;if(meets(n,j))visit(features[n],features[j]);}
+      const own=level[n];
+      if(own===LEVELS){
+        for(let j=0;j<count;j++)if(j!==n&&(level[j]<LEVELS||j>n)&&meets(n,j))visit(features[n],features[j]);
         continue;
       }
-      found.length=0;
-      const x0=cx(lo[n]-EPS),x1=cx(hi[n]+EPS),y0=cx(lo2[n]-EPS),y1=cx(hi2[n]+EPS);
-      for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){
-        const c=grid.get((x+OFF)*SPAN+(y+OFF));if(!c)continue;
-        for(const j of c)if(j>n&&stamp[j]!==n){stamp[j]=n;if(meets(n,j))found.push(j);}
+      for(let m=own;m<LEVELS;m++){
+        const s=sizes[m],grid=grids[m];if(!grid.size)continue;
+        const a=Math.floor((x0[n]-EPS)/s),b=Math.floor((x1[n]+EPS)/s),c=Math.floor((y0[n]-EPS)/s),d=Math.floor((y1[n]+EPS)/s);
+        for(let x=a;x<=b;x++)for(let y=c;y<=d;y++){
+          const l=grid.get((x+OFF)*SPAN+(y+OFF));if(!l)continue;
+          for(let k=0;k<l.length;k++){const j=l[k];if(m===own&&j<=n||stamp[j]===n)continue;stamp[j]=n;if(meets(n,j))visit(features[n],features[j]);}
+        }
       }
-      for(const j of bigs)if(j>n&&meets(n,j))found.push(j);
-      if(found.length>1)found.sort((a,b)=>a-b);
-      for(const j of found)visit(features[n],features[j]);
     }
   }
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).
@@ -280,7 +536,7 @@ globalThis.WaffleConnectivity = (() => {
         b.excluded=Math.min(b.excluded,excluded+1);b.unassigned=Math.min(b.unassigned,unassigned+1);
         return;
       }
-      const layers=copperSpan(i,parent,declared);
+      const layers=shared(copperSpan(i,parent,declared));
       if(!layers){if(!drillOnly(i))b.excluded++;return;}
       const id=parent?.id||i.id,key=JSON.stringify([id,slot]);
       const net=parent&&i.kind==="pad"&&Object.hasOwn(parent.pinNets||{},i.number)?parent.pinNets[i.number]:i.net||"";
@@ -295,7 +551,7 @@ globalThis.WaffleConnectivity = (() => {
           shapes.push({core:line,radius:r,rim,cutouts:holes});
         }else{
           const pieces=fillPieces(line);
-          if(pieces)shapes.push({pieces:pieces.map(core=>({core,radius:r}))});
+          if(pieces)shapes.push({flat:packPieces(pieces),radius:r});
           else for(let j=0;j<line.length;j++)shapes.push({core:[line[j],line[(j+1)%line.length]],radius:Math.max(r,.0005)});
         }
         points.push(line[0]);
@@ -313,12 +569,14 @@ globalThis.WaffleConnectivity = (() => {
           if(plane>=0&&(plane<layers[0]||plane>layers[1]))continue;
           const geom=padGeometry(i,parent,key);
           if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center))continue;
-          shapes.push({...geom,layerSpan:plane<0?layers:[plane,plane]});
+          shapes.push({...geom,layerSpan:plane<0?layers:shared([plane,plane])});
           if(!points.length)points.push(geom.center);
         }
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
-      const entity={key,id,label,net,kind:i.kind,anchors:points.map((at,n)=>({at:[...at],id,label,key:key+"/"+n}))};
+      // (every field a pass sets later, so that entities share one shape)
+      const entity={key,id,label,net,kind:i.kind,anchors:null,k:0,pin:undefined,twin:false,tie:null,fs:null,g:null,n:0,m:null,v:null};
+      entity.anchors=points.map((at,n)=>new Anchor(entity,[at[0],at[1]],n));
       entities.push(entity);
       if(!net)b.unassigned++;
       // A shape's box: support() in the four axis directions. For finite core points that is the extreme
@@ -334,7 +592,11 @@ globalThis.WaffleConnectivity = (() => {
       };
       for(const shape of shapes){
         // A filled region is one feature (one sweep entry) holding its convex pieces.
-        if(shape.pieces){
+        if(shape.flat){
+          const box=[Infinity,Infinity,-Infinity,-Infinity],v=view(),b4=new Float64Array(4);
+          for(let k=0;k<shape.flat[0];k++){viewBox(pieceView(shape.flat,k,shape.radius,v),b4);box[0]=Math.min(box[0],b4[0]);box[1]=Math.min(box[1],b4[1]);box[2]=Math.max(box[2],b4[2]);box[3]=Math.max(box[3],b4[3]);}
+          features.push({flat:shape.flat,radius:shape.radius,box,layers,node,e:entity});
+        }else if(shape.pieces){
           for(const q of shape.pieces)q.box=boxOf(q);
           const box=shape.pieces.reduce((b,q)=>[Math.min(b[0],q.box[0]),Math.min(b[1],q.box[1]),Math.max(b[2],q.box[2]),Math.max(b[3],q.box[3])],[Infinity,Infinity,-Infinity,-Infinity]);
           features.push({pieces:shape.pieces,box,layers:shape.layerSpan??layers,node,e:entity});
@@ -361,15 +623,47 @@ globalThis.WaffleConnectivity = (() => {
       });
       if(!accepted)b.excluded++;
     }
+    // (k: an entity's place among those of its object)
     b.item=i=>{
+      const start=b.entities.length;
+      item(i);
+      for(let n=start;n<b.entities.length;n++)b.entities[n].k=n-start;
+    };
+    function item(i){
       if(["pad","track","via"].includes(i.kind))addEntity(i,null,0);
       if(i.kind==="graphic")graphic(i,null,0);
       if(i.kind!=="part")return;
       const fp=Waffle.resolveFootprint(defs.get(i.def), i);if(!fp){b.excluded++;return;}
       (fp.pads||[]).forEach((p,j)=>addEntity({...p,kind:p.kind==="via"?"via":"pad",diameter:p.diameter||p.w},i,"pad"+j));
       (fp.shapes||[]).forEach((s,j)=>graphic(s,i,"shape"+j));
-    };
+    }
     return b;
+  }
+  // An island's runs of copper of no net (its entities of no net, joined by their contacts) that touch
+  // two nets or more, each with its least entity and the nets it touches (shortState's netless): every
+  // pair of the island's features with an end of no net is tested, but a contact that tells nothing new
+  // (two ends already of one run, a net the end is known to touch). skip(a, b): a contact through a net
+  // tie's copper, which joins nothing.
+  function netlessRuns(group,fsOf,skip){
+    const index=new Map(),features=[];
+    for(const e of group){if(!e.net)index.set(e,index.size);for(const f of fsOf(e))features.push(f);}
+    if(!index.size)return [];
+    const runs=sets(index.size),touches=new Map();
+    visitCandidates(features,(a,b)=>{
+      const x=a.e,y=b.e;
+      if(x===y||x.net&&y.net||skip&&skip(a,b))return;
+      if(!x.net&&!y.net){const i=index.get(x),j=index.get(y);if(runs.root(i)!==runs.root(j)&&contact(a,b))runs.join(i,j);return;}
+      const [own,other]=x.net?[y,x]:[x,y],t=touches.get(own);
+      if(t?.has(other.net)||!contact(a,b))return;
+      if(t)t.add(other.net);else touches.set(own,new Set([other.net]));
+    });
+    const by=new Map();
+    for(const [e,i] of index){
+      const r=runs.root(i);let c=by.get(r);
+      if(!c)by.set(r,c={e,nets:new Set()});else if(order(e,c.e)<0)c.e=e;
+      const t=touches.get(e);if(t)for(const n of t)c.nets.add(n);
+    }
+    return [...by.values()].filter(c=>c.nets.size>1);
   }
   // Stored pour islands share this union. Full and incremental connectivity both call it after contactRegions.
   function joinIslandLinks(union,entities,copper){
@@ -390,28 +684,37 @@ globalThis.WaffleConnectivity = (() => {
     const B=builder(doc,defs,cut);
     for(const i of doc.items)B.item(i);
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
-    // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the sweep.
-    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities)||null;
-    const union=sets(entities.length),witnesses=[],stats={objects:entities.length,features:features.length,candidates:0,contacts:0};
-    if(features.length){
-      // The board's extent over every box corner (as A.bounds of them, without building the list).
-      let wx=0,wy=0;const bounds=[Infinity,Infinity,-Infinity,-Infinity];
-      for(const f of features){
-        const b=f.box;wx+=b[2]-b[0];wy+=b[3]-b[1];
-        for(let k=0;k<4;k+=2){const x=b[k],y=b[k+1];if(!Number.isFinite(x)||!Number.isFinite(y))continue;if(x<bounds[0])bounds[0]=x;if(y<bounds[1])bounds[1]=y;if(x>bounds[2])bounds[2]=x;if(y>bounds[3])bounds[3]=y;}
+    // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the contacts.
+    // (each entity's features, for where a short's entities meet: read when the board has a short)
+    let featuresOf=null;
+    const fsOf=e=>{if(!featuresOf){featuresOf=new Map();for(const f of features){const l=featuresOf.get(f.e);if(l)l.push(f);else featuresOf.set(f.e,[f]);}}return featuresOf.get(e)||[];};
+    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities,order,(a,b)=>contactAt(a,b,fsOf))||null;
+    const union=sets(entities.length),stats={objects:entities.length,features:features.length,candidates:0,contacts:0};
+    // Contacts join islands; a pair of features already on one island is not tested again unless its
+    // entities carry two nets: such a contact witnesses a short. Each entity keeps, per other net, the
+    // least witness it is the lesser end of (best: entity -> net -> pair): what is kept is bounded by
+    // the pairs of an entity and a net in contact, and a pair on one island that cannot be less than its
+    // end's best for that net is not tested.
+    const best=new Map();
+    visitCandidates(features,(a,b)=>{
+      const x=a.node,y=b.node;
+      if(T&&T.skip(x,y)){if(contact(a,b))T.touch(x,y);return;}
+      const first=entities[x],second=entities[y],cross=!!first.net&&!!second.net&&first.net!==second.net;
+      let pair=null,end=0;
+      if(union.root(x)===union.root(y)){
+        if(!cross)return;
+        pair=witness(first,second);end=pair[0]===first?x:y;
+        const was=best.get(end)?.get(pair[1].net);
+        if(was&&order(was[1],pair[1])<=0)return;
+      }else if(cross){pair=witness(first,second);end=pair[0]===first?x:y;}
+      stats.candidates++;
+      if(!contact(a,b))return;
+      if(union.join(x,y))stats.contacts++;
+      if(pair){
+        let m=best.get(end);if(!m)best.set(end,m=new Map());
+        const was=m.get(pair[1].net);if(!was||order(pair[1],was[1])<0)m.set(pair[1].net,pair);
       }
-      const axis=wx/Math.max(EPS,bounds[2]-bounds[0])<=wy/Math.max(EPS,bounds[3]-bounds[1])?0:1,other=1-axis;
-      features.sort((a,b)=>a.box[axis]-b.box[axis] || a.box[other]-b.box[other] || compareKey(entities[a.node],entities[b.node]));
-      visitCandidates(features,axis,(a,b)=>{
-        if(T&&T.skip(a.node,b.node)){if(contact(a,b))T.touch(a.node,b.node);return;}
-        if(union.root(a.node)===union.root(b.node))return;
-        stats.candidates++;if(contact(a,b)){
-          union.join(a.node,b.node);stats.contacts++;
-          const first=entities[a.node],second=entities[b.node];
-          if(first.net&&second.net&&first.net!==second.net)witnesses.push([a.node,b.node]);
-        }
-      });
-    }
+    });
     // The stored current islands join the same-net copper they touch.
     const copper=globalThis.WafflePolygonPour?.contactRegions?.(doc,defs,o);
     joinIslandLinks(union,entities,copper);
@@ -426,24 +729,23 @@ globalThis.WaffleConnectivity = (() => {
       const groups=byNet.get(e.net);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(e);
     }
     const shorts=[],shorted=new Set(),direct=new Map();
-    for(const pair of witnesses){
-      const root=union.root(pair[0]),ordered=pair.map(n=>entities[n]).sort(compareKey);
-      const previous=direct.get(root);
-      if(!previous||compareKey(ordered[0],previous[0])<0||
-        compareKey(ordered[0],previous[0])===0&&compareKey(ordered[1],previous[1])<0)direct.set(root,ordered);
+    // (each island's least contact of each pair of its nets)
+    for(const [x,m] of best){
+      const root=union.root(x);let pairs=direct.get(root);if(!pairs)direct.set(root,pairs=new Map());
+      for(const pair of m.values()){const k=pairKey(pair[0].net,pair[1].net),previous=pairs.get(k);if(!previous||lessPair(pair,previous))pairs.set(k,pair);}
     }
+    const skip=T?(a,b)=>T.skip(a.node,b.node):null;
     for(const [root,group] of roots){
       // Most islands hold one net: tell without sorting.
       let one=null,many=false;for(const e of group)if(e.net){if(one===null)one=e.net;else if(e.net!==one){many=true;break;}}
       if(!many)continue;
-      const named=group.filter(e=>e.net).sort(compareKey),names=[...new Set(named.map(e=>e.net))].sort(cmp);
+      const names=[...new Set(group.filter(e=>e.net).map(e=>e.net))].sort(cmp);
       names.forEach(name=>shorted.add(name));
-      const pair=direct.get(root);
-      const from=pair?pair[0]:named[0],to=pair?pair[1]:named.find(e=>e.net!==from.net);
-      shorts.push({nets:names,direct:!!pair,from:from.anchors[0].at,to:to.anchors[0].at,fromId:from.id,toId:to.id,fromLabel:from.label,toLabel:to.label});
+      const S=shortState(names,direct.get(root)||new Map(),()=>netlessRuns(group,fsOf,skip),()=>group.filter(e=>e.net),fsOf);
+      for(const row of S.rows)shorts.push(row);
     }
     if(tied)for(const s of tied.shorts){shorts.push(s);s.nets.forEach(n=>shorted.add(n));}
-    {const key=new Map(shorts.map(s=>[s,JSON.stringify([s.nets,s.fromId,s.toId,s.from])]));shorts.sort((a,b)=>cmp(key.get(a),key.get(b)));}
+    {const key=new Map(shorts.map(s=>[s,shortKey(s)]));shorts.sort((a,b)=>cmp(key.get(a),key.get(b)));}
     // Airwires: Rust/WebAssembly (engine-core.js, lazy) for all nets at once, else airwireEdges.
     // Unplated lands: groups are the ratsnest's terminals (terminals()); the counts take every island.
     const air=o?.airwires!==false,nets=[],airwires=[],names=[...byNet.keys()].sort(cmp),all=names.map(n=>[...byNet.get(n).values()]),
@@ -459,5 +761,5 @@ globalThis.WaffleConnectivity = (() => {
     return {nets,airwires,shorts,excluded,unassigned,stats,sourceNotes,...(tied?{ties:tied.allowed}:{})};
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
-  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,sets,contact,builder,terminals,airwireEdges,joinIslandLinks}};
+  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
 })();

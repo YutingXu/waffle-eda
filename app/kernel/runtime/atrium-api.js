@@ -215,7 +215,7 @@ globalThis.WaffleAPI = (() => {
   // Each target's whole object, structure and the project afterwards are checked by Waffle.validate.
   const PROPOSE_FIELDS = Object.freeze({
     item: Object.freeze({part: Object.freeze(["sim", "value", "parameters"])}),
-    definition: Object.freeze(["sim", "parameters", "description"]),
+    definition: Object.freeze(["sim", "spiceModel", "parameters", "description"]),
     project: Object.freeze(["simulation"])
   });
   const PROPOSE_LIMITS = Object.freeze({edits: 5000, depth: 6, valueChars: 4e6, totalChars: 12e6, label: 120});

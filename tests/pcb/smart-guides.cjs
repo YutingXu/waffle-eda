@@ -193,4 +193,46 @@ test("2,000-part board: begin once, snap per pointer move", () => {
   assert.ok(beginMs < 60, "begin under 60 ms: " + beginMs);
 });
 
+// A session begun from the moving objects in list order and a query of the objects near the view (as the
+// editor begins it, with the canvas's spatial index) snaps as one begun from the whole list, ties included:
+// seeded random boards of parts, pads and vias (some outside the view, some moving), random views and moves.
+test("a session read from the view's objects snaps as one read from the whole list", () => {
+  require("../../app/kernel/model/spatial.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js");
+  require("../../app/shell/canvas-host/canvas.js");
+  const ctx = new Proxy({}, {get(o, k) { return o[k] ?? (() => ({width: 0})); }, set(o, k, v) { o[k] = v; return true; }});
+  const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})});
+  let seed = 11, same = 0;
+  const rnd = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const kinds = ["std-c", "std-r", "std-opamp", "std-j3"];
+  for (const count of [40, 1500]) {
+    const size = Math.sqrt(count) * 6, items = [];
+    for (let i = 0; i < count; i++) {
+      // On a grid, so that edges and pads line up and the nearest reference is often a tie.
+      const x = Math.round(rnd() * size * 4) / 4, y = Math.round(rnd() * size * 4) / 4, r = rnd();
+      if (r < .6) items.push(part(kinds[i % 4], x, y, [0, 90, 180, 270][i % 4], rnd() < .2 ? {layer: "Bottom", mirror: true} : {}));
+      else if (r < .8) items.push({id: "v" + i, kind: "via", x, y, diameter: .6, drill: .3, net: ""});
+      else items.push({id: "d" + i, kind: "pad", x, y, w: 1, h: .6, shape: "rect", layer: "Top"});
+    }
+    const doc = board(items, [[-2, -2], [size + 2, -2], [size + 2, size + 2], [-2, size + 2]]);
+    view.fit(doc, defs); view.render(doc, defs, {grid: false});
+    for (let k = 0; k < 40; k++) {
+      const movingItems = items.filter(() => rnd() < 3 / count + .002).slice(0, 6);
+      if (!movingItems.length) movingItems.push(items[Math.floor(rnd() * count)]);
+      const x0 = rnd() * size, y0 = rnd() * size, e = 4 + rnd() * size / 2, viewport = [x0, y0, x0 + e, y0 + e * .75];
+      const ids = movingItems.map(i => i.id);
+      const whole = G.begin(doc, defs, ids, {viewport}), near = G.begin(doc, defs, ids, {viewport, moving: movingItems, query: b => view.query(doc, defs, b)});
+      assert.equal(near.stats.references, whole.stats.references, "the same references");
+      assert.equal(near.stats.boxes, whole.stats.boxes, "the same boxes");
+      assert.equal(near.stats.movingPads, whole.stats.movingPads, "the same moving pads");
+      for (let m = 0; m < 30; m++) {
+        const d = [Math.round((rnd() - .5) * 40) / 8, Math.round((rnd() - .5) * 40) / 8], o = {scale: 4 + rnd() * 20, grid: .25, anchor: [movingItems[0].x, movingItems[0].y]};
+        assert.deepEqual(near.snap(d, o), whole.snap(d, o), count + " objects, view " + viewport.map(v => v.toFixed(1)) + ", move " + d);
+        same++;
+      }
+    }
+  }
+  console.log("  " + same + " moves snapped alike");
+});
+
 console.log(passed + " smart-guide tests passed");

@@ -408,14 +408,29 @@ globalThis.WaffleCamera = (() => {
   // ---------------------------------------------------------------- last alert
   // The newest DRC/ERC message with a place, or the last edit, whichever came later.
   let lastEdit = null;
+  // The host finds its selection by an index of the document's items; a host without one reads the list.
+  function selectedOf(H, d) {
+    if (H.selectedItems) return H.selectedItems();
+    const sel = new Set(H.selection?.() || []);
+    return sel.size ? d.items.filter(i => sel.has(i.id)) : [];
+  }
+  // The place of the last edit is worked out when it is asked for: the objects it was made on, as they were
+  // left by it (every later edit notes itself), else where the pointer was. They are held weakly: a closed
+  // project is not kept for it.
   function noteEdit() {
     const H = host(); if (!H?.doc) return;
-    const d = H.doc(), sel = new Set(H.selection?.() || []), C = globalThis.WaffleNavCommon;
-    let box = null;
-    if (sel.size && C?.itemBox) for (const i of d.items) if (sel.has(i.id)) { const b = C.itemBox(d, H.defs(), i); if (b) box = box ? C.union(box, b) : b; }
-    const p = H.pointer?.();
-    if (!box && p) box = [p[0], p[1], p[0], p[1]];
-    if (box) lastEdit = {doc: d.id, box, time: Date.now()};
+    const d = H.doc(), items = selectedOf(H, d), at = H.pointer?.(), p = at && [at[0], at[1]];
+    if (!items.length && !p) return;
+    const doc = new WeakRef(d), defs = new WeakRef(H.defs()), held = items.map(i => new WeakRef(i));
+    let box;
+    lastEdit = {doc: d.id, time: Date.now(), get box() {
+      if (box !== undefined) return box;
+      const C = globalThis.WaffleNavCommon, board = doc.deref(), lib = defs.deref();
+      box = null;
+      if (C?.itemBox && board) for (const ref of held) { const i = ref.deref(), b = i && C.itemBox(board, lib, i); if (b) box = box ? C.union(box, b) : b; }
+      if (!box && p) box = [p[0], p[1], p[0], p[1]];
+      return box;
+    }};
   }
   function alertTarget() {
     const H = host(), list = globalThis.WaffleMessages?.messages?.() || [];
@@ -425,7 +440,7 @@ globalThis.WaffleCamera = (() => {
       const t = m.time?.getTime?.() || 0;
       if (!best || t >= best.time) best = {message: m, time: t};
     }
-    if (lastEdit && (!best || lastEdit.time > best.time)) return {kind: "edit", doc: lastEdit.doc, box: lastEdit.box};
+    if (lastEdit?.box && (!best || lastEdit.time > best.time)) return {kind: "edit", doc: lastEdit.doc, box: lastEdit.box};
     if (!best) return null;
     const m = best.message, project = H?.project?.();
     const owner = m.documentId || project?.documents?.find(d => d.items?.some?.(i => i.id === m.objectId))?.id || H?.currentId?.();
@@ -599,7 +614,7 @@ globalThis.WaffleCamera = (() => {
     for (const d of Object.keys(DIR)) { H.registerAction("camera-pan-" + d, () => panKey(d, false)); H.registerAction("camera-pan-" + d + "-fast", () => panKey(d, true)); }
     for (let n = 1; n <= 9; n++) { H.registerAction("camera-store-" + n, () => storeView(n)); H.registerAction("camera-recall-" + n, () => recallView(n)); }
     H.addRenderer((d, info) => { if (info?.active) observe(); return null; });
-    H.on("change", noteEdit);
+    H.on("change", noteEdit, {frame: true});
     H.on("document", () => { stopFly(); stopGlide(); edgeStop(); seen = null; if (!navigating) itinerary = null; });
     H.on("replace", detail => { stopFly(); stopGlide(); stopWheel(); edgeStop(); seen = null; itinerary = null; if (!detail?.sameProject) lastEdit = null; });
     globalThis.WaffleKeymap?.onChange?.(edgeSync);

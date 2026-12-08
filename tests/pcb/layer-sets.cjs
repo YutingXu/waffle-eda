@@ -96,6 +96,17 @@ assert.notEqual(WafflePCBLayerBar.otherLayers(firstHost), retainedNames, "replac
     assert.equal(syncBar(), "Keepout");
     assert.equal(keepTab.getAttribute("aria-current"), "true");
     assert.equal(keepTab.getAttribute("aria-pressed"), "true");
+    // Each tab says what a press does, and only what changed is set again (as the tooltip host turns a title
+    // into data-tooltip, a tab whose tooltip already reads so keeps it).
+    assert.match(keepTab.title, /\(current layer\)$/, "the current tab's tooltip: " + keepTab.title);
+    assert.match(mechTab.title, /^Make .+ the current layer$/, "another tab's: " + mechTab.title);
+    for (const b of bar.children) if (b.dataset.layer) { b.setAttribute("data-tooltip", b.title); b.title = ""; b.removeAttribute("title"); }
+    let sets = 0;
+    for (const b of bar.children) { let t = ""; Object.defineProperty(b, "title", {configurable: true, get: () => t, set: v => { t = v; sets++; }}); }
+    syncBar();
+    assert.equal(sets, 0, "a tab whose tooltip reads as it should is not told again");
+    mechTab.onclick(); syncBar();
+    assert.equal(sets, 2, "making another layer current retitles the two tabs it changes");
     // While liveRoute() is active, clicking a hidden non-copper tab forwards to host.setLayer without unhiding it.
     let refused = null;
     barHost.liveRoute = () => true;

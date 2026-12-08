@@ -198,19 +198,21 @@ async function main() {
       }
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
       else if (node.src && defines[node.src]) globalThis[defines[node.src]] = {from: node.src};
+      for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
       (node.onload || (() => {}))();
     }, 0);
   }
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
-  const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
+  const alsoDefines = {};
+  const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "packages/connectivity/connectivity.js": "WaffleConnectivity",
     "shared/parsers/altium-records.js": "WaffleAltiumRecords", "packages/drc/altium-rules.js": "WaffleAltiumRules", "kernel/records/design-query-record.js":"WaffleDesignQueryRecord", "packages/pcb-placement/designator-place.js": "WaffleDesignators",
     "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-editing/teardrops.js": "WaffleTeardrops", "packages/impedance/impedance.js": "WaffleImpedance", "packages/drc/drc.js": "WaffleDRC",
     "shared/geometry-graphics/stroke-font.js": "WaffleStrokeFont", "packages/pcb-pours/pcb-pours.js": "WafflePCBPours", "kernel/geometry/pour-marker.js": "WafflePourMarker",
     "shared/geometry-graphics/vectorize.js": "WaffleVectorize", "packages/pcb-editing/pcb-text-rich.js": "WafflePCBTextRich", "kernel/geometry/mask-openings.js": "WaffleMaskOpenings",
     "packages/pcb-stackup/stackup.js": "WaffleStackup", "packages/pcb-stackup/viastack.js": "WaffleViaStack", "packages/pcb-pours/polygon-pour.js": "WafflePolygonPour", "packages/drc/rules.js": "WaffleRules", "packages/pcb-editing/rooms.js": "WaffleRooms", "packages/pcb-editing/component-classes.js": "WaffleComponentClasses", "packages/pcb-editing/pcb-draw.js": "WafflePCBDraw", "packages/pcb-editing/pcb-text.js": "WafflePCBText", "packages/drc/z-clearance.js": "WaffleZClearance", "packages/pcb-stackup/rigid-flex.js": "WaffleRigidFlex", "packages/drc/flex-drc.js": "WaffleFlexDRC", "packages/view3d/flex-fold.js": "WaffleFlexFold",
-    "packages/editor-tools/variants.js": "WaffleVariants", "packages/schematic-authoring/multichannel.js": "WaffleMultichannel", "packages/query/query.js": "WaffleQuery", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex", "kernel/model/signals.js": "WaffleSignals", "shell/navigation/doc-views.js": "WaffleDocViews",
+    "packages/editor-tools/variants.js": "WaffleVariants", "packages/schematic-authoring/multichannel.js": "WaffleMultichannel", "packages/query/query.js": "WaffleQuery", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex", "kernel/model/signals.js": "WaffleSignals", "kernel/transactions/edit-summary.js": "WaffleEditSummary", "shell/navigation/doc-views.js": "WaffleDocViews",
     "shell/ui/motion.js": "WaffleMotionUI", "shell/ui/spatial-motion.js": "WaffleSpatialMotion"};
   globalThis.document = {
     documentElement: {dataset: {}},
@@ -248,11 +250,11 @@ async function main() {
   variantSheet.onload();
   const [bom] = await Promise.all([a, b]);
   assert.equal(bom.from, "packages/bom/bom.js");
-  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "packages/editor-tools/variants.js", "packages/editor-tools/variants.css", "packages/schematic-authoring/multichannel.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js", "shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], "deps first, each file once, with CSS");
+  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "packages/editor-tools/variants.js", "packages/editor-tools/variants.css", "packages/schematic-authoring/multichannel.js", "shell/ui/kit.js", "packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js", "shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], "deps first, each file once, with CSS");
   assert.equal(L.pending("WaffleBOM"), false);
   assert.equal(L.has(["WaffleBOM", "WaffleZip"]), true);
   const bomLoad = loadCounts();
-  assert.equal(bomLoad.started,4,"concurrent BOM requests share one load for each registered module");
+  assert.equal(bomLoad.started,5,"concurrent BOM requests share one load for each registered module");
   assert.equal(bomLoad.ready,bomLoad.started);
   assert.equal(bomLoad.completed,bomLoad.started);
   const constraintSheets = html.match(/WaffleLazy\.register\("WaffleConstraints",\{scripts:\["packages\/drc\/constraints\.js"\],css:(\[[^\]]+\])/);
@@ -293,7 +295,7 @@ async function main() {
   globalThis.WaffleRouter = {eager: true};
   const [t, dp] = await L.need(["WaffleTeardrops", "WaffleDiffPair"]);
   assert.equal(t.from, "packages/pcb-editing/teardrops.js"); assert.equal(dp.from, "packages/pcb-routing/diffpair.js");
-  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "shared/geometry-graphics/geometry.js", "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/stackup.css", "packages/pcb-stackup/viastack.js", "packages/pcb-stackup/viastack.css", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "kernel/geometry/pour-marker.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-pours/polygon-pour.css", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/drc/rules-editor.css", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
+  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "shared/geometry-graphics/geometry.js", "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/stackup.css", "packages/pcb-stackup/viastack.js", "packages/pcb-stackup/viastack.css", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "kernel/geometry/pour-marker.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-pours/polygon-pour.css", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/drc/rules-editor.css", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
   assert.equal(globalThis.WafflePourMarker.from, "kernel/geometry/pour-marker.js");
   assert.equal(globalThis.WaffleRouter.eager, true);
@@ -311,6 +313,12 @@ async function main() {
   assert.equal(globalThis.WaffleMaskOpenings?.from, "kernel/geometry/mask-openings.js");
   assert.ok(L.files().indexOf("packages/pcb-placement/designator-place.js") < L.files().indexOf("packages/pcb-editing/pcb-draw.js"), "board rendering loads authored designators first");
   await assert.rejects(L.need("WaffleNope"), /not available/);
+  // A name another module of the same request defines (WaffleProjectRules comes with WaffleRules) is
+  // looked for once that module has loaded, whatever the order of the names.
+  L.register("WaffleBundle", {scripts: ["bundle.js"]}); defines["bundle.js"] = "WaffleBundle"; alsoDefines["bundle.js"] = ["WaffleBundleRecords"];
+  const [records, bundle] = await L.need(["WaffleBundleRecords", "WaffleBundle"]);
+  assert.equal(records.from, "bundle.js"); assert.equal(bundle.from, "bundle.js");
+  await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), /WaffleNope is not available in this build/);
   assert.equal(loadCounts().failed,1,"a successful retry preserves the earlier failure");
   session.stop();
   assert.equal(D.performance,null);
@@ -389,7 +397,7 @@ async function main() {
   await L.need("WaffleMotionDiagnostics");
   assert.equal(appended.filter(file => file === "packages/editor-tools/motion-service.js").length, 1);
   // Both these features are requested after the variants sheet, which remains last in the cascade.
-  Object.assign(defines, {"shell/ui/kit.js":"WaffleUIKit", "packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
+  Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
     "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages"});
   failedStyle = "packages/pcb-editing/board-shape.css";
   const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages")]);

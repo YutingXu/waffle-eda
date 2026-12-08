@@ -24,7 +24,7 @@
 // Store: engines publish what they found per document (or "project") and source; the Problems view,
 // F8, the status bar and MCP `check` read one list. Conversion to the shape above is lazy and cached
 // per published list, so an online DRC pass costs nothing extra here.
-//   publish(scope, source, raw, adapt, meta)   violations(filter) summary(filter) on(fn) clear(scope?)
+//   publish(scope, source, raw, adapt, meta, change?)   violations(filter) summary(filter) on(fn) clear(scope?)
 //
 // Scheduler (§2.3): one for every live check, replacing the online-DRC and Design Insights runners.
 // An edit commit (the editor's "change"), a document or pane change, visibility and Efficiency mode
@@ -101,11 +101,12 @@ globalThis.WaffleChecks = (() => {
   const DFM_IDS = "acid sliver maskSliver maskWeb maskTrace ring silkPad drillCopper drillEdge holeToHole minHole slot thermal panel text".split(" ");
   for (const id of DFM_IDS) register({id: "layout.fab." + id, source: "dfm", domains: ["layout"], tiers: ["error", "warning"], module: "WaffleDFM", incremental: "doc", cost: "heavy", origin: "fab"});
   const ERC_IDS = ("duplicateDesignators unannotated missingFootprint obsoletePart floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
-    "floatingPower danglingWires noDriver duplicateGate missingPowerGate boardMismatch missingSheet hierarchyLoop unmatchedEntries busWidth pinMatrix hierarchy calculationAssertion").split(" ");
+    "floatingPower danglingWires noDriver duplicateGate missingPowerGate unplacedGate mismatchedPartParams duplicatePinNumbers offGrid boardMismatch missingSheet hierarchyLoop " +
+    "unmatchedEntries unconnectedSheetEntry busWidth busSlice pinMatrix hierarchy calculationAssertion").split(" ");
   // Rule types (project-rules.js): erc<Check> per check, ercPinMatrix for the matrix; "hierarchy" has none.
   const ercRuleType = id => id === "pinMatrix" ? "ercPinMatrix" : id === "hierarchy" ? null : "erc" + id.charAt(0).toUpperCase() + id.slice(1);
   for (const id of ERC_IDS) register({id: "schematic." + id, source: "erc", ruleTypes: ercRuleType(id) ? [ercRuleType(id)] : [], domains: id === "boardMismatch" ? ["schematic", "layout"] : ["schematic"], tiers: ["fatal", "error", "warning", "hint"], module: "WaffleERC", incremental: "project"});
-  const HINTS = {layout: "neck:pour:heavy returnPlane:net:heavy acuteAngle:area stub:net widthCurrent:net thermalCurrent:net viaInPad:area decap:doc diffPair:net:heavy crosstalk:net:heavy silk:area ringMin:area edgeCopper:area",
+  const HINTS = {layout: "neck:pour:heavy returnPlane:net:heavy acuteAngle:area stub:net widthCurrent:net thermalCurrent:net viaInPad:area decap:net diffPair:net:heavy crosstalk:net:heavy silk:area ringMin:area edgeCopper:area",
     schematic: "netTypo:doc decoupling:doc i2cPullup:doc wireNearPin:doc singlePin:doc floatingInput:doc"};
   for (const [domain, list] of Object.entries(HINTS)) for (const s of list.split(" ")) {
     const [id, inc, heavy] = s.split(":");
@@ -176,11 +177,16 @@ globalThis.WaffleChecks = (() => {
     // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
     const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
+    // A short is one pair of nets in contact (or the nets an object of no net joins): its nets are part of
+    // its identity, since one object pair can short several pairs (a part's pads under one copper area).
+    const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
     const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : "");
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : "");
     const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
-    const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : null;
+    // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
+    // short of that island: the key that short had, from the ids of its island's least contact.
+    const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : shortNets ? [keyOf(check, x.ruleName || "", subject.island || ids)] : null;
     return make({key, keys, check, source: "drc", ruleId: x.ruleId, ruleName: x.ruleName, ruleSet: x.ruleSet,
       severity: x.type === "unrouted" || x.warning ? "warning" : "error", domain: "layout", doc: d, objects, at, measure, detail: x.detail,
       subject, text: (x.ruleName || x.typeTitle || title(check)) + ": " + (x.title || ""),
@@ -296,7 +302,7 @@ globalThis.WaffleChecks = (() => {
 
   // ---------------------------------------------------------------- the live store
   const layers = new Map(), listeners = new Set();
-  let revision = 0, notifying = false;
+  let revision = 0, notifying = false, shadow = {read: false, set: null, version: 0};
   const performanceComponent = source => {
     switch (source) {
       case "drc": case "drc-waived": case "drc-net": case "pour-drc": case "drc-certs": return "drc";
@@ -314,42 +320,62 @@ globalThis.WaffleChecks = (() => {
     if (typeof queueMicrotask === "function") queueMicrotask(fire); else Promise.resolve().then(fire);
   }
   // raw: the engine's own list; adapt(raw item) → violation (lazy, cached until the next publish).
-  function publish(scope, source, raw, adapt, meta = {}) {
+  // change: what the list changed from the one this layer last published ({from, gone, added}: from, that
+  // list; gone, the items it took out (others are passed over); added, those it put in, the items it had
+  // among them passed over too). A report then counts what the publication changed (regroup), not the
+  // whole list.
+  function publish(scope, source, raw, adapt, meta = {}, change = null) {
     const k = scope + "|" + source, old = layers.get(k), list = Array.isArray(raw) ? raw : [];
     if (old && old.raw === list && old.adapt === adapt && JSON.stringify(old.meta) === JSON.stringify(meta)) return false;
     const component = performanceComponent(source);
     const span = component && G.WaffleDiagnostics?.performance?.begin(component, "publish");
-    layers.set(k, {scope, source, raw: list, adapt, meta, list: null, at: Date.now()});
+    if (!old) keysAdded++;
+    const next = {scope, source, raw: list, adapt, meta, list: null, at: Date.now()};
+    // (A chain of changes not yet counted is cut after a few: a report then reads the list whole.)
+    if (change && old && old.raw === change.from && old.adapt === adapt && (old.depth || 0) < 8)
+      Object.assign(next, {prev: old, gone: change.gone || [], added: change.added || [], depth: (old.depth || 0) + 1});
+    layers.set(k, next);
+    if (source !== "insights") shadow.read = false;
     revision++; notify();
     span?.end("completed");
     return true;
   }
   // After an edit: layers of documents that are gone, and DFM results of a board that changed since its
   // DFM run (DFM is not re-run live; Check Design or Tools › DFM Check run it again).
+  // (Nothing to look at while the document list is the one last looked at (by the journal), no layer came under a new
+  // key, and no layer is a DFM run's: a layer published again under its key is of the same document.)
+  let prunedAt = null, keysAdded = 0;
   function pruneLayers() {
     const p = scheduler.host?.()?.project?.();
     if (!p) return;
-    const ids = new Set((p.documents || []).map(d => d.id));
+    const docs = p.documents || [], U = G.WaffleUndoStore;
+    // (The journal's count of changes outside the objects moves with any change of the document list.)
+    const outer = U?.outer && U.root?.() === p && !U.unrecorded?.() ? U.outer() : NaN;
+    if (prunedAt && prunedAt.docs === docs && prunedAt.outer === outer && prunedAt.keys === keysAdded && !prunedAt.dfm) return;
+    const ids = new Set(docs.map(d => d.id));
     let n = 0;
     for (const [k, l] of [...layers]) {
       if (l.scope !== "project" && !ids.has(l.scope)) { layers.delete(k); n++; continue; }
       if (l.source === "dfm" && l.meta?.version != null) { const d = p.documents.find(x => x.id === l.scope); if (docVersion(d, p) !== l.meta.version) { layers.delete(k); n++; } }
     }
-    if (n) { revision++; notify(); }
+    if (n) { shadow.read = false; revision++; notify(); }
+    let dfm = false;
+    for (const l of layers.values()) if (l.source === "dfm" && l.meta?.version != null) { dfm = true; break; }
+    prunedAt = {docs, outer, keys: keysAdded, dfm};
   }
   function docVersion(d, p) { const v = d && G.WaffleUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }
-    if (n) { revision++; notify(); }
+    if (n) { shadow.read = false; revision++; notify(); }
     return n;
   }
   function listOf(l) {
-    if (!l.list) { const out = []; for (const x of l.raw) { let v = null; try { v = l.adapt(x); } catch { v = null; } if (v) out.push(v); } l.list = out; }
+    if (!l.list) { const out = [], raws = []; for (const x of l.raw) { let v = null; try { v = l.adapt(x); } catch { v = null; } if (v) { out.push(v); raws.push(x); } } l.list = out; l.raws = raws; }
     return l.list;
   }
   const SEV_RANK = {fatal: 0, error: 1, warning: 2, hint: 3};
-  // filter: {doc?, docs?, scope?, source?, sources?, domain?, severity? (one or a list), check?, checks?}
+  // filter: {doc?, docs?, scope?, scopes? (a Set), source?, sources?, domain?, severity? (one or a list), check?, checks?}
   function match(v, f) {
     if (f.domain && v.domain !== f.domain) return false;
     if (f.severity && ![].concat(f.severity).includes(v.severity)) return false;
@@ -366,6 +392,7 @@ globalThis.WaffleChecks = (() => {
     const pre = f.merge ? {...f, check: undefined, checks: undefined} : f;
     for (const l of layers.values()) {
       if (f.scope != null && l.scope !== f.scope) continue;
+      if (f.scopes && !f.scopes.has(l.scope)) continue;
       if (l.source === "drc-waived" && !f.waived && f.source !== "drc-waived") continue;
       if (f.source && l.source !== f.source) continue;
       if (f.sources && !f.sources.includes(l.source)) continue;
@@ -375,21 +402,34 @@ globalThis.WaffleChecks = (() => {
     return out;
   }
   // A hint that a stricter finding of the same question already reports (insights-ui leaves its marker out).
-  let shadowCache = {rev: -1, set: null};
-  function shadowed(v) {
-    const m = MERGED_INTO.get(v?.check);
-    if (!m) return false;
-    if (shadowCache.rev !== revision) {
-      const set = new Set();
-      for (const x of violations({})) {
+  // What shadows a hint is read from every layer but the insights' own, and read again only after
+  // one of those layers was published or cleared (shadow.read). shadowVersion() changes when what
+  // was read differs from before: a reader of hints (insights-ui.js) keeps its list until then, so
+  // neither the insights' own publication nor a check that reports the same findings again costs it.
+  function shadows() {
+    if (shadow.read) return shadow.set;
+    const set = new Set();
+    for (const l of layers.values()) {
+      // (Waived board violations shadow nothing, as violations() leaves them out.)
+      if (l.source === "insights" || l.source === "drc-waived") continue;
+      for (const x of listOf(l)) {
         const check = mergedId(x.check);
         if (x.source === "insights" || !MERGES[check]) continue;
         if (check === ANNULAR_RING) set.add(mergeGroup(x, check));
         else for (const o of x.objects) set.add(check + "|" + o.id);
       }
-      shadowCache = {rev: revision, set};
     }
-    return m === ANNULAR_RING ? shadowCache.set.has(mergeGroup(v, m)) : v.objects.some(o => shadowCache.set.has(m + "|" + o.id));
+    const old = shadow.set;
+    let same = !!old && old.size === set.size;
+    if (same) for (const k of set) if (!old.has(k)) { same = false; break; }
+    if (same) shadow.read = true; else shadow = {read: true, set, version: shadow.version + 1};
+    return shadow.set;
+  }
+  function shadowed(v) {
+    const m = MERGED_INTO.get(v?.check);
+    if (!m) return false;
+    const set = shadows();
+    return m === ANNULAR_RING ? set.has(mergeGroup(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
   }
   function summary(f = {}) {
     const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};
@@ -406,34 +446,112 @@ globalThis.WaffleChecks = (() => {
   function severityCounts(list, stale = []) {
     return {total:list.length + stale.length, bad:list.some(v => v.severity === "fatal" || v.severity === "error")};
   }
+  // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
+  function byDocument(layer) {
+    if (!layer.byDocument) {
+      const list = listOf(layer), raws = layer.raws, by = layer.byDocument = new Map();
+      for (let k = 0; k < list.length; k++) {
+        const v = list[k];
+        let row = by.get(v.doc);
+        if (!row) by.set(v.doc, row = [[], []]);
+        row[0].push(v); row[1].push(raws[k]);
+      }
+    }
+    return layer.byDocument;
+  }
+  function adapted(layer, x) { try { return layer.adapt(x) || null; } catch { return null; } }
+  // The documents a layer has findings of, or had (a document it has none of now counts none): those of the
+  // layer before it and of what came, for a layer published as a change of the one before.
+  function docsOf(layer) {
+    if (layer.docs) return layer.docs;
+    if (layer.prev && !layer.byDocument) {
+      const docs = new Set(docsOf(layer.prev));
+      for (const x of layer.added) { const v = adapted(layer, x); if (v) docs.add(v.doc); }
+      return layer.docs = docs;
+    }
+    return layer.docs = new Set(byDocument(layer).keys());
+  }
   function findingsByDocument() {
     if (projected.revision === revision) return projected.docs;
     const inputs = new Map();
     for (const layer of layers.values()) {
       if (layer.source === "drc-waived") continue;
-      if (!layer.byDocument) {
-        layer.byDocument = new Map();
-        for (const violation of listOf(layer)) {
-          if (!layer.byDocument.has(violation.doc)) layer.byDocument.set(violation.doc, []);
-          layer.byDocument.get(violation.doc).push(violation);
-        }
-      }
-      for (const [doc, findings] of layer.byDocument) {
+      for (const doc of docsOf(layer)) {
         if (!inputs.has(doc)) inputs.set(doc, []);
-        inputs.get(doc).push(findings);
+        inputs.get(doc).push(layer);
       }
     }
     const docs = new Map();
-    for (const [doc, groups] of inputs) {
+    for (const [doc, held] of inputs) {
       const previous = projected.docs.get(doc);
-      if (previous?.groups.length === groups.length && groups.every((group, i) => group === previous.groups[i])) docs.set(doc, previous);
-      else {
-        const findings = merge(groups.flat());
-        docs.set(doc, {groups, findings, ...severityCounts(findings)});
-      }
+      if (previous?.held.length === held.length && held.every((layer, i) => layer === previous.held[i])) docs.set(doc, previous);
+      else docs.set(doc, regroup(previous, doc, held));
     }
+    // Every layer is counted now: what came before it is let go.
+    for (const layer of layers.values()) if (layer.prev) { layer.prev = layer.gone = layer.added = null; layer.depth = 0; }
     projected = {revision, docs};
     return docs;
+  }
+  // A document's report, kept from one publication to the next: its count and whether any finding is an error
+  // follow the layers that came, went or changed, at the cost of what changed. The report holds what it
+  // counted of each layer (counted: the layer, and its findings of the document by raw item); a layer
+  // published as a change of the one counted under its key, or of a chain of changes from it (publish),
+  // takes away what went and adds what came; any other is read whole. A finding that merges with others
+  // (MERGES) is counted under its group key: once, or once per member when one engine reports it twice
+  // (pick). The merged list itself is made when it is read, as merge() makes it.
+  const badRank = v => v.severity === "fatal" || v.severity === "error";
+  const layerKey = l => l.scope + "|" + l.source;
+  function regroup(previous, doc, held) {
+    const e = previous?.keys ? previous : {keys: new Map(), plain: 0, plainBad: 0, keyed: 0, keyedBad: 0, counted: new Map()};
+    const touched = new Set();
+    const one = (v, sign) => {
+      const m = mergedId(v.check);
+      if (!MERGES[m]) { e.plain += sign; if (badRank(v)) e.plainBad += sign; return; }
+      let k = mergeGroups.get(v);
+      if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, m));
+      let g = e.keys.get(k);
+      if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
+      if (sign > 0) g.members.add(v); else g.members.delete(v);
+      touched.add(k);
+    };
+    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); e.counted.delete(key); };
+    const keys = new Set();
+    for (const layer of held) {
+      const key = layerKey(layer), c = e.counted.get(key);
+      keys.add(key);
+      if (c?.layer === layer) continue;
+      // The changes from the layer counted to this one, oldest first.
+      const steps = [];
+      for (let l = layer; c && l && l !== c.layer; l = l.prev) steps.push(l.prev ? l : null);
+      if (c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer) {
+        for (let k = steps.length - 1; k >= 0; k--) {
+          const l = steps[k];
+          for (const x of l.gone) { const v = c.found.get(x); if (v) { one(v, -1); c.found.delete(x); } }
+          for (const x of l.added) if (!c.found.has(x)) { const v = adapted(l, x); if (v && v.doc === doc) { c.found.set(x, v); one(v, 1); } }
+        }
+        c.layer = layer;
+        continue;
+      }
+      drop(key);
+      const row = byDocument(layer).get(doc), found = new Map();
+      if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1); }
+      e.counted.set(key, {layer, found});
+    }
+    for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
+    for (const k of touched) {
+      const g = e.keys.get(k);
+      e.keyed -= g.count; if (g.bad) e.keyedBad--;
+      if (!g.members.size) { e.keys.delete(k); continue; }
+      const sources = new Set();
+      let twice = false, bad = false;
+      for (const v of g.members) { if (sources.has(v.source)) twice = true; sources.add(v.source); bad ||= badRank(v); }
+      g.count = twice ? g.members.size : 1; g.bad = bad;
+      e.keyed += g.count; if (bad) e.keyedBad++;
+    }
+    let findings = null;
+    return {held, keys: e.keys, counted: e.counted, plain: e.plain, plainBad: e.plainBad, keyed: e.keyed, keyedBad: e.keyedBad,
+      get findings() { return findings ??= merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
+      total: e.plain + e.keyed, bad: e.plainBad > 0 || e.keyedBad > 0};
   }
   function coveredBy(doc, rule) {
     const check = rule.check || "";
@@ -444,10 +562,16 @@ globalThis.WaffleChecks = (() => {
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }
+  // What the waivers and dismissals are read from: the journal's count of changes outside the
+  // objects where it holds this project and nothing is unrecorded (an edit of objects leaves it), else their text.
+  function waiverStamp(project, d, muted) {
+    const U = G.WaffleUndoStore;
+    if (U?.outer && U.root?.() === project && !U.unrecorded?.()) return "o" + U.outer();
+    return JSON.stringify([project?.waivers, d, muted, (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length)]);
+  }
   function problemReport(project) {
     const W = G.WaffleWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
-    const boardWaivers = (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length);
-    const stamp = W ? JSON.stringify([project?.waivers, d, muted, boardWaivers]) : "";
+    const stamp = W ? waiverStamp(project, d, muted) : "";
     if (lastProblems?.revision === revision && lastProblems.project === project && lastProblems.stamp === stamp) return lastProblems;
     const scopes = [...findingsByDocument().values()];
     let active, waived;
@@ -455,7 +579,7 @@ globalThis.WaffleChecks = (() => {
       get active() {return active ??= scopes.flatMap(entry => entry.findings);},
       get waived() {return waived ??= violations({source:"drc-waived"});},
       stale:[], total:0, bad:false};
-    if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || boardWaivers.length)) {
+    if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length))) {
       const findings = report.active, priorWaived = report.waived;
       const m = W.match(project, findings.concat(priorWaived), {complete:coveredBy});
       const hidden = new Set(m.waived.map(match => match.violation));
@@ -471,7 +595,8 @@ globalThis.WaffleChecks = (() => {
   // ---------------------------------------------------------------- the scheduler
   const scheduler = (() => {
     const clients = new Map();
-    let host = null, project = null, attached = false;
+    // edits: the number of edits seen (each task and timer notes it when it is made).
+    let host = null, project = null, attached = false, edits = 0;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
     const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
@@ -509,10 +634,13 @@ globalThis.WaffleChecks = (() => {
     }
     // Plan a client's work after an edit: drop what is in flight (a newer edit abandons it), then queue
     // each document that is due after the client's debounce.
+    // o.since (an edit's number, edits): a client given work since that edit (a forced pass asked for after it,
+    // before the frame that plans it) keeps that work and is not planned again.
     function plan(id, o = {}) {
       if (!host) return;
       for (const c of id ? [clients.get(id)].filter(Boolean) : [...clients.values()]) {
         if (c.manual) continue; // queued by its owner (queue()), never re-planned or dropped by an edit
+        if (o.since != null && (c.timer?.edit >= o.since || [...c.tasks.values()].some(t => t.edit >= o.since))) continue;
         if (o.navigation && c.keepOnNavigation?.()) continue;
         cancel(c.id);
         if (c.enabled && !c.enabled()) continue;
@@ -526,7 +654,7 @@ globalThis.WaffleChecks = (() => {
           c.timer = null; workChanged(c);
           for (const d of docs) if (!wait || c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
         };
-        if (wait) { c.timer = {id:setTimeout(fire, wait), docs}; workChanged(c); } else fire();
+        if (wait) { c.timer = {id:setTimeout(fire, wait), docs, edit:edits}; workChanged(c); } else fire();
         // Efficiency mode: the heavy pass after a quiet while, for a document still being checked or
         // one the client owes heavy work (c.owes); the timer goes once no document owes any (run()).
         if (c.heavy && efficient()) c.heavyTimer = setTimeout(() => {
@@ -542,7 +670,7 @@ globalThis.WaffleChecks = (() => {
     function queue(c, d, phase, o = {}) {
       const key = c.key(d), prev = c.tasks.get(key), more = o.restart ? {...o, restart: false} : o;
       if (prev?.awaiting && !o.restart) return;
-      const task = prev && prev.it && !prev.done && !o.restart ? prev : {d, it: null, done: false, o: more};
+      const task = prev && prev.it && !prev.done && !o.restart ? prev : {d, it: null, done: false, o: more, edit: edits};
       if (prev && prev !== task) cancelTask(c, key);
       prev?.cancel?.();
       const token = task.token = (task.token || 0) + 1;
@@ -664,7 +792,34 @@ globalThis.WaffleChecks = (() => {
         Object.assign(live, {project:null, versions:null, result:null, compiled:new Set(), compiledAt:null, compiledResult:null, cache:null, ms:0});
         return true;
       };
-      h.on?.("change", () => { if (bindProject()) notifyDocument(); pruneLayers(); planCurrent(); });
+      // The work after an edit is planned in a task of its own, right after the edit's: the edit's task does not
+      // wait for it, and a check request leaves at once, so its findings usually reach the frame that shows the
+      // edit (painted with it, not in a frame of their own). The edits made after it and before the next frame
+      // are planned once, in that frame: one check request carries them all, and at most one leaves between two
+      // frames.
+      let owed = false, sent = false, post = null;
+      // (In a task of its own, a failure is reported as a listener's is, not thrown.)
+      const planEdits = () => {
+        if (!owed) return;
+        owed = false; sent = true;
+        try { if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }
+        catch (e) { G.console?.error?.(e); }
+      };
+      h.on?.("change", () => {
+        edits++;
+        if (owed) return;
+        owed = true;
+        if (sent) return;
+        // (A port that waits for a message keeps Node running: it lets go of it there.)
+        if (!post && typeof MessageChannel === "function") { post = new MessageChannel(); post.port1.onmessage = planEdits; post.port1.unref?.(); }
+        if (post) post.port2.postMessage(0); else setTimeout(planEdits, 0);
+      });
+      // A frame that plans edits sends the request of its interval: the next edit waits for the frame after it.
+      h.on?.("change", () => {
+        if (!owed) { sent = false; return; }
+        planEdits();
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { sent = false; }); else sent = false;
+      }, {frame: true});
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;
@@ -1114,7 +1269,10 @@ globalThis.WaffleChecks = (() => {
           }
         };
         on(paint);
-        for (const event of ["change", "replace", "document", "panes"]) h.on?.(event, paint);
+        for (const event of ["replace", "document", "panes"]) h.on?.(event, paint);
+        // After an edit the status is painted once in its frame: by the store's notification when the edit's
+        // checks publish or plan anything (they do in that frame), else here.
+        h.on?.("change", () => queueMicrotask(() => { if (!notifying) paint(); }), {frame: true});
         document.addEventListener("atrium-messages-changed", e => {if (e.detail === "DRC") paint();});
         paint();
         // The count toggles Problems, as in VS Code: a second press closes the panel it opened.
@@ -1134,7 +1292,7 @@ globalThis.WaffleChecks = (() => {
 
   return Object.freeze({register, check: lookup, checks: f => (syncInsights(), [...REG.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain))),
     title, checkId, keyOf, hash, adapters, MERGES, mergedId, merge, shadowed, fromDRC, fromERC, fromInsight, fromDFM, TIERS, DOMAINS, SEV_RANK,
-    publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision,
+    publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     scheduler, attach, compiled, live: () => ({...live, compiled: live.compiled.size}), liveSeverity, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

@@ -117,8 +117,9 @@ globalThis.WaffleGenericPartsUI = (() => {
     if (!needSheet(host)) return;
     let def, added = false;
     const project = host.project(), unused = () => !project.documents.some(d => (d.items || []).some(i => i.kind === "part" && i.def === def.id));
-    const drop = () => { if (added && host.project() === project && unused()) host.derive(() => { project.library = project.library.filter(d => d !== def); }); };
-    try { host.derive(() => { const n = project.library.length; def = GP().ensure(project, spec); added = project.library.length > n; }); } catch (e) { host.info(e.message); return; }
+    const made = [];
+    const drop = () => { if (added && host.project() === project && unused()) host.derive(() => { project.library = project.library.filter(d => d !== def); }, {touched: [{library: [def]}]}); };
+    try { host.derive(() => { def = GP().ensure(project, spec, made); added = made.length > 0; }, {touched: [{library: made}]}); } catch (e) { host.info(e.message); return; }
     const value = spec.value != null ? (GP().valueText(def.generic.family, spec.value) ?? def.value) : def.value;
     const params = {...GP().defaults(def.generic), ...(spec.parameters || {})};
     const probe = {parameters: {}, value};
@@ -270,7 +271,8 @@ globalThis.WaffleGenericPartsUI = (() => {
         const loss = GP().losses(host.project(), o.part, def);
         if ((loss.connected.length || loss.gates.length) && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + o.part.ref + " are connected and will be removed" + (loss.gates.length ? ", with parts " + loss.gates.join(", ") : "") + ". Apply?")) return;
         let r = null;
-        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector"); } catch (e) { status.textContent = e.message; return; }
+        const touched = GP().touching(host.project(), o.part);
+        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)); } catch (e) { status.textContent = e.message; return; }
         d.close();
         host.select([o.part.id], o.part.id);
         host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
@@ -307,10 +309,17 @@ globalThis.WaffleGenericPartsUI = (() => {
     const head = el("p", null, "gp-inspector-head");
     head.append(el("strong", g.family === "connector" ? def.name : (F?.title || g.family)), el("span", " · generic" + (GP().customised(def) ? " · edited by hand" : "")));
     box.append(head);
-    const edit = (fn, label) => { try { ctx.edit(() => fn(host.project()), label); } catch (e) { ctx.info?.(e.message); } };
+    // fn returns true when only the component's own parts changed, or GP().edit's report: its regenerated
+    // and library say what else changed (GP().touching).
+    const edit = (fn, label) => {
+      const touched = GP().touching(host.project(), part);
+      let r = null;
+      try { ctx.edit(() => { r = fn(host.project()); }, label, () => touched(r === true || !!r && !r.regenerated, r?.library)); } catch (e) { ctx.info?.(e.message); }
+    };
     const apply = change => edit(p => {
       const r = GP().edit(p, part, change);
       if (r.refused) throw Error(r.message);
+      return r;
     }, "Edit generic part");
     if (g.family === "connector") {
       const s = g;
@@ -338,9 +347,12 @@ globalThis.WaffleGenericPartsUI = (() => {
     }
     const bound = part.boundTo ? Object.entries(part.parameters || {}).find(([k]) => /^(mpn|manufacturer part)/i.test(k))?.[1] : null;
     const actions = el("div", null, "gp-actions");
-    if (bound) { box.append(el("p", "Bound to " + bound + " (" + (part.boundTo.source || "library") + ")", "gp-note")); actions.append(WaffleNavCommon.actionButton("Unbind", () => edit(p => GP().unbind(p, part), "Unbind manufacturer part"))); }
+    if (bound) { box.append(el("p", "Bound to " + bound + " (" + (part.boundTo.source || "library") + ")", "gp-note")); actions.append(WaffleNavCommon.actionButton("Unbind", () => edit(p => { GP().unbind(p, part); return true; }, "Unbind manufacturer part"))); }
     actions.append(WaffleNavCommon.actionButton(bound ? "Bind to Another Part…" : "Bind to Manufacturer Part…", () => bindDialog(host, part)));
-    if (GP().customised(def)) actions.append(WaffleNavCommon.actionButton("Regenerate", () => edit(p => GP().regenerate(p, def.id), "Regenerate generic part")));
+    if (GP().customised(def)) actions.append(WaffleNavCommon.actionButton("Regenerate", () => {
+      const touched = [];
+      try { ctx.edit(() => GP().regenerate(host.project(), def.id, touched), "Regenerate generic part", () => touched); } catch (e) { ctx.info?.(e.message); }
+    }));
     box.append(actions);
     section.append(box);
   }
@@ -365,7 +377,8 @@ globalThis.WaffleGenericPartsUI = (() => {
     for (const c of list) {
       const b = button(null, () => {
         let r = null;
-        try { host.edit(() => { r = GP().bind(host.project(), part, c.def_id); }, "Bind manufacturer part"); } catch (e) { host.info(e.message); return; }
+        const touched = GP().touching(host.project(), part);
+        try { host.edit(() => { r = GP().bind(host.project(), part, c.def_id); }, "Bind manufacturer part", () => touched(true)); } catch (e) { host.info(e.message); return; }
         d.close(); host.select([part.id], part.id); host.info(part.ref + " bound to " + r.mpn + (r.manufacturer ? " (" + r.manufacturer + ")" : "") + ".");
       }, "ui-row gp-candidate");
       // A library list row: the part number and maker, its value as the meta, the source as the detail.
@@ -411,13 +424,15 @@ globalThis.WaffleGenericPartsUI = (() => {
     const go = button("Finalise", () => {
       if (!n) { status.textContent = "Wire at least one pin before finalising the connector."; return; }
       let frozen = null;
-      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined}); }, "Finalise dynamic connector"); } catch (e) { status.textContent = e.message; return; }
+      const touched = [];
+      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched); } catch (e) { status.textContent = e.message; return; }
       let saved = "";
       if (save.checked) {
         const all = L().sourceStore.list();
         let lib = all.find(l => l.id === which.value);
         if (!lib) { lib = {id: globalThis.Waffle.id(), name: libName.value.trim() || "My parts", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
-        host.edit(() => { const project = host.project(); L().saveToLibrary(lib, project.library.find(x => x.id === frozen.id), project); }, "Save to library");
+        let saved;
+        host.edit(() => { const project = host.project(); saved = project.library.find(x => x.id === frozen.id); L().saveToLibrary(lib, saved, project); }, "Save to library", () => [{library: [saved]}]);
         saved = L().sourceStore.save(all) ? " and saved to " + lib.name : " (the library could not be saved in this browser)";
       }
       d.close();
@@ -442,7 +457,8 @@ globalThis.WaffleGenericPartsUI = (() => {
     const go = button("Add Part", () => {
       let made = null;
       const target = host.project().documents.find(x => x.id === sheet.value);
-      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y]); }, "Add dynamic connector part"); } catch (e) { status.textContent = e.message; return; }
+      const touched = [];
+      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched); } catch (e) { status.textContent = e.message; return; }
       d.close();
       if (target.id !== host.doc().id) host.selectDocument(target.id);
       host.select([made.id], made.id);

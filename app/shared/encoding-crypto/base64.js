@@ -78,6 +78,10 @@ globalThis.WaffleBase64 = (() => {
     } catch { return null; }
   }
 
-  return Object.freeze({encode, decode, pngDataUri});
+  // The character code of each 6-bit value, for a reader that hashes or scans the encoding of bytes
+  // without building its text (callers must not write to it).
+  const codes = Uint8Array.from(B64, ch => ch.charCodeAt(0));
+
+  return Object.freeze({encode, decode, pngDataUri, codes});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleBase64;

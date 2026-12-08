@@ -28,6 +28,8 @@ globalThis.WaffleDRCWaivers = (() => {
   function canWaive(v) {return !!v && !!v.type && ids(v).length > 0;}
   const all = doc => Array.isArray(doc?.drcWaivers) ? doc.drcWaivers.filter(w => W().validBoard(w)) : [];
   const scope = doc => ({documents:[doc]});
+  // What add(), remove() and keep() write, for the edit around them: the board's list of waivers.
+  const touched = doc => W().touched(null, doc);
   function add(doc, v, {note = "", holds} = {}) {
     if (!doc || doc.kind !== "pcb") throw Error("Waivers belong to a PCB layout.");
     if (!canWaive(v)) throw Error("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session.");
@@ -48,7 +50,8 @@ globalThis.WaffleDRCWaivers = (() => {
   function split(doc, violations) {
     const ws = all(doc);
     if (!ws.length) return {active:violations, waived:[]};
-    const named = new Set(ws.flatMap(w => w.objects)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId)));
+    // (a short also by the ids of its island's one short of earlier versions, which a waiver may name)
+    const named = new Set(ws.flatMap(w => w.objects)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId) || v.subject?.island?.some(id => named.has(id))));
     if (!candidates.length) return {active:violations, waived:[]};
     const m = W().match(scope(doc), candidates, {doc}), hit = new Map(m.waived.map(x => [x.violation, x.waiver]));
     const active = [], waived = [];
@@ -96,7 +99,7 @@ globalThis.WaffleDRCWaivers = (() => {
     const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
     const rule = (v.ruleName || R?.types?.[v.type]?.title || v.type);
     const commit = note => {
-      try {host.edit(() => add(doc, v, {note}));} catch (e) {host.info(e.message); return false;}
+      try {host.edit(() => add(doc, v, {note}), undefined, touched(doc));} catch (e) {host.info(e.message); return false;}
       done?.();
       host.info("Waived: " + rule + ". Saved with the board; listed under Waived in Messages. It holds while the value is no worse; otherwise it is listed for review.");
       return true;
@@ -129,22 +132,22 @@ globalThis.WaffleDRCWaivers = (() => {
           const k = el("button", "Keep"); k.type = "button"; k.title = "Waive it again at today's value";
           k.onclick = () => {
             const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
-            try {host.edit(() => W().keep(scope(doc), w.id, v));} catch (e) {host.info(e.message); return;}
+            try {host.edit(() => W().keep(scope(doc), w.id, v), undefined, touched(doc));} catch (e) {host.info(e.message); return;}
             li.dataset.state = "holds"; k.remove(); done?.(); host.info("Waiver kept at today's value.");
           };
           li.append(text, k);
         } else li.append(text);
         const b = el("button", "Remove"); b.type = "button";
-        b.onclick = () => {host.edit(() => remove(doc, w.id)); li.remove(); done?.(); host.info("Waiver removed: the violation is checked again.");};
+        b.onclick = () => {host.edit(() => remove(doc, w.id), undefined, touched(doc)); li.remove(); done?.(); host.info("Waiver removed: the violation is checked again.");};
         li.append(b); ul.append(li);
       }
       body.push(ul);
     }
     return S.dialog({title:"DRC Waivers", className:"drc-waivers-dialog", body, actions:[
-      ...(staleRows.length ? [{label:"Remove Stale (" + staleRows.length + ")", run:() => {host.edit(() => remove(doc, staleRows.map(w => w.id))); done?.(); host.info("Stale waivers removed.");}}] : []),
-      ...(rows.length ? [{label:"Remove All", run:() => {host.edit(() => remove(doc, rows.map(w => w.id))); done?.(); host.info("All DRC waivers removed.");}}] : []),
+      ...(staleRows.length ? [{label:"Remove Stale (" + staleRows.length + ")", run:() => {host.edit(() => remove(doc, staleRows.map(w => w.id)), undefined, touched(doc)); done?.(); host.info("Stale waivers removed.");}}] : []),
+      ...(rows.length ? [{label:"Remove All", run:() => {host.edit(() => remove(doc, rows.map(w => w.id)), undefined, touched(doc)); done?.(); host.info("All DRC waivers removed.");}}] : []),
       {label:"Close", primary:true}]});
   }
 
-  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, signature, waiveDialog, manage});
+  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, signature, touched, waiveDialog, manage});
 })();

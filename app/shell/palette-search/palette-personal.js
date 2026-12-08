@@ -172,7 +172,7 @@ globalThis.WafflePalettePersonal = (() => {
       if(h.doc()!==doc || h.project()!==project)throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids;
-      h.edit(() => { ids = plan.commit(point); });
+      h.edit(() => { ids = plan.commit(point); }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan));
       if (ids) {h.select(ids); h.canvas()?.focus();}
     }
     const pending=selection.demand(clip);
@@ -180,7 +180,7 @@ globalThis.WafflePalettePersonal = (() => {
   }
   function placeBlock(block, context) {
     const {h,doc,point} = editor(context,"pcb"), plan = G.WaffleBlocks.prepare(h.project(),block,point);
-    h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);});
+    h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items}, {library: plan.library}]);
     h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
   }
   const saved = clip => clip.pinned && clip.custom;
@@ -246,7 +246,7 @@ globalThis.WafflePalettePersonal = (() => {
     if (!raw) throw Error(t("personal.nonEmpty"));
     const item = {id:G.Waffle.id(),kind:net ? "netlabel" : "label",x:point[0],y:point[1],text:raw};
     if (doc.kind === "pcb") Object.assign(item,{layer:"Silk",size:1});
-    h.edit(() => {doc.items.push(item);}); h.select([item.id]); h.canvas()?.focus();
+    h.edit(() => {doc.items.push(item);}, undefined, [{doc, items: [item]}]); h.select([item.id]); h.canvas()?.focus();
   }
   function fallback(request) {
     if (request.scope) return [];

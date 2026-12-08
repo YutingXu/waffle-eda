@@ -27,6 +27,8 @@ async function changeDocument(page, kind, items = []) {
       return item.id;
     });
     host.select(ids);
+    // Properties follows the selection in the animation frame; bring it now.
+    host.flushChrome?.();
   }, {kind,items});
 }
 

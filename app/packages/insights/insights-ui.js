@@ -108,12 +108,24 @@ globalThis.WaffleInsightsUI = (() => {
       })]);
     }
     const U = G.WaffleUndoStore, p = host.project(), out = [], docs = [d];
-    if (d.kind === "schematic" || E().enabledChecks(d.kind).some(c => c.schematicInputs)) {
+    if (d.kind === "schematic" || readsSheets(d.kind)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
     }
     for (const x of docs) { const v = U?.documentVersions?.(x, p); if (!v) return null; out.push(x.id + ":" + v.floor + "/" + v.items + "/" + v.outer + "/" + v.pours); }
     const v0 = U?.documentVersions?.(d, p);
     return out.join(",") + "|" + v0.project + "|" + v0.library;
+  }
+  // Whether an enabled check of a kind reads the sheets: kept while the registered checks and the
+  // insights' preferences stand (each check's on/off is a preference, read per check).
+  let sheetReaders = null, prefsWatched = false;
+  function readsSheets(kind) {
+    const P = G.WafflePrefs, n = E().checks().length;
+    if (!prefsWatched && P?.on) { prefsWatched = true; P.on("insights.", () => { sheetReaders = null; }); }
+    if (!prefsWatched) return E().enabledChecks(kind).some(c => c.schematicInputs);
+    if (sheetReaders?.n !== n) sheetReaders = {n, kinds: new Map()};
+    let v = sheetReaders.kinds.get(kind);
+    if (v === undefined) sheetReaders.kinds.set(kind, v = E().enabledChecks(kind).some(c => c.schematicInputs));
+    return v;
   }
   const stamps = new Map();
   const owes = d => !!engine?.state(d.id)?.owed?.size;
@@ -145,7 +157,7 @@ globalThis.WaffleInsightsUI = (() => {
   function* start(d, o) {
     if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
     const remote = workerSchematic(d), U = G.WaffleUndoStore;
-    const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
+    const opts = {skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
     const project = host.project(), initialStamp = stampOf(d), revision = host.revision?.(), disk = U?.reconciledVersion?.();
     const isCurrent = () => host.project() === project && host.doc() === d && host.revision?.() === revision &&
       U?.reconciledVersion?.() === disk;
@@ -194,15 +206,15 @@ globalThis.WaffleInsightsUI = (() => {
       const want = needed(d);
       if (want.length) G.WaffleLazy.need(want).then(() => schedule({now:true}), () => {});
       const since = seqs.get(d.id);
-      const ch = remote ? U?.recordedChanges?.(d, since) : U?.changed?.(d, since);
-      const hint = ch ? {from:since ?? null, to:ch.seq, ids:ch.ids, items:ch.items} : null;
-      seq = ch?.seq;
       opts.sheetChanged = sheet => {
         if (since == null || !U?.changed) return true;
         const c = remote ? U.recordedChanges(sheet, since) : U.changed(sheet, since);
         return c.ids == null || c.ids.size > 0;
       };
-      local = yield* engine.update(project, d, host.defs(), hint, opts);
+      // The engine reads the journal from where its last pass ended. A sheet the worker also checks
+      // leaves an edit that is not recorded yet alone.
+      local = yield* engine.update(project, d, host.defs(), U ? {store:U, settle:!remote} : null, opts);
+      seq = local.at;
     }
     if (remote) {
       if (!isCurrent()) return;
@@ -225,7 +237,6 @@ globalThis.WaffleInsightsUI = (() => {
   function finish(d, r, seq) {
     if (seq != null) seqs.set(d.id, seq);
     lastPass = {docId: d.id, ms: r.ms, mode: r.mode, why: r.why, ran: r.ran};
-    shown.delete(d.id);
     host.invalidate?.({overlay:true});
     publishTo(d);
     refreshMessages(d);
@@ -240,22 +251,56 @@ globalThis.WaffleInsightsUI = (() => {
     else if (cardFor?.doc === d.id) followCard(fresh.get(cardFor.key));
   }
   // The insights to show for a document: the engine's, without dismissed ones (re-read when the store changes).
+  // A hint the rule or the fab already reports for the same object is left out (one check per question).
+  // The list is kept: after a pass it changes by the findings the pass took out of and put into the
+  // engine's list (engine.delta), and only those are read.
   function current(d) {
     if (!d || !engine) return [];
-    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.revision?.() ?? "");
-    const c = shown.get(d.id);
-    if (c && c.sig === sig && c.project === p) return c.list;
-    // A hint the rule or the fab already reports for the same object is left out (one check per question).
-    let all = engine.list(d.id);
-    const remote = workerResults.get(d.id)?.insights;
-    if (remote?.length) all = all.length ? all.concat(remote).sort(E().order) : remote;
-    const list = E().visible(p, all).filter(x => !K?.shadowed?.(K.fromInsight(x)));
-    shown.set(d.id, {sig, list, project: p});
+    // (What shadows a hint, not the store's revision: the list stands over a publication that changes no shadow, this panel's own included.)
+    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.shadowVersion?.() ?? K?.revision?.() ?? "");
+    const c = shown.get(d.id), all = engine.list(d.id), remote = workerResults.get(d.id)?.insights;
+    const same = c && c.sig === sig && c.project === p && c.remote === remote;
+    if (same && c.all === all) return c.list;
+    const st = E().store(p), keep = x => !E().isDismissed(st, x) && !hidden(K, x);
+    let list, change = null;
+    const delta = same && !remote?.length ? engine.delta(d.id) : null;
+    if (delta && delta.from === c.all) {
+      const put = delta.added.filter(keep);
+      list = E().follow(c.list, {gone: delta.gone, added: put, cmp: delta.cmp}, kept);
+      change = {from: c.list, gone: delta.gone, added: put};
+    } else {
+      const both = remote?.length ? all.length ? all.concat(remote).sort((a, b) => E().order(a, b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : remote : all;
+      list = both.filter(keep);
+    }
+    shown.set(d.id, {sig, list, all, remote, project: p, change});
     return list;
   }
+  const kept = () => true;
+  // Whether a stricter finding of the same question reports a hint already. Only the checks whose
+  // question DRC or the fab share are adapted to ask.
+  const sharedQuestion = new Map();
+  function hidden(K, x) {
+    if (!K?.shadowed) return false;
+    let shared = sharedQuestion.get(x.check);
+    if (shared === undefined) { const id = K.checkId?.insights?.(x); sharedQuestion.set(x.check, shared = !id || !K.mergedId || K.mergedId(id) !== id); }
+    return shared && K.shadowed(adapt(x));
+  }
+  // Each finding is adapted for the check store once (a pass keeps the findings it did not replace).
+  const adapted = new WeakMap();
+  function adapt(x) {
+    let v = adapted.get(x);
+    if (v === undefined) { v = G.WaffleChecks.fromInsight(x); adapted.set(x, v); }
+    return v;
+  }
 
-  // The check store (checks.js): the insights shown for this document (dismissed ones left out).
-  function publishTo(d) { const K = G.WaffleChecks; if (K && d) K.publish(d.id, "insights", current(d), K.fromInsight); }
+  // The check store (checks.js): the insights shown for this document (dismissed ones left out), with how
+  // the list changed from the one it was made from when it followed a pass (the store counts only that).
+  function publishTo(d) {
+    const K = G.WaffleChecks;
+    if (!K || !d) return;
+    const list = current(d), c = shown.get(d.id);
+    K.publish(d.id, "insights", list, adapt, undefined, c?.list === list ? c.change : null);
+  }
 
   // ---------------------------------------------------------------- drawing
   function inkFor(d) {
@@ -421,7 +466,7 @@ globalThis.WaffleInsightsUI = (() => {
     if (card && !card.hidden && card.contains(e.target)) return;
     if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) { return; }
     const p = paneOf(e.target), ins = p && host.tool() === "select" ? markerAt(p, e.clientX, e.clientY) : null;
-    if (!ins) { if (cardFor) closeCard(); return; }
+    if (!ins) { if (cardFor) closeCard({later: true}); return; }
     e.preventDefault(); e.stopPropagation();
     openCard(ins, p, {pinned: true});
   }
@@ -515,16 +560,22 @@ globalThis.WaffleInsightsUI = (() => {
     if (top + r.height > H - 8) top = Math.max(8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), y - 12 - r.height); // below the title bar
     card.style.left = Math.round(left) + "px"; card.style.top = Math.round(top) + "px";
   }
+  let hideLater = null;
+  function hideCard(o) {
+    const surface = globalThis.WaffleSurfaceMotion;
+    if (surface) surface.popover(card, false, {instant: !!o.instant});
+    else card.hidden = true;
+  }
   function closeCard(o = {}) {
     canvasHover.cancel("insight"); canvasHover.release("insight");
     const had = !!cardFor;
     const canvas = cardCanvas?.isConnected ? cardCanvas : host?.canvas?.();
     cardFor = null; pinned = false; cardCanvas = null; cardPane = null;
     if (card) {
-      const surface = globalThis.WaffleSurfaceMotion;
-      if (surface) surface.popover(card, false, {instant: !!o.instant});
-      else card.hidden = true;
       card.dataset.preview = "";
+      // later: the card leaves in the next frame (a press on the board), unless it opened again before it.
+      if (o.later) hideLater ??= requestAnimationFrame(() => { hideLater = null; if (!cardFor) hideCard(o); });
+      else hideCard(o);
     }
     if (had) host?.invalidate?.();
     if (o.focus) canvas?.focus?.({preventScroll: true});
@@ -538,19 +589,21 @@ globalThis.WaffleInsightsUI = (() => {
     const label = ins.fix.label;
     // A fix that opens a dialog (Resolve… on a placeholder) makes its own undo step, if any.
     if (typeof ins.fix.open === "function" && typeof ins.fix.apply !== "function") { closeCard({focus: false}); try { ins.fix.open(host); } catch (e) { host.info?.(e.message); } return; }
-    try { host.edit(() => ins.fix.apply(host.doc(), host.project(), host.defs()), label); }
+    // A fix says what it changed by filling the list it is handed (insights.js); an empty list says nothing.
+    const touched = [];
+    try { host.edit(() => ins.fix.apply(host.doc(), host.project(), host.defs(), touched), label, () => touched.length ? touched : undefined); }
     catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true});
     host.info?.(t("insights.ui.fix_done", {label}));
     schedule({now: true});
   }
   function dismiss(ins) {
-    try { host.edit(() => E().dismiss(host.project(), ins), t("insights.ui.dismiss")); } catch (e) { host.info?.(e.message); return; }
+    try { host.edit(() => E().dismiss(host.project(), ins), t("insights.ui.dismiss"), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true}); shown.clear(); host.invalidate?.(); publishTo(host.doc()); refreshMessages(host.doc());
     host.info?.(t("insights.ui.dismissed"));
   }
   function mute(ins) {
-    try { host.edit(() => E().mute(host.project(), ins.check), t("insights.ui.dismiss_all")); } catch (e) { host.info?.(e.message); return; }
+    try { host.edit(() => E().mute(host.project(), ins.check), t("insights.ui.dismiss_all"), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true}); shown.clear(); host.invalidate?.(); publishTo(host.doc()); refreshMessages(host.doc());
     host.info?.(t("insights.ui.muted", {title: ins.title}));
   }
@@ -649,7 +702,7 @@ globalThis.WaffleInsightsUI = (() => {
         const restore = api.button(t("insights.pref.restore", {count: n}), () => {
           if (!host) return;
           let count = 0;
-          try { host.edit(() => { count = E().restore(host.project()); }, t("insights.pref.restore", {count: n})); } catch (e) { host.info?.(e.message); return; }
+          try { host.edit(() => { count = E().restore(host.project()); }, t("insights.pref.restore", {count: n}), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
           shown.clear(); host.invalidate?.(); restore.disabled = true; restore.textContent = t("insights.pref.restore", {count: 0});
           host.info?.(t("insights.ui.restored", {count}));
         }, "prf-button");
@@ -696,6 +749,7 @@ globalThis.WaffleInsightsUI = (() => {
     h.registerAction("insights-markers", () => setMarkers(!markers));
     h.addRenderer(d => render(d));
     // The scheduler plans the passes (change, document, panes, visibility, Efficiency mode); here only the card.
+    // (In the edit's task: a card opened after the edit stays.)
     h.on("change", () => { if (!pinned) closeCard(); });
     h.on("replace", () => {
       S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();

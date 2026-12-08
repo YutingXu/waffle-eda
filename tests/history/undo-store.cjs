@@ -32,7 +32,9 @@ function editor(project) {
   return {history, future, get project() { return project; }, set project(p) { project = p; U.touch(p); },
     edit(fn, label) { const before = snap(); const r = fn(project); if (r) project = r; U.checkpoint(history, future, before, label); U.touch(project); },
     derive(fn) { fn(project); U.touch(project); },
-    go(n, tip) { const here = snap(), t = tip ? U.adopt(history, future, here, tip) : U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project, undefined, true); return t; }};
+    // The touch that follows a restore records nothing; with verification on, the sync compares the
+    // whole project with what the replay left and throws on any difference.
+    go(n, tip) { const here = snap(), t = tip ? U.adopt(history, future, here, tip) : U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project, undefined, true); U.sync(); return t; }};
 }
 const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 
@@ -126,6 +128,8 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 }
 
 // ---- every kind of change round-trips exactly ---------------------------------------------------
+// With verification on: after every undo and redo the live project is what the store's shadow holds.
+globalThis.ATRIUM_UNDO_VERIFY = "throw";
 {
   const e = editor(board()), states = [json(e.project)];
   const steps = [
@@ -159,7 +163,58 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
   e.go(4); assert.equal(json(e.project), states[steps.length - 5]);
   e.go(-100); assert.equal(json(e.project), states[0], "a jump past the start stops at the oldest state");
   e.go(100); assert.equal(json(e.project), states[steps.length]);
+  assert.ok(U.stats().restored > 40, "every restore was compared: " + U.stats().restored);
+  assert.equal(U.stats().missed, 0);
 }
+// ---- key order: keys taken out and put back in another order --------------------------------------
+// An edit that deletes a container's keys and adds them again (a design replaced by a stored one keeps
+// its project object) changes their order with no key coming or going. Undo and redo put the order back
+// with the values, whether the edit is compared in full or declared, and the record costs the keys and
+// not what they hold. Verification on: after each restore the project is what the shadow holds.
+globalThis.ATRIUM_UNDO_VERIFY = "throw";
+for (const declared of [false, true]) {
+  let seed = declared ? 5 : 3;
+  const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k; };
+  const e = editor(board(declared ? 3000 : 40)), p = e.project, d = B(p), states = [json(p)];
+  U.mark(p);
+  const reorder = (o, change) => {
+    const keys = Object.keys(o).filter(k => o[k] !== undefined && typeof o[k] !== "function"), vals = {};
+    for (const k of keys) { vals[k] = o[k]; delete o[k]; }
+    for (let i = keys.length - 1; i > 0; i--) { const j = rnd(i + 1); [keys[i], keys[j]] = [keys[j], keys[i]]; }
+    for (const k of keys) o[k] = vals[k];
+    if (change) change(o);
+  };
+  for (let s = 0; s < 30; s++) {
+    const c = rnd(4), before = U.stats(), shadow = U.stats().bytes;
+    const edit = (fn, hint) => { const m = U.mark(p, {current: "b1"}); fn(); U.checkpoint(e.history, e.future, m); if (declared) U.record(p, hint); else { U.touch(p); U.sync(); } };
+    if (c === 0) edit(() => reorder(p), [{fields: ["name"]}]);
+    else if (c === 1) edit(() => reorder(p, o => { o.name = "Rev " + s; }), [{fields: ["name"]}]);
+    else if (c === 2) edit(() => reorder(d, o => { o.grid = .1 * (1 + rnd(5)); }), [{doc: d, items: [], fields: ["grid"]}]);
+    else edit(() => reorder(d.pcbDrawing), [{doc: d, items: [], fields: ["pcbDrawing"]}]);
+    assert.ok(U.stats().bytes - shadow < 4096, "step " + s + ": a key order costs its keys: " + (U.stats().bytes - shadow));
+    if (declared) assert.equal(U.stats().full, before.full, "step " + s + ": declared");
+    states.length = e.history.length + 1; states[e.history.length] = json(p);
+  }
+  const n = e.history.length;
+  while (e.go(-1)) assert.equal(json(p), states[e.history.length], "undo to step " + e.history.length + " restores the key order");
+  while (e.go(1)) assert.equal(json(p), states[e.history.length], "redo to step " + e.history.length);
+  for (let j = 0; j < 10; j++) { const to = rnd(n + 1); if (to - e.history.length) e.go(to - e.history.length); assert.equal(json(p), states[to], "jump to step " + to); }
+  assert.equal(U.stats().missed, 0);
+  assert.equal(U.stats().mismatch, 0);
+  // Undoing a key order serialises nothing (the containers it reorders are not compared again).
+  if (declared) {
+    globalThis.ATRIUM_UNDO_VERIFY = undefined;
+    const m = U.mark(p, {current: "b1"});
+    reorder(p); U.checkpoint(e.history, e.future, m); U.record(p, [{fields: ["name"]}]);
+    const stringify = JSON.stringify, parse = JSON.parse;
+    let calls = 0;
+    JSON.stringify = (...a) => { calls++; return stringify(...a); }; JSON.parse = (...a) => { calls++; return parse(...a); };
+    try { U.jump(e.history, e.future, U.mark(p, {current: "b1"}), -1); } finally { JSON.stringify = stringify; JSON.parse = parse; }
+    assert.ok(calls < 8, "undo of a key order: " + calls + " values read");
+    globalThis.ATRIUM_UNDO_VERIFY = "throw";
+  }
+}
+globalThis.ATRIUM_UNDO_VERIFY = undefined;
 // ---- identity: undo patches in place ---------------------------------------------------------------
 {
   const e = editor(board());
@@ -199,6 +254,85 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
     else { e.derive(p => { B(p).pcbDrawing.pours[1].count = rnd(9); }); line[at] = json(e.project); }
     assert.equal(json(e.project), line[at], "step " + n);
   }
+  assert.equal(U.stats().missed, 0, "no restore left the project other than the shadow");
+}
+globalThis.ATRIUM_UNDO_VERIFY = undefined;
+// ---- undo and redo compare nothing but what they put back --------------------------------------------
+{
+  const e = editor(board(3000)), d = B(e.project), item = I(e.project)[7];
+  e.edit(() => { item.x += 1; });
+  e.edit(() => { I(e.project).splice(40, 3); });
+  U.sync();
+  const s0 = U.stats();
+  e.go(-1); e.go(-1); e.go(1); e.go(1); U.sync();
+  const s1 = U.stats();
+  assert.equal(s1.full - s0.full, 0, "no comparison of the whole project after an undo or redo");
+  assert.equal(s1.restored - s0.restored, 0, "nor a verification, with verification off");
+  // What the editor changes after a restore it declares: the units it keeps across undo.
+  U.jump(e.history, e.future, U.mark(e.project), -1);
+  e.project.units = "mil"; U.touch(e.project, {fields: ["units"]}, true); U.sync();
+  assert.equal(U.stats().full - s0.full, 0);
+  const kept = json(e.project);
+  e.edit(() => { item.y = 99; }); e.go(-1);
+  assert.equal(json(e.project), kept, "the declared change after a restore is recorded");
+  assert.equal(d.items[7], item);
+}
+// With verification on, a change made after a restore and not declared is caught by the next sync.
+{
+  globalThis.ATRIUM_UNDO_VERIFY = "throw";
+  try {
+    const e = editor(board(200)), item = I(e.project)[3];
+    e.edit(() => { item.x += 1; });
+    e.go(-1);
+    const here = U.mark(e.project);
+    U.jump(e.history, e.future, here, 1);
+    item.width = 7;   // after the restore, and not declared
+    U.touch(e.project, undefined, true);
+    assert.throws(() => U.sync(), /after an undo or redo/);
+    assert.equal(U.stats().missed, 1);
+    // A declared one passes.
+    U.jump(e.history, e.future, U.mark(e.project), -1);
+    e.project.units = "mm"; U.touch(e.project, {fields: ["units"]}, true); U.sync();
+    assert.equal(U.stats().missed, 1);
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; }
+}
+// A container that an edit replaced, changed by code that still held it while it was out, is compared
+// with its node when undo puts it back; the change is recorded after the restore, so the shadow stays
+// exact. The same for a document put back into the list, and for the project put back after an Open.
+for (const big of [false, true]) {
+  globalThis.ATRIUM_UNDO_VERIFY = "throw";
+  try {
+    const e = editor(board(big ? 3000 : 40)), d = B(e.project), drawing = d.pcbDrawing, sheet = e.project.documents[0], first = e.project;
+    const s0 = json(e.project);
+    e.edit(() => { d.pcbDrawing = {...drawing, extraKey: 1}; }); U.sync();
+    drawing.annotations = {late: true};            // the old drawing, changed while out
+    e.go(-1);
+    assert.equal(d.pcbDrawing, drawing, "the same object back");
+    assert.equal(U.stats().strays, 1, "its change is recorded after the restore");
+    const s1 = json(e.project);
+    assert.notEqual(s1, s0);
+    e.edit(() => { I(e.project)[1].x = 5; }); e.go(-1);
+    assert.equal(json(e.project), s1, "a later undo returns to it");
+    e.edit(() => { e.project.documents = e.project.documents.filter(x => x !== sheet); }); U.sync();
+    sheet.items.push({id: "late", kind: "wire", points: [[0, 0], [2, 2]]});
+    sheet.name = "Renamed while out";
+    e.go(-1);
+    assert.equal(e.project.documents[0], sheet);
+    assert.equal(U.stats().strays, 3);
+    const s2 = json(e.project);
+    e.go(1); e.go(-1);
+    assert.equal(json(e.project), s2, "redo then undo");
+    e.edit(() => { const q = JSON.parse(json(e.project)); q.name = "Opened"; return q; }); U.sync();
+    first.name = "Changed after the Open";
+    e.go(-1);
+    assert.equal(e.project, first);
+    assert.equal(U.stats().strays, 4);
+    assert.equal(U.stats().missed, 0, "the verification after each restore found nothing");
+    // Nothing changed while out: nothing recorded.
+    e.edit(() => { d.pcbDrawing = {...d.pcbDrawing, other: 2}; });
+    e.go(-1); e.go(1); e.go(-1);
+    assert.equal(U.stats().strays, 4);
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; }
 }
 // ---- derived changes: they belong to the step before them; redo restores the saved state -------------
 {

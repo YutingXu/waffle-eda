@@ -598,11 +598,22 @@ globalThis.WaffleLibrary = (() => {
   }
 
   // ------------------------------------------------------------------ project operations
+  // The parts placed with the definitions `ids`, [[document, part], …] in document order. The undo journal's
+  // item projections answer it when they can (WaffleUndoStore.partsOf: the items changed since they were
+  // last read, not every document); inside an edit, `left` names the definitions the edit has moved parts
+  // away from so far. Otherwise every document is read.
+  function partsUsing(project, ids, left) {
+    const known = globalThis.WaffleUndoStore?.partsOf?.(project, ids, left);
+    if (known) return known;
+    const want = new Set(ids), out = [];
+    for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && want.has(i.def)) out.push([d, i]);
+    return out;
+  }
   function usage(project, id) {
     const out = [];
-    for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && i.def === id) out.push({doc: d, item: i});
+    for (const [d, i] of partsUsing(project, [id])) out.push({doc: d, item: i});
     const mirror = (project.library || []).find(x => x.mirrorOf === id);
-    if (mirror) for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && i.def === mirror.id) out.push({doc: d, item: i, mirrored: true});
+    if (mirror) for (const [d, i] of partsUsing(project, [mirror.id])) out.push({doc: d, item: i, mirrored: true});
     // Assembly variants that fit this def as an alternate part (variants.js) also use it.
     for (const v of Array.isArray(project.variants) ? project.variants : []) for (const [key, e] of Object.entries(v?.parts || {}))
       if (e?.alternate?.def === id) out.push({variant: v.name || v.id, item: {ref: key}});
@@ -623,6 +634,7 @@ globalThis.WaffleLibrary = (() => {
     project.library.push(copy);
     return copy;
   }
+  // Removes the definition and its mirrored copies; returns the definitions removed.
   function remove(project, id) {
     const used = usage(project, id);
     const placed = used.filter(u => !u.variant), variants = used.filter(u => u.variant);
@@ -630,13 +642,15 @@ globalThis.WaffleLibrary = (() => {
     if (variants.length) throw Error("Variant " + [...new Set(variants.map(u => u.variant))].slice(0, 3).join(", ") + " fits this component as an alternate (" + [...new Set(variants.map(u => u.item.ref))].slice(0, 6).join(", ") + "). Change the variant first.");
     const i = project.library.findIndex(d => d.id === id);
     if (i < 0) throw Error("That component is not in the library.");
-    project.library.splice(i, 1);
-    for (let k = project.library.length - 1; k >= 0; k--) if (project.library[k].mirrorOf === id) project.library.splice(k, 1);
+    const removed = project.library.splice(i, 1);
+    for (let k = project.library.length - 1; k >= 0; k--) if (project.library[k].mirrorOf === id) removed.push(...project.library.splice(k, 1));
     globalThis.WaffleComponentFamilies?.forget(project, id);
+    return removed;
   }
   // Wire endpoints that sat on a moved pin follow it via Waffle.schematicAttachments (preserving
   // T-junctions, sheet entries, power ports, net labels, junctions and other parts' pins via stubs).
   // moved: pointKey(old) -> new point; froms: pointKey(old) -> old point.
+  // o.touched (optional): a list that receives the wires and dots the call moved, added or removed.
   function rewire(doc, moved, o = {}) {
     const defs = o.defs || new Map(), stationary = o.stationary || new Set(), skip = o.skip || new Set();
     const terminals = [];
@@ -648,6 +662,7 @@ globalThis.WaffleLibrary = (() => {
       for (const item of edges.affected) if (item.kind === "wire" && !A.isImplicitWire?.(item)) endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
       edges.apply(at => { const p = moved.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null; });
       edges.finish();
+      o.touched?.push(...edges.affected);
     }
     let n = 0, stubs = 0;
     for (const [wire, [s0, s1]] of endsBefore) {
@@ -658,7 +673,8 @@ globalThis.WaffleLibrary = (() => {
     for (const k of stationary) {
       const from = origin(k), to = moved.get(k);
       if (!from || !to || A.same(from, to)) continue;
-      doc.items.push({id: A.id(), kind: "wire", points: A.pathBetween(from, to)});
+      const stub = {id: A.id(), kind: "wire", points: A.pathBetween(from, to)};
+      doc.items.push(stub); o.touched?.push(stub);
       stubs++;
     }
     return o.detail ? {wires: n, stubs} : n;
@@ -686,23 +702,37 @@ globalThis.WaffleLibrary = (() => {
   // are retargeted; schematic wires follow pins that moved (matched by number); pin nets
   // of pads that no longer exist are dropped; values that matched the old default follow
   // the new one. Run inside one undo step.
+  // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: per
+  // document the parts it rewrote and the wires that followed them, the library when a mirrored copy
+  // or an older copy changed, and the component families when a removed copy leaves one.
   function updateParts(project, def, o = {}) {
     const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: []};
-    const byId = new Map(project.library.map(d => [d.id, d]));
+    // The definitions by id, made when a document's connections or an older copy are read.
+    let indexed = null;
+    const defsById = () => indexed ??= new Map(project.library.map(d => [d.id, d]));
     const sources = new Set(o.sources || []);
-    const oldDef = o.oldDef || byId.get(def.id), mirror = project.library.find(x => x.mirrorOf === def.id);
-    const beforeDefs = new Map(byId);
-    if (oldDef) beforeDefs.set(def.id, oldDef);
+    const oldDef = o.oldDef || project.library.find(d => d.id === def.id), mirror = project.library.find(x => x.mirrorOf === def.id);
+    let beforeIndexed = null;
+    const beforeDefs = () => beforeIndexed ??= oldDef ? new Map(defsById()).set(def.id, oldDef) : defsById();
+    // The parts to update, by document: those of the definition, of its mirrored copy and of the older
+    // copies; inside the edit they may have been placed with the old definition or its mirrored copy.
+    const oldMirror = oldDef && oldDef !== def ? project.library.find(x => x.mirrorOf === oldDef.id) : null;
+    const ids = [def.id, ...sources, ...(mirror ? [mirror.id] : [])];
+    const byDoc = new Map();
+    for (const [d, i] of partsUsing(project, ids, [oldDef?.id, oldMirror?.id].filter(Boolean))) { if (!byDoc.has(d)) byDoc.set(d, []); byDoc.get(d).push(i); }
     for (const d of project.documents) {
+      const parts = byDoc.get(d);
+      if (!parts) continue;
       const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [];
-      const targets = d.items.some(i => i.kind === "part" && (i.def === def.id || sources.has(i.def)));
-      const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs) : null;
-      for (const item of d.items) {
+      const changed = o.touched ? [] : null;
+      const targets = parts.some(i => i.def === def.id || sources.has(i.def));
+      const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs()) : null;
+      for (const item of parts) {
         const mirrored = d.kind === "pcb" && mirror && item.def === mirror.id;
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
-        const before = mirrored || item.def === def.id ? oldDef : byId.get(item.def);
+        const before = mirrored || item.def === def.id ? oldDef : defsById().get(item.def);
         if (!mirrored && item.def !== def.id) { item.def = def.id; report.retargeted++; }
-        report.parts++; touched.add(item.id);
+        report.parts++; touched.add(item.id); changed?.push(item);
         if (d.kind === "schematic" && before?.symbol && def.symbol) {
           const pins = A.pins(item, def, "schematic");
           const identity = pin => pin.id ?? pin.nativeId;
@@ -746,20 +776,25 @@ globalThis.WaffleLibrary = (() => {
           for (const o of d.items) {
             if (!A.isImplicitWire(o)) continue;
             const k = A.pointKey(o.points[0]);
-            if (dropAt.has(k) && A.implicitExclusive(d, beforeDefs, o.points[0], touched, null, 0)) dropWires.add(o.id);
+            if (dropAt.has(k) && A.implicitExclusive(d, beforeDefs(), o.points[0], touched, null, 0)) dropWires.add(o.id);
           }
-          if (dropWires.size) d.items = d.items.filter(i => !dropWires.has(i.id));
+          if (dropWires.size) {
+            changed?.push(...d.items.filter(i => dropWires.has(i.id)));
+            d.items = d.items.filter(i => !dropWires.has(i.id));
+          }
         }
       }
       if (moved.size) {
-        const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});
+        const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs(), detail: true, touched: changed});
         report.rewired += r.wires; report.stubs += r.stubs;
         for (const [from, to] of branches.values()) {
-          d.items.push({id: A.id(), kind: "wire", points: A.pathBetween(from, to)}); report.stubs++;
+          const stub = {id: A.id(), kind: "wire", points: A.pathBetween(from, to)};
+          d.items.push(stub); changed?.push(stub); report.stubs++;
         }
       }
+      if (changed?.length) o.touched.push({doc: d, items: changed});
       if (before) {
-        const after = A.connectivity(d, byId);
+        const after = A.connectivity(d, defsById());
         for (const item of d.items) if (touched.has(item.id)) {
           for (const [key, net] of before.byPin) if (key.startsWith(item.id + "/") && !after.byPin.has(key)) {
             const pin = key.slice(item.id.length + 1);
@@ -771,14 +806,21 @@ globalThis.WaffleLibrary = (() => {
       }
     }
     // Mirrored bottom-side copies regenerate from the edited footprint.
-    if (!o.schematicPreview && globalThis.WafflePCBEdit?.counterpart && project.library.some(x => x.mirrorOf === def.id)) WafflePCBEdit.counterpart(project, def);
-    for (const id of sources) if (id !== def.id && !usage(project, id).length && o.removeSources) {
+    if (!o.schematicPreview && globalThis.WafflePCBEdit?.counterpart && mirror) {
+      const library = [];
+      WafflePCBEdit.counterpart(project, def, null, {library});
+      o.touched?.push({library});
+    }
+    for (const id of sources) if (id !== def.id && o.removeSources && !usage(project, id).length) {
       const k = project.library.findIndex(x => x.id === id);
-      if (k >= 0) {project.library.splice(k, 1); globalThis.WaffleComponentFamilies?.forget(project, id);}
+      if (k >= 0) {const [gone] = project.library.splice(k, 1); globalThis.WaffleComponentFamilies?.forget(project, id); o.touched?.push({library: [gone]}, {fields: ["componentFamilies"]});}
     }
     return report;
   }
   // Store an edited def (new or replacing the one with the same id) and update its parts.
+  // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the
+  // definition (the one it replaced as well), the 3D models stored once (project.blobs) and what
+  // updateParts reports.
   function replaceDef(project, def, o = {}) {
     globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
     const check = validateDef(def, {footprintWarnings: false});
@@ -786,8 +828,10 @@ globalThis.WaffleLibrary = (() => {
     const k = project.library.findIndex(d => d.id === def.id);
     const oldDef = k >= 0 ? project.library[k] : null;
     if (k >= 0) project.library[k] = def; else project.library.push(def);
-    globalThis.WaffleLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
-    const report = oldDef ? updateParts(project, def, {oldDef, sources: o.sources}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: []};
+    const hoisted = globalThis.WaffleLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
+    o.touched?.push({library: oldDef ? [oldDef, def] : [def]});
+    if (hoisted) o.touched?.push({fields: ["blobs"]});
+    const report = oldDef ? updateParts(project, def, {oldDef, sources: o.sources, touched: o.touched}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: []};
     return {...report, added: !oldDef, warnings: check.warnings};
   }
   // Older copies of a def, linked by provenance only: the same library entry (libraryRef) or the
@@ -910,7 +954,7 @@ globalThis.WaffleLibrary = (() => {
       def.id = old.id;
       if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
       if (!a.name) def.name = old.name;
-      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
+      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
       for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
       if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
       globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
@@ -1322,12 +1366,12 @@ globalThis.WaffleLibrary = (() => {
       if (kind === "schematic" && def.symbol && !src.symbol) throw Error("This update would remove the symbol used by " + u.item.ref + ". Choose a component with a symbol.");
     }
   }
-  function updateFromLibrary(project, def, lib, src) {
+  function updateFromLibrary(project, def, lib, src, o = {}) {
     checkUpdate(project, def, src);
     const next = JSON.parse(JSON.stringify(src));
     next.id = def.id; delete next.rev;
     next.libraryRef = libraryRefFor(lib, src);
-    return replaceDef(project, next);
+    return replaceDef(project, next, {touched: o.touched});
   }
   // Store a project def in a library (by its library id, else a new id). Returns the library entry.
   function saveToLibrary(lib, def, project, portable = def) {
@@ -1813,7 +1857,7 @@ globalThis.WaffleLibrary = (() => {
     if (r.issues.length) box.append(t); else box.append(ui.el("p", "No issues found.", "fe-note"));
     const foot = ui.el("div", null, "lib-actions");
     if (!lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll) foot.append(ui.button("Store 3D models once", () => {
-      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once"); } catch (e) { ctx.info?.(e.message); return; }
+      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return; }
       d.close(); ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }));
     foot.append(ui.button("Close", () => d.close(), null, "primary"));
@@ -1961,7 +2005,7 @@ globalThis.WaffleLibrary = (() => {
           ctx.edit(() => {
             saveToLibrary(lib, def, owner, portable);
             lib.modified = true; storeSources(all); saved = true;
-          });
+          }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
           return saved ? lib : null;
         });
         if (!lib) return;
@@ -2029,7 +2073,8 @@ globalThis.WaffleLibrary = (() => {
   function commitDef(ctx, def, o = {}) {
     let report = null;
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-    try { ctx.edit(() => { report = replaceDef(project, def, o); }); }
+    const touched = [];
+    try { ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched); }
     catch (e) { ctx.info?.(e.message); return null; }
     ctx.info?.(updateMessage(def, report) + (report.warnings.length ? " · " + report.warnings[0] : ""));
     panel?.render?.();
@@ -2097,7 +2142,7 @@ globalThis.WaffleLibrary = (() => {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
         if (Array.isArray(made.footprints) && def.footprint?.name && !made.activeFootprint) made.activeFootprint = def.footprint.name;
         globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {

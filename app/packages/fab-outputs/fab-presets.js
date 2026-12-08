@@ -333,6 +333,8 @@ globalThis.WaffleFabPresets = (() => {
     return bits.join(", ") || "Nothing to change: the board already uses this preset.";
   }
   // Applies a plan (or a preset id) to the board. Call inside one undoable edit.
+  // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the rules
+  // (what a rule edit writes), the board's fields and what a changed layer stack renamed (WaffleStackup.apply).
   function apply(project, doc, ref, o = {}) {
     const pl = ref?.preset && ref.rules ? ref : plan(project, doc, ref, o);
     if (pl.noop) return {changed: false, summary: pl.summary, preset: pl.preset.id};
@@ -342,8 +344,9 @@ globalThis.WaffleFabPresets = (() => {
       rules.store(doc, project, rules.materializePresetRules(pl.rules.rules, rules.stored(doc, project)));
     }
     let moved = 0;
-    if (pl.stack?.ok && !pl.stack.same) moved = ST().apply(doc, defs, pl.stack.result);
+    if (pl.stack?.ok && !pl.stack.same) moved = ST().apply(doc, defs, pl.stack.result, o.touched);
     doc.fabPreset = pl.record;
+    o.touched?.push(...(globalThis.WaffleProjectRules?.touched?.(project) || []), {doc, items: [], fields: true});
     const F = globalThis.WaffleFabProfiles;
     if (doc.fabProfile && F && !F.get(doc.fabProfile.id)) delete doc.fabProfile;
     return {changed: true, summary: pl.summary, preset: pl.preset.id, moved};
@@ -522,7 +525,8 @@ globalThis.WaffleFabPresets = (() => {
       if (!pl || pl.noop) return;
       try {
         let out;
-        ctx.edit(() => { out = apply(ctx.project, doc, pl, {defs: ctx.defs}); }, "Apply fab preset " + pl.preset.name);
+        const touched = [];
+        ctx.edit(() => { out = apply(ctx.project, doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
         ctx.info?.(pl.preset.name + ": " + out.summary + ".");
         ctx.refresh?.(); d.close();
       } catch (e) { status.textContent = e.message; }

@@ -58,8 +58,8 @@ const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed 
   assert.ok(shorts > 0, "the edits made shorts (their witnesses are compared too)");
   console.log("dense " + d.items.length + " objects: 160 edits equal the full pass; incremental mean " + (incMs / 160).toFixed(1) + " ms, worst " + worst.toFixed(1) + " ms, up to " + shorts + " shorts");
 }
-// A long island forces several sorted runs of contact edges. Direct and indirect
-// short witnesses must still match the sweep's ordering after every yield.
+// A long shorted island, read in many slices. Direct and indirect short witnesses (the least contact
+// of each pair of nets, else the least pads of no net that join them) equal the full pass's after every yield.
 for (const direct of [true,false]) {
   const d=Waffle.sheet("pcb","Shorted island"), defs=new Map();
   for(let k=0;k<4201;k++){
@@ -67,11 +67,13 @@ for (const direct of [true,false]) {
     d.items.push({id:"p"+(4200-k),kind:"pad",x:k*.35,y:0,w:.55,h:.55,shape:"round",layer:"Top",net});
   }
   const full=C.inspectFull(d,defs), work=WaffleConnectivityLive.stages(d,defs);
-  assert.equal(full.shorts.length,1,"one shorted copper island");
-  assert.equal(full.shorts[0].direct,direct,"exercise the intended witness path");
+  // One short per pair of the three nets that touch; through the pads of no net, one per pad that joins
+  // nets nothing lesser joined (two: the third pair is joined by then).
+  assert.equal(full.shorts.length,direct?3:2,"the shorts of one copper island");
+  assert.ok(full.shorts.every(s=>s.direct===direct&&!s.bridge===direct),"exercise the intended witness path");
   let next=work.next(), slices=0;
   while(!next.done){slices++;next=work.next();}
-  assert.ok(slices>12,"the large connection projection yields throughout the sweep");
+  assert.ok(slices>12,"the large connection projection yields throughout");
   assert.equal(pick(next.value),pick(full),"sliced short witness and connection lines equal the full pass");
 }
 // Retained islands with fewer than two terminals cannot join any nodes. An
@@ -196,7 +198,8 @@ for (const direct of [true,false]) {
     assert.ok(live, "the live graph answers the edit");
     const full = C.inspectFull(Waffle.clone(d), defs);
     assert.equal(pick(live), pick(full));
-    assert.deepEqual(live.shorts.map(short => short.nets.slice().sort()), [[...expected, "Via"].sort()]);
+    // (one short per net the via touches: each is a pair of nets in contact)
+    assert.deepEqual(live.shorts.map(short => short.nets.join()).sort(), expected.map(n => [n, "Via"].sort().join()).sort());
   }
   U.reset();
   const prior = U.mark(project);

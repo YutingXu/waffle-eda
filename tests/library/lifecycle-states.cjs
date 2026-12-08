@@ -530,7 +530,7 @@ async function run() {
       piSelect.onchange();
       assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
       assert.equal(editMeta.at(-1).label, "Change lifecycle state", "Part Inspector passes lifecycle edit label");
-      assert.deepEqual(editMeta.at(-1).touched, [{library: true}], "Part Inspector marks library touched for undo & save");
+      assert.deepEqual(editMeta.at(-1).touched, [{library: [obs]}], "Part Inspector names the definition it changes for undo & save");
       assert.ok(msgs.some(m => /Released/.test(m)));
       // Verify Undo reverts lifecycle state change via WaffleUndoStore!
       H.act("undo");
@@ -707,7 +707,7 @@ async function run() {
           assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
           assert.equal(seenProjectInCanTransition, p, "Part Inspector passes {project} to canTransition");
           assert.equal(shimEdits.at(-1).label, "Change lifecycle state");
-          assert.deepEqual(shimEdits.at(-1).touched, [{library: true}], "Part Inspector passes [{library: true}] touched scope");
+          assert.deepEqual(shimEdits.at(-1).touched, [{library: [obs]}], "Part Inspector names the definition it changes");
           assert.ok(piMsgs.some(m => /Released/.test(m)));
         } finally {
           WaffleLibraryStore = S;

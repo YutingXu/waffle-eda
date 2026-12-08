@@ -390,7 +390,7 @@ globalThis.WaffleLogo = (() => {
       if (ctx.place) { ctx.place(out.items); ctx.info?.("Click to place the logo (" + out.items.length + " regions, " + out.vertices.toLocaleString() + " vertices)."); return; }
       // Fallback: drop the group at the board centre.
       const b = A().bounds(doc.outline) || [0, 0, 0, 0], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-      ctx.edit(() => { for (const i of out.items) { i.points = i.points.map(p => [round(p[0] + cx), round(p[1] + cy)]); doc.items.push(i); } });
+      ctx.edit(() => { for (const i of out.items) { i.points = i.points.map(p => [round(p[0] + cx), round(p[1] + cy)]); doc.items.push(i); } }, undefined, [{doc, items: out.items}]);
       ctx.info?.("Logo placed on " + t.label + " (" + out.items.length + " regions).");
     }
 

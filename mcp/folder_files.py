@@ -10,9 +10,13 @@ import subprocess
 import sys
 
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+APP_ROOT = HERE.parent
 NATIVE = APP_ROOT / "native"
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(NATIVE))
+from pipe_io import write_parts
 MAX_REPLY = (512 << 20) * 4 // 3 + (4 << 20)
 
 
@@ -48,6 +52,10 @@ def is_folder_selection(path):
         return False
 
 
+def _write_line(stream, payload):
+    write_parts(stream, (payload, b"\n"))
+
+
 class PipeFolder:
     def __init__(self, host, path):
         self.process = subprocess.Popen([str(host), "--folder-mcp", str(path)], stdin=subprocess.PIPE,
@@ -76,8 +84,7 @@ class PipeFolder:
         if len(packet) > MAX_REPLY:
             raise FolderError("The native folder request exceeds the size limit.")
         try:
-            self.process.stdin.write(packet + b"\n")
-            self.process.stdin.flush()
+            _write_line(self.process.stdin, packet)
         except OSError as exc:
             raise FolderError("The native folder host stopped.") from exc
         return self.response()["result"]
@@ -145,12 +152,12 @@ class FolderFiles:
 
         def read(path):
             result = (self.pipe.call("read", lease=lease, paths=[path]) if self.pipe else
-                      self.native_call(self.native.read, lease, [path]))
+                      self.native_call(self.native.read, lease, [path], raw=True))
             files = result["files"]
             if len(files) != 1 or files[0]["path"] != path:
                 raise FolderError("The native host omitted project member " + path + ".")
             row = files[0]
-            raw = base64.b64decode(row["data"], validate=True)
+            raw = base64.b64decode(row["data"], validate=True) if self.pipe else row["data"]
             digest = hashlib.sha256(raw).hexdigest()
             if len(raw) != row["length"] or digest != row["sha256"] or read_set.setdefault(path, digest) != digest:
                 raise FolderError("The saved project member changed during the read: " + path, "conflict", [path])

@@ -164,16 +164,53 @@ globalThis.WaffleConstraints = (() => {
     return {nets, all};
   }
 
+  // Schematic net index when managing constraints without a PCB layout.
+  function buildSchematicIndex(project, defs) {
+    const nets = new Map(), all = {tracks: [], vias: []};
+    const entry = n => { let e = nets.get(n); if (!e) nets.set(n, e = {tracks: [], vias: [], ids: [], byDoc: new Map(), pins: 0}); return e; };
+    const addItem = (net, docId, id) => {
+      if (!net || !docId || !id) return;
+      const byDoc = entry(net).byDoc;
+      let s = byDoc.get(docId); if (!s) byDoc.set(docId, s = new Set());
+      s.add(id);
+    };
+    const H = globalThis.WaffleHierarchy, A = globalThis.Waffle, SO = globalThis.WaffleSchObjects;
+    let hier = null;
+    try { hier = (H?.compileCached ?? H?.compile)?.(project, {defs, publish: false}) || null; } catch { hier = null; }
+    if (hier) {
+      for (const n of hier.nets || []) if (n.name) {
+        const e = entry(n.name);
+        for (const x of n.pins || []) { e.pins++; addItem(n.name, x.doc.id, x.part.id); }
+        for (const {inst, net: local} of n.local || []) {
+          for (const w of local.wires || []) addItem(n.name, inst.doc.id, w.id);
+          for (const src of local.sources || []) if (src.item?.id) addItem(n.name, inst.doc.id, src.item.id);
+        }
+      }
+    } else if (A?.sheetNets || A?.connectivity) {
+      for (const s of (project?.documents || []).filter(d => d?.kind === "schematic")) {
+        let g = null; try { g = (A.sheetNets ? A.sheetNets(project, s, defs) : A.connectivity(s, defs)) || null; } catch { g = null; }
+        if (!g) continue;
+        const masked = SO?.maskedIds?.(s, defs);
+        for (const [k, net] of g.byPin || []) { entry(net).pins++; addItem(net, s.id, k.slice(0, k.indexOf("/"))); }
+        for (const [wid, net] of g.byWire || []) addItem(net, s.id, wid);
+        for (const i of s.items || []) if (!masked?.has(i.id) && (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && i.text && !SO?.isBus?.(i.text)) addItem(i.text, s.id, i.id);
+      }
+    }
+    return {nets, all};
+  }
+
   // ------------------------------------------------------------------ model
   function model(project, doc, defs, opts = {}) {
-    if (doc?.kind !== "pcb") fail("Open a PCB layout to manage constraints.");
-    const Rl = R(), set = clone(Rl.effective(doc, project)), q = Rl.resolver(doc, {project, rules: set});
+    const hasBoard = doc?.kind === "pcb";
+    const boardDoc = hasBoard ? doc : null;
+    if (!hasBoard && !project?.documents?.some(d => d?.kind === "schematic")) fail("Open a schematic or PCB layout to manage constraints.");
+    const Rl = R(), set = clone(Rl.effective(boardDoc, project)), q = Rl.resolver(boardDoc, {project, rules: set});
     const S = globalThis.WaffleStackup, I = globalThis.WaffleImpedance;
     let idx = null, lengths = null, groups = null, rowsCache = new Map();
     const metrics = new Map();
-    const M = {project, doc, defs, set, q, revision: opts.revision ?? 0};
-    M.index = () => idx ||= buildIndex(doc);
-    M.lengths = () => lengths ||= Rl.netLengths(doc, defs, {match: true, ...(opts.revision != null ? {revision: opts.revision} : null), ...(project ? {project} : null)}); // the length engine, as the delay column (matchLength); a revision keeps its buckets
+    const M = {project, doc: boardDoc, hasBoard, schematicOnly: !hasBoard, defs, set, q, revision: opts.revision ?? 0};
+    M.index = () => idx ||= hasBoard ? buildIndex(boardDoc) : buildSchematicIndex(project, defs);
+    M.lengths = () => lengths ||= hasBoard ? Rl.netLengths(boardDoc, defs, {match: true, ...(opts.revision != null ? {revision: opts.revision} : null), ...(project ? {project} : null)}) : new Map(); // the length engine, as the delay column (matchLength); a revision keeps its buckets
     const classMap = new Map(), pairOf = new Map(), pairClasses = new Map();
     for (const [c, nets] of Object.entries(set.netClasses || {})) for (const n of nets) { if (!classMap.has(n)) classMap.set(n, []); classMap.get(n).push(c); }
     for (const p of set.diffPairs || []) { pairOf.set(p.positive, p); pairOf.set(p.negative, p); }
@@ -196,13 +233,14 @@ globalThis.WaffleConstraints = (() => {
     // ---- impedance of a track (or a coupled pair with gap) from the profile geometry, else the stack geometry.
     const zCache = new Map();
     function impedance(layer, w, gap, profile) {
+      if (!hasBoard) return null;
       const k = layer + "|" + r4(w) + "|" + r4(gap ?? -1) + "|" + (profile || "");
       if (zCache.has(k)) return zCache.get(k);
       let z = null;
       try {
         let geom = null;
-        if (profile) { const p = S?.profileValues?.(doc, profile, layer, defs); if (p && !p.error) geom = p.geom; }
-        if (!geom && S && I) { const st = S.get(doc, defs), g = I.geometry(st.layers, layer); if (g && g.structure !== "none") geom = {...g}; }
+        if (profile) { const p = S?.profileValues?.(boardDoc, profile, layer, defs); if (p && !p.error) geom = p.geom; }
+        if (!geom && S && I) { const st = S.get(boardDoc, defs), g = I.geometry(st.layers, layer); if (g && g.structure !== "none") geom = {...g}; }
         if (geom && I) { const r = I.solve({...geom, w, ...(gap != null ? {s: gap} : {})}); if (r?.ok) z = gap != null ? r.zdiff ?? null : r.z; }
       } catch { z = null; }
       zCache.set(k, z);
@@ -211,6 +249,7 @@ globalThis.WaffleConstraints = (() => {
     M.impedance = impedance;
     // ---- per-net measurements
     function netActual(net) {
+      if (!hasBoard) return {length: null, vias: null, tracks: 0, wmin: null, wmax: null, layers: new Map(), delay: null, layer: null, width: null};
       const e = M.index().nets.get(net), L = M.lengths().get(net);
       const out = {length: L?.length || 0, vias: e?.vias.length || 0, tracks: e?.tracks.length || 0, wmin: null, wmax: null, layers: new Map(), delay: 0, layer: null, width: null};
       if (!e) return out;
@@ -223,7 +262,7 @@ globalThis.WaffleConstraints = (() => {
         if (t.len > best) { best = t.len; out.layer = t.layer; out.width = t.width; }
       }
       out.delay += (L?.viaLength || 0) * viaFactor;
-      if (globalThis.WaffleTiming) { try { out.delay = WaffleTiming.netDelay(doc, defs, net, {revision: M.revision, ...(project ? {project} : null)}); } catch { /* keep the estimate */ } } // same delay as DRC
+      if (globalThis.WaffleTiming) { try { out.delay = WaffleTiming.netDelay(boardDoc, defs, net, {revision: M.revision, ...(project ? {project} : null)}); } catch { /* keep the estimate */ } } // same delay as DRC
       return out;
     }
     const fmtRange = (a, b) => a == null ? "—" : Math.abs(a - b) < EPS ? String(r4(a)) : r4(a) + "–" + r4(b);
@@ -269,27 +308,27 @@ globalThis.WaffleConstraints = (() => {
     }
     function groupRows() {
       const L = globalThis.WaffleLength;
-      if (L?.evaluate) {
-        try { groups = L.evaluate(doc, defs, {revision: M.revision, project}); } catch { groups = null; }
+      if (hasBoard && L?.evaluate) {
+        try { groups = L.evaluate(boardDoc, defs, {revision: M.revision, project}); } catch { groups = null; }
       }
       if (!groups) {
         const len = M.lengths();
-        groups = Rl.matchedGroups(doc, {rules: set}).map(g => {
-          const members = g.nets.map(n => ({name: n, nets: [n], length: len.get(n)?.length || 0, delay: 0, status: "pass"}));
-          const longest = Math.max(0, ...members.map(m => m.length));
-          for (const m of members) if (longest - m.length > g.tolerance + EPS) m.status = "short";
+        groups = Rl.matchedGroups(boardDoc, {rules: set, project, ...(hasBoard ? {} : {nets: netNames()})}).map(g => {
+          const members = g.nets.map(n => ({name: n, nets: [n], length: hasBoard ? (len.get(n)?.length || 0) : null, delay: 0, unrouted: !hasBoard, status: hasBoard ? "pass" : "unrouted"}));
+          const longest = hasBoard ? Math.max(0, ...members.map(m => m.length)) : null;
+          if (hasBoard) for (const m of members) if (longest - m.length > g.tolerance + EPS) m.status = "short";
           return {key: "rule:" + g.ruleId, kind: "matched", rule: true, name: g.ruleName, tolerance: g.tolerance, pairTolerance: g.pairTolerance, withinPair: g.withinPair,
-            members, pairs: g.pairs, target: longest, longest, fails: members.filter(m => m.status !== "pass").length};
+            members, pairs: g.pairs, target: longest, longest, fails: hasBoard ? members.filter(m => m.status !== "pass").length : 0};
         });
       }
       const ruleIdOf = g => g.rule ? (set.list.find(r => "rule:" + (r.id) === g.key || "rule:" + r.name === g.key) || null) : null;
       return groups.map(g => ({key: g.key, name: g.name, kind: {matched: "Matched Lengths rule", pairs: "Pair class", class: "Net class", custom: "xSignal group"}[g.kind] || g.kind,
         group: g, rule: ruleIdOf(g), members: g.members.length, list: g.members.map(m => m.name).join(", ")}));
     }
+    const sigModel = () => { try { return globalThis.WaffleSignals?.model?.(project, boardDoc) || null; } catch { return null; } };
     // Signals and tags of the signal model (signals.js): each with the nets it covers.
     function signalRows(tab) {
-      const S = globalThis.WaffleSignals;
-      let SM = null; try { SM = S?.model ? S.model(project, doc) : null; } catch { SM = null; }
+      const SM = sigModel();
       if (!SM) return [];
       const row = (name, nets, extra) => ({key: name, name, nets, members: nets.length, list: nets.join(", "), ...extra});
       if (tab === "signals") return [...SM.signals].sort((a, b) => natural(a.name, b.name)).map(x => {
@@ -309,10 +348,14 @@ globalThis.WaffleConstraints = (() => {
       const X = globalThis.WaffleXSignals, L = globalThis.WaffleLength, out = [], seen = new Set();
       const row = (x, source) => ({key: source + ":" + x.name, name: x.name, xs: x, source, classes: (x.classes || []).join(", "), from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin,
         through: (x.through || []).join(", ") || "—", netList: x.nets || [], nets: (x.nets || []).join(" → "), scope: {kind: "net", value: (x.nets || [])[0] || ""}});
-      for (const x of X?.list?.(doc, null, project) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
+      if (!hasBoard) {
+        for (const x of sigModel()?.xSignals?.() || []) out.push(row(x, "xSignal"));
+        return out.sort((a, b) => natural(a.name, b.name));
+      }
+      for (const x of X?.list?.(boardDoc, null, project) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
       if (L?.seriesXSignal) for (const n of netNames()) {
         if (seen.has(n)) continue;
-        let a = null; try { a = L.seriesXSignal(doc, n, {defs: M.defs, revision: M.revision, project}); } catch { a = null; }
+        let a = null; try { a = L.seriesXSignal(boardDoc, n, {defs: M.defs, revision: M.revision, project}); } catch { a = null; }
         if (!a) continue;
         for (const m of a.nets) seen.add(m);
         out.push(row(a, "Series (auto)"));
@@ -325,9 +368,9 @@ globalThis.WaffleConstraints = (() => {
       if (topo) { cells.topology = topo.topology; cells.maxStub = topo.maxStub ?? null; }
       const out = finish(cells, fails, false);
       out.heavy = () => {
-        if (out.heavyDone) return; out.heavyDone = true;
+        if (out.heavyDone || !hasBoard) return; out.heavyDone = true;
         const L = globalThis.WaffleLength; if (!L?.xSignalLength) return;
-        let r = null; try { r = L.xSignalLength(doc, defs, row.xs, {revision: M.revision, project}); } catch { r = null; }
+        let r = null; try { r = L.xSignalLength(boardDoc, defs, row.xs, {revision: M.revision, project}); } catch { r = null; }
         if (r && !r.unrouted) { cells.length = r.length; cells.series = r.series ?? 0; cells.delay = r.delay; }
         if (!groups) groupRows();
         for (const g of groups || []) {
@@ -417,10 +460,10 @@ globalThis.WaffleConstraints = (() => {
       cells.lengthMin = len?.min ?? null; cells.lengthMax = len?.max ?? null;
       cells.length = a.length; cells.delay = a.delay; cells.vias = a.vias;
       const dl = Rl.types.delay ? q("delay", {net}) : null; cells.delayMin = dl?.min ?? null; cells.delayMax = dl?.max ?? null;
-      if (dl && a.length > EPS) { checked = true; if (dl.min != null && a.delay + EPS < dl.min || dl.max != null && a.delay - EPS > dl.max) fails.add("delay"); }
-      if (len) { checked = true; if (a.length + EPS < len.min || len.max != null && a.length - EPS > len.max) fails.add("length"); }
+      if (hasBoard && dl && a.length > EPS) { checked = true; if (dl.min != null && a.delay + EPS < dl.min || dl.max != null && a.delay - EPS > dl.max) fails.add("delay"); }
+      if (hasBoard && len) { checked = true; if (a.length + EPS < len.min || len.max != null && a.length - EPS > len.max) fails.add("length"); }
       cells.clearance = clr?.gap ?? null;
-      if (w?.impedance && a.width) {
+      if (hasBoard && w?.impedance && a.width) {
         checked = true;
         const z = impedance(layer, a.width, null, w.impedanceProfile);
         cells.z = z;
@@ -429,7 +472,7 @@ globalThis.WaffleConstraints = (() => {
       cells.rules = [w, len, clr].filter(Boolean).map(c => c.ruleName).join(", ");
       cells.name = net; cells.classes = M.classesOf(net).join(", "); cells.pair = M.pairOf(net)?.name || "";
       const out = finish(cells, fails, checked);
-      out.heavy = () => { if (cells.z == null && a.width && !w?.impedance) cells.z = impedance(layer, a.width, null, null); };
+      out.heavy = () => { if (hasBoard && cells.z == null && a.width && !w?.impedance) cells.z = impedance(layer, a.width, null, null); };
       out.actual = a;
       return out;
     }
@@ -442,6 +485,7 @@ globalThis.WaffleConstraints = (() => {
       cells.widthMin = shown(w, ew, "min"); cells.widthMax = shown(w, ew, "max"); cells.profile = (w || ew)?.impedanceProfile || "";
       cells.lengthMin = shown(len, el, "min"); cells.lengthMax = shown(len, el, "max"); cells.tolerance = ml?.tolerance ?? null; cells.clearance = shown(clr, ec, "gap");
       cells.inherited = {widthMin: !w, widthMax: !w, profile: !w, lengthMin: !len, lengthMax: !len, clearance: !clr};
+      if (!hasBoard) return finish(cells, fails, false);
       let failing = 0, longest = 0, shortest = Infinity, checked = false;
       for (const n of row.nets) {
         const m = M.metrics("nets", {key: n, name: n});
@@ -482,10 +526,11 @@ globalThis.WaffleConstraints = (() => {
       let checked = false;
       for (const k of ["widthMin", "widthMax", "gapMin", "gapMax", "maxUncoupled"]) cells[k] = dp?.[k] ?? null;
       cells.profile = dp?.impedanceProfile || ""; cells.zTarget = zText(dp);
+      const grp = Rl.matchedGroups(boardDoc, {rules: set, project, nets: [row.positive, row.negative]}).find(g => g.withinPair && g.pairs.some(p => p.name === row.name));
+      cells.skewMax = grp ? grp.pairTolerance : null;
+      if (!hasBoard) return finish(cells, fails, false);
       cells.lengthP = pos.length; cells.lengthN = neg.length; cells.skew = Math.abs(pos.length - neg.length); cells.delaySkew = Math.abs(pos.delay - neg.delay);
       cells.vias = pos.vias + neg.vias;
-      const grp = Rl.matchedGroups(doc, {rules: set, nets: [row.positive, row.negative]}).find(g => g.withinPair && g.pairs.some(p => p.name === row.name));
-      cells.skewMax = grp ? grp.pairTolerance : null;
       if (grp) { checked = true; if (cells.skew > grp.pairTolerance + EPS) fails.add("skew"); }
       if (dp) {
         checked = true;
@@ -514,6 +559,7 @@ globalThis.WaffleConstraints = (() => {
     function groupMetrics(row) {
       const g = row.group, cells = {name: row.name, kind: row.kind, members: row.members, list: row.list}, fails = new Set();
       cells.tolerance = row.rule?.tolerance ?? g.tolerance ?? null; cells.pairTolerance = row.rule ? (row.rule.withinPair ? row.rule.pairTolerance : null) : g.withinPair ? g.pairTolerance : null;
+      if (!hasBoard) return finish(cells, fails, false);
       const routed = g.members.filter(m => !m.unrouted);
       cells.target = g.target; cells.longest = g.longest ?? Math.max(0, ...routed.map(m => m.length));
       cells.shortest = routed.length ? Math.min(...routed.map(m => m.length)) : 0; cells.spread = cells.longest - cells.shortest;
@@ -539,9 +585,9 @@ globalThis.WaffleConstraints = (() => {
         ["viaMin", ev, "diameterMin", v], ["viaPref", ev, "diameterPreferred", v], ["viaMax", ev, "diameterMax", v], ["holeMin", ev, "holeMin", v], ["holePref", ev, "holePreferred", v], ["holeMax", ev, "holeMax", v]];
       for (const [k, src, f, own] of map) { cells[k] = src?.[f] ?? (k === "profile" ? "" : null); inherited[k] = !own; }
       cells.inherited = inherited;
-      const out = finish(cells, fails, !!(w || v));
+      const out = finish(cells, fails, hasBoard && !!(w || v));
       out.heavy = () => {
-        if (out.heavyDone) return; out.heavyDone = true;
+        if (out.heavyDone || !hasBoard) return; out.heavyDone = true;
         const all = M.index().all, members = row.scope.kind === "netclass" ? new Set(set.netClasses[row.scope.value] || []) : null;
         const inScope = t => row.scope.kind === "all" || (members ? members.has(t.net) : t.layer === row.layer);
         let n = 0, lo = Infinity, hi = -Infinity, bad = 0, vias = 0;
@@ -920,17 +966,22 @@ globalThis.WaffleConstraints = (() => {
 
   // ------------------------------------------------------------------ MCP (headless.js op "constraints")
   function headless(a, H) {
-    const p = a.action === "list" ? H.project() : H.mutable(), doc = H.board(p, a.document_id), defs = H.defsOf(p);
+    const p = a.action === "list" ? H.project() : H.mutable(), defs = H.defsOf(p);
+    const target = a.document_id != null
+      ? (p.documents.find(d => d.id === a.document_id) || fail("The project has no document " + a.document_id + "."))
+      : (p.documents.find(d => d.kind === "pcb") || p.documents.find(d => d.kind === "schematic") || fail("Open a schematic or PCB layout to manage constraints."));
+    if (target.kind !== "pcb" && target.kind !== "schematic") fail("Choose a schematic or PCB document ID.");
+    const doc = target.kind === "pcb" ? target : null, docId = target.id;
     const tab = a.tab || "nets";
     if (a.action === "list") {
       const M = model(p, doc, defs);
-      if (tab === "templates") return {document_id: doc.id, tab, ...H.page(templates(M.set), a)};
-      if (tab === "spacing") { const sp = M.spacing(); return {document_id: doc.id, tab, units: "mm", classes: sp.names, matrix: sp.names.map(x => sp.names.map(y => r4(sp.cell(x, y).gap))), rows: sp.rows}; }
+      if (tab === "templates") return {document_id: docId, tab, ...H.page(templates(M.set), a)};
+      if (tab === "spacing") { const sp = M.spacing(); return {document_id: docId, tab, units: "mm", classes: sp.names, matrix: sp.names.map(x => sp.names.map(y => r4(sp.cell(x, y).gap))), rows: sp.rows}; }
       if (tab === "dfa") {
         const D = globalThis.WaffleDFA, r = dfaRule(M.set, false);
-        const types = D ? [...D.boardTypes(doc, defs)].map(([type, count]) => ({type, count})) : [];
-        const res = r && D ? D.check(doc, defs, r, {limit: 500}) : {violations: []};
-        return {document_id: doc.id, tab, units: "mm", rule: r ? {name: r.name, enabled: r.enabled, measure: r.measure, sides: r.sides, default_gap: r.defaultGap, matrix: r.matrix} : null,
+        const types = doc && D ? [...D.boardTypes(doc, defs)].map(([type, count]) => ({type, count})) : [];
+        const res = doc && r && D ? D.check(doc, defs, r, {limit: 500}) : {violations: []};
+        return {document_id: docId, tab, units: "mm", rule: r ? {name: r.name, enabled: r.enabled, measure: r.measure, sides: r.sides, default_gap: r.defaultGap, matrix: r.matrix} : null,
           package_types: types, ...H.page(res.violations.map(v => ({refs: v.refs, types: v.types, actual: r4(v.actual), required: r4(v.required), at: v.at.map(r4)})), a)};
       }
       if (!COLUMNS[tab]) fail("Unknown tab " + tab + ". Use " + TABS.map(([k]) => k).join(", ") + " or templates.");
@@ -939,7 +990,7 @@ globalThis.WaffleConstraints = (() => {
       const cols = COLUMNS[tab];
       let items = rows.map(r => { const m = M.metrics(tab, r); m.heavy?.(); const o = {name: r.name, ...(r.key !== r.name ? {key: r.key} : {}), status: m.status}; for (const c of cols) if (c.key !== "name" && c.key !== "status") { const v = m.cells[c.key] ?? r[c.key]; if (v != null && v !== "") o[c.key] = typeof v === "number" ? r4(v) : v; } if (m.fails.size) o.failing = [...m.fails]; return o; });
       if (a.failing_only) items = items.filter(x => x.status === "fail");
-      return {document_id: doc.id, tab, units: "mm", columns: cols.map(c => ({key: c.key, label: c.label, editable: !!c.edit, ...(c.edit ? {rule_type: c.edit[0], field: c.edit[1]} : {})})), ...H.page(items, a)};
+      return {document_id: docId, tab, units: "mm", ...(M.schematicOnly ? {schematic_only: true} : {}), columns: cols.map(c => ({key: c.key, label: c.label, editable: !!c.edit, ...(c.edit ? {rule_type: c.edit[0], field: c.edit[1]} : {})})), ...H.page(items, a)};
     }
     const set = clone(R().effective(doc, p)), done = [];
     if (a.action === "set") {
@@ -966,7 +1017,7 @@ globalThis.WaffleConstraints = (() => {
     } else fail("Unknown constraints action " + a.action + ".");
     R().store(doc, p, set);
     H.touched();
-    return {document_id: doc.id, action: a.action, applied: done};
+    return {document_id: docId, action: a.action, applied: done};
   }
 
   // ------------------------------------------------------------------ UI
@@ -978,9 +1029,10 @@ globalThis.WaffleConstraints = (() => {
     const host = globalThis.WaffleNavHost;
     if (openDialog?.isConnected) { openDialog.querySelector(".cm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
-    const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb");
-    if (!board0) { ctx.info?.("Open a board layout first."); return null; }
-    const boardId = board0.id, board = () => project().documents.find(d => d.id === boardId) || board0;
+    const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb") || null;
+    if (!board0 && !project().documents.some(d => d.kind === "schematic")) { ctx.info?.("Open a schematic or board layout first."); return null; }
+    const boardId = board0?.id || null;
+    const board = () => project().documents.find(d => d.kind === "pcb" && (!boardId || d.id === boardId)) || null;
     const defs = () => host?.defs?.() || ctx.defs, revision = () => host?.revision?.() ?? ctx.revision?.() ?? 0, unit = () => host?.units?.() || "mm";
     const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     const button = (text, fn, cls, title) => { const b = el("button", text, cls); if (!b.classList.contains("ui-tab")) b.classList.add("ui-button"); if (cls === "primary") b.dataset.variant = "primary"; b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; };
@@ -1029,7 +1081,7 @@ globalThis.WaffleConstraints = (() => {
         const what = fn(set, getModel());
         R().validate(R().normalize(clone(set)));
         const touched = globalThis.WaffleProjectRules?.touched?.(project()) ?? [{fields: ["rules", "signals"]}];
-        const ok = (ctx.edit || host?.edit)(() => { R().store(board(), project(), set); }, label || "Constraint edit", touched);
+        const ok = (ctx.edit || host?.edit)(() => { R().store(board(), project(), set); }, label || "Edit constraints", touched);
         if (ok === false) { say("This project is read-only.", true); return false; }
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;
@@ -1162,12 +1214,13 @@ globalThis.WaffleConstraints = (() => {
       });
     }
     function paintSummary() {
-      const Mo = getModel(), all = Mo.rows(state.tab);
+      const Mo = getModel(), all = Mo.rows(state.tab), b = board();
       let fails = 0, known = 0;
       for (const r of all) { const m = Mo.cached(state.tab, r); if (m) { known++; if (m.status === "fail") fails++; } }
       const name = TABS.find(([k]) => k === state.tab)[1];
-      summary.textContent = board().name + " · " + name + ": " + all.length + " row" + (all.length === 1 ? "" : "s") + (rows.length !== all.length ? " (" + rows.length + " shown)" : "") +
-        (known ? " · " + fails + " failing" + (known < all.length ? " of " + known + " checked" : "") : "") + " · " + (project().rules ? "project rules" : "default rules");
+      const scopeName = b ? b.name : (project().name || "Project") + " (Schematic)";
+      summary.textContent = scopeName + " · " + name + ": " + all.length + " row" + (all.length === 1 ? "" : "s") + (rows.length !== all.length ? " (" + rows.length + " shown)" : "") +
+        (b && known ? " · " + fails + " failing" + (known < all.length ? " of " + known + " checked" : "") : !b ? " · schematic constraints (no PCB yet)" : "") + " · " + (project().rules ? "project rules" : "default rules");
     }
     // Background: measure rows in chunks so the summary counts every failing row without blocking.
     let bgTimer = 0;
@@ -1185,6 +1238,7 @@ globalThis.WaffleConstraints = (() => {
       bgTimer = setTimeout(step, 30);
     }
     function repaint() {
+      runBtn.hidden = state.tab !== "spacing" || !board();
       if (state.tab === "spacing" || state.tab === "dfa") { wrap.hidden = true; matrix.hidden = false; paintMatrix(); return; }
       wrap.hidden = false; matrix.hidden = true;
       cols = visibleCols(); paintHead();
@@ -1199,7 +1253,7 @@ globalThis.WaffleConstraints = (() => {
         b.setAttribute("aria-selected", String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
-      runBtn.hidden = k !== "spacing"; failing.hidden = colsBtn.hidden = k === "spacing" || k === "dfa"; tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
+      failing.hidden = colsBtn.hidden = k === "spacing" || k === "dfa"; tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
       if (!side.hidden && (side.dataset.kind === "columns" && (k === "spacing" || k === "dfa") || side.dataset.kind === "templates" && tplBtn.hidden)) side.hidden = true;
       if (!side.hidden) side.dataset.kind === "columns" ? paintColumns() : paintTemplates();
       wrap.scrollTop = 0; remember(); repaint();
@@ -1228,10 +1282,21 @@ globalThis.WaffleConstraints = (() => {
     }
     function crossProbe(row) {
       if (!host) return;
-      const {ids, nets} = rowItems(row);
-      if (host.currentId?.() !== boardId) host.selectDocument?.(boardId);
+      const b = board(), curId = host.currentId?.(), {ids, nets} = rowItems(row);
       if (nets.length === 1 || state.tab === "pairs") host.setHighlight?.(nets[0] || "");
-      host.select?.(ids.slice(0, 20000));
+      let targetDoc = b?.id, picked = ids;
+      if (!b) {
+        const idx = getModel().index().nets; let fallback = null; picked = [];
+        for (const n of nets) {
+          const byDoc = idx.get(n)?.byDoc;
+          if (byDoc?.has(curId)) picked.push(...byDoc.get(curId));
+          else if (!fallback && byDoc?.size) fallback = byDoc.entries().next().value;
+        }
+        if (picked.length) targetDoc = curId;
+        else if (fallback) [targetDoc, picked] = [fallback[0], [...fallback[1]]];
+      }
+      if (targetDoc && targetDoc !== curId) host.selectDocument?.(targetDoc);
+      if (b || picked.length) host.select?.(picked.slice(0, 20000));
     }
     function setActiveCell(rIdx, cIdx, extend = false) {
       if (!rows.length || !cols.length) return;
@@ -1649,11 +1714,14 @@ globalThis.WaffleConstraints = (() => {
       const dg = matrixInput(r.defaultGap, "", v => { if (v == null) return say("Default gap needs a value.", true); commit("", set => setDfa(set, {defaultGap: v})); }, "Default gap");
       const lab = (t, c) => { const l = el("label", null, "cm-field"); l.append(el("span", t), c); return l; };
       head2.append(lab("Enabled", en), lab("Measure", mSel), lab("Sides", sSel), lab("Default gap (" + unit() + ")", dg));
-      const counts = D.boardTypes(board(), defs());
-      const showAll = state.dfaAll === true;
+      const doc = board();
+      const counts = doc ? D.boardTypes(doc, defs()) : new Map();
+      const showAll = !doc || state.dfaAll === true;
       const types = ["any", ...D.TYPES.map(([k]) => k).filter(k => showAll || counts.has(k) || r.matrix.some(e => e.a === k || e.b === k))];
-      const allBtn = button(showAll ? "Board package types" : "All package types", () => { state.dfaAll = !showAll; paintMatrix(); });
-      head2.append(allBtn);
+      if (doc) {
+        const allBtn = button(showAll ? "Board package types" : "All package types", () => { state.dfaAll = !showAll; paintMatrix(); });
+        head2.append(allBtn);
+      }
       const t = el("table", null, "cm-mtx");
       const hr = el("tr"); hr.append(el("th", "Gap (" + unit() + ")"));
       for (const k of types) { const th = el("th", D.label(k)); th.title = counts.get(k) ? counts.get(k) + " on this board" : ""; hr.append(th); }
@@ -1670,14 +1738,18 @@ globalThis.WaffleConstraints = (() => {
         });
         t.append(tr);
       });
-      const res = D.check(board(), defs(), r, {limit: 1000});
+      if (!doc) {
+        matrix.replaceChildren(head2, el("p", "Package-pair gaps. Add a PCB layout to run live DFA spacing checks against placed packages.", "cm-hint"), t);
+        return;
+      }
+      const res = D.check(doc, defs(), r, {limit: 1000});
       const vt = el("table", null, "cm-dfa-list"), vh = el("tr");
       for (const h of ["Components", "Packages", "Gap", "Required"]) vh.append(el("th", h));
       vt.append(vh);
       for (const v of res.violations.slice(0, 300)) {
         const tr = el("tr"); tr.tabIndex = 0;
         tr.append(el("td", v.refs.join(" ↔ ")), el("td", v.types.map(D.label).join(" ↔ ")), el("td", String(R().units.value(v.actual, unit())), "num bad"), el("td", String(R().units.value(v.required, unit())), "num"));
-        tr.onclick = () => { if (host) { if (host.currentId?.() !== boardId) host.selectDocument?.(boardId); host.select?.([v.id, v.otherId], v.id); host.centerOn?.(v.at); } };
+        tr.onclick = () => { if (host) { if (host.currentId?.() !== b.id) host.selectDocument?.(b.id); host.select?.([v.id, v.otherId], v.id); host.centerOn?.(v.at); } };
         vt.append(tr);
       }
       const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + res.parts + " components (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + res.parts + " components.", "cm-hint" + (res.violations.length ? " bad" : ""));
@@ -1687,7 +1759,7 @@ globalThis.WaffleConstraints = (() => {
     async function exportCsv() {
       try {
         const Mo = getModel(), text = state.tab === "dfa" ? "" : csv(Mo, state.tab, {keys: cols.map(c => c.key), rows});
-        const name = (board().name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-constraints-" + state.tab + ".csv";
+        const name = (board()?.name || project().name || "Project").replace(/[\\/:*?"<>|]/g, "-") + "-constraints-" + state.tab + ".csv";
         const out = state.tab !== "dfa" ? text : [["a", "b", "gap (mm)"], ...(dfaRule(Mo.set, false)?.matrix || []).map(e => [e.a, e.b, e.gap])].map(l => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
         await (host?.exportFile || ctx.exportFile)(name, out);
         say("Exported " + name);
@@ -1702,7 +1774,7 @@ globalThis.WaffleConstraints = (() => {
     // -------- live updates: edits, undo, other tools
     let rt = 0;
     const off = [host?.on?.("change", () => { clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
-      host?.on?.("document", () => { if (host.currentId?.() !== boardId && !project().documents.some(x => x.id === boardId)) d.close(); })];
+      host?.on?.("document", () => { if (boardId && host.currentId?.() !== boardId && !project().documents.some(x => x.id === boardId)) d.close(); })];
     document.body.append(d);
     openDialog = d;
     globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
@@ -1715,5 +1787,5 @@ globalThis.WaffleConstraints = (() => {
   if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined")
     WaffleNavCommon.ready(h => h.registerAction("constraints", () => open({project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile})));
 
-  return Object.freeze({COLUMNS, TABS, model, buildIndex, setCell, setCells, copyRange, pasteRange, setSpacing, setSpacingRow, deleteSpacingRow, setDfa, dfaRule, parseValue, templates, createTemplate, applyTemplate, csv, headless, open, MARK});
+  return Object.freeze({COLUMNS, TABS, model, buildIndex, buildSchematicIndex, setCell, setCells, copyRange, pasteRange, setSpacing, setSpacingRow, deleteSpacingRow, setDfa, dfaRule, parseValue, templates, createTemplate, applyTemplate, csv, headless, open, MARK});
 })();

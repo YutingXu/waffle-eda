@@ -331,9 +331,11 @@ globalThis.WaffleTeardrops = (() => {
     const hit = doc.items.filter(i => isTeardrop(i) && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(String(i.teardropAnchor || "").split(":")[0])));
     return {add: [], skipped: hit.filter(i => i.locked === true).map(i => ({at: i.points?.[0], reason: "locked"})), remove: hit.filter(i => i.locked !== true).map(i => i.id)};
   }
+  // What applying plan p changes, for the undo journal: the teardrops it removes and adds.
+  const touchedBy = (doc, p) => [{doc, items: [...(p.remove || []), ...(p.add || [])]}];
   function apply(doc, p) {
     const gone = new Set(p.remove || []);
-    if (gone.size) doc.items = doc.items.filter(i => !gone.has(i.id));
+    A().takeItems(doc, gone);
     for (const i of p.add || []) doc.items.push(i);
     return {added: (p.add || []).length, removed: gone.size};
   }
@@ -373,11 +375,11 @@ globalThis.WaffleTeardrops = (() => {
     const btn = (t, f, variant) => { const b = el("button", t, "ui-button"); b.type = "button"; b.onclick = f; if (variant) b.dataset.variant = variant; return b; };
     const actions = el("div", null, "ui-dialog-actions");
     actions.append(btn("Cancel", () => d.close()),
-      btn("Remove", () => { const p = removePlan(ctx.doc, opts()); if (p.remove.length) ctx.edit(() => apply(ctx.doc, p)); ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : "")); d.close(); }, "danger"),
+      btn("Remove", () => { const p = removePlan(ctx.doc, opts()); if (p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p)); ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : "")); d.close(); }, "danger"),
       btn("Add", () => {
         prefs = {...prefs, ...opts()}; delete prefs.selection; delete prefs.project;
         let p; try { p = plan(ctx.doc, ctx.defs, opts()); } catch (e) { note.textContent = e.message; return; }
-        if (p.add.length || p.remove.length) ctx.edit(() => apply(ctx.doc, p));
+        if (p.add.length || p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p));
         const n = r => p.skipped.filter(s => s.reason === r).length, clr = n("clearance"), lk = n("locked");
         ctx.info(p.add.length + " teardrops added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms."); d.close();
       }, "primary"));

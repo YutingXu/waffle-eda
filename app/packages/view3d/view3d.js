@@ -515,9 +515,13 @@ void main(){
     if (c.readyModels || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
     const fitterChanged = modulesChanged(FIT_MODULES, c.fitModules);
-    if (fitterChanged || old?.assembly !== versions?.assembly) {
+    const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
+    if (fitterChanged || old?.assembly !== versions?.assembly || variantSig !== c.variantSig) {
+      const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
+      if (variantModelSig !== c.variantModelSig) return null;
       const excluded = excludedParts(project, doc);
       if (excluded.size !== c.excluded.size || [...excluded].some(part => !c.excluded.has(part))) return null;
+      c.variantSig = variantSig;
       if (fitterChanged) c.fitModules = moduleRefs(FIT_MODULES);
     }
     if (next !== c.geometryRevision) {
@@ -540,6 +544,8 @@ void main(){
   }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
     const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
+    const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
+    const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
     const external = new Set(), M = globalThis.WaffleKiCadModels;
     const resolveModel = m3 => {
       if (!/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file)) return null;
@@ -591,7 +597,7 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, model, meshed, pendingModels, pendingBodies, nativeBodies, bodyBytes, bodyRevision: 0, bodyWarnings: [], external, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, bodyBytes, bodyRevision: 0, bodyWarnings: [], external, loadingModels: false,
       readyModels: null, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), fitModules: moduleRefs(FIT_MODULES), ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {

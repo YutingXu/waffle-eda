@@ -258,7 +258,7 @@ globalThis.WaffleAltiumKeys = (() => {
       else {const hit = host.hitAt(raw(p)); ids = hit ? [hit.id] : [];}
     }
     const r = unroute(d, host.defs(), scope, {ids, point});
-    if (r.ids.length) {const gone = new Set(r.ids); host.edit(() => {d.items = d.items.filter(i => !gone.has(i.id));}); host.select([]);}
+    if (r.ids.length) {const gone = new Set(r.ids); host.edit(() => {d.items = d.items.filter(i => !gone.has(i.id));}, undefined, r.ids); host.select([]);}
     host.info(r.message);
     return r;
   }
@@ -295,13 +295,13 @@ globalThis.WaffleAltiumKeys = (() => {
     if (!net) {host.info("That object is not on a net."); return;}
     selectNet(net);
   }
-  // Move Selection (M S) and Drag (M D): pick a reference point (or the object), then it follows the pointer.
-  async function stickyMove(sel) {
+  // Move Selection (M S) detaches wires on schematics; Drag (M D) keeps attached wires stretched.
+  async function stickyMove(sel, detach = sel) {
     const d = host.doc();
     if (d.kind === "panel") return;
     if (sel && !host.selection().length) {host.info("Select the objects to move first."); return;}
     const ids = host.selection();
-    const p = await host.pickPoint(sel ? "Move Selection: click the reference point." : "Drag: click the object to drag."); if (!p) return;
+    const p = await host.pickPoint(sel ? (detach && d.kind === "schematic" ? "Move without wires: click the reference point." : "Move Selection: click the reference point.") : "Drag: click the object to drag."); if (!p) return;
     let item;
     if (sel) {host.select(ids); item = host.doc().items.find(i => ids.includes(i.id));}
     else {
@@ -310,8 +310,9 @@ globalThis.WaffleAltiumKeys = (() => {
       if (!host.selection().includes(item.id)) host.select([item.id], item.id);
     }
     if (!item) return;
-    host.beginStickyMove(item, p);
-    host.info((sel ? "Move the selection" : "Drag " + (item.ref || item.kind)) + ", then click to place. Escape or right-click cancels.");
+    const isDetach = d.kind === "schematic" && !!detach;
+    host.beginStickyMove(item, p, {detach: isDetach});
+    host.info((isDetach ? "Move without wires" : sel ? "Move the selection" : "Drag " + (item.ref || item.kind)) + ", then click to place. Escape or right-click cancels.");
   }
   // Double-click a board object: select it and edit it in the Properties panel.
   function boardProperties() {
@@ -320,6 +321,8 @@ globalThis.WaffleAltiumKeys = (() => {
     if (!hit) return;
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select([hit.id], hit.id);
+    // (Properties follows a selection in the frame: brought up to date now, to take the focus.)
+    host.flushChrome?.();
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled]),#inspector textarea:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));
     field?.focus(); field?.select?.();
@@ -408,8 +411,9 @@ globalThis.WaffleAltiumKeys = (() => {
     host.registerAction("net-click", netClick);
     host.registerAction("highlight-filter-clear", clearAll);
     host.registerAction("select-net-pick", selectNetPick);
-    host.registerAction("move-selection", () => stickyMove(true));
-    host.registerAction("drag-object", () => stickyMove(false));
+    host.registerAction("move-selection", () => stickyMove(true, true));
+    host.registerAction("sch-move-detach", () => stickyMove(true, true));
+    host.registerAction("drag-object", () => stickyMove(false, false));
     host.registerAction("board-properties", boardProperties);
     host.registerAction("layer-next", () => stepLayer("layer-next"));
     host.registerAction("layer-prev", () => stepLayer("layer-prev"));

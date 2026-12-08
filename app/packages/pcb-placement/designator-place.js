@@ -130,7 +130,8 @@ globalThis.WaffleDesignators = (() => {
   function placeSelection(doc, defs, {project, selection, edit, info}) {
     const ids = doc.items.filter(item => item.kind === "part" && selection.has(item.id)).map(item => item.id);
     const result = plan(doc, defs, {ids: ids.length ? ids : undefined, project});
-    if (result.moves.length) edit(() => apply(doc, result));
+    let changed = [];
+    if (result.moves.length) edit(() => { changed = apply(doc, result); }, undefined, () => changed);
     const missing = result.unplaced.length ? " No room for " + result.unplaced.slice(0, 8).join(", ") +
       (result.unplaced.length > 8 ? "…" : "") + ": hide them or keep them on the assembly drawing." : "";
     const count = result.moves.length;

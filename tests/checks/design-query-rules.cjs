@@ -259,21 +259,24 @@ async function placedSubjectExpansion() {
   assert.deepEqual(seen, ["VCC", "vcc"], "case-distinct nets both remain");
   assert.deepEqual(members.get("VCC"), ["a", "b"], "the repeated name is recorded on each owner");
   assert.deepEqual(Qy.run(netProject, nets, "net").ids, ["net/VCC", "net/vcc"]);
-  let seq = 1, changed = [];
+  // A journal as the undo store keeps it: one step per edit, the edited row with its value before.
+  let seq = 1, sides = null;
+  const edit = (row, change) => { const was = JSON.stringify(row); change(row); sides = [{item:row, was, now:undefined, present:true}]; seq++; };
   const store = {
-    documentVersions:() => ({seq, outer:0, parameters:0, assembly:0}),
-    recordedChanges:() => ({ids:new Set(changed.map(row => row.id)), items:new Map(changed.map(row => [row.id, row]))}),
+    documentVersions:() => ({seq, floor:0, outer:0, pours:0, project:0, library:0, parameters:0, assembly:0, others:""}),
+    recordedChanges:() => ({seq, ids:null, items:null}),
+    recordedSides:(doc, since) => ({seq, sides:since === seq - 1 ? sides : null}),
     libraryVersion:() => 0
   };
   const opt = () => ({store, revision:seq});
   const ids = result => result.ids.slice().sort();
   const indexed = await Qy.runIndexed(netProject, nets, "net", opt());
   assert.deepEqual(ids(indexed), ["net/VCC", "net/vcc"]);
-  nets.items[0].net = "ALT"; changed = [nets.items[0]]; seq++;
+  edit(nets.items[0], row => { row.net = "ALT"; });
   const kept = await Qy.runIndexed(netProject, nets, "net", opt());
   assert.deepEqual(ids(kept), ["net/ALT", "net/VCC", "net/vcc"]);
   assert.equal(kept.visited, 2, "the journal delta revisits the changed net names");
-  nets.items[1].net = "OTHER"; changed = [nets.items[1]]; seq++;
+  edit(nets.items[1], row => { row.net = "OTHER"; });
   const dropped = await Qy.runIndexed(netProject, nets, "net", opt());
   assert.deepEqual(ids(dropped), ["net/ALT", "net/OTHER", "net/vcc"]);
   assert.equal(dropped.visited, 1);

@@ -90,7 +90,7 @@ globalThis.WaffleEditorDemand = (() => {
     }
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) d.addEventListener(type, hint);
     const change = () => { loader.cancelPrefetch(); currentView(); };
-    host.on?.("change", change);
+    host.on?.("change", change, {frame: true});
     host.on?.("replace", change);
     host.on?.("document", change);
     host.on?.("panes", change);

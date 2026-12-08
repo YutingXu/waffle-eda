@@ -61,4 +61,36 @@ assert.equal(W.prune(doc).length, 2);
 const p = Waffle.project("W"), board = Waffle.sheet("pcb", "Board");
 board.items.push({...track}); p.documents = [board]; W.add(board, {...clear, otherId:undefined}, {note:"ok"});
 assert.doesNotThrow(() => Waffle.validate(JSON.parse(JSON.stringify(p))));
-console.log("PASS DRC waivers: saved with the board, matched by rule and objects, hidden from counts, Waived group, report section, cleared on geometry change");
+{
+  // Shorts are one per pair of nets in contact (and one per copper of no net that joins nets): a board
+  // saved when an island reported one short keeps its waivers. A waiver of an island's short waives each
+  // short of that island while the island's least contact is the one it named (the key that short had);
+  // a waiver made now waives its own pair only.
+  for (const m of ["parts", "board-shape", "net-ties", "connectivity", "rules", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const saved = {"id":"old-board","kind":"pcb","name":"Saved before","grid":0.25,"items":[{"id":"gnd-fill","kind":"graphic","layer":"Top","net":"GND","fill":true,"closed":true,"width":0,"points":[[0,0],[10,0],[10,6],[0,6]]},{"id":"s1","kind":"track","layer":"Top","net":"S1","width":0.2,"points":[[1,1],[1,4]]},{"id":"s2","kind":"track","layer":"Top","net":"S2","width":0.2,"points":[[3,1],[3,4]]},{"id":"s3","kind":"track","layer":"Top","net":"S3","width":0.2,"points":[[5,1],[5,4]]},{"id":"a","kind":"track","layer":"Top","net":"A","width":0.2,"points":[[20,0],[24,0]]},{"id":"b","kind":"track","layer":"Top","net":"B","width":0.2,"points":[[22,-2],[22,2]]}],"outline":[],"notes":[],"drcWaivers":[{"id":"w-old-island","key":"layout.short:2b3a63c768f42a45","check":"layout.short","holds":"until-changed","rule":"ShortCircuit","objects":["gnd-fill","s1"],"geometry":{"gnd-fill":"1f6b677b5fd2c359","s1":"ce18312e817c24e6"},"note":"fill joins the sense nets on purpose","created":"2026-11-30T10:00:00Z","title":"Copper region ↔ Track","at":[1,1],"ruleId":"short-1"},{"id":"w-old-pair","key":"layout.short:4f388d7b3cd549ab","check":"layout.short","holds":"until-changed","rule":"ShortCircuit","objects":["a","b"],"geometry":{"a":"c19f3440519761c4","b":"b713d524912c1d8e"},"note":"test points","created":"2026-11-30T10:00:00Z","title":"Track ↔ Track","at":[22,0],"ruleId":"short-1"}]};
+  const project = Waffle.validate(JSON.parse(JSON.stringify({...Waffle.project("Saved before"), documents:[saved], library:[]})));
+  const old = project.documents.find(d => d.kind === "pcb"), R = WaffleRules, shorts = () => R.drc(old, new Map(), R.defaults(), {types:["short"]}).violations;
+  let found = shorts();
+  assert.deepEqual(found.map(v => v.subject.nets.join()).sort(), ["A,B", "GND,S1", "GND,S2", "GND,S3"], "one short per pair of nets in contact");
+  let parted = W.split(old, found);
+  assert.deepEqual(parted.active, [], "the island's waiver waives each of its shorts, the pair's its own");
+  assert.deepEqual(parted.waived.map(x => x.waiver.id).sort(), ["w-old-island", "w-old-island", "w-old-island", "w-old-pair"]);
+  assert.deepEqual(W.list(old, found).map(w => w.state), ["holds", "holds"]);
+  assert.equal(WaffleChecks.fromDRC(found.find(v => v.subject.nets.join() === "GND,S2"), old).keys[0], "layout.short:2b3a63c768f42a45", "a short's key before shorts were per pair");
+  // A short of the island that names neither of the waiver's objects is found by the island's ids.
+  const apart = {...found.find(v => v.subject.nets.join() === "GND,S2"), id:"s2", otherId:"s3", subject:{nets:["S2", "S3"], island:["gnd-fill", "s1"]}};
+  assert.deepEqual(W.split(old, [apart]).waived.map(x => x.waiver.id), ["w-old-island"]);
+  // A new waiver names one pair: the island's other shorts stay.
+  const fresh = Waffle.clone(old); fresh.drcWaivers = [];
+  W.add(fresh, found.find(v => v.subject.nets.join() === "GND,S2"), {note:"S2 only"});
+  parted = W.split(fresh, shorts());
+  assert.deepEqual(parted.waived.map(x => x.violation.subject.nets.join()), ["GND,S2"], "a waiver made now waives its own pair");
+  // A lesser contact of the island (a track of S0 at the fill's edge): the island's short of earlier
+  // versions would have named it, so the old waiver no longer finds the island and is listed unused.
+  old.items.push({id:"s0", kind:"track", layer:"Top", net:"S0", width:.2, points:[[-1, 2], [.5, 2]]});
+  found = shorts();
+  parted = W.split(old, found);
+  assert.deepEqual(parted.active.map(v => v.subject.nets.join()).sort(), ["GND,S0", "GND,S1", "GND,S2", "GND,S3"]);
+  assert.deepEqual(W.list(old, found).map(w => [w.id, w.state]), [["w-old-island", "unused"], ["w-old-pair", "holds"]]);
+}
+console.log("PASS DRC waivers: saved with the board, matched by rule and objects, hidden from counts, Waived group, report section, cleared on geometry change, island waivers of earlier versions");

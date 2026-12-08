@@ -321,6 +321,7 @@ pub(super) fn split<const LIMIT: usize>(
                 outgoing.push(Start { other: ev.other, id: ev.rank, tag: e.t[i], class: e.c[i], sign: ev.sign });
             }
             if !sweep.vertex(group[0].p, &mut outgoing, inside) {
+                stats.stuck = Some(group[0].p);
                 return Ok(None);
             }
         }

@@ -113,9 +113,9 @@ test("hierarchy: compile with journal-cached sheet graphs equals a fresh compile
 });
 
 // ------------------------------------------------------------ autosave: journal-certified sheets == full serialisation
-// save-cache.js job(p, {journal: true}) takes the cached text of every item on a sheet the undo journal
-// reports unchanged since the last pass, without stringifying it; the bytes must stay identical.
-test("save-cache: autosave passes certified by the undo journal are byte-identical and read only edited sheets", () => {
+// save-cache.js job(p, {journal: true}) takes the cached text of every item the undo journal does not
+// name as changed since the last pass, without stringifying it; the bytes must stay identical.
+test("save-cache: autosave passes certified by the undo journal are byte-identical and read only edited items", () => {
   const U = WaffleUndoStore, SC = WaffleSaveCache, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Autosave"});
   const history = [], future = [], items = project.documents.reduce((n, d) => n + d.items.length, 0);
   U.mark(project, {}); U.record(project);
@@ -126,7 +126,7 @@ test("save-cache: autosave passes certified by the undo journal are byte-identic
   const edit = (fn, commit = true) => { const before = U.mark(project, {}); fn(); U.checkpoint(history, future, before); if (commit) U.record(project); else U.touch(project); };
   const s4 = project.documents.find(d => d.id === "sheet-s4"), m1 = project.documents.find(d => d.id === "sheet-m1");
   edit(() => { s4.items.find(i => i.kind === "part").x += 2.54; });
-  assert.equal(same("part moved"), items - s4.items.length, "only the edited sheet is read");
+  assert.equal(same("part moved"), items - 1, "only the edited item is read: the journal names it");
   edit(() => { m1.items.find(i => i.kind === "netlabel").text = "RENAMED"; m1.items.push({id: "added", kind: "junction", x: 1, y: 1}); });
   same("label renamed, junction added");
   edit(() => { s4.items.find(i => i.kind === "part").value = "22k"; }, false);

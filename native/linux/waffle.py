@@ -3,7 +3,6 @@
 import argparse
 import base64
 from contextlib import contextmanager
-from concurrent.futures import ThreadPoolExecutor
 import errno
 import fcntl
 import hashlib
@@ -20,13 +19,45 @@ import tempfile
 import time
 import uuid
 from urllib.parse import unquote, urlsplit
-import webbrowser
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "app" / "index.html"
 sys.path.insert(0, str(ROOT / "native"))
 sys.path.insert(0, str(ROOT / "native" / "linux"))
-from git_head import ProjectHistory, baseline, query as git_query, SOURCE_EXTENSIONS as HISTORY_TYPES, SOURCE_QUERIES, FOLDER_QUERIES
+
+
+class _LazyModule:
+    """Defer native helper imports until first attribute use."""
+    def __init__(self, name):
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_mod", None)
+    def _load(self):
+        mod = object.__getattribute__(self, "_mod")
+        if mod is None:
+            import importlib
+            name = object.__getattribute__(self, "_name")
+            mod = importlib.import_module(name)
+            object.__setattr__(self, "_mod", mod)
+            if globals().get(name) is self:
+                globals()[name] = mod
+        return mod
+    def __getattr__(self, attr): return getattr(self._load(), attr)
+    def __setattr__(self, attr, value): setattr(self._load(), attr, value)
+    def __delattr__(self, attr): delattr(self._load(), attr)
+
+
+webbrowser, git_head, external_tools, folder_project, import_export, notebook_media = (
+    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "folder_project", "import_export", "notebook_media")
+)
+_LAZY_GIT_ATTRS = {"ProjectHistory": "ProjectHistory", "baseline": "baseline", "git_query": "query",
+                   "HISTORY_TYPES": "SOURCE_EXTENSIONS", "SOURCE_QUERIES": "SOURCE_QUERIES", "FOLDER_QUERIES": "FOLDER_QUERIES"}
+
+
+def __getattr__(name):
+    if name in _LAZY_GIT_ATTRS:
+        globals()[name] = value = getattr(git_head, _LAZY_GIT_ATTRS[name])
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 AI_CREDENTIAL_MAX_BYTES = 4096
@@ -59,10 +90,6 @@ def ai_secret_tool(operation, provider, secret=None):
     if result.returncode and not (operation == "forget" and missing):
         raise ValueError("The system Secret Service could not change this credential.")
     return {"available": True, "configured": operation == "configure", "maxBytes": AI_CREDENTIAL_MAX_BYTES}
-import external_tools
-import folder_project
-import import_export
-import notebook_media
 
 
 def atomic_write(destination, payload):
@@ -85,7 +112,7 @@ def atomic_write(destination, payload):
 
 PROJECT_EXTENSIONS = {".waffle"}
 
-DOCUMENT_KINDS = {suffix: kind for kind, suffix in folder_project.MEMBER_SUFFIX.items() if kind != "block"}
+DOCUMENT_KINDS = {".wsch": "schematic", ".wpcb": "pcb", ".wdraw": "drawing", ".wpanel": "panel", ".wlib": "library"}
 
 
 def document_named(path):
@@ -1036,6 +1063,18 @@ def encode_files(paths, *, background=False, receipts=None, copy_proof=None):
     return files
 
 
+def same_project_target(a, b):
+    if a is None or b is None:
+        return False
+    if a == b:
+        return True
+    if a.suffix.lower() in PROJECT_EXTENSIONS and a.parent == b:
+        return True
+    if b.suffix.lower() in PROJECT_EXTENSIONS and b.parent == a:
+        return True
+    return False
+
+
 class ProjectOpen:
     """Route a native selection without replacing another window's active project."""
     def __init__(self, read_files, open_window, note_recent, library_types=None):
@@ -1045,16 +1084,21 @@ class ProjectOpen:
         self.library_types = TRANSLATORS.libraries if library_types is None else library_types
         self.has_project = False
         self.opening = False
+        self.opening_path = None
         self.importing = None
 
     def open(self, paths):
         check_open_selection(paths)
         independent = any(Path(p).suffix.lower() not in self.library_types for p in paths)
         if independent:
+            selected = Path(paths[0]).resolve() if len(paths) == 1 else None
+            if self.opening and same_project_target(self.opening_path, selected):
+                return []
             if self.has_project or self.opening:
                 self.open_window([Path(p).absolute() for p in paths])
                 return []
             self.opening = True
+            self.opening_path = selected
             manifests = [Path(p).resolve() for p in paths if Path(p).suffix.lower() == ".prjpcb"]
             self.importing = manifests[0] if len(manifests) == 1 else None
         try:
@@ -1068,6 +1112,7 @@ class ProjectOpen:
         if success and self.importing is not None:
             self.note_recent(self.importing)
         self.importing = None
+        self.opening_path = None
         self.opening = False
 
     def recent(self, entries, value, activate):
@@ -1157,14 +1202,19 @@ def main():
                 owner = active if active in writers else writers[0]
                 windows[owner]["follow"](link)
                 return
-        if len(paths) == 1 and (paths[0].is_dir() or paths[0].suffix.lower() in PROJECT_EXTENSIONS):
+        if len(paths) == 1:
             selected = paths[0].resolve()
+            native_target = paths[0].is_dir() or paths[0].suffix.lower() in PROJECT_EXTENSIONS
             for window, peer in windows.items():
-                scope = peer["scope"]()
-                current = scope[0] if scope else None
-                if current == selected or (current is not None and selected.is_dir() and current.parent == selected):
+                if same_project_target(peer["opening"](), selected):
                     peer["present"]()
                     return
+                if native_target:
+                    scope = peer["scope"]()
+                    current = scope[0] if scope else None
+                    if same_project_target(current, selected):
+                        peer["present"]()
+                        return
         create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link)
 
     def command_line(_app, command):
@@ -1737,6 +1787,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     support = data_dir()
     library_reads = LibraryReads(support)
     library_folders = LibraryFolders(support)
+    from concurrent.futures import ThreadPoolExecutor
     library_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="atrium-library")
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
     external_store, external_runner = external_tools.Store(support), external_tools.Runner()
@@ -1766,6 +1817,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             root = folder_project.RootFolder.selected(candidates[0])
             selection = grant_folder(root)
             folder_pending = selection["grant"]
+            if not background and project_open.opening:
+                project_open.opening_path = (root.directory / root.manifest).resolve()
             return [{"name": root.manifest, "folderProject": selection}]
         if any(not TRANSLATORS.accepts(p) for p in paths):
             raise HostError("Choose a file in a supported import format.")
@@ -1777,6 +1830,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 selection = grant_folder(root)
                 folders[selection["grant"]]["recover_on_read"] = False
                 folder_pending = selection["grant"]
+                if project_open.opening:
+                    project_open.opening_path = (root.directory / root.manifest).resolve()
                 return [{"name": path.name, "folderProject": selection, "memberPath": member}]
             if len(native_members) >= 8:
                 raise HostError("Close an open Waffle document first.")
@@ -1797,7 +1852,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             picked_history = None
             manifests = [i for i, p in enumerate(paths) if Path(p).suffix.lower() in (".prjpcb", ".kicad_pro")]
             index = 0 if len(paths) == 1 else manifests[0] if len(manifests) == 1 else None
-            if index is not None and Path(paths[index]).suffix.lower() in HISTORY_TYPES:
+            if index is not None and Path(paths[index]).suffix.lower() in git_head.SOURCE_EXTENSIONS:
                 picked_history = str(uuid.uuid4()), Path(paths[index]).resolve()
                 files[index]["historyToken"] = picked_history[0]
         return files
@@ -2652,13 +2707,13 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return False
         def read():
             if action == "gitQuery":
-                return git_query(binding[1], op, query_args)
+                return git_head.query(binding[1], op, query_args)
             if action == "gitHistory":
-                return ProjectHistory(binding[1]).history()
+                return git_head.ProjectHistory(binding[1]).history()
             if action == "gitRevision" and not isinstance(revision,str):
                 raise ValueError("Choose a full commit identifier from the project history.")
             # Any locally reachable commit can be used, including a branch or tag tip.
-            return ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
+            return git_head.ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
 
         try:
             if closed or renderer_failed:
@@ -2874,10 +2929,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 saved_folder = record["root"] if record else None
                 if not isinstance(op, str):
                     raise ValueError("Waffle does not run that Git query.")
-                if saved_folder is not None and op not in FOLDER_QUERIES:
+                if saved_folder is not None and op not in git_head.FOLDER_QUERIES:
                     raise ValueError("This Git command is unavailable for a folder project.")
                 binding = (token, saved_folder.directory / saved_folder.manifest) if saved_folder is not None else (
-                    git_source if git_source and token == git_source[0] and op in SOURCE_QUERIES else None)
+                    git_source if git_source and token == git_source[0] and op in git_head.SOURCE_QUERIES else None)
                 if binding is None or request.get("token") != binding[0]:
                     raise ValueError("Save or open a Waffle project to compare its Git revision.")
                 # This host calls the shared helper in process. Its worker validates
@@ -3523,6 +3578,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             editor.run_javascript("window.__waffleOpenLink(" + json.dumps(url) + ")", None, None, None)
 
     windows[window] = {"scope": workspace_scope, "follow": follow_link, "present": present,
+                       "opening": lambda: project_open.opening_path or (startup[0].resolve() if len(startup) == 1 else None),
                        "writer": lambda: workspace_group is None or workspace_group.writer is workspace_peer}
 
     launch_timer = 0
@@ -3575,6 +3631,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         nonlocal startup_link
         if event == WebKit2.LoadEvent.STARTED:
             close_all_tool_windows()
+            project_open.finished(False)
             lan.stop()   # a reloaded page has no session to share
         if event == WebKit2.LoadEvent.FINISHED:
             accent_changed(editor)
@@ -3623,10 +3680,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         dialog.show()
 
     def renderer_terminated(_editor, reason):
-        nonlocal renderer_failed
+        nonlocal renderer_failed, startup
         if renderer_failed:
             return
         renderer_failed = True
+        startup = []
+        project_open.finished(False)
         close_all_tool_windows()
         if not workspace:
             reveal()

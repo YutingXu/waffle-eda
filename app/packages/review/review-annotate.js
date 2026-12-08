@@ -660,7 +660,8 @@ globalThis.WaffleReviewAnnotate = (() => {
     let made = null;
     try {
       const anchor = anchorFor(target, S.world || [(cur[0] + cur[2]) / 2, (cur[1] + cur[3]) / 2]);
-      host.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RC().author?.() || "Reviewer")}); });
+      // A comment is kept with the project: no document changes.
+      host.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RC().author?.() || "Reviewer")}); }, undefined, [{fields: true}]);
     } catch (err) { c.status.textContent = err.message; return; }
     c.text.value = "";
     closeComposer();

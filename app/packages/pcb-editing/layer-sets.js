@@ -26,6 +26,8 @@ globalThis.WaffleLayerSets = (() => {
     return list;
   }
   const custom = doc => Array.isArray(doc?.layerSets) ? doc.layerSets.filter(s => s && validName(s.name) && Array.isArray(s.shown)) : [];
+  // What saving, renaming or deleting a set changes, for the undo journal: the board's list of sets.
+  const SETS = d => [{doc:d, items:[], fields:["layerSets"]}];
   // Board layers: copper with its stack-up type (Signal / Plane) and every non-copper layer used.
   function layers(doc, defs, copperKeys) {
     let copper = [];
@@ -92,14 +94,14 @@ globalThis.WaffleLayerSets = (() => {
     const list = custom(d).filter(s => s.name !== name);
     if (list.length >= MAX_SETS) throw Error("A board keeps at most " + MAX_SETS + " layer sets.");
     const set = {name, shown:currentShown()};
-    host.edit(() => {d.layerSets = [...list, set];});
+    host.edit(() => {d.layerSets = [...list, set];}, undefined, SETS(d));
     active.set(d.id, "custom:" + name);
     refresh();
     host.info("Saved layer set " + name + " (" + set.shown.length + " layers)");
   }
   function remove(name) {
     const d = host.doc(), list = custom(d).filter(s => s.name !== name);
-    host.edit(() => {if (list.length) d.layerSets = list; else delete d.layerSets;});
+    host.edit(() => {if (list.length) d.layerSets = list; else delete d.layerSets;}, undefined, SETS(d));
     if (active.get(d.id) === "custom:" + name) active.delete(d.id);
     refresh();
   }
@@ -107,7 +109,7 @@ globalThis.WaffleLayerSets = (() => {
     const d = host.doc(); to = String(to || "").trim();
     if (!validName(to)) throw Error("Give the layer set a name.");
     if (custom(d).some(s => s.name.toLowerCase() === to.toLowerCase() && s.name !== from) || BUILTIN.some(b => b[1].toLowerCase() === to.toLowerCase())) throw Error("A layer set named " + to + " already exists.");
-    host.edit(() => {d.layerSets = custom(d).map(s => s.name === from ? {...s, name:to} : s);});
+    host.edit(() => {d.layerSets = custom(d).map(s => s.name === from ? {...s, name:to} : s);}, undefined, SETS(d));
     refresh();
   }
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);

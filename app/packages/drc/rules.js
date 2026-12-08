@@ -586,19 +586,20 @@ globalThis.WaffleRules = (() => {
   const stored=(board,project)=>{const p=project??globalThis.WaffleSignals?.projectOf?.(board),P=globalThis.WaffleProjectRules;
     // A copy that carries rules of its own (a preview, a flattened panel board) reads them.
     if(board?.rules!=null&&!p?.documents?.includes(board))return board.rules;
-    if(board?.kind==="pcb"&&P&&p?.documents?.some(d=>d===board||d.id===board.id))return P.forBoard(p,board);
+    if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
   function store(board,project,set,extras){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
-    if(!P||!p)throw Error("Open the board in a project to change its rules.");
+    if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
-    const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board,next,extras);}
+    const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board||null,next,extras);}
   // The board's rules with the class and pair keys of the signal model (signals.js; its current view: spans can
   // move between saves), so readers of effective() see what DRC sees and editors of classes edit the model's.
   function effective(board,project){
     const set=migrate(stored(board,project)),S=globalThis.WaffleSignals,p=project??S?.projectOf?.(board);
-    if(!board||board.kind&&board.kind!=="pcb"||!S?.model||!p?.documents?.includes(board))return set;
-    const L=S.model(p,board).legacy();
+    if(!S?.model||!p)return set;
+    if(board&&(board.kind&&board.kind!=="pcb"||!p.documents?.includes(board)))return set;
+    const L=S.model(p,board||null).legacy();
     for(const k of ["netClasses","diffPairs","diffPairClasses"]){const v=L[k];if(Array.isArray(v)?v.length:Object.keys(v).length)set[k]=JSON.parse(JSON.stringify(v));else delete set[k];}
     return set;
   }
@@ -628,15 +629,15 @@ globalThis.WaffleRules = (() => {
   // a rules copy with other class keys (an editor's working copy) keeps its own.
   function signalEnv(set,cx){
     const S=globalThis.WaffleSignals,doc=cx?.doc;
-    if(!S?.scopeEnv||!doc||doc.kind&&doc.kind!=="pcb")return null;
-    let env=null;try{env=S.scopeEnv(doc,cx.project);}catch{env=null;}
+    if(!S?.scopeEnv||(!doc&&!cx?.project)||doc?.kind&&doc.kind!=="pcb")return null;
+    let env=null;try{env=S.scopeEnv(doc||null,cx.project);}catch{env=null;}
     if(!env)return null;
     // The board's own stored rules: the model. Rules handed in (an editor's working copy, a rule set) use the
     // model when they carry the board's stored mirror or the model's current view (effective()).
     if(!cx.explicit)return env;
     const proj=cx.project||S.projectOf(doc),strip=x=>JSON.stringify(S.canonicalLegacy({netClasses:x.netClasses||{},diffPairs:x.diffPairs||[],diffPairClasses:x.diffPairClasses||{}}));
     const mine=strip(set);
-    return mine===strip(S.legacyOf(doc,proj))||mine===strip(env.model.legacy())?env:null;
+    return (doc&&mine===strip(S.legacyOf(doc,proj)))||mine===strip(env.model.legacy())?env:null;
   }
   const netSubject = net => ({kind:"net",name:net,net});
   const NET_TIMING_RULES = new Set(["length","delay","matchedLengths","matchedDelays"]);
@@ -879,7 +880,17 @@ globalThis.WaffleRules = (() => {
     //   the object's own fields, kind, layer and pin    nothing: they change only when it does
     // A rule whose scope has a leaf that fits none of these is forced: it cannot be followed.
     // Each rule also gives, per side, a cover: a tree that names the objects the side may hold.
+    // The same reading for the same types, while these compiled rules stand (a scope about nets reads
+    // the nets on the board, so its reading is made each time).
+    const membersRead=new Map();
     function members(types){
+      const key=[...types].join(","),held=membersRead.get(key);
+      if(held)return held;
+      const m=membersOf(types);
+      if(!m.netNames)membersRead.set(key,m);
+      return m;
+    }
+    function membersOf(types){
       const rows=[],seen=new Set();
       const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
       for(const t of types)add(t);
@@ -1017,6 +1028,8 @@ globalThis.WaffleRules = (() => {
       for(const k of ["list","netClasses","diffPairs","diffPairClasses","nets"])delete rest[k];
       return {rules,base:JSON.stringify(rest),forced:[...forced],net,component:ref=>marks(componentSets,{component:ref}),
         nets:netSets.size>0||signalFields||netPlans.length>0,components:componentSets.size>0,everyEdit:netPlans.some(p=>p.every),
+        // Whether a scope reads a length (a net's measured length or a track's own): what the length module adds to an answer.
+        length:rows.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies?.some(k=>k==="measurement:length"||k==="field:length"))),
         // A scope about nets is asked of every net the rules know, routed or not.
         netNames:netPlans.length?boardNets(doc,set):null,
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
@@ -1072,9 +1085,82 @@ globalThis.WaffleRules = (() => {
     if(pair&&!net)net=R.pairs.get(pair)?.positive||"";
     return {...o,net,pair,span:o.span ?? (o.layer!=null?sideSpan(o.layer):undefined)};
   }
+  // A board's stored rules are compiled once and the compile is kept for as long as nothing it read has
+  // changed. The journal's position says so between two edits. Past an edit, the change summary
+  // (edit-summary.js) names what changed, and the compile stands while that is none of: a field outside
+  // the items (the rules, the classes, the stack-up, the library ...), the signal model and the component
+  // classes it was compiled with, a part's designator, nets or parameters when a scope tests parts by a
+  // named set, an object one of its scopes is bound to or names, and any object at all when a scope reads
+  // a net's length (recheckBoardItems lists what the scopes read). A rule set the caller passes is compiled
+  // each time, and so are the stored ones while the journal cannot be read. A board keeps a compile for
+  // each library and project it was asked with (a caller without a project reads the board's own rules).
+  // A drag moves objects the journal has not recorded: a compile stands through it, and one made during
+  // it is kept, only when no scope reads what a drag changes (dragProof).
+  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/,KEPT_COMPILES=4;
+  const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
+  const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
+  const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  function compileStands(old,S,board,project){
+    if(!S?.outside||S.outside.any)return false;
+    const R=old.compiled,read=R.recheckBoardItems;
+    if(read.length&&S.objects.size)return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
+    if(S.objects.size&&[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    // A part that came, went, or changed its designator, definition or pins rebinds what names it
+    // (component classes, signals, a designator two parts shared).
+    for(const x of S.objects.values()){
+      const was=x.was?.kind==="part"?x.was.item:null,now=x.now?.kind==="part"?x.now.item:null;
+      if(!was&&!now)continue;
+      if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
+    }
+    if(signalsOf(board,project)!==(R.signals||null))return false;
+    if(read.usesParts){
+      if(classesOf(board,project)!==old.classes)return false;
+      for(const x of S.objects.values())
+        if((x.was?.kind==="part"||x.now?.kind==="part")&&partFacts(x.was?.item)!==partFacts(x.now?.item))return false;
+    }
+    if(read.bound)for(const x of S.objects.values())for(const side of [x.was,x.now]){
+      if(side&&(read.anchors.has(side.id)||read.names.has(side.id)||read.names.has(side.item.ref)||read.names.has(side.item.name)))return false;
+    }
+    return true;
+  }
+  // A drag moves and reshapes objects, and reroutes tracks, without changing a part's designator,
+  // definition, pins or parameters, or the rules, classes and stack-up. A compile reads none of what it
+  // changes when no scope reads geometry or another object's facts (FROZEN_READS), a net's length, or an
+  // object it is bound to or names, and the signal model and component classes are the ones it was made with.
+  function dragProof(R,board,project,classes){
+    const read=R.recheckBoardItems;
+    if(read.length||read.bound||[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    if(signalsOf(board,project)!==(R.signals||null))return false;
+    return !read.usesParts||classesOf(board,project)===classes;
+  }
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source;
-    return compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const E=rules===source&&globalThis.WaffleEditSummary;
+    if(!E)return fresh();
+    let at=null;
+    try{at=E.cursor(board,{project:options.project});}catch{at=null;}
+    if(!at?.stamp)return fresh();
+    const dragging=!!globalThis.WaffleNavHost?.drag?.(),kept=compiledAt.get(board)||[];
+    // (A compile made with the query compiler is not one made without it.)
+    const query=!!globalThis.WaffleDesignQuery;
+    const old=kept.find(e=>e.defs===options.defs&&e.project===options.project&&e.query===query);
+    if(old){
+      let stands=old.seq===at.seq&&old.stamp===at.stamp.text;
+      if(!stands){
+        let S=null;
+        try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
+        if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;stands=true;}
+      }
+      if(stands&&(!dragging||dragProof(old.compiled,board,options.project,old.classes)))return old.compiled;
+    }
+    const compiled=fresh(),classes=compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null;
+    // One made during a drag that read what the drag moved is not the compile of the journal's position.
+    if(dragging&&!dragProof(compiled,board,options.project,classes))return compiled;
+    compiledAt.set(board,[{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,classes},
+      ...kept.filter(e=>e!==old)].slice(0,KEPT_COMPILES));
+    return compiled;
   }
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".
   // An editor-thread caller loads the ones its rules use (WaffleDRC.prepare); the worker has them all.
@@ -1125,7 +1211,7 @@ globalThis.WaffleRules = (() => {
       // The tuner and Constraint Manager address a timing subject by its net name.
       if(a.net&&!a.kind&&!a.item&&NET_TIMING_RULES.has(type))Object.assign(a,netSubject(a.net));
       // A long-lived resolver drops cached profile values when the stack-up changes (edits mutate it in place).
-      if(globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
+      if(board&&globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
       if(TYPES[type].two)return constraint(R.pair(type,a,objectFor(R,{...o,net:o.net2??"",pairName:undefined,pair:undefined})),o.layer,null,board,R.profiles,st);
       if(type==="viaStyle"){
         const {first,land,hole,diameter,drill}=R.viaStyle(a);
@@ -1187,7 +1273,7 @@ globalThis.WaffleRules = (() => {
   // (highest-priority) rule that scopes it.
   const XS_SCOPE=r=>!!r?.scopePlan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
   function matchedGroups(board,options={}){
-    const R=options.compiled??compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
+    const R=options.compiled??(options.rules!=null?compile(migrate(options.rules),{doc:board,project:options.project,explicit:true}):compiledRules(board,{project:options.project}));
     if(!R.byType.matchedLengths.length)return [];
     const nets=options.nets?[...options.nets]:boardNets(board,R.set,options.boardNames);
     const groups=R.byType.matchedLengths.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
@@ -1397,10 +1483,12 @@ globalThis.WaffleRules = (() => {
   // Teardrops (teardrops.js) that no longer belong to the track and the pad or via
   // they were made for: either is gone, changed net or layer, or moved away.
   // Returns [{id, reason, at, layer, net, locked}].
-  function staleTeardrops(doc,defs){
-    const drops=(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
+  // o.drops, o.byId: the teardrops to check and a lookup of the board's objects by id, from a caller
+  // that keeps both (pcb-edit.js after an edit); otherwise the board is read.
+  function staleTeardrops(doc,defs,o){
+    const drops=o?.drops||(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
     if(!drops.length)return [];
-    const byId=new Map(doc.items.map(i=>[i.id,i])),out=[];
+    const byId=o?.byId||new Map(doc.items.map(i=>[i.id,i])),out=[];
     for(const t of drops){
       const reason=teardropFault(t,byId,defs);
       if(reason)out.push({id:t.id,reason,at:Array.isArray(t.points?.[0])?t.points[0].slice():null,layer:t.layer,net:t.net||"",locked:t.locked===true});
@@ -1927,6 +2015,31 @@ globalThis.WaffleRules = (() => {
   }
 
   // ---------------------------------------------------------------- design rule check
+  // The Short-Circuit findings of a connectivity result's shorts, for the rules R holds: flag(rule,
+  // finding) takes each. A short is one pair of nets in contact, or the nets an object of no net joins
+  // (bridge): marked where its two objects meet when they touch (at), else at each object. Its nets
+  // (subject.nets) are part of its key; island, the ids its island's one short had in earlier versions.
+  function shortFlags(R,conn,flag){
+    for(const s of conn.shorts){
+      let rule=null;
+      for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
+      if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.bridge?s.fromLabel+" (no net)":s.fromLabel+" ↔ "+s.toLabel,
+        detail:"Short circuit between nets "+s.nets.join(", ")+(s.bridge?" through copper of no net":""),at:s.at||s.from,otherAt:s.at||s.to,
+        subject:{nets:s.nets,...(s.island?{island:s.island}:null),...(s.bridge?{bridge:true}:null)}});
+    }
+  }
+  // WaffleRules.shortFindings(board, defs, rules?, connections, {project, compiled, limit}): the
+  // Short-Circuit findings drc() makes from a connectivity result (WaffleConnectivity.inspect), without
+  // reading the board's geometry: online DRC takes the whole board's shorts from the editor's connectivity.
+  function shortFindings(doc,defs,rules,conn,options={}){
+    const compiled=options.compiled??compiledRules(doc,{rules:rules??undefined,defs,project:options.project}),set=compiled.set;
+    const cap=options.limit??2000,tallies=new Map(),out=[];
+    shortFlags(compiled,conn,(r,v)=>{
+      let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
+      if(++t.count<=cap)out.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
+    });
+    return out;
+  }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
@@ -2161,11 +2274,7 @@ globalThis.WaffleRules = (() => {
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
-        if(active("short"))for(const s of conn.shorts){
-          let rule=null;
-          for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
-          if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.fromLabel+" ↔ "+s.toLabel,detail:"Short circuit between nets "+s.nets.join(", "),at:s.from,otherAt:s.to});
-        }
+        if(active("short"))shortFlags(R,conn,flag);
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
         if(active("unrouted"))for(const a of conn.airwires){
           const r=R.first("unrouted",netSubject(a.net));
@@ -3853,7 +3962,9 @@ globalThis.WaffleRules = (() => {
           if(adopted.size)doc.appliedSourceRuleRecords=[...adopted].sort((a,b)=>a-b);
           else delete doc.appliedSourceRuleRecords;
         }
-      });
+      // The rule book, the board's own fields (its source rules, its stored copper's signature), what was
+      // typed in the fields and, on the other boards, what a rule edit writes: no object's content.
+      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
       baseline=json;extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
@@ -4276,7 +4387,7 @@ globalThis.WaffleRules = (() => {
   }
   const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
-    create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
+    create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,BATCH_ONLY,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,

@@ -277,6 +277,13 @@ globalThis.WaffleViaStack = (() => {
   }
 
   // ---------------------------------------------------------------- validation
+  // The smallest annular ring a rule asks of the via (it may follow the via's net), or null: the only part of
+  // validate that reads the via's net.
+  function ringRule(via, source, opt = {}) {
+    const board = opt.board || (source?.kind === "pcb" ? source : null);
+    if (!globalThis.WaffleRules || !(opt.rules || board)) return null;
+    try {return WaffleRules.query(board || {kind:"pcb", items:[]}, "annularRing", {net:via.net || "", layer:"Multi"}, {rules:opt.rules, project:opt.project})?.min ?? null;} catch {return null;}
+  }
   // validate(via, boardOrStack, {rules?, board?, project?, defs?, profile?, annularRing?, maxAspect?})
   //  -> {ok, messages:[{level:"error"|"warning"|"info", code, text, layer?}], rings, aspect, depth}
   function validate(via, source, opt = {}) {
@@ -289,9 +296,7 @@ globalThis.WaffleViaStack = (() => {
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
     for (const k of missing) say("error", "span", "Layer " + k + " is not in the layer stack.");
     let ringMin = finite(opt.annularRing) ? opt.annularRing : null;
-    if (ringMin == null && globalThis.WaffleRules && (opt.rules || board)) {
-      try {ringMin = WaffleRules.query(board || {kind:"pcb", items:[]}, "annularRing", {net:via.net || "", layer:"Multi"}, {rules:opt.rules, project:opt.project})?.min ?? null;} catch {ringMin = null;}
-    }
+    if (ringMin == null) ringMin = ringRule(via, source, opt);
     if (ringMin == null && finite(profile?.annularRing)) ringMin = profile.annularRing;
     const rings = [];
     for (const k of span) {
@@ -921,6 +926,8 @@ globalThis.WaffleViaStack = (() => {
     return out;
   }
   const find = (doc, id, project) => id ? templates(doc, project).find(t => t.id === id) || null : null;
+  // What an edit of the board's via templates changes, for the undo journal.
+  const TEMPLATES = doc => [{doc, items:[], fields:["viaTemplates"]}];
   function addTemplate(doc, raw) {const t = cleanTemplate({...raw, id:raw.id && !find(doc, raw.id) ? raw.id : undefined}); library(doc, true).list.push(t); return t;}
   function updateTemplate(doc, id, patch) {
     const lib = library(doc, true), i = lib.list.findIndex(t => t.id === id);
@@ -1454,7 +1461,7 @@ globalThis.WaffleViaStack = (() => {
       button("Save as template…", () => {
         const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
         if (!name) return;
-        try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
+        try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
         catch (e) {ctx.info?.(e.message);}
       }, "", "Store this construction as a board via template"),
       button("Templates…", () => {d.close(); templatesDialog(ctx);}, "", "Open the via template library"));
@@ -1468,7 +1475,7 @@ globalThis.WaffleViaStack = (() => {
             for (const k of [...FIELDS, "template"]) {if (k === "diameter" || k === "drill") {v[k] = state[k]; continue;} if (state[k] === undefined) delete v[k]; else v[k] = copy(state[k]);}
             if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));
           }
-        });
+        }, undefined, [{doc, items:vias}]);
         ctx.info?.("Via stack applied to " + vias.length + " via" + (vias.length === 1 ? "" : "s"));
         d.close();
       } catch (e) {ctx.info?.(e.message);}
@@ -1722,11 +1729,11 @@ globalThis.WaffleViaStack = (() => {
     function commit() {
       if (!dirty) return;
       const next = cleanLibrary(lib);
-      ctx.edit(() => {doc.viaTemplates = next;});
+      ctx.edit(() => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       dirty = false;
     }
     applyBtn = button("Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), () => {
-      try {const tt = all().find(x => x.id === current); if (!tt) return; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
+      try {const tt = all().find(x => x.id === current); if (!tt) return; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
       catch (e) {ctx.info?.(e.message);}
     });
     syncApply();
@@ -1756,7 +1763,7 @@ globalThis.WaffleViaStack = (() => {
   }
 
   return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
-    display, sync, setMode, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, validate, check,
+    display, sync, setMode, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
     cleanTemplate, applyTemplate, fromVia, cleanLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section, stackEditor, open, templatesDialog,
     hdi:Object.freeze({cleanConfig:cleanHdi, config:hdiConfig, set:setHdi, name:hdiName, stages, laminations, spanStatus, recommendedPairs, applyPairs,

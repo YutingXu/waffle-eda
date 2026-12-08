@@ -236,6 +236,8 @@ async function manualPublicationContinues() {
     emit("change");
     assert.deepEqual(visible(), [], "a committed board edit immediately clears stale findings");
     assert.equal(K.meta(board.id, "drc")?.pending, true);
+    // (The problems count follows an edit once the edit's own notifications have run, painted once.)
+    await Promise.resolve();
     assert.equal(badge["aria-busy"], "true");
     assert.equal(badge.textContent, "Checking…");
     assert.equal(inspector.isOpen(), false, "an inspector on a genuinely stale finding closes");

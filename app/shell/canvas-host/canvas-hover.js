@@ -172,6 +172,7 @@ globalThis.WaffleCanvasHover = (() => {
   function attach(h) {
     host = h;
     h.on("frame", frame);
+    // (An edit dismisses the card in its own task: one shown after the edit stays.)
     for (const name of ["document", "replace", "panes", "change", "folder-owner"]) h.on(name, () => dismiss(name));
   }
   if (doc?.body) {

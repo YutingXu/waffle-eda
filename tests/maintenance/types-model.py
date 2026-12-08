@@ -129,6 +129,7 @@ SCH_REQUIRED = {
     "sheetsymbol": ({"w", "h", "name", "sheet", "entries"}, '!num(i.w) || i.w <= 0 || !num(i.h) || i.h <= 0 || !str(i.name) || !str(i.sheet)'),
     "textframe": ({"w", "h", "text"}, '!num(i.w) || !num(i.h) || !str(i.text)'),
     "image": ({"w", "h", "src"}, '!num(i.w) || !num(i.h) || !str(i.src)'),
+    "compilemask": ({"w", "h"}, '!num(i.w) || i.w <= 0 || !num(i.h) || i.h <= 0'),
 }
 for kind, (fields, needle) in SCH_REQUIRED.items():
     check(needle in SCH, f"app/packages/schematic-authoring/sch-objects.js validateItem no longer contains {needle!r}; update tests/maintenance/types-model.py")

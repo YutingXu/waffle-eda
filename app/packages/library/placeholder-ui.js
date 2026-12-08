@@ -83,8 +83,14 @@ globalThis.WafflePlaceholderUI = (() => {
     const head = el("p", null, "gp-inspector-head");
     head.append(el("strong", F ? F.title : g.family), el("span", " · placeholder" + (def.footprint ? " · provisional " + (g.package || def.footprint.name) : " · no footprint")));
     box.append(head);
-    const edit = (fn, label) => { try { ctx.edit(() => fn(host.project()), label); } catch (e) { ctx.info?.(e.message); } };
-    const apply = change => edit(p => { const r = GP().edit(p, part, change); if (r.refused) throw Error(r.message); }, "Edit placeholder");
+    // The edit declares the placeholder's own parts when only their values changed, else what GP().touching names.
+    const apply = change => {
+      const touched = GP().touching(host.project(), part);
+      let narrow = false;
+      let library;
+      try { ctx.edit(() => { const r = GP().edit(host.project(), part, change); if (r.refused) throw Error(r.message); narrow = !r.regenerated; library = r.library; }, "Edit placeholder", () => touched(narrow, library)); }
+      catch (e) { ctx.info?.(e.message); }
+    };
     if (F) {
       paramForm(box, g.family, g.params, change => apply({params: {...g.params, ...change}, package: PH().FAMILIES[g.family].packages(F.params({...g.params, ...change})).includes(g.package) ? g.package : ""}));
       field(box, "Footprint", select(packageChoices(g.family, g.params), g.package || "", "Footprint"), "field-row").onchange = e => apply({package: e.target.value});
@@ -104,7 +110,11 @@ globalThis.WafflePlaceholderUI = (() => {
     const box = el("div", null, "gp-inspector");
     box.append(el("p", "Resolved from a " + (PH().FAMILIES[r.family]?.label(r.params) || r.family) + " placeholder · " + Object.keys(r.map || {}).length + " pins mapped", "gp-note"));
     const actions = el("div", null, "gp-actions");
-    actions.append(WaffleNavCommon.actionButton("Revert to Placeholder", () => { try { ctx.edit(() => PH().revert(host.project(), part), "Revert " + part.ref + " to placeholder"); } catch (e) { ctx.info?.(e.message); } }));
+    actions.append(WaffleNavCommon.actionButton("Revert to Placeholder", () => {
+      const touched = GP().touching(host.project(), part);
+      let r;
+      try { ctx.edit(() => { r = PH().revert(host.project(), part); }, "Revert " + part.ref + " to placeholder", () => touched(false, r.library)); } catch (e) { ctx.info?.(e.message); }
+    }));
     box.append(actions); section.append(box);
   }
 
@@ -182,13 +192,16 @@ globalThis.WafflePlaceholderUI = (() => {
     function go() {
       if (!chosen) return;
       let r;
+      const touched = GP().touching(project(), part);
       try {
         host.edit(() => {
-          let id = chosen.def_id;
-          if (chosen.lib) id = L().addFromLibrary(chosen.lib, chosen.def, project()).id;
+          let id = chosen.def_id, added = null;
+          if (chosen.lib) { added = L().addFromLibrary(chosen.lib, chosen.def, project()); id = added.id; }
           r = PH().resolve(project(), part, id, {mapping: manual});
           if (r.refused) throw Error(r.message);
-        }, "Resolve " + part.ref + " to " + chosen.name);
+          if (added) r.library.push(added);
+        // A component taken from a library source brings its families and its 3D model, stored once in the project.
+        }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
       } catch (e) { status.textContent = e.message; return; }
       d.close();
       host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : ""));

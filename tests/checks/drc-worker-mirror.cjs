@@ -13,7 +13,10 @@ const flush = () => new Promise(r => setImmediate(r));
 
 // The worker's message loop, with the rule engines replaced by a recorder.
 async function queue() {
-  const G = globalThis, posted = [], calls = [], gates = new Map();
+  const G = globalThis, posted = [], calls = [], gates = new Map(), reads = [];
+  // A reader of the mirror's journal, as the online engine is one: it reads the rows replaced since
+  // its last pass (WaffleEditSummary reads the same three answers).
+  let position = null, known = new Set();
   const saved = {postMessage:G.postMessage, onmessage:G.onmessage, WaffleDRCWorker:G.WaffleDRCWorker};
   G.postMessage = m => posted.push(m);
   const encCache = new WeakMap();
@@ -23,6 +26,13 @@ async function queue() {
       const held = encCache.get(doc);
       const encTris = request.enclosure?.cached ? (held && held.key === request.enclosure.key ? held.tris.length : 0) : (request.enclosure?.tris?.length || 0);
       calls.push({id:request.id, from:request.from, ids:[...changes.ids].sort(), order:doc.items.map(i => i.id).join(""), encTris});
+      const journal = changes.reader, seq = journal.recordedChanges(doc, null).seq, sides = position == null ? null : journal.recordedSides(doc, position).sides;
+      reads.push({id:request.id, moved:position != null && seq > position, versions:journal.documentVersions(doc),
+        sides:sides && sides.map(e => [e.item.id, e.was ? e.was.width : null, e.present ? e.item.width : null]).sort(),
+        ids:sides && [...journal.recordedChanges(doc, position).ids].sort(), other:journal.recordedSides({}, 0).seq,
+        // The rows added at the end since the reader's pass, when every other row kept its place.
+        ordered:position == null ? undefined : journal.orderedItemChanges(doc, position, id => known.has(id))?.append.map(x => x.id) ?? null});
+      if (request.operation === "online") {position = seq; known = new Set(doc.items.map(x => x.id));}
       if (request.hold) await new Promise(r => gates.set(request.id, r));
       return {stopped:stopped()};
     },
@@ -32,7 +42,8 @@ async function queue() {
     new Function(readFileSync(resolve(app, "packages/pcb-pours/live-pour-worker.js"), "utf8"))();
     const send = data => G.onmessage({data});
     const row = (id, width = 1) => ({id, kind:"track", width});
-    const drc = (id, from, o = {}) => send({type:"drc", id, operation:"online", incremental:true, from, ...o});
+    const version = {seq:0, floor:1, outer:7, meanders:2, project:3, parameters:4, library:5, pours:6, others:"0,0"};
+    const drc = (id, from, o = {}) => send({type:"drc", id, operation:"online", incremental:true, from, version, ...o});
     const results = () => posted.filter(m => m.type === "result").map(m => m.id);
     send({type:"reset", fields:{}, board:0});
     send({type:"document", index:0, fields:{id:"board", kind:"pcb"}, drawing:null});
@@ -63,18 +74,46 @@ async function queue() {
     send({type:"count", length:3});
     drc(8, 16); await flush();
     assert.deepEqual(calls.at(-1), {id:8, from:16, ids:["a", "c"], order:"cba", encTris:0});
+    // The mirror's journal: each row as it was before the reader's last pass and as it is now, whatever
+    // checks were skipped or cancelled in between; the versions of everything else are the editor's.
+    const read = id => reads.find(e => e.id === id);
+    assert.equal(read(1).sides, null, "a first reader has no position yet");
+    assert.deepEqual(read(3).sides, [["b", 1, 2], ["c", 1, 2]], "the rows replaced since the reader's pass, as they were and as they are");
+    assert.deepEqual(read(3).ids, ["b", "c"]);
+    assert.deepEqual(read(3).ordered, [], "rows replaced in place keep the order");
+    assert.deepEqual([read(4).moved, read(4).sides], [true, [["a", 2, 3]]]);
+    assert.deepEqual([read(5).moved, read(5).sides], [false, []], "a check cancelled while it ran read its edit: the next has nothing to read");
+    assert.deepEqual(read(7).sides, [["b", 2, 3], ["c", 2, 3]], "a certificate build does not move the reader");
+    assert.deepEqual(read(8).sides, [["a", 3, 4], ["c", 3, 4]], "rows removed and reinserted: as they were before the removal");
+    assert.equal(read(8).ordered, null, "rows taken out and put back: the order is not known to have held");
+    assert.deepEqual({...read(8).versions, seq:0}, {...version, outer:5}, "the editor's versions, stored length-tuning records left out");
+    assert.equal(read(8).other, null, "another document is not in this journal");
+    // A removed row is absent now; an added one was absent before.
+    send({type:"remove", keys:["b"]}); send({type:"append", rows:[row("d", 5)]}); send({type:"replace", rows:[row("c", 6)]}); send({type:"replace", rows:[row("c", 7)]});
+    drc(9, 17, {version:{...version, outer:8}}); await flush();
+    assert.deepEqual(read(9).sides, [["b", 3, null], ["c", 4, 7], ["d", null, 5]]);
+    assert.deepEqual(read(9).ordered, ["d"], "a row removed, one added at the end");
+    assert.equal(read(9).versions.outer, 6);
+    assert.equal(posted.filter(m => m.error).length, 0);
+    // A new mirror starts the journal afresh: an earlier position cannot be read from it.
+    const before = position;
+    send({type:"reset", fields:{}, board:0});
+    send({type:"document", index:0, fields:{id:"board", kind:"pcb"}, drawing:null});
+    send({type:"items", index:0, rows:[row("a"), row("b")]});
+    position = before; drc(10, null); await flush();
+    assert.deepEqual([read(10).sides, read(10).versions.outer], [null, 5], "the reader's old position is before the new mirror's floor");
     // Cancelling a queued report/batch DRC request with a full enclosure MUST retain the uploaded
     // triangle mesh so a follow-up cached request on the same mirror still resolves it.
     const tris = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     const encKey = "d1|0,0,0|0|9";
-    drc(9, 17, {operation:"batch", hold:true});
-    drc(10, 17, {operation:"report", enclosure:{tris, key:encKey, name:"box.step", offset:[0, 0, 0], rz:0, gap:0.5}});
-    send({type:"cancel", id:10});
-    drc(11, 17, {operation:"report", enclosure:{cached:true, key:encKey, name:"box.step", offset:[0, 0, 0], rz:0, gap:0.5}});
-    await flush(); gates.get(9)(); await flush();
-    assert.equal(calls.at(-1).id, 11);
+    drc(11, null, {operation:"batch", hold:true});
+    drc(12, null, {operation:"report", enclosure:{tris, key:encKey, name:"box.step", offset:[0, 0, 0], rz:0, gap:0.5}});
+    send({type:"cancel", id:12});
+    drc(13, null, {operation:"report", enclosure:{cached:true, key:encKey, name:"box.step", offset:[0, 0, 0], rz:0, gap:0.5}});
+    await flush(); gates.get(11)(); await flush();
+    assert.equal(calls.at(-1).id, 13);
     assert.equal(calls.at(-1).encTris, 9, "cancelled queued DRC still caches uploaded enclosure tris for the next cached request");
-    console.log("worker queue: cancelled queued check skipped, running check discarded, edits and cursor carried over, rows reinserted in order, enclosure cache preserved");
+    console.log("worker queue: cancelled queued check skipped, running check discarded, edits and cursor carried over, rows reinserted in order, journal read from a reader's own position, enclosure cache preserved");
   } finally {Object.assign(G, saved);}
 }
 
@@ -197,6 +236,9 @@ function differential() {
     [{EXTRA:"1", ORDER:"1"}, "1", "40"], [{EXTRA:"1", SCOPED:"1"}, "101", "30"],
     // As the editor: partial replies filled from held findings, and a Manual DRC after every third step.
     [{MANUAL:"1", EXTRA:"1", ORDER:"1"}, "3", "40"], [{MANUAL:"1", UNDODEL:"1", STRICT:"1"}, "1"], [{MANUAL:"1", BOARD:"bench", EXTRA:"1", ORDER:"1"}, "7", "30"],
+    // Rules scoped by a net name, a room, a designator and a distance from a part, with edits that move
+    // those scopes' answers: the mirror's own journal says what changed, and the scope table what follows.
+    [{BOARD:"bench", SCOPES:"1", SCOPED:"1", EXTRA:"1", ORDER:"1"}, "11", "40"], [{MANUAL:"1", BOARD:"bench", SCOPES:"1", ORDER:"1"}, "12", "40"],
   ];
   for (const [env, seed, steps = "30"] of runs) {
     const label = JSON.stringify(env) + " seed " + seed;

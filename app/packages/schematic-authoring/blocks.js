@@ -157,7 +157,7 @@ globalThis.WaffleBlocks = (() => {
   }
   function addBlock(ctx,block) {
     const copy=A.clone(validate(block));copy.name=uniqueName(ctx.project,copy.name);copy.id=A.id();
-    ctx.edit(()=>{ctx.project.layoutBlocks||=[];ctx.project.layoutBlocks.push(copy);});
+    ctx.edit(()=>{ctx.project.layoutBlocks||=[];ctx.project.layoutBlocks.push(copy);},undefined,[{fields:["layoutBlocks"]}]);
     return copy;
   }
   function arm(ctx,mode,values={}) {gesture={ctx,mode,...values};}
@@ -236,7 +236,7 @@ globalThis.WaffleBlocks = (() => {
       }else{
         const plan=prepare(ctx.project,g.block,point,g.mapping);
         gesture=null;
-        ctx.edit(()=>{for(const d of plan.library)ctx.project.library.push(d);for(const i of plan.items)ctx.doc.items.push(i);});
+        ctx.edit(()=>{for(const d of plan.library)ctx.project.library.push(d);for(const i of plan.items)ctx.doc.items.push(i);},undefined,[{doc:ctx.doc,items:plan.items},{library:plan.library}]);
         ctx.info("Placed "+g.block.name+" · "+plan.items.length+" objects");
       }
     }catch(error){ctx.info(error.message);}

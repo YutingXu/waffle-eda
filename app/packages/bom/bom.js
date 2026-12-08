@@ -167,7 +167,11 @@ globalThis.WaffleBOM = (() => {
     const variant = applied ? {id: applied.variant.id, name: applied.variant.name} : project.variantApplied || null;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const {sheets, board, source} = pick(project, options);
-    const parts = d => d ? d.items.filter(i => i.kind === "part") : [];
+    const parts = (d, list) => {
+      if (!d) return [];
+      const masked = d.kind === "schematic" ? globalThis.WaffleSchObjects?.maskedIds?.(d, defs) : null;
+      return (list || d.items).filter(i => i.kind === "part" && !masked?.has(i.id));
+    };
     const appliedParams = globalThis.WaffleVariants?.appliedParameters(project, defs);
     const alternateDescription = globalThis.WaffleVariants?.appliedDescription(project, defs);
     const read = appliedParams || parameters;
@@ -178,7 +182,7 @@ globalThis.WaffleBOM = (() => {
       entry.primaryDef = d?.mirrorOf ? defs.get(d.mirrorOf) || d : d;
       return entry;
     };
-    for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
+    for (const sheet of sheets) for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
     const brd = parts(board).map(item => withPrimary(describe(item, defs.get(item.def), board, read, alternateDescription), item));
     const index = list => {
       const byLink = new Map(), byRef = new Map();
@@ -241,8 +245,21 @@ globalThis.WaffleBOM = (() => {
     const sheetUnique = unique(sch), boardUnique = unique(brd);
     const chosen = source === "pcb" ? boardUnique : sheetUnique;
     const included = [], excluded = [], dnp = [];
+    const PC = globalThis.WafflePartChoices, SOURCING = ["mpn", "manufacturer", "supplier", "supplierPn"];
+    const activeVar = applied?.variant || (project.variantApplied ? (project.variants || []).find(v => v && v.id === project.variantApplied.id) : null);
+    const isSourcingKey = k => { const nk = paramKey(k); return SOURCING.some(f => FIELD_KEYS[f].test(nk)); };
     for (const e of chosen) {
       Object.assign(e, fieldOf(e.params));
+      const choices = PC ? PC.resolve(e.item, e.def, e.params) : [];
+      e.partChoices = choices;
+      const top = PC ? PC.primary(choices) : null;
+      if (top) {
+        const vKey = activeVar?.parts ? (globalThis.WaffleVariants ? WaffleVariants.keyOf(e.item) : (e.item.link || e.item.id)) : null;
+        const varEntry = vKey && Object.hasOwn(activeVar.parts, vKey) ? activeVar.parts[vKey] : null;
+        const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
+        const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
+        for (const f of SOURCING) if (top[f] && (preferItemChoices || !e[f])) e[f] = top[f];
+      }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
       else included.push(e);
@@ -277,9 +294,13 @@ globalThis.WaffleBOM = (() => {
     const paramNames = new Set();
     for (const e of included) for (const k of Object.keys(e.params)) if (!reserved.has(k)) paramNames.add(k);
     if (applied) {
-      const items = new Map();
+      const items = new Map(), liveDefs = new Map((live.library || []).map(d => [d.id, d]));
       for (const d of live.documents) for (const i of d.items) if (i.kind === "part") items.set(d.id + "\u0001" + i.id, i);
-      for (const e of [...sch, ...brd]) e.item = items.get(e.docId + "\u0001" + e.id) || e.item;
+      for (const e of [...sch, ...brd]) {
+        e.item = items.get(e.docId + "\u0001" + e.id) || e.item;
+        if (e.def) e.def = liveDefs.get(e.def.id) || e.def;
+        if (e.primaryDef) e.primaryDef = liveDefs.get(e.primaryDef.id) || e.primaryDef;
+      }
     }
     const result = {source, variant, board: board ? {id: board.id, name: board.name} : null, sheets: sheets.map(s => ({id: s.id, name: s.name})),
       parts: included, excluded, dnp, mismatches, notes, params: [...paramNames].sort(naturalCompare)};
@@ -301,6 +322,8 @@ globalThis.WaffleBOM = (() => {
     {key: "quantity", label: "Quantity", numeric: true, group: false},
     {key: "manufacturer", label: "Manufacturer", editable: true},
     {key: "mpn", label: "Manufacturer Part Number", editable: true},
+    {key: "partChoices", label: "Part Choices", group: false},
+    {key: "alternates", label: "Alternates", group: false},
     {key: "supplier", label: "Supplier", editable: true},
     {key: "supplierPn", label: "Supplier Part Number", editable: true},
     {key: "stock", label: "Stock", numeric: true, group: false},
@@ -331,6 +354,8 @@ globalThis.WaffleBOM = (() => {
     if (key === "libref") return e.libRef;
     if (key === "designator") return e.ref;
     if (key === "manufacturer" || key === "mpn" || key === "supplierPn") return e[key] || "";
+    if (key === "partChoices") return globalThis.WafflePartChoices ? WafflePartChoices.formatSummary(e.partChoices) : "";
+    if (key === "alternates") return globalThis.WafflePartChoices ? WafflePartChoices.formatAlternates(e.partChoices) : "";
     if (key === "supplier") return e.supplier || solutionFor(e, settings)?.supplier || "";
     if (key === "dnp") return e.dnp ? "DNP" : "";
     if (key === "stock") { const s = solutionFor(e, settings); return s && Number.isFinite(s.stock) ? s.stock : ""; }
@@ -660,7 +685,15 @@ globalThis.WaffleBOM = (() => {
     return out;
   }
   // Apply planned changes; refuses everything if any part changed meanwhile.
-  function applyChanges(project, changes) {
+  // What a list of [item, change] pairs changed, as the undo journal's hints: the parts, by document.
+  function partsTouched(project, plan, touched) {
+    if (!touched) return;
+    const by = new Map();
+    for (const [item, c] of plan) { if (!by.has(c.doc)) by.set(c.doc, new Set()); by.get(c.doc).add(item); }
+    for (const d of project.documents) if (by.has(d.id)) touched.push({doc: d, items: [...by.get(d.id)]});
+  }
+  // touched (optional): a list that receives what the call changed (partsTouched).
+  function applyChanges(project, changes, touched) {
     const items = new Map(), docs = new Set(changes.map(c => c.doc));
     for (const d of project.documents) if (docs.has(d.id)) for (const i of d.items) items.set(d.id + "\u0001" + i.id, i);
     const plan = changes.map(c => {
@@ -676,6 +709,7 @@ globalThis.WaffleBOM = (() => {
       if (sub == null) item[k] = c.after;
       else { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[sub] = c.after; }
     }
+    partsTouched(project, plan, touched);
     return plan.length;
   }
   // Tab-separated text for the clipboard (Excel-compatible quoting).
@@ -1654,7 +1688,7 @@ globalThis.WaffleBOM = (() => {
     }
     const analysisKey = () => [collected.source, collected.board?.id || "", collected.variant?.id || "",
       typeof ctx.revision === "function" ? "r" + ctx.revision() : O.contentKey(collected)].join("|");
-    const analysisOptions = () => ({collected, source: collected.source, board: collected.board?.id});
+    const analysisOptions = () => ({collected, source: collected.source, board: collected.board?.id, variant: collected.variant?.id || null});
     let hintMs = 0;
     function scheduleHints() {
       cancelHints();
@@ -1805,8 +1839,8 @@ globalThis.WaffleBOM = (() => {
         const on = clean(value) !== "" && !falsy(value) && !/^fitted$/i.test(clean(value));
         const keys = targetParts(f).flatMap(p => [p.item, p.mate?.item].filter(Boolean).map(V.keyOf));
         try {
-          const run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on});
-          if (typeof ctx.edit === "function") ctx.edit(run); else run();
+          const touched = [], run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on}, touched);
+          if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
         } catch (e) { status.textContent = e.message || String(e); return; }
         status.textContent = (on ? "Not fitted" : "Fitted") + " in " + collected.variant.name + ": " + count(targetParts(f).length, "part") + ".";
         recollect();
@@ -1818,8 +1852,8 @@ globalThis.WaffleBOM = (() => {
     function edit(changes, what) {
       if (!changes.length) return;
       try {
-        const run = () => applyChanges(live(), changes);
-        if (typeof ctx.edit === "function") ctx.edit(run); else run();
+        const touched = [], run = () => applyChanges(live(), changes, touched);
+        if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
       } catch (e) { status.textContent = e.message || String(e); return; }
       const parts = new Set(changes.map(x => x.ref)).size;
       status.textContent = "Set " + what + " on " + count(parts, "part") + ".";
@@ -1891,7 +1925,7 @@ globalThis.WaffleBOM = (() => {
         try {
           let saved;
           const run = () => { saved = saveView(live(), v); };
-          if (typeof ctx.edit === "function") ctx.edit(run); else run();
+          if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
           state.viewName = saved.name; paintViews(); remember(); paintPanel();
           status.textContent = "Saved view " + saved.name + " in the project.";
         } catch (e) { status.textContent = e.message; }
@@ -1899,7 +1933,7 @@ globalThis.WaffleBOM = (() => {
       const del = button("Delete", () => {
         const n = state.viewName; if (!n) return;
         const run = () => deleteView(live(), n);
-        if (typeof ctx.edit === "function") ctx.edit(run); else run();
+        if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
         state.viewName = ""; Object.assign(state, viewState(prefsView())); paintViews(); recollect(true);
         status.textContent = "Deleted view " + n + ".";
       });
@@ -1992,9 +2026,48 @@ globalThis.WaffleBOM = (() => {
       const left = el("div", null, "bom-sol-parts"); left.append(head, chips);
       const sol = el("div", null, "bom-solutions");
       const mpn = row.values.mpn, maker = row.values.manufacturer;
-      const mp = el("div", null, "bom-sol-mpn");
-      mp.append(el("span", "Manufacturer part", "bom-hint"), el("strong", mpn ? mpn + (maker ? " · " + maker : "") : "None — select the MPN cell and type one"));
-      sol.append(mp);
+      const PC = globalThis.WafflePartChoices, firstPart = row.parts[0], liveDef = firstPart?.primaryDef || firstPart?.def || null;
+      const currentChoices = firstPart?.partChoices || PC.resolve(firstPart?.item, liveDef, firstPart?.params);
+      const saveRowChoices = (nextChoices, what) => {
+        const defs = new Set(row.parts.map(p => p.primaryDef || p.def).filter(Boolean));
+        const rowPartSet = new Set(row.parts), d0 = defs.size === 1 ? [...defs][0] : null;
+        const sharedOutside = d0 && (collected.parts || []).some(p => !rowPartSet.has(p) && (p.primaryDef || p.def) === d0);
+        const useDef = !!d0 && !sharedOutside && !row.parts.some(p => p.item?.partChoices?.length);
+        const docsById = new Map((live().documents || []).map(d => [d.id, d])), byDoc = new Map();
+        const touchItem = (docId, item) => {
+          const doc = item && docsById.get(docId);
+          if (!doc) return;
+          let set = byDoc.get(doc);
+          if (!set) byDoc.set(doc, set = new Set());
+          set.add(item);
+        };
+        const run = () => {
+          const insts = row.parts.flatMap(p => p.instances || [p]);
+          if (useDef) {
+            PC.set(d0, nextChoices, {syncPrimary: true});
+            for (const inst of insts) for (const [docId, item] of [[inst.docId, inst.item], [inst.mate?.docId, inst.mate?.item]]) {
+              if (item?.parameters && PC.syncPrimaryParams(item, nextChoices, {existingOnly: true})) touchItem(docId, item);
+            }
+          } else {
+            for (const inst of insts) for (const [docId, item] of [[inst.docId, inst.item], [inst.mate?.docId, inst.mate?.item]]) {
+              if (item) { PC.set(item, nextChoices, {syncPrimary: true}); touchItem(docId, item); }
+            }
+          }
+        };
+        const touched = () => [...(useDef ? [{library: true}] : []), ...[...byDoc.entries()].map(([doc, items]) => ({doc, items: [...items]}))];
+        try {
+          if (typeof ctx.edit === "function") ctx.edit(run, "Update part choices: " + what, touched);
+          else run();
+          status.textContent = "Saved part choices (" + what + ").";
+          recollect();
+        } catch (err) { status.textContent = err.message || String(err); }
+      };
+      const pcHead = el("div", null, "bom-sol-mpn");
+      pcHead.append(el("span", "Part choices (ranked)", "bom-hint"),
+        el("strong", currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : (mpn ? mpn + (maker ? " · " + maker : "") : "None")));
+      const pcHost = el("div", null, "bom-pc-host");
+      PC.renderEditor(pcHost, {choices: currentChoices, relatedAlternates: liveDef?.related || [], onSave: saveRowChoices});
+      sol.append(pcHead, pcHost);
       const offers = state.offers.get(lineKey(row));
       if (offers?.length) {
         const qty = row.parts.length * Math.max(1, O?.loadSettings().quantity || 1);
@@ -2006,7 +2079,16 @@ globalThis.WaffleBOM = (() => {
             el("span", [r.offer.lifecycle !== "unknown" ? r.offer.lifecycle.toUpperCase() : "", r.offer.basic === true ? "JLC basic" : r.offer.basic === false ? "JLC extended" : ""].filter(Boolean).join(" · "), "bom-hint"));
           const use = small("Use", () => edit([...planEdit(row.parts, "supplier", r.offer.supplier), ...planEdit(row.parts, "supplierPn", r.offer.sku || "")], "the supplier"));
           use.title = "Write supplier and supplier part number to these parts";
-          li.append(use); list.append(li);
+          li.append(use);
+          if (r.offer.mpn) {
+            const addChoice = small("+ Choice", () => {
+              const next = [...currentChoices, {mpn: r.offer.mpn, manufacturer: r.offer.manufacturer || "", supplier: r.offer.supplier, supplierPn: r.offer.sku || "", rank: currentChoices.length + 1, status: currentChoices.length ? "alternate" : "preferred"}];
+              saveRowChoices(next, "add " + r.offer.mpn);
+            });
+            addChoice.title = "Save this supplier offer as a ranked part choice";
+            li.append(addChoice);
+          }
+          list.append(li);
         }
         sol.append(list);
       } else if (O) {

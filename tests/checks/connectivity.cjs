@@ -177,7 +177,7 @@ if(process.argv.includes("--fixtures")){
 }
 {
   // Shorts without airwires (DRC without the un-routed check): the same shorts, the same order; a grid of
-  // stacked, crossing and overlapping copper on many nets (the broad phase visits pairs in sweep order).
+  // stacked, crossing and overlapping copper on many nets.
   const items=[];let k=0;
   for(let x=0;x<14;x++)for(let y=0;y<14;y++){
     const net="N"+((x*7+y*3)%9),at=[x*1.3,y*1.1];
@@ -201,4 +201,94 @@ if(process.argv.includes("--fixtures")){
   const gap=WafflePCBDraw.measure(board([cShape,p]),defs,cShape,p);
   assert.ok(Math.abs(gap.d-.0025)<1e-6,"measured clearance stays 0.0025 mm: "+gap.d);
   console.log("ok - open C-stroke within CHAIN_TOL stays open in connectivity and clearance");
+}
+{
+  // A short through a contact is marked where its two objects meet (at): a point of both when their
+  // cores cross, else between their cores as far from each as its copper reaches; its from and to stay
+  // the objects' first points.
+  const at=(items,label)=>{const s=inspect(items).shorts;assert.equal(s.length,1,label+": one short");return s[0];};
+  const near=(p,q,label)=>assert.ok(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-9,label+": "+JSON.stringify(p)+" is "+JSON.stringify(q));
+  let s=at([track("t","A",[[-3,0],[3,0]]),pad("p","B",0,0)],"a track across a round pad");
+  near(s.at,[0,0],"where the track crosses the pad's centre");near(s.to,[-3,0],"to stays the track's first point");
+  s=at([track("a","A",[[0,0],[1,0]]),track("b","B",[[1.15,0],[2,0]])],"two tracks end to end");
+  near(s.at,[1.075,0],"half way between the ends of two tracks of one width");
+  s=at([track("b","B",[[1.15,0],[2,0]]),via("v","C",2.3,0,"Top","Bottom",.6,.3)],"a via on a track's end");
+  near(s.at,[2.075,0],"a quarter of the way from the track's end, as the track reaches .1 and the via .3");
+  s=at([track("a","A",[[-3,.2],[.2,.2]]),pad("z","B",0,0,1,1,0,"rect")],"a track ending in a square pad");
+  near(s.at,[.2,.2],"the track's end in the pad, the track named first");
+  s=at([pad("p","B",0,0,1,1,0,"rect"),track("t","A",[[-3,.2],[.2,.2]])],"a square pad a track ends in");
+  near(s.at,[.2,.2],"the track's end in the pad, the pad named first");
+  const fill={id:"f",kind:"graphic",layer:"Top",net:"F",fill:true,closed:true,width:0,points:[[0,0],[4,0],[4,1],[1,1],[1,4],[0,4]]};
+  s=at([fill,track("t","T",[[2,.5],[6,.5]])],"a track into a concave fill");
+  near(s.at,[2,.5],"the track's end inside the fill");
+  s=at([fill,track("u","U",[[.5,6],[.5,3]])],"a track into the fill's other arm");
+  near(s.at,[.5,3],"the track's end inside the other arm");
+  // Copper of no net that joins two nets marks each object at its first point.
+  s=at([track("a","A",[[0,0],[1,0]]),track("n","",[[1,0],[2,0]]),track("b","B",[[2,0],[3,0]])],"two nets through copper of no net");
+  assert.ok(!s.direct&&!("at" in s),"a short through copper of no net has no point of contact");
+  console.log("ok - a short is marked where its objects meet");
+}
+{
+  // One short per pair of nets in contact on an island, at that pair's least contact, and one per run of
+  // copper of no net that joins nets nothing lesser joined, named by its least object: the full pass (which
+  // stops testing contacts once they can tell nothing new) and the kept pass equal a reference that tests
+  // every pair of features, on seeded random boards of a few nets with fills dropped across them.
+  require("../../app/packages/connectivity/connectivity-live.js");
+  const K=C.kit,L=WaffleConnectivityLive;
+  const fill=(id,net,x,y,w,h,layer="Top")=>({id,kind:"graphic",layer,net,fill:true,closed:true,width:0,points:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]});
+  function reference(items){
+    const b=K.builder(board(items),defs,false);for(const i of items)b.item(i);
+    const {entities:E,features:F}=b,u=K.sets(E.length),touch=[];
+    const meets=(a,c)=>!(a.box[0]>c.box[2]+K.EPS||c.box[0]>a.box[2]+K.EPS||a.box[1]>c.box[3]+K.EPS||c.box[1]>a.box[3]+K.EPS||a.layers[1]<c.layers[0]||c.layers[1]<a.layers[0]);
+    for(let i=0;i<F.length;i++)for(let j=i+1;j<F.length;j++)if(F[i].node!==F[j].node&&meets(F[i],F[j])&&K.contact(F[i],F[j])){u.join(F[i].node,F[j].node);touch.push([F[i].node,F[j].node]);}
+    const islands=new Map();E.forEach((e,n)=>{const r=u.root(n);if(!islands.has(r))islands.set(r,[]);islands.get(r).push(n);});
+    const out=[];
+    for(const [r,members] of islands){
+      const names=[...new Set(members.map(n=>E[n].net).filter(Boolean))].sort();
+      if(names.length<2)continue;
+      const pairs=new Map();
+      for(const [x,y] of touch){if(u.root(x)!==r)continue;const a=E[x],c=E[y];if(!a.net||!c.net||a.net===c.net)continue;
+        const w=K.witness(a,c),k=[a.net,c.net].sort().join("|"),p=pairs.get(k);if(!p||K.lessPair(w,p))pairs.set(k,w);}
+      for(const [k,w] of pairs)out.push([k,w[0].id,w[1].id,0]);
+      // nets the contacts join, then runs of copper of no net in order
+      const group=new Map(names.map(n=>[n,n])),find=n=>{while(group.get(n)!==n)n=group.get(n);return n;};
+      for(const k of pairs.keys()){const [a,c]=k.split("|");group.set(find(a),find(c));}
+      const runs=K.sets(E.length);
+      for(const [x,y] of touch)if(u.root(x)===r&&!E[x].net&&!E[y].net)runs.join(x,y);
+      const by=new Map();
+      for(const n of members)if(!E[n].net){const q=runs.root(n);if(!by.has(q))by.set(q,{e:E[n],nets:new Set()});const c=by.get(q);if(K.order(E[n],c.e)<0)c.e=E[n];}
+      for(const [x,y] of touch){if(u.root(x)!==r)continue;for(const [m,o] of [[x,y],[y,x]])if(!E[m].net&&E[o].net)by.get(runs.root(m)).nets.add(E[o].net);}
+      for(const c of [...by.values()].filter(c=>c.nets.size>1).sort((a,c)=>K.order(a.e,c.e))){
+        let joins=false;const ns=[...c.nets].sort();for(const n of ns)if(find(n)!==find(ns[0])){group.set(find(n),find(ns[0]));joins=true;}
+        if(joins)out.push([ns.join("|"),c.e.id,c.e.id,1]);
+      }
+    }
+    return out.map(x=>JSON.stringify(x)).sort();
+  }
+  const view=r=>r.shorts.map(s=>JSON.stringify([s.nets.join("|"),s.fromId,s.toId,s.bridge?1:0])).sort();
+  let seed=7,many=0,bridges=0;const rnd=()=>(seed=(Math.imul(seed,1103515245)+12345>>>0)%2147483648)/2147483648;
+  for(let round=0;round<60;round++){
+    const items=[],nets=["A","B","C","D",""],net=()=>nets[Math.floor(rnd()*nets.length)];let k=0;
+    for(let n=0;n<14;n++){const x=rnd()*10,y=rnd()*10;items.push(track("t"+(k++),net(),[[x,y],[x+rnd()*4-2,y+rnd()*4-2]],rnd()<.7?"Top":"Bottom",.2+rnd()*.3));}
+    for(let n=0;n<6;n++)items.push(via("v"+(k++),net(),rnd()*10,rnd()*10,"Top","Bottom",.6,.3));
+    for(let n=0;n<4;n++)items.push(pad("p"+(k++),net(),rnd()*10,rnd()*10,.8,.8));
+    for(let n=0;n<2;n++)items.push(fill("f"+(k++),net(),rnd()*7,rnd()*7,1+rnd()*4,1+rnd()*4,rnd()<.7?"Top":"Bottom"));
+    const want=reference(items),full=C.inspectFull(board(items),defs),live=L.inspect(board(items),defs);
+    assert.deepEqual(view(full),want,"round "+round+": the full pass's shorts are the reference's");
+    assert.deepEqual(live.shorts,full.shorts,"round "+round+": the kept pass's shorts are the full pass's");
+    if(full.shorts.length>1)many++;if(full.shorts.some(s=>s.bridge))bridges++;
+  }
+  assert.ok(many>10&&bridges>3,"the random boards short several pairs ("+many+") and through copper of no net ("+bridges+")");
+  // A fill of one net dropped over the copper of n nets: n shorts, each at its own contact.
+  const over=[fill("g","GND",0,0,20,20)];for(let n=0;n<12;n++)over.push(track("s"+n,"S"+n,[[1+n*1.5,1],[1+n*1.5,5]]));
+  const r=inspect(over);
+  assert.deepEqual(r.shorts.map(s=>s.nets.join()),Array.from({length:12},(_,n)=>"GND,S"+n).sort(),"one short per net the fill touches");
+  assert.ok(r.shorts.every(s=>s.direct&&s.at),"each is marked where its two objects meet");
+  assert.equal(new Set(r.shorts.map(s=>s.at.join())).size,12,"each at its own contact");
+  // Runs of copper of no net in order: the second that joins A and B again is not reported, the third,
+  // which joins C, is.
+  const runs=inspect([track("a","A",[[0,0],[0,4]]),track("b","B",[[3,0],[3,4]]),track("c","C",[[6,0],[6,4]]),
+    track("n1","",[[0,1],[3,1]]),track("n2","",[[0,2],[3,2]]),track("n3","",[[3,3],[6,3]])]).shorts;
+  assert.deepEqual(runs.map(s=>[s.nets.join(),s.fromId,!!s.bridge]),[["A,B","n1",true],["B,C","n3",true]],"one short per run that joins nets nothing lesser joined");
+  console.log("ok - one short per pair of nets in contact equals a reference that tests every pair ("+many+" boards with several, "+bridges+" through copper of no net)");
 }

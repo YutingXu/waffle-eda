@@ -362,7 +362,15 @@ globalThis.WaffleDesignQueryContext = (() => {
           if (role === "sheet") {
             for (const d of docs) if (canReadDoc(d.id) && (d.id === name || d.name === name)) matches.push([d,d]);
           } else {
-            for (const d of doc ? [doc] : docs) if(canReadDoc(d.id)) for (const item of d.items || []) {
+            // The journal's index of the document's items finds an id, a designator or a name without
+            // reading the list. An occurrence renames its parts, and a journal that cannot be read has
+            // no index: the list is read then.
+            const index = doc && project && !occurrence?.designator && canReadDoc(doc.id) ? (opts.store || G.WaffleUndoStore)?.documentItems?.(doc,project) : null;
+            if (index?.named) {
+              const found = new Set(index.named.get(name));
+              if (index.byId.has(name)) found.add(name);
+              for (const id of found) { const item = index.byId.get(id); if (item && canReadItem(item.id,doc.id)) matches.push([item,doc]); }
+            } else for (const d of doc ? [doc] : docs) if(canReadDoc(d.id)) for (const item of d.items || []) {
               if (!canReadItem(item.id,d.id)) continue;
               const ref = item.kind === "part" ? occurrence?.designator?.(item) ?? item.ref : item.ref;
               if (item.id === name || ref === name || item.name === name) matches.push([item,d]);

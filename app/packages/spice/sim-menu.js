@@ -9,7 +9,7 @@
 // is disabled, removed or extensions are paused, a dialog explains why and offers to turn it back on.
 globalThis.WaffleSimMenu = (() => {
   const ID = "waffle.spice";
-  const ANALYSES = {op:"Operating Point", dc:"DC Sweep", ac:"AC Analysis", tran:"Transient Analysis"};
+  const ANALYSES = {op:"Operating Point", dc:"DC Sweep", ac:"AC Analysis", tran:"Transient Analysis", noise:"Noise Analysis"};
   let host = null;
 
   // -> "ok" | "paused" | "missing" | "disabled" | "blocked"
@@ -65,10 +65,7 @@ globalThis.WaffleSimMenu = (() => {
   function attach(h) {
     host = h;
     host.registerAction("simulate", () => simulate(null));
-    host.registerAction("simulate-op", () => simulate("op"));
-    host.registerAction("simulate-dc", () => simulate("dc"));
-    host.registerAction("simulate-ac", () => simulate("ac"));
-    host.registerAction("simulate-tran", () => simulate("tran"));
+    for (const k of Object.keys(ANALYSES)) host.registerAction("simulate-" + k, () => simulate(k));
   }
   globalThis.WaffleNavCommon?.ready(attach);
   return Object.freeze({state, simulate, ANALYSES});
