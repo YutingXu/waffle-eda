@@ -305,6 +305,12 @@ globalThis.WaffleMultichannel = (() => {
   // ECO rooms (rooms.js ecoRoom): pack each channel's newly added footprints into its own
   // block, in schematic order so every channel has the same arrangement, with one room per
   // channel. Returns the rooms made, or null when none of the footprints is in a channel.
+  function placeBlock(entries, ar, base) {
+    entries.forEach((e, n) => {
+      e.item.x = Math.round((base[0] + ar.at[n][0]) * 100) / 100;
+      e.item.y = Math.round((base[1] + ar.at[n][1]) * 100) / 100;
+    });
+  }
   function ecoRooms(project, board, ids, bounds, {name, sheet} = {}) {
     if (!H()) return null;
     const insts = instances(project).instances, byId = new Map(insts.map(i => [i.id, i])), want = new Set(ids);
@@ -331,7 +337,7 @@ globalThis.WaffleMultichannel = (() => {
       const cols = Math.ceil(Math.sqrt(blocks.length)), cw = Math.max(...blocks.map(b => b.ar.size[0])) + 2 * cfg.margin + 2, ch = Math.max(...blocks.map(b => b.ar.size[1])) + 2 * cfg.margin + 2;
       blocks.forEach((b, k) => {
         const base = [o[0] + cfg.margin + (k % cols) * cw, o[1] + cfg.margin + Math.floor(k / cols) * ch];
-        b.entries.forEach((e, n) => {e.item.x = Math.round((base[0] + b.ar.at[n][0]) * 100) / 100; e.item.y = Math.round((base[1] + b.ar.at[n][1]) * 100) / 100;});
+        placeBlock(b.entries, b.ar, base);
         const points = R().around(b.entries.map(e => e.item), defs, cfg.margin);
         if (!points) return;
         const room = R().make({name:R().uniqueName(board, b.inst ? b.inst.suffix.slice(1) : name || "Room"), points, channel:b.scope, sheet:b.inst?.doc.id || sheet});
@@ -418,7 +424,7 @@ globalThis.WaffleMultichannel = (() => {
       const have = members(scope);
       if (have.length) {
         // Missing parts of a channel already on the board go in a row under it.
-        const b = bboxOf(have.flatMap(p => R().partPoints(p, defs.get(p.def))));
+        const b = bboxOf(have.flatMap(p => R().partPoints(p, defs.get(p.def)))) || [0, 0, 0, 0];
         const ar = arrange(s.adds, defs);
         s.adds.forEach((e, k) => {e.item.x = b[0] + ar.at[k][0]; e.item.y = b[3] + 2 + ar.at[k][1];});
         continue;
@@ -440,8 +446,7 @@ globalThis.WaffleMultichannel = (() => {
       const cw = Math.max(laid[0] + 2, ...fresh.map(f => f.ar.size[0] + gap)), ch = Math.max(laid[1] + 2, ...fresh.map(f => f.ar.size[1] + gap));
       fresh.sort((a, b) => (a.s.inst?.order ?? 0) - (b.s.inst?.order ?? 0));
       fresh.forEach((f, k) => {
-        const base = [occ[2] + 6 + (k % cols) * cw, occ[1] + Math.floor(k / cols) * ch];
-        f.s.adds.forEach((e, n) => {e.item.x = Math.round((base[0] + f.ar.at[n][0]) * 100) / 100; e.item.y = Math.round((base[1] + f.ar.at[n][1]) * 100) / 100;});
+        placeBlock(f.s.adds, f.ar, [occ[2] + 6 + (k % cols) * cw, occ[1] + Math.floor(k / cols) * ch]);
       });
     }
     // One room per channel with components.

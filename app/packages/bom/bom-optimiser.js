@@ -14,9 +14,10 @@
 // Basic/Extended, empty MPNs); Waffle never makes up a part number.
 globalThis.WaffleBOMOptimiser = (() => {
   const clock = () => (globalThis.performance?.now ? performance.now() : Date.now());
-  const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
-  const upper = v => clean(v).toUpperCase();
-  const paramKey = k => upper(k).replace(/[_\s]+/g, " ");
+  const PP = globalThis.Waffle?.partParameters;
+  const clean = PP?.clean || (v => String(v ?? "").replace(/\s+/g, " ").trim());
+  const upper = PP?.upper || (v => clean(v).toUpperCase());
+  const paramKey = PP?.paramKey || (k => upper(k).replace(/[_\s]+/g, " "));
   const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
   const BOM = () => globalThis.WaffleBOM || (() => { throw Error("The Bill of Materials module is unavailable."); })();
   const compress = refs => globalThis.WaffleBOM?.compress ? WaffleBOM.compress(refs) : [...refs].join(", ");
@@ -53,7 +54,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     if (!m) return null;
     const [, num, pre, rkm, unitRaw] = m;
     if (rkm && (!pre || num.includes("."))) return null;
-    let unit = unitRaw ? (/^[Oo]|^O/.test(unitRaw) || unitRaw === "Ω" ? "Ω" : unitRaw.toUpperCase()) : "";
+    let unit = unitRaw ? (/^[Oo]/.test(unitRaw) || unitRaw === "Ω" ? "Ω" : unitRaw.toUpperCase()) : "";
     let kind = unit ? UNIT_KIND[unit] : null;
     if (pre === "R" || pre === "r") { if (kind && kind !== "R") return null; kind = "R"; }
     if (pre === "M" && kind === "C") return null; // "1MF": legacy microfarad or megafarad, can't tell
@@ -144,7 +145,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   function formatAttr(attr, v) {
     if (v == null) return "";
     if (attr === "tolerance") return v + "%";
-    if (attr === "tolAbs") return "±" + formatValue(v, "C").replace(" ", " ");
+    if (attr === "tolAbs") return "±" + formatValue(v, "C");
     if (attr === "voltage") return Number(v.toPrecision(4)) + " V";
     if (attr === "power") return formatPower(v);
     if (attr === "tempco") return v + " ppm";
@@ -218,7 +219,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   }
   const firstValue = list => (list || []).map(x => x.value).find(Boolean) || "";
 
-  function packageOf(footprint, pkgParam, alternatesText) {
+  function packageOf(footprint, pkgParam) {
     for (const text of [pkgParam, footprint]) {
       const s = clean(text);
       if (!s) continue;
@@ -411,7 +412,6 @@ globalThis.WaffleBOMOptimiser = (() => {
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(l);
     }
-    const merged = new Set();
     for (const [gk, members] of [...groups].sort((a, b) => naturalCompare(a[0], b[0]))) {
       if (members.length < 2) continue;
       let pool = members.slice().sort((a, b) => b.qty - a.qty || (b.spec.mpn ? 1 : 0) - (a.spec.mpn ? 1 : 0) || naturalCompare(a.key, b.key));
@@ -424,7 +424,6 @@ globalThis.WaffleBOMOptimiser = (() => {
         }
         if (!best) break;
         proposals.push(mergeProposal(best.D, best.covered, project, variant));
-        for (const x of [best.D, ...best.covered.map(c => c.line)]) merged.add(x);
         pool = pool.filter(x => x !== best.D && !best.covered.some(c => c.line === x));
       }
       if (pool.length >= 2) proposals.push(uncoveredAdvisory(pool));
@@ -624,16 +623,24 @@ globalThis.WaffleBOMOptimiser = (() => {
   // Apply chosen proposals to `project` in place. Every change is checked
   // against the value it replaces first, so a stale analysis changes nothing.
   // touchedOut (optional): a list that receives what the call changed (the parts, by document, and the variants), as the undo journal's hints.
+  function itemLookup(project) {
+    const docs = new Map(project.documents.map(d => [d.id, d])), index = new Map();
+    return (doc, id) => {
+      if (!index.has(doc)) index.set(doc, new Map((docs.get(doc)?.items || []).map(i => [i.id, i])));
+      return index.get(doc).get(id);
+    };
+  }
+  function partsTouched(project, pairs, touched) {
+    if (!Array.isArray(touched)) return;
+    const by = new Map();
+    for (const [item, c] of pairs) { if (!by.has(c.doc)) by.set(c.doc, new Set()); by.get(c.doc).add(item); }
+    for (const d of project.documents) if (by.has(d.id)) touched.push({doc: d, items: [...by.get(d.id)]});
+  }
   function apply(project, analysis, ids, touchedOut) {
     const chosen = new Set(ids == null ? analysis.proposals.filter(p => p.selected).map(p => p.id) : ids);
     const props = analysis.proposals.filter(p => chosen.has(p.id));
     for (const p of props) if (!p.applicable) throw Error("“" + p.title + "” is advice only and can't be applied automatically.");
-    const docs = new Map(project.documents.map(d => [d.id, d]));
-    const index = new Map();
-    const find = (doc, id) => {
-      if (!index.has(doc)) index.set(doc, new Map((docs.get(doc)?.items || []).map(i => [i.id, i])));
-      return index.get(doc).get(id);
-    };
+    const find = itemLookup(project);
     const plan = [], varPlan = [], V = globalThis.WaffleVariants;
     for (const p of props) for (const c of p.changes) {
       if (c.variant) {
@@ -666,15 +673,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     }
     if (Array.isArray(touchedOut)) {
       if (varPlan.length) touchedOut.push({fields: ["variants"]});
-      const byDoc = new Map();
-      for (const [item, c] of plan) {
-        const doc = docs.get(c.doc);
-        if (!doc) continue;
-        let set = byDoc.get(doc);
-        if (!set) byDoc.set(doc, set = new Set());
-        set.add(item);
-      }
-      for (const [doc, items] of byDoc) touchedOut.push({doc, items: [...items]});
+      partsTouched(project, plan, touchedOut);
     }
     const partIds = new Set([...plan.map(([i]) => i.id), ...varPlan.map(([, c]) => c.id || c.key)]);
     return {changed: plan.length + varPlan.length, proposals: props.length, parts: partIds.size};
@@ -724,7 +723,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     const series = [];
     for (const l of lineList) {
       const s = l.spec;
-      if (!s.value || s.unparsed || !(s.value > 0) || s.kind === "L" && false) continue;
+      if (!s.value || s.unparsed || !(s.value > 0)) continue;
       const found = eSeries(s.value);
       if (s.kind === "R") {
         const precise = s.tolerance != null && s.tolerance <= 1;
@@ -785,8 +784,9 @@ globalThis.WaffleBOMOptimiser = (() => {
     const into = new Map();
     for (const p of analysis.proposals) {
       if (!p.applicable || !chosen.has(p.id)) continue;
-      const keys = analysis.lines.filter(l => p.from.some(f => f.refs === compress(l.refs) && f.comment === l.comment)).map(l => l.key);
-      const target = analysis.lines.find(l => p.from.some(f => f.target && f.refs === compress(l.refs) && f.comment === l.comment));
+      const keys = p.keys?.length ? p.keys.filter(k => byKey.has(k)) : analysis.lines.filter(l => p.from.some(f => f.refs === compress(l.refs) && f.comment === l.comment)).map(l => l.key);
+      const target = byKey.get(p.keys?.[0]) || analysis.lines.find(l => p.from.some(f => f.target && f.refs === compress(l.refs) && f.comment === l.comment));
+      if (!target) continue;
       for (const k of keys) into.set(k, {proposal: p, target});
     }
     const out = new Map();
@@ -800,7 +800,6 @@ globalThis.WaffleBOMOptimiser = (() => {
         mpn: base.mpn, manufacturer: base.manufacturer, supplierPn: base.supplierPn, partChoices: base.partChoices || [], spec: base.spec, merged: !!m});
       row.refs.push(...l.refs);
       row.qty += l.qty;
-      if (!byKey.has(l.key)) continue;
     }
     const rows = [...out.values()];
     for (const r of rows) r.refs.sort(naturalCompare);
@@ -1339,16 +1338,10 @@ globalThis.WaffleBOMOptimiser = (() => {
     return out;
   }
   // Apply assignments() in one step (wrap in the editor's edit() for one undo step).
-  function partsTouched(project, pairs, touched) {
-    if (!touched) return;
-    const by = new Map();
-    for (const [item, c] of pairs) { if (!by.has(c.doc)) by.set(c.doc, new Set()); by.get(c.doc).add(item); }
-    for (const d of project.documents) if (by.has(d.id)) touched.push({doc: d, items: [...by.get(d.id)]});
-  }
   function assign(project, plan, touched) {
-    const docs = new Map(project.documents.map(d => [d.id, d])), todo = [];
+    const find = itemLookup(project), todo = [];
     for (const c of plan.changes) {
-      const item = docs.get(c.doc)?.items.find(i => i.id === c.id);
+      const item = find(c.doc, c.id);
       if (!item) throw Error(c.ref + " is no longer in the design. Look the parts up again.");
       const cur = item.parameters && Object.prototype.hasOwnProperty.call(item.parameters, c.key) ? item.parameters[c.key] : undefined;
       if (cur !== c.before) throw Error(c.ref + " changed since the lookup. Look the parts up again.");

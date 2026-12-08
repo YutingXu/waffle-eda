@@ -351,4 +351,105 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   declared(q,()=>B.saveView(q,{name:"Purchasing",columns:["designator"]}),{hint:VIEWS,label:"save over a BOM view"});
   declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
 }
+// Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close, #6 WAI-ARIA tablist keys).
+{
+  const saved = {
+    document: globalThis.document, Option: globalThis.Option, ResizeObserver: globalThis.ResizeObserver,
+    requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    WaffleNavCommon: globalThis.WaffleNavCommon, WaffleUI: globalThis.WaffleUI, WaffleShell: globalThis.WaffleShell,
+    WafflePartChoices: globalThis.WafflePartChoices, WaffleShortcut: globalThis.WaffleShortcut,
+    WaffleBOMOptimiser: globalThis.WaffleBOMOptimiser
+  };
+  let focused = null, roDisconnected = 0, nextRaf = 1;
+  const cancelledRafs = [];
+  const mkNode = (tag, text = "", cls = "") => {
+    const n = {
+      tag, className: cls, textContent: text == null ? "" : String(text), children: [], options: [],
+      attrs: {}, dataset: {}, style: {}, hidden: false, open: false, value: "", checked: false,
+      clientHeight: 200, clientWidth: 600, scrollTop: 0, scrollLeft: 0, isConnected: true,
+      classList: {add(...xs) { n.className = [...new Set([...n.className.split(/\s+/).filter(Boolean), ...xs])].join(" "); },
+        remove(...xs) { n.className = n.className.split(/\s+/).filter(c => c && !xs.includes(c)).join(" "); },
+        toggle(c, on) { if (on) this.add(c); else this.remove(c); }},
+      append(...xs) { for (const x of xs) if (x != null) { if (x.tag === "#frag") this.append(...x.children); else { if (typeof x === "object") x.parentElement = n; n.children.push(x); } } },
+      insertBefore(x, ref) { const i = n.children.indexOf(ref); if (typeof x === "object") x.parentElement = n; if (i >= 0) n.children.splice(i, 0, x); else n.children.push(x); },
+      replaceChildren(...xs) { n.children = []; this.append(...xs); },
+      add(o) { n.options.push(o); if (n.options.length === 1 && !n.value) n.value = o.value; },
+      setAttribute(k, v) { n.attrs[k] = String(v); }, removeAttribute(k) { delete n.attrs[k]; },
+      addEventListener() {}, focus() { focused = n; }, remove() { n.isConnected = false; },
+      showModal() { n.open = true; }, close() { n.open = false; n.onclose?.(); },
+      getBoundingClientRect() { return {height: 24, width: 100, left: 0, top: 0}; },
+      querySelector(sel) {
+        const parts = sel.split(",").map(s => s.trim());
+        const hit = x => parts.some(p => p.includes(".") ? (x.className || "").split(/\s+/).includes(p.split(".").pop()) : x.tag === p);
+        return walk(n).find(hit) || null;
+      },
+      querySelectorAll(sel) {
+        const parts = sel.split(",").map(s => s.trim());
+        const hit = x => parts.some(p => p.includes(".") ? (x.className || "").split(/\s+/).includes(p.split(".").pop()) : x.tag === p);
+        return walk(n).filter(hit);
+      },
+      get childElementCount() { return n.children.filter(x => typeof x === "object").length; }
+    };
+    return n;
+  };
+  const walk = n => typeof n !== "object" || !n ? [] : [n, ...(n.children || []).flatMap(walk)];
+  try {
+    globalThis.Option = function (text, value) { return {textContent: text, value}; };
+    globalThis.document = {body: mkNode("body"), createDocumentFragment: () => mkNode("#frag"), createTextNode: t => String(t)};
+    globalThis.ResizeObserver = class { observe() {} disconnect() { roDisconnected++; } };
+    globalThis.requestAnimationFrame = () => nextRaf++;
+    globalThis.cancelAnimationFrame = id => cancelledRafs.push(id);
+    globalThis.WaffleNavCommon = {el: (tag, text, cls) => mkNode(tag, text, cls || "")};
+    globalThis.WaffleUI = {searchField: input => input};
+    globalThis.WaffleShell = {adoptDialog() {}};
+    globalThis.WafflePartChoices = {resolve: () => [], primary: () => null, formatSummary: () => "", formatAlternates: () => "", renderEditor() {}};
+    globalThis.WaffleShortcut = {render: k => k};
+    let liveProj = WaffleParts.example();
+    globalThis.WaffleBOMOptimiser = {
+      panel: () => ({element: mkNode("div"), update() {}, repaint() {}, report: () => B.report(liveProj)}),
+      contentKey: () => "k", cachedAnalysis: () => null, analyseCached: () => ({}), hints: () => ({count: 0, lines: 0, list: [], byPart: new Map()}),
+      loadSettings: () => ({providers: {}, quantity: 1}), providers: new Map()
+    };
+    let exportedName = "";
+    const d = B.open({
+      project: liveProj, currentProject: () => liveProj, doc: liveProj.documents[0],
+      exportFile: async name => { exportedName = name; return true; }
+    });
+    const allNodes = walk(d);
+    const tabs = allNodes.find(n => n.attrs?.role === "tablist");
+    const tabLines = allNodes.find(n => n.id === "bom-tab-lines");
+    const tabOpt = allNodes.find(n => n.id === "bom-tab-optimise");
+    const summary = allNodes.find(n => (n.className || "").includes("bom-summary"));
+    const gridWrap = allNodes.find(n => (n.className || "").includes("ui-sheet-wrap"));
+    const exportBtn = allNodes.find(n => n.tag === "button" && n.textContent === "Export");
+    assert.ok(tabs && tabLines && tabOpt && summary && gridWrap && exportBtn);
+
+    // #6: WAI-ARIA tablist keyboard navigation moves selection and focus.
+    tabs.onkeydown({key: "ArrowRight", preventDefault() {}});
+    assert.equal(tabOpt.attrs["aria-selected"], "true");
+    assert.equal(focused, tabOpt);
+    tabs.onkeydown({key: "Home", preventDefault() {}});
+    assert.equal(tabLines.attrs["aria-selected"], "true");
+    assert.equal(focused, tabLines);
+    tabs.onkeydown({key: "End", preventDefault() {}});
+    assert.equal(tabOpt.attrs["aria-selected"], "true");
+    tabs.onkeydown({key: "ArrowLeft", preventDefault() {}});
+    assert.equal(tabLines.attrs["aria-selected"], "true");
+
+    // #4: live() project name flows to summary and export filename after project replacement.
+    liveProj = {...A.clone(liveProj), name: "Renamed Board"};
+    const dnpCheck = allNodes.find(n => n.id === "bom-show-dnp");
+    dnpCheck.checked = true; dnpCheck.onchange();
+    assert.ok(summary.children.some(x => typeof x === "string" && x.includes("Renamed Board")), "summary reads live() project name");
+    const exportDone = exportBtn.onclick();
+    // #5: closing the dialog disconnects ResizeObserver and cancels queued RAFs.
+    gridWrap.onscroll();
+    d.close();
+    assert.equal(roDisconnected, 1, "ResizeObserver disconnected on dialog close");
+    assert.ok(cancelledRafs.length >= 1, "pending animation frames cancelled on dialog close");
+    exportDone.then(() => { assert.ok(exportedName.startsWith("Renamed Board"), "export filename reads live() project name"); });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
+  }
+}
 console.log("bom tests passed");

@@ -509,4 +509,18 @@ function grid(){
     if(prevToast===undefined)delete globalThis.WaffleToast;else globalThis.WaffleToast=prevToast;
   }
 }
+// Regression (#10): backAnnotation() and prepare() accept boards:true to update all boards.
+{
+  const p=WaffleParts.example(),[s,b]=p.documents;
+  byRef(s,"R1").ref="R99"; byRef(b,"R1").ref="R99";
+  const res=N.plan(p,{action:"annotate"});
+  const ba=N.backAnnotation(p,res.changes,true);
+  assert.ok(ba.rows.some(r=>r.before==="R99"&&r.after!=="R99"),"backAnnotation accepts boards:true");
+  const row=ba.rows.find(r=>r.before==="R99");
+  const prep=N.prepare(p,res,{boards:true});
+  assert.equal(prep.board.length,ba.rows.length);
+  const counts=prep.execute();
+  assert.equal(counts.board,ba.rows.length);
+  assert.equal(b.items.find(i=>i.id===row.targetId).ref,row.after);
+}
 console.log("annotate tests passed");

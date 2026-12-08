@@ -404,4 +404,27 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.equal(res.failed,0,JSON.stringify(res.rows));
   assert.deepEqual(parts(sch).filter(i=>i.link===g1.link).map(i=>i.ref),["U9","U9"]);
 }
+// Regression (#8): padCopper / warnings resolves alternate footprintName via A.resolveFootprint.
+{
+  const p=A.project("AltFpCopper",WaffleParts.catalogue),[sch,pcb]=p.documents;
+  p.library.push({id:"alt-fp-def",name:"AltFp",prefix:"R",value:"10k",
+    symbol:{pins:[{number:"1",name:"1",x:-2.54,y:0},{number:"2",name:"2",x:2.54,y:0}],shapes:[]},
+    footprint:{name:"FP_DEFAULT",shapes:[],pads:[{number:"1",x:-5,y:0,w:1,h:1,shape:"rect"},{number:"2",x:5,y:0,w:1,h:1,shape:"rect"}]},
+    footprints:[
+      {name:"FP_DEFAULT",shapes:[],pads:[{number:"1",x:-5,y:0,w:1,h:1,shape:"rect"},{number:"2",x:5,y:0,w:1,h:1,shape:"rect"}]},
+      {name:"FP_ALT",shapes:[],pads:[{number:"1",x:0,y:10,w:1,h:1,shape:"rect"},{number:"2",x:0,y:14,w:1,h:1,shape:"rect"}]}
+    ]
+  });
+  pcb.items.push(
+    {id:"b-alt",kind:"part",def:"alt-fp-def",footprintName:"FP_ALT",ref:"R1",value:"10k",link:"L-alt",x:0,y:0,angle:0,pinNets:{"1":"NET1"}},
+    {id:"tr-alt",kind:"track",layer:"Top",net:"NET1",width:0.25,points:[[0,10],[5,10]]}
+  );
+  const plan=E.plan(p,{board:pcb.id,removeExtras:true});
+  const rm=byAction(plan,"removeComponent");
+  assert.equal(rm.length,1);
+  rm[0].selected=true;
+  const warns=E.warnings(p,plan,E.validate(p,plan));
+  assert.ok(warns.some(w=>w.kind==="copper"&&/R1/.test(w.text)),"warnings detects routed copper on alternate footprint pads");
+  void sch;
+}
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");

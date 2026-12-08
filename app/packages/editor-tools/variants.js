@@ -184,18 +184,28 @@ globalThis.WaffleVariants = (() => {
     if (B?.isDnp) return B.isDnp(item, def);
     if (item?.dnp === false) return false;
     if (item?.dnp === true || item?.doNotPopulate === true || item?.populate === false || item?.fitted === false) return true;
-    for (const src of [def?.parameters, item?.parameters]) if (obj(src)) for (const [k, v] of Object.entries(src)) {
-      const key = clean(k).toUpperCase().replace(/[_\s]+/g, " ");
-      if (["DNP", "DNI", "DNF", "DO NOT POPULATE", "NOT FITTED", "NO POP"].includes(key) && (truthy(v) || v === "")) return true;
-      if (["FITTED", "POPULATE", "STUFF"].includes(key) && falsy(v)) return true;
+    const PP = globalThis.Waffle?.partParameters;
+    let params;
+    if (PP?.parameters) params = PP.parameters(item, def);
+    else {
+      params = Object.create(null);
+      for (const src of [def?.parameters, item?.parameters]) if (obj(src)) for (const [k, v] of Object.entries(src)) {
+        if (typeof v !== "object") params[clean(k).toUpperCase().replace(/[_\s]+/g, " ")] = clean(v);
+      }
     }
+    for (const k of ["DNP", "DNI", "DNF", "DO NOT POPULATE", "NOT FITTED", "NO POP"]) if (k in params && (truthy(params[k]) || params[k] === "")) return true;
+    for (const k of ["FITTED", "POPULATE", "STUFF"]) if (k in params && falsy(params[k])) return true;
     return /^(dnp|dni|dnf)$/i.test(clean(item?.value));
   }
+  let cachedFieldKeys = null, cachedFieldEntries = null;
   const paramsOf = (...sources) => {
-    const values = new Map(), {paramKey, FIELD_KEYS} = globalThis.Waffle.partParameters;
+    const values = new Map(), PP = globalThis.Waffle?.partParameters;
+    const normKey = PP?.paramKey || (k => clean(k).toUpperCase().replace(/[_\s]+/g, " "));
+    const fk = PP?.FIELD_KEYS;
+    if (fk !== cachedFieldKeys) { cachedFieldKeys = fk; cachedFieldEntries = fk ? Object.entries(fk) : []; }
     for (const s of sources) if (obj(s)) for (const [k, v] of Object.entries(s)) {
-      const normalized = paramKey(k);
-      const field = Object.keys(FIELD_KEYS).find(f => FIELD_KEYS[f].test(normalized));
+      const normalized = normKey(k);
+      const field = cachedFieldEntries.find(([, re]) => re.test(normalized))?.[0];
       const key = field ? "field:" + field : "parameter:" + clean(k).toLowerCase();
       if (v === null) values.delete(key);
       else if (typeof v !== "object") values.set(key, [k, String(v)]);
@@ -241,22 +251,25 @@ globalThis.WaffleVariants = (() => {
   }
 
   // ------------------------------------------------------------ resolve
+  function overrideState(project, defs, item, baseDef, entry, alt) {
+    const ad = alt?.def ? lookupDef(project, defs, alt.def) : null;
+    const switched = !!(ad && ad.id !== item.def);
+    const srcDef = baseDef || lookupDef(project, defs, item.def);
+    const params = paramsOf((switched ? ad : srcDef)?.parameters, switched ? null : item.parameters, alt?.params, entry?.params);
+    let value = item.value;
+    if (switched && alt.value == null) value = String(ad.value ?? ad.name ?? item.value ?? "");
+    if (alt?.value != null) value = alt.value;
+    return {ad, switched, defId: switched ? ad.id : item.def, value, params};
+  }
   function resolve(project, variant) {
     const v = current(project, variant), defs = new Map((project.library || []).map(d => [d.id, d])), out = {};
     for (const g of groups(project).values()) {
       const first = g.items.find(x => x.doc.kind === "schematic") || g.items[0], item = first.item, def = defs.get(item.def);
       const baseFitted = !g.items.some(x => baseDnp(x.item, defs.get(x.item.def)));
       const e = entryOf(v, g.key), fitted = fittedBy(e, baseFitted);
-      let defId = item.def, value = item.value ?? "", params = paramsOf(def?.parameters, item.parameters);
       const alt = fitted && e?.alternate ? e.alternate : null;
-      if (alt) {
-        const ad = alt.def && defs.get(alt.def);
-        if (ad && ad.id !== item.def) { defId = ad.id; params = paramsOf(ad.parameters); if (alt.value == null) value = ad.value ?? ad.name ?? value; }
-        if (alt.value != null) value = alt.value;
-        params = paramsOf(params, alt.params);
-      }
-      if (e?.params) params = paramsOf(params, e.params);
-      out[g.key] = {key: g.key, ref: String(item.ref ?? ""), fitted, baseFitted, def: defId, value: String(value), params,
+      const ov = overrideState(project, defs, item, def, e, alt);
+      out[g.key] = {key: g.key, ref: String(item.ref ?? ""), fitted, baseFitted, def: ov.defId, value: String(ov.value ?? ""), params: ov.params,
         alternate: !!alt, overridden: !!e, items: g.items.map(x => ({docId: x.doc.id, id: x.item.id, kind: x.doc.kind}))};
     }
     return out;
@@ -276,17 +289,12 @@ globalThis.WaffleVariants = (() => {
       if (explicit) item.dnp = !fitted;
       const alt = fitted ? e.alternate : null;
       if (alt || e.params) {
-        const ad = alt?.def && defs.get(alt.def);
-        const switched = ad && ad.id !== item.def;
-        item.parameters = paramsOf((switched ? ad : defs.get(item.def))?.parameters,
-          switched ? null : item.parameters, alt?.params, e.params);
-        if (switched) {
-          // Variants never change copper: board footprints keep their library part (and pads);
-          // the schematic part takes the alternate's symbol.
-          if (doc.kind !== "pcb" && ad.symbol) item.def = ad.id;
-          if (alt.value == null) item.value = String(ad.value ?? ad.name ?? item.value);
-        }
-        if (alt?.value != null) item.value = alt.value;
+        const ov = overrideState(project, defs, item, null, e, alt);
+        item.parameters = ov.params;
+        // Variants never change copper: board footprints keep their library part (and pads);
+        // the schematic part takes the alternate's symbol.
+        if (ov.switched && doc.kind !== "pcb" && ov.ad.symbol) item.def = ov.ad.id;
+        if (ov.switched && alt.value == null || alt?.value != null) item.value = ov.value;
       }
     }
     return copy;
@@ -335,19 +343,12 @@ globalThis.WaffleVariants = (() => {
       && hit.itemValue === item.value && hit.itemParams === item.parameters && hit.baseDef === baseDef && hit.defs === defs) {
       return hit.pair;
     }
-    const ad = alt?.def ? lookupDef(project, defs, alt.def) : null;
-    const switched = !!(ad && ad.id !== item.def);
-    const srcDef = baseDef || lookupDef(project, defs, item.def);
-    const nextParams = paramsOf((switched ? ad : srcDef)?.parameters,
-      switched ? null : item.parameters, alt?.params, e.params);
-    let nextValue = item.value;
-    if (switched && alt.value == null) nextValue = String(ad.value ?? ad.name ?? item.value ?? "");
-    if (alt?.value != null) nextValue = alt.value;
+    const ov = overrideState(project, defs, item, baseDef, e, alt);
     const view = Object.create(item);
-    view.value = nextValue;
-    view.parameters = nextParams;
-    const outDef = (!isPcb && ad && ad.symbol) ? ad : baseDef;
-    if (switched && !isPcb && ad.symbol) view.def = ad.id;
+    view.value = ov.value;
+    view.parameters = ov.params;
+    const outDef = (!isPcb && ov.ad && ov.ad.symbol) ? ov.ad : baseDef;
+    if (ov.switched && !isPcb && ov.ad.symbol) view.def = ov.ad.id;
     const pair = {item: view, def: outDef};
     cacheMap.set(item, {entry: e, alt, params: e.params, itemDef: item.def, itemValue: item.value, itemParams: item.parameters, baseDef, defs, pair});
     return pair;
@@ -804,6 +805,7 @@ globalThis.WaffleVariants = (() => {
     function showPanel(kind) {
       state.panel = kind; panel.replaceChildren(); panel.hidden = false;
       const close = () => { state.panel = null; panel.hidden = true; panel.replaceChildren(); };
+      panel.onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
       const cancel = btn("Cancel", close);
       const field = (label, control, hint) => { const l = el("label", null, "variants-field"); l.append(el("span", label), control); if (hint) l.append(el("small", hint)); return l; };
       const v = state.selectedId ? find(c.live(), state.selectedId) : null;
@@ -865,7 +867,6 @@ globalThis.WaffleVariants = (() => {
         params.focus();
       }
       const pActs = el("div", null, "variants-panel-actions"); pActs.append(cancel, apply_); panel.append(pActs);
-      panel.onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
     }
 
     function stateNode(resolved, variant, key) {
@@ -933,6 +934,11 @@ globalThis.WaffleVariants = (() => {
       }
     }
 
+    const emptyState = (wrap, title, text) => {
+      const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+      emp.append(el("p", title, "ui-empty-title"), el("p", text));
+      wrap.append(emp);
+    };
     function paint_() {
       rebuild();
       const p = c.live(), active = find(p, p.activeVariant);
@@ -1016,16 +1022,12 @@ globalThis.WaffleVariants = (() => {
 
       tableWrap.replaceChildren();
       if (!model.rows.length) {
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", "No physical components yet", "ui-empty-title"), el("p", "Place parts with footprints to manage assembly variants."));
-        tableWrap.append(emp);
+        emptyState(tableWrap, "No physical components yet", "Place parts with footprints to manage assembly variants.");
         paintSelection();
         return;
       }
       if (!model.shown.length) {
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", "No matching components", "ui-empty-title"), el("p", state.modOnly ? "This variant currently matches the base design." : "Try clearing the filter."));
-        tableWrap.append(emp);
+        emptyState(tableWrap, "No matching components", state.modOnly ? "This variant currently matches the base design." : "Try clearing the filter.");
         paintSelection();
         return;
       }
@@ -1094,10 +1096,7 @@ globalThis.WaffleVariants = (() => {
       cmpTableWrap.replaceChildren();
       if (!model.variants.length) {
         cmpCountBadge.textContent = "0 variants"; delete cmpCountBadge.dataset.tone;
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", "Create a variant to compare", "ui-empty-title"),
-          el("p", "Add an assembly variant on the Assembly tab, then compare fitted parts, alternates, and parameter overrides side by side."));
-        cmpTableWrap.append(emp);
+        emptyState(cmpTableWrap, "Create a variant to compare", "Add an assembly variant on the Assembly tab, then compare fitted parts, alternates, and parameter overrides side by side.");
         return;
       }
       const idOf = v => v === "@base" ? null : v;
@@ -1112,9 +1111,7 @@ globalThis.WaffleVariants = (() => {
       const resB = vB ? model.resolvedById.get(vB.id) : model.resolvedBase;
       const rowsShown = model.rows.filter(r => !state.diffOnly || r.keys.some(k => diffSet.has(k)));
       if (!rowsShown.length) {
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", "No differences found", "ui-empty-title"), el("p", "Both selected configurations have identical part states."));
-        cmpTableWrap.append(emp);
+        emptyState(cmpTableWrap, "No differences found", "Both selected configurations have identical part states.");
         return;
       }
       const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";

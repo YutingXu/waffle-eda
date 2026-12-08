@@ -481,11 +481,19 @@ globalThis.WaffleERC = (() => {
     // Designators.
     const gateLabel = u => u <= 26 ? String.fromCharCode(64 + u) : String(u);
     const paramBag = (part, def) => {
-      const m = new Map();
-      for (const bag of [def?.parameters, part.parameters]) if (bag && typeof bag === "object")
-        for (const [k, v] of Object.entries(bag)) if (!/^(DESIGNATOR|COMMENT)$/i.test(k.trim())) {
-          const val = String(v ?? "").trim(); if (val) m.set(k.trim(), val); else m.delete(k.trim());
-        }
+      const m = new Map(), canon = new Map();
+      const put = (rawKey, rawVal) => {
+        const k = String(rawKey ?? "").trim();
+        if (!k || /^(DESIGNATOR|COMMENT)$/i.test(k)) return;
+        const val = String((rawVal && typeof rawVal === "object" ? rawVal.value : rawVal) ?? "").trim();
+        const ck = upper(k);
+        if (val) { const key = canon.get(ck) || k; canon.set(ck, key); m.set(key, val); }
+        else if (canon.has(ck)) m.delete(canon.get(ck));
+      };
+      for (const bag of [def?.parameters, part.parameters]) {
+        if (Array.isArray(bag)) { for (const r of bag) if (r && typeof r === "object") put(r.name, r); }
+        else if (bag && typeof bag === "object") { for (const [k, v] of Object.entries(bag)) put(k, v); }
+      }
       m.set("Comment", String(part.value ?? def?.value ?? "").trim());
       m.set("Footprint", String(part.footprintName || def?.activeFootprint || def?.footprintName || def?.footprint?.name || "").trim());
       return m;
@@ -1419,22 +1427,19 @@ globalThis.WaffleERC = (() => {
         pageBody.append(sec);
         total++;
       }
-      if (("connection matrix pin port sheet entry electrical type " + MATRIX_TYPES.join(" ")).toLowerCase().includes(low)) {
+      const addPageCard = (haystack, title, label, help) => {
+        if (!haystack.toLowerCase().includes(low)) return;
         const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", "Connection Matrix", "ui-settings-group-title"));
-        const openBtn = uiButton("Open Connection Matrix", () => { searchInput.value = ""; query = ""; setSearchCount(null); show("Connection Matrix"); }, null, {variant: "secondary", size: "sm"});
-        sec.append(settingRow({label: "Pin, port and sheet entry connection matrix", help: "Set report modes for pairs of pin, port and sheet entry electrical types sharing a net.", control: openBtn}));
+        sec.append(el("h4", title, "ui-settings-group-title"));
+        const openBtn = uiButton("Open " + title, () => { searchInput.value = ""; query = ""; setSearchCount(null); show(title); }, null, {variant: "secondary", size: "sm"});
+        sec.append(settingRow({label, help, control: openBtn}));
         pageBody.append(sec);
         total++;
-      }
-      if ("calculations default part tolerances resistors capacitors inductors assertions".includes(low)) {
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", "Calculations", "ui-settings-group-title"));
-        const openBtn = uiButton("Open Calculations", () => { searchInput.value = ""; query = ""; setSearchCount(null); show("Calculations"); }, null, {variant: "secondary", size: "sm"});
-        sec.append(settingRow({label: "Calculation tolerances and assertions", help: "Configure default resistor, capacitor and inductor tolerances and schematic assertions.", control: openBtn}));
-        pageBody.append(sec);
-        total++;
-      }
+      };
+      addPageCard("connection matrix pin port sheet entry electrical type " + MATRIX_TYPES.join(" "), "Connection Matrix",
+        "Pin, port and sheet entry connection matrix", "Set report modes for pairs of pin, port and sheet entry electrical types sharing a net.");
+      addPageCard("calculations default part tolerances resistors capacitors inductors assertions", "Calculations",
+        "Calculation tolerances and assertions", "Configure default resistor, capacitor and inductor tolerances and schematic assertions.");
       lastMatchCount = String(total);
       setSearchCount(lastMatchCount);
       if (!total) {
