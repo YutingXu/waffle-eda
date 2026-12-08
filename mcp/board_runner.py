@@ -73,7 +73,7 @@ MODULES = {
     "design-query-parser": _app("packages/query/design-query-parser", "design-query-record", "calculation-intent"),
     "design-query-geometry": _app("packages/query/design-query-geometry", "spatial", "board-shape"),
     "design-query-context": _app("packages/query/design-query-context", "query-fields", "design-query-geometry"),
-    "design-query-index": _app("packages/query/design-query-index", "design-query-context"),
+    "design-query-index": _app("packages/query/design-query-index", "design-query-context", "edit-summary"),
     "design-query": _app("packages/query/design-query", "design-query-parser", "design-query-index"),
     "query-builder": _app("packages/query/query-builder", "design-query-parser", "query-fields", optional=True),
     "butter-query-service": _app("packages/query/query-service", "design-query", "format-2-codec", "multichannel"),
@@ -105,7 +105,7 @@ MODULES = {
     "rules-engine": _app("packages/drc/rules", "model", "land-contours", "geometry-curves", "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "design-query", "query-exchange"),
     "rules": _app("kernel/records/project-rules", "rules-engine"),
     # Signals and tags (format 1.4, app/kernel/model/signals.js): validates project.signals and keeps the legacy mirror.
-    "signals": _app("kernel/model/signals", "model", "net-intent"),
+    "signals": _app("kernel/model/signals", "model", "net-intent", "edit-summary"),
     "blocks": _app("packages/schematic-authoring/blocks", "placement"),
     "net-ties": _app("kernel/model/net-ties"),
     # Rust/WebAssembly kernels (app/engine-core.js); connectivity.js falls back to JS without them.

@@ -4,7 +4,7 @@ globalThis.WaffleDRCWorker = (() => {
   const onlineMode = {checkMode:"online"}, boards = new WeakMap(), enclosures = new WeakMap();
   // Each finding object keeps its number while the engine keeps it, so the editor can keep its own copy.
   const numbers = new WeakMap();
-  let numbered = 0;
+  let numbered = 0, defaultRules = null;
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   // The board mirror as the journal WaffleEditSummary reads (as the design worker's store is): its
@@ -101,11 +101,12 @@ globalThis.WaffleDRCWorker = (() => {
       return {};
     }
     if (operation === "extra") return {findings:WaffleDRCFixes.checks(doc,defs,[request.extra])};
-    const rules = WaffleRules.stored(doc,project) || WaffleRules.defaults();
-    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,...(enc ? {enclosure:enc} : null)})};
+    const storedRules = WaffleRules.stored(doc,project), rules = storedRules || (defaultRules ??= WaffleRules.defaults());
+    const compiled = () => WaffleRules.compiled(doc,{defs,project,...(storedRules ? {rules} : null),store:changes.reader});
+    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(enc ? {enclosure:enc} : null)})};
     if (operation === "nets") {
       const nets = Array.isArray(request.nets) ? request.nets : request.net ? [request.net] : [];
-      const nwOpts = {project, types: request.types, netWideOnly: request.netWideOnly, ...(enc ? {enclosure: enc} : null)};
+      const nwOpts = {project, types: request.types, netWideOnly: request.netWideOnly, compiled: compiled(), ...(enc ? {enclosure: enc} : null)};
       const result = engine.checkNets ? engine.checkNets(doc, defs, rules, nets, nwOpts) : WaffleDRC.checkNets(doc, defs, rules, nets, nwOpts);
       return {result, netWide: result.netWide ?? engine.netWide?.(), nets: result.nets, checkedNets: result.checkedNets};
     }
@@ -127,7 +128,7 @@ globalThis.WaffleDRCWorker = (() => {
         serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
         [["violations","serials"],["pours","pourSerials"]],true);
     }
-    options.compiled = WaffleRules.compiled(doc,{rules,defs,project});
+    options.compiled = compiled();
     let pours;
     const result = WaffleDRC.batch(doc,defs,rules,{...options,onPours:rows => {pours=rows;}});
     const selected = Object.keys(WaffleDRCFixes.EXTRA).filter(t => online(t) || WaffleRules.checkSelected(doc,t,options));

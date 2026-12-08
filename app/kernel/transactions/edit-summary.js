@@ -347,37 +347,24 @@ globalThis.WaffleEditSummary = (() => {
   const tables = new WeakMap(), RING = 32;
   const typesKey = (types, o) => [...types].sort().join(",") + (o?.rules || o?.compiled ? "|given" : "");
   const compiledAt = new WeakMap();
-  // The rules compiled at an earlier position still bind the board at a later one when nothing outside
-  // the objects changed in between and no edited object is one they read when compiled: a part whose
-  // designator or pins changed, or that came or went (component classes, signals and the classes that
-  // follow them), and nothing at all when a scope reads geometry, another object or a measurement
-  // (an anchor's position, a net's length), which a compile takes as it stands.
-  const FROZEN = /^(geometry|item|reference|measurement|definition|derived):/;
-  const pinsOf = item => JSON.stringify(item.pinNets || null);
-  function rebinds(compiled, between) {
-    for (const k of compiled.dependencies || []) if (FROZEN.test(k)) return true;
-    const D = between();
-    if (!D || !D.outside || D.outside.any) return true;
-    for (const o of D.objects.values()) {
-      const was = o.was?.kind === "part" ? o.was.item : null, now = o.now?.kind === "part" ? o.now.item : null;
-      if (!was && !now) continue;
-      if (!was || !now || was.ref !== now.ref || was.def !== now.def || pinsOf(was) !== pinsOf(now)) return true;
-    }
-    return false;
-  }
+  // The rules compiled at an earlier position still bind the board at a later one while
+  // WaffleRules.kit.compileStands holds (no outside field changed and no scope read what moved).
   function compiledFor(doc, project, defs, to, stamp, rules, store) {
-    const R = G.WaffleRules, key = to + "/" + (stamp?.text ?? "?");
+    const R = G.WaffleRules, K = R?.kit, key = to + "/" + (stamp?.text ?? "?");
     const old = compiledAt.get(doc);
-    if (old && old.key === key && old.defs === defs && old.project === project && old.rules === rules && stamp) return old.compiled;
-    if (old && stamp && store && old.store === store && old.stamp?.text === stamp.text && old.defs === defs && old.project === project && old.rules === rules && old.to <= to &&
-        !rebinds(old.compiled, () => of(doc, {seq: old.to, stamp: old.stamp}, {store, defs: defs ?? undefined, project}))) {
-      stats.carriedRules++;
-      Object.assign(old, {key, to});
-      return old.compiled;
+    if (old && old.key === key && old.store === store && old.defs === defs && old.project === project && old.rules === rules && stamp) return old.compiled;
+    if (old && stamp && store && old.store === store && old.stamp?.text === stamp.text && old.defs === defs && old.project === project && old.rules === rules && old.to <= to && K?.compileStands) {
+      const S = of(doc, {seq: old.to, stamp: old.stamp}, {store, defs: defs ?? undefined, project});
+      if (K.compileStands(old, S, doc, project, {store})) {
+        stats.carriedRules++;
+        Object.assign(old, {key, to, stamp});
+        return old.compiled;
+      }
     }
     stats.compiles++;
-    const compiled = R.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(rules && {rules})});
-    compiledAt.set(doc, {key, to, stamp, store, defs, project, rules, compiled});
+    const compiled = R.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(store && {store}), ...(rules && {rules})});
+    const classes = compiled.recheckBoardItems?.usesParts && K?.classesOf ? K.classesOf(doc, project, {store}) : null;
+    compiledAt.set(doc, {key, to, stamp, store, defs, project, rules, compiled, classes});
     return compiled;
   }
   const everything = why => ({all: true, why, nets: new Set(), components: new Set(), ids: new Set(), boxes: []});

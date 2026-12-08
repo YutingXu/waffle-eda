@@ -640,7 +640,7 @@ globalThis.WaffleRules = (() => {
   function signalEnv(set,cx){
     const S=globalThis.WaffleSignals,doc=cx?.doc;
     if(!S?.scopeEnv||(!doc&&!cx?.project)||doc?.kind&&doc.kind!=="pcb")return null;
-    let env=null;try{env=S.scopeEnv(doc||null,cx.project);}catch{env=null;}
+    let env=null;try{env=S.scopeEnv(doc||null,cx.project,cx?.store?{store:cx.store}:undefined);}catch{env=null;}
     if(!env)return null;
     // The board's own stored rules: the model. Rules handed in (an editor's working copy, a rule set) use the
     // model when they carry the board's stored mirror or the model's current view (effective()).
@@ -709,7 +709,7 @@ globalThis.WaffleRules = (() => {
     return {...diagnostic, ruleId:rule.id, ruleName:rule.name, type:rule.type, side,
       message:rule.name + " (" + (side === "scope2" ? "second scope" : "scope") + "): " + diagnostic.message};
   }
-  function compile(set,cx){const CC=globalThis.WaffleComponentClasses,ccMap=()=>cx?.doc&&CC?(cx.cc??=CC.map(cx.doc,cx.project)):new Map();
+  function compile(set,cx){const CC=globalThis.WaffleComponentClasses,ccMap=()=>cx?.doc&&CC?(cx.cc??=CC.map(cx.doc,cx.project,cx?.store?{store:cx.store}:undefined)):new Map();
     set=designKeys(set,cx?.doc);
     const env=signalEnv(set,cx);
     const classes=env?env.classes:new Map(Object.entries(set.netClasses||{}).map(([k,v])=>[k,new Set(v)]));
@@ -725,10 +725,10 @@ globalThis.WaffleRules = (() => {
     for (const type of ORDER) byType[type] = [];
     let lengths;
     let queryContext;
-    const plans = scopePlans(Q => queryContext = Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,allowUnknown:true,
+    const plans = scopePlans(Q => queryContext = Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,...(cx?.store&&{store:cx.store}),allowUnknown:true,
       // The public board-only rule API already has its document and library.
       // A project context supplies its own authority-partitioned geometry.
-      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:globalThis.WaffleUndoStore}) : undefined,
+      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:cx?.store||globalThis.WaffleUndoStore}) : undefined,
       resolveRef({family,name,binding}) {
         // A saved binding follows its stable ID, including through rename and
         // deletion. Only an ephemeral name may come from an unsaved rule set.
@@ -1107,10 +1107,10 @@ globalThis.WaffleRules = (() => {
   // A drag moves objects the journal has not recorded: a compile stands through it, and one made during
   // it is kept, only when no scope reads what a drag changes (dragProof).
   const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/,KEPT_COMPILES=4;
-  const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
-  const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
+  const signalsOf=(board,project,o)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project,o)||null;}catch{return null;}};
+  const classesOf=(board,project,o)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project,o)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
-  function compileStands(old,S,board,project){
+  function compileStands(old,S,board,project,options){
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
@@ -1123,9 +1123,9 @@ globalThis.WaffleRules = (() => {
       if(!was&&!now)continue;
       if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
     }
-    if(signalsOf(board,project)!==(R.signals||null))return false;
+    if(signalsOf(board,project,options)!==(R.signals||null))return false;
     if(read.usesParts){
-      if(classesOf(board,project)!==old.classes)return false;
+      if(classesOf(board,project,options)!==old.classes)return false;
       for(const x of S.objects.values())
         if((x.was?.kind==="part"||x.now?.kind==="part")&&partFacts(x.was?.item)!==partFacts(x.now?.item))return false;
     }
@@ -1138,37 +1138,38 @@ globalThis.WaffleRules = (() => {
   // definition, pins or parameters, or the rules, classes and stack-up. A compile reads none of what it
   // changes when no scope reads geometry or another object's facts (FROZEN_READS), a net's length, or an
   // object it is bound to or names, and the signal model and component classes are the ones it was made with.
-  function dragProof(R,board,project,classes){
+  function dragProof(R,board,project,classes,options){
     const read=R.recheckBoardItems;
     if(read.length||read.bound||[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
-    if(signalsOf(board,project)!==(R.signals||null))return false;
-    return !read.usesParts||classesOf(board,project)===classes;
+    if(signalsOf(board,project,options)!==(R.signals||null))return false;
+    return !read.usesParts||classesOf(board,project,options)===classes;
   }
   function compiledRules(board,options={}){
-    const source=stored(board,options.project),rules=options.rules??source;
-    const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const source=stored(board,options.project),rules=options.rules??source,store=options.store,storeEnv=store?{store}:undefined;
+    const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source,...storeEnv});
     const E=rules===source&&globalThis.WaffleEditSummary;
     if(!E)return fresh();
+    const env={project:options.project,...storeEnv},storeKey=store||globalThis.WaffleUndoStore;
     let at=null;
-    try{at=E.cursor(board,{project:options.project});}catch{at=null;}
+    try{at=E.cursor(board,env);}catch{at=null;}
     if(!at?.stamp)return fresh();
     const dragging=!!globalThis.WaffleNavHost?.drag?.(),kept=compiledAt.get(board)||[];
     // (A compile made with the query compiler is not one made without it.)
     const query=!!globalThis.WaffleDesignQuery;
-    const old=kept.find(e=>e.defs===options.defs&&e.project===options.project&&e.query===query);
+    const old=kept.find(e=>e.store===storeKey&&e.defs===options.defs&&e.project===options.project&&e.query===query);
     if(old){
       let stands=old.seq===at.seq&&old.stamp===at.stamp.text;
       if(!stands){
         let S=null;
-        try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
-        if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;stands=true;}
+        try{S=E.of(board,old.cursor,env);}catch{S=null;}
+        if(compileStands(old,S,board,options.project,storeEnv)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;stands=true;}
       }
-      if(stands&&(!dragging||dragProof(old.compiled,board,options.project,old.classes)))return old.compiled;
+      if(stands&&(!dragging||dragProof(old.compiled,board,options.project,old.classes,storeEnv)))return old.compiled;
     }
-    const compiled=fresh(),classes=compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null;
+    const compiled=fresh(),classes=compiled.recheckBoardItems.usesParts?classesOf(board,options.project,storeEnv):null;
     // One made during a drag that read what the drag moved is not the compile of the journal's position.
-    if(dragging&&!dragProof(compiled,board,options.project,classes))return compiled;
-    compiledAt.set(board,[{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,classes},
+    if(dragging&&!dragProof(compiled,board,options.project,classes,storeEnv))return compiled;
+    compiledAt.set(board,[{seq:at.seq,stamp:at.stamp.text,cursor:at,store:storeKey,defs:options.defs,project:options.project,query,compiled,classes},
       ...kept.filter(e=>e!==old)].slice(0,KEPT_COMPILES));
     return compiled;
   }
@@ -2351,7 +2352,7 @@ globalThis.WaffleRules = (() => {
       const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
       else{
-        copperReport=P.inspectCopper(doc,defs,{project:options.project});
+        copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(copperReport.state==="pending"||copperReport.state==="unknown")
           notes.push("Modified Polygon checks are waiting for copper verification.");
         const changed=new Set(copperReport.stale);
@@ -2412,7 +2413,7 @@ globalThis.WaffleRules = (() => {
       let conn=null;
       const connDoc=netSet&&active("unrouted")&&!active("short")?getNetDoc():doc;
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
-      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project})||null;}
+      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
@@ -2460,10 +2461,10 @@ globalThis.WaffleRules = (() => {
       else{
         // A caller's intervening callbacks can change the board or project.
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
-        const checked=canReuse?copperReport:P.inspectCopper(doc,defs,{project:options.project});
+        const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
         else if(checked.state!=="current")notes.push("Thermal relief checks are waiting for copper verification.");
-        else for(const t of P.thermals(doc,defs,{rules:set})){
+        else for(const t of P.thermals(doc,defs,{project:options.project,compiled})){
           const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
           if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
             detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
@@ -4477,7 +4478,7 @@ globalThis.WaffleRules = (() => {
       // 1. Rules that changed, as they were: named from the marks held until now.
       let changed=null;
       if(!first){
-        changed=changedRules(was,m);
+        changed=was===m?{old:[],now:[]}:changedRules(was,m);
         if(!changed)everything("rules");
         else{
           const view={netMarks,componentMarks,nets,rooms,reader:was};
@@ -4599,7 +4600,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,compileStands,classesOf,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

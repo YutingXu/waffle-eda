@@ -3546,7 +3546,7 @@ globalThis.WafflePolygonPour=(()=>{
   function connectContext(doc,defs,options={}){
     const RU=globalThis.WaffleRules,held=rulesHeld(doc,options);let set=null,resolve=null,compiled=null;
     if(held?.connect&&held.defs===defs)return held.connect;
-    try{if(RU?.compiled){compiled=compiledFor(doc,defs,options);set=compiled.set;resolve=RU.resolver(doc,{compiled});}}catch{set=null;resolve=null;}
+    try{if(RU?.compiled){compiled=options.compiled||compiledFor(doc,defs,options);set=compiled.set;resolve=RU.resolver(doc,{compiled});}}catch{set=null;resolve=null;}
     const classes=Object.entries(set?.netClasses||{});
     const fpInfo=new Map(),partInfo=new Map(),netPower=new Map(),onNet=new Map(),thick=new Map();
     function footprint(fp,def){

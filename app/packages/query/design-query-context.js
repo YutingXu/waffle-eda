@@ -310,7 +310,7 @@ globalThis.WaffleDesignQueryContext = (() => {
       }
       return geometry;
     }
-    const signalEnv = () => signals === undefined ? (signals = G.WaffleSignals?.scopeEnv?.(board, project) || null) : signals;
+    const signalEnv = () => signals === undefined ? (signals = G.WaffleSignals?.scopeEnv?.(board, project, opts.store ? {store: opts.store} : undefined) || null) : signals;
     function pathGroups() {
       if (paths) return paths;
       const store = G.WaffleSignals?.xsView?.(board,project) || board?.lengthTuning || {};
@@ -415,7 +415,7 @@ globalThis.WaffleDesignQueryContext = (() => {
         }
         const s = board && signalEnv();
         if (role === "componentclass") {
-          componentClasses ||= G.WaffleComponentClasses?.map?.(board,project) || new Map();
+          componentClasses ||= G.WaffleComponentClasses?.map?.(board,project,opts.store ? {store:opts.store} : undefined) || new Map();
           return componentClasses.get(name)?.has(ref) ?? (name === "All Components" && !!ref);
         }
         if (role === "netclass") {

@@ -159,14 +159,15 @@ globalThis.WaffleComponentClasses = (() => {
     }
     return members ? "members" : "";
   }
-  function current(doc, project) {
+  function current(doc, project, o) {
     const E = globalThis.WaffleEditSummary;
     if (!E || !doc) {
       if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
       return null;
     }
-    const env = {project}, byProject = kept.get(doc), was = project ? byProject?.of.get(project) : byProject?.none;
-    if (was) {
+    const store = o?.store || globalThis.WaffleUndoStore, env = o?.store ? {project, store} : {project};
+    const byProject = kept.get(doc), was = project ? byProject?.of.get(project) : byProject?.none;
+    if (was && was.store === store) {
       const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources, project) : "names";
       if (what !== "names") { was.cursor = S.cursor; if (what) was.map = null; return was; }
     }
@@ -174,21 +175,21 @@ globalThis.WaffleComponentClasses = (() => {
     from.rooms = !!globalThis.WaffleRooms?.list?.(doc)?.length;
     from.read = new Map();
     for (const p of parts(doc)) reads(p, from);
-    const next = {cursor: at, project, map: m, names: [...m.keys()], sources: from};
+    const next = {cursor: at, project, store, map: m, names: [...m.keys()], sources: from};
     const slot = byProject || {none: null, of: new WeakMap()}, keep = at?.stamp ? next : null;
     if (project) { if (keep) slot.of.set(project, keep); else slot.of.delete(project); } else slot.none = keep;
     kept.set(doc, slot);
     return next;
   }
-  const plain = o => !o || !Object.keys(o).length;
+  const plain = o => !o || Object.keys(o).every(k => k === "store");
   // Name -> Set of designators (classes of one name from several sources are merged). Without options
   // the map is the kept one: a reader does not change it.
   function map(doc, project, o) {
-    const entry = plain(o) ? current(doc, project) : null;
+    const entry = plain(o) ? current(doc, project, o) : null;
     return entry ? entry.map ??= build(doc, project, {sources: entry.sources}) : build(doc, project, o);
   }
   function names(doc, project, o) {
-    const entry = plain(o) ? current(doc, project) : null;
+    const entry = plain(o) ? current(doc, project, o) : null;
     return entry ? entry.names.slice() : [...build(doc, project, o).keys()];
   }
   const has = (doc, project, name, ref, o) => !!map(doc, project, o).get(name)?.has(ref);

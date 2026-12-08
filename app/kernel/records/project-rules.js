@@ -189,7 +189,7 @@ globalThis.WaffleProjectRules = (() => {
     const key = board?.id || "__project__";
     const hit = per.get(key);
     const undo = G.WaffleUndoStore;
-    const recorded = board && b === project?.rules && undo?.documentVersions?.(board, project);
+    const recorded = board && b === project?.rules && typeof undo?.outer === "function" && undo?.documentVersions?.(board, project);
     const version = recorded ? undo.outer() : null;
     if (hit && version != null && hit.undo === undo && hit.version === version) return hit.set;
     const overrides = board ? b.boardKeys?.[board.id] : null;
