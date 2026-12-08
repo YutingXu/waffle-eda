@@ -177,6 +177,15 @@
     globalThis.WaffleAutosave?.useSession?.(ensureAutosave(nextEntry));
     resetHistory(verifiedProject);
   }
+  function evictProjectViews(p){
+    const docs=p?.documents;
+    if(!docs?.length)return;
+    for(const pane of panes){
+      if(!pane.view)continue;
+      for(const d of docs)pane.view.invalidate?.(d);
+      globalThis.WaffleCanvasGPU?.evictDocuments?.(pane.view.internals(),docs);
+    }
+  }
   function parkActiveProject(){
     if(drag)endDrag(true);
     rememberDocumentView();
@@ -185,16 +194,23 @@
     syncActiveEntry();
     folder()?.setParked?.(true);
     globalThis.WaffleForeignDrafts?.park?.(navHost);
-    ensureUndo(activeEntry)?.pause?.(project);
+    activeEntry.defs=defs;activeEntry.defsKey=defsKey;activeEntry.defsOuter=defsOuter;
+    const u=ensureUndo(activeEntry);
+    restoringSession=true;
+    try{u?.pause?.(project);}finally{restoringSession=false;}
+    if(activeEntry.defsOuter===undefined&&u)activeEntry.defsOuter=u.outer?.();
     globalThis.WaffleAutosave?.pauseSession?.(ensureAutosave(activeEntry));
     setFolderPending(false);setFolderSaving(false);
     lockRevert=null;scopeCheckpoint=false;
   }
-  const releaseProjectEntry=entry=>workspace.disposeSession(entry);
+  function releaseProjectEntry(entry){
+    if(!entry)return;
+    evictProjectViews(entry.project);
+    workspace.disposeSession(entry);
+  }
   function restoreProjectEntry(entry){
     const prevProject=project;
     globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
-    for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
     restoringSession=true;
     try{
     workspace.setActive(entry);activeEntry=entry;
@@ -212,8 +228,9 @@
     refScale=primarySaved?primarySaved.refScale:entry.refScale;
     const restoredDirty=folder()?folder().dirty:entry.dirty;
     dirty=restoredDirty;activeEntry.dirty=restoredDirty;
-    refreshDefs(true);
     const u=ensureUndo(entry);if(u)UNDO.use(u,folder()&&!restoredDirty?project:null);
+    if(entry.defs){defs=entry.defs;defsKey=entry.defsKey;defsOuter=entry.defsOuter;defsTold=undefined;refreshDefs(false,false,false);}
+    else refreshDefs(true);
     folder()?.setParked?.(false);
     globalThis.WaffleAutosave?.useSession?.(ensureAutosave(entry));
     if(fileSession.imported){
@@ -414,17 +431,20 @@
     if(force!==true&&defs&&told!==undefined&&told===defsTold&&defsKey&&defsKey[0]===project&&defsKey[1]===L&&defsKey[2]===L.length){defsOuter=outer;return;}
     defsTold=told;
     const key=libraryKey();
-    if(force===true||!defs||!defsKey||defsOuter!==outer||key.length!==defsKey.length||key.some((value,i)=>value!==defsKey[i]))
+    if(force===true||!defs||!defsKey||(defsOuter!==undefined&&defsOuter!==outer)||key.length!==defsKey.length||key.some((value,i)=>value!==defsKey[i]))
       defs=new Map(project.library.map(d=>[d.id,d]));
     defsKey=key;defsOuter=outer;
   }
-  function refreshDefs(force,libraryPossible=true){
+  function refreshDefs(force,libraryPossible=true,notifyCanvas=true){
     const store=globalThis.WaffleUndoStore;
     if(store&&store!==observedLibraryStore){
       observedLibraryStore=store;
-      store.onLibraryChange?.(()=>{refreshDefs(true);if(viewportVisible)redraw(true);});
+      store.onLibraryChange?.(()=>{refreshDefs(true);if(viewportVisible&&!restoringSession)redraw(true);});
     }
-    layerCache=null;globalThis.WaffleCanvas?.edited?.(libraryPossible);syncDefinitionIndex(store,force);
+    layerCache=null;
+    const prevDefs=defs;
+    syncDefinitionIndex(store,force);
+    if(notifyCanvas||defs!==prevDefs)globalThis.WaffleCanvas?.edited?.(libraryPossible);
   }
   // Related copies keep document IDs. A separate identity follows Undo across File › Open.
   let fileSession={}, folderDerived=false, folderPending=false, folderSaving=false, releaseSavedWork=null;
@@ -1688,11 +1708,11 @@
   // document views stay (doc-views.js).
   function showProject(p,id,deferFit=false,clean=false,same=false){
     const oldProject=project, replacement=p!==project;
+    project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
     if(replacement){
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
-      for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
+      if(oldProject&&!workspaceProjects.some(e=>e.project===oldProject))evictProjectViews(oldProject);
     }
-    project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;if(replacement&&!same)activeEntry.tabState={split:null};}
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();

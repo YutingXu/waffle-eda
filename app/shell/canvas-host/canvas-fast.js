@@ -538,14 +538,17 @@ globalThis.WaffleCanvasFast = (() => {
     for (const [doc, entry] of s.copies) drop(s, doc, entry);
     free(s.under); s.under = null;
   }
-  // An edit to a document drops what is kept for it.
+  // An edit to a document drops what is kept for it (including any projected panel view derived from it).
   function invalidate(I, doc, geometryChanged = false) {
     const s = stateOf(I);
     if (!doc) { releasePixels(I); s.parked.clear(); s.geometry = new WeakSet(); s.lastKey = null; return; }
+    const matches = d => d === doc || (!!d && globalThis.WafflePanel?.projectionOf?.(d)?.root === doc);
     if (geometryChanged && doc.kind === "pcb") s.geometry.add(doc);
     else s.geometry.delete(doc);
-    s.parked.delete(doc);
-    const e = s.copies.get(doc); if (e) drop(s, doc, e);
+    for (const d of [...s.parked.keys()]) if (matches(d)) s.parked.delete(d);
+    for (const [d, e] of [...s.copies]) if (matches(d)) drop(s, d, e);
+    if (matches(s.lastKey?.[0])) s.lastKey = null;
+    if (matches(s.under?.doc)) { free(s.under); s.under = null; }
   }
 
   // ------------------------------------------------------------------ canvas size
