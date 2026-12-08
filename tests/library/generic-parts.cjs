@@ -325,6 +325,31 @@ function board() {
     check();
     assert.equal(p.library.length, Number(placed), placed ? "a placed part keeps its definition" : "Escape before the first click leaves no unused definition");
   }
+  // Regression: finaliseDialog must preserve library-save status message and undo projection without shadowing `saved`.
+  require(require("../support/app-source-paths.cjs").appFile("nav-common"));
+  const {withMiniDOM} = require("./support/mini-dom.cjs");
+  withMiniDOM(() => {
+    const dp = A.project("DynSave", []), dsch = dp.documents[0];
+    const {def, part} = DS.place(dp, dsch, [20.32, 20.32]);
+    const [x0] = def.dynamic.body;
+    dsch.items.push({id: A.id(), kind: "wire", points: [[5.08, 17.78], [part.x + x0, 17.78]]}, {id: A.id(), kind: "netlabel", text: "SDA", x: 7.62, y: 17.78});
+    DS.settle(dp, dsch);
+    const store = new Map(), prevLS = globalThis.localStorage;
+    let infoMsg = "", lastProj = null;
+    globalThis.localStorage = {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)};
+    const dhost = {project: () => dp, doc: () => dsch, selection: () => [part.id], edit(fn, _label, proj) { fn(); lastProj = proj?.(); }, select() {}, info(m) { infoMsg = m; }};
+    try {
+      const dlg = WaffleGenericPartsUI.finaliseDialog(dhost);
+      const chk = dlg.querySelector('input[type="checkbox"]');
+      chk.checked = true; chk.dispatchEvent({type: "change"});
+      dlg.querySelector("button.is-primary").click();
+      assert.match(infoMsg, /and saved to My parts\.$/, "library-save status is not shadowed");
+      const savedLibs = WaffleLibrary.sourceStore.list();
+      assert.equal(savedLibs.length, 1);
+      assert.equal(savedLibs[0].defs.length, 1);
+      assert.equal(lastProj?.[0]?.library?.[0]?.id, part.def, "undo projection holds the saved definition");
+    } finally { globalThis.localStorage = prevLS; }
+  });
   console.log("PASS generic parts");
 }
 // ------------------------------------------------------------ polarity marks and library health of every generator output

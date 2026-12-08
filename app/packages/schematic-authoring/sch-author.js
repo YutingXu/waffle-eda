@@ -1,56 +1,40 @@
 "use strict";
-// Design authoring operations shared by the editor, scripts and the MCP tools (mcp/headless.js).
-// No DOM access. Every operation edits the project in place (call it inside the editor's edit()
-// for one undo step) and returns plain JSON with the stable IDs it created or changed.
-//
-//   placePart(p,{sheet,def,x,y,rotation,designator,value,unit,parameters})  -> {id,ref,unit,def,link,pins:[{number,name,at}]}
-//   addWire(p,{sheet,points} | {sheet,from,to,via},allowJoin)   from/to: {designator,pin} or {x,y}.
-//     A wire joins every connection point on its segments (model.js), so a route that would pass
-//     through another pin, wire end, label or port is refused unless allowJoin; from/to tries both elbows.
-//   addNetLabel(p,{sheet,text,x,y | at:{designator,pin},rotation,netClass,diffPair})
-//   addPowerPort(p,{sheet,net,style,x,y | at})
-//   setBoardOutline(p,{board,rect:[x0,y0,x1,y1] | points:[[x,y],...],corners:[{style,size,at|contour|vertex}]})
-//   moveComponent(p,{board,component,x,y,rotation,dx,dy})
-//   deleteItems(p,{document,ids,designators,where,allDocuments})   designators need a document or allDocuments;
-//                                                 where (a design query, query.js targets) needs a document
-// Positions are millimetres. Schematic positions snap to the sheet grid unless snap is false.
+// Design authoring operations shared by the editor, scripts and MCP tools (no DOM access).
+// Every operation edits the project in place and returns plain JSON with stable IDs.
 globalThis.WaffleSchAuthor = (() => {
   const A = Waffle;
   const fail = m => { throw Error(m); };
   const up = s => String(s ?? "").trim().toUpperCase();
   const num = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e6;
   const round = v => Math.round(v * 1e4) / 1e4 + 0;
+  const isPt = q => Array.isArray(q) && q.length === 2 && num(q[0]) && num(q[1]);
+  const pt2 = (q, msg) => isPt(q) ? [Number(q[0]), Number(q[1])] : fail(msg);
+  const defsOf = p => new Map((p.library || []).map(d => [d.id, d]));
+  const unitOf = i => A.unitOf(i) || 1;
+  const snapPt = (doc, x, y, snap) => snap === false ? [x, y] : [A.snap(x, doc.grid), A.snap(y, doc.grid)];
+  const dedupe = pts => pts.filter((q, i) => !i || !A.same(q, pts[i - 1]));
+  const angleOf = r => {
+    const a = ((Math.round(Number(r || 0)) % 360) + 360) % 360;
+    return a % 90 ? fail("Schematic rotation must be 0, 90, 180 or 270 degrees.") : a;
+  };
+  const pinList = (item, def) => A.pins(item, def, "schematic").map(x => ({number: String(x.number), name: x.name || "", at: x.at.map(round)}));
 
   function documentOf(p, ref, kind) {
-    const docs = p.documents.filter(d => d.kind === kind);
-    if (ref == null || ref === "") return docs[0] || fail("The project has no " + (kind === "pcb" ? "board layout." : "schematic sheet."));
+    const docs = p.documents.filter(d => d.kind === kind), pcb = kind === "pcb";
+    if (ref == null || ref === "") return docs[0] || fail("The project has no " + (pcb ? "board layout." : "schematic sheet."));
     return docs.find(d => d.id === ref) || docs.find(d => up(d.name) === up(ref)) ||
-      fail("No " + (kind === "pcb" ? "board" : "schematic sheet") + " is called " + ref + ". " + (kind === "pcb" ? "Boards" : "Sheets") + ": " + docs.map(d => d.name).join(", ") + ".");
+      fail("No " + (pcb ? "board" : "schematic sheet") + " is called " + ref + ". " + (pcb ? "Boards" : "Sheets") + ": " + docs.map(d => d.name).join(", ") + ".");
   }
-  // A library definition by ID or name; otherwise a built-in starter part (WaffleParts), copied
-  // into the project library on first use; otherwise the shared library sources (WaffleLibrary).
   function resolveDef(p, ref) {
     if (ref == null || ref === "") fail("Name the component (library ID or name).");
     const key = up(ref);
     let d = p.library.find(x => x.id === ref) || p.library.find(x => up(x.name) === key);
     if (d) return d;
-    const builtin = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key);
-    const found = builtin || globalThis.WaffleLibrary?.findDef?.(p, ref) || null;
+    const found = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key) || globalThis.WaffleLibrary?.findDef?.(p, ref) || null;
     if (!found) fail("The library has no component " + ref + ". Library: " + p.library.map(x => x.name).slice(0, 40).join(", ") + (globalThis.WaffleParts ? "; built-in: " + WaffleParts.catalogue.map(x => x.id).join(", ") : "") + ".");
     d = p.library.find(x => x.id === found.id);
     if (!d) { d = A.clone(found); p.library.push(d); }
     return d;
-  }
-  const defsOf = p => new Map(p.library.map(d => [d.id, d]));
-  const unitOf = i => A.unitOf(i) || 1;
-  const snapPt = (doc, x, y, snap) => snap === false ? [x, y] : [A.snap(x, doc.grid), A.snap(y, doc.grid)];
-  const angleOf = r => {
-    const a = ((Math.round(Number(r || 0)) % 360) + 360) % 360;
-    if (a % 90) fail("Schematic rotation must be 0, 90, 180 or 270 degrees.");
-    return a;
-  };
-  function pinList(item, def) {
-    return A.pins(item, def, "schematic").map(x => ({number: String(x.number), name: x.name || "", at: [round(x.at[0]), round(x.at[1])]}));
   }
 
   // ------------------------------------------------------------------ schematic
@@ -65,7 +49,6 @@ globalThis.WaffleSchAuthor = (() => {
     const gates = A.unitCount(def) || 1;
     let ref = a.designator != null ? String(a.designator).trim() : "", unit = a.unit ?? null;
     if (ref && /\s/.test(ref)) fail("A designator cannot contain spaces.");
-    // "U1B" for a multi-gate part is gate B of U1, as the sheet shows it (Waffle.gateLabel).
     const parsed = A.parseGateRef(ref, gates);
     if (parsed.explicit) {
       if (parsed.outOfRange) fail(def.name + " has " + gates + " gates; " + ref + " names gate " + parsed.letter + ".");
@@ -78,7 +61,7 @@ globalThis.WaffleSchAuthor = (() => {
       if (same.length) {
         if (gates < 2 || same.some(i => i.def !== def.id)) fail("Designator " + ref + " is already in use.");
         const used = new Set(same.map(unitOf));
-        if (unit == null) { for (let u = 1; u <= gates; u++) if (!used.has(u)) { unit = u; break; } }
+        if (unit == null) for (let u = 1; u <= gates; u++) if (!used.has(u)) { unit = u; break; }
         if (unit == null) fail("Every gate of " + ref + " is already placed.");
         if (used.has(unit)) fail("Gate " + unit + " of " + ref + " is already placed.");
         package_ = same[0];
@@ -86,29 +69,21 @@ globalThis.WaffleSchAuthor = (() => {
     } else {
       const prefix = A.designatorPrefix(ref, def);
       const fit = gates > 1 && unit != null ? A.packageTracker(p).findFit({def: def.id, unit, autoUnit: false}, {
-        preferSheet: doc.id,
-        match: pkg => pkg.sheets.has(doc.id) && A.designatorPrefix(pkg.ref, def).toUpperCase() === prefix.toUpperCase()
+        preferSheet: doc.id, match: pkg => pkg.sheets.has(doc.id) && A.designatorPrefix(pkg.ref, def).toUpperCase() === prefix.toUpperCase()
       }) : null;
       if (fit) { ref = fit.pkg.ref; unit = fit.unit; package_ = fit.pkg.part; }
       else ref = A.nextRef(p, prefix);
     }
     if (unit != null && (!Number.isInteger(unit) || unit < 1 || unit > gates)) fail(def.name + " has " + gates + " gate" + (gates === 1 ? "" : "s") + ".");
     if (gates > 1 && unit == null) unit = 1;
-    const at = snapPt(doc, a.x, a.y, a.snap);
-    const item = A.instantiate(p, def, at, angleOf(a.rotation));
+    const item = A.instantiate(p, def, snapPt(doc, a.x, a.y, a.snap), angleOf(a.rotation));
     item.ref = ref;
     if (a.mirror) item.mirror = true;
     if (a.value != null) item.value = String(a.value);
     if (package_) { item.link = package_.link || item.link; item.value = a.value != null ? String(a.value) : package_.value; }
     if (typeof a.link === "string" && a.link.trim()) item.link = a.link.trim();
-    if (a.refAt != null) {
-      if (!Array.isArray(a.refAt) || a.refAt.length !== 2 || !num(a.refAt[0]) || !num(a.refAt[1])) fail("ref_at must be [dx, dy] in mm.");
-      item.refAt = [Number(a.refAt[0]), Number(a.refAt[1])];
-    }
-    if (a.valueAt != null) {
-      if (!Array.isArray(a.valueAt) || a.valueAt.length !== 2 || !num(a.valueAt[0]) || !num(a.valueAt[1])) fail("value_at must be [dx, dy] in mm.");
-      item.valueAt = [Number(a.valueAt[0]), Number(a.valueAt[1])];
-    }
+    if (a.refAt != null) item.refAt = pt2(a.refAt, "ref_at must be [dx, dy] in mm.");
+    if (a.valueAt != null) item.valueAt = pt2(a.valueAt, "value_at must be [dx, dy] in mm.");
     if (unit != null && gates > 1) item.unit = unit;
     if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
     delete item.pinNets;
@@ -118,7 +93,6 @@ globalThis.WaffleSchAuthor = (() => {
       def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def),
       ...(split?.changed ? {splitWire: true} : {})};
   }
-  // Where a pin of a placed part is. A multi-gate part looks in the gate that owns the pin.
   function pinAt(p, doc, designator, pin) {
     const defs = defsOf(p), parts = doc.items.filter(i => i.kind === "part" && (up(i.ref) === up(designator) || i.id === designator ||
       (A.gateLabel && up(A.gateLabel(i, defs.get(i.def)).ref) === up(designator))));
@@ -130,26 +104,23 @@ globalThis.WaffleSchAuthor = (() => {
     fail(designator + " has no pin " + pin + ".");
   }
   function endpoint(p, doc, e, name) {
-    if (!e || typeof e !== "object") fail("Give the wire's " + name + " as {designator, pin} or {x, y}.");
+    const msg = "Give the wire's " + name + " as {designator, pin} or {x, y}.";
+    if (!e || typeof e !== "object") fail(msg);
     if (e.designator != null) return pinAt(p, doc, e.designator, e.pin ?? fail("Name the pin of " + e.designator + ".")).at;
-    if (num(e.x) && num(e.y)) return snapPt(doc, e.x, e.y, e.snap);
-    fail("Give the wire's " + name + " as {designator, pin} or {x, y}.");
+    return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
   }
-  // A junction where a new wire forms a T with an existing wire, delegating to WaffleWireEdit.autoJunctions.
   function junctions(doc, wire) {
     if (globalThis.WaffleWireEdit?.autoJunctions) return WaffleWireEdit.autoJunctions(doc, wire, {force: true}).map(j => j.id);
     const out = [];
-    for (const end of [wire.points[0], wire.points[wire.points.length - 1]]) {
+    for (const end of [wire.points[0], wire.points.at(-1)]) {
       const key = A.pointKey(end);
       if (doc.items.some(i => i.kind === "junction" && A.pointKey([i.x, i.y]) === key)) continue;
-      const tee = doc.items.some(w => w.kind === "wire" && w !== wire && w.points.some((q, n) => n > 0 &&
-        A.nearSegment(end, w.points[n - 1], q) < 1e-4 && !A.same(end, w.points[n - 1]) && !A.same(end, q)));
-      if (tee) { const j = {id: A.id(), kind: "junction", x: end[0], y: end[1]}; doc.items.push(j); out.push(j.id); }
+      if (doc.items.some(w => w.kind === "wire" && w !== wire && w.points.some((q, n) => n > 0 && A.nearSegment(end, w.points[n - 1], q) < 1e-4 && !A.same(end, w.points[n - 1]) && !A.same(end, q)))) {
+        const j = {id: A.id(), kind: "junction", x: end[0], y: end[1]}; doc.items.push(j); out.push(j.id);
+      }
     }
     return out;
   }
-  // Every point a wire would join if one of its segments passed over it (Waffle.connectivity):
-  // pins, wire vertices, junctions, net labels, power ports, ports and sheet entries.
   function connectionPoints(p, doc) {
     const defs = defsOf(p), out = [];
     for (const i of doc.items) {
@@ -164,46 +135,43 @@ globalThis.WaffleSchAuthor = (() => {
     return out;
   }
   function collisions(p, doc, pts, points = connectionPoints(p, doc)) {
-    const ends = new Set([A.pointKey(pts[0]), A.pointKey(pts[pts.length - 1])]), hits = new Map();
+    const ends = new Set([A.pointKey(pts[0]), A.pointKey(pts.at(-1))]), hits = new Map();
     for (let k = 1; k < pts.length; k++) for (const c of points) {
       const key = A.pointKey(c.at);
       if (!ends.has(key) && A.nearSegment(c.at, pts[k - 1], pts[k]) < 1e-4) hits.set(key + c.what, c.what + " at " + c.at.map(round).join(", "));
     }
-    // A corner of the new wire lying on an existing wire joins it too.
     for (const q of pts.slice(1, -1)) for (const w of doc.items) if (w.kind === "wire")
       for (let k = 1; k < w.points.length; k++) if (A.nearSegment(q, w.points[k - 1], w.points[k]) < 1e-4) hits.set("w" + w.id, "a wire through " + q.map(round).join(", "));
     return [...hits.values()];
   }
+  const failCollisions = (hit, tail) => fail("The wire would connect to " + hit.slice(0, 12).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") + tail);
   function addWire(p, a) {
     const doc = documentOf(p, a.sheet, "schematic");
     let pts;
     if (Array.isArray(a.points)) {
       if (a.points.length < 2) fail("A wire needs at least two points.");
-      pts = a.points.map(q => { if (!Array.isArray(q) || !num(q[0]) || !num(q[1])) fail("Wire points are [x, y] in mm."); return snapPt(doc, q[0], q[1], a.snap); });
+      pts = a.points.map(q => { const [x, y] = pt2(q, "Wire points are [x, y] in mm."); return snapPt(doc, x, y, a.snap); });
     } else {
       const from = endpoint(p, doc, a.from, "start"), to = endpoint(p, doc, a.to, "end");
-      const via = (a.via || []).map(q => { if (!Array.isArray(q) || !num(q[0]) || !num(q[1])) fail("via points are [x, y] in mm."); return snapPt(doc, q[0], q[1], a.snap); });
-      // Orthogonal route through the via points; without them, either elbow (horizontal or vertical first).
+      const via = (a.via || []).map(q => { const [x, y] = pt2(q, "via points are [x, y] in mm."); return snapPt(doc, x, y, a.snap); });
       const route = flip => {
         const out = [from];
         for (const q of [...via, to]) {
-          const last = out[out.length - 1];
-          const leg = flip && !via.length ? [last, [last[0], q[1]], q].filter((r, i, l) => !i || !A.same(r, l[i - 1])) : A.pathBetween(last, q);
-          for (const r of leg.slice(1)) out.push(r);
+          const last = out.at(-1);
+          const leg = flip && !via.length ? dedupe([last, [last[0], q[1]], q]) : A.pathBetween(last, q);
+          out.push(...leg.slice(1));
         }
         return out;
       };
-      if (a.autoRoute && !via.length && globalThis.WaffleAutoWire?.route) {
-        pts = WaffleAutoWire.route(doc, defsOf(p), from, to);
-      } else {
+      if (a.autoRoute && !via.length && globalThis.WaffleAutoWire?.route) pts = WaffleAutoWire.route(doc, defsOf(p), from, to);
+      else {
         pts = route(false);
         if (!a.allowJoin) {
           const points = connectionPoints(p, doc), first = collisions(p, doc, dedupe(pts), points);
           if (first.length) {
             const other = route(true);
             if (!via.length && !collisions(p, doc, dedupe(other), points).length) pts = other;
-            else fail("The wire would connect to " + first.slice(0, 12).join("; ") + (first.length > 12 ? " and " + (first.length - 12) + " more" : "") +
-              ". Add via points to route around them, or pass allow_join to connect them.");
+            else failCollisions(first, ". Add via points to route around them, or pass allow_join to connect them.");
           }
         }
       }
@@ -212,24 +180,16 @@ globalThis.WaffleSchAuthor = (() => {
     if (pts.length < 2) fail("The wire's start and end are the same point.");
     if (Array.isArray(a.points) && !a.allowJoin) {
       const hit = collisions(p, doc, pts);
-      if (hit.length) fail("The wire would connect to " + hit.slice(0, 12).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") + ". Pass allow_join to connect them.");
+      if (hit.length) failCollisions(hit, ". Pass allow_join to connect them.");
     }
     const wire = {id: A.id(), kind: "wire", points: pts};
-    if (a.width != null) {
-      if (!num(a.width) || a.width <= 0 || a.width > 100) fail("Wire width must be a positive number in mm.");
-      wire.width = Number(a.width);
-    }
+    if (a.width != null) { if (!num(a.width) || a.width <= 0 || a.width > 100) fail("Wire width must be a positive number in mm."); wire.width = Number(a.width); }
     const net = typeof a.net === "string" ? a.net.trim() : "";
     if (net) wire.net = net;
     doc.items.push(wire);
     return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
   }
-  const dedupe = pts => pts.filter((q, i) => !i || !A.same(q, pts[i - 1]));
-  function placeAt(p, doc, a) {
-    if (a.at) return pinAt(p, doc, a.at.designator, a.at.pin).at;
-    if (num(a.x) && num(a.y)) return snapPt(doc, a.x, a.y, a.snap);
-    fail("Give the position as x and y in mm, or at: {designator, pin}.");
-  }
+  const placeAt = (p, doc, a) => a.at ? pinAt(p, doc, a.at.designator, a.at.pin).at : num(a.x) && num(a.y) ? snapPt(doc, a.x, a.y, a.snap) : fail("Give the position as x and y in mm, or at: {designator, pin}.");
   function addNetLabel(p, a) {
     const doc = documentOf(p, a.sheet, "schematic"), text = String(a.text ?? a.net ?? "").trim();
     if (!text) fail("Name the net.");
@@ -237,7 +197,6 @@ globalThis.WaffleSchAuthor = (() => {
     if (a.rotation) item.angle = angleOf(a.rotation);
     if (a.netClass) item.netClass = String(a.netClass);
     if (a.diffPair) item.diffPair = String(a.diffPair);
-    // Signal directives (format 1.4, signals.js): live on the board.
     if (a.signal) item.signal = String(a.signal).trim();
     if (a.polarity === 1 || a.polarity === -1 || a.polarity === "+" || a.polarity === "-") item.polarity = a.polarity === 1 || a.polarity === "+" ? 1 : -1;
     if (a.tags) { const t = (Array.isArray(a.tags) ? a.tags : String(a.tags).split(",")).map(x => String(x).trim()).filter(Boolean); if (t.length) item.tags = [...new Set(t)]; }
@@ -250,8 +209,7 @@ globalThis.WaffleSchAuthor = (() => {
     if (!net) fail("Name the power net, e.g. GND or +3V3.");
     const style = a.style || (/^(0V|GND|VSS|AGND|DGND|PGND)/i.test(net) ? "gnd" : "bar");
     if (!POWER_STYLES.includes(style)) fail("Power port style is one of " + POWER_STYLES.join(", ") + ".");
-    const at = placeAt(p, doc, a), opts = {text: net, style};
-    if (a.direction != null) opts.direction = a.direction;
+    const at = placeAt(p, doc, a), opts = {text: net, style, ...(a.direction != null ? {direction: a.direction} : {})};
     const item = globalThis.WaffleSchObjects ? WaffleSchObjects.make("power", at, opts) :
       {id: A.id(), kind: "power", x: at[0], y: at[1], text: net, style, direction: a.direction ?? (["gnd", "signal", "earth"].includes(style) ? 3 : 1), showName: true};
     doc.items.push(item);
@@ -265,47 +223,34 @@ globalThis.WaffleSchAuthor = (() => {
     if (outerSpecs > 1) fail("Give at most one of rect, points or contour.");
     if (outerSpecs === 0 && a.cutouts == null && a.corners == null) fail("Give the outline as rect [x0, y0, x1, y1], points polygon, contour, cutouts or corners.");
     const rectPts = r => {
-      const [x0, y0, x1, y1] = r;
-      if (!Array.isArray(r) || r.length !== 4 || ![x0, y0, x1, y1].every(num) || x1 <= x0 || y1 <= y0)
-        fail("rect is [x0, y0, x1, y1] in mm with x1 > x0 and y1 > y0.");
-      return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      if (!Array.isArray(r) || r.length !== 4 || !r.every(num) || r[2] <= r[0] || r[3] <= r[1]) fail("rect is [x0, y0, x1, y1] in mm with x1 > x0 and y1 > y0.");
+      return [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
     };
     const polyPts = raw => {
       if (!Array.isArray(raw) || raw.length < 3) fail("A polygon needs at least three [x, y] points.");
-      const q = raw.map(pt => {
-        if (!Array.isArray(pt) || pt.length !== 2 || !num(pt[0]) || !num(pt[1])) fail("Polygon points must be [x, y] numbers in mm.");
-        return [Number(pt[0]), Number(pt[1])];
-      });
-      if (!A.validOutline(q)) fail("The outline needs at least three points enclosing an area.");
-      return q;
+      const q = raw.map(pt => pt2(pt, "Polygon points must be [x, y] numbers in mm."));
+      return A.validOutline(q) ? q : fail("The outline needs at least three points enclosing an area.");
     };
-    const BS = globalThis.WaffleBoardShape;
-    const activeShape = BS?.fresh ? BS.fresh(doc) : doc.boardShape;
+    const BS = globalThis.WaffleBoardShape, activeShape = BS?.fresh ? BS.fresh(doc) : doc.boardShape;
     const existingCutouts = activeShape?.cutouts?.length || 0;
-    const keep = outerSpecs === 0 && a.cutouts == null, replaced = activeShape && a.cutouts == null && !keep ? {board_shape: true, cutouts: existingCutouts} : null;
+    const keep = outerSpecs === 0 && a.cutouts == null;
+    const replaced = activeShape && a.cutouts == null && !keep ? {board_shape: true, cutouts: existingCutouts} : null;
+    const guardCutouts = () => {
+      if (existingCutouts && !a.replaceCutouts)
+        fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
+    };
     let corners = null;
     if (a.contour == null && a.cutouts == null && a.corners == null) {
       const pts = a.rect != null ? rectPts(a.rect) : polyPts(a.points);
-      if (existingCutouts && !a.replaceCutouts)
-        fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
+      guardCutouts();
       doc.outline = pts.map(q => q.map(round));
       delete doc.boardShape;
     } else {
       if (!BS?.normalize || !BS?.validate || !BS?.flatten) fail("Board shape module is not loaded.");
       const parseSeg = s => {
         if (!s || typeof s !== "object") fail("Each contour segment must be a line or arc object.");
-        if (s.kind === "line") {
-          if (!Array.isArray(s.a) || s.a.length !== 2 || !Array.isArray(s.b) || s.b.length !== 2 ||
-              !num(s.a[0]) || !num(s.a[1]) || !num(s.b[0]) || !num(s.b[1]))
-            fail("Line contour segment requires finite a: [x, y] and b: [x, y].");
-          return BS.line(s.a, s.b);
-        }
-        if (s.kind === "arc") {
-          if (!Array.isArray(s.c) || s.c.length !== 2 || !num(s.c[0]) || !num(s.c[1]) ||
-              !num(s.r) || s.r <= 0 || !num(s.start) || !num(s.end) || typeof s.ccw !== "boolean")
-            fail("Arc contour segment requires c: [cx, cy], r > 0, start, end, and ccw: boolean.");
-          return BS.arc(s.c, s.r, s.start, s.end, s.ccw);
-        }
+        if (s.kind === "line") return isPt(s.a) && isPt(s.b) ? BS.line(s.a, s.b) : fail("Line contour segment requires finite a: [x, y] and b: [x, y].");
+        if (s.kind === "arc") return isPt(s.c) && num(s.r) && s.r > 0 && num(s.start) && num(s.end) && typeof s.ccw === "boolean" ? BS.arc(s.c, s.r, s.start, s.end, s.ccw) : fail("Arc contour segment requires c: [cx, cy], r > 0, start, end, and ccw: boolean.");
         fail("Unknown contour segment kind " + s.kind + ". Use line or arc.");
       };
       const parseContour = (segs, label = "Contour") => {
@@ -313,17 +258,13 @@ globalThis.WaffleSchAuthor = (() => {
         const list = segs.map(parseSeg);
         for (let i = 0; i < list.length; i++) {
           const end = BS.tail(list[i]), next = BS.head(list[(i + 1) % list.length]);
-          if (Math.hypot(end[0] - next[0], end[1] - next[1]) > 1e-3)
-            fail(label + " segments must form a closed ring (gap at segment " + i + ").");
+          if (Math.hypot(end[0] - next[0], end[1] - next[1]) > 1e-3) fail(label + " segments must form a closed ring (gap at segment " + i + ").");
         }
-        const flat = BS.flattenContour(list);
-        if (!A.validOutline(flat)) fail(label + " must enclose a non-zero area.");
-        return list;
+        return A.validOutline(BS.flattenContour(list)) ? list : fail(label + " must enclose a non-zero area.");
       };
       const parseCutout = (c, idx) => {
         if (c && typeof c === "object" && !Array.isArray(c)) {
-          if (Object.keys(c).length !== 1 || !Array.isArray(c.rect))
-            fail("cutouts[" + idx + "]: object cutout must be {rect: [x0, y0, x1, y1]}.");
+          if (Object.keys(c).length !== 1 || !Array.isArray(c.rect)) fail("cutouts[" + idx + "]: object cutout must be {rect: [x0, y0, x1, y1]}.");
           return BS.fromPolygon(rectPts(c.rect)).contour;
         }
         if (Array.isArray(c) && c.length) {
@@ -332,60 +273,42 @@ globalThis.WaffleSchAuthor = (() => {
         }
         fail("cutouts[" + idx + "]: expected a polygon [[x,y],...], {rect:[x0,y0,x1,y1]}, or segment contour.");
       };
-      let contour;
-      if (a.rect != null) contour = BS.fromPolygon(rectPts(a.rect)).contour;
-      else if (a.points != null) contour = BS.fromPolygon(polyPts(a.points)).contour;
-      else if (a.contour != null) contour = parseContour(a.contour);
-      else {
+      let contour = a.rect != null ? BS.fromPolygon(rectPts(a.rect)).contour
+        : a.points != null ? BS.fromPolygon(polyPts(a.points)).contour
+        : a.contour != null ? parseContour(a.contour) : null;
+      if (!contour) {
         const cur = BS.fresh(doc);
         if (cur) contour = cur.contour.map(s => ({...s}));
-        else if (Array.isArray(doc.outline) && doc.outline.length >= 3 && A.validOutline(doc.outline))
-          contour = BS.fromPolygon(doc.outline).contour;
+        else if (Array.isArray(doc.outline) && doc.outline.length >= 3 && A.validOutline(doc.outline)) contour = BS.fromPolygon(doc.outline).contour;
         else fail("The board has no outline yet. Pass rect, points or contour along with cutouts.");
       }
-      if (a.cutouts == null && existingCutouts && !a.replaceCutouts && !keep)
-        fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
+      if (a.cutouts == null && !keep) guardCutouts();
       if (a.cutouts != null && !Array.isArray(a.cutouts)) fail("cutouts must be an array.");
       const cutouts = a.cutouts != null ? a.cutouts.map(parseCutout) : keep && activeShape ? activeShape.cutouts || [] : [];
-      const weldedContour = BS.weld(contour);
-      const weldedCutouts = cutouts.map(c => BS.weld(c));
-      const outerBounds = BS.contourBounds(weldedContour);
-      for (let idx = 0; idx < weldedCutouts.length; idx++) {
-        const cb = BS.contourBounds(weldedCutouts[idx]);
-        if (cb[0] < outerBounds[0] - 1e-3 || cb[1] < outerBounds[1] - 1e-3 ||
-            cb[2] > outerBounds[2] + 1e-3 || cb[3] > outerBounds[3] + 1e-3)
-          fail("cutouts[" + idx + "] extends outside the board outline bounds.");
-      }
-      let shape = BS.normalize({
-        version: 1,
-        contour: weldedContour,
-        cutouts: weldedCutouts,
-        ...(keep && activeShape?.cutoutRegions ? {cutoutRegions: activeShape.cutoutRegions} : {}),
-        source: "vertices"
+      const weldedContour = BS.weld(contour), weldedCutouts = cutouts.map(c => BS.weld(c)), ob = BS.contourBounds(weldedContour);
+      weldedCutouts.forEach((wc, idx) => {
+        const cb = BS.contourBounds(wc);
+        if (cb[0] < ob[0] - 1e-3 || cb[1] < ob[1] - 1e-3 || cb[2] > ob[2] + 1e-3 || cb[3] > ob[3] + 1e-3) fail("cutouts[" + idx + "] extends outside the board outline bounds.");
       });
+      let shape = BS.normalize({version: 1, contour: weldedContour, cutouts: weldedCutouts, ...(keep && activeShape?.cutoutRegions ? {cutoutRegions: activeShape.cutoutRegions} : {}), source: "vertices"});
       if (a.corners != null) ({shape, corners} = roundBoardCorners(shape, a.corners));
       BS.validate(shape);
       const flat = BS.flatten(shape).outline.map(q => q.map(round));
       if (!A.validOutline(flat)) fail("The outline needs at least three points enclosing an area.");
-      shape.sig = BS.signature(flat);
-      doc.outline = flat;
-      doc.boardShape = shape;
+      shape.sig = BS.signature(flat); doc.outline = flat; doc.boardShape = shape;
     }
     const b = A.bounds(doc.outline);
     return {document_id: doc.id, points: doc.outline, width: round(b[2] - b[0]), height: round(b[3] - b[1]),
       cutouts: doc.boardShape?.cutouts?.length || 0, ...(replaced ? {replaced} : {}), ...(corners ? {corners} : {})};
   }
-  // Corner fillets and chamfers (WaffleBoardShapeEditing.roundCornersEach): each request {style, size} names
-  // one corner by its point (at) or contour (-1 outline, else cutout index) and vertex index, a whole
-  // contour, or every corner, all of the shape as given. Reports what was cut and why the rest was not.
   function roundBoardCorners(shape, list) {
     const BS = globalThis.WaffleBoardShapeEditing;
     if (!BS?.roundCornersEach) fail("Board shape editing (board-shape-editing.js) is not loaded.");
     if (!Array.isArray(list) || !list.length) fail("corners must be a non-empty list of {style, size, at | contour | vertex}.");
-    const contours = s => [s.contour, ...(s.cutouts || [])];
+    const contours = [shape.contour, ...(shape.cutouts || [])];
     const cornerAt = (p, n) => {
-      if (!Array.isArray(p) || p.length !== 2 || !num(p[0]) || !num(p[1])) fail("corners[" + n + "].at is [x, y] in mm.");
-      for (const [ci, contour] of contours(shape).entries()) {
+      pt2(p, "corners[" + n + "].at is [x, y] in mm.");
+      for (const [ci, contour] of contours.entries()) {
         const k = contour.findIndex(g => { const h = BS.head(g); return Math.hypot(h[0] - p[0], h[1] - p[1]) <= .01; });
         if (k >= 0) return {contour: ci - 1, index: k};
       }
@@ -395,7 +318,7 @@ globalThis.WaffleSchAuthor = (() => {
       if (!c || typeof c !== "object") fail("corners[" + n + "] must be an object.");
       return {style: c.style, size: c.size, ref: c.at != null ? cornerAt(c.at, n) : c.vertex != null ? {contour: c.contour ?? -1, index: c.vertex} : c.contour != null ? {contour: c.contour} : "all"};
     });
-    const r = BS.roundCornersEach(shape, items), at = x => BS.head(contours(shape)[x.contour + 1][x.index]).map(round);
+    const r = BS.roundCornersEach(shape, items), at = x => BS.head(contours[x.contour + 1][x.index]).map(round);
     const out = {applied: r.applied.map(x => ({...x, at: at(x)})), skipped: r.skipped.map(x => ({...x.ref, at: at(x.ref), reason: x.reason})),
       ...(r.reduced.length ? {reduced: r.reduced.map(x => ({...x.ref, at: at(x.ref), size: x.size, reason: x.reason}))} : {})};
     if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
@@ -436,7 +359,7 @@ globalThis.WaffleSchAuthor = (() => {
     for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
-    const defs = new Map((p.library || []).map(def => [def.id, def]));
+    const defs = defsOf(p);
     for (const d of docs) {
       const drop = new Set(ids);
       if (d.kind === "schematic" && A.implicitPinWires) {

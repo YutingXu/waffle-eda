@@ -157,3 +157,20 @@ p.library.push(real);
   assert.equal(g.status, "fail"); assert.match(g.items.find(i => /^U7/.test(i.text)).text, /no footprint/);
   console.log("PASS release gate: provisional placeholders warn, footprint-less ones fail, the release set blocks on any");
 }
+{
+  // Regression: Place Placeholder dialog radio group supports arrow-key navigation and retains focus.
+  for (const m of ["nav-common", "generic-parts-ui", "placeholder-ui"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  const {withMiniDOM} = require("./support/mini-dom.cjs");
+  withMiniDOM(({doc}) => {
+    const dlg = WafflePlaceholderUI.placeDialog({project: () => p});
+    const first = dlg.querySelector('[role="radio"][aria-checked="true"]');
+    assert.equal(first.textContent, PH.FAMILIES[PH.ORDER[0]].title);
+    first.focus();
+    first.dispatchEvent({type: "keydown", key: "ArrowDown", bubbles: true});
+    const next = dlg.querySelector('[role="radio"][aria-checked="true"]');
+    assert.equal(next.textContent, PH.FAMILIES[PH.ORDER[1]].title, "ArrowDown moves to the next placeholder family");
+    assert.equal(doc.activeElement, next, "focus stays on the newly selected tile");
+    dlg.close();
+  }, {stubCanvas: true});
+  console.log("PASS Place Placeholder radio-group keyboard navigation");
+}

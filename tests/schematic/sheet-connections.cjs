@@ -1,6 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const m of ["model","sch-objects","hierarchy","sheet-connections","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {load, miniNode} = require("./support/helpers.cjs");
+load(["model", "sch-objects", "hierarchy", "sheet-connections", "undo-store"]);
 const A = Waffle, H = WaffleHierarchy, C = WaffleSheetConnections, S = WaffleSchObjects, U = WaffleUndoStore;
 let project = A.project("Inter-sheet connections", []);
 const top = project.documents[0], child = A.sheet("schematic","Sensor"), peer = A.sheet("schematic","Control"), other = A.sheet("schematic","Elsewhere");
@@ -61,4 +62,42 @@ change(()=>{project.rules.list[0].netScope="flat";},[]);
 assert.equal(get(r,top,sensor,sensor.entries[0]).direct.length,0);
 assert.ok(get(r,other,isolatedPort).direct.some(t=>t.item.id===siblingPort.id));
 go(-2); go(2);
-console.log("PASS compiled scalar, bus, repeat, sibling, power and scoped name navigation through edits and history");
+
+// Regression: WaffleConnectionPreview disposes pinned observer & request on project replace.
+{
+  const prev = {doc: globalThis.document, io: globalThis.IntersectionObserver, nav: globalThis.WaffleNavCommon,
+    hover: globalThis.WaffleCanvasHover, thumbs: globalThis.WaffleConnectionThumbnails, worker: globalThis.WaffleDesignWorker,
+    add: globalThis.addEventListener};
+  let disconnected = 0, aborted = false;
+  const listeners = new Map();
+  const host = {
+    project: () => project, doc: () => child, docById: id => project.documents.find(d => d.id === id),
+    revision: () => 1, panes: () => [], selection: () => [], drag: () => null, info() {},
+    on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+    ui: {section: p => { const s = miniNode("section"); p.append(s); return s; }}
+  };
+  globalThis.document = {visibilityState: "visible", createElement: miniNode, body: miniNode("body"), getElementById: () => null, addEventListener() {}};
+  globalThis.addEventListener = () => {};
+  globalThis.IntersectionObserver = class { observe() {} disconnect() { disconnected++; } };
+  globalThis.WaffleNavCommon = {el: (t, txt, c) => Object.assign(miniNode(t), {textContent: txt || "", className: c || ""}), ready: fn => fn(host)};
+  globalThis.WaffleCanvasHover = {register() {}, cancel() {}, release() {}};
+  globalThis.WaffleConnectionThumbnails = {reset() {}, request() {}, bounds: () => [0, 0, 1, 1]};
+  globalThis.WaffleDesignWorker = {run: (_h, _t, args, o) => {
+    if (args?.target) { o?.signal?.addEventListener?.("abort", () => { aborted = true; }); return new Promise(() => {}); }
+    return Promise.resolve(true);
+  }};
+  load(["connection-preview"]);
+  WaffleConnectionPreview.properties(miniNode("div"), child, signal);
+  (async () => {
+    try {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      for (const fn of listeners.get("replace") || []) fn();
+      assert.ok(disconnected >= 1 && aborted, "replace disconnects pinned observer and aborts request");
+      console.log("PASS compiled scalar, bus, repeat, sibling, power and scoped name navigation through edits and history");
+    } finally {
+      globalThis.document = prev.doc; globalThis.IntersectionObserver = prev.io; globalThis.WaffleNavCommon = prev.nav;
+      globalThis.WaffleCanvasHover = prev.hover; globalThis.WaffleConnectionThumbnails = prev.thumbs;
+      globalThis.WaffleDesignWorker = prev.worker; globalThis.addEventListener = prev.add;
+    }
+  })().catch(e => { console.error(e); process.exit(1); });
+}

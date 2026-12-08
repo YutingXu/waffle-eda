@@ -107,23 +107,22 @@ globalThis.WaffleCatalogue = (() => {
     const th = pads.some(p => p.drill > 0 && p.plated !== false && (p.w > p.drill || p.h > p.drill)), smd = pads.some(p => !(p.drill > 0));
     return th && smd ? "SMD + TH" : th ? "TH" : smd ? "SMD" : "";
   }
-  const LIFECYCLE_ORDER = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
-  const LIFECYCLE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
-  const LIFECYCLE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
+  const LIFE_ORDER = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
+  const LIFE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
+  const LIFE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
+  const lifeStates = () => globalThis.WaffleLibraryStore?.LIFECYCLE_STATES || LIFE_ORDER;
+  const lifeLabel = st => (globalThis.WaffleLibraryStore?.LIFECYCLE_LABELS || LIFE_LABELS)[st] || st;
+  const lifeTone = st => (globalThis.WaffleLibraryStore?.LIFECYCLE_TONES || LIFE_TONES)[st] || "";
   function lifecycleOf(def) {
     if (globalThis.WaffleLibraryStore?.lifecycleOf) return WaffleLibraryStore.lifecycleOf(def);
     const s = typeof def?.state === "string" ? def.state.trim().toLowerCase() : "";
-    if (LIFECYCLE_ORDER.includes(s)) return s;
-    if (def?.source === "atrium-starter" || def?.builtin === true || /^(?:std|starter)-/.test(String(def?.id || "")) || /^(?:std|starter)-/.test(String(def?.catalogueId || ""))) return "released";
-    return "draft";
+    if (LIFE_ORDER.includes(s)) return s;
+    return def?.source === "atrium-starter" || def?.builtin === true || /^(?:std|starter)-/.test(String(def?.id || "")) || /^(?:std|starter)-/.test(String(def?.catalogueId || "")) ? "released" : "draft";
   }
   const FACETS = Object.freeze([["state", "Lifecycle"], ["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["pins", "Pins"], ["mounting", "Mounting"]]);
   const FACET_KEYS = FACETS.map(([key]) => key);
-  const facets = def => {
-    const st = lifecycleOf(def);
-    return {state: LIFECYCLE_LABELS[st] || st, value: String(def?.value || param(def, /^value$/i) || "").trim(), tolerance: toleranceOf(def), voltage: voltageOf(def),
-      package: packageOf(def), pins: pinCount(def), mounting: mounting(def)};
-  };
+  const facets = def => ({state: lifeLabel(lifecycleOf(def)), value: String(def?.value || param(def, /^value$/i) || "").trim(), tolerance: toleranceOf(def), voltage: voltageOf(def),
+    package: packageOf(def), pins: pinCount(def), mounting: mounting(def)});
 
   // ------------------------------------------------------------------ index (lazy, per def)
   const recs = new WeakMap();
@@ -585,6 +584,18 @@ globalThis.WaffleCatalogue = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // "Clear" and "Show more" are small quiet library buttons in the accent ink.
   const quietButton = (text, cls) => { const b = el("button", text, "ui-button " + cls); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; return b; };
+  const uiEmpty = text => globalThis.WaffleUIKit ? WaffleUIKit.empty({text}) : el("p", text, "ui-empty");
+  const uiNotice = (tone, text) => {
+    if (globalThis.WaffleUIKit) return WaffleUIKit.notice({tone, text});
+    const n = el("p", text, "ui-notice"); if (tone) n.dataset.tone = tone; return n;
+  };
+  function makeDisclosure(cls, name, count) {
+    const node = el("details", null, "cat-node " + cls);
+    const summary = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker");
+    summary.append(el("span", name), el("small", String(count)));
+    node.append(summary);
+    return {node, summary};
+  }
   function rowIcons(def, target) {
     if (globalThis.WaffleLibraryRows?.presenceIcons) return WaffleLibraryRows.presenceIcons(def, target);
     const icons = el("span", null, "ui-row-icons");
@@ -615,7 +626,7 @@ globalThis.WaffleCatalogue = (() => {
     const head = el("div", null, "cat-facets-head");
     head.append(el("span", o.title || "Filter"));
     if (o.total != null) head.append(el("small", o.total + (o.total === 1 ? " part" : " parts")));
-    const clear = el("button", "Clear"); clear.type = "button"; clear.className = "ui-button cat-clear"; clear.dataset.variant = "quiet"; clear.dataset.size = "sm"; clear.hidden = !nActive; clear.title = "Clear every parameter filter";
+    const clear = quietButton("Clear", "cat-clear"); clear.hidden = !nActive; clear.title = "Clear every parameter filter";
     clear.dataset.ref = "clear"; clear.onclick = () => { clearFacets(key); onChange(); };
     head.append(clear);
     let body = host;
@@ -641,7 +652,8 @@ globalThis.WaffleCatalogue = (() => {
       const s = el("summary", null, "ui-disclosure-marker"); s.append(el("span", label)); if (sel.size) { const n = el("small", String(sel.size), "ui-count cat-badge"); n.dataset.tone = "accent"; s.append(n); } g.append(s);
       // Pins in numeric order; Value and Package by how many parts share them (the short list shows the common
       // ones); the rest in natural order.
-      const values = [...m].sort((a, b) => (k === "state" ? (LIFECYCLE_ORDER.indexOf(a[0]) - LIFECYCLE_ORDER.indexOf(b[0])) : k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
+      const lifeOrd = lifeStates();
+      const values = [...m].sort((a, b) => (k === "state" ? (lifeOrd.indexOf(a[0]) - lifeOrd.indexOf(b[0])) : k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
       const cap = st.more.has(k) ? Infinity : 8;
       const opts = el("div", null, "cat-opts");
       values.forEach(([v, c], i) => {
@@ -655,25 +667,47 @@ globalThis.WaffleCatalogue = (() => {
       if (values.length > cap) { const more = quietButton("Show all " + values.length, "cat-more"); more.dataset.ref = "more|" + k; more.onclick = () => { st.more.add(k); onChange(); }; opts.append(more); }
       g.append(opts); body.append(g);
     }
-    if (!shown) body.append(globalThis.WaffleUIKit ? WaffleUIKit.empty({text: "No parameters to filter by."}) : el("p", "No parameters to filter by.", "ui-empty"));
+    if (!shown) body.append(uiEmpty("No parameters to filter by."));
     if (focus) [...host.querySelectorAll("[data-ref]")].find(n => n.dataset.ref === focus)?.focus();
     return nActive;
+  }
+  // Pure grouping/row helpers shared with WaffleLibraryRows (library-ui.js).
+  const GROUP_ORDER = [...GROUPS.map(x => x[0]), "Other"];
+  const rankCat = c => { const i = LEAVES.indexOf(c); return i < 0 ? 1e3 : i; };
+  function groupByCategory(defs) {
+    const byGroup = new Map();
+    for (const d of defs) {
+      const r = rec(d);
+      let m = byGroup.get(r.group);
+      if (!m) byGroup.set(r.group, m = new Map());
+      let list = m.get(r.cat);
+      if (!list) m.set(r.cat, list = []);
+      list.push(d);
+    }
+    return [...byGroup.keys()].sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b)).map(g => {
+      const cats = [...byGroup.get(g)].sort((a, b) => rankCat(a[0]) - rankCat(b[0]) || natural(a[0], b[0]));
+      return [g, cats, cats.reduce((n, c) => n + c[1].length, 0)];
+    });
+  }
+  function familyPackageRows(family, part) {
+    const labels = new Map();
+    for (const v of part.options) labels.set(v.packageName, (labels.get(v.packageName) || 0) + 1);
+    return part.options.map(v => {
+      const label = v.packageName || (v.def.symbol ? "Symbol only" : "Footprint");
+      const exactName = v.def.name === part.name ? "" : v.def.name;
+      const description = labels.get(v.packageName) > 1 ? [exactName, sourced(v.def), v.id].filter(Boolean).join(" · ") : exactName;
+      return {def: v.def, variant: {label, description, context: family.name + ", " + part.name}};
+    });
   }
   // Rows grouped as group › category, each a <details>. Rows of a closed node are built when it
   // first opens; large categories show `cap` rows and a "Show more" button. o.open forces every
   // node open (while searching or filtering). Collapsed nodes are remembered per key.
   function tree(list, defs, row, o = {}) {
     // A broad result (thousands of parts) builds a few rows per category; "Show more" adds the rest.
-    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150), byGroup = new Map();
-    for (const d of defs) {
-      const r = rec(d);
-      if (!byGroup.has(r.group)) byGroup.set(r.group, new Map());
-      const m = byGroup.get(r.group); if (!m.has(r.cat)) m.set(r.cat, []); m.get(r.cat).push(d);
-    }
-    const order = [...GROUPS.map(x => x[0]), "Other"], rankCat = c => { const i = LEAVES.indexOf(c); return i < 0 ? 1e3 : i; };
+    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150);
     const node = (name, count, id, cls) => {
-      const d = el("details", null, "cat-node " + cls); d.open = !!o.open || !closed.has(key + "|" + id); d.dataset.category = name;
-      const s = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker"); s.append(el("span", name), el("small", String(count))); d.append(s);
+      const {node: d} = makeDisclosure(cls, name, count);
+      d.open = !!o.open || !closed.has(key + "|" + id); d.dataset.category = name;
       d.addEventListener("toggle", () => { if (o.open) return; if (d.open) closed.delete(key + "|" + id); else closed.add(key + "|" + id); });
       return d;
     };
@@ -686,8 +720,7 @@ globalThis.WaffleCatalogue = (() => {
       };
       if (host.open) add(0, cap); else host.addEventListener("toggle", () => add(0, cap), {once: true});
     };
-    for (const g of [...byGroup.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
-      const cats = [...byGroup.get(g)].sort((a, b) => rankCat(a[0]) - rankCat(b[0]) || natural(a[0], b[0])), total = cats.reduce((n, c) => n + c[1].length, 0);
+    for (const [g, cats, total] of groupByCategory(defs)) {
       const gn = node(g, total, g, "cat-group");
       list.append(gn);
       if (cats.length === 1 && cats[0][0] === g) { fill(gn, cats[0][1]); continue; }
@@ -706,11 +739,10 @@ globalThis.WaffleCatalogue = (() => {
     for (const d of defs) (members.has(d.id) ? grouped : ordinary).push(d);
     const families = WaffleComponentFamilies.browse(o.owner, grouped);
     function branch(host, name, count, key, type, reveal, fill) {
-      const node = el("details", null, "cat-node " + type);
-      const summary = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker"); summary.append(el("span", name), el("small", count));
+      const {node, summary} = makeDisclosure(type, name, count);
       if (type === "cat-family") summary.dataset.fill = "soft";
       summary.onfocus = summary.onclick = o.onGroup || null;
-      node.append(summary); host.append(node);
+      host.append(node);
       const id = JSON.stringify([o.key, o.source, key]);
       node.open = !!(o.open || reveal || openFamilies.has(id));
       let built = false;
@@ -728,15 +760,8 @@ globalThis.WaffleCatalogue = (() => {
         for (const part of family.parts) {
           const n = part.options.length;
           branch(node, part.name, n + (n === 1 ? " package" : " packages"), [family.id, part.name], "cat-family-chip", reveals(part), chip => {
-            const labels = new Map();
-            for (const v of part.options) labels.set(v.packageName, (labels.get(v.packageName) || 0) + 1);
             const rows = el("div", null, "cat-family-packages");
-            for (const v of part.options) {
-              const label = v.packageName || (v.def.symbol ? "Symbol only" : "Footprint");
-              const exactName = v.def.name === part.name ? "" : v.def.name;
-              const description = labels.get(v.packageName) > 1 ? [exactName, sourced(v.def), v.id].filter(Boolean).join(" · ") : exactName;
-              rows.append(row(v.def, {label, description, context: family.name + ", " + part.name}));
-            }
+            for (const {def, variant} of familyPackageRows(family, part)) rows.append(row(def, variant));
             chip.append(rows);
           });
         }
@@ -770,8 +795,7 @@ globalThis.WaffleCatalogue = (() => {
     cancelPreview(host);
     const box = el("div", null, "cat-pv"); box.dataset.def = def?.id || "";
     if (!def) {
-      const text = o.choosePackage ? "Choose a package." : "Choose a component to preview.";
-      box.append(globalThis.WaffleUIKit ? WaffleUIKit.empty({text}) : el("p", text, "ui-empty"));
+      box.append(uiEmpty(o.choosePackage ? "Choose a package." : "Choose a component to preview."));
       host.append(box); return box;
     }
     const r = rec(def);
@@ -789,10 +813,8 @@ globalThis.WaffleCatalogue = (() => {
       } else box.append(t);
     }
     if (r.state === "obsolete" || r.state === "deprecated") {
-      const msg = r.state === "obsolete" ? "Obsolete: this component cannot be placed. Choose a replacement or change its lifecycle state." : "Deprecated: prefer a newer replacement for new designs.";
-      const tone = r.state === "obsolete" ? "danger" : "warning";
-      if (globalThis.WaffleUIKit) box.append(WaffleUIKit.notice({tone, text: msg}));
-      else { const n = el("p", msg, "ui-notice"); n.dataset.tone = tone; box.append(n); }
+      box.append(uiNotice(r.state === "obsolete" ? "danger" : "warning",
+        r.state === "obsolete" ? "Obsolete: this component cannot be placed. Choose a replacement or change its lifecycle state." : "Deprecated: prefer a newer replacement for new designs."));
     }
     const pics = el("div", null, "cat-pv-pics"), drawings = [];
     for (const [kind, label] of [["schematic", "Symbol"], ["pcb", "Footprint"]]) {
@@ -836,11 +858,7 @@ globalThis.WaffleCatalogue = (() => {
       const id = el("dd", def.id, "cat-id"); dl.append(el("dt", "Library id"), id);
       box.append(dl);
       const s = sourced(def);
-      if (globalThis.WaffleUIKit) {
-        box.append(WaffleUIKit.notice({tone: s ? "success" : "warning", text: s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."}));
-      } else {
-        box.append(el("p", s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers).", "ui-notice"));
-      }
+      box.append(uiNotice(s ? "success" : "warning", s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."));
       if (def.description) box.append(el("p", def.description, "cat-pv-desc"));
     }
     host.append(box);
@@ -938,8 +956,8 @@ globalThis.WaffleCatalogue = (() => {
       if (variant) name.append(el("span", variant.context, "visually-hidden"));
       name.title = variant ? [variant.label, variant.description].filter(Boolean).join(" · ") : def.name;
       const r = rec(def), f = r.f, tags = el("span", null, "ui-row-meta cat-tags");
-      const lifeBadge = el("span", LIFECYCLE_LABELS[r.state] || r.state, "ui-badge cat-tag");
-      if (LIFECYCLE_TONES[r.state]) lifeBadge.dataset.tone = LIFECYCLE_TONES[r.state];
+      const lifeBadge = el("span", lifeLabel(r.state), "ui-badge cat-tag"), tone = lifeTone(r.state);
+      if (tone) lifeBadge.dataset.tone = tone;
       tags.append(lifeBadge);
       for (const t of [f.mounting, f.pins && f.pins + "p"]) if (t) tags.append(el("span", t, "ui-badge cat-tag"));
       const icons = rowIcons(def, variant ? null : target);
@@ -966,5 +984,5 @@ globalThis.WaffleCatalogue = (() => {
   }
   return Object.freeze({fold, compact, natural, GROUPS, LEAVES, FACETS, SUPERSEDED, category, groupOf, groupFor, hidden, uniqueFootprints, fpKey,
     packageOf, facets, pinCount, mounting, matches, parse, query, prepare, queryPrepared, pick, find, get, summary, record: rec, built: () => built,
-    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, visibleRows, rowIcons, subtitle, preview, cancelPreview, render, clearFacets, state: stateOf});
+    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, groupByCategory, familyPackageRows, sourced, visibleRows, rowIcons, subtitle, preview, cancelPreview, render, clearFacets, state: stateOf});
 })();

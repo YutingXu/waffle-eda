@@ -3,12 +3,10 @@
 // flowing to the PCB through ECO (schema, Format 2 round-trip, wire/pin/netlabel/bus/blanket
 // attachment, ECO validate/execute/update/remove/idempotency, DRC enforcement, Altium export).
 const assert = require("node:assert/strict");
-const {appFile} = require("../support/app-source-paths.cjs");
+const {load} = require("./support/helpers.cjs");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-for (const m of [
-  "model", "parts", "design-query-record", "sch-objects", "hierarchy", "signals",
-  "rules", "project-rules", "component-match", "eco", "altium-export"
-]) require(appFile(m + ".js"));
+load(["model", "parts", "design-query-record", "sch-objects", "hierarchy", "signals",
+  "rules", "project-rules", "component-match", "eco", "altium-export"]);
 
 const A = Waffle, SO = WaffleSchObjects, SIG = WaffleSignals, R = WaffleRules, PR = WaffleProjectRules, ECO = WaffleECO;
 const rDef = WaffleParts.catalogue.find(d => d.id === "std-r");

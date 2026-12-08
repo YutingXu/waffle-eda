@@ -379,6 +379,8 @@ globalThis.WaffleLibraryImportDbLib = (() => {
     return candidates[0];
   }
 
+  const rowCell = (row, key) => (key ? String(row[key] ?? "").trim() : "");
+
   function buildFromEntries({config, rows = [], headers = [], existing = [], fileName = "", sha256 = null, tableName = ""}, entries, map) {
     const existingKeys = new Set((existing || []).filter(d => d.source?.kind === "altium-dblib").map(d => norm(d.source.file) + "\0" + norm(d.source.entry)));
     const controlCols = new Set([map.keyField, map.symbolRefField, map.symbolPathField, map.footprintRefField, map.footprintPathField, map.descriptionField, map.commentField].filter(Boolean).map(norm));
@@ -389,17 +391,13 @@ globalThis.WaffleLibraryImportDbLib = (() => {
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const symRef = map.symbolRefField ? String(row[map.symbolRefField] ?? "").trim() : "";
-      const fpRef = map.footprintRefField ? String(row[map.footprintRefField] ?? "").trim() : "";
-      const keyVal = map.keyField ? String(row[map.keyField] ?? "").trim() : "";
+      const symRef = rowCell(row, map.symbolRefField), fpRef = rowCell(row, map.footprintRefField), keyVal = rowCell(row, map.keyField);
       const entryName = keyVal || symRef || fpRef;
       if (!entryName) continue;
       report.total++;
 
-      const symPath = map.symbolPathField ? String(row[map.symbolPathField] ?? "").trim() : "";
-      const fpPath = map.footprintPathField ? String(row[map.footprintPathField] ?? "").trim() : "";
-      const symHit = symRef ? findMatch(entries, symRef, symPath, "symbol") : null;
-      const fpHit = fpRef ? findMatch(entries, fpRef, fpPath, "footprint") : null;
+      const symHit = symRef ? findMatch(entries, symRef, rowCell(row, map.symbolPathField), "symbol") : null;
+      const fpHit = fpRef ? findMatch(entries, fpRef, rowCell(row, map.footprintPathField), "footprint") : null;
 
       if (!symHit && !fpHit) {
         report.unmatched.push({entry: entryName, symbol: symRef, footprint: fpRef, reason: symRef ? "Symbol not found" : "No symbol or footprint reference"});
@@ -426,14 +424,13 @@ globalThis.WaffleLibraryImportDbLib = (() => {
         if (!/^(__proto__|constructor|prototype)$/i.test(paramName)) params[paramName] = val;
       }
       for (const link of config?.links || []) {
-        const url = link.urlField ? String(row[link.urlField] ?? "").trim() : "";
-        const desc = link.descField ? String(row[link.descField] ?? "").trim() : "";
+        const url = rowCell(row, link.urlField), desc = rowCell(row, link.descField);
         if (url) params[`ComponentLink${link.index}URL`] = url;
         if (desc) params[`ComponentLink${link.index}Description`] = desc;
       }
 
-      const description = (map.descriptionField ? String(row[map.descriptionField] ?? "").trim() : "") || symDef?.description || "";
-      const value = (map.commentField ? String(row[map.commentField] ?? "").trim() : "") || params.Value || params.Comment || symDef?.value || entryName;
+      const description = rowCell(row, map.descriptionField) || symDef?.description || "";
+      const value = rowCell(row, map.commentField) || params.Value || params.Comment || symDef?.value || entryName;
       const footprint = fpDef?.footprint ? clone(fpDef.footprint) : (symDef?.footprint && !fpRef ? clone(symDef.footprint) : null);
       const src = {
         kind: "altium-dblib",
@@ -509,11 +506,8 @@ globalThis.WaffleLibraryImportDbLib = (() => {
     const rows = opts.rows || [];
     const matchedStubs = new Set();
     for (const row of rows) {
-      const symRef = map.symbolRefField ? String(row[map.symbolRefField] ?? "").trim() : "";
-      const fpRef = map.footprintRefField ? String(row[map.footprintRefField] ?? "").trim() : "";
-      const symPath = map.symbolPathField ? String(row[map.symbolPathField] ?? "").trim() : "";
-      const fpPath = map.footprintPathField ? String(row[map.footprintPathField] ?? "").trim() : "";
-      for (const hit of [symRef && findMatch(entries, symRef, symPath, "symbol"), fpRef && findMatch(entries, fpRef, fpPath, "footprint")]) {
+      const symRef = rowCell(row, map.symbolRefField), fpRef = rowCell(row, map.footprintRefField);
+      for (const hit of [symRef && findMatch(entries, symRef, rowCell(row, map.symbolPathField), "symbol"), fpRef && findMatch(entries, fpRef, rowCell(row, map.footprintPathField), "footprint")]) {
         if (hit?.def?.stub && hit.lib) matchedStubs.add(hit);
       }
     }
@@ -531,18 +525,9 @@ globalThis.WaffleLibraryImportDbLib = (() => {
 
   // ------------------------------------------------------------------ UI Dialog (WaffleShell.dialog + WaffleUIKit)
   function pickFilesInput(accept, onPick, onError) {
-    const input = document.createElement("input");
-    input.type = "file"; input.multiple = true; if (accept) input.accept = accept;
-    input.hidden = true;
-    input.onchange = async () => {
-      const list = [...(input.files || [])];
-      input.remove();
-      if (!list.length) return;
-      try { await onPick(list); }
-      catch (err) { onError?.(err); }
-    };
-    input.addEventListener("cancel", () => input.remove());
-    document.body.append(input); input.click();
+    globalThis.WaffleLibrary.ui.pickFiles({accept}).then(list => {
+      if (list?.length) return onPick(list);
+    }).catch(err => onError?.(err));
   }
 
   async function readFileBytes(file) { return new Uint8Array(await file.arrayBuffer()); }
@@ -654,16 +639,15 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       if (importAction.button) importAction.button.disabled = true;
     }
 
+    const fillOptions = (sel, list) => {
+      sel.textContent = "";
+      for (const o of list) { const opt = document.createElement("option"); opt.value = o.value; opt.textContent = o.label; sel.append(opt); }
+    };
     function syncMappingOptions() {
       const optsList = [{value: "", label: "(none)"}, ...state.headers.map(h => ({value: h, label: h}))];
       for (const [key] of mapKeys) {
         const sel = mapSelects[key];
-        sel.textContent = "";
-        for (const o of optsList) {
-          const opt = document.createElement("option");
-          opt.value = o.value; opt.textContent = o.label;
-          sel.append(opt);
-        }
+        fillOptions(sel, optsList);
         sel.value = state.mapping?.[key] || "";
         sel.disabled = !state.headers.length;
       }
@@ -735,12 +719,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
             state.xlsx = xlsx;
             state.sheetName = xlsx.sheetName;
             state.headers = xlsx.headers; state.rows = xlsx.rows;
-            sheetSelect.textContent = "";
-            for (const sh of xlsx.sheets) {
-              const opt = document.createElement("option");
-              opt.value = sh.name; opt.textContent = sh.name;
-              sheetSelect.append(opt);
-            }
+            fillOptions(sheetSelect, xlsx.sheets.map(sh => ({value: sh.name, label: sh.name})));
             sheetSelect.value = state.sheetName;
             sheetSelect.disabled = xlsx.sheets.length <= 1;
             tableBadge.textContent = `${file.name} (${state.rows.length} rows)`;

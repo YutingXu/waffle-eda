@@ -5,10 +5,11 @@
 // The model work is in placeholder-parts.js.
 globalThis.WafflePlaceholderUI = (() => {
   const PH = () => globalThis.WafflePlaceholders, GP = () => globalThis.WaffleGenericParts, GPUI = () => globalThis.WaffleGenericPartsUI, L = () => globalThis.WaffleLibrary;
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; if (fn) b.onclick = fn; return b; };
-  const select = (options, value, label) => { const s = el("select"); s.setAttribute("aria-label", label); for (const [v, t] of options) s.add(new Option(t, v)); if (value != null) s.value = String(value); return s; };
-  const field = (parent, label, control, cls = "gp-field") => { const l = el("label", null, cls); l.append(el("span", label), control); parent.append(l); return control; };
+  const U = () => GPUI()._ui;
+  const el = (tag, text, cls) => U().el(tag, text, cls);
+  const button = (text, fn, cls) => U().button(text, fn, cls);
+  const select = (options, value, label) => U().select(options, value != null ? String(value) : value, label);
+  const field = (parent, label, control, cls = "gp-field") => U().field(parent, label, control, cls);
   // The parameters each family's form offers: [key, label, choices | "int" | "bool", min, max].
   const FORM = {
     opamp: [["units", "Units", [[1, "1"], [2, "2 (dual)"], [4, "4 (quad)"]]], ["power", "Power pins", [["shared", "On each unit"], ["separate", "Separate power unit"]]], ["shutdown", "Shutdown pin", "bool"]],
@@ -39,11 +40,11 @@ globalThis.WafflePlaceholderUI = (() => {
 
   // ------------------------------------------------------------------ Place › Placeholder…
   function placeDialog(host) {
-    const ui = L().ui, d = ui.dialog("Place Placeholder", "gp-dialog");
     let family = "opamp", params = {}, pkg = undefined, def = null, views = null;
-    const body = el("div", null, "gp-body"), list = el("div", null, "gp-families"), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
-    list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Placeholder family");
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
+    const {ui, d, list, form, preview, status} = U().createPickerDialog("Place Placeholder", {
+      groupLabel: "Placeholder family",
+      onPlace: () => { if (!def) return; d.close(); GPUI().startPlace(host, {family, params, package: pkg}); }
+    });
     function make() {
       try { def = GP().make({family, params, package: pkg}, host.project()); status.textContent = def.symbol.pins.length + " pins" + (def.symbol.parts > 1 ? " in " + def.symbol.parts + " units" : "") + (def.footprint ? " · provisional " + def.package : " · no footprint"); status.classList.remove("is-error"); }
       catch (e) { def = null; status.textContent = e.message; status.classList.add("is-error"); }
@@ -52,9 +53,10 @@ globalThis.WafflePlaceholderUI = (() => {
       list.replaceChildren();
       for (const f of PH().ORDER) {
         const b = button(PH().FAMILIES[f].title, () => { family = f; params = {}; pkg = undefined; tiles(); build(); }, "gp-tile");
-        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(f === family)); b.tabIndex = f === family ? 0 : -1;
+        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(f === family));
         list.append(b);
       }
+      U().radios(list);
     }
     function build() {
       const F = PH().FAMILIES[family];
@@ -68,10 +70,6 @@ globalThis.WafflePlaceholderUI = (() => {
       refresh();
     }
     function refresh() { make(); if (GPUI()?.stages) { if (!views) views = GPUI().stages(preview, () => def); views.refresh(); } }
-    const foot = el("div", null, "lib-actions");
-    const go = button("Place", () => { if (!def) return; d.close(); GPUI().startPlace(host, {family, params, package: pkg}); }, "is-primary");
-    foot.append(status, button("Cancel", () => d.close()), go);
-    body.append(list, form, preview); d.append(body, foot);
     tiles(); ui.show(d); build();
     return d;
   }
@@ -83,14 +81,11 @@ globalThis.WafflePlaceholderUI = (() => {
     const head = el("p", null, "gp-inspector-head");
     head.append(el("strong", F ? F.title : g.family), el("span", " · placeholder" + (def.footprint ? " · provisional " + (g.package || def.footprint.name) : " · no footprint")));
     box.append(head);
-    // The edit declares the placeholder's own parts when only their values changed, else what GP().touching names.
-    const apply = change => {
-      const touched = GP().touching(host.project(), part);
-      let narrow = false;
-      let library;
-      try { ctx.edit(() => { const r = GP().edit(host.project(), part, change); if (r.refused) throw Error(r.message); narrow = !r.regenerated; library = r.library; }, "Edit placeholder", () => touched(narrow, library)); }
-      catch (e) { ctx.info?.(e.message); }
-    };
+    const apply = change => U().editPart(ctx, host, part, "Edit placeholder", p => {
+      const r = GP().edit(p, part, change);
+      if (r.refused) throw Error(r.message);
+      return r;
+    });
     if (F) {
       paramForm(box, g.family, g.params, change => apply({params: {...g.params, ...change}, package: PH().FAMILIES[g.family].packages(F.params({...g.params, ...change})).includes(g.package) ? g.package : ""}));
       field(box, "Footprint", select(packageChoices(g.family, g.params), g.package || "", "Footprint"), "field-row").onchange = e => apply({package: e.target.value});

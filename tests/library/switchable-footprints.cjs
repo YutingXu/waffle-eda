@@ -364,140 +364,55 @@ function makeResistorDef(id = "r-multi") {
   assert.equal(built.activeFootprint, "R_0805_Custom");
   assert.deepEqual(S.footprintsOf(built).map(f => f.name), ["R_0603", "R_0805_Custom"]);
 
-  // Minimal DOM harness (no external deps) to exercise real WaffleUIKit, WafflePartInspector, and WaffleLibraryInspector.
-  function makeNode(tag) {
-    const attrs = new Map(), listeners = new Map(), children = [];
-    const cls = new Set();
-    const dataset = new Proxy({}, {
-      get: (_, k) => attrs.get("data-" + String(k).replace(/[A-Z]/g, m => "-" + m.toLowerCase())),
-      set: (_, k, v) => { attrs.set("data-" + String(k).replace(/[A-Z]/g, m => "-" + m.toLowerCase()), String(v)); return true; },
-      deleteProperty: (_, k) => { attrs.delete("data-" + String(k).replace(/[A-Z]/g, m => "-" + m.toLowerCase())); return true; }
-    });
-    const node = {
-      nodeType: 1, tagName: tag.toUpperCase(), children, dataset, style: {},
-      get options() { return children.filter(c => c && c.tagName === "OPTION"); },
-      get childElementCount() { return children.filter(c => c && c.nodeType === 1).length; },
-      get firstElementChild() { return children.find(c => c && c.nodeType === 1) || null; },
-      get lastChild() { return children[children.length - 1] || null; },
-      get className() { return [...cls].join(" "); },
-      set className(v) { cls.clear(); for (const c of String(v || "").split(/\s+/).filter(Boolean)) cls.add(c); },
-      classList: {add: (...a) => a.forEach(x => cls.add(x)), remove: (...a) => a.forEach(x => cls.delete(x)), contains: x => cls.has(x), toggle: (x, f) => { if (f === undefined) f = !cls.has(x); if (f) cls.add(x); else cls.delete(x); return f; }},
-      textContent: "", value: "", title: "", type: "", hidden: false, disabled: false,
-      setAttribute(k, v) { if (k === "class") node.className = v; else attrs.set(k, String(v)); },
-      getAttribute(k) { return k === "class" ? node.className : (attrs.has(k) ? attrs.get(k) : null); },
-      hasAttribute(k) { return attrs.has(k); },
-      removeAttribute(k) { attrs.delete(k); },
-      append(...items) { for (const x of items) if (x != null) { if (x.nodeType === 11) children.push(...x.children); else children.push(typeof x === "string" ? {nodeType: 3, textContent: x} : x); } },
-      replaceChildren(...items) { children.length = 0; node.append(...items); },
-      add(opt) { children.push(opt); },
-      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
-      removeEventListener(type, fn) { const l = listeners.get(type); if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
-      dispatchEvent(ev) {
-        const e = ev || {type: ""}; e.target ||= node; e.stopPropagation ||= () => {}; e.preventDefault ||= () => {};
-        for (const fn of listeners.get(e.type) || []) fn(e);
-        if (typeof node["on" + e.type] === "function") node["on" + e.type](e);
+  // Shared minimal DOM harness (no external deps) to exercise real WaffleUIKit, WafflePartInspector, and WaffleLibraryInspector.
+  const {withMiniDOM} = require("./support/mini-dom.cjs");
+  withMiniDOM(({doc: fakeDoc}) => {
+    for (const m of ["nav-common", "dialog", "kit", "library-ui"]) require(appFile(m));
+
+    // Part Inspector dropdown switching.
+    const section = fakeDoc.createElement("section");
+    const part = {id: "p1", kind: "part", def: multi.id, ref: "R1", value: "10k", x: 0, y: 0, angle: 0, pinNets: {"1": "N1", "2": "N2"}};
+    const ctx = {
+      pcb: true, unit: "mm",
+      ui: {
+        row(parent, label, text) { const d = fakeDoc.createElement("div"); d.textContent = label + ": " + text; parent.append(d); return d; },
+        disclosure(parent, label, fill) { const d = fakeDoc.createElement("details"); fill(d); parent.append(d); return d; }
       },
-      click() { node.dispatchEvent({type: "click"}); },
-      matches(sel) {
-        return String(sel).split(",").some(part => {
-          const s = part.trim();
-          if (s.startsWith(".")) return cls.has(s.slice(1));
-          return node.tagName.toLowerCase() === s.toLowerCase();
-        });
-      },
-      querySelectorAll(sel) {
-        const out = [];
-        const match = n => {
-          if (!n || n.nodeType !== 1) return false;
-          if (sel === 'select[data-part-footprint]') return n.tagName === "SELECT" && n.hasAttribute("data-part-footprint");
-          if (sel === 'select[data-part-footprint="1"]') return n.tagName === "SELECT" && n.getAttribute("data-part-footprint") === "1";
-          if (sel === "[data-footprint-name]") return n.hasAttribute("data-footprint-name");
-          if (sel === ".ui-badge") return n.classList.contains("ui-badge");
-          if (sel.startsWith('button[aria-label="')) { const want = sel.slice(19, -2); return n.tagName === "BUTTON" && n.getAttribute("aria-label") === want; }
-          return false;
-        };
-        const walk = cur => { for (const c of cur.children || []) { if (match(c)) out.push(c); walk(c); } };
-        walk(node);
-        return out;
-      },
-      querySelector(sel) { return node.querySelectorAll(sel)[0] || null; }
+      edit(fn) { fn(); }
     };
-    return node;
-  }
-  const fakeDoc = {
-    nodeType: 9,
-    createElement: tag => makeNode(tag),
-    createElementNS: (_ns, tag) => makeNode(tag),
-    createDocumentFragment: () => ({nodeType: 11, children: [], get firstElementChild() { return this.children.find(c => c && c.nodeType === 1) || null; }, append(...a) { this.children.push(...a); }}),
-    addEventListener() {}
-  };
-  globalThis.document = fakeDoc;
-  globalThis.Option = function Option(text, value) { const o = makeNode("option"); o.textContent = text; o.value = value ?? text; return o; };
-  globalThis.WaffleUI = {
-    button(n, v, s) { n.classList.add("ui-button"); if (v) n.dataset.variant = v; if (s) n.dataset.size = s; return n; },
-    nativeButton(label, run, cls, title, o = {}) {
-      const b = fakeDoc.createElement("button"); b.type = "button"; b.textContent = label;
-      b.classList.add("ui-button"); if (cls) b.classList.add(cls);
-      if (o.variant) b.dataset.variant = o.variant; if (o.size) b.dataset.size = o.size;
-      if (title) b.title = title; if (o.disabled) b.disabled = true;
-      if (run || o.run) b.addEventListener("click", run || o.run);
-      return b;
-    }
-  };
-  globalThis.WaffleNavCommon = {
-    el(tag, text, cls) { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; },
-    measure(f, u) { const s = fakeDoc.createElement("span"); s.append(f, fakeDoc.createElement("span")); void u; return s; },
-    appendSwitchRow(parent, label) { parent.append(fakeDoc.createElement("div")); void label; }
-  };
-  require(appFile("shell/ui/kit.js"));
-  require(appFile("library-ui.js"));
+    WafflePartInspector.extend(section, part, multi, ctx);
+    const sel = section.querySelector('select[data-part-footprint="1"]');
+    assert.ok(sel, "Part Inspector renders Footprint select dropdown for multi-footprint component");
+    assert.deepEqual(sel.options.map(o => o.value), ["R_0603", "R_0805"]);
+    assert.equal(sel.value, "R_0603");
+    sel.value = "R_0805";
+    sel.dispatchEvent({type: "change"});
+    assert.equal(part.footprintName, "R_0805");
+    sel.value = "R_0603";
+    sel.dispatchEvent({type: "change"});
+    assert.equal(part.footprintName, undefined, "switching back to default footprint clears override");
 
-  // Part Inspector dropdown switching.
-  const section = fakeDoc.createElement("section");
-  const part = {id: "p1", kind: "part", def: multi.id, ref: "R1", value: "10k", x: 0, y: 0, angle: 0, pinNets: {"1": "N1", "2": "N2"}};
-  const ctx = {
-    pcb: true,
-    unit: "mm",
-    ui: {
-      row(parent, label, text) { const d = fakeDoc.createElement("div"); d.textContent = label + ": " + text; parent.append(d); return d; },
-      disclosure(parent, label, fill) { const d = fakeDoc.createElement("details"); fill(d); parent.append(d); return d; }
-    },
-    edit(fn) { fn(); }
-  };
-  WafflePartInspector.extend(section, part, multi, ctx);
-  const sel = section.querySelector('select[data-part-footprint="1"]');
-  assert.ok(sel, "Part Inspector renders Footprint select dropdown for multi-footprint component");
-  assert.deepEqual(sel.options.map(o => o.value), ["R_0603", "R_0805"]);
-  assert.equal(sel.value, "R_0603");
-  sel.value = "R_0805";
-  sel.dispatchEvent({type: "change"});
-  assert.equal(part.footprintName, "R_0805");
-  sel.value = "R_0603";
-  sel.dispatchEvent({type: "change"});
-  assert.equal(part.footprintName, undefined, "switching back to default footprint clears override");
-
-  // Library Inspector renders Footprints section using WaffleUIKit rows & badges and triggers callbacks.
-  const host = fakeDoc.createElement("div");
-  let activated = null, removed = null;
-  WaffleLibraryInspector.render(host, {
-    def: multi,
-    facts: WaffleLibrary.facts(multi),
-    currentKind: "pcb",
-    actions: {
-      setActiveFootprint: name => { activated = name; },
-      removeFootprint: name => { removed = name; },
-      addFootprint: () => {}
-    }
+    // Library Inspector renders Footprints section using WaffleUIKit rows & badges and triggers callbacks.
+    const host = fakeDoc.createElement("div");
+    let activated = null, removed = null;
+    WaffleLibraryInspector.render(host, {
+      def: multi, facts: WaffleLibrary.facts(multi), currentKind: "pcb",
+      actions: {
+        setActiveFootprint: name => { activated = name; },
+        removeFootprint: name => { removed = name; },
+        addFootprint: () => {}
+      }
+    });
+    const fpRows = host.querySelectorAll("[data-footprint-name]");
+    assert.deepEqual(fpRows.map(r => r.dataset.footprintName), ["R_0603", "R_0805"]);
+    assert.equal(fpRows[0].querySelector(".ui-badge")?.textContent.trim(), "Default");
+    fpRows[1].click();
+    assert.equal(activated, "R_0805");
+    const rmBtn = fpRows[1].querySelector('button[aria-label="Remove footprint R_0805"]');
+    assert.ok(rmBtn, "remove icon button uses aria-label");
+    rmBtn.click();
+    assert.equal(removed, "R_0805");
   });
-  const fpRows = host.querySelectorAll("[data-footprint-name]");
-  assert.deepEqual(fpRows.map(r => r.dataset.footprintName), ["R_0603", "R_0805"]);
-  assert.equal(fpRows[0].querySelector(".ui-badge")?.textContent.trim(), "Default");
-  fpRows[1].click();
-  assert.equal(activated, "R_0805");
-  const rmBtn = fpRows[1].querySelector('button[aria-label="Remove footprint R_0805"]');
-  assert.ok(rmBtn, "remove icon button uses aria-label");
-  rmBtn.click();
-  assert.equal(removed, "R_0805");
 
   console.log("PASS 6: LibraryEditor, PartInspector dropdown, and LibraryInspector Footprints UI");
 }

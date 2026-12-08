@@ -180,6 +180,44 @@ async function main() {
     assert.deepEqual([r2Cost.chosen?.mpn, r2Cost.chosen?.choiceRank, r2Cost.flags.includes("alternate-rank")], ["FRESH-10K", 2, true]);
   }
 
+  // 5. renderEditor: respects container.ownerDocument standalone (no WaffleNavCommon) & deduplicates relatedAlternates.
+  {
+    let createdInDoc = 0;
+    const mkNode = tag => ({
+      tag, children: [], attrs: {}, className: "", textContent: "", value: "", type: "",
+      classList: {add() {}},
+      setAttribute(k, v) { this.attrs[k] = v; },
+      append(...xs) { this.children.push(...xs); },
+      replaceChildren(...xs) { this.children = [...xs]; }
+    });
+    const fakeDoc = {createElement(tag) { createdInDoc++; return mkNode(tag); }};
+    const container = Object.assign(mkNode("div"), {ownerDocument: fakeDoc});
+    const prevKit = globalThis.WaffleUIKit, prevNav = globalThis.WaffleNavCommon;
+    let saved = null;
+    globalThis.WaffleNavCommon = undefined;
+    globalThis.WaffleUIKit = {
+      badge: t => mkNode("span"), count: t => mkNode("span"),
+      iconButton: () => mkNode("button"),
+      button: (label, opts) => Object.assign(mkNode("button"), {textContent: label, _run: opts?.run})
+    };
+    try {
+      const wrap = PC.renderEditor(container, {
+        choices: [ch("BASE-10K", "Yageo", "preferred", {id: "pc-1", rank: 1})],
+        relatedAlternates: [
+          {kind: "alternate", mpn: "RC-10K", manufacturer: "Yageo"},
+          {kind: "alternate", mpn: "RC10K", manufacturer: "Yageo"},
+          {kind: "alternate", mpn: "BASE10K", manufacturer: "Yageo"}
+        ],
+        onSave: next => { saved = next; }
+      });
+      assert.ok(createdInDoc > 0, "uses container.ownerDocument without WaffleNavCommon");
+      const importBtn = wrap.children.find(c => c.textContent.startsWith("Import "));
+      assert.equal(importBtn.textContent, "Import 1 from related components");
+      importBtn._run();
+      assert.deepEqual(PC.validate(saved).map(c => c.mpn), ["BASE-10K", "RC-10K"]);
+    } finally { globalThis.WaffleUIKit = prevKit; globalThis.WaffleNavCommon = prevNav; }
+  }
+
   console.log("part-choices: ok");
 }
 

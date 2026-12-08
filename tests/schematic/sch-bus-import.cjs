@@ -6,16 +6,16 @@
 // assertions on the real designs cached by the importer validation when they are present
 // (optional ATRIUM_TEST_FIXTURES directory; skipped when missing).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "multichannel", "messages", "erc", "net-ties", "bom", "board-shape", "board-shape-sources", "stackup", "polygon-pour",
-  "sexpr", "import-kicad", "import-eagle", "import-easyeda", "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity"])
-  require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {load, defsOf, altiumRec} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "multichannel", "messages", "erc", "net-ties", "bom", "board-shape", "board-shape-sources", "stackup", "polygon-pour",
+  "sexpr", "import-kicad", "import-eagle", "import-easyeda", "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity"], {cfb: true});
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
-const add = (doc, item) => {doc.items.push(item); return item;};
-const place = (doc, ref, x, y) => add(doc, {id:A.id(), kind:"part", def:R.id, ref, value:"10k", link:A.id(), x, y, angle:0, pinNets:{}});
+const add = (doc, item) => (doc.items.push(item), item);
+const place = (doc, ref, x, y) => add(doc, {id: A.id(), kind: "part", def: R.id, ref, value: "10k", link: A.id(), x, y, angle: 0, pinNets: {}});
 const pin = (part, n) => A.pins(part, R, "schematic").find(p => p.number === String(n)).at;
-const label = (doc, text, at) => add(doc, {id:A.id(), kind:"netlabel", x:at[0], y:at[1], text});
+const label = (doc, text, at) => add(doc, {id: A.id(), kind: "netlabel", x: at[0], y: at[1], text});
+const fx = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8"), enc = new TextEncoder();
 
 // 1. Bus syntax: vectors, KiCad groups (spaces or commas, vector members), widths, aliases.
 {
@@ -144,37 +144,32 @@ function aliasProject() {
 // 6. Altium: COMPONENTKIND, No ERC, buses, bus entries, sheet entries and harness notes.
 //    Graphical and mechanical parts leave ERC and the BOM; net ties are ties; jumpers kept.
 function altiumAscii() {
-  const L = [];
-  const r = o => L.push("|" + Object.entries(o).map(([k, v]) => k + "=" + v).join("|"));
-  r({RECORD:31, FONTIDCOUNT:1, SIZE1:10, FONTNAME1:"Arial", SHEETSTYLE:0});
+  const rows = [{RECORD: 31, FONTIDCOUNT: 1, SIZE1: 10, FONTNAME1: "Arial", SHEETSTYLE: 0}];
   const comp = (lib, kind, ref, x, pins) => {
-    const at = L.length;
-    r({RECORD:1, LIBREFERENCE:lib, ...(kind != null ? {COMPONENTKIND:kind} : {}), "LOCATION.X":x, "LOCATION.Y":500, CURRENTPARTID:1, DISPLAYMODE:0});
-    pins.forEach((n, k) => r({RECORD:2, OWNERINDEX:at, OWNERPARTID:1, DESIGNATOR:n, NAME:"P" + n, "LOCATION.X":x + k * 30, "LOCATION.Y":500, PINLENGTH:10, ELECTRICAL:4, PINCONGLOMERATE:0}));
-    r({RECORD:34, OWNERINDEX:at, NAME:"Designator", TEXT:ref, "LOCATION.X":x, "LOCATION.Y":520});
+    const at = rows.length;
+    rows.push({RECORD: 1, LIBREFERENCE: lib, ...(kind != null ? {COMPONENTKIND: kind} : {}), "LOCATION.X": x, "LOCATION.Y": 500, CURRENTPARTID: 1, DISPLAYMODE: 0},
+      ...pins.map((n, k) => ({RECORD: 2, OWNERINDEX: at, OWNERPARTID: 1, DESIGNATOR: n, NAME: "P" + n, "LOCATION.X": x + k * 30, "LOCATION.Y": 500, PINLENGTH: 10, ELECTRICAL: 4, PINCONGLOMERATE: 0})),
+      {RECORD: 34, OWNERINDEX: at, NAME: "Designator", TEXT: ref, "LOCATION.X": x, "LOCATION.Y": 520});
   };
-  comp("Logo", 2, "LOGO1", 100, ["1"]);
-  comp("Heatsink", 1, "HS1", 200, ["1", "2"]);
-  comp("Res", null, "R1", 300, ["1", "2"]);
-  comp("NetTie", 4, "NT1", 400, ["1", "2"]);
-  comp("Jumper", 6, "W1", 500, ["1", "2"]);
-  r({RECORD:18, NAME:"UART", HARNESSTYPE:"UART", "LOCATION.X":100, "LOCATION.Y":300, WIDTH:40, STYLE:0, IOTYPE:3});
-  r({RECORD:22, "LOCATION.X":310, "LOCATION.Y":500}); // on R1 pin 1 (the pin end: location + length)
-  r({RECORD:26, LOCATIONCOUNT:2, X1:100, Y1:200, X2:400, Y2:200});
-  r({RECORD:25, TEXT:"D[0..3]", "LOCATION.X":150, "LOCATION.Y":200});
-  r({RECORD:37, "LOCATION.X":200, "LOCATION.Y":190, "CORNER.X":210, "CORNER.Y":200});
-  const sym = L.length;
-  r({RECORD:15, "LOCATION.X":600, "LOCATION.Y":300, XSIZE:80, YSIZE:60});
-  r({RECORD:32, OWNERINDEX:sym, TEXT:"Child"});
-  r({RECORD:33, OWNERINDEX:sym, TEXT:"Child.SchDoc"});
-  r({RECORD:16, OWNERINDEX:sym, NAME:"D[0..3]", SIDE:0, DISTANCEFROMTOP:2, IOTYPE:3});
-  r({RECORD:16, OWNERINDEX:sym, NAME:"BUSH", SIDE:1, DISTANCEFROMTOP:3, IOTYPE:0, HARNESSTYPE:"SPI"});
-  r({RECORD:215, "LOCATION.X":0, "LOCATION.Y":0});
-  return L.join("\r\n");
+  [["Logo", 2, "LOGO1", 100, ["1"]], ["Heatsink", 1, "HS1", 200, ["1", "2"]], ["Res", null, "R1", 300, ["1", "2"]], ["NetTie", 4, "NT1", 400, ["1", "2"]], ["Jumper", 6, "W1", 500, ["1", "2"]]].forEach(a => comp(...a));
+  rows.push(
+    {RECORD: 18, NAME: "UART", HARNESSTYPE: "UART", "LOCATION.X": 100, "LOCATION.Y": 300, WIDTH: 40, STYLE: 0, IOTYPE: 3},
+    {RECORD: 22, "LOCATION.X": 310, "LOCATION.Y": 500},
+    {RECORD: 26, LOCATIONCOUNT: 2, X1: 100, Y1: 200, X2: 400, Y2: 200},
+    {RECORD: 25, TEXT: "D[0..3]", "LOCATION.X": 150, "LOCATION.Y": 200},
+    {RECORD: 37, "LOCATION.X": 200, "LOCATION.Y": 190, "CORNER.X": 210, "CORNER.Y": 200});
+  const sym = rows.length;
+  rows.push(
+    {RECORD: 15, "LOCATION.X": 600, "LOCATION.Y": 300, XSIZE: 80, YSIZE: 60},
+    {RECORD: 32, OWNERINDEX: sym, TEXT: "Child"}, {RECORD: 33, OWNERINDEX: sym, TEXT: "Child.SchDoc"},
+    {RECORD: 16, OWNERINDEX: sym, NAME: "D[0..3]", SIDE: 0, DISTANCEFROMTOP: 2, IOTYPE: 3},
+    {RECORD: 16, OWNERINDEX: sym, NAME: "BUSH", SIDE: 1, DISTANCEFROMTOP: 3, IOTYPE: 0, HARNESSTYPE: "SPI"},
+    {RECORD: 215, "LOCATION.X": 0, "LOCATION.Y": 0});
+  return altiumRec(rows, "\r\n");
 }
 {
   const res = WaffleSCH.read("Kinds.SchDoc", null, altiumAscii());
-  const doc = res.documents[0], defs = new Map(res.library.map(d => [d.id, d]));
+  const doc = res.documents[0], defs = defsOf(res);
   const byRef = ref => doc.items.find(i => i.kind === "part" && i.ref === ref), kind = ref => defs.get(byRef(ref).def).componentKind || "standard";
   assert.deepEqual(["LOGO1", "HS1", "R1", "NT1", "W1"].map(kind), ["graphical", "mechanical", "standard", "netTieNoBom", "jumper"]);
   assert.equal(defs.get(byRef("NT1").def).symbol.netTie, true, "net tie kinds are net ties");
@@ -204,7 +199,6 @@ function altiumAscii() {
 // 7. Eagle: normally closed solder jumpers (package copper joining pads) are net ties on the
 //    schematic and the board; open jumpers and ordinary packages are not.
 {
-  const fx = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8"), enc = new TextEncoder();
   const PKG = `<package name="SMT-JUMPER_2_NC_TRACE">
 <smd name="1" x="-0.508" y="0" dx="0.635" dy="1.27" layer="1"/>
 <smd name="2" x="0.508" y="0" dx="0.635" dy="1.27" layer="1"/>
@@ -229,8 +223,8 @@ function altiumAscii() {
     .replace("<elements>", '<elements>\n<element name="SJ1" library="atrium-test" package="SMT-JUMPER_2_NC_TRACE" value="" x="50" y="10"/>\n<element name="SJ3" library="atrium-test" package="SOLDERJUMPER_CLOSEDWIRE" value="" x="60" y="10"/>\n<element name="SJ2" library="atrium-test" package="SMT-JUMPER_2_NO" value="" x="70" y="10"/>')
     .replace('<signal name="SIG">', '<signal name="SIG">\n<contactref element="SJ1" pad="1"/><contactref element="SJ3" pad="1"/><contactref element="SJ2" pad="1"/>')
     .replace('<signal name="GND" class="1">', '<signal name="GND" class="1">\n<contactref element="SJ1" pad="2"/><contactref element="SJ3" pad="2"/><contactref element="SJ2" pad="2"/>');
-  const [rs, rb] = WaffleImportFormats.readSet([{name:"j.sch", bytes:enc.encode(sch)}, {name:"j.brd", bytes:enc.encode(brd)}]);
-  const sdefs = new Map(rs.library.map(d => [d.id, d])), bdefs = new Map(rb.library.map(d => [d.id, d]));
+  const [rs, rb] = WaffleImportFormats.readSet([{name: "j.sch", bytes: enc.encode(sch)}, {name: "j.brd", bytes: enc.encode(brd)}]);
+  const sdefs = defsOf(rs), bdefs = defsOf(rb);
   const part = (r, ref) => r.documents.flatMap(d => d.items).find(i => i.kind === "part" && i.ref === ref);
   assert.deepEqual(sdefs.get(part(rs, "SJ1").def).symbol.netTieGroups, [["1", "2"]], "NC jumper symbol is a net tie");
   assert.ok(!sdefs.get(part(rs, "SJ2").def).symbol.netTie, "NO jumper is not a tie");
@@ -247,8 +241,7 @@ function altiumAscii() {
 
 // 8. KiCad: sheets always use hierarchical net scope now that bus groups expand.
 {
-  const enc = new TextEncoder(), fx = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
-  const [r] = WaffleImportFormats.readSet([{name:"root.kicad_sch", bytes:enc.encode(fx("root.kicad_sch").replace(/\(label "([^"]+)"/, '(label "G{A B}"'))}]);
+  const [r] = WaffleImportFormats.readSet([{name: "root.kicad_sch", bytes: enc.encode(fx("root.kicad_sch").replace(/\(label "([^"]+)"/, '(label "G{A B}"'))}]);
   assert.equal(r.documents[0].netScope, "hierarchical");
   assert.ok(!r.notes.some(n => /bus groups/.test(n)));
 }

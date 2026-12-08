@@ -28,16 +28,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   function restore(ids = []) {
     for (const id of new Set(ids)) S().openMetadata(id)?.catch(() => {});
   }
-  function pickFolder() {
-    return new Promise(resolve => {
-      const input = document.createElement("input");
-      input.type = "file"; input.multiple = true; input.webkitdirectory = true; input.setAttribute("webkitdirectory", "");
-      input.hidden = true;
-      input.onchange = () => { resolve([...(input.files || [])]); input.remove(); };
-      input.addEventListener("cancel", () => { resolve(null); input.remove(); });
-      document.body.append(input); input.click();
-    });
-  }
+  const pickFolder = () => ui().pickFiles({directory: true});
   async function chooseFolder(writable = false) {
     const host = globalThis.WaffleHost;
     if (host?.chooseLibraryFolder) {
@@ -144,25 +135,20 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       }
       box.append(licences);
     }
-    if (r.tableMissing?.length && !lib.scan) {
-      const d = el("details"); d.append(el("summary", "Library table entries outside this folder or missing", "ui-disclosure-marker"));
-      const ul = el("ul"); for (const x of r.tableMissing) ul.append(el("li", x.table + " · " + x.nickname));
+    const reportList = (summaryText, items, format) => {
+      if (!items?.length || lib.scan) return;
+      const d = el("details"); d.append(el("summary", summaryText, "ui-disclosure-marker"));
+      const ul = el("ul"); for (const x of items.slice(0, 50)) ul.append(el("li", format(x)));
       d.append(ul); box.append(d);
-    }
-    if (r.errors?.length && !lib.scan) {
-      const d = el("details"); d.append(el("summary", n(r.errors.length, "file") + " could not be read", "ui-disclosure-marker"));
-      const ul = el("ul"); for (const x of r.errors.slice(0, 50)) ul.append(el("li", x.file + " — " + x.message)); d.append(ul); box.append(d);
-    }
-    if (r.unmatched?.length && !lib.scan) {
-      const d = el("details"); d.append(el("summary", n(r.unmatched.length, "symbol") + (r.unmatched.length === 1 ? " names a footprint" : " name footprints") + " not in this folder", "ui-disclosure-marker"));
-      const ul = el("ul"); for (const x of r.unmatched.slice(0, 50)) ul.append(el("li", x.symbol + " → " + x.footprint)); d.append(ul); box.append(d);
-    }
+    };
+    reportList("Library table entries outside this folder or missing", r.tableMissing, x => x.table + " · " + x.nickname);
+    reportList(n(r.errors?.length || 0, "file") + " could not be read", r.errors, x => x.file + " — " + x.message);
+    reportList(n(r.unmatched?.length || 0, "symbol") + (r.unmatched?.length === 1 ? " names a footprint" : " name footprints") + " not in this folder", r.unmatched, x => x.symbol + " → " + x.footprint);
     const acts = el("div", null, "lib-detail-actions");
+    const miniBtn = (label, run) => k ? k.button(label, {size: "sm", run}) : ui().button(label, run, "lib-mini");
     if (!lib.scan) acts.append(
-      k ? k.button(rec?.kind === "zip" ? "Download again…" : "Rescan", {size: "sm", run: () => (rec?.kind === "zip" ? getKiCad(ctx, o) : rescan(ctx, lib, o))})
-        : ui().button(rec?.kind === "zip" ? "Download again…" : "Rescan", () => (rec?.kind === "zip" ? getKiCad(ctx, o) : rescan(ctx, lib, o)), "lib-mini"),
-      k ? k.button("Remove folder", {size: "sm", run: () => S().removeFolder(lib.folder).then(() => { status(ctx, lib.name + " removed from the Library panel. Its files were not touched."); o.done?.(null); })})
-        : ui().button("Remove folder", () => S().removeFolder(lib.folder).then(() => { status(ctx, lib.name + " removed from the Library panel. Its files were not touched."); o.done?.(null); }), "lib-mini")
+      miniBtn(rec?.kind === "zip" ? "Download again…" : "Rescan", () => (rec?.kind === "zip" ? getKiCad(ctx, o) : rescan(ctx, lib, o))),
+      miniBtn("Remove folder", () => S().removeFolder(lib.folder).then(() => { status(ctx, lib.name + " removed from the Library panel. Its files were not touched."); o.done?.(null); }))
     );
     box.append(acts);
     host.append(box);
@@ -239,15 +225,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
 
   // ------------------------------------------------------------------ import (pairing review)
-  function pickFiles(accept) {
-    return new Promise(resolve => {
-      const input = document.createElement("input");
-      input.type = "file"; input.multiple = true; input.accept = accept; input.hidden = true;
-      input.onchange = () => { resolve([...(input.files || [])]); input.remove(); };
-      input.addEventListener("cancel", () => { resolve(null); input.remove(); });
-      document.body.append(input); input.click();
-    });
-  }
+  const pickFiles = accept => ui().pickFiles({accept});
   // Files [{name, path?, bytes}] -> {library, report} with KiCad and Altium pairs each inside their own files.
   async function pairFiles(files, project) {
     const kicad = files.filter(f => /\.kicad_(sym|mod)$/i.test(f.name)), altium = files.filter(f => /\.(schlib|pcblib|intlib)$/i.test(f.name)), eagle = files.filter(f => /\.lbr$/i.test(f.name));
