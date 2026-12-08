@@ -722,7 +722,7 @@ globalThis.WaffleLength = (() => {
   // opts.viaHeights === false leaves via barrels out.
   function netLengths(board, defs, opts = {}) {
     const o = opts.viaHeights === false ? {...opts, vias: false} : opts, s = ensure(board, defs, o), out = new Map();
-    for (const net of (s.routing ? s.routing.groups : s.nets).keys()) {
+    for (const net of opts.nets || (s.routing ? s.routing.groups : s.nets).keys()) {
       const b = measuredBucket(s,net);
       if (!b || !b.tracks.length && !b.vias.length) continue;
       const r = opts.match ? matchLength(board, defs, net, o, lookup(s, net, o)) : lookup(s, net, o), t = b.tracks[0], v = b.vias[0];

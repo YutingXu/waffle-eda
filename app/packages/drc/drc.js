@@ -26,15 +26,34 @@ globalThis.WaffleDRC = (() => {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("drc", "check");
     return span ? span.run(checkBoard, doc, defs, rules, options) : checkBoard(doc, defs, rules, options);
   }
+  function emptyNetResult(nets) {
+    return {violations: [], rules: [], total: 0, complete: true, diagnostics: [], notes: [], unassigned: 0, excluded: 0, emptyScopes: [],
+      nets: [...nets], checkedNets: [], stats: {candidates: 0, objects: 0, copper: 0, silk: 0, holes: 0, ms: 0}};
+  }
+  // Evaluate DRC scoped to one or more nets (and any matched-length / matched-delay / relative-delay / xSignal siblings).
+  function checkNets(doc, defs, rules, nets, options = {}) {
+    if (doc?.kind !== "pcb") throw Error("Open a PCB layout to check board rules.");
+    const list = [...new Set((typeof nets === "string" ? [nets] : [...(nets || [])]).filter(Boolean))];
+    if (!list.length) return emptyNetResult(list);
+    const rulesApi = R(), netWide = rulesApi.NET_SCOPED_TYPES || [...rulesApi.NET_WIDE];
+    const types = options.netWideOnly ? (options.types ? options.types.filter(t => rulesApi.NET_WIDE.has(t)) : netWide) : options.types;
+    const result = batch(doc, defs, rules, {...options, ...(types ? {types} : null), netFilter: list, scopes: false});
+    result.nets = list;
+    return result;
+  }
   function checkBoard(doc, defs, rules, options = {}) {
     const result = run(doc, defs, rules, options);
-    if (!R().checkSelected(doc,"clearance",options) || !globalThis.WaffleDRCPours) {
+    const checkPourClearance = !options.types || options.types.includes("clearance");
+    if (!checkPourClearance || !R().checkSelected(doc,"clearance",options) || !globalThis.WaffleDRCPours) {
       options.onPours?.([]);
       return result;
     }
+    const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
+    const netIdx = netSet ? R().itemNetIndex(doc) : null;
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
     let byId, count = 0;
     const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, onViolation(v) {
+      if (netSet && !R().violationNets(v, netIdx).some(n => netSet.has(n))) return;
       byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
       const rule = byId.get(v.ruleId);
       if (!rule) return;
@@ -94,5 +113,5 @@ globalThis.WaffleDRC = (() => {
       "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
       (result.notes.length?"<ul>"+result.notes.map(n=>"<li>"+esc(n)+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
-  return {run,batch,prepare,report,message};
+  return {run,batch,checkNets,prepare,report,message};
 })();

@@ -103,6 +103,12 @@ globalThis.WaffleDRCWorker = (() => {
     if (operation === "extra") return {findings:WaffleDRCFixes.checks(doc,defs,[request.extra])};
     const rules = WaffleRules.stored(doc,project) || WaffleRules.defaults();
     if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,...(enc ? {enclosure:enc} : null)})};
+    if (operation === "nets") {
+      const nets = Array.isArray(request.nets) ? request.nets : request.net ? [request.net] : [];
+      const nwOpts = {project, types: request.types, netWideOnly: request.netWideOnly, ...(enc ? {enclosure: enc} : null)};
+      const result = engine.checkNets ? engine.checkNets(doc, defs, rules, nets, nwOpts) : WaffleDRC.checkNets(doc, defs, rules, nets, nwOpts);
+      return {result, netWide: result.netWide ?? engine.netWide?.(), nets: result.nets, checkedNets: result.checkedNets};
+    }
     if (operation === "online") {
       const result = engine.update(doc,defs,rules,hint);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
@@ -117,6 +123,7 @@ globalThis.WaffleDRCWorker = (() => {
         copper = step.value;
       }
       return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
+        ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
         serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
         [["violations","serials"],["pours","pourSerials"]],true);
     }

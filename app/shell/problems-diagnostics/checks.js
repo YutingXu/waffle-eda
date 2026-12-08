@@ -83,13 +83,13 @@ globalThis.WaffleChecks = (() => {
     REG.set(e.id, e);
     return e;
   }
-  // DRC rule types (rules.js TYPES); the net-wide ones are checked by batch DRC and listed in Problems,
-  // never as online markers (drc-view.js NET_WIDE).
-  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
-  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
+  // DRC rule types (rules.js TYPES); the net-wide ones are checked incrementally per net (via S.nets)
+  // and by batch DRC, and listed in Problems rather than as online canvas markers (drc-view.js NET_WIDE).
+  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted", "viaCount", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
+  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance", "smtToPlane"]);
   const DRC_TYPES = ("clearance sameNetClearance zClearance creepage short currentCapacity unrouted modifiedPolygon componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
-    "fanoutControl diffPairsRouting solderMask pasteMask solderMaskSliver supplyNets fabricationTestpoint fabricationTestpointUsage assemblyTestpoint assemblyTestpointUsage polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
-    "silkToMask silkToSilk smtToCorner smtToPlane smtNeckDown viaCount acuteAngle viasUnderSmd length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
+    "fanoutControl diffPairsRouting solderMask pasteMask solderMaskSliver supplyNets fabricationTestpoint fabricationTestpointUsage assemblyTestpoint assemblyTestpointUsage polygonConnect annularRing holeSize holeToHole viaCount layerPairs hdiVias boardOutlineClearance " +
+    "silkToMask silkToSilk smtToCorner smtToPlane smtNeckDown acuteAngle viasUnderSmd length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
     "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const type of DRC_TYPES) {
     register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: NET_WIDE.has(type) ? "net" : "area", cost: "cheap"});
@@ -175,7 +175,7 @@ globalThis.WaffleChecks = (() => {
     const measure = x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
       x.actual != null ? {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"} : null;
     // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
-    const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
+    const net = x.net || (NET_KEYED.has(x.type) ? /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
     // A short is one pair of nets in contact (or the nets an object of no net joins): its nets are part of
     // its identity, since one object pair can short several pairs (a part's pads under one copper area).

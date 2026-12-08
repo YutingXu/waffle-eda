@@ -354,11 +354,28 @@ globalThis.WaffleTiming = (() => {
       }
       return xsCache.get(x.name);
     };
-    const claimedNets = o.claimedNets || new Set(), claimedXs = o.claimedXs || new Set(), results = [];
+    const claimedNets = o.claimedNets || new Set(), claimedXs = o.claimedXs || new Set(), filterNets = o.filterNets || null, results = [];
     for (const r of rules) {
       const xs1 = isXsDep(r.scopePlan), xs2 = isXsDep(r.scope2Plan);
       const side1Xs = xs1 || (xs2 && isAllScope(r.scope));
       const side2Xs = xs2 || (xs1 && isAllScope(r.scope2));
+      const hits = [];
+      if (side1Xs) {
+        for (const x of getXsAll()) {
+          if (claimedXs.has(x.name)) continue;
+          if (!r.m1({kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name})) continue;
+          claimedXs.add(x.name);
+          if (!filterNets || (x.nets || []).some(n => filterNets.has(n))) hits.push(x);
+        }
+      } else {
+        for (const n of nets) {
+          if (claimedNets.has(n)) continue;
+          if (!r.m1({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
+          claimedNets.add(n);
+          if (!filterNets || filterNets.has(n)) hits.push(n);
+        }
+      }
+      if (!hits.length) continue;
       const refDelays = [];
       if (side2Xs) {
         for (const x of getXsAll()) {
@@ -379,18 +396,13 @@ globalThis.WaffleTiming = (() => {
       const lo = refDelay + minOff, hi = refDelay + maxOff;
       const mid = (lo + hi) / 2, tol = Math.max(0, (hi - lo) / 2);
       if (side1Xs) {
-        for (const x of getXsAll()) {
-          if (claimedXs.has(x.name)) continue;
-          if (!r.m1({kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name})) continue;
-          claimedXs.add(x.name);
-          const m = getXs(x);
-          results.push({kind: "xsignal", rule: r, x, nets: m.nets?.length ? m.nets : x.nets || [], refDelay, minOff, maxOff, min: lo, max: hi, target: mid, tolerance: tol, timing: m});
+        for (const x of hits) {
+          const m = getXs(x), xNets = m.nets?.length ? m.nets : x.nets || [];
+          if (filterNets && !xNets.some(n => filterNets.has(n))) continue;
+          results.push({kind: "xsignal", rule: r, x, nets: xNets, refDelay, minOff, maxOff, min: lo, max: hi, target: mid, tolerance: tol, timing: m});
         }
       } else {
-        for (const n of nets) {
-          if (claimedNets.has(n)) continue;
-          if (!r.m1({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
-          claimedNets.add(n);
+        for (const n of hits) {
           const m = getNet(n);
           results.push({kind: "net", rule: r, net: n, nets: [n], refDelay, minOff, maxOff, min: lo, max: hi, target: mid, tolerance: tol, timing: m});
         }
@@ -548,7 +560,7 @@ globalThis.WaffleTiming = (() => {
   const judge = (rec, value) => value < rec.min - EPS ? "short" : value > rec.max + EPS ? "long" : "ok";
 
   // ------------------------------------------------------------------ DRC (rules.js)
-  function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
+  function drc(doc, defs, {R, active, flag, notes, routingIndex, project, filterNets}) {
     const proj = project || null;
     const options = {routingIndex: routingIndex ?? L()?.routingIndex?.(doc, defs, {project: proj}) ?? null, project: proj};
     const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc);
@@ -556,6 +568,7 @@ globalThis.WaffleTiming = (() => {
     const fmt = v => v.toFixed(1) + " ps";
     const pairOf = n => R.pairOfNet?.get(n)?.name;
     if (active("delay")) for (const net of nets) {
+      if (filterNets && !filterNets.has(net)) continue;
       const r = R.first("delay", {kind:"net",name:net,net, pair: pairOf(net)});
       if (!r) continue;
       const x = t(net);
@@ -574,10 +587,12 @@ globalThis.WaffleTiming = (() => {
         groups.get(r.id).nets.push(net);
       }
       for (const {r, nets: list} of groups.values()) {
+        if (filterNets && !list.some(n => filterNets.has(n))) continue;
         const routed = list.filter(n => t(n).length > EPS);
         if (!routed.length) continue;
         const target = Math.max(...routed.map(n => t(n).delay));
         for (const n of routed) {
+          if (filterNets && !filterNets.has(n)) continue;
           const x = t(n);
           if (target - x.delay > r.tolerance + EPS) flag(r, {id: x.id, title: "Net " + n + " against slowest " + fmt(target), what: "Delay",
             detail: "Delay " + fmt(x.delay) + " < " + fmt(target - r.tolerance) + " (target " + fmt(target) + ")", delay: {actual: x.delay, required: target - r.tolerance, target, limit: "min"}, unit: "ps", at: x.at});
@@ -586,6 +601,7 @@ globalThis.WaffleTiming = (() => {
           const inGroup = new Set(list);
           for (const p of R.pairs?.values?.() || []) {
             if (!inGroup.has(p.positive) || !inGroup.has(p.negative)) continue;
+            if (filterNets && !filterNets.has(p.positive) && !filterNets.has(p.negative)) continue;
             const a = t(p.positive), b = t(p.negative), skew = Math.abs(a.delay - b.delay);
             if (a.length > EPS && b.length > EPS && skew > r.pairTolerance + EPS) flag(r, {id: a.id || b.id, title: "Differential pair " + p.name + " (" + p.positive + " / " + p.negative + ")",
               what: "Phase skew", detail: "Intra-pair skew " + skew.toFixed(2) + " ps > " + fmt(r.pairTolerance), delay: {actual: skew, required: r.pairTolerance, limit: "max"}, unit: "ps", at: a.at || b.at});
@@ -599,7 +615,7 @@ globalThis.WaffleTiming = (() => {
         if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module (xsignals.js).");
         else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine (length-tuning.js).");
       }
-      for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing})) {
+      for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing, filterNets})) {
         flag(r, violation);
       }
     }

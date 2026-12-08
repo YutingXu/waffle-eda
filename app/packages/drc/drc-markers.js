@@ -113,8 +113,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // {v, shapes, live} for each violation to draw; live is false for filtered-out objects.
   // `rev` (the editor's revision) keeps each violation's shapes and box between frames; `view` (a world
   // box) leaves out the rows that cannot reach it.
-  function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, publication = null, focused = null} = {}, eligibility = null) {
-    return rowViews(rowsOf(doc, defs, list, rev, preview, publication), {hidden, selectable, view, publication, focused}, eligibility);
+  function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, pushed = null, publication = null, focused = null} = {}, eligibility = null) {
+    return rowViews(rowsOf(doc, defs, list, rev, preview, publication, pushed), {hidden, selectable, view, publication, focused}, eligibility);
   }
   // views: a pane's resolved rows (eligibilityFor), by row object.
   function rowViews(entry, {hidden, selectable, view, publication, focused = null}, views, members = null) {
@@ -186,16 +186,21 @@ globalThis.WaffleDRCMarkers = (() => {
     return rows;
   }
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
-  function rowsOf(doc, defs, list, rev, preview, publication = null) {
+  function rowsOf(doc, defs, list, rev, preview, publication = null, pushed = null) {
     if (!list?.length) return null;
     // Some hosts expose a live drag without identifying the objects it moves.
     if (preview === true) { boards.delete(doc); rev = null; preview = null; }
     const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, c = lists.get(list);
-    if (publication && c?.publication === publication && c.seq === g.seq && !preview && !c.preview) return c;
+    if (publication && c?.publication === publication && c.seq === g.seq && !preview && !c.preview && !pushed?.length) return c;
     const advanced = c && c.seq !== g.seq, changed = advanced ? g.store?.recordedChanges(doc, c.seq) : null;
     const rows = c && (!advanced || changed?.ids) ? c.rows : [];
     const dirty = preview || c?.preview ? new Set([...(changed?.ids || []), ...(c?.preview || []), ...(preview || [])]) : changed?.ids;
-    const kept = publication && !preview ? carried(g, doc, publication, !c) : null;
+    const kept = publication && !preview && !pushed?.length ? carried(g, doc, publication, !c) : null;
+    let ids = g.ids;
+    if (pushed?.length) {
+      ids = new Map(g.ids);
+      for (const it of pushed) if (it?.id) ids.set(it.id, it);
+    }
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     let partPins;
@@ -207,7 +212,7 @@ globalThis.WaffleDRCMarkers = (() => {
       if (!r || r.v !== v || r.id !== v.id || r.other !== v.otherId || r.x !== v.at?.[0] || r.y !== v.at?.[1] ||
           r.ox !== v.otherAt?.[0] || r.oy !== v.otherAt?.[1] || r.type !== v.type || r.warning !== v.warning ||
           r.waived !== v.waived || r.value !== (v.delay?.actual ?? v.actual) || dirty?.has(v.id) || dirty?.has(v.otherId)) {
-        rows[k] = makeRow(doc, defs, g.ids, v, partPins ??= new Map());
+        rows[k] = makeRow(doc, defs, ids, v, partPins ??= new Map());
       } else if (kept) rows[k] = r;
     }
     rows.length = list.length;
@@ -219,15 +224,17 @@ globalThis.WaffleDRCMarkers = (() => {
   function context(host, doc, defs, frame) {
     const opts = frame.options, edit = globalThis.WafflePCBEdit, filter = edit?.filters?.pcb;
     const drag = (!opts || opts.transientGeometry) && host?.drag?.();
+    const dp = drag && (drag.preview || host?.dragPreview?.());
     const affected = drag?.translation?.affected || (drag?.item ? [drag.item] : null);
-    const preview = drag?.before ? (affected ? new Set(affected.map(i => i.id)) : true) : null;
-    if (opts && frame.selectable) return {hidden: opts.hidden, preview,
+    const pushed = dp?.pushed?.length ? dp.pushed : null;
+    const preview = drag?.before ? (affected || pushed ? new Set([...(affected || []), ...(pushed || [])].map(i => i.id)) : true) : null;
+    if (opts && frame.selectable) return {hidden: opts.hidden, preview, pushed,
       selectable: i => frame.selectable(i, doc, opts, defs) && (!filter || edit.allows(i, filter, "pcb")),
       visual: [opts.layer, opts.layerMode, JSON.stringify(filter)]};
     let hidden = null;
     try { hidden = host?.hiddenLayers?.() || null; } catch { /* no visibility provider */ }
     const layers = host?.captureViewState?.()?.layers;
-    return {hidden, selectable: host?.selectable && (i => host.selectable(i)), preview,
+    return {hidden, selectable: host?.selectable && (i => host.selectable(i)), preview, pushed,
       visual: layers ? [layers.active, layers.mode, JSON.stringify(filter)] : null};
   }
 
@@ -348,13 +355,13 @@ globalThis.WaffleDRCMarkers = (() => {
       }
       const cell = P.pcbCell(frame);
       const z = P.size(frame.scale, "pcb");
-      if (cell) return coarsePlan(doc, defs, list, q, frame, z, cell, eligibility);
+      if (cell) { const cp = coarsePlan(doc, defs, list, q, frame, z, cell, eligibility); return o.preview ? {...cp, preview: true} : cp; }
       if (eligibility) eligibility.index = null;
       const rows = visibleList(doc, defs, list, q, eligibility?.views);
       const waived = visibleList(doc, defs, o.waived, q, eligibility?.views);
       const overview = rows.length + waived.length > LOD_ROWS && !!frame.worldToScreen;
       const detail = overview ? null : detailMarks(rows, waived, o, z, frame.scale);
-      return {rows, waived, overview, ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
+      return {rows, waived, overview, ...(o.preview ? {preview: true} : null), ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
     });
   }
   function overlay(doc, defs, list, o = {}) {
@@ -366,7 +373,7 @@ globalThis.WaffleDRCMarkers = (() => {
       if (plan.overview) {
         // A damage strip uses the whole view's cell winners and outline style order.
         const strips = clip && (a.damageRects?.length > 1 ? a.damageRects.map(rect => a.worldViewport(rect, PADDING)) : [clip]);
-        const retain = !plan.cell || plan.grouped;
+        const retain = !plan.preview && (!plan.cell || plan.grouped);
         if (!retain || !retainedOverview(ctx, a, plan, o)) drawOverview(ctx, a, rows, o, plan, strips);
         return;
       }
@@ -639,8 +646,8 @@ globalThis.WaffleDRCMarkers = (() => {
     return {groups, outlines, rowLists, hasRows};
   }
   function coarsePlan(doc, defs, list, o, frame, z, cell, eligibility) {
-    const entry = rowsOf(doc, defs, list, o.rev, o.preview, o.publication);
-    const exceptions = rowsOf(doc, defs, o.waived, o.rev, o.preview, o.publication);
+    const entry = rowsOf(doc, defs, list, o.rev, o.preview, o.publication, o.pushed);
+    const exceptions = rowsOf(doc, defs, o.waived, o.rev, o.preview, o.publication, o.pushed);
     let groups, outlines, rowLists, hasRows, rows, waived;
     if (eligibility && o.view && (entry?.rows.length || 0) + (exceptions?.rows.length || 0) > LOD_ROWS) {
       ({groups, outlines, rowLists, hasRows} = indexedRows(indexedCells(eligibility, entry, exceptions, cell), o, eligibility));
@@ -895,9 +902,9 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   const revOf = host => { try { return host?.revision?.() ?? null; } catch { return null; } };
   // drc-view.js renderer: null when markers are off.
-  function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null} = {}) {
+  function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false} = {}) {
     if (!visible || !list?.length && !waived?.length) return null;
-    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, unit: host.units?.() || "mm", rev: revOf(host)})};
+    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, ...(preview ? {preview} : null), unit: host.units?.() || "mm", rev: revOf(host)})};
   }
 
   // ------------------------------------------------------------------ pointer

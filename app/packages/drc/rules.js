@@ -300,6 +300,8 @@ globalThis.WaffleRules = (() => {
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
+  const NET_SCOPED_TYPES=Object.freeze(["unrouted","length","matchedLengths","delay","matchedDelays","relativeDelay","viaCount","smtToPlane","fabricationTestpointUsage","assemblyTestpointUsage"]);
+  const NET_SCOPED_SET=new Set(NET_SCOPED_TYPES);
   const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","relativeDelay","componentClearance","viaCount","smtToPlane","fabricationTestpointUsage","assemblyTestpointUsage"]);
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
@@ -2051,6 +2053,119 @@ globalThis.WaffleRules = (() => {
     });
     return out;
   }
+  // Which net(s) a board's items and DRC violations belong to: shared by net-scoped DRC and incremental cache updates.
+  function itemNetIndex(doc){
+    const byId=new Map(),partPinNet=new Map();
+    for(const i of doc?.items||[]){
+      if(!i?.id)continue;
+      if(i.kind==="part"){
+        byId.set(i.id,null);
+        const ref=i.ref||i.id;
+        for(const [pin,net] of Object.entries(i.pinNets||{}))if(net)partPinNet.set(ref+"."+pin,net);
+      }else if(i.net)byId.set(i.id,i.net);
+    }
+    return {byId,partPinNet};
+  }
+  function violationNets(v,index,compiled,xsignals){
+    const out=[];
+    if(!v)return out;
+    const add=n=>{if(n&&!out.includes(n))out.push(n);};
+    add(v.net);
+    if(Array.isArray(v.subject?.nets))for(const n of v.subject.nets)add(n);
+    if(v.xSignal){
+      const x=xsignals?.find?.(s=>s.name===v.xSignal);
+      if(x?.nets)for(const n of x.nets)add(n);
+      const xm=/\((.+?)\)$/.exec(v.title||"");
+      if(xm)for(const part of xm[1].split(" → "))add(part.trim());
+    }
+    if(v.what==="Intra-pair skew"||v.what==="Phase skew"){
+      const pm=/^Differential pair (.+?) \(/.exec(v.title||"");
+      const p=pm&&compiled?.pairs?.get?.(pm[1]);
+      if(p){add(p.positive);add(p.negative);}
+    }
+    const nm=/^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(v.title||"");
+    if(nm)add(nm[1]);
+    if(v.type==="smtToPlane"){
+      add(index?.byId?.get?.(v.otherId));
+      const padm=/^([^.\s]+\.[^.\s→]+)/.exec(v.title||"");
+      if(padm)add(index?.partPinNet?.get?.(padm[1]));
+    }
+    add(index?.byId?.get?.(v.id));
+    add(index?.byId?.get?.(v.otherId));
+    return out;
+  }
+  function expandNetClosure(doc,defs,compiled,rawNets,options={}){
+    const expanded=new Set();
+    for(const n of rawNets||[])if(n)expanded.add(n);
+    if(!expanded.size)return expanded;
+    const R=compiled,T=globalThis.WaffleTiming,X=globalThis.WaffleXSignals,L=globalThis.WaffleLength;
+    const hasMatch=R.byType.matchedLengths.length||R.byType.matchedDelays.length||R.byType.relativeDelay.length||R.pairs.size;
+    const hasXs=[...NET_TIMING_RULES].some(t=>R.byType[t].some(XS_SCOPE));
+    if(!hasMatch&&!hasXs)return expanded;
+    const names=options.boardNames??boardNets(doc,R.set);
+    const pairOf=n=>R.pairOfNet?.get?.(n)?.name;
+    let routingIndex,xsList,xsGroups;
+    const getXs=()=>{if(!xsList&&X?.list){routingIndex??=L?.routingIndex?.(doc,defs,{project:options.project});xsList=X.list(doc,routingIndex?.parts,options.project)||[];}return xsList||[];};
+    const getXsGroups=()=>{if(!xsGroups&&X?.ruleGroups){routingIndex??=L?.routingIndex?.(doc,defs,{project:options.project});xsGroups=X.ruleGroups(doc,R,routingIndex?.parts,options.project)||[];}return xsGroups||[];};
+    const mlGroups=R.byType.matchedLengths.some(r=>!XS_SCOPE(r))?matchedGroups(doc,{compiled:R,boardNames:names}):[];
+    const mdGroups=[];
+    if(R.byType.matchedDelays.some(r=>!XS_SCOPE(r))){
+      const byRule=new Map();
+      for(const net of names){
+        const i=R.byType.matchedDelays.findIndex(r=>!XS_SCOPE(r)&&r.m1({kind:"net",name:net,net,pair:pairOf(net)}));
+        if(i<0)continue;
+        const r=R.byType.matchedDelays[i];
+        let g=byRule.get(r.id);if(!g)byRule.set(r.id,g=[]);
+        g.push(net);
+      }
+      mdGroups.push(...byRule.values());
+    }
+    let changed=true;
+    for(let pass=0;pass<4&&changed;pass++){
+      changed=false;
+      const add=n=>{if(n&&!expanded.has(n)){expanded.add(n);changed=true;}};
+      for(const p of R.pairs.values())if(expanded.has(p.positive)||expanded.has(p.negative)){add(p.positive);add(p.negative);}
+      for(const g of mlGroups)if(g.nets.some(n=>expanded.has(n)))for(const n of g.nets)add(n);
+      for(const g of mdGroups)if(g.some(n=>expanded.has(n)))for(const n of g)add(n);
+      for(const r of R.byType.relativeDelay){
+        const xs2=T?.isXsDep?isXsDep(r.scope2Plan):hasXsDep(r.scope2Plan),xs1=hasXsDep(r.scopePlan);
+        const side2Xs=xs2||(xs1&&allScope(r.scope2)),side1Xs=xs1||(xs2&&allScope(r.scope));
+        const matchSide=(isXs,m,xsList)=>{
+          const hit=[],all=[];
+          if(isXs){for(const x of xsList)if(m({kind:"signal",name:x.name,net:x.nets?.[0]||"",xSignal:x.name})){all.push(...(x.nets||[]));if((x.nets||[]).some(n=>expanded.has(n)))hit.push(x);}}
+          else{for(const n of names)if(m({kind:"net",name:n,net:n,pair:pairOf(n)})){all.push(n);if(expanded.has(n))hit.push(n);}}
+          return {hit:hit.length>0,all};
+        };
+        const xsAll=side1Xs||side2Xs?getXs():null;
+        const s2=matchSide(side2Xs,r.m2,xsAll);
+        let s1=options.refs?matchSide(side1Xs,r.m1,xsAll):null;
+        if(s2.hit){if(!s1)s1=matchSide(side1Xs,r.m1,xsAll);for(const n of s1.all)add(n);for(const n of s2.all)add(n);}
+        else if(options.refs&&s1?.hit){for(const n of s2.all)add(n);}
+      }
+      if(hasXs||R.byType.matchedLengths.length){
+        for(const x of getXs())if((x.nets||[]).some(n=>expanded.has(n)))for(const n of x.nets||[])add(n);
+        for(const g of getXsGroups()){
+          if(g.members?.some(m=>(m.xs?.nets||m.nets||[]).some(n=>expanded.has(n))))
+            for(const m of g.members)for(const n of (m.xs?.nets||m.nets||[]))add(n);
+        }
+      }
+    }
+    return expanded;
+  }
+  function netSubDocument(doc,defs,netSet){
+    const items=[];
+    for(const i of doc?.items||[]){
+      if(!i)continue;
+      if(i.kind==="part"){
+        const kept={},pn=i.pinNets;
+        let hit=false;
+        if(pn)for(const [k,v] of Object.entries(pn))if(v&&netSet.has(v)){kept[k]=v;hit=true;}
+        if(!hit){const pads=defs?.get?.(i.def)?.footprint?.pads||[];hit=pads.some(p=>p.net&&netSet.has(p.net));}
+        if(hit)items.push(pn?{...i,pinNets:kept}:i);
+      }else if(i.net&&netSet.has(i.net))items.push(i);
+    }
+    return {...doc,items};
+  }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
@@ -2061,17 +2176,28 @@ globalThis.WaffleRules = (() => {
     const started=now(),set=options.compiled?.set??migrate(rules,options.legacyLabels),
       compiled=options.compiled??compile(set,{doc:scopeDoc,defs,project:options.project,explicit:rules!==source});
     let R=compiled;
+    const rawNetFilter=options.netFilter?new Set([...options.netFilter].filter(Boolean)):null;
+    const netSet=rawNetFilter?(options.expandNets===false?rawNetFilter:expandNetClosure(scopeDoc,defs,compiled,rawNetFilter,options)):null;
+    const NET_SKIP=new Set(["silkToSilk","silkToMask","componentHeight","componentClearance","dfaSpacing","modifiedPolygon","solderMaskSliver","fabricationTestpoint","assemblyTestpoint"]);
+    const baseTypes=options.types??(netSet?ORDER.filter(t=>!NET_SKIP.has(t)):ORDER);
     const mode=checkMode(options),excluded=scopeDoc.ruleCheckSelection?.[mode],
-      only=options.types||excluded?new Set((options.types??ORDER).filter(t=>!excluded?.includes(t))):null;
+      only=options.types||excluded||netSet?new Set(baseTypes.filter(t=>!excluded?.includes(t))):null;
     const active=t=>(!only||only.has(t))&&R.byType[t].length>0;
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],stats={candidates:0};
     if(excluded?.length&&mode==="batch")notes.push("Using the board's batch check selection (Design › Rules › Check Selection).");
+    let netIdx=null,xsAll=null;
+    const hasFilterHit=v=>!netSet||violationNets(v,netIdx??=itemNetIndex(scopeDoc),R,xsAll??=globalThis.WaffleXSignals?.list?.(scopeDoc,undefined,options.project)).some(n=>netSet.has(n));
     function flag(r,v){
+      if(netSet&&!hasFilterHit(v))return;
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
       if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
     }
     R.measurementIssues.clear();
-    const geo=options.geo??extract(doc,defs,(options.padSlots||active("sameNetClearance")) ? {padSlots:true} : undefined);
+    let netDoc=null;
+    const getNetDoc=()=>netDoc??=netSubDocument(doc,defs,netSet);
+    const pureNetWide=!!netSet&&ORDER.every(t=>!active(t)||NET_SCOPED_SET.has(t));
+    const extractDoc=pureNetWide&&!options.geo?getNetDoc():doc;
+    const geo=options.geo??extract(extractDoc,defs,(options.padSlots||active("sameNetClearance")) ? {padSlots:true} : undefined);
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -2086,7 +2212,7 @@ globalThis.WaffleRules = (() => {
     const outlineInk=active("boardOutlineClearance")&&R.byType.boardOutlineClearance.some(r=>r.includeOverlay);
     const legend=outlineInk||active("silkToMask") ? legendInk(doc,defs,options.project,geo.objects,!outlineInk) : noLegend();
     // Scopes that match nothing (full runs only: online DRC checks a part of the board).
-    const empty=options.scopes===false||options.types&&options.scopes!==true?[]:emptyScopes(doc,defs,R,geo,r=>ruleActive(set,r)&&CHECKED.has(r.type)&&!RIGID_FLEX.has(r.type),legend);
+    const empty=options.scopes===false||(options.types||netSet)&&options.scopes!==true?[]:emptyScopes(doc,defs,R,geo,r=>ruleActive(set,r)&&CHECKED.has(r.type)&&!RIGID_FLEX.has(r.type),legend);
     for(const e of empty)notes.push(coverageNote(e));
     const best=(map,key,v)=>{const p=map.get(key);if(!p||v.actual<p.actual)map.set(key,v);};
     const pairKey=(a,b)=>Math.min(a,b)*67108864+Math.max(a,b);
@@ -2095,7 +2221,7 @@ globalThis.WaffleRules = (() => {
       if(needsClearancePairs(CR)){
         const F=geo.copper.filter(f=>f.net),found=new Map(),reach=Math.max(...CR.map(clearanceMax));
         stats.candidates+=pairs(F,reach,(a,b)=>{
-          if(a.net===b.net||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
+          if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
           const r=R.clearanceRule(a,b);if(!r)return;
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
@@ -2129,6 +2255,7 @@ globalThis.WaffleRules = (() => {
     const IMP=globalThis.WaffleImpedance;
     const zText=(p,v)=>{const z=IMP?.solve?.({...p.geom,...v});return z?.ok?" · Z "+(v.s!=null?z.zdiff:z.z).toFixed(1)+" Ω (profile "+p.target+" Ω ±"+p.tolerance+" %)":"";};
     if(active("width"))for(const t of geo.tracks){
+      if(netSet&&!netSet.has(t.net))continue;
       const r=R.first("width",t);if(!r||!Number.isFinite(t.width))continue;
       // Rigid-flex: each substack the track runs through has its own profile values.
       const parts=r.impedanceProfile&&globalThis.WaffleRigidFlex?.stacksAlong?.(doc,t.points)||[{stack:null}];
@@ -2145,10 +2272,12 @@ globalThis.WaffleRules = (() => {
       else if(max!=null&&t.width-EPS>max)flag(r,{id:t.id,title:t.label,actual:t.width,required:max,limit:"max",at:t.at});
     }
     if(active("routingLayers"))for(const t of geo.tracks){
+      if(netSet&&!netSet.has(t.net))continue;
       const r=R.first("routingLayers",t);
       if(r&&r.excluded.includes(t.item.layer||"Top"))flag(r,{id:t.id,title:t.label,detail:"Layer "+layerLabel(t.item.layer||"Top")+" is not allowed for routing",at:t.at});
     }
     if(active("viaStyle"))for(const v of geo.vias){
+      if(netSet&&!netSet.has(v.net))continue;
       const {land,hole}=R.viaStyle(v),i=v.item;
       const test=(r,actual,min,max,what,field)=>{
         if(!r||!Number.isFinite(actual))return;
@@ -2281,14 +2410,16 @@ globalThis.WaffleRules = (() => {
     }
     if(active("short")||active("unrouted")){
       let conn=null;
+      const connDoc=netSet&&active("unrouted")&&!active("short")?getNetDoc():doc;
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
-      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(doc,defs,undefined,{airwires:active("unrouted"),project:options.project})||null;}
+      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
         if(active("short"))shortFlags(R,conn,flag);
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
         if(active("unrouted"))for(const a of conn.airwires){
+          if(netSet&&!netSet.has(a.net))continue;
           const r=R.first("unrouted",netSubject(a.net));
           if(r)flag(r,{id:a.fromId,otherId:a.toId,title:"Net "+a.net+" between "+a.fromLabel+" and "+a.toLabel,detail:"Un-routed connection",actual:a.distance,at:a.from,otherAt:a.to});
         }
@@ -2310,12 +2441,12 @@ globalThis.WaffleRules = (() => {
     if(active("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
     if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
     if(active("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
-    if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR)stats.candidates+=MR.drc(doc,defs,{geo,R,active,flag,notes,scopeDoc})||0;else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
+    if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR){const mrDoc=netSet?getNetDoc():doc,mrGeo=netSet&&!pureNetWide?{...geo,pads:geo.pads.filter(p=>p.net&&netSet.has(p.net)),tracks:geo.tracks.filter(t=>t.net&&netSet.has(t.net)),vias:geo.vias.filter(v=>v.net&&netSet.has(v.net))}:geo;stats.candidates+=MR.drc(mrDoc,defs,{geo:mrGeo,R,active,flag,notes,scopeDoc:netSet?mrDoc:scopeDoc})||0;}else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
     if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
     if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
-    if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText);
+    if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet);
     if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     let flexBoard=false;
@@ -2345,7 +2476,7 @@ globalThis.WaffleRules = (() => {
     const timing=xsActive||active("matchedLengths")||active("delay")||active("matchedDelays")||active("relativeDelay");
     const routingIndex=timing&&L ? L.routingIndex(doc,defs,{project:options.project}) : undefined;
     if(active("length")||active("matchedLengths")){
-      const lengths=globalThis.WaffleLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights}):null;
+      const lengths=globalThis.WaffleLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights,...(netSet?{nets:netSet}:null)}):null;
       if(!lengths)notes.push("Length checks need the length module (length-tuning.js).");
       else if(!boardThickness(doc))notes.push("Board thickness is unknown, so via heights use a 1.6 mm board.");
       if(lengths&&active("length"))for(const e of lengths.values()){
@@ -2366,8 +2497,8 @@ globalThis.WaffleRules = (() => {
       }
     }
     // Propagation Delay, Matched Delays and Relative Delay (timing-vision.js): delays from the layer stack.
-    if(active("delay")||active("matchedDelays")||active("relativeDelay")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project});else notes.push("Delay checks need the timing module (timing-vision.js).");}
-    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
+    if(active("delay")||active("matchedDelays")||active("relativeDelay")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project,filterNets:netSet});else notes.push("Delay checks need the timing module (timing-vision.js).");}
+    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes,filterNets:netSet});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(active("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
@@ -2378,13 +2509,14 @@ globalThis.WaffleRules = (() => {
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
-    if(globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
-    if(!active("componentClearance")&&mode!=="online"&&(!options.scopeDoc||options.scopeDoc===doc)&&(!only||only.has("componentClearance"))&&globalThis.WaffleCollision3D?.hasEnclosure?.(doc,{enclosure:options.enclosure})){
+    if(!netSet&&globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
+    if(!netSet&&!active("componentClearance")&&mode!=="online"&&(!options.scopeDoc||options.scopeDoc===doc)&&(!only||only.has("componentClearance"))&&globalThis.WaffleCollision3D?.hasEnclosure?.(doc,{enclosure:options.enclosure})){
       const encRow=WaffleCollision3D.drcEnclosure(doc,defs,{flag,tallies,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});
       if(encRow)summary.push(encRow);
     }
     const total=summary.reduce((n,r)=>n+r.count,0);
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,emptyScopes:empty,
+      ...(netSet?{checkedNets:[...netSet]}:null),
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};
   }
   // Board Outline Clearance: copper and opted-in overlay ink against the outer
@@ -2439,7 +2571,7 @@ globalThis.WaffleRules = (() => {
     });
     for(const {rule,...v} of worst.values())flag(rule,v);
   }
-  function diffPairCheck(geo,R,flag,board,zText){
+  function diffPairCheck(geo,R,flag,board,zText,netSet){
     const byNet=new Map(),strictCrossing=globalThis.WaffleGeometry.strictCrossing;
     // At this magnitude in mm, endpoint projection rounds by far less than EPS.
     const boundsLimitMm=1e6;
@@ -2450,6 +2582,7 @@ globalThis.WaffleRules = (() => {
         if(pieces)for(const q of pieces)list.push({t,a:q.a,b:q.b,w:t.width,layer:t.item.layer||"Top",stack:q.stack});
         else list.push({t,a,b,w:t.width,layer:t.item.layer||"Top",stack:null});}}
     for(const p of R.pairs.values()){
+      if(netSet&&!netSet.has(p.positive)&&!netSet.has(p.negative))continue;
       const P=byNet.get(p.positive)||[],N=byNet.get(p.negative)||[];if(!P.length&&!N.length)continue;
       const rulesByLayer=new Map();
       const ruleAt=(layer,stack)=>{
@@ -4423,7 +4556,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,BATCH_ONLY,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit}};

@@ -432,7 +432,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair", "route-gloss", "route-retrace", "route-gloss-effort");
   on({pcb: ["WaffleRouter"]}, "route");
   on(["WaffleRouter"], "route-corridor");
-  register("WaffleDRCView", {scripts: ["packages/drc/drc-online.js", "packages/drc/drc-view.js", "packages/drc/drc-certs.js"], deps: ["WaffleChecks", "WaffleEditSummary"]}, ["drc-online", "drc-clear", "drc-waivers"]);
+  register("WaffleDRCView", {scripts: ["packages/drc/drc-online.js", "packages/drc/drc-view.js", "packages/drc/drc-certs.js"], deps: ["WaffleChecks", "WaffleEditSummary"]}, ["drc-online", "drc-check-net", "drc-clear", "drc-waivers"]);
   on(["WaffleDRCView", "WaffleDRC", "WaffleRuleSets"], "drc");
   on(["WaffleRuleSets"], "rule-sets");
   on(["WaffleViaStubs"], "via-stubs");
@@ -969,9 +969,9 @@ globalThis.WaffleLazy = (() => {
     WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],
     WaffleInsightsUI: [["tools", "insights-panel", "List Design Insights", {after: "drc-prev"}], ["tools", "insights-next", "Next Insight", {after: "insights-panel"}],
       ["tools", "insights-prev", "Previous Insight", {after: "insights-next"}], ["view", "insights-markers", "Design Insights", {after: "minimap", checkable: true, checked: true}]],
-    WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: true, scope: "pcb"}], ["tools", "drc-clear", "Clear DRC Markers", {after: "drc-online"}],
-      ["tools", "drc-waivers", "DRC Waivers…", {after: "drc-clear", scope: "pcb"}], ["tools", "drc-next", "Next Violation", {after: "drc-waivers", scope: "pcb"}],
-      ["tools", "drc-prev", "Previous Violation", {after: "drc-next", scope: "pcb"}]],
+    WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: true, scope: "pcb"}], ["tools", "drc-check-net", "Run DRC on Net", {after: "drc-online", scope: "pcb"}],
+      ["tools", "drc-clear", "Clear DRC Markers", {after: "drc-check-net"}], ["tools", "drc-waivers", "DRC Waivers…", {after: "drc-clear", scope: "pcb"}],
+      ["tools", "drc-next", "Next Violation", {after: "drc-waivers", scope: "pcb"}], ["tools", "drc-prev", "Previous Violation", {after: "drc-next", scope: "pcb"}]],
     WafflePalette: [["edit", "goto-object", "Jump to Object…", {after: "select-all"}],
       ["edit", "goto-location", "Jump to Location…", {after: "goto-object"}]],
     WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],

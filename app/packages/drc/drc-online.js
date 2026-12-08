@@ -14,7 +14,147 @@ globalThis.WaffleDRCOnline = (() => {
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
   // shows its marker without another edit.
+  const NET_SCOPED_FALLBACK = ["unrouted", "length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"];
   const COPPER_TYPES = new Set(["polygonConnect", "returnPath", "creepage"]);
+  const PAIRS = "diffPairsRouting", pairWideFinding = v => v.type === PAIRS && !v.check;
+  const now = () => globalThis.performance?.now?.() ?? Date.now();
+  const E = () => globalThis.WaffleEditSummary;
+  const itemExtent = (item, doc, defs) => {
+    if (!item) return null;
+    try { const b = E()?.facts?.(item, doc, defs)?.box?.("extent"); if (b) return b; } catch {}
+    if (C?.itemBox) { const b = C.itemBox(item, defs); if (b) return b; }
+    if (Array.isArray(item.points)) return polyBounds(item.points);
+    return Number.isFinite(item.x) ? [item.x, item.y, item.x, item.y] : null;
+  };
+  const pairOfItem = (compiled, item) => item?.kind === "track" ? compiled.pairOfNet?.get?.(item.net)?.name : undefined;
+  // Shared local-neighborhood rule evaluation for BOTH incremental committed updates and pre-commit drag previews.
+  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, skipClearance = false, hasDeletion = false, limit = Infinity}) {
+    if (!partIds.size || !runTypes.length) return {violations: [], runSet: new Set(), touches: () => false, skip: skipClearance};
+    let effective = runTypes;
+    if (R().rulesReadingKinds && items.length && !hasDeletion) {
+      const kinds = new Set();
+      for (const it of items) if (it?.kind) kinds.add(it.kind);
+      if (kinds.size) effective = R().rulesReadingKinds(effective, kinds);
+    }
+    const reach = reachOf(rules);
+    let near = nearBoxes;
+    if (near.length > 16) near = [near.reduce((u, b) => C.union(u, b), null)];
+    const drop = near.map(b => C.grow(b, reach)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
+    const sub = {...doc, items};
+    const runSet = new Set(effective);
+    const r = effective.length ? R().drc(sub, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit}) : {violations: []};
+    const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
+    return {violations: r.violations, runSet, touches, skip: skipClearance};
+  }
+  // Read-only candidate lookup: uses committed spatial index when present or builds/reuses an ephemeral one without mutating engine state.
+  function previewNeighbors(previewDoc, defs, search, partIds, overlayMap, hiddenSet, opts = {}) {
+    let boxes = opts.boxes || opts.boxIndex?.boxes || null;
+    let index = boxes ? opts.boxIndex?.index || spatialPicks.get(boxes) : null;
+    if (!boxes || !index) {
+      const spatial = globalThis.WaffleSpatial;
+      boxes = boxes || new Map();
+      for (const item of previewDoc.items) if (!boxes.has(item.id)) boxes.set(item.id, itemExtent(item, previewDoc, defs));
+      if (spatial) index = spatial.create([...boxes.keys()], id => boxes.get(id), 2);
+      if (opts.boxIndexSink) opts.boxIndexSink({boxes, index});
+    }
+    const wanted = new Set(partIds);
+    if (index) {
+      for (const q of search) for (const id of index.query(q)) if (!hiddenSet?.has(id) || overlayMap.has(id)) wanted.add(id);
+    } else {
+      for (const item of previewDoc.items) {
+        if (hiddenSet?.has(item.id) && !overlayMap.has(item.id)) continue;
+        const b = boxes.get(item.id) ?? itemExtent(item, previewDoc, defs);
+        if (search.some(q => C.overlaps(b, q))) wanted.add(item.id);
+      }
+    }
+    if (opts.order) return opts.order.pick(wanted).map(i => overlayMap.get(i.id) || i).concat([...overlayMap.values()].filter(i => !opts.order.has(i.id)));
+    const items = [], seen = new Set();
+    for (const item of previewDoc.items) {
+      if (!wanted.has(item.id)) continue;
+      seen.add(item.id);
+      items.push(overlayMap.get(item.id) || item);
+    }
+    for (const [id, item] of overlayMap) if (!seen.has(id) && wanted.has(id)) items.push(item);
+    return items;
+  }
+  const hasDynamicScope = compiled => {
+    const d = compiled?.dependencies;
+    return !d || d.has("relation:member") || d.has("relation:room") || d.has("geometry:box") || d.has("field:layer");
+  };
+  // Shared net-wide finding splice helper for incremental edits, rule edits, and per-net checks.
+  function spliceNetWide(doc, currentList, newList, checkedNets, typesSet, prevIdx, compiled, project) {
+    const xsList = globalThis.WaffleXSignals?.list?.(doc, undefined, project);
+    const stale = v => (!typesSet || typesSet.has(v.type)) && R().violationNets(v, prevIdx, compiled, xsList).some(n => checkedNets.has(n));
+    return (currentList || []).filter(v => !stale(v)).concat(typesSet ? newList.filter(v => typesSet.has(v.type)) : newList);
+  }
+  // Pre-commit online DRC for dragged/pushed items at transient preview coordinates. Never mutates committed engine state or doc.
+  function evaluatePreview(doc, defs, rules, dragInfo = {}, opts = {}) {
+    const t0 = now();
+    if (!doc || doc.kind !== "pcb" || !R()) return {violations: opts.baseViolations || [], local: [], touchedIds: new Set(), mode: "preview", ms: 0};
+    const project = opts.project ?? dragInfo.project ?? null;
+    const rulesObj = rules ?? R().stored?.(doc, project) ?? R().defaults();
+    const hiddenSet = dragInfo.hidden ? (dragInfo.hidden instanceof Set ? dragInfo.hidden : new Set(dragInfo.hidden)) : null;
+    const pushed = dragInfo.pushed || [], dragItems = dragInfo.items || [];
+    const overlayMap = new Map();
+    for (const i of dragItems) if (i?.id) overlayMap.set(i.id, i);
+    for (const i of pushed) if (i?.id) overlayMap.set(i.id, i);
+    const partIds = new Set([...overlayMap.keys(), ...(hiddenSet || [])]);
+    if (!partIds.size) return {violations: opts.baseViolations || [], local: [], touchedIds: partIds, mode: "preview", ms: 0};
+    const previewItems = pushed.length || hiddenSet?.size ? (() => {
+      const seen = new Set(), out = [];
+      for (const item of doc.items) {
+        if (hiddenSet?.has(item.id) && !overlayMap.has(item.id)) continue;
+        const rep = overlayMap.get(item.id);
+        if (rep) seen.add(item.id);
+        out.push(rep || item);
+      }
+      for (const [id, item] of overlayMap) if (!seen.has(id)) out.push(item);
+      return out;
+    })() : doc.items;
+    const previewDoc = previewItems === doc.items ? doc : {...doc, items: previewItems};
+    const compiled = opts.compiled && !opts.compiled.diagnostics?.length && !opts.recompile && !pushed.length && !hiddenSet?.size && !hasDynamicScope(opts.compiled)
+      ? opts.compiled : R().compiled(previewDoc, {rules: rulesObj, defs, project});
+    const allTypes = (opts.types || R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && R().checkSelected(previewDoc, t, onlineMode) && !opts.capped?.has?.(t));
+    const nearBoxes = [];
+    for (const id of partIds) {
+      const oldBox = dragInfo.oldBoxes?.get?.(id) ?? opts.boxes?.get?.(id);
+      if (oldBox) nearBoxes.push(oldBox);
+      const liveItem = overlayMap.get(id);
+      if (liveItem) { const cur = itemExtent(liveItem, previewDoc, defs); if (cur) nearBoxes.push(cur); }
+    }
+    const reach = reachOf(rulesObj);
+    const searchSrc = nearBoxes.length > 16 ? [nearBoxes.reduce((u, b) => C.union(u, b), null)] : nearBoxes;
+    const search = searchSrc.filter(Boolean).map(b => C.grow(b, 2 * reach));
+    const items = previewNeighbors(previewDoc, defs, search, partIds, overlayMap, hiddenSet, {
+      boxes: opts.boxes, order: opts.order, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink
+    });
+    const evalTypes = allTypes.filter(t => t !== PAIRS);
+    const ev = evaluateLocalRegion({
+      doc: previewDoc, defs, rules: rulesObj, compiled, project, nearBoxes, partIds, items, runTypes: evalTypes,
+      hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), limit: opts.limit ?? Infinity
+    });
+    let pairViolations = [], touchedPairs = null;
+    if (allTypes.includes(PAIRS) && !opts.capped?.has?.(PAIRS) && compiled.pairs?.size) {
+      touchedPairs = new Set();
+      for (const id of partIds) {
+        const pn = pairOfItem(compiled, overlayMap.get(id)) ?? opts.pairTracks?.of?.get?.(id);
+        if (pn != null) touchedPairs.add(pn);
+      }
+      if (touchedPairs.size) {
+        const pItems = previewDoc.items.filter(i => { const pn = pairOfItem(compiled, i); return pn != null && touchedPairs.has(pn); });
+        const pr = R().drc({...previewDoc, items: pItems}, defs, rulesObj, {compiled, scopeDoc: previewDoc, project, types: [PAIRS], checkMode: "online", limit: opts.limit ?? Infinity});
+        pairViolations = pr.violations.filter(pairWideFinding);
+      }
+    }
+    const base = opts.baseViolations || [];
+    const freshLocal = ev.violations.filter(v => ev.touches(v) && !pairWideFinding(v)).concat(pairViolations);
+    const ofPair = v => pairOfItem(compiled, overlayMap.get(v.id)) ?? opts.pairTracks?.of?.get?.(v.id) ?? opts.pairTracks?.of?.get?.(v.otherId);
+    const violations = base.filter(v => {
+      if (pairWideFinding(v)) return !(touchedPairs && touchedPairs.has(ofPair(v)));
+      return !(ev.touches(v) && (ev.runSet.has(v.type) || v.type === "clearance"));
+    }).concat(freshLocal);
+    return {violations, local: freshLocal, touchedIds: partIds, mode: "preview", ms: now() - t0};
+  }
   // ------------------------------------------------------------------ online engine
   // Standalone object signature includes every authored field read by rule scopes.
   function signature(i) {return JSON.stringify(i) ?? "";}
@@ -332,7 +472,6 @@ globalThis.WaffleDRCOnline = (() => {
       if (boxes) for (const item of doc.items) boxes.set(item.id,boxes.has(item.id) ? null : bounds(item));
       return {boxes};
     }
-    const E = () => globalThis.WaffleEditSummary;
     // The journal the engine reads its changes from, with the engine's position in it: the caller's
     // (hint.reader, else hint.journal: the undo store, or a worker's mirror) when it can place this board,
     // else one the engine keeps itself.
@@ -421,7 +560,6 @@ globalThis.WaffleDRCOnline = (() => {
     // diffPairCheck), so those findings are made from every track of the pair's two nets together, never
     // from the objects near an edit. Its impedance findings (impedance-checks.js, with a `check`) are
     // made near an edit, as the other types'.
-    const PAIRS = "diffPairsRouting", pairWideFinding = v => v.type === PAIRS && !v.check;
     // The tracks of each pair (by its name) and the pair of each such track, read with a full check and
     // kept: an edit moves the tracks it changed (pairWide).
     const pairOf = (compiled, item) => item?.kind === "track" ? compiled.pairOfNet.get(item.net)?.name : undefined;
@@ -436,14 +574,22 @@ globalThis.WaffleDRCOnline = (() => {
     }
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
-      const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc),checkMode:"online", limit:LIMIT, ...(c ? {connections:c} : null)});
+      const c = hint?.connections ?? connections(doc, defs, hint);
+      let cachedConn;
+      const lazyConn = c ? () => (cachedConn ??= typeof c === "function" ? c() : c) : undefined;
+      const r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc),checkMode:"online", limit:LIMIT, ...(lazyConn ? {connections:lazyConn} : null)});
       const geometry = hint?.geometry;
       const plane = planeKeeper(doc, defs);
+      const nwTypes = (R().NET_SCOPED_TYPES || NET_SCOPED_FALLBACK).filter(t => compiled.byType[t]?.length > 0 && R().checkSelected(doc, t, onlineMode));
+      const nw = hint?.netWide !== false && nwTypes.length
+        ? R().drc(doc, defs, rules, {compiled, project: hint?.project, types: nwTypes, checkMode: "online", limit: LIMIT, ...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations
+        : [];
+      const netIndex = R().itemNetIndex ? R().itemNetIndex(doc) : null;
       state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, reader, issues:compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision:geometry?.revision, floor:hint?.floor,
-        violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null, plane, planeSig:plane.text(), order:boardOrder(doc), capped:overCap(r.rules, doc), pairs:pairTracks(doc, compiled),
+        violations:r.violations, netWide:nw, netIndex, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null, plane, planeSig:plane.text(), order:boardOrder(doc), capped:overCap(r.rules, doc), pairs:pairTracks(doc, compiled),
         content:hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null};
       keepScan();
-      return {violations:r.violations, complete:r.complete, mode:"full", why, ms:now() - t0, dirty:doc.items.length};
+      return {violations:r.violations, netWide:state.netWide, complete:r.complete, mode:"full", why, ms:now() - t0, dirty:doc.items.length};
     }
     // Clearance between copper of different nets from margin certificates (drc-certs.js), when the
     // store is built (idle, after the first check: buildStore): a rule edit is answered by arithmetic on
@@ -472,8 +618,10 @@ globalThis.WaffleDRCOnline = (() => {
         for (const [type,rs] of Object.entries(view.byType)) if (rs.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       }
       for (const t of changed) if (!SELF.has(t)) return null;
+      const nwSet = new Set(R().NET_SCOPED_TYPES || NET_SCOPED_FALLBACK);
       const local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
-      let list = state.violations, store = state.certs, fromStore = null;
+      const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
+      let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
       if (run.has("clearance") && store && !compiled.diagnostics.some(d=>d.type==="clearance")) {
         const s = store.setRules(rules), kept = !s.rebuild && store.relabel(list.filter(v => v.type === "clearance" && !CERTS().isPair(v)));
         if (kept) {fromStore = store.violations().concat(kept); run.delete("clearance");} else state.certs = store = null;
@@ -484,16 +632,16 @@ globalThis.WaffleDRCOnline = (() => {
         for (const t of run) state.capped.delete(t);
         for (const t of overCap(r.rules, doc)) state.capped.add(t);
       }
+      if (nwRun.length) {
+        const nr = R().drc(doc, defs, rules, {compiled, project, types: nwRun, checkMode: "online", limit: LIMIT, scopes: false});
+        const rSet = new Set(nwRun);
+        nwList = nwList.filter(v => !rSet.has(v.type)).concat(nr.violations);
+      }
       if (fromStore) list = list.filter(v => v.type !== "clearance").concat(fromStore);
-      state.violations = list; state.rulesObj = rules; state.compiled = compiled;
+      state.violations = list; state.netWide = nwList; state.rulesObj = rules; state.compiled = compiled;
       if (compiled.diagnostics.some(d=>d.type==="clearance")) state.certs = null;
       return {types:[...changed], store:!!fromStore};
     }
-    const now = () => globalThis.performance?.now?.() ?? Date.now();
-    // hint (optional): {from, to, outer, reader | journal, ids, items}. reader (else journal) is the
-    // journal the engine reads the edits since its last pass from; without one the board is compared
-    // with what the engine last saw of it: the objects in ids when from is where the last check left
-    // off, else every object.
     // opts.timeRemaining (optional, an idle deadline's): a large edit is re-checked in parts until it
     // runs low (at least one part); the result is then mode "partial" with `pending` parts left, and the
     // next update continues. Without it every part runs.
@@ -625,6 +773,9 @@ globalThis.WaffleDRCOnline = (() => {
         return violations;
       };
       const edited = editedObjects(doc,hint,delta,S), {dirty} = edited, {boxes} = state;
+      const prevNetIndex = state.netIndex ?? (R().itemNetIndex ? R().itemNetIndex(doc) : null);
+      const touchedNets = new Set(state.pendingNets || []);
+      if (dirty.size && S?.nets) for (const n of S.nets) if (n) touchedNets.add(n);
       let changedItems = edited.items;
       // The rule scopes (rules.js membership, through the summary): asked on every pass, so the table
       // follows each position the engine reads and an answer covers the edits since the pass before.
@@ -657,10 +808,15 @@ globalThis.WaffleDRCOnline = (() => {
       const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations);
+        if (copperChanged && hint?.netWide !== false && R().checkSelected(doc, "unrouted", onlineMode) && state.compiled.byType.unrouted?.length) {
+          const nwConn = typeof (hint?.connections ?? connections(doc, defs, hint)) === "function" ? (hint?.connections ?? connections(doc, defs, hint))() : hint?.connections;
+          const ur = R().drc(doc, defs, rules, {compiled: state.compiled, project: hint?.project, types: ["unrouted"], checkMode: "online", limit: LIMIT, ...(nwConn ? {connections: nwConn} : null), scopes: false});
+          state.netWide = (state.netWide || []).filter(v => v.type !== "unrouted").concat(ur.violations);
+        }
         Object.assign(state, deps, {at, lib:defs, revision:geometry?.revision, floor:hint?.floor});
         if (copperChanged || rulesRun) state.issues = state.compiled.measurementIssues.size;
         advance(); keepScan();
-        return {violations:state.violations, mode:rulesRun ? "rules" : copperChanged ? "copper" : "none", ms:now()-t0,
+        return {violations:state.violations, netWide:state.netWide || [], mode:rulesRun ? "rules" : copperChanged ? "copper" : "none", ms:now()-t0,
           dirty:0, tracked, ...(rulesRun ? {rules:rulesRun} : null)};
       }
       if (!tracked && dirty.size > Math.max(maxDirty, doc.items.length * .25)) return rebuild("large edit");
@@ -698,27 +854,20 @@ globalThis.WaffleDRCOnline = (() => {
           for (const id of part) wanted.add(id);
           items = state.order.pick(wanted);
         }
-        const sub = {...doc, items};
+        const subItems = items;
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
-        let runTypes = skip ? noClear : local;
-        // Skip rules declaring explicit `reads` kinds when no deleted items are involved and
-        // neither the edited objects nor their local neighbourhood contain any kind those rules read.
+        const skip = !!store && !subItems.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
+        const runTypes = skip ? noClear : local;
         const hasDeletion = [...part].some(id => !changedItems?.get?.(id));
-        if (R().rulesReadingKinds && items.length && !hasDeletion) {
-          const kinds = new Set();
-          for (const it of items) if (it?.kind) kinds.add(it.kind);
-          for (const id of part) { const it = changedItems?.get?.(id); if (it?.kind) kinds.add(it.kind); }
-          if (kinds.size) runTypes = R().rulesReadingKinds(runTypes, kinds);
-        }
-        const runSet = new Set(runTypes);
-        const r = runTypes.length ? R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:runTypes,checkMode:"online", limit:LIMIT}) : {violations:[]};
+        const ev = evaluateLocalRegion({
+          doc, defs, rules, compiled: state.compiled, project: hint?.project,
+          nearBoxes: near, partIds: part, items: subItems, runTypes, skipClearance: skip, hasDeletion, limit: LIMIT
+        });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
-        const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
-        violations = violations.filter(v => !touches(v) || !runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance") || pairWideFinding(v)).concat(r.violations.filter(v => touches(v) && !pairWideFinding(v)));
-        checked += items.length;
+        violations = violations.filter(v => !ev.touches(v) || !ev.runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
+          (skip && v.type === "clearance") || pairWideFinding(v)).concat(ev.violations.filter(v => ev.touches(v) && !pairWideFinding(v)));
+        checked += subItems.length;
         partMs = Math.max(partMs * .5, now() - tp);
       }
       if (store && all.includes("clearance")) {
@@ -729,24 +878,40 @@ globalThis.WaffleDRCOnline = (() => {
           : violations.filter(v => !isPair(v)).concat(store.violations());
       }
       const left = k < parts.length ? parts.slice(k) : null;
+      let conn = null;
       if (whole) {
-        const conn = typeof whole === "function" ? whole() : whole;
+        conn = typeof whole === "function" ? whole() : whole;
         violations = violations.filter(v => v.type !== "short").concat(R().shortFindings(doc, defs, rules, conn, {compiled:state.compiled, project:hint?.project, limit:LIMIT}));
       }
       if (copperChanged && !left) violations = refreshCopper(violations);
       if (all.includes(PAIRS) && !state.capped.has(PAIRS)) violations = pairWide(violations, dirty);
       if (!left) violations = boardWide(violations);
-      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, at, issues:state.compiled.measurementIssues.size,
+      let netWide = state.netWide || [], checkedNets = null;
+      if (!left && hint?.netWide !== false && (touchedNets.size || copperChanged)) {
+        const nwTypes = (R().NET_SCOPED_TYPES || NET_SCOPED_FALLBACK).filter(t => state.compiled.byType[t]?.length > 0 && R().checkSelected(doc, t, onlineMode));
+        if (nwTypes.length && touchedNets.size) {
+          const expanded = R().expandNetClosure ? R().expandNetClosure(doc, defs, state.compiled, touchedNets, {project: hint?.project}) : touchedNets;
+          checkedNets = [...expanded];
+          const evalNets = R().expandNetClosure ? R().expandNetClosure(doc, defs, state.compiled, expanded, {project: hint?.project, refs: true}) : expanded;
+          const nwDoc = R().netSubDocument ? R().netSubDocument(doc, defs, evalNets) : {...doc};
+          const nwConn = conn || (hint?.connections && typeof hint.connections !== "function" ? hint.connections : null);
+          const nw = R().drc(nwDoc, defs, rules, {compiled: state.compiled, scopeDoc: doc, project: hint?.project, types: nwTypes, netFilter: expanded, expandNets: false, checkMode: "online", limit: LIMIT, ...(nwConn ? {connections: nwConn} : null), scopes: false});
+          netWide = spliceNetWide(doc, netWide, nw.violations, expanded, null, prevNetIndex, state.compiled, hint?.project);
+        }
+      }
+      const nextNetIndex = !left && R().itemNetIndex ? R().itemNetIndex(doc) : prevNetIndex;
+      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, netWide, netIndex:nextNetIndex, pendingNets: left ? touchedNets : null, at, issues:state.compiled.measurementIssues.size,
         copper:left ? state.copper : deps.copper, pending:left, certs:store, revision:geometry?.revision, floor:hint?.floor};
       advance(); keepScan();
       const ms = now() - t0;
-      return {violations, mode:left ? "partial" : "incremental", ms, dirty:parts.reduce((n, p) => n + p.length, 0),
+      return {violations, netWide, ...(checkedNets ? {checkedNets} : null), mode:left ? "partial" : "incremental", ms, dirty:parts.reduce((n, p) => n + p.length, 0),
         checked, layers:(delta?.items ?? delta)?.layers, overBudget:ms > budget, tracked, ...(left ? {pending:parts.length-k} : null)};
     }
     // Project the batch findings into online marker types, and seed the live engine when needed.
     // batchOptions.reader (else .journal): the journal the engine reads later edits from (as update's hint).
     function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
       const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type));
+      const nwKeep = new Set(R().NET_SCOPED_TYPES || NET_SCOPED_FALLBACK), netWide = violations.filter(v => nwKeep.has(v.type));
       // A batch can omit online-only checks. The next online pass must check the whole board.
       if (batchOptions?.seedOnline === false || geometry === null || [...keep].some(t=>!R().checkSelected(doc,t,batchOptions))) {
         state = null;return local;
@@ -768,7 +933,7 @@ globalThis.WaffleDRCOnline = (() => {
       // (The compile may be one another check already ran, with its own measurement issues: the seed
       // counts none, and the next pass reads them from its own run.)
       state = {rulesSig, rulesObj:rules, lib:defs, compiled, reader, issues:0, ...deps,
-        ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), plane, planeSig:plane.text(), order:boardOrder(doc),
+        ...index, violations:local, netWide, netIndex: R().itemNetIndex ? R().itemNetIndex(doc) : null, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), plane, planeSig:plane.text(), order:boardOrder(doc),
         capped:overCap(batchOptions?.summary, doc, Math.min(LIMIT, batchOptions?.limit ?? 2000)), pairs:pairTracks(doc, compiled)};
       keepScan();
       return state.violations;
@@ -798,7 +963,32 @@ globalThis.WaffleDRCOnline = (() => {
       st.certs = store;
       return store;
     }
-    return {update, seed, seeded:()=>state !== null, readsLength:()=>state?.compiled?.dependencies.has("field:length"), reset() {state = null;}, violations:() => state?.violations || [], types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
+    function preview(doc, defs, rules, dragInfo, pvOpts = {}) {
+      const sameDoc = state && state.doc === doc;
+      return evaluatePreview(doc, defs, rules, dragInfo, {
+        ...(sameDoc ? {baseViolations: state.violations, boxes: state.boxes, order: state.order, compiled: state.compiled, capped: state.capped, pairTracks: state.pairs, project: state.project} : null),
+        ...pvOpts
+      });
+    }
+    function checkNets(doc, defs, rules, nets, nwOpts = {}) {
+      const targetNets = typeof nets === "string" ? [nets] : [...(nets || [])].filter(Boolean);
+      const project = nwOpts.project ?? (state?.doc === doc ? state.project : null);
+      const r = globalThis.WaffleDRC?.checkNets
+        ? globalThis.WaffleDRC.checkNets(doc, defs, rules, targetNets, {...nwOpts, project})
+        : R().drc(doc, defs, rules, {...nwOpts, project, netFilter: targetNets, scopes: false});
+      if (state && state.doc === doc && nwOpts.updateNetWide !== false && r.checkedNets?.length) {
+        const checkedSet = new Set(r.checkedNets), nwSet = new Set(R().NET_SCOPED_TYPES || NET_SCOPED_FALLBACK);
+        const updatedTypes = nwOpts.types ? new Set(nwOpts.types.filter(t => nwSet.has(t))) : nwSet;
+        if (updatedTypes.size) {
+          state.netWide = spliceNetWide(doc, state.netWide, r.violations, checkedSet, updatedTypes, state.netIndex ?? R().itemNetIndex?.(doc), state.compiled, project);
+          if (R().itemNetIndex) state.netIndex = R().itemNetIndex(doc);
+        }
+      }
+      return {...r, ...(state?.doc === doc ? {netWide: state.netWide || []} : null)};
+    }
+    return {update, seed, seeded:()=>state !== null, readsLength:()=>state?.compiled?.dependencies.has("field:length"), reset() {state = null;},
+      violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
+      types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,
       // What the engine keeps of the board, for a test to compare with a fresh engine's: each object's extent.
       extents:() => state?.boxes || null};
@@ -811,5 +1001,5 @@ globalThis.WaffleDRCOnline = (() => {
     return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
-  return {create:online,signature,snapshots,reachOf,pick,pourSteps,NET_WIDE,planeState,planeKeeper,boardOrder};
+  return {create:online,preview:evaluatePreview,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,NET_WIDE,planeState,planeKeeper,boardOrder};
 })();
