@@ -10,9 +10,13 @@ import subprocess
 import sys
 
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+APP_ROOT = HERE.parent
 NATIVE = APP_ROOT / "native"
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(NATIVE))
+from pipe_io import write_parts
 MAX_REPLY = (512 << 20) * 4 // 3 + (4 << 20)
 
 
@@ -49,36 +53,7 @@ def is_folder_selection(path):
 
 
 def _write_line(stream, payload):
-    """Write payload + newline using Unix writev(2) without copying large JSON frames."""
-    if hasattr(os, "writev"):
-        try:
-            stream.flush()
-            fd = stream.fileno()
-        except (AttributeError, OSError):
-            fd = -1
-        if fd >= 0:
-            views = [memoryview(payload), memoryview(b"\n")]
-            while views:
-                try:
-                    written = os.writev(fd, views)
-                except InterruptedError:
-                    continue
-                if written <= 0:
-                    raise OSError("Short vectored write made no progress.")
-                next_views = []
-                skip = written
-                for view in views:
-                    n = len(view)
-                    if skip >= n:
-                        skip -= n
-                        continue
-                    next_views.append(view[skip:] if skip else view)
-                    skip = 0
-                views = next_views
-            return
-    stream.write(payload)
-    stream.write(b"\n")
-    stream.flush()
+    write_parts(stream, (payload, b"\n"))
 
 
 class PipeFolder:
@@ -176,20 +151,13 @@ class FolderFiles:
         read_set = {}
 
         def read(path):
-            if self.pipe:
-                result = self.pipe.call("read", lease=lease, paths=[path])
-                files = result["files"]
-                if len(files) != 1 or files[0]["path"] != path:
-                    raise FolderError("The native host omitted project member " + path + ".")
-                row = files[0]
-                raw = base64.b64decode(row["data"], validate=True)
-            else:
-                result = self.native_call(self.native.read, lease, [path], raw=True)
-                files = result["files"]
-                if len(files) != 1 or files[0]["path"] != path:
-                    raise FolderError("The native host omitted project member " + path + ".")
-                row = files[0]
-                raw = row["data"]
+            result = (self.pipe.call("read", lease=lease, paths=[path]) if self.pipe else
+                      self.native_call(self.native.read, lease, [path], raw=True))
+            files = result["files"]
+            if len(files) != 1 or files[0]["path"] != path:
+                raise FolderError("The native host omitted project member " + path + ".")
+            row = files[0]
+            raw = base64.b64decode(row["data"], validate=True) if self.pipe else row["data"]
             digest = hashlib.sha256(raw).hexdigest()
             if len(raw) != row["length"] or digest != row["sha256"] or read_set.setdefault(path, digest) != digest:
                 raise FolderError("The saved project member changed during the read: " + path, "conflict", [path])

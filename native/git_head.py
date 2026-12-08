@@ -552,8 +552,7 @@ class ProjectHistory:
         # file bytes. Git writes the blob straight into the host's pipe. The
         # consumer checks the declared length and validates the project once.
         if output is not None:
-            output.write(json.dumps({**info, "size": size}, ensure_ascii=True).encode("ascii")+b"\n")
-            output.flush()
+            _write_parts(output, (json.dumps({**info, "size": size}, ensure_ascii=True).encode("ascii"), b"\n"))
             self.git(command, failed, output=output)
             return None
         data = self.git(command, failed, max_output=size)
@@ -2061,6 +2060,9 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     return result
 
 
+_MAX_IOV = 64
+
+
 def _write_parts(output, parts):
     """Write discontiguous buffers with Unix writev(2) on real file descriptors."""
     views = [memoryview(p) for p in parts if p]
@@ -2074,8 +2076,9 @@ def _write_parts(output, parts):
             fd = -1
         if fd >= 0:
             while views:
+                batch = views if len(views) <= _MAX_IOV else views[:_MAX_IOV]
                 try:
-                    written = os.writev(fd, views)
+                    written = os.writev(fd, batch)
                 except InterruptedError:
                     continue
                 if written <= 0:

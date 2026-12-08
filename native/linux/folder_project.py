@@ -390,9 +390,13 @@ def complete_payload(entry, limit):
     return data
 
 
-def pack_descriptor(value):
+def pack_descriptor_parts(value):
     payload = canonical_json(value)
-    return MAGIC + hashlib.sha256(payload).hexdigest().encode("ascii") + b"\n" + payload
+    return MAGIC, hashlib.sha256(payload).hexdigest().encode("ascii"), b"\n", payload
+
+
+def pack_descriptor(value):
+    return b"".join(pack_descriptor_parts(value))
 
 
 def check_order(entries, manifest):
@@ -702,6 +706,9 @@ def write_all(fd, data):
         rest = rest[size:]
 
 
+_MAX_IOV = 64
+
+
 def writev_all(fd, parts):
     """Write discontiguous buffers with Unix writev(2) when available, else write_all."""
     views = [memoryview(p) for p in parts if p]
@@ -709,8 +716,9 @@ def writev_all(fd, parts):
         return
     if hasattr(os, "writev"):
         while views:
+            batch = views if len(views) <= _MAX_IOV else views[:_MAX_IOV]
             try:
-                written = os.writev(fd, views)
+                written = os.writev(fd, batch)
             except InterruptedError:
                 continue
             if written <= 0:
@@ -1739,13 +1747,12 @@ class RootFolder:
         self.project_identity = identity
 
     def _publish(self, lock, desired, journal, verify, *, replace=False, require_writable=None):
-        payload = canonical_json(desired)
-        digest_bytes = hashlib.sha256(payload).hexdigest().encode("ascii")
-        if len(MAGIC) + len(digest_bytes) + 1 + len(payload) > DESCRIPTOR_CAP:
+        parts = pack_descriptor_parts(desired)
+        if sum(len(part) for part in parts) > DESCRIPTOR_CAP:
             raise FolderError("The save descriptor is too large.")
         name = ".active-" + desired["transaction"]
         with self._closing(self._temp(journal, name)) as out:
-            writev_all(out, (MAGIC, digest_bytes, b"\n", payload))
+            writev_all(out, parts)
             os.fsync(out)
         self.checkpoint("before-publish")
         verify()

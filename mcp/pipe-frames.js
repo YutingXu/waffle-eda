@@ -17,6 +17,7 @@ function readExact(size, allowEnd = false, incomplete = "Incomplete request.") {
 }
 
 const NEWLINE = Buffer.from("\n");
+const MAX_IOV = 64;
 
 function writeExactVec(chunks) {
   const buffers = [];
@@ -29,8 +30,13 @@ function writeExactVec(chunks) {
   if (typeof fs.writevSync === "function" && buffers.length > 1) {
     let index = 0, offset = 0;
     while (index < buffers.length) {
-      const view = offset ? [buffers[index].subarray(offset), ...buffers.slice(index + 1)] : buffers.slice(index);
+      const end = Math.min(buffers.length, index + MAX_IOV);
+      let view;
+      if (offset) view = [buffers[index].subarray(offset), ...buffers.slice(index + 1, end)];
+      else if (index === 0 && end === buffers.length) view = buffers;
+      else view = buffers.slice(index, end);
       let written = fs.writevSync(1, view);
+      if (written <= 0) throw Error("Short vectored write made no progress.");
       while (written > 0 && index < buffers.length) {
         const left = buffers[index].length - offset;
         if (written < left) { offset += written; written = 0; }

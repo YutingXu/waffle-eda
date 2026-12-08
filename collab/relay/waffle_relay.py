@@ -160,7 +160,7 @@ def _advance_iov(buffers, written):
     return remaining
 
 
-def _writev_nonblocking(writer, buffers):
+def _writev_nonblocking(writer, buffers, total=None):
     """Send discontiguous buffers with one Unix writev(2) when the socket is plain TCP and idle.
     Returns any unsent slices for asyncio's transport buffer, or () when all bytes were accepted."""
     if not buffers:
@@ -176,14 +176,17 @@ def _writev_nonblocking(writer, buffers):
     fd = sock.fileno()
     if fd < 0:
         return buffers
-    total = sum(len(b) for b in buffers)
+    if total is None:
+        total = sum(len(b) for b in buffers)
+    batch = buffers if len(buffers) <= MAX_IOV else buffers[:MAX_IOV]
     while True:
         try:
-            written = os.writev(fd, buffers)
+            written = os.writev(fd, batch)
             break
         except InterruptedError:
             continue
-        except BlockingIOError:
+        except OSError:
+            # Hand blocking, transient (ENOBUFS), or peer-reset errors to asyncio's transport.
             return buffers
     if written >= total:
         return ()
@@ -307,6 +310,11 @@ class Peer:
         self.wake.set()
         return True
 
+    def _enqueue_close(self, code):
+        close_frame = frame(0x8, struct.pack("!H", code))
+        self.out.append(((close_frame,), len(close_frame)))
+        self.wake.set()
+
     def abort(self, code):
         """Drop what is queued and close: this peer is too far behind."""
         if self.closing:
@@ -315,9 +323,7 @@ class Peer:
         Peer.total -= self.queued
         self.out.clear()
         self.queued = 0
-        close_parts = frame_parts(0x8, struct.pack("!H", code))
-        self.out.append((close_parts, sum(len(p) for p in close_parts)))
-        self.wake.set()
+        self._enqueue_close(code)
         self.drained.set()
 
     def send(self, obj):
@@ -332,7 +338,7 @@ class Peer:
                     iov = []
                     batch_bytes = 0
                     closing = False
-                    while self.out and len(iov) + len(self.out[0][0]) <= MAX_IOV:
+                    while self.out and (not iov or len(iov) + len(self.out[0][0]) <= MAX_IOV):
                         parts, size = self.out[0]
                         if iov and batch_bytes + size > MAX_BATCH_BYTES:
                             break
@@ -351,7 +357,7 @@ class Peer:
                     if self.queued <= Limits.queue_soft:
                         self.drained.set()
                     if iov:
-                        rem = _writev_nonblocking(self.writer, iov)
+                        rem = _writev_nonblocking(self.writer, iov, batch_bytes)
                         if rem:
                             self.writer.writelines(rem)
                         await self.writer.drain()
@@ -373,9 +379,7 @@ class Peer:
         """Send a close frame (after what is queued) and stop."""
         if not self.closing:
             self.closing = True
-            close_parts = frame_parts(0x8, struct.pack("!H", code))
-            self.out.append((close_parts, sum(len(p) for p in close_parts)))
-            self.wake.set()
+            self._enqueue_close(code)
         if self.task:
             try:
                 await asyncio.wait_for(asyncio.shield(self.task), 2.0)
@@ -497,10 +501,10 @@ class Relay:
 
     # ---- HTTP ----------------------------------------------------------------------------------------
     def respond(self, writer, status, body=b"", kind="text/plain; charset=utf-8", extra=""):
-        head = ("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-                "Referrer-Policy: no-referrer\r\nConnection: close\r\n%s\r\n") % (status, kind, len(body), extra)
-        parts = (head.encode("latin-1"), body) if body else (head.encode("latin-1"),)
-        rem = _writev_nonblocking(writer, parts)
+        head_bytes = (("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                       "Referrer-Policy: no-referrer\r\nConnection: close\r\n%s\r\n") % (status, kind, len(body), extra)).encode("latin-1")
+        parts = (head_bytes, body) if body else (head_bytes,)
+        rem = _writev_nonblocking(writer, parts, len(head_bytes) + len(body))
         if rem:
             writer.writelines(rem)
 
@@ -627,7 +631,7 @@ class Relay:
             await self.session(peer)
         except Closed:
             pass
-        except (ConnectionError, asyncio.CancelledError):
+        except (ConnectionError, OSError, asyncio.CancelledError):
             pass
         finally:
             self.connections -= 1

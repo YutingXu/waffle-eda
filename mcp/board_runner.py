@@ -1122,46 +1122,9 @@ def _frames(parts):
     return _frame_header(parts) + b"".join(parts)
 
 
-def _advance_iov(buffers, written):
-    remaining = []
-    skip = written
-    for buf in buffers:
-        n = len(buf)
-        if skip >= n:
-            skip -= n
-            continue
-        if skip:
-            remaining.append(buf[skip:])
-            skip = 0
-        else:
-            remaining.append(buf)
-    return remaining
-
-
-def _write_parts(stream, parts):
-    """Write discontiguous buffers with Unix writev(2) when available, else stream writes."""
-    views = [memoryview(p) for p in parts if p]
-    if not views:
-        return
-    if hasattr(os, "writev"):
-        try:
-            stream.flush()
-            fd = stream.fileno()
-        except (AttributeError, OSError):
-            fd = -1
-        if fd >= 0:
-            while views:
-                try:
-                    written = os.writev(fd, views)
-                except InterruptedError:
-                    continue
-                if written <= 0:
-                    raise OSError("Short vectored write made no progress.")
-                views = _advance_iov(views, written)
-            return
-    for view in views:
-        stream.write(view)
-    stream.flush()
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from pipe_io import MAX_IOV as _MAX_IOV, advance_iov as _advance_iov, write_parts as _write_parts
 
 
 def _communicate_parts(process, command, parts, timeout, output=None):
@@ -1182,11 +1145,7 @@ def _communicate_parts(process, command, parts, timeout, output=None):
         if in_stream is not None:
             in_fd = in_stream.fileno()
             os.set_blocking(in_fd, False)
-            if iov:
-                selector.register(in_fd, selectors.EVENT_WRITE, "in")
-            else:
-                in_stream.close()
-                process.stdin = in_stream = None
+            selector.register(in_fd, selectors.EVENT_WRITE, "in")
         if out_stream is not None:
             out_fd = out_stream.fileno()
             os.set_blocking(out_fd, False)
@@ -1197,16 +1156,19 @@ def _communicate_parts(process, command, parts, timeout, output=None):
                 raise subprocess.TimeoutExpired(command, timeout)
             events = selector.select(timeout=remaining)
             if not events:
-                raise subprocess.TimeoutExpired(command, timeout)
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                continue
             for key, _ in events:
                 if key.data == "in":
+                    batch = iov if len(iov) <= _MAX_IOV else iov[:_MAX_IOV]
                     try:
-                        written = os.writev(in_fd, iov)
+                        written = os.writev(in_fd, batch)
                     except InterruptedError:
                         continue
                     except BlockingIOError:
                         continue
-                    except (BrokenPipeError, ConnectionResetError, OSError):
+                    except (BrokenPipeError, ConnectionResetError):
                         selector.unregister(in_fd)
                         try:
                             in_stream.close()
@@ -1215,6 +1177,8 @@ def _communicate_parts(process, command, parts, timeout, output=None):
                         process.stdin = in_stream = None
                         iov = []
                         continue
+                    if written <= 0:
+                        raise OSError("Short vectored write made no progress.")
                     iov = _advance_iov(iov, written)
                     if not iov:
                         selector.unregister(in_fd)

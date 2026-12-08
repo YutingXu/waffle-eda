@@ -77,7 +77,7 @@ private func futureMinor(_ header: [String:Any]?) -> Int? {
     guard let minor = AdditiveFile.minor(header), minor > 0, !AdditiveFile.tableProfile(header) else { return nil }
     return minor
 }
-private func writevAll(_ fd: Int32, _ buffers: [UnsafeRawBufferPointer]) -> Bool {
+private func writevAll(_ fd: Int32, _ buffers: [UnsafeRawBufferPointer]) {
     var iovs = buffers.compactMap { buf -> iovec? in
         guard buf.count > 0, let base = buf.baseAddress else { return nil }
         return iovec(iov_base: UnsafeMutableRawPointer(mutating: base), iov_len: buf.count)
@@ -91,9 +91,9 @@ private func writevAll(_ fd: Int32, _ buffers: [UnsafeRawBufferPointer]) -> Bool
         }
         if n < 0 {
             if errno == EINTR { continue }
-            return false
+            return
         }
-        guard n > 0 else { return false }
+        guard n > 0 else { return }
         var remaining = n
         while remaining > 0 && start < iovs.count {
             let len = iovs[start].iov_len
@@ -107,7 +107,6 @@ private func writevAll(_ fd: Int32, _ buffers: [UnsafeRawBufferPointer]) -> Bool
             }
         }
     }
-    return true
 }
 
 // The packaged MCP process selects its one root before it accepts any requests.
@@ -119,7 +118,7 @@ func runFolderMCP(_ selection: String, checkpoint: @escaping FolderTransactions.
         var newline: UInt8 = 10
         bytes.withUnsafeBytes { body in
             withUnsafeBytes(of: &newline) { nl in
-                _ = writevAll(STDOUT_FILENO, [body, nl])
+                writevAll(STDOUT_FILENO, [body, nl])
             }
         }
     }
@@ -856,9 +855,6 @@ private final class FD {
         guard offset == initial.st_size, sameContents(initial,end) else {
             throw FolderFailure("The member changed during the read.")
         }
-    }
-    func chunks(cap: Int, privateTemporary: Bool = false, _ body: (Data) throws -> Void) throws {
-        try rawChunks(cap:cap,privateTemporary:privateTemporary) { try body(Data($0)) }
     }
     func read(_ cap: Int) throws -> Data {
         let size = try info().st_size

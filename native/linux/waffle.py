@@ -27,22 +27,31 @@ sys.path.insert(0, str(ROOT / "native" / "linux"))
 
 
 class _LazyModule:
-    """Defer heavy native helper imports until the first feature action needs them."""
+    """Defer native helper imports until first attribute use (trims cold-import and CLI startup)."""
 
     def __init__(self, name):
-        self._name = name
-        self._mod = None
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_mod", None)
 
     def _load(self):
-        mod = self._mod
+        mod = object.__getattribute__(self, "_mod")
         if mod is None:
-            mod = __import__(self._name)
-            self._mod = mod
-            globals()[self._name] = mod
+            import importlib
+            name = object.__getattribute__(self, "_name")
+            mod = importlib.import_module(name)
+            object.__setattr__(self, "_mod", mod)
+            if globals().get(name) is self:
+                globals()[name] = mod
         return mod
 
     def __getattr__(self, attr):
         return getattr(self._load(), attr)
+
+    def __setattr__(self, attr, value):
+        setattr(self._load(), attr, value)
+
+    def __delattr__(self, attr):
+        delattr(self._load(), attr)
 
 
 webbrowser = _LazyModule("webbrowser")
@@ -52,20 +61,10 @@ folder_project = _LazyModule("folder_project")
 import_export = _LazyModule("import_export")
 notebook_media = _LazyModule("notebook_media")
 
-
-def ProjectHistory(*args, **kwargs):
-    return git_head.ProjectHistory(*args, **kwargs)
-
-
-def baseline(*args, **kwargs):
-    return git_head.baseline(*args, **kwargs)
-
-
-def git_query(*args, **kwargs):
-    return git_head.query(*args, **kwargs)
-
-
 _LAZY_GIT_ATTRS = {
+    "ProjectHistory": "ProjectHistory",
+    "baseline": "baseline",
+    "git_query": "query",
     "HISTORY_TYPES": "SOURCE_EXTENSIONS",
     "SOURCE_QUERIES": "SOURCE_QUERIES",
     "FOLDER_QUERIES": "FOLDER_QUERIES",
@@ -74,11 +73,9 @@ _LAZY_GIT_ATTRS = {
 
 def __getattr__(name):
     if name in _LAZY_GIT_ATTRS:
-        return getattr(git_head, _LAZY_GIT_ATTRS[name])
-    if name == "ThreadPoolExecutor":
-        from concurrent.futures import ThreadPoolExecutor
-        globals()["ThreadPoolExecutor"] = ThreadPoolExecutor
-        return ThreadPoolExecutor
+        value = getattr(git_head, _LAZY_GIT_ATTRS[name])
+        globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -2702,13 +2699,13 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return False
         def read():
             if action == "gitQuery":
-                return git_query(binding[1], op, query_args)
+                return git_head.query(binding[1], op, query_args)
             if action == "gitHistory":
-                return ProjectHistory(binding[1]).history()
+                return git_head.ProjectHistory(binding[1]).history()
             if action == "gitRevision" and not isinstance(revision,str):
                 raise ValueError("Choose a full commit identifier from the project history.")
             # Any locally reachable commit can be used, including a branch or tag tip.
-            return ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
+            return git_head.ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
 
         try:
             if closed or renderer_failed:
