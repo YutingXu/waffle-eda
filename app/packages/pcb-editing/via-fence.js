@@ -977,11 +977,12 @@ globalThis.WaffleViaFence = (() => {
     return fences(board).map(f => ({id:f.id, kind:f.kind, name:f.name || KIND_NAMES[f.kind], net:f.net, vias:counts.get(f.id) || 0, planned:f.count ?? null,
       stale:signature(board, defs, f, o.project) !== f.sig}));
   }
-  // The fence id when every selected item belongs to one fence (else null).
-  function fenceOfSelection(board, ids) {
+  // The fence id when every selected item belongs to one fence (else null). A caller that holds the selected
+  // items gives them (items), and the board's list is not read.
+  function fenceOfSelection(board, ids, items) {
     let id = null;
-    for (const i of board.items || []) {
-      if (!ids.has?.(i.id) && !(Array.isArray(ids) && ids.includes(i.id))) continue;
+    for (const i of items || board.items || []) {
+      if (!items && !ids.has?.(i.id) && !(Array.isArray(ids) && ids.includes(i.id))) continue;
       const f = fenceOfItem(i); if (!f || (id && f !== id)) return null; id = f;
     }
     return id;
@@ -1038,6 +1039,15 @@ globalThis.WaffleViaFence = (() => {
   function removePlan(board, ids) {
     const s = new Set(ids && ids.length ? ids : fences(board).map(f => f.id));
     return {add:[], modify:[], remove:(board.items || []).filter(i => s.has(fenceOfItem(i))).map(i => i.id), fences:{set:[], remove:[...s]}};
+  }
+  // What committing plan p with a repour changes, for the undo journal: the objects it removes, modifies
+  // and adds, the board's fences and, when vias came or went, what the pour engine says a repour writes.
+  // A repour also drops the tracks an importer derived from a pour, which the pour engine does not name:
+  // the journal finds objects that left a list by comparing the list's members.
+  function touchedBy(board, p) {
+    const own = {doc:board, items:[...(p.remove || []), ...(p.modify || []).map(m => m.id), ...(p.add || [])], fields:["viaFences"]};
+    if (!(p.remove?.length || p.add?.length)) return [own];
+    return () => [own, ...(globalThis.WafflePolygonPour?.repourHint?.(board) || [{doc:board, items:[], fields:["pcbDrawing", "sourcePourSignature"]}])];
   }
   // Commit a plan (call inside one undoable edit). opts {defs, repour, project}:
   // with repour, polygon pours are repoured so stitch vias join the copper.
@@ -1622,7 +1632,7 @@ globalThis.WaffleViaFence = (() => {
           if (planDue) { (tWin()?.clearTimeout || clearTimeout)(timer); run(); }
           if (closed || !current || !rebind()) return;
           const p = current;
-          ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}));
+          ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p));
           ctx.info?.((editing ? "Fence regenerated" : "Placed " + p.stats.placed + " fence vias") + (p.stats.skipped ? " · " + p.stats.skipped + " positions skipped" : ""));
           ctx.preview?.(null);
           sctx.close();
@@ -1637,8 +1647,8 @@ globalThis.WaffleViaFence = (() => {
           for (const f of st) tb.append(vel("tr", {"data-stale":String(f.stale)}, vel("td", {text:f.name}), vel("td", {text:f.net || ""}), vel("td", {text:String(f.vias)}),
             vel("td", {}, vel("span", {class:"vf-row-acts"}, f.stale ? vel("span", {class:"ui-badge", "data-tone":"warning", text:"stale"}) : null,
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Select", onclick:() => ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === f.id).map(i => i.id))}),
-              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()})); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); paintList(); run(); }}),
-              vel("button", {type:"button", class:"ui-button", "data-size":"sm", "data-variant":"danger", text:"Remove", onclick:() => { if (!rebind()) return; ctx.edit(() => applyPlan(doc, removePlan(doc, [f.id]), {defs, repour:true, project:proj()})); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
+              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); paintList(); run(); }}),
+              vel("button", {type:"button", class:"ui-button", "data-size":"sm", "data-variant":"danger", text:"Remove", onclick:() => { if (!rebind()) return; const p = removePlan(doc, [f.id]); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
           list.append(vel("details", {class:"vf-existing", open:true}, vel("summary", {class:"ui-disclosure-marker", text:"Fences on this board (" + st.length + ")"}), vel("div", {class:"vf-table-wrap"}, t)));
         }
         reuseFn = nextOpts => {
@@ -1722,8 +1732,8 @@ globalThis.WaffleViaFence = (() => {
     if (st) row("Source", st.stale ? "Changed — regenerate" : "Up to date");
     const acts = el("div", {class:"inspect-actions"});
     if (f) acts.append(ui.button("Edit…", () => open(ctx, {fenceId:id})),
-      ui.button("Regenerate", () => { const p = regenerate(doc, ctx.defs, [id], {project:ctx.project, revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project})); ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === id).map(i => i.id)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); }));
-    acts.append(ui.button("Remove fence", () => { ctx.edit(() => applyPlan(doc, f ? removePlan(doc, [id]) : {remove:vias.map(v => v.id)}, {defs:ctx.defs, repour:true, project:ctx.project})); ctx.select?.([]); ctx.info?.("Fence removed"); }));
+      ui.button("Regenerate", () => { const p = regenerate(doc, ctx.defs, [id], {project:ctx.project, revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p)); ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === id).map(i => i.id)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); }));
+    acts.append(ui.button("Remove fence", () => { const p = f ? removePlan(doc, [id]) : {remove:vias.map(v => v.id)}; ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p)); ctx.select?.([]); ctx.info?.("Fence removed"); }));
     s.append(acts);
     return s;
   }
@@ -1735,13 +1745,14 @@ globalThis.WaffleViaFence = (() => {
     if (a === "fence-regenerate") {
       if (!fences(doc).length) { ctx.info?.("This board has no via fences."); return; }
       const p = regenerate(doc, ctx.defs, null, {project:ctx.project, revision:ctx.revision?.()});
-      ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}));
+      ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p));
       ctx.info?.("Regenerated " + p.fences.set.length + " fence" + (p.fences.set.length === 1 ? "" : "s") + " · " + p.stats.placed + " vias"); return;
     }
     if (a === "fence-remove") {
       const ids = [...new Set((doc.items || []).filter(i => sel.has(i.id)).map(fenceOfItem).filter(Boolean))];
       if (!ids.length) { if (fences(doc).length) open(ctx, {mode:"path"}); ctx.info?.("Select a fence via to remove its fence, or use the list in Via Fencing."); return; }
-      ctx.edit(() => applyPlan(doc, removePlan(doc, ids), {defs:ctx.defs, repour:true, project:ctx.project}));
+      const p = removePlan(doc, ids);
+      ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p));
       ctx.select?.([]); ctx.info?.("Removed " + ids.length + " fence" + (ids.length === 1 ? "" : "s")); return;
     }
     const fid = fenceOfSelection(doc, sel);

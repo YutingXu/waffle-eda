@@ -69,7 +69,7 @@ async function run(){
   await grant(page);
   const raw=()=>page.evaluate(()=>JSON.stringify(WaffleNavHost.doc().items.filter(Waffle.notebookItemKind)));
   const state=()=>page.evaluate(()=>({history:WaffleNavHost.undoSteps().history.length,future:WaffleNavHost.undoSteps().future.length,dirty:WaffleNavHost.isDirty()}));
-  const select=(...ids)=>page.evaluate(ids=>{WaffleNavHost.select(ids);WaffleNavHost.canvas().focus();},ids);
+  const select=(...ids)=>page.evaluate(ids=>{WaffleNavHost.select(ids);WaffleNavHost.flushChrome?.();WaffleNavHost.canvas().focus();},ids);
   const act=id=>page.evaluate(id=>WaffleNavHost.act(id),id);
   async function screenPoint(id,offset=[2.5,2.5]){
     return page.evaluate(async({id,offset})=>{const h=WaffleNavHost,i=h.doc().items.find(x=>x.id===id),v=h.view(),c=h.canvas(),r=c.getBoundingClientRect();

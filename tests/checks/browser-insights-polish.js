@@ -244,6 +244,28 @@ async function groupedMarkers(browser) {
       const [x,y] = p.view.worldToScreen([31,10]);
       return WaffleInsightsUI.groupAt(p,b.left+x,b.top+y)?.rep.check;
     }), "band-tip", "a pinned member keeps its exact marker anchor");
+    // A press on the board away from every marker closes the card (it leaves in the next frame).
+    const away = await page.evaluate(() => {
+      const p = WaffleNavHost.panes().find(p => p.active), b = p.canvas.getBoundingClientRect();
+      for (let y = b.bottom - 20; y > b.top + 20; y -= 15) for (let x = b.left + 20; x < b.right - 20; x += 15)
+        if (!WaffleInsightsUI.groupAt(p, x, y)) return {x, y};
+      return null;
+    });
+    assert.ok(away, "a point on the board with no marker");
+    await page.mouse.click(away.x, away.y);
+    await page.locator(".insight-card").waitFor({state:"hidden"});
+    assert.equal(await page.evaluate(() => WaffleInsightsUI.cardFor()), null, "the press let the card go");
+    await page.evaluate(() => WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "band-tip")));
+    await page.locator(".insight-card:visible .insight-title").filter({hasText:/^First grouped tip$/}).waitFor();
+    // A card opened again before the frame the press's close waits for stays open.
+    assert.equal(await page.evaluate(async ({x, y}) => {
+      const p = WaffleNavHost.panes().find(p => p.active);
+      p.canvas.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true}));
+      WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "band-tip"));
+      for (let n = 0; n < 3; n++) await new Promise(r => requestAnimationFrame(r));
+      const card = document.querySelector(".insight-card");
+      return !!WaffleInsightsUI.cardFor() && !card.hidden && card.checkVisibility();
+    }, away), true, "a card opened again in the press's task is not closed by it");
     await page.locator(".insight-card:visible .insight-close").click();
     await page.locator(".insight-card").waitFor({state:"hidden"});
     assert.deepEqual(errors, []);
@@ -273,7 +295,7 @@ async function cardFollowsPass(browser) {
         if (fixture.gone) return [];
         const x = fixture.x;
         return [{at:[20,10], objects:[track.id], message:fixture.message, fix:{label:"Add via",
-          preview:{kind:"via", at:[x,10], diameter:.6}, apply:() => { fixture.ran.push(x); }}}];
+          preview:{kind:"via", at:[x,10], diameter:.6}, apply:(doc, _project, _defs, touched) => { fixture.ran.push(x); touched?.push({doc, items:[track]}); }}}];
       }});
       WaffleInsightsUI.schedule({force:true, now:true});
     });

@@ -69,7 +69,8 @@ globalThis.WaffleShell = (() => {
   function describeCanvas() {
     const host = globalThis.WaffleNavHost;
     if (!host || !inspector) return;
-    const design = host.doc(), ids = host.selection(), selected = ids.length === 1 ? design.items.find(i => i.id === ids[0]) : null;
+    // The one selected object, by the journal's index of the document (host.selectedItems), not by going through the list.
+    const design = host.doc(), ids = host.selection(), selected = ids.length === 1 ? (host.selectedItems ? host.selectedItems()[0] : design.items.find(i => i.id === ids[0])) ?? null : null;
     let summary = "No objects selected.";
     if (ids.length > 1) {
       const section = inspector.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");
@@ -106,19 +107,37 @@ globalThis.WaffleShell = (() => {
       const title = section.dataset.collapseKey || header.textContent.trim();
       const collapsed = collapsedSections.has(title);
       section.classList.toggle("collapsed", collapsed);
-      const body = collapseBody(section, heading);
+      const body = collapseBody(section, heading), state = {title, header, body, button: null};
       makeToggle(header, title, collapsed, button => {
         const now = !section.classList.contains("collapsed");
         section.classList.toggle("collapsed", now);
         body.inert = now;
         button.setAttribute("aria-expanded", String(!now));
-        if (now) collapsedSections.add(title); else collapsedSections.delete(title);
+        if (now) collapsedSections.add(state.title); else collapsedSections.delete(state.title);
         store.write(SECTION_KEY, collapsedSections);
       });
+      state.button = header.querySelector(":scope > .section-toggle");
+      titled.set(section, state);
+    }
+    describeCanvas();
+  }
+  // Properties took another object without rebuilding its sections (editor.js showForm). A section titled by
+  // the object (a part's designator) is then open or collapsed as the section of that title was left.
+  const titled = new WeakMap();
+  function retitled() {
+    for (const section of child(inspector, n => n.classList?.contains("inspect-section"))) {
+      const state = titled.get(section), title = state && (section.dataset.collapseKey || state.header.textContent.trim());
+      if (!state || title === state.title) continue;
+      const collapsed = collapsedSections.has(title);
+      state.title = title;
+      section.classList.toggle("collapsed", collapsed);
+      state.body.inert = collapsed;
+      state.button?.setAttribute("aria-expanded", String(!collapsed));
     }
     describeCanvas();
   }
   globalThis.WaffleNavHost?.on("panes", describeCanvas);
+  globalThis.WaffleNavHost?.on("properties", retitled);
   if (inspector && typeof MutationObserver !== "undefined") {
     new MutationObserver(decorateInspector).observe(inspector, { childList: true });
     decorateInspector();

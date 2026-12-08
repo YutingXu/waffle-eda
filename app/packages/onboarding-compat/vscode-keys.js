@@ -163,6 +163,7 @@ globalThis.WaffleVSKeys = (() => {
     if (ids.length !== 1) { info(t("Select one part, label or track to rename (F2).")); return; }
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     setTimeout(() => {
+      host.flushChrome?.();
       const ins = doc.getElementById("inspector");
       const f = ins?.querySelector('input[aria-label="Designator"],input[aria-label="Text"],input[aria-label="Net"]');
       if (!f) { info(t("This object has no designator or net to rename.")); return; }
@@ -197,7 +198,9 @@ globalThis.WaffleVSKeys = (() => {
   let typed = [];
   function noteKey(e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || "")) { if (!e.ctrlKey && !e.metaKey) typed = []; return; }
-    const now = Date.now(); typed = typed.filter(x => now - x.at < 2000).concat({key: e.key.toUpperCase(), at: now}).slice(-4);
+    const now = Date.now();
+    while (typed.length && (now - typed[0].at >= 2000 || typed.length >= 4)) typed.shift();
+    typed.push({key: e.key.toUpperCase(), at: now});
   }
   function pending(raw = false, kind = doc.body.dataset.kind || "pcb") {
     const K = KM(), s = {kind, tool: "select", canvas: true, documentId: "d"};

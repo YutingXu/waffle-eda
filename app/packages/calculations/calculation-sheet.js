@@ -68,6 +68,9 @@ globalThis.WaffleCalculationSheet = (() => {
     if (!o.frozen && !evaluated && G.WaffleNavHost && o.doc) evaluated = request(G.WaffleNavHost,o.doc,item);
     return G.WaffleCalculationDisplay.draw(ctx,item,evaluated,o);
   }
+  // What a calculation with assertions also writes when it is stored: its rules in the project book
+  // (calculation-checks.js syncRules), which is what a rule edit writes.
+  const withRules = (project, doc, items) => [{doc, items}, ...(G.WaffleProjectRules?.touched?.(project) || [])];
   function commit(host, project, doc, label, write, touched) {
     if (host.project() !== project || host.doc() !== doc) frozenTarget();
     if (!actions().writable(project,doc,host)) locks();
@@ -83,7 +86,7 @@ globalThis.WaffleCalculationSheet = (() => {
     const block = records().backing({id:nextId(),x,y,source:answer.source,bindings:structured(answer.bindings || []),
       assertions:[],...(answer.functions ? {functions:structured(answer.functions)} : {})});
     if (!records().valid(block)) error("The calculation contains an invalid binding.");
-    commit(host,project,doc,"Insert calculation",() => {doc.items.push(block); if (block.calculation.primaryAssertionId) calc().syncRules(project);},[block]);
+    commit(host,project,doc,"Insert calculation",() => {doc.items.push(block); if (block.calculation.primaryAssertionId) calc().syncRules(project);},block.calculation.primaryAssertionId ? withRules(project,doc,[block]) : [block]);
     host.select?.([block.id],block.id);
     return {status:"inserted",blockId:block.id};
   }
@@ -348,7 +351,7 @@ globalThis.WaffleCalculationSheet = (() => {
         commit(host,project,doc,existing ? "Edit calculation" : "Insert calculation",() => {
           if (existing) Object.assign(existing,item); else doc.items.push(item);
           if (item.calculation.primaryAssertionId || assertions.length || record.assertions?.length) calc().syncRules(project);
-        },existing ? [existing] : [item]);
+        },withRules(project,doc,existing ? [existing] : [item]));
         dlg.close(); host.select?.([item.id],item.id);
       } catch(e) {note.textContent = e.message; save.disabled = false;}
     });

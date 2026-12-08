@@ -711,16 +711,18 @@ globalThis.WaffleRigidFlex = (() => {
     const second = await pickPoint("Click the end of the line.");
     if (!second) return;
     try {
+      // Regions and bends are kept in the board's layer stack: the undo journal is told that field.
+      const board = doc();
       edit(() => {
         if (split) {
-          const result = splitRegion(doc(), {a: first, b: second}, {defs: defs()});
+          const result = splitRegion(board, {a: first, b: second}, {defs: defs()});
           if (!result.ok) throw Error(result.problem);
           info("Region split. Assign substacks in Layer Stack Manager › Board Regions.");
         } else {
-          const bend = addBend(doc(), {a: first, b: second, angle: 90, radius: 1}, defs());
+          const bend = addBend(board, {a: first, b: second, angle: 90, radius: 1}, defs());
           info(bend.name + " added (90°, radius 1 mm). Edit it in Layer Stack Manager › Board Regions.");
         }
-      });
+      }, undefined, [{doc: board, items: [], fields: ["stackup"]}]);
       draw();
     } catch (error) { info(error.message); }
   }

@@ -250,15 +250,23 @@ globalThis.WaffleCreepage = (() => {
       basis: t(power ? "creepage.by.port" : "creepage.by.name")};
   }
   function voltages(project, board, defs) {
-    const Xi = X(), F = Xi.facts(project || {documents: [board], library: []}, defs), conv = Xi.conventions(project, F).effective;
+    const Xi = X();
+    let F = Xi.facts(project || {documents: [board], library: []}, defs);
+    const conv = Xi.conventions(project, F).effective;
     let M = null;
     try { M = board && G.WaffleSignals?.model?.(project, board) || null; } catch { M = null; }
     const key = project || board, old = key && vMemo.get(key), locale = G.WaffleI18n?.locale?.();
-    if (old && old.board === board && old.F === F && old.conv === conv && old.M === M && old.locale === locale) return old.out;
+    // (what a net's voltage reads of the facts, its name's entry and the pins, is the same in facts of
+    // the same shape: an object added to or taken from a named net leaves it)
+    if (old && old.board === board && (old.F === F || F.shape != null && old.F.shape === F.shape) && old.conv === conv && old.M === M && old.locale === locale) {
+      // (the model reads the newest facts from now on: the ones it was made with are let go)
+      if (old.F !== F) { old.setF(F); old.F = F; }
+      return old.out;
+    }
     defs ||= F.defs;
     const read = n => Xi.classify(n, conv);
     let pins = null, sources = null, barriers = null;
-    const regulators = () => sources ||= Xi.regulatorVoltages(F, conv, board);
+    const regulators = () => sources ||= Xi.regulatorVoltages(F, conv, board), mains = () => pins ||= mainsPins(F, defs);
     const tagMeta = new Map((M?.store?.tags || []).map(x => [lower(x.name), x]));
     const cache = new Map();
     function user(net) {
@@ -291,8 +299,7 @@ globalThis.WaffleCreepage = (() => {
       let v = user(net);
       if (!v) {
         const r = read(net), base = fromReading(r), e = F.names.get(net);
-        pins ||= mainsPins(F, defs);
-        v = pins.get(net) || null;
+        v = mains().get(net) || null;
         if (!v && !base?.ground && !base?.mains) {
           const evidence = regulators().get(net);
           if (evidence) {
@@ -321,14 +328,26 @@ globalThis.WaffleCreepage = (() => {
         if (value || regs.has(net)) values.set(net, value);
         if (value && F.names.has(net)) names.push(net);
       }
-      return evidence = {values, names, conv, stamp: regulatorStamp(regs),
+      return evidence = {values, names, conv, stamp: stamp(),
         barriers: barrierParts().map(({ref, domains, grounds, creepage, clearance}) => ({ref, domains, grounds, creepage, clearance}))};
     }
-    const out = {of, read, F, regulators, names: () => F.names.keys(), barriers: barrierParts, evidence: prepareEvidence};
-    if (key) vMemo.set(key, {board, F, conv, M, locale, out});
+    // (what the pins say of nets anywhere on the board: an edit to one part can change the voltage of
+    // copper far from it, so a change here re-reads the whole board)
+    let stampText;
+    const stamp = () => stampText ??= evidenceStamp(regulators(), mains(), barrierParts());
+    const out = {of, read, F, regulators, names: () => F.names.keys(), barriers: barrierParts, evidence: prepareEvidence, stamp};
+    const setF = f => { F = f; out.F = f; };
+    if (key) vMemo.set(key, {board, F, conv, M, locale, out, setF});
     return out;
   }
+  // One model per evidence object (the reach a hint reads is kept with the model).
+  const models = new WeakMap();
   function voltageModel(evidence) {
+    let m = models.get(evidence);
+    if (!m) models.set(evidence, m = modelOf(evidence));
+    return m;
+  }
+  function modelOf(evidence) {
     return {names: () => evidence.names, barriers: () => evidence.barriers,
       of: net => !net ? null : observeVoltage(evidence.values.has(net) ? evidence.values.get(net) :
         namedVoltage(fromReading(X().classify(net, evidence.conv)), false))};
@@ -341,8 +360,14 @@ globalThis.WaffleCreepage = (() => {
       .map(([net, e]) => JSON.stringify([net, e.voltage, e.level, e.basis, e.returnNet, e.domain, e.isolated]));
     return sources.sort().join("\n");
   }
+  // The pin evidence: regulators, mains connector pins and isolation barriers.
+  function evidenceStamp(regulators, mains, barriers) {
+    const m = [...mains].map(([net, v]) => JSON.stringify([net, v.dc, v.ac, v.mains, v.ground, v.earth, v.line, v.basis])).sort();
+    const b = barriers.map(x => JSON.stringify([x.ref, x.domains, x.grounds, x.creepage, x.clearance, x.board])).sort();
+    return regulatorStamp(regulators) + (m.length ? "\n#mains\n" + m.join("\n") : "") + (b.length ? "\n#barriers\n" + b.join("\n") : "");
+  }
   function voltageStamp(project, board, defs, opts = {}) {
-    return opts.creepageEvidence?.stamp ?? regulatorStamp(voltages(project, board, defs).regulators());
+    return opts.creepageEvidence?.stamp ?? voltages(project, board, defs).stamp();
   }
 
   // ------------------------------------------------------------------ pairs
@@ -410,6 +435,7 @@ globalThis.WaffleCreepage = (() => {
   }
   const gridOf = f => f.grid ||= edgeGrid(f.rings, 2);
   // Closest points between two features, either of which may be a poured region: {d, pa, pb}.
+  const flip = c => ({d: c.d, pa: c.pb, pb: c.pa});
   function closest(a, b, need, K) {
     if (a.rings && !b.rings) { const c = closest(b, a, need, K); return {d: c.d, pa: c.pb, pb: c.pa}; }
     let best = {d: Infinity, pa: null, pb: null};
@@ -703,7 +729,9 @@ globalThis.WaffleCreepage = (() => {
           const need = Math.max(q.req.clearance, q.req.creepage);
           if (f.box[0] - h.box[2] >= need || h.box[0] - f.box[2] >= need || f.box[1] - h.box[3] >= need || h.box[1] - f.box[3] >= need) continue;
           measured++;
-          const c = closest(f, h, need, K);
+          // (one order for a pair, whichever of its features started it: along equal gaps, a pass over part
+          // of the board finds the same place as a pass over all of it)
+          const c = h.net < f.net ? flip(closest(h, f, need, K)) : closest(f, h, need, K);
           if (!(c.d + EPS < need)) continue;
           // Creepage first (it is never less than the clearance); a slot can lengthen it, never the clearance.
           let kind = null, actual = c.d, req = 0;

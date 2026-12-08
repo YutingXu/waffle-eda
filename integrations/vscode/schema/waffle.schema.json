@@ -1320,7 +1320,8 @@
                   "track",
                   "graphic",
                   "polygon",
-                  "bus"
+                  "bus",
+                  "signalharness"
                 ]
               }
             },
@@ -1357,8 +1358,12 @@
                   "sheetsymbol",
                   "busentry",
                   "noerc",
+                  "directive",
                   "textframe",
-                  "image"
+                  "image",
+                  "harnessconnector",
+                  "compilemask",
+                  "blanket"
                 ]
               }
             }
@@ -1744,9 +1749,14 @@
             "bus",
             "busentry",
             "noerc",
+            "directive",
             "textframe",
             "image",
-            "imageMarkup"
+            "imageMarkup",
+            "harnessconnector",
+            "signalharness",
+            "compilemask",
+            "blanket"
           ]
         },
         "x": {

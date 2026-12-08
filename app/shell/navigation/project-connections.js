@@ -29,7 +29,7 @@ globalThis.WaffleProjectConnections = (() => {
       body:[label, select, source, description, node("p", "Power ports connect globally in every mode.")],
       actions:[{label:"Cancel"}, {label:"Apply", primary:true, run() {
         if (host.project() === project && select.value !== H().scopeSetting(project))
-          host.edit(() => P().setNetScope(project, select.value), "Change net identifier scope", []);
+          host.edit(() => P().setNetScope(project, select.value), "Change net identifier scope", [{fields:["rules"]}]);
       }}]
     });
     dialog.id = "project-connections-dialog";
@@ -76,13 +76,14 @@ globalThis.WaffleProjectConnections = (() => {
         // amends the originating checkpoint; unrelated settings in the book are retained.
         host.amend(() => {
           project.rules = H().withScope(project.rules, "automatic");
-        }, "Switch connection scope", []);
+        }, "Switch connection scope", [{fields:["rules"]}]);
       }],
       ["Keep " + name(from), () => host.info("Connections kept " + name(from) + ".")],
       ["Undo edit", () => host.historyGo(-1)]
     ], ticket);
   }
-  async function convert(host, {from, to, apply, keep = true, switch:canSwitch = true, reason = "", label = "Convert Frame to Sheet"}) {
+  // touched: what apply changes, for the undo journal; the connection scope it may also set is in the rule book.
+  async function convert(host, {from, to, apply, touched, keep = true, switch:canSwitch = true, reason = "", label = "Convert Frame to Sheet"}) {
     const project = host.project(), revision = host.revision(), setting = H().scopeSetting(project);
     if (!P()) await globalThis.WaffleLazy.need("WaffleRules");
     if (host.project() !== project || host.revision() !== revision) return false;
@@ -96,7 +97,7 @@ globalThis.WaffleProjectConnections = (() => {
           if (changed && (mode === from || setting !== "automatic")) P().setNetScope(project, mode);
           apply(mode);
           applied = true;
-        }, label);
+        }, label, touched && (() => [].concat(typeof touched === "function" ? touched() : touched, {fields:["rules"]})));
       } finally {deciding = false;}
       return applied;
     }

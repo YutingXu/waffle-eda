@@ -63,9 +63,9 @@ globalThis.WaffleWaivers = (() => {
     // As checks.js fromDRC: net-wide checks are keyed on their net.
     const netKeyed = K()?.NET_KEYED || FALLBACK_NET_KEYED;
     const net = netKeyed.has(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
-    const pad = v.type === "annularRing" ? v.subject?.padKey : null;
+    const pad = v.type === "annularRing" ? v.subject?.padKey : null, shortNets = v.type === "short" && Array.isArray(v.subject?.nets) ? v.subject.nets : null;
     const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : v.xSignal ? "xsignal:" + v.xSignal : "");
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : v.xSignal ? "xsignal:" + v.xSignal : "");
     const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
       measure: v.delay ? {actual: v.delay.actual, required: v.delay.required ?? null, limit: v.delay.limit || "min", unit: "ps"} :
         v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
@@ -73,6 +73,8 @@ globalThis.WaffleWaivers = (() => {
       const rule = v.ruleName || "", fallback = v.subject.padFallback;
       Object.defineProperty(out, "keys", {value: [...(fallback ? [keyOf(check, rule, ids, fallback)] : []), keyOf(check, rule, ids)], enumerable: false});
     }
+    // (as checks.js fromDRC: a short's key before shorts were per pair of nets, from its island's ids)
+    if (shortNets) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", v.subject.island || ids)], enumerable: false});
     Object.defineProperty(out, "raw", {value: v, enumerable: false});
     return out;
   }
@@ -311,5 +313,9 @@ globalThis.WaffleWaivers = (() => {
     return out;
   }
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, holdsFor, canWaive, signature, diff, validBoard, validProject, noWorse});
+  // What waive(), remove() and keep() write, as the undo journal's hints: each board's waivers, the project's
+  // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
+  const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
+
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, holdsFor, canWaive, signature, diff, validBoard, validProject, noWorse, touched});
 })();

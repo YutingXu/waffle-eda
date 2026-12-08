@@ -187,7 +187,7 @@ ADAPTERS = {
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
-    "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync)\s*\(',
+    "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync|writevSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
     "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
     "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),
@@ -414,6 +414,20 @@ ADAPTERS.update({
     "UI07": adapter_sites("WaffleUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
         "app/shell/prefs-theme-i18n/prefs-controls.js"),
 })
+
+# What an edit changed (an object's nets and boxes as it was and as it is, and what changed outside
+# the objects) is read from the change summary (app/kernel/transactions/edit-summary.js). These
+# readers kept their own copies of it; a copy, or a reading of the journal of their own, must not
+# come back. (signals.js keeps its own table of a part's nets for the branch without a journal.)
+OWN_FACTS = r"\b(?:function\s*\*?\s+(?:netsOf|boxOf|entry)\b|(?:const|let|var)\s+(?:netsOf|boxOf|entry)\s*=(?!=))"
+OWN_JOURNAL = r"\bWaffleUndoStore\s*(?:\?\.|\.)\s*changed\b"
+ADAPTERS["ES04"] = {
+    **adapter_sites("WaffleEditSummary", OWN_FACTS + r"|\bremember\s*[:(]|\bremembers\b|\brulesSig\b|" + OWN_JOURNAL, "app/packages/insights/insights.js"),
+    **adapter_sites("alsoNets", r"\bremember\s*[:(]", "app/packages/insights/insights-pcb.js"),
+    **adapter_sites("WaffleEditSummary", OWN_FACTS + "|" + OWN_JOURNAL, "app/packages/drc/drc-fixes.js"),
+    **adapter_sites("WaffleEditSummary", r"\bnetsByOwner\b|" + OWN_JOURNAL, "app/packages/query/design-query-index.js"),
+    **adapter_sites("WaffleEditSummary", OWN_JOURNAL, "app/kernel/model/signals.js"),
+}
 
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
 # Codex enables each row or exact path in the integration commit that retires its copies.
@@ -936,6 +950,18 @@ def controls():
          "function WaffleThermalServe(scope) { scope.onmessage = receive; }"),
         ("MH04", "app/packages/drc/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
          'function writeStatus(text) { document.querySelector(".status-drc-hover").textContent = text; }'),
+        ("ES04", "app/packages/insights/insights.js", "const S = E.of(doc, st.cursor, env); for (const n of G.WaffleEditSummary.netsOf(i)) add(n);",
+         "const netsOf = i => i.kind === \"part\" ? Object.values(i.pinNets) : [i.net];"),
+        ("ES04", "app/packages/insights/insights.js", "const S = G.WaffleEditSummary.of(doc, st.cursor, env);",
+         "const rulesSig = JSON.stringify(G.WaffleRules.stored(doc, project));"),
+        ("ES04", "app/packages/insights/insights-pcb.js", "R({id: \"diffPair\", alsoNets: pairAlsoNets});",
+         "R({id: \"returnPlane\", remember: (i, defs) => returnRole(i, defs)});"),
+        ("ES04", "app/packages/drc/drc-fixes.js", "const S = globalThis.WaffleEditSummary; index(i.id, i, S.netsOf(i), S.box(\"copper\", i, doc, defs));",
+         "function boxOf(doc, defs, i) { return union(i.points); }"),
+        ("ES04", "app/packages/query/design-query-index.js", "const E=G.WaffleEditSummary; for (const [id,edit] of S.objects) remove(cache,id);",
+         "cache.netsByOwner.set(owner,names);"),
+        ("ES04", "app/kernel/model/signals.js", "S = G.WaffleEditSummary.of(board, prev.cursor, env);",
+         "ch = G.WaffleUndoStore.changed(board, prev.seq);"),
     )
     for row, path, delegate, restored in behavior:
         if list(finds(row, path, delegate)) or not list(finds(row, path, delegate + "\n" + restored)):

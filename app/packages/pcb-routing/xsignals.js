@@ -251,6 +251,9 @@ globalThis.WaffleXSignals = (() => {
       pairs, rules, topologies, unmatched,
       summary: found.length + " xSignals in " + clsList.length + " classes (" + clsList.map(g => g.name + " " + g.members.length).join(", ") + ")" + (unmatched.length ? "; " + unmatched.length + " not classified" : "")};
   }
+  // What apply() writes, as the undo journal's hints: the signal model and the rule book (what a rule edit
+  // writes) and the board's topology orders. No object's content.
+  const applyHint = (board, project) => [...(globalThis.WaffleProjectRules?.touched?.(project) || [{fields: ["rules", "signals"]}]), {doc: board, items: [], fields: ["lengthTuning"]}];
   // Write a plan: xSignals, classes, topology orders and rules. Mutates board (wrap in ctx.edit).
   function apply(board, p, o = {}) {
     const keep = o.only ? new Set(o.only) : null, chosen = p.xSignals.filter(x => !keep || keep.has(x.name));
@@ -375,6 +378,7 @@ globalThis.WaffleXSignals = (() => {
   // ------------------------------------------------------------------ package pin delays
   // CSV/TSV with a header: Designator (or Ref), Pin (or Pin Number), and Delay (ps) and/or
   // Length (mm; "mil" in the header or unit column converts). Lines starting with # are comments.
+  // o.touched (optional): a list that receives the parts whose pin delays or lengths were written.
   function importPinDelays(board, text, o = {}) {
     const lines = String(text || "").split(/\r?\n/).filter(l => l.trim() && !/^\s*#/.test(l));
     if (!lines.length) fail("The pin delay file is empty.");
@@ -395,7 +399,7 @@ globalThis.WaffleXSignals = (() => {
       if (Number.isFinite(d)) { part.pinDelays ||= {}; part.pinDelays[pin] = +(nsHead || unit === "ns" ? d * 1000 : d).toFixed(4); }
       if (Number.isFinite(len)) { part.pinLengths ||= {}; part.pinLengths[pin] = +(milHead || unit === "mil" ? len * 0.0254 : unit === "in" ? len * 25.4 : len).toFixed(5); }
       if (!Number.isFinite(d) && !Number.isFinite(len)) { stats.skipped++; continue; }
-      stats.pins++; stats.parts.add(ref);
+      stats.pins++; stats.parts.add(ref); o.touched?.push(part);
     }
     globalThis.WaffleLength?.invalidate?.(board);
     return {pins: stats.pins, parts: [...stats.parts].sort(natural), unknown: [...stats.unknown].sort(natural), skipped: stats.skipped};
@@ -591,7 +595,7 @@ globalThis.WaffleXSignals = (() => {
     const create = button("Create xSignals", () => {
       if (!current?.xSignals.length) return;
       let res = null;
-      try { host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }); }
+      try { host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board, project)); }
       catch (e) { statusSr.textContent = e.message; return; }
       host.info?.("Created " + res.added + " xSignals (" + res.updated + " updated) in " + res.classes + " classes" + (res.rules ? ", " + res.rules + " rules" : "") + ".");
       host.invalidate?.(); d.close();
@@ -602,7 +606,7 @@ globalThis.WaffleXSignals = (() => {
         const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.({accept: ".csv,.tsv,.txt"});
         const text = typeof f === "string" ? f : await f?.text?.();
         if (!text) return;
-        let r = null; host.edit(() => { r = importPinDelays(board, text); });
+        const touched = []; let r = null; host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]);
         const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
         statusSr.textContent = msg; host.info?.(msg);
       } catch (e) { statusSr.textContent = e.message; host.info?.(e.message); }

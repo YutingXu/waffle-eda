@@ -1165,7 +1165,8 @@ globalThis.WaffleDrawing = (() => {
   function edit(fn, message) {
     if (!liveDoc()) return false;
     try {
-      const changed = H.edit(() => fn(H.doc()), undefined, []);
+      // A drawing edit writes the drawing document's own fields: its drawing, its sheet and its name.
+      const d = H.doc(), changed = H.edit(() => fn(d), undefined, [{doc: d, items: [], fields: ["drawing", "sheet", "name"]}]);
       if (!changed) refreshInspector();
       else if (message) H.info(message);
       return changed;
@@ -1506,7 +1507,7 @@ globalThis.WaffleDrawing = (() => {
         ? {name: o.name, board: o.board, template: o.preset.slice(4), size: o.size, date: new Date()}
         : {...o, date: new Date()};
       const doc = create(p, createOpts);
-      host.edit(() => { p.documents.push(doc); });
+      host.edit(() => { p.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]);
       host.selectDocument(doc.id);
       fitTo(doc);
       host.info(doc.name + " added: " + doc.drawing.sheets.length + " sheet" + (doc.drawing.sheets.length === 1 ? "" : "s") + ", " + doc.drawing.views.length + " views.");

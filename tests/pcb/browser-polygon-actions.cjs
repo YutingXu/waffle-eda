@@ -56,9 +56,9 @@ module.exports = async function run(browser) {
         const H = WaffleNavHost, PP = WafflePolygonPour;
         const d = H.project().documents.find(x => x.kind === "pcb");
         await H.selectDocument(d.id);
-        d.grid = 1;
-        d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
         H.edit(() => {
+          d.grid = 1;
+          d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
           d.items = cfg.items.map(it => it.kind === "polygon" && !it.cutout ? PP.make(it.points, it) : it);
           PP.apply(d, H.defs(), {project: H.project()});
         });

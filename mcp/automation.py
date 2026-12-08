@@ -493,18 +493,23 @@ class Automation:
              "stale (waivers to review), remove (ids) or remove_stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
-        tool("constraints", "Constraint Manager. list: constraints with actual values and pass/fail per row of a tab: nets, classes (net classes), pairs (differential pairs), "
-             "groups (matched-length groups), physical (width and via limits per class or layer), spacing (class-to-class clearance matrix), dfa (package spacing matrix "
-             "and violations) or templates (ECSets). set: write constraint cells (name = row, key = column from list; spacing and dfa take name and other); each writes "
-             "a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, creating it from create_from {net} or {pair} when missing. Lengths in mm." + UNTRUSTED_NOTE,
+        CM_TABS = ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa"]
+        CM_SCOPE = {"type": "object", "additionalProperties": False, "required": ["kind"],
+                    "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}}
+        CM_EDIT_PROPS = {"name": STRING, "key": {"type": "string", "maxLength": 64}, "other": STRING,
+                         "value": {"type": ["number", "string", "boolean", "null"], "maxLength": 128},
+                         "scope1": CM_SCOPE, "scope2": CM_SCOPE, "type": {"enum": ["clearance", "sameNetClearance"]},
+                         "ruleId": {"type": "string", "maxLength": 128}, "delete": BOOL}
+        tool("constraints", "Constraint Manager. list: constraints with actual values and pass/fail per row of a tab: nets, signals, classes (net classes), tags, pairs (differential pairs), "
+             "groups (matched-length groups), xsignals, physical (width and via limits per class or layer), spacing (class-to-class clearance matrix and per-net/per-pair/same-net rows), "
+             "mask, plane, manufacturing, returnPath, creepage, dfa (package spacing matrix and violations) or templates (ECSets). set: write constraint cells (name = row name or key, "
+             "key = column from list; spacing and dfa take name and other); each writes a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, "
+             "creating it from create_from {net} or {pair} when missing. Lengths in mm." + UNTRUSTED_NOTE,
              dict(document_id=DOC, action={"enum": ["list", "set", "apply_template"]},
-                  tab={"enum": ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "dfa", "templates"]}, filter=STRING, failing_only=BOOL,
-                  name=STRING, key={"type": "string", "maxLength": 64}, other=STRING, value={"type": ["number", "string", "null"], "maxLength": 128},
+                  tab={"enum": [*CM_TABS, "templates"]}, filter=STRING, failing_only=BOOL, **CM_EDIT_PROPS,
                   settings={"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "measure": {"enum": ["body", "courtyard"]},
                             "sides": {"enum": ["same", "both"]}, "defaultGap": {"type": "number", "minimum": 0, "maximum": 100}}},
-                  changes={"type": "array", "maxItems": 200, "items": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
-                      "tab": {"enum": ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "dfa"]}, "name": STRING, "key": {"type": "string", "maxLength": 64},
-                      "other": STRING, "value": {"type": ["number", "string", "null"], "maxLength": 128}}}},
+                  changes={"type": "array", "maxItems": 200, "items": {"type": "object", "additionalProperties": False, "properties": {"tab": {"enum": CM_TABS}, **CM_EDIT_PROPS}}},
                   template={"type": "string", "maxLength": 128}, members={"type": "array", "items": STRING, "maxItems": 100000, "uniqueItems": True},
                   create_from={"type": "object", "additionalProperties": False, "properties": {"net": STRING, "pair": STRING}}, **edit, **page), ["action"], "edit")
         tool("list_rules", "List the effective design rules of a PCB (board rules, else project rules, else defaults) with scope, priority and a description in mm.",
@@ -1116,7 +1121,7 @@ class Automation:
         ),
         "constraints": (
             ("list",),
-            {"mode", "source_sha256", "name", "key", "other", "value", "settings", "changes", "template", "members", "create_from"},
+            {"mode", "source_sha256", "name", "key", "other", "value", "scope1", "scope2", "type", "ruleId", "delete", "settings", "changes", "template", "members", "create_from"},
             lambda props, req: ({**{k: v for k, v in props.items()
                                     if k in ("document_id", "action", "tab", "filter", "failing_only", "offset", "limit")},
                                  "action": {"enum": ["list"]}}, ["action"]),
@@ -1959,7 +1964,7 @@ class Automation:
         return self.edited("waivers", a, result)
 
     def tool_constraints(self, a):
-        result = self.js("constraints", self.args(a), modules=("stackup", "impedance", "length", "dfa", "constraints"))[0]
+        result = self.js("constraints", self.args(a), modules=("stackup", "impedance", "length", "dfa", "creepage", "constraints"))[0]
         if a["action"] == "list":
             return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("constraints", a, result)

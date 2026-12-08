@@ -764,6 +764,7 @@ globalThis.WaffleSymbolEditor = (() => {
       field(pr, "Orientation", same("orientation") || "", v => v && set("orientation", v), {values: [["", "—"], ["left", "← Left"], ["right", "→ Right"], ["up", "↑ Up"], ["down", "↓ Down"]]});
       const flags = el("div", null, "se-flags"); s.append(flags);
       for (const [k, t, title] of [["hidden", "Hidden", "Hidden pins keep their connection point; use for implicit power pins"], ["inverted", "Inverted (dot)", ""], ["clock", "Clock", ""], ["hideName", "Hide name", ""], ["hideNumber", "Hide number", ""]]) field(flags, t, pins.every(p => p[k]), v => set(k, v || undefined), {check: true, title});
+      if (pins.some(p => p.hidden)) field(s, "Connect to", same("connectTo") ?? "", v => set("connectTo", String(v).trim() || undefined), {title: "Implicit power net for hidden power pins (defaults to pin name when empty)"});
       if (model.parts > 1) field(s, "Gate", same("part") != null ? String(same("part")) : "", v => v !== "" && set("part", +v || undefined), {values: [["", "—"], ["0", "All gates (shared)"], ...Array.from({length: model.parts}, (_, i) => [String(i + 1), "Gate " + gateName(i + 1)])]});
       if (hasModes()) {
         const curModes = pins.map(itemDisplayMode);
@@ -1092,6 +1093,16 @@ globalThis.WaffleSymbolEditor = (() => {
             const ports = activeSub?.ports || [];
             if (ports.length) m.pinMap = S.autoMapSpicePins(pins, ports);
           }), "lib-mini"),
+          ui.button("Visual mapper…", async () => {
+            const L = globalThis.WaffleLazy;
+            if (!globalThis.WaffleSpiceImportUI && L) await L.need("WaffleSpiceImportUI");
+            const cur = build();
+            globalThis.WaffleSpiceImportUI?.open({
+              project: {library: [cur]}, def: cur, allowEmbed: false,
+              edit: fn => fn(),
+              onSaved: updated => change(() => { simModels.spice = S ? S.readSpiceModel(updated) : clone(updated.spiceModel); })
+            });
+          }, "lib-mini"),
           ui.button("Remove SPICE", () => change(() => { simModels.spice = null; }), "lib-mini")
         );
         spSec.append(spActs);

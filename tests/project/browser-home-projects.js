@@ -248,7 +248,9 @@ module.exports = async function homeProjects(browser) {
       const next = Waffle.project("Undo Open control", []);
       await H.replaceProject(next, {force:true, dirty:false});
       const opened = H.project() === next;
-      H.historyGo(-1);
+      // (The Projects panel follows the undo in its frame; flushChrome() brings it before the next right-click,
+      // which this script sends at once.)
+      H.historyGo(-1); H.flushChrome();
       return [opened, H.project() === original];
     }), [true, true], "ordinary project replacement stays undoable");
 

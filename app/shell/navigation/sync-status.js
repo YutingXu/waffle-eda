@@ -304,7 +304,7 @@ globalThis.WaffleSyncStatus = (() => {
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }
     const changed = delay => { if (!visible() || pending || busy || !stillChecked()) schedule(delay); };
-    host.on("change", () => changed(900));
+    host.on("change", () => changed(900), {frame: true});
     host.on("document", () => changed(300));
     host.on("folder-owner", () => { last = checked = null; schedule(300); });
     host.on("replace", () => { last = checked = groupCache = labelDoc = drag = null; labels = []; schedule(300); });

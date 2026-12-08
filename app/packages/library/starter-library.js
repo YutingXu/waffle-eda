@@ -260,10 +260,13 @@ globalThis.WaffleStarterLibrary = (() => {
   }
   function templates() { return readOnly ??= freeze(defs()); }
   const ids = () => PARTS.map(p => p.id);
-  function addTo(project) {
+  // Adds the starter parts the project does not have; returns how many. added (optional): a list that
+  // receives the definitions added.
+  function addTo(project, added) {
     const have = new Set(project.library.map(d => d.id));
     const add = defs().filter(d => !have.has(d.id));
     project.library.push(...add);
+    added?.push(...add);
     return add.length;
   }
   return Object.freeze({defs, templates, ids, addTo, count: PARTS.length});

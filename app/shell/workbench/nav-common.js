@@ -24,6 +24,8 @@ globalThis.WaffleNavCommon = (() => {
   }
   // Property rows (ui-library.md): read-only text, a switch, a unit inside a field.
   function appendPropertyRow(parent, label, value, control = el("span", value, "ui-prop-value ui-selectable")) { const row = el("div", null, "ui-prop-row"); if (value != null) { row.title = value; row.dataset.clip = ""; } row.append(elWithAttributes("span", label, null, {title: label}), control); parent.append(row); return row; }
+  // A read-only row shows another value: its text, and the same as its tooltip.
+  function setPropertyRow(row, value) { const text = row.lastChild; if (text.textContent !== value) { text.textContent = value; row.title = value; } }
   function appendSwitchRow(parent, label, checked, update, name = label) {
     const l = el("label", null, "ui-switch-row"), box = elWithAttributes("input", null, "ui-switch", {type: "checkbox", role: "switch", "aria-label": name});
     box.checked = checked; box.onchange = () => update(box.checked, box); l.append(box); appendPropertyRow(parent, label, null, l); return box;
@@ -133,6 +135,8 @@ globalThis.WaffleNavCommon = (() => {
     });
   }
   function paletteInstance(host,docId) {
+    const tabInst = globalThis.WaffleChannelTabs?.activeInstance?.(host, docId);
+    if (tabInst) return tabInst;
     const occ = globalThis.WaffleConnectionPreview?.location()?.occurrence;
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
@@ -359,7 +363,7 @@ globalThis.WaffleNavCommon = (() => {
     try { return globalThis.localStorage?.getItem("atrium-cross-select") === "1"; }
     catch { return false; }
   }
-  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

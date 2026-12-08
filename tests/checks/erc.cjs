@@ -220,8 +220,8 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.deepEqual(E.settings(p), E.defaults());
   assert.equal(E.stored(E.defaults()), null);
   // Only values that differ from the defaults are kept; invalid values are ignored.
-  const raw = {version:1, checks:{duplicateDesignators:"Fatal", unknown:"Error", danglingWires:"Loud"}, matrix:{"7,2":"No Report", "9,9":"Error"}};
-  assert.deepEqual(E.stored({...E.defaults(), checks:{...E.defaults().checks, ...raw.checks}, matrix:{...E.defaults().matrix, "2,7":"No Report", "9,9":"Error"}}), {version:1, checks:{duplicateDesignators:"Fatal"}, matrix:{"2,7":"No Report"}});
+  const raw = {version:1, checks:{duplicateDesignators:"Fatal", unknown:"Error", danglingWires:"Loud"}, matrix:{"7,2":"No Report", "99,99":"Error"}};
+  assert.deepEqual(E.stored({...E.defaults(), checks:{...E.defaults().checks, ...raw.checks}, matrix:{...E.defaults().matrix, "2,7":"No Report", "99,99":"Error"}}), {version:1, checks:{duplicateDesignators:"Fatal"}, matrix:{"2,7":"No Report"}});
   const s = E.defaults(); s.checks.duplicateDesignators = "Fatal"; s.matrix["2,7"] = "No Report";
   E.save(p, s);
   const overrides = ercRules(p).map(rule => [rule.type, rule.id]);

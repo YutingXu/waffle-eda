@@ -193,4 +193,27 @@ for (const design of [nativeCAD("sample-sensor"),nativeCAD("signal-board"),nativ
   P.edit(p, bk => { const s = clone(P.forBoard(p, b1, bk)); s.list.find(r => r.type === "clearance").gap = .4; P.setBoard(bk, p, b1, s); });
   assert.equal(R.stored(b1, p).list.find(r => r.type === "clearance").gap, .4);
 }
+{
+  // What a rule edit declares to the undo journal (touched): the book and, on every board, the waivers that
+  // follow a rule's new id. The first edit of a project without a stored book gives the default rules their
+  // own ids, and a waiver on ANOTHER board follows. Recorded as the editor records it, with the journal's
+  // strict verification, then undo and redo (support/declared-edit.cjs).
+  require(require("../support/app-source-paths.cjs").appFile("uuid-v7.js")); require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+  const {declared} = require("../support/declared-edit.cjs");
+  const make = () => {
+    const p = A.project("Two boards", WaffleParts.catalogue), b1 = boards(p)[0], b2 = A.sheet("pcb", "Second board");
+    p.documents.push(b2);
+    const rule = P.book(p).list.find(r => r.type === "clearance");
+    b2.drcWaivers = [{id: "w1", key: "k", check: "layout.clearance", holds: "until-changed", objects: [], geometry: {}, note: "", created: "2026-01-01", title: "", ruleId: rule.id, rule: rule.name}];
+    return {p, b1, b2, rule};
+  };
+  const widen = (p, b1) => P.edit(p, bk => { const s = clone(P.forBoard(p, b1, bk)); s.list.find(r => r.type === "clearance").gap = .4; P.setBoard(bk, p, b1, s); });
+  const a = make();
+  assert.equal(a.p.rules, undefined, "the book is implicit until the first edit");
+  declared(a.p, () => widen(a.p, a.b1), {hint: P.touched(a.p), label: "the first rule edit"});
+  assert.notEqual(a.b2.drcWaivers[0].ruleId, a.rule.id, "the other board's waiver follows the rule's new id");
+  const b = make();
+  assert.throws(() => declared(b.p, () => widen(b.p, b.b1), {hint: [{doc: b.b1, items: [], fields: true}, {fields: true}], label: "one board declared"}), /did not report/,
+    "a declaration of the edited board alone misses the other board's waiver");
+}
 console.log("Project rules pass on ten native design states.");

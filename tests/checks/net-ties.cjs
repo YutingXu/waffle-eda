@@ -94,8 +94,10 @@ const defs = new Map([[tie.id, tie]]);
       const work = Live.stages(doc, defs, U);
       let state = work.next();
       while (!state.done) state = work.next();
-      assert.deepEqual(near, full, name + " editor and cold connectivity agree");
-      assert.deepEqual(state.value, full, name + " staged and cold connectivity agree");
+      // (the incremental pass counts the pairs it tested and the contacts it keeps, not the full pass's)
+      const answer = r => ({...r, stats: {objects: r.stats.objects, features: r.stats.features}});
+      assert.deepEqual(answer(near), answer(full), name + " editor and cold connectivity agree");
+      assert.deepEqual(answer(state.value), answer(full), name + " staged and cold connectivity agree");
       const report = WaffleDRC.batch(doc, defs, rules, {connections: () => near});
       const cold = WaffleDRC.batch(doc, defs, rules);
       assert.deepEqual(report.violations, cold.violations, name + " editor and cold DRC agree");
@@ -146,6 +148,51 @@ const defs = new Map([[tie.id, tie]]);
   assert.deepEqual(graph.shorts, []);
   assert.deepEqual(graph.airwires, []);
   assert.deepEqual(graph.ties.map(t => t.nets), [["AGND", "DGND"], ["DGND", "SIG"]]);
+}
+
+{
+  // The answer does not depend on the order of the board's list: two other nets on the bridge, the
+  // short through the tie names the same contact whichever copper the pass meets first.
+  const doc = board([track("s1", "SIG", [15, 8], [15, 12]), track("s2", "SIG2", [14.9, 8], [14.9, 12]), track("s3", "SIG3", [15.1, 12], [15.1, 8])]);
+  const reversed = {...doc, items: [...doc.items].reverse()}, a = C.inspectFull(doc, defs), b = C.inspectFull(reversed, defs);
+  assert.ok(a.shorts.some(x => x.netTie), "a short through the tie");
+  assert.deepEqual(b.shorts, a.shorts, "the shorts of the board in another order");
+  assert.deepEqual(b.ties, a.ties);
+}
+{
+  // An island a tie joins to another of its net (AGND copper on the bridge) is not kept from one pass to
+  // the next: an edit of it assembles the board again, and equals the full pass.
+  const U = WaffleUndoStore, Live = WaffleConnectivityLive, doc = board([track("up", "AGND", [15, 10], [15, 15]), track("far", "AGND", [15, 15], [20, 15])]);
+  const project = {documents: [doc], library: [tie]}, up = doc.items.find(i => i.id === "up"), far = doc.items.find(i => i.id === "far");
+  const answer = r => JSON.stringify([r.nets, r.airwires, r.shorts, r.ties]);
+  const check = label => {
+    const w = Live.stages(doc, defs, U); let s = w.next(); while (!s.done) s = w.next();
+    const copy = A.clone(doc); copy.id += "-copy";
+    assert.equal(answer(s.value), answer(C.inspectFull(copy, defs)), label);
+    return s.value;
+  };
+  U.reset(); U.mark(project);
+  assert.deepEqual(check("first").airwires, [], "the tie joins the AGND copper on its bridge to pad 1");
+  for (const [label, edit] of [["the AGND copper on the bridge moves", () => { far.points = [[15, 15], [21, 15]]; return [far]; }],
+    ["and leaves the bridge", () => { up.points = [[15, 11], [15, 15]]; return [up]; }],
+    ["and comes back", () => { up.points = [[15, 10], [15, 15]]; return [up]; }],
+    ["the copper beyond it moves", () => { far.points = [[15, 15], [22, 15]]; return [far]; }]]) {
+    U.record(project, {doc, items: edit()});
+    check(label);
+  }
+  U.reset();
+  // Copper of another net on the bridge (a short through the tie): an edit of its island away from the tie
+  // changes the nets the tie sees there.
+  const other = board([track("s1", "SIG", [15, 8], [15, 12]), track("s4", "SIG", [15, 8], [20, 8])]), s4 = other.items.find(i => i.id === "s4");
+  const run = label => { const w = Live.stages(other, defs, U); let s = w.next(); while (!s.done) s = w.next(); const copy = A.clone(other); copy.id += "-copy"; assert.equal(answer(s.value), answer(C.inspectFull(copy, defs)), label); return s.value; };
+  const otherProject = {documents: [other], library: [tie]};
+  U.reset(); U.mark(otherProject);
+  assert.ok(run("first").shorts.some(x => x.netTie), "a short through the tie");
+  for (const [label, edit] of [["the far copper takes another net", () => { s4.net = "OTHER"; }], ["and moves", () => { s4.points = [[15, 8], [21, 8]]; }], ["and takes its net back", () => { s4.net = "SIG"; }]]) {
+    edit(); U.record(otherProject, {doc: other, items: [s4]});
+    run(label);
+  }
+  U.reset();
 }
 
 // ---- ERC -------------------------------------------------------------------------------------

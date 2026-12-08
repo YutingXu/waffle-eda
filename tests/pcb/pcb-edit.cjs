@@ -173,6 +173,56 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   assert.equal(ps.kind, "pad"); close(ps.point[0], pad[0], "pad centre");
   assert.deepEqual(E.objectSnap(d, defs, [.03, .02], {radius: .1, query, kinds: {outline: true}}).point, [0, 0]);
   assert.equal(E.objectSnap(d, defs, [1.1, 1.0], {radius: .01, query}), null);
+  // Pads of parts at any angle, mirrored or not: the pads a snap skips in the part's own frame are never
+  // the nearest, so the answer is the one that places every pad on the board.
+  {
+    let seed = 3;
+    const rnd = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const parts = d.items.filter(i => i.kind === "part").slice(0, 60).map(q => ({...q, angle: [0, 90, 33.7, 181, 270.5][Math.floor(rnd() * 5)], mirror: rnd() < .4}));
+    const all = q => parts, kinds = {pads: true}, found = [0, 0];
+    for (let k = 0; k < 3000; k++) {
+      const q = parts[Math.floor(rnd() * parts.length)], at = [q.x + (rnd() - .5) * 4, q.y + (rnd() - .5) * 4], radius = [.05, .3, 1, 2.5][k % 4];
+      let best = null, d2 = radius * radius;
+      for (const i of parts) for (const pad of defs.get(i.def).footprint.pads) {
+        const w = A.world([pad.x, pad.y], i), e = (w[0] - at[0]) ** 2 + (w[1] - at[1]) ** 2;
+        if (e < d2) { d2 = e; best = {point: w, kind: "pad", id: i.id}; }
+      }
+      const got = E.objectSnap(d, defs, at, {radius, query: all, kinds});
+      assert.deepEqual(got, best, "a pad snap at " + at + " within " + radius);
+      found[best ? 1 : 0]++;
+    }
+    assert.ok(found[0] > 100 && found[1] > 100, "snaps with and without a pad: " + found);
+  }
+  // What cannot be seen or selected, or is excluded, never attracts the cursor; the object it hides behind
+  // does: the same answer as asking every object first and measuring only those that pass.
+  {
+    let seed = 11;
+    const rnd = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const items = d.items.filter(i => i.kind === "via" || i.kind === "track" || i.kind === "part").slice(0, 400);
+    const kinds = {vias: true, pads: true, tracks: true, outline: true}, all = () => items, found = [0, 0, 0];
+    for (let k = 0; k < 3000; k++) {
+      const q = items[Math.floor(rnd() * items.length)], c = q.points ? q.points[0] : [q.x, q.y];
+      const at = [c[0] + (rnd() - .5) * 3, c[1] + (rnd() - .5) * 3], radius = [.1, .5, 1.5, 4][k % 4];
+      const hidden = new Set(items.filter(() => rnd() < .3).map(i => i.id)), exclude = new Set(items.filter(() => rnd() < .1).map(i => i.id));
+      let asked = 0;
+      const visible = i => { asked++; return !hidden.has(i.id); }, padVisible = (part, pad) => pad.number !== "1";
+      let best = null, d2 = radius * radius;
+      const consider = (p, kind, id) => { const e = (p[0] - at[0]) ** 2 + (p[1] - at[1]) ** 2; if (e < d2) { d2 = e; best = {point: [p[0], p[1]], kind, id}; } };
+      for (const i of items) {
+        if (exclude.has(i.id) || hidden.has(i.id)) continue;
+        if (i.kind === "via") consider([i.x, i.y], "via", i.id);
+        else if (i.kind === "track") for (const p of i.points) consider(p, "track", i.id);
+        else for (const pad of defs.get(i.def).footprint.pads) if (padVisible(i, pad)) consider(A.world([pad.x, pad.y], i), "pad", i.id);
+      }
+      for (const p of d.outline || []) consider(p, "outline", null);
+      const got = E.objectSnap(d, defs, at, {radius, query: all, kinds, visible, padVisible, exclude});
+      assert.deepEqual(got, best, "a snap at " + at + " within " + radius);
+      found[best ? 1 : 0]++;
+      if (asked < items.length - exclude.size) found[2]++;
+    }
+    assert.ok(found[0] > 100 && found[1] > 100, "snaps with and without a hotspot: " + found);
+    assert.ok(found[2] > 2900, "visibility is asked only of the objects that come nearest: " + found[2]);
+  }
   let t0 = now(), n = 4000;
   for (let k = 0; k < n; k++) E.objectSnap(d, defs, [(k * 7.3) % 360, (k * 3.1) % 270], {radius: .35, query});
   const snapUs = (now() - t0) / n * 1000;
@@ -644,7 +694,8 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
       assert.equal(insp.inspectMulti(panel, makeEl("section")), true);
       assert.equal(sections.at(-1), want);
     }
-    assert.deepEqual(E.sharedFields(doc, ["g1", "g2"]).fields.map(f => f.key), ["width", "locked"], "schematic graphic multi-select omits PCB-only net/layer");
+    const graphicKeys = E.sharedFields(doc, ["g1", "g2"]).fields.map(f => f.key);
+    assert.deepEqual(graphicKeys, ["width", "closed", "fill", "locked"], "schematic graphic multi-select exposes schematic fields and omits PCB-only net/layer");
     assert.equal(E.sharedFields(doc, ["l1", "l2"]).fields.find(f => f.key === "size").value, 2, "schematic label multi-select uses 2 mm default height");
     assert.equal(E.kindOf({kind: "label", text: "Rev A"}, "schematic"), "text");
     assert.equal(E.kindOf({kind: "textframe", text: "Plain"}, "schematic"), "text");

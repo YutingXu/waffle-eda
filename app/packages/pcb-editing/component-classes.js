@@ -48,21 +48,34 @@ globalThis.WaffleComponentClasses = (() => {
     }
     return out;
   }
+  // What a board part's automatic classes are read from: the library, and the schematic parts by link
+  // (their sheet and their parameters).
+  function sources(project, o = {}) {
+    const defs = o.defs || new Map((project?.library || []).map(d => [d.id, d])), sheetOf = new Map(), schPart = new Map();
+    for (const d of project?.documents || []) if (d.kind === "schematic") for (const p of d.items) if (p.kind === "part" && str(p.link)) {
+      if (!sheetOf.has(p.link)) sheetOf.set(p.link, d.name); if (!schPart.has(p.link)) schPart.set(p.link, p);
+    }
+    return {defs, sheetOf, schPart};
+  }
+  // The class names one part brings by itself (its sheet and its Class parameters), as list() reads them.
+  function brings(p, K) {
+    if (p?.kind !== "part" || !str(p.ref) || !p.ref) return "";
+    const key = linkKey(p.link), sheet = K.sheetOf.get(key), sp = K.schPart.get(key);
+    const out = new Set(paramClasses(K.defs.get(p.def)?.parameters, sp ? K.defs.get(sp.def)?.parameters : null, sp?.parameters, p.parameters));
+    if (sheet) out.add(sheet);
+    return [...out].sort().join("\n");
+  }
   // Every class on the board: [{name, source:"user"|"sheet"|"room"|"parameter", members:[ref]}]
   // sorted by name. o.rooms === false leaves room classes out (rooms.js asks that way, so a room
   // scoped by a class never depends on itself). o.auto === false gives the user classes only.
   function list(doc, project, o = {}) {
     if (!doc || doc.kind !== "pcb") return [];
-    const out = [], defs = o.defs || new Map((project?.library || []).map(d => [d.id, d]));
+    const out = [];
     const refs = new Set(parts(doc).map(p => p.ref));
     for (const [name, members] of Object.entries(obj(doc.componentClasses) ? doc.componentClasses : {}))
       out.push({name, source: "user", members: [...new Set(members)].sort(natural)});
     if (o.auto === false) return out.sort((a, b) => natural(a.name, b.name));
-    // Schematic parts by link: their sheet and their parameters.
-    const sheetOf = new Map(), schPart = new Map();
-    for (const d of project?.documents || []) if (d.kind === "schematic") for (const p of d.items) if (p.kind === "part" && str(p.link)) {
-      if (!sheetOf.has(p.link)) sheetOf.set(p.link, d.name); if (!schPart.has(p.link)) schPart.set(p.link, p);
-    }
+    const {defs, sheetOf, schPart} = o.sources || sources(project, o);
     const sheets = new Map(), params = new Map();
     for (const p of parts(doc)) {
       const key = linkKey(p.link), sheet = sheetOf.get(key);
@@ -93,12 +106,91 @@ globalThis.WaffleComponentClasses = (() => {
     return out.sort((a, b) => natural(a.name, b.name) || a.source.localeCompare(b.source));
   }
   // Name -> Set of designators (classes of one name from several sources are merged).
-  function map(doc, project, o = {}) {
+  function build(doc, project, o = {}) {
     const m = new Map();
     for (const c of list(doc, project, {...o, order: false})) { if (!m.has(c.name)) m.set(c.name, new Set()); for (const r of c.members) m.get(c.name).add(r); }
     return m;
   }
-  const names = (doc, project, o) => [...map(doc, project, o).keys()];
+  // The classes after an edit are the classes before it when nothing outside the items changed and every
+  // part it changed is in the same classes as before: the change summary (edit-summary.js) gives each
+  // changed part as it was and as it is, and the board is not read. The names stand while each changed
+  // part brings the same names. The members stand while it also bears the same designator and, on a board
+  // with rooms, is bound to the same room (the same part, link and channel).
+  // A library change stands while every definition it changed that a part reads names the same classes
+  // as when it was read (K.read: the classes each definition a part reads named then). A board keeps the
+  // classes of each project it was asked with (a reader without one reads the board's own).
+  const kept = new WeakMap();
+  let summaryAsked = false;
+  const named = def => paramClasses(def?.parameters).join("\n");
+  // The definitions a part reads, noted with the classes they name.
+  function reads(p, K) {
+    if (p?.kind !== "part") return;
+    if (!K.read.has(p.def)) K.read.set(p.def, named(K.defs.get(p.def)));
+    const sp = K.schPart.get(linkKey(p.link));
+    if (sp && !K.read.has(sp.def)) K.read.set(sp.def, named(K.defs.get(sp.def)));
+  }
+  // The definitions a library change named, as they are now (the library is read once for them).
+  function followLibrary(ids, K, project) {
+    if (!ids) return false;
+    if (!ids.size) return true;
+    const now = new Map();
+    for (const d of project?.library || []) if (ids.has(d?.id)) now.set(d.id, d);
+    for (const id of ids) {
+      const def = now.get(id);
+      if (def) K.defs.set(id, def); else K.defs.delete(id);
+      if (K.read.has(id) && K.read.get(id) !== named(def)) return false;
+    }
+    return true;
+  }
+  function moved(S, K, project) {
+    const o = S.outside;
+    if (o.project || o.parameters || o.documents) return "names";
+    for (const k of o.keys) if (k !== "pcbDrawing" && k !== "lengthTuning") return "names";
+    if (o.library && !followLibrary(o.definitions, K, project)) return "names";
+    let members = false;
+    for (const x of S.objects.values()) {
+      if (x.was?.kind !== "part" && x.now?.kind !== "part") continue;
+      const a = x.was?.item, b = x.now?.item;
+      if (brings(a, K) !== brings(b, K)) return "names";
+      reads(b, K);
+      // A room's class is the parts bound to the room: by channel (the part's own, or its link's), by a
+      // list of parts, or by another class (rooms.js members). Where a part lies does not come into it.
+      if ((a?.ref || "") !== (b?.ref || "") || K.rooms && (!a || !b || a.id !== b.id || (a.link || "") !== (b.link || "") || (a.channel || "") !== (b.channel || ""))) members = true;
+    }
+    return members ? "members" : "";
+  }
+  function current(doc, project) {
+    const E = globalThis.WaffleEditSummary;
+    if (!E || !doc) {
+      if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
+      return null;
+    }
+    const env = {project}, byProject = kept.get(doc), was = project ? byProject?.of.get(project) : byProject?.none;
+    if (was) {
+      const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources, project) : "names";
+      if (what !== "names") { was.cursor = S.cursor; if (what) was.map = null; return was; }
+    }
+    const at = E.cursor(doc, env), from = sources(project), m = build(doc, project, {sources: from});
+    from.rooms = !!globalThis.WaffleRooms?.list?.(doc)?.length;
+    from.read = new Map();
+    for (const p of parts(doc)) reads(p, from);
+    const next = {cursor: at, project, map: m, names: [...m.keys()], sources: from};
+    const slot = byProject || {none: null, of: new WeakMap()}, keep = at?.stamp ? next : null;
+    if (project) { if (keep) slot.of.set(project, keep); else slot.of.delete(project); } else slot.none = keep;
+    kept.set(doc, slot);
+    return next;
+  }
+  const plain = o => !o || !Object.keys(o).length;
+  // Name -> Set of designators (classes of one name from several sources are merged). Without options
+  // the map is the kept one: a reader does not change it.
+  function map(doc, project, o) {
+    const entry = plain(o) ? current(doc, project) : null;
+    return entry ? entry.map ??= build(doc, project, {sources: entry.sources}) : build(doc, project, o);
+  }
+  function names(doc, project, o) {
+    const entry = plain(o) ? current(doc, project) : null;
+    return entry ? entry.names.slice() : [...build(doc, project, o).keys()];
+  }
   const has = (doc, project, name, ref, o) => !!map(doc, project, o).get(name)?.has(ref);
   function classesOf(doc, project, ref, o) {
     const out = [];
@@ -230,6 +322,9 @@ globalThis.WaffleComponentClasses = (() => {
 
   // ------------------------------------------------------------------ selection filter (pcb-edit.js)
   // One class narrows what can be selected on the board: its components and their pads.
+  // What an edit of the classes dialog changes: fields of the board (its class store) and of the project
+  // (a rule that names a renamed class). No object's content.
+  const classFields = doc => [{doc, items: [], fields: true}, {fields: true}];
   let H = null, filterClass = "", filterCache = null;
   function filterIds() {
     const doc = H?.doc?.();
@@ -348,7 +443,7 @@ globalThis.WaffleComponentClasses = (() => {
           if (!name) throw Error("Enter a class name.");
           if (names(host.doc(), host.project()).includes(name)) throw Error("A class named " + name + " already exists.");
           const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
-          host.edit(() => set(host.doc(), name, refs)); input.value = "";
+          host.edit(() => set(host.doc(), name, refs), undefined, classFields(host.doc())); input.value = "";
           current = {name, source: "user"}; pickerOpen = !refs.length; paint();
           say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
         });
@@ -581,7 +676,7 @@ globalThis.WaffleComponentClasses = (() => {
                   if (Object.hasOwn(store(doc), value)) throw Error("A class named " + value + " already exists.");
                   const commit = () => {
                     if (closed || host.doc() !== doc || host.project() !== project) return;
-                    host.edit(() => rename(doc, c.name, value, project));
+                    host.edit(() => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
                     current = {name: value, source: "user"};
                     paint();
                   };
@@ -590,13 +685,13 @@ globalThis.WaffleComponentClasses = (() => {
                   else commit();
                 });
               }), "quiet", "sm"),
-              cbtn("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name)); current = null; paint(); }), "quiet", "sm")
+              cbtn("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name), undefined, classFields(host.doc())); current = null; paint(); }), "quiet", "sm")
             );
           } else {
             barActs.append(cbtn("Copy as user class", safe(() => {
               let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
               while (taken.has(name)) name = c.name + " copy " + n++;
-              host.edit(() => set(host.doc(), name, c.members)); current = {name, source: "user"}; paint();
+              host.edit(() => set(host.doc(), name, c.members), undefined, classFields(host.doc())); current = {name, source: "user"}; paint();
             }), "secondary", "sm"));
           }
           bar.append(barLeft, barActs);
@@ -624,7 +719,7 @@ globalThis.WaffleComponentClasses = (() => {
             const addSelBtn = cbtn("Add selected", safe(() => {
               const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
               if (!refs.length) throw Error("Select components on the board first.");
-              host.edit(() => add(host.doc(), c.name, refs)); paint();
+              host.edit(() => add(host.doc(), c.name, refs), undefined, classFields(host.doc())); paint();
             }));
             toolBar.append(addBtn, addSelBtn);
           } else {
@@ -654,7 +749,7 @@ globalThis.WaffleComponentClasses = (() => {
               for (const ref of shown.slice(0, 60)) {
                 const info = infoMap.get(ref);
                 const chip = cbtn("+ " + ref + (info?.val && info.val !== "—" ? " · " + info.val : ""), safe(() => {
-                  host.edit(() => add(host.doc(), c.name, [ref])); selectedRef = ref; paint();
+                  host.edit(() => add(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); selectedRef = ref; paint();
                 }), "secondary", "sm");
                 plist.append(chip);
               }
@@ -705,7 +800,7 @@ globalThis.WaffleComponentClasses = (() => {
                 const rm = cel("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
                 rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
                 rm.append(cicon("delete"));
-                rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref])); if (selectedRef === ref) selectedRef = null; paint(); });
+                rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); if (selectedRef === ref) selectedRef = null; paint(); });
                 actTd.append(rm);
                 tr.append(actTd);
               }

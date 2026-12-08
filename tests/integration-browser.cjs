@@ -449,7 +449,8 @@ async function firstUseDialogs(browser){
         const net=page.locator('#inspector [aria-label="Net"]').first();
         await net.fill("TEST_VIA");await net.press("Tab");
         assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).net,via.id),"TEST_VIA");
-        await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await net.inputValue(),via.net);
+        // (Properties follows the undo in its frame; flushChrome() brings it at once.)
+        await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await net.inputValue(),via.net);
         await page.evaluate(()=>WaffleNavHost.act("find-similar"));
         await page.getByRole("dialog",{name:"Find Similar Objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
@@ -473,7 +474,7 @@ async function firstUseDialogs(browser){
       const initial=await orientation.inputValue(),other=initial==="landscape"?"portrait":"landscape";
       await orientation.selectOption(other);
       assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await orientation.inputValue(),initial);
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await orientation.inputValue(),initial);
       if(changeSheets){
         await page.evaluate(()=>WaffleNavHost.act("sch-sheet-symbol"));
         const symbol=page.getByRole("dialog",{name:"Place sheet symbol"});
@@ -511,6 +512,7 @@ async function importSurfaces(browser){
   await require("./formats/browser-translator-rule-views.js")(browser);
   await require("./editor/browser-menu-downloads.js")(browser);
   await require("./project/browser-project-archive.js")(browser);
+  await require("./editor/browser-doc-tabs-saved.js")(browser);
 }
 
 async function main(){
@@ -522,6 +524,8 @@ async function main(){
       {name:"editor-interface", run:editorInterfaceChecks},
     ]},
     {name:"audits", run:auditChecks},
+    // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
+    {name:"declared-edits", run:async()=>{for(const m of ["board","board2","rules","rules2","schematic","library","library2","shell","shell2"])await require("./history/browser-declared-edits-"+m+".cjs")(browser);}},
     {name:"resolved-geometry", run:()=>require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser)},
     {name:"saveback", run:()=>require("./formats/browser-saveback-journey.js")(browser,{screenshotDir:snapshot})},
     {name:"titlebar", run:async()=>{await require("./editor/browser-titlebar-safe-area.cjs")(browser);await require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});await require("./editor/browser-windows-caption.cjs")(browser);await require("./editor/browser-appbar-contrast.js")(browser);await require("./editor/browser-search-keys.js")(browser);await require("./project/browser-split-controls.js")(browser);}},
@@ -590,6 +594,7 @@ async function main(){
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
     if(process.argv.includes("--gpu-pour-lod-only")){await require("./canvas/browser-gpu-pour-lod.cjs")({requireHardware:process.argv.includes("--require-hardware")});return;}
     if(process.argv.includes("--dense-edit-only")){await require("./canvas/browser-dense-edit-refresh.js")(browser);return;}
+    if(process.argv.includes("--properties-keep-only")){await require("./editor/browser-properties-keep.js")(browser);return;}
     if(process.argv.includes("--fields-only")){await require("./schematic/browser-sch-fields.js")(browser);return;}
     if(process.argv.includes("--links-only")){await require("./schematic/browser-part-links.js")(browser);return;}
     if(process.argv.includes("--notebook-only")){await require("./notebook/browser-notebook-integration.js")(browser);return;}
@@ -676,7 +681,7 @@ async function main(){
       !!globalThis.WaffleSchObjectInspector,!!globalThis.WaffleSheetInspector]),[false,false,false,false]);
     const pcbText=await page.evaluate(async()=>{
       const host=WaffleNavHost,[first,second]=host.doc().items.filter(i=>i.kind==="label");
-      host.select([first.id]);
+      host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
       const stale=document.querySelector("#inspector .pcbtext-inspector");
       const requested=["WafflePCBTextInspector","WafflePCBSelectionInspector"].every(n=>WaffleLazy.pending(n));
       const clipboard=new DataTransfer();
@@ -755,12 +760,13 @@ async function main(){
     const originalOrientation=await orientation.inputValue(),other=originalOrientation==="portrait"?"landscape":"portrait";
     await orientation.selectOption(other);
     assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
-    await action("undo");assert.equal(await orientation.inputValue(),originalOrientation);
+    // (Properties follows the undo in its frame.)
+    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await orientation.inputValue(),originalOrientation);
     assert.ok(await page.evaluate(async()=>{
       const host=WaffleNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
-      host.select([first.id]);
+      host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
       const requested=WaffleLazy.pending("WaffleSchObjectInspector");
-      WaffleNavHost.select(["s-R1"]);
+      WaffleNavHost.select(["s-R1"]);host.flushChrome();
       const input=document.querySelector('#inspector [aria-label="Comment"]');
       input.focus();
       await WaffleLazy.need(["WafflePartInspector","WaffleSchObjectInspector"]);
@@ -902,6 +908,8 @@ async function main(){
     await require("./checks/browser-rules-query-ui.cjs")(browser);
     await require("./notebook/browser-annotate-quick.cjs")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
+    await require("./editor/browser-properties-keep.js")(browser);
+    await require("./editor/browser-views-frame.js")(browser);
   }
 
   async function editorGpuChecks(){

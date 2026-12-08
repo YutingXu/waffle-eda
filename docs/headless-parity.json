@@ -536,6 +536,25 @@
    "status": "interactive"
   },
   {
+   "action": "board-channel-overrides",
+   "commands": [
+    "board-channel-overrides"
+   ],
+   "labels": [
+    "Annotation \u00bb Board-Level Channel Designators\u2026",
+    "Board-level channel designators\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/annotate/pcb-annotate.js menuItem",
+    "packages/annotate/pcb-annotate.js registerCommand",
+    "lazy.js"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "board-cutout-poly",
    "commands": [
     "board-cutout-poly"
@@ -4588,6 +4607,16 @@
    "status": "interactive"
   },
   {
+   "action": "import-spice-model",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "sources": [
+    "packages/spice/spice-import-ui.js registerAction"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "import-stackup",
    "commands": [],
    "labels": [
@@ -6184,6 +6213,25 @@
    ],
    "status": "command",
    "target": "duplicate"
+  },
+  {
+   "action": "pcb-annotate",
+   "commands": [
+    "pcb-annotate"
+   ],
+   "labels": [
+    "Annotation \u00bb Positional Re-Annotate PCB\u2026",
+    "Positional re-annotate PCB\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/annotate/pcb-annotate.js menuItem",
+    "packages/annotate/pcb-annotate.js registerCommand",
+    "lazy.js"
+   ],
+   "status": "missing"
   },
   {
    "action": "pcb-arc-3pt",
@@ -8197,6 +8245,43 @@
    "status": "interactive"
   },
   {
+   "action": "sch-auto-wire",
+   "commands": [
+    "sch-auto-wire"
+   ],
+   "labels": [
+    "Auto-Wire",
+    "Place point-to-point auto-wire"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/auto-wire.js registerAction",
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-blanket",
+   "commands": [
+    "sch-blanket"
+   ],
+   "labels": [
+    "Directives \u00bb Blanket",
+    "Place blanket"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "sch-bus",
    "commands": [
     "sch-bus"
@@ -8254,6 +8339,106 @@
    "status": "interactive"
   },
   {
+   "action": "sch-clear-cross-refs",
+   "commands": [],
+   "labels": [
+    "Cross References \u00bb Clear Generated Cross References"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/schematic-authoring/channel-tabs.js menuItem"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-compile-mask",
+   "commands": [
+    "sch-compile-mask"
+   ],
+   "labels": [
+    "Directives \u00bb Compile Mask",
+    "Place compile mask"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-cross-refs",
+   "commands": [],
+   "labels": [
+    "Port & Off-Sheet Cross References"
+   ],
+   "menus": [
+    "view"
+   ],
+   "sources": [
+    "packages/schematic-authoring/channel-tabs.js menuItem"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-directive-diffpair",
+   "commands": [
+    "sch-directive-diffpair"
+   ],
+   "labels": [
+    "Directives \u00bb Differential Pair",
+    "Place Differential Pair directive"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-directive-netclass",
+   "commands": [
+    "sch-directive-netclass"
+   ],
+   "labels": [
+    "Directives \u00bb Net Class",
+    "Place Net Class directive"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-directive-rule",
+   "commands": [
+    "sch-directive-rule"
+   ],
+   "labels": [
+    "Directives \u00bb PCB Rule",
+    "Place PCB Rule directive"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "sch-frame",
    "commands": [
     "sch-frame"
@@ -8271,6 +8456,42 @@
    ],
    "status": "command",
    "target": "add_items"
+  },
+  {
+   "action": "sch-harness-connector",
+   "commands": [
+    "sch-harness-connector"
+   ],
+   "labels": [
+    "Harness \u00bb Harness Connector\u2026",
+    "Place harness connector\u2026"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-harness-entry",
+   "commands": [
+    "sch-harness-entry"
+   ],
+   "labels": [
+    "Harness \u00bb Harness Entry",
+    "Place harness entry"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
   },
   {
    "action": "sch-hierarchy-down",
@@ -8368,6 +8589,25 @@
    "target": "add_items"
   },
   {
+   "action": "sch-move-detach",
+   "commands": [
+    "sch-move-detach"
+   ],
+   "labels": [
+    "Move without Wires",
+    "Move selection without dragging attached wires"
+   ],
+   "menus": [
+    "edit"
+   ],
+   "sources": [
+    "packages/onboarding-compat/altium-keys.js registerAction",
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "sch-noerc",
    "commands": [
     "sch-noerc"
@@ -8438,6 +8678,25 @@
    ],
    "status": "command",
    "target": "add_items"
+  },
+  {
+   "action": "sch-parameter-manager",
+   "commands": [
+    "sch-parameter-manager"
+   ],
+   "labels": [
+    "Parameter Manager\u2026",
+    "Parameter Manager (project-wide)"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/schematic-authoring/parameter-manager.js registerAction",
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
   },
   {
    "action": "sch-polygon",
@@ -8562,12 +8821,68 @@
    "target": "add_items"
   },
   {
+   "action": "sch-sheet-template",
+   "commands": [
+    "sch-sheet-template"
+   ],
+   "labels": [
+    "Sheet Template\u2026",
+    "Sheet templates and title block"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand",
+    "packages/schematic-authoring/sch-templates.js registerAction"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-signal-harness",
+   "commands": [
+    "sch-signal-harness"
+   ],
+   "labels": [
+    "Harness \u00bb Signal Harness",
+    "Place signal harness"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
+   "action": "sch-smart-paste",
+   "commands": [
+    "sch-smart-paste"
+   ],
+   "labels": [
+    "Smart Paste\u2026",
+    "Smart paste between ports, net labels and sheet entries"
+   ],
+   "menus": [
+    "edit"
+   ],
+   "sources": [
+    "packages/editor-tools/paste-special.js registerAction",
+    "packages/schematic-authoring/sch-objects.js menuItem",
+    "packages/schematic-authoring/sch-objects.js registerCommand"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "sch-sync-entries",
    "commands": [
     "sch-sync-entries"
    ],
    "labels": [
-    "Synchronize Sheet Entries and Ports",
+    "Synchronize Sheet Entries and Ports\u2026",
     "Synchronize sheet entries and ports"
    ],
    "menus": [
@@ -8617,6 +8932,20 @@
    ],
    "status": "command",
    "target": "add_items"
+  },
+  {
+   "action": "sch-update-cross-refs",
+   "commands": [],
+   "labels": [
+    "Cross References \u00bb Update Sheet Cross References"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/schematic-authoring/channel-tabs.js menuItem"
+   ],
+   "status": "missing"
   },
   {
    "action": "scripting-console",
@@ -9400,6 +9729,16 @@
    "status": "interactive"
   },
   {
+   "action": "simulate-",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "sources": [
+    "packages/spice/sim-menu.js registerAction"
+   ],
+   "status": "missing"
+  },
+  {
    "action": "simulate-ac",
    "commands": [
     "simulate-ac"
@@ -9414,7 +9753,6 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -9434,7 +9772,6 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -9454,7 +9791,6 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -9474,7 +9810,6 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -10114,6 +10449,21 @@
    ],
    "status": "command",
    "target": "teardrops"
+  },
+  {
+   "action": "testpoint-manager",
+   "commands": [],
+   "labels": [
+    "Testpoint Manager\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "packages/drc/testpoint-manager.js registerAction"
+   ],
+   "status": "missing"
   },
   {
    "action": "theme-classic",
@@ -11167,8 +11517,8 @@
   "command": 128,
   "headless": 303,
   "interactive": 329,
-  "missing": 0,
+  "missing": 21,
   "tool": 175,
-  "total": 632
+  "total": 653
  }
 }

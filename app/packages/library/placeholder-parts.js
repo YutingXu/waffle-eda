@@ -360,13 +360,17 @@ globalThis.WafflePlaceholders = (() => {
     const k = project.library.indexOf(from);
     const tmp = clone(from);
     for (const p of tmp.symbol?.pins || []) p.number = map[String(p.number)] ?? "~" + p.number;
-    if (!project.library.some(d => d.id === to.id)) project.library.push(to);
+    const added = !project.library.some(d => d.id === to.id);
+    if (added) project.library.push(to);
     const list = members(project, part);
     for (const [d, i] of list) if (d.kind === "pcb" && i.pinNets) i.pinNets = Object.fromEntries(Object.entries(i.pinNets).filter(([n]) => map[n] != null).map(([n, v]) => [map[n], v]));
     project.library[k] = tmp;
     let report;
     try { report = GP().retarget(project, part, to); }
     finally { project.library[k] = from; }
+    // report.library: the definitions the swap added (and those a resolve or revert adds or removes after it).
+    report.library ??= [];
+    if (added) report.library.push(to);
     return {report, members: list};
   }
   function resolve(project, part, defId, o = {}) {
@@ -380,16 +384,17 @@ globalThis.WafflePlaceholders = (() => {
     const g = ph.generic, from = {family: g.family, params: clone(g.params), package: g.package || "", digest: g.digest, def: ph.id, map: m.map};
     const {report, members: list} = swap(project, part, ph, def, m.map);
     for (const [, i] of list) i.resolvedFrom = clone(from);
-    GP().prune(project);
+    GP().prune(project, undefined, report.library, [ph.id]);
     return {designator: part.ref, def_id: def.id, mapped: Object.keys(m.map).length, unused: m.unused, inferred: m.inferred, missing: m.missing, ...report};
   }
   function revert(project, part) {
     const r = part?.resolvedFrom;
     if (!obj(r) || !FAMILIES[r.family]) fail("That part was not resolved from a placeholder.");
     const def = project.library.find(d => d.id === part.def) || fail("The part's component is missing.");
-    const ph = GP().ensure(project, {family: r.family, params: r.params, package: r.package || null});
+    const made = [], ph = GP().ensure(project, {family: r.family, params: r.params, package: r.package || null}, made);
     const back = Object.fromEntries(Object.entries(r.map || {}).map(([a, b]) => [b, a]));
     const {report, members: list} = swap(project, part, def, ph, back);
+    report.library.push(...made);
     for (const [, i] of list) delete i.resolvedFrom;
     return {designator: part.ref, def_id: ph.id, ...report};
   }
@@ -415,11 +420,11 @@ globalThis.WafflePlaceholders = (() => {
         const c = candidates(p, part).find(x => x.def_id === id && x.lib) || fail("That component is not a candidate for " + part.ref + ".");
         id = L().addFromLibrary(c.lib, c.def, p).id;
       }
-      const r = resolve(p, part, id, {mapping: a.pin_map, force: a.force});
+      const {library, ...r} = resolve(p, part, id, {mapping: a.pin_map, force: a.force});
       if (!r.refused) ctx.touched();
       return r;
     }
-    if (op === "revert") { const r = revert(p, part); ctx.touched(); return r; }
+    if (op === "revert") { const {library, ...r} = revert(p, part); ctx.touched(); return r; }
     return fail("Unknown placeholder operation.");
   }
 

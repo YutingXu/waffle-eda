@@ -20,11 +20,12 @@ const snapshotsAgree = view => {
   assert.deepEqual([...view.bores()], [...snapshot.bores()]);
 };
 const history = [], future = [], cursor = () => U.mark(project, {current:board.id});
-function edit(change, items = []) {
+function edit(change, items = [], fields) {
   const before = cursor();
   change();
   U.checkpoint(history, future, before);
-  U.record(project, {doc:board, items});
+  // As the editor declares it: an edit that names no item changed the board's settings.
+  U.record(project, {doc:board, items, fields: fields ?? (items.length ? undefined : true)});
   return read();
 }
 function step(direction) {
@@ -107,7 +108,7 @@ try {
   const retuned = edit(() => {
     tail.points = [[2,6], [3,6], [3,6.6], [4,6.6], [4,6], [6,6]];
     board.lengthTuning.meanders = [...board.lengthTuning.meanders, meander("m2", tail.id)];
-  }, [tail]);
+  }, [tail], ["lengthTuning"]);
   assert.deepEqual(retuned.changes(since).owners, [key(tail.id)], "a later meander changes its track alone");
   assert.equal(retuned.owner(key(right.id)), second);
   assert.equal(versions().outer - at.outer, versions().meanders - at.meanders);
@@ -125,7 +126,7 @@ try {
   snapshotsAgree(again);
   // Targets and groups feed length rules. They stay ordinary board changes.
   at = versions();
-  edit(() => { board.lengthTuning.targets = {"group:Bus": 12}; });
+  edit(() => { board.lengthTuning.targets = {"group:Bus": 12}; }, [], ["lengthTuning"]);
   assert.ok(versions().outer > at.outer);
   assert.equal(versions().meanders, at.meanders, "a target is not a meander record");
   at = versions();

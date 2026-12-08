@@ -40,10 +40,18 @@ globalThis.WaffleMotion = (() => {
   const now = () => (pausedAt ?? realNow()) - pausedTime;
 
   // ---------------------------------------------------------------- levels
-  let reduceQuery;
+  // The system setting is read once and then followed by its change event (null: no event to follow,
+  // the query is read each time). Reading a query's match asks the browser every time, on every edit.
+  let reduceQuery, reduced = null;
   function osReduced() {
-    try { if (reduceQuery === undefined) reduceQuery = G.matchMedia?.("(prefers-reduced-motion: reduce)") || null; } catch { reduceQuery = null; }
-    return reduceQuery?.matches === true;
+    if (reduceQuery === undefined) {
+      try { reduceQuery = G.matchMedia?.("(prefers-reduced-motion: reduce)") || null; } catch { reduceQuery = null; }
+      if (typeof reduceQuery?.addEventListener === "function") {
+        reduced = reduceQuery.matches === true;
+        reduceQuery.addEventListener("change", e => { reduced = e.matches === true; });
+      }
+    }
+    return reduced ?? reduceQuery?.matches === true;
   }
   const effectiveLevel = (requested, input, efficient, reduced) =>
     requested === "off" || input === "keyboard" || efficient ? "off" : requested === "reduce" || reduced ? "reduced" : "full";
@@ -627,10 +635,14 @@ globalThis.WaffleMotion = (() => {
   function onChange(info) {
     const d = H.doc?.();
     if (info?.source === "undo") { cancelFade(); end("settle"); sync(d); return; }
-    if (!d || level() === "off") { sync(d); return; }
+    // The motion level is read only for an edit that can end or start an effect: one that changes objects in
+    // place (most) starts none.
+    const items = d?.items, pours = d?.pcbDrawing?.pours ?? null;
+    const fading = !!fx.fade && fx.fade.start >= 0 && info?.source !== "pours";
+    const effect = fading || !!d && d.id === lastDoc && !!items && (items !== lastItems || items.length > lastLen || pours !== lastPours && !!lastPours);
+    if (!d || !effect || level() === "off") { sync(d); return; }
     // An edit supersedes a cross-fade in flight: its snapshot shows the board before the edit.
-    if (fx.fade && fx.fade.start >= 0 && info?.source !== "pours") cancelFade();
-    const items = d.items, pours = d.pcbDrawing?.pours ?? null;
+    if (fading) cancelFade();
     if (d.id === lastDoc && items) {
       if (items === lastItems && items.length > lastLen) {
         const added = items.slice(lastLen), parts = added.filter(i => i.kind === "part");
@@ -646,6 +658,8 @@ globalThis.WaffleMotion = (() => {
     if (H || !host?.addRenderer) return;
     H = host;
     host.addRenderer((d, info) => fxCount && info?.active && (fx.fade || d?.id === doc$) ? OVERLAY : null);
+    // (In the edit's task: a cross-fade copies the canvas before the frame paints the edit, and an undo is
+    // told from other edits.)
     host.on?.("change", onChange);
     host.on?.("document", () => {
       cancelFade(); end("pulse"); end("gone"); end("settle"); end("halo"); sync(host.doc?.());

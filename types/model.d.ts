@@ -150,9 +150,10 @@ interface PcbDrawing {
 // ------------------------------------------------------------------ items
 
 type ItemKind = "part" | "wire" | "track" | "graphic" | "label" | "netlabel" | "junction" | "via" | "pad" | "polygon"
-  | "power" | "port" | "offsheet" | "sheetsymbol" | "bus" | "busentry" | "noerc" | "textframe" | "image" | "imageMarkup";
+  | "power" | "port" | "offsheet" | "sheetsymbol" | "bus" | "busentry" | "noerc" | "directive" | "textframe" | "image" | "imageMarkup"
+  | "harnessconnector" | "signalharness" | "compilemask" | "blanket";
 /** Kinds stored as a vertex list (`points`); every other kind is placed at `x`, `y`. */
-type PathItemKind = "wire" | "track" | "graphic" | "polygon" | "bus";
+type PathItemKind = "wire" | "track" | "graphic" | "polygon" | "bus" | "signalharness";
 type DocumentKind = "schematic" | "pcb" | "panel" | "drawing";
 
 /**
@@ -304,9 +305,9 @@ interface PowerItem extends ItemCommon {
   showName?: boolean;
 }
 type PortIO = "unspecified" | "input" | "output" | "bidirectional";
-interface PortItem extends ItemCommon { kind: "port"; x: number; y: number; text: string; io: PortIO; }
-interface OffSheetItem extends ItemCommon { kind: "offsheet"; x: number; y: number; text: string; io?: PortIO; }
-interface SheetEntry { id: string; name: string; side: "left" | "right" | "top" | "bottom"; offset: number; io: PortIO; }
+interface PortItem extends ItemCommon { kind: "port"; x: number; y: number; text: string; io: PortIO; harnessType?: string; }
+interface OffSheetItem extends ItemCommon { kind: "offsheet"; x: number; y: number; text: string; io?: PortIO; harnessType?: string; }
+interface SheetEntry { id: string; name: string; side: "left" | "right" | "top" | "bottom"; offset: number; io: PortIO; harnessType?: string; }
 interface SheetSymbolItem extends ItemCommon {
   kind: "sheetsymbol";
   x: number; y: number;
@@ -318,7 +319,24 @@ interface SheetSymbolItem extends ItemCommon {
   repeat?: {from: number; to: number};
 }
 interface BusEntryItem extends ItemCommon { kind: "busentry"; x: number; y: number; size?: number; }
-interface NoErcItem extends ItemCommon { kind: "noerc"; x: number; y: number; }
+interface NoErcItem extends ItemCommon { kind: "noerc"; x: number; y: number; checks?: string[]; symbol?: string; color?: string; }
+interface DirectiveItem extends ItemCommon {
+  kind: "directive";
+  x: number; y: number;
+  directiveKind?: "netClass" | "diffPair" | "rule" | "parameterSet";
+  text?: string;
+  net?: string;
+  netClass?: string;
+  diffPair?: string;
+  signal?: string;
+  polarity?: 1 | -1;
+  tags?: string[];
+  rules?: Array<{type: string; name?: string; [key: string]: unknown}>;
+  params?: Record<string, string | number>;
+  color?: string;
+}
+interface CompileMaskItem extends ItemCommon { kind: "compilemask"; x: number; y: number; w: number; h: number; enabled?: boolean; text?: string; }
+interface BlanketItem extends ItemCommon { kind: "blanket"; x: number; y: number; w?: number; h?: number; points?: Point[]; text?: string; netClass?: string; diffPair?: string; signal?: string; tags?: string[]; directives?: unknown[]; }
 interface NoteFieldBinding {
   scope: "item" | "signal" | "sheet" | "project"; field: string; docId?: string; itemId?: string;
   signalId?: string; instanceId?: string; parameterId?: string; detached?: boolean;
@@ -370,9 +388,21 @@ interface ImageMarkupItem extends ItemCommon {
   richText?: unknown;
 }
 
+interface HarnessEntry { id: string; name: string; side: "left" | "right" | "top" | "bottom"; offset: number; harnessType?: string; }
+interface HarnessConnectorItem extends ItemCommon {
+  kind: "harnessconnector";
+  x: number; y: number;
+  w?: number; h?: number;
+  harnessType?: string;
+  side?: "left" | "right" | "top" | "bottom";
+  offset?: number;
+  entries?: HarnessEntry[];
+}
+interface SignalHarnessItem extends ItemCommon { kind: "signalharness"; points: Point[]; width?: number; }
+
 type Item = PartItem | WireItem | BusItem | TrackItem | GraphicItem | PolygonItem | LabelItem | NetLabelItem
   | JunctionItem | ViaItem | PadItem | PowerItem | PortItem | OffSheetItem | SheetSymbolItem | BusEntryItem
-  | NoErcItem | TextFrameItem | ImageItem | ImageMarkupItem;
+  | NoErcItem | DirectiveItem | TextFrameItem | ImageItem | ImageMarkupItem | HarnessConnectorItem | SignalHarnessItem | CompileMaskItem | BlanketItem;
 /** The item interface for one kind: ItemOf<"via"> is ViaItem. */
 type ItemOf<K extends ItemKind> = Extract<Item, {kind: K}>;
 
@@ -420,6 +450,8 @@ interface PinDef {
   length?: number;
   /** Electrical type (input, output, power...). */
   type?: string;
+  /** Optional explicit net name for a hidden pin (Altium Connect To). */
+  connectTo?: string;
   part?: number;
   swapGroup?: string;
   [k: string]: unknown;

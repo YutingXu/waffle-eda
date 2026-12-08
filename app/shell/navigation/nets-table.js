@@ -273,6 +273,8 @@ globalThis.WaffleNetsTable = (() => {
     ui.picker.click();
   }
   let previewing = null;
+  // What a colour edit changes, for the undo journal: the board's net colours.
+  const COLOURS = d => [{doc:d, items:[], fields:["netColors"]}];
   function setColour(net, value, preview) {
     const d = host.doc();
     if (!net || d.kind !== "pcb") return;
@@ -282,7 +284,7 @@ globalThis.WaffleNetsTable = (() => {
       const map = {...colors(d)};
       if (value) map[net] = value; else delete map[net];
       if (Object.keys(map).length) d.netColors = map; else delete d.netColors;
-    });
+    }, undefined, COLOURS(d));
     if (value && !N.override()) setOverride(true);
     host.info(value ? "Net " + net + " coloured " + value : "Net colour removed from " + net);
   }
@@ -291,14 +293,14 @@ globalThis.WaffleNetsTable = (() => {
     if (d.kind !== "pcb") return;
     const next = classColours(rows);
     if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
-    host.edit(() => {d.netColors = {...colors(d), ...next};});
+    host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
     setOverride(true);
     host.info("Coloured " + Object.keys(next).length + " nets by class");
   }
   function clearColours() {
     const d = host.doc();
     if (!d.netColors) return;
-    host.edit(() => {delete d.netColors;});
+    host.edit(() => {delete d.netColors;}, undefined, COLOURS(d));
     host.info("Net colours cleared");
   }
   function toggle(show) {

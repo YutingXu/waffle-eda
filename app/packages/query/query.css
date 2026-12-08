@@ -32,9 +32,12 @@
 .query-lists {display:flex;gap:4px;padding:6px}
 .query-lists select {flex:1 1 0}
 .query-help {margin:0 8px 8px;color:var(--muted);font-size:var(--fs-11);line-height:1.45}
-.rules-query-box {display:grid;gap:var(--s-4);flex:1 1 220px;min-width:0}
-.rules-query-box[hidden] {display:none}
-.rules-query-input {inline-size:100%;min-width:0;font-family:var(--mono)}
+.rules-query-box {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-4);flex:1 1 220px;min-width:0}
+.rules-query-box[hidden],.rules-query-builder[hidden] {display:none}
+.rules-query-input {grid-column:1;grid-row:1;inline-size:100%;min-width:0;font-family:var(--mono)}
+.rules-query-builder-toggle {grid-column:2;grid-row:1}
+.rules-query-box > .query-field-assist,.rules-query-box > .query-complete-list {grid-column:1 / -1}
+.rules-query-builder {flex-basis:100%;min-width:0}
 .rules-query-input[hidden],.rules-query-status[hidden],.rules-query-preview[hidden] {display:none}
 .rules-query-status {flex-basis:100%;font-size:var(--fs-11);color:var(--muted)}
 .rules-query-status[data-tone=danger] {color:var(--error-ink)}

@@ -849,7 +849,7 @@ globalThis.WaffleNumericFields = (() => {
             if(r.entry && spec.target && !spec.stage && !transaction.captured) {
               const at=locate(owner,spec.target);
               if(at && hasValue(readValue(at),r.value,spec) && host?.revision?.()===rev && host?.edit) {
-                host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression");
+                host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression",[{fields:["numericExpressions"]}]);
               } else {
                 if(originalType==="number")input.type="text";input.value=text;
                 return reject("The edited field did not accept this value.");
@@ -956,6 +956,8 @@ globalThis.WaffleNumericFields = (() => {
     });
   }
   function draft(input) {return controls.get(input)?.dirty === true;}
+  // The entry has been taken up by a control here (it was focused, or holds a rejected value): its wiring is fixed.
+  const attached = input => controls.has(input);
   const inFlight=()=>[...flight].map(state=>state.applying).filter(Boolean);
   // A press that leaves the field keeps its preview line in place until the click is delivered.
   function pressed(input,event) {controls.get(input)?.holdPreview(event);}
@@ -972,7 +974,7 @@ globalThis.WaffleNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});

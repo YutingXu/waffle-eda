@@ -13,7 +13,7 @@
 const assert = require("node:assert/strict");
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
-  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const {publicPiDP} = require("../support/public-pidp.cjs");
 const {nativeCAD} = require("../support/native-cad.cjs");
@@ -47,11 +47,9 @@ function client(ed, doc, efficient = false) {
   let since;
   return {
     pass(o = {}) {
-      const ch = U.changed(doc, since);
-      const hint = since != null ? {from: since, to: ch.seq, ids: ch.ids, items: ch.items} : {from: null, to: ch.seq, ids: null, items: null};
-      const t = clock(), r = drain(e.update(ed.project, doc, new Map(ed.project.library.map(d => [d.id, d])), hint,
-        {prefs: false, outer: U.outer(), skipHeavy: efficient && !o.heavy, sheetChanged: s => { const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }}));
-      since = ch.seq;
+      const t = clock(), r = drain(e.update(ed.project, doc, new Map(ed.project.library.map(d => [d.id, d])), {store: U},
+        {prefs: false, skipHeavy: efficient && !o.heavy, sheetChanged: s => { const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }}));
+      since = r.at;
       return {...r, wall: clock() - t};
     }, engine: e};
 }
@@ -77,6 +75,11 @@ function boardOps(doc) {
     ["delete", (ed, r) => { const o = pick(r, doc.items.filter(i => ["track", "via", "part", "pad"].includes(i.kind))); if (!o) return false; ed.edit(() => { doc.items.splice(doc.items.indexOf(o), 1); }); return true; }],
     ["paste", (ed, r) => { const start = Math.floor(r() * doc.items.length), src = doc.items.slice(start, start + 4).filter(i => ["track", "via", "part"].includes(i.kind)); if (!src.length) return false;
       ed.edit(() => { for (const s of src) { const c = JSON.parse(JSON.stringify(s)); c.id = fresh(s.kind); if (c.points) c.points = c.points.map(q => [q[0] + 5, q[1] + 3]); else { c.x += 5; c.y += 3; } if (c.ref) c.ref = c.ref + "_" + uid; doc.items.push(c); } }); return true; }],
+    // Objects exactly on others (two nets' findings at one place are listed in one order, whichever pass found them).
+    ["add track on another", (ed, r) => { const o = pick(r, kinds("track").filter(t => t.points?.length > 1)), n = pick(r, doc.items.filter(i => i.net && i.net !== o?.net)); if (!o || !n) return false;
+      const c = {...JSON.parse(JSON.stringify(o)), id: fresh("t"), net: n.net}; ed.edit(() => { doc.items.push(c); }, touched([c])); return true; }],
+    ["add part on another", (ed, r) => { const o = pick(r, kinds("part")); if (!o) return false;
+      const c = {...JSON.parse(JSON.stringify(o)), id: fresh("p"), ref: (o.ref || "U") + "_" + uid}; ed.edit(() => { doc.items.push(c); }, touched([c])); return true; }],
     ["peer edit (touched)", (ed, r) => { const t = pick(r, kinds("track")); if (!t) return false; ed.peer(() => { t.width = pick(r, [.1, .2, .5]); t.points[0] = [t.points[0][0] + .5, t.points[0][1]]; }, touched([t])); return true; }],
     ["peer edit (no scope)", (ed, r) => { const p = pick(r, kinds("part")); if (!p) return false; ed.peer(() => { p.x += 1.5; }); return true; }],
     ["derived change (touched)", (ed, r) => { const t = pick(r, kinds("track")); if (!t) return false; ed.derive(() => { t.width = pick(r, [.1, .2, .5]); }, touched([t])); return true; }],

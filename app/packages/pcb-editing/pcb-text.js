@@ -869,7 +869,18 @@ globalThis.WafflePCBText = (() => {
     root.className = "pcbtext-inspector";
     container.append(root);
     const fill = (ui, target) => ui.fill(target, item, apply, units, o);
-    if (globalThis.WafflePCBTextInspector) fill(globalThis.WafflePCBTextInspector, root);
+    if (globalThis.WafflePCBTextInspector) {
+      const ui = globalThis.WafflePCBTextInspector;
+      let filled = fill(ui, root);
+      // A form built for one text serves the next (Properties in editor.js, showForm). Which controls a text
+      // has follows its font, its lines and its frame (ui.makeUp): a text of the same make-up is shown in the
+      // controls that stand, another has them made again, in their place.
+      globalThis.WaffleNavHost?.ui?.rebinds?.({free: "*", to(next) {
+        item = next;
+        if (filled?.show && filled.makeUp === ui.makeUp?.(next, o)) filled.show(next);
+        else { root.replaceChildren(); filled = fill(ui, root); }
+      }});
+    }
     else globalThis.WaffleLazy?.appendOnLoad("WafflePCBTextInspector", root, fill, o.info);
     return root;
   }

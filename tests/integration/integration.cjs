@@ -266,6 +266,9 @@ async function run(){
         pointerEvent("pointerdown",410,310,1);
         pointerEvent("pointermove",455,328,1);
         assert.equal(host.drag()?.kind,"pan");
+        // The tool controls are asked of the document only after one has joined or left it: one does, so
+        // that a refresh shows as a query.
+        {const probe=document.createElement("button");probe.dataset.action="select";document.body.append(probe);probe.remove();}
         const camera=view.camera(), before=toolQueries;
         assert.notDeepEqual(camera,originalCamera,"the pan moved the camera");
         pointerEvent(event,455,328,1);

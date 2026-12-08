@@ -52,6 +52,8 @@ globalThis.WaffleReleaseUI = (() => {
     } catch (e) { return {available:false, reason:current() ? "Git: " + e.message : "The active project changed. Run the release checks again."}; }
   }
 
+  // What the dialog's edits change, for the undo journal: the project's job sets, or its release records.
+  const JOBS = [{fields: ["outputJobs"]}], RELEASES = [{fields: ["releases"]}];
   function open(ctx, options = {}) {
     document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.waffleTeardown?.(); });
     const live = () => ctx.currentProject?.() || ctx.project;
@@ -95,7 +97,7 @@ globalThis.WaffleReleaseUI = (() => {
         const s = clone(current.set);
         if (current.preset || asNew) { s.from = current.preset ? current.set.name : current.set.from; s.name = uniqueName(current.preset ? current.set.name + " (custom)" : s.name + " copy"); }
         const v = J().normalise(s), write = () => { const p = live(); if (!current.preset && !asNew && current.original && current.original.toLowerCase() !== v.name.toLowerCase()) J().remove(p, current.original); J().save(p, v); };
-        if (typeof ctx.edit === "function") ctx.edit(write); else write();
+        if (typeof ctx.edit === "function") ctx.edit(write, undefined, JOBS); else write();
         current = {set: clone(v), preset: false, original: v.name, dirty: false};
         say("Saved " + v.name + " in the project.");
         paint();
@@ -105,7 +107,7 @@ globalThis.WaffleReleaseUI = (() => {
       const name = current.original;
       if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Delete the job set " + name + "? Releases made with it stay in the history.", {title: "Delete job set", confirmLabel: "Delete", danger: true})) return;
       const write = () => J().remove(live(), name);
-      if (typeof ctx.edit === "function") ctx.edit(write); else write();
+      if (typeof ctx.edit === "function") ctx.edit(write, undefined, JOBS); else write();
       say("Deleted " + name + ".");
       pick(J().presets()[0], true);
     }
@@ -788,7 +790,7 @@ globalThis.WaffleReleaseUI = (() => {
         delete snap.releases;
         memory.snapshots.set(res.record.id, snap);
         const write = () => R().add(live(), res.record);
-        if (typeof ctx.edit === "function") ctx.edit(write); else write();
+        if (typeof ctx.edit === "function") ctx.edit(write, undefined, RELEASES); else write();
         released = res;
         say("Released " + res.name + (res.ok ? "." : " with failed outputs (see Outputs).") + " Save the package below.", !res.ok);
         tab = "preflight";
@@ -846,7 +848,7 @@ globalThis.WaffleReleaseUI = (() => {
         const id = pickB || pickA; if (!id) return;
         if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Remove this release from the history? Its files are not touched.", {title: "Remove release record", confirmLabel: "Remove", danger: true})) return;
         const write = () => R().remove(live(), id);
-        if (typeof ctx.edit === "function") ctx.edit(write); else write();
+        if (typeof ctx.edit === "function") ctx.edit(write, undefined, RELEASES); else write();
         if (pickA === id) pickA = null; if (pickB === id) pickB = null; compareOut = null; paint();
       }, null, "Remove the B release (or A) from the history");
       del.disabled = !pickA && !pickB;

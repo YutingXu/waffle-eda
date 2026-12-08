@@ -282,6 +282,33 @@ async function main() {
     A.schedule(); assert.equal(A.stats().pending, true);
   }
 
+  // The debounce runs from a due time: a burst of edits arms one timer, which waits on when an edit came
+  // after it was set; the snapshot is asked for once the last edit has been quiet 1.5 s, and never later than
+  // 20 s after the first edit of a burst.
+  {
+    const timers = [], realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+    let t = 90 * DAY, asked = 0;
+    globalThis.setTimeout = (fn, ms) => { timers.push({fn, at: t + Math.max(0, ms)}); return timers.length; };
+    globalThis.clearTimeout = id => { if (id && timers[id - 1]) timers[id - 1].fn = null; };
+    const run = until => { for (;;) { const next = timers.filter(x => x.fn && x.at <= until).sort((a, b) => a.at - b.at)[0]; if (!next) break; t = next.at; const fn = next.fn; next.fn = null; fn(); } t = until; };
+    try {
+      const a = AS.create({indexedDB: null, localStorage: fakeStorage(), now: () => t, schedule: cb => { if (/save\("auto"\)/.test(String(cb))) asked++; }});
+      a.attach(fakeHost(project("Burst")));
+      const start = t;
+      for (let k = 0; k < 5; k++) { a.schedule(); if (k < 4) run(t + 400); }
+      assert.equal(timers.filter(x => x.fn?.name === "wake").length, 1, "a burst arms one timer");
+      run(start + 4 * 400 + 1499); assert.equal(asked, 0, "not before the last edit has been quiet 1.5 s");
+      run(start + 4 * 400 + 1500); assert.equal(asked, 1, "then once");
+      assert.equal(timers.filter(x => x.fn?.name === "wake").length, 0);
+      assert.equal(a.stats().pending, false);
+      // Edits that never stop for 1.5 s: the snapshot is asked for 20 s after the first.
+      const first = t;
+      for (let k = 0; k < 30 && !(asked > 1); k++) { a.schedule(); run(t + 1000); }
+      assert.equal(asked, 2, "a long burst is saved within 20 s");
+      assert.ok(t - first <= 20000 + 1000, "at most 20 s after its first edit");
+    } finally { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; }
+  }
+
   // Explicit checkpoints (history-panel.js, lazy) wait for an in-flight autosave, even within the
   // same millisecond, and "before shared restore" stays pinned past ordinary retention.
   require("../../app/packages/history-diff-merge/history-panel.js");

@@ -102,7 +102,9 @@ globalThis.WafflePanelUI = (() => {
   function commit(id, fn, message) {
     let ok = true;
     try {
-      H.edit(() => { const t = docById(id); if (!t || t.kind !== "panel") return; const next = PN().normalize(t.panel); fn(next, t); t.panel = PN().normalize(next); });
+      // The edit writes the panel's parameters and nothing else.
+      H.edit(() => { const t = docById(id); if (!t || t.kind !== "panel") return; const next = PN().normalize(t.panel); fn(next, t); t.panel = PN().normalize(next); },
+        undefined, () => { const t = docById(id); return t ? [{doc: t, items: [], fields: ["panel"]}] : []; });
     } catch (e) { ok = false; H.info?.(e.message); }
     if (ok && message) H.info?.(message);
     state.Gsig = "";
@@ -408,7 +410,7 @@ globalThis.WafflePanelUI = (() => {
       if (!board) { host.info("Add a board layout first, then panelize it."); return null; }
       const created = PN().create(project, {board: board.id, preset: "mousebite-5mm-rails"});
       created.panel = PN().applyPreset(created.panel, "mousebite-5mm-rails");
-      host.edit(() => { project.documents.push(created); });
+      host.edit(() => { project.documents.push(created); }, undefined, [{doc: created, items: [], fields: true}]);
       host.selectDocument(created.id);
       doc = host.doc();
       host.info("Panel " + created.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
@@ -480,7 +482,7 @@ globalThis.WafflePanelUI = (() => {
 
         // Array.
         const name = pel("input", null, "ui-field"); name.value = cur().name; name.setAttribute("aria-label", "Panel name");
-        name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }); };
+        name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }, undefined, () => { const t = docById(pid); return t ? [{doc: t, items: [], fields: ["name"]}] : []; }); };
         const board = pSel(boards.map(b => [b.id, b.name]), p0.board, "Board"); board.onchange = () => set(p => { p.board = board.value; });
         const rows = pNum(p0.rows, 1, 1, 30, "Rows", "ea"), cols = pNum(p0.cols, 1, 1, 30, "Columns", "ea");
         rows.onchange = () => set(p => { p.rows = +rows.value; }); cols.onchange = () => set(p => { p.cols = +cols.value; });

@@ -147,6 +147,10 @@ globalThis.WaffleRules = (() => {
     clearance:{category:"Electrical",title:"Clearance",altium:"Clearance",two:true,
       help:"Minimum edge-to-edge gap between copper objects of different nets on a shared copper layer. The object-kind matrix sets a different gap for each pair of object kinds (track, SMD pad, via, hole and so on); cells left empty use the minimum clearance.",
       fields:[L("gap","Minimum clearance",.2),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint",false),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
+    // Same-net clearance (same-net-clearance.js): non-touching copper on the same net.
+    sameNetClearance:{category:"Electrical",title:"Same-Net Clearance",altium:"SameNetClearance",two:true,reads:["track","arc","via","pad","part","graphic"],
+      help:"Minimum edge-to-edge gap between non-touching copper objects of the same net on a shared copper layer. Connected objects (zero gap) are allowed; near-misses closer than the clearance are reported.",
+      fields:[L("gap","Minimum same-net clearance",.15),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint (default: Yes)",true),optional:true,omitNull:true,def:null},{...B("checkSameTrack","Check non-adjacent segments of the same track (default: Yes)",true),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
     // Z-axis clearance (z-clearance.js): rigid-flex and HDI copper across the dielectric.
     zClearance:{category:"Electrical",title:"Z-Axis Clearance",altium:"ZAxisClearance",
       help:"Minimum 3D distance between copper of different nets on two copper layers, through the dielectric of the layer stack: hypot(lateral gap, dielectric thickness). For rigid-flex and HDI stacks with thin dielectrics. Checks tracks, SMD pads and copper regions (vias and through-hole pads span their layers and are covered by Clearance); with Include polygon pours, also poured copper against other nets' copper on the other layer. View → Z-Axis Clearance Overlay shows the violations.",
@@ -171,10 +175,19 @@ globalThis.WaffleRules = (() => {
       fields:[{key:"voltage",label:"Supply voltage (V)",kind:"volts",def:0}]},
     modifiedPolygon:{category:"Electrical",title:"Modified Polygon",altium:"UnpouredPolygon",help:"Checks whether polygons are shelved or require a repour. The batch check uses each polygon's stored fill and dependencies.",
       fields:[B("allowModified","Allow modified polygons",false),B("allowShelved","Allow shelved polygons",false)]},
-    fabricationTestpoint:{category:"Manufacturing",title:"Fabrication Testpoint Style",altium:"FabricationTestpoint",help:"Checks assigned fabrication probes on the selected board sides. Circular land diameters and drill sizes use the board geometry. Preferred sizes describe the intended probe geometry.",
+    fabricationTestpoint:{category:"Manufacturing",title:"Fabrication Testpoint Style",altium:"FabricationTestpoint",reads:["via","pad","part"],help:"Checks assigned fabrication probes on the selected board sides. Circular land diameters and drill sizes use the board geometry. Preferred sizes describe the intended probe geometry.",
       fields:[L("minSize","Minimum diameter",0),L("preferredSize","Preferred diameter",null,{optional:true,info:true}),L("maxSize","Maximum diameter",null,{optional:true}),
         L("minHole","Minimum drill",0),L("preferredHole","Preferred drill",null,{optional:true,info:true}),L("maxHole","Maximum drill",null,{optional:true}),
         B("allowTop","Allow top-side probes",true),B("allowBottom","Allow bottom-side probes",true)],ranges:[["minSize","maxSize"],["minHole","maxHole"]]},
+    fabricationTestpointUsage:{category:"Manufacturing",title:"Fabrication Testpoint Usage",altium:"FabricationTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned fabrication testpoints on the allowed board sides. Assign probes in Tools › Testpoint Manager….",
+      fields:[B("required","Require fabrication testpoint",true),I("minCount","Minimum testpoints per net",1,0,100),B("allowTop","Allow top side",true),B("allowBottom","Allow bottom side",true),B("singleSided","All testpoints on one side",false)]},
+    assemblyTestpoint:{category:"Manufacturing",title:"Assembly Testpoint Style",altium:"AssemblyTestpoint",reads:["via","pad","part"],help:"Checks assigned assembly (ICT) testpoints on the selected board sides for land diameter, drill size, grid alignment and probe-to-probe clearance.",
+      fields:[L("minSize","Minimum diameter",0),L("preferredSize","Preferred diameter",null,{optional:true,info:true}),L("maxSize","Maximum diameter",null,{optional:true}),
+        L("minHole","Minimum drill",0),L("preferredHole","Preferred drill",null,{optional:true,info:true}),L("maxHole","Maximum drill",null,{optional:true}),
+        L("grid","Probe grid",0),L("clearance","Min probe-to-probe clearance",0),
+        B("allowTop","Allow top-side probes",true),B("allowBottom","Allow bottom-side probes",true)],ranges:[["minSize","maxSize"],["minHole","maxHole"]]},
+    assemblyTestpointUsage:{category:"Manufacturing",title:"Assembly Testpoint Usage",altium:"AssemblyTestpointUsage",reads:["via","pad","part","track"],help:"Requires each net in scope to have assigned assembly testpoints on the allowed board sides. Assign probes in Tools › Testpoint Manager….",
+      fields:[B("required","Require assembly testpoint",true),I("minCount","Minimum testpoints per net",1,0,100),B("allowTop","Allow top side",true),B("allowBottom","Allow bottom side",true)]},
     componentHeight:{category:"Placement",title:"Height",altium:"Height",help:"Checks a component's authored 3D body or component height from the board surface. Preferred height is the display fallback for components without an authored height.",
       fields:[L("min","Minimum height",0),L("preferred","Preferred height",null,{optional:true,info:true}),L("max","Maximum height",null,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","preferred","max"]]},
     unrouted:{category:"Electrical",title:"Un-Routed Net",altium:"UnRoutedNet",
@@ -193,6 +206,8 @@ globalThis.WaffleRules = (() => {
       fields:[L("diameterMin","Min via diameter",null,{optional:true}),L("diameterPreferred","Preferred via diameter",null,{optional:true,info:true}),L("diameterMax","Max via diameter",null,{optional:true}),
         L("holeMin","Min via hole",.3,{optional:true}),L("holePreferred","Preferred via hole",null,{optional:true,info:true}),L("holeMax","Max via hole",null,{optional:true})],
       ranges:[["diameterMin","diameterPreferred","diameterMax"],["holeMin","holePreferred","holeMax"]]},
+    viaCount:{category:"Routing",title:"Via Count",altium:"ViaCount",reads:["via"],help:"Maximum number of vias permitted on each net in scope.",
+      fields:[I("max","Max vias per net",2,0,10000)]},
     fanoutControl:{category:"Routing",title:"Fanout Control",altium:"FanoutControl",help:"Fanout style for surface-mount pads, chosen by component package. Stored for fanout tools.",
       fields:[C("package","Package",PACKAGES,"default"),C("style","Fanout style",FANOUT_STYLE,"auto"),C("direction","Fanout direction",FANOUT_DIRECTION,"alternating"),C("viaPlacement","Via placement (BGA)",VIA_PLACEMENT,"close")]},
     diffPairsRouting:{category:"Routing",title:"Differential Pairs Routing",altium:"DiffPairsRouting",help:"Width and gap of differential pair tracks and the longest uncoupled run. Layer rows override the rule values. With an impedance profile, width and gap per layer come from the profile and its tolerance.",
@@ -204,6 +219,14 @@ globalThis.WaffleRules = (() => {
       fields:[L("expansion","Expansion",DEFAULT_SOLDER,{signed:true}),{...B("tentTop","Tent top",false),optional:true,omitNull:true,def:null},{...B("tentBottom","Tent bottom",false),optional:true,omitNull:true,def:null}]},
     pasteMask:{category:"Mask",title:"Paste Mask Expansion",altium:"PasteMaskExpansion",help:"Paste stencil opening growth beyond each pad edge. Negative values shrink the opening.",
       fields:[L("expansion","Expansion",0,{signed:true})]},
+    solderMaskSliver:{category:"Mask",title:"Minimum Solder Mask Sliver",altium:"MinimumSolderMaskSliver",reads:["pad","via","part"],help:"Minimum solder mask web between adjacent solder mask openings on the same board side. Bridged openings (gang relief) are ignored unless Flag bridged openings is enabled.",
+      fields:[L("min","Minimum solder mask sliver",.1),{...B("includeVias","Include untented vias",true),optional:true,omitNull:true,def:null},{...B("flagBridged","Flag bridged openings (gang relief)",false),optional:true,omitNull:true,def:null}]},
+    smtToCorner:{category:"Manufacturing",title:"SMD To Corner",altium:"SMDToCorner",reads:["track","part","pad"],help:"Minimum (and optional maximum) straight track exit length from an SMD pad edge before the first bend.",
+      fields:[L("min","Min distance to corner",.125),L("max","Max distance to corner",null,{optional:true})],ranges:[["min","max"]]},
+    smtToPlane:{category:"Manufacturing",title:"SMD To Plane",altium:"SMDToPlane",reads:["track","via","part","pad"],help:"Maximum routed or direct distance from an SMD pad to a via connecting it to a plane on the same net.",
+      fields:[L("max","Max distance to plane via",2.54)]},
+    smtNeckDown:{category:"Manufacturing",title:"SMD Neck-Down",altium:"SMDNeckDown",reads:["track","part","pad"],help:"Allowed track width entering an SMD pad expressed as a percentage of the pad width.",
+      fields:[I("minPercent","Min neck-down (%)",50,1,100),I("maxPercent","Max track-to-pad width (%)",100,1,500)],ranges:[["minPercent","maxPercent"]]},
     polygonConnect:{category:"Plane",title:"Polygon Connect Style",altium:"PolygonConnect",
       help:"How a polygon pour joins pads and vias of its own net. Relief adds thermal spokes across an air gap; Direct pours over the pad; No Connect clears it. Auto (smart) decides per pad: vias, exposed pads and power or high-current pads connect directly; small passives (0201–0805) and through-hole pads get reliefs whose spokes are sized for the net current. As set on the polygon uses each polygon's Connect Style. Rows for through-hole pads, SMD pads and vias override the rule values.",
       fields:[C("style","Connect style",CONNECT,"polygon"),L("conductorWidth","Conductor width",.254),C("entries","Conductors",[[2,"2"],[4,"4"]],4),C("angle","Angle",[[90,"90°"],[45,"45°"]],90),
@@ -273,7 +296,7 @@ globalThis.WaffleRules = (() => {
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","relativeDelay","componentClearance"]);
+  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays","relativeDelay","componentClearance","viaCount","smtToPlane","fabricationTestpointUsage","assemblyTestpointUsage"]);
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
@@ -300,7 +323,7 @@ globalThis.WaffleRules = (() => {
   // Rule types without rules here start empty, as in Altium.
   function standard(type){
     if(type==="fanoutControl")return FANOUT_DEFAULTS.map(([name,pkg,style,direction,via],i)=>make(type,name,{id:type+"-"+(i+1),priority:i+1,package:pkg,style,direction,viaPlacement:via}));
-    if(type==="fabricationTestpoint"||type==="componentHeight"||type==="modifiedPolygon"||type==="supplyNets"||type==="parallelSegment"||type==="returnPath"||type==="length"||type==="matchedLengths"||type==="delay"||type==="matchedDelays"||type==="relativeDelay"||type==="returnPathVia"||type==="boardOutlineClearance"||type==="viaStub"||type==="layerPairs"||type==="hdiVias"||type==="dfaSpacing"||type==="zClearance"||type==="componentClearance"||type==="currentCapacity"||type==="creepage")return [];
+    if(type==="fabricationTestpoint"||type==="fabricationTestpointUsage"||type==="assemblyTestpoint"||type==="assemblyTestpointUsage"||type==="sameNetClearance"||type==="solderMaskSliver"||type==="smtToCorner"||type==="smtToPlane"||type==="smtNeckDown"||type==="viaCount"||type==="componentHeight"||type==="modifiedPolygon"||type==="supplyNets"||type==="parallelSegment"||type==="returnPath"||type==="length"||type==="matchedLengths"||type==="delay"||type==="matchedDelays"||type==="relativeDelay"||type==="returnPathVia"||type==="boardOutlineClearance"||type==="viaStub"||type==="layerPairs"||type==="hdiVias"||type==="dfaSpacing"||type==="zClearance"||type==="componentClearance"||type==="currentCapacity"||type==="creepage")return [];
     return [make(type,null,{id:type+"-1"})];
   }
 
@@ -567,19 +590,20 @@ globalThis.WaffleRules = (() => {
   const stored=(board,project)=>{const p=project??globalThis.WaffleSignals?.projectOf?.(board),P=globalThis.WaffleProjectRules;
     // A copy that carries rules of its own (a preview, a flattened panel board) reads them.
     if(board?.rules!=null&&!p?.documents?.includes(board))return board.rules;
-    if(board?.kind==="pcb"&&P&&p?.documents?.some(d=>d===board||d.id===board.id))return P.forBoard(p,board);
+    if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
   function store(board,project,set,extras){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
-    if(!P||!p)throw Error("Open the board in a project to change its rules.");
+    if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
-    const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board,next,extras);}
+    const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board||null,next,extras);}
   // The board's rules with the class and pair keys of the signal model (signals.js; its current view: spans can
   // move between saves), so readers of effective() see what DRC sees and editors of classes edit the model's.
   function effective(board,project){
     const set=migrate(stored(board,project)),S=globalThis.WaffleSignals,p=project??S?.projectOf?.(board);
-    if(!board||board.kind&&board.kind!=="pcb"||!S?.model||!p?.documents?.includes(board))return set;
-    const L=S.model(p,board).legacy();
+    if(!S?.model||!p)return set;
+    if(board&&(board.kind&&board.kind!=="pcb"||!p.documents?.includes(board)))return set;
+    const L=S.model(p,board||null).legacy();
     for(const k of ["netClasses","diffPairs","diffPairClasses"]){const v=L[k];if(Array.isArray(v)?v.length:Object.keys(v).length)set[k]=JSON.parse(JSON.stringify(v));else delete set[k];}
     return set;
   }
@@ -609,15 +633,15 @@ globalThis.WaffleRules = (() => {
   // a rules copy with other class keys (an editor's working copy) keeps its own.
   function signalEnv(set,cx){
     const S=globalThis.WaffleSignals,doc=cx?.doc;
-    if(!S?.scopeEnv||!doc||doc.kind&&doc.kind!=="pcb")return null;
-    let env=null;try{env=S.scopeEnv(doc,cx.project);}catch{env=null;}
+    if(!S?.scopeEnv||(!doc&&!cx?.project)||doc?.kind&&doc.kind!=="pcb")return null;
+    let env=null;try{env=S.scopeEnv(doc||null,cx.project);}catch{env=null;}
     if(!env)return null;
     // The board's own stored rules: the model. Rules handed in (an editor's working copy, a rule set) use the
     // model when they carry the board's stored mirror or the model's current view (effective()).
     if(!cx.explicit)return env;
     const proj=cx.project||S.projectOf(doc),strip=x=>JSON.stringify(S.canonicalLegacy({netClasses:x.netClasses||{},diffPairs:x.diffPairs||[],diffPairClasses:x.diffPairClasses||{}}));
     const mine=strip(set);
-    return mine===strip(S.legacyOf(doc,proj))||mine===strip(env.model.legacy())?env:null;
+    return (doc&&mine===strip(S.legacyOf(doc,proj)))||mine===strip(env.model.legacy())?env:null;
   }
   const netSubject = net => ({kind:"net",name:net,net});
   const NET_TIMING_RULES = new Set(["length","delay","matchedLengths","matchedDelays","relativeDelay"]);
@@ -860,7 +884,17 @@ globalThis.WaffleRules = (() => {
     //   the object's own fields, kind, layer and pin    nothing: they change only when it does
     // A rule whose scope has a leaf that fits none of these is forced: it cannot be followed.
     // Each rule also gives, per side, a cover: a tree that names the objects the side may hold.
+    // The same reading for the same types, while these compiled rules stand (a scope about nets reads
+    // the nets on the board, so its reading is made each time).
+    const membersRead=new Map();
     function members(types){
+      const key=[...types].join(","),held=membersRead.get(key);
+      if(held)return held;
+      const m=membersOf(types);
+      if(!m.netNames)membersRead.set(key,m);
+      return m;
+    }
+    function membersOf(types){
       const rows=[],seen=new Set();
       const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
       for(const t of types)add(t);
@@ -998,6 +1032,8 @@ globalThis.WaffleRules = (() => {
       for(const k of ["list","netClasses","diffPairs","diffPairClasses","nets"])delete rest[k];
       return {rules,base:JSON.stringify(rest),forced:[...forced],net,component:ref=>marks(componentSets,{component:ref}),
         nets:netSets.size>0||signalFields||netPlans.length>0,components:componentSets.size>0,everyEdit:netPlans.some(p=>p.every),
+        // Whether a scope reads a length (a net's measured length or a track's own): what the length module adds to an answer.
+        length:rows.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies?.some(k=>k==="measurement:length"||k==="field:length"))),
         // A scope about nets is asked of every net the rules know, routed or not.
         netNames:netPlans.length?boardNets(doc,set):null,
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
@@ -1053,17 +1089,100 @@ globalThis.WaffleRules = (() => {
     if(pair&&!net)net=R.pairs.get(pair)?.positive||"";
     return {...o,net,pair,span:o.span ?? (o.layer!=null?sideSpan(o.layer):undefined)};
   }
+  // A board's stored rules are compiled once and the compile is kept for as long as nothing it read has
+  // changed. The journal's position says so between two edits. Past an edit, the change summary
+  // (edit-summary.js) names what changed, and the compile stands while that is none of: a field outside
+  // the items (the rules, the classes, the stack-up, the library ...), the signal model and the component
+  // classes it was compiled with, a part's designator, nets or parameters when a scope tests parts by a
+  // named set, an object one of its scopes is bound to or names, and any object at all when a scope reads
+  // a net's length (recheckBoardItems lists what the scopes read). A rule set the caller passes is compiled
+  // each time, and so are the stored ones while the journal cannot be read. A board keeps a compile for
+  // each library and project it was asked with (a caller without a project reads the board's own rules).
+  // A drag moves objects the journal has not recorded: a compile stands through it, and one made during
+  // it is kept, only when no scope reads what a drag changes (dragProof).
+  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/,KEPT_COMPILES=4;
+  const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
+  const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
+  const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  function compileStands(old,S,board,project){
+    if(!S?.outside||S.outside.any)return false;
+    const R=old.compiled,read=R.recheckBoardItems;
+    if(read.length&&S.objects.size)return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
+    if(S.objects.size&&[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    // A part that came, went, or changed its designator, definition or pins rebinds what names it
+    // (component classes, signals, a designator two parts shared).
+    for(const x of S.objects.values()){
+      const was=x.was?.kind==="part"?x.was.item:null,now=x.now?.kind==="part"?x.now.item:null;
+      if(!was&&!now)continue;
+      if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
+    }
+    if(signalsOf(board,project)!==(R.signals||null))return false;
+    if(read.usesParts){
+      if(classesOf(board,project)!==old.classes)return false;
+      for(const x of S.objects.values())
+        if((x.was?.kind==="part"||x.now?.kind==="part")&&partFacts(x.was?.item)!==partFacts(x.now?.item))return false;
+    }
+    if(read.bound)for(const x of S.objects.values())for(const side of [x.was,x.now]){
+      if(side&&(read.anchors.has(side.id)||read.names.has(side.id)||read.names.has(side.item.ref)||read.names.has(side.item.name)))return false;
+    }
+    return true;
+  }
+  // A drag moves and reshapes objects, and reroutes tracks, without changing a part's designator,
+  // definition, pins or parameters, or the rules, classes and stack-up. A compile reads none of what it
+  // changes when no scope reads geometry or another object's facts (FROZEN_READS), a net's length, or an
+  // object it is bound to or names, and the signal model and component classes are the ones it was made with.
+  function dragProof(R,board,project,classes){
+    const read=R.recheckBoardItems;
+    if(read.length||read.bound||[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    if(signalsOf(board,project)!==(R.signals||null))return false;
+    return !read.usesParts||classesOf(board,project)===classes;
+  }
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source;
-    return compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const E=rules===source&&globalThis.WaffleEditSummary;
+    if(!E)return fresh();
+    let at=null;
+    try{at=E.cursor(board,{project:options.project});}catch{at=null;}
+    if(!at?.stamp)return fresh();
+    const dragging=!!globalThis.WaffleNavHost?.drag?.(),kept=compiledAt.get(board)||[];
+    // (A compile made with the query compiler is not one made without it.)
+    const query=!!globalThis.WaffleDesignQuery;
+    const old=kept.find(e=>e.defs===options.defs&&e.project===options.project&&e.query===query);
+    if(old){
+      let stands=old.seq===at.seq&&old.stamp===at.stamp.text;
+      if(!stands){
+        let S=null;
+        try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
+        if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;stands=true;}
+      }
+      if(stands&&(!dragging||dragProof(old.compiled,board,options.project,old.classes)))return old.compiled;
+    }
+    const compiled=fresh(),classes=compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null;
+    // One made during a drag that read what the drag moved is not the compile of the journal's position.
+    if(dragging&&!dragProof(compiled,board,options.project,classes))return compiled;
+    compiledAt.set(board,[{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,query,compiled,classes},
+      ...kept.filter(e=>e!==old)].slice(0,KEPT_COMPILES));
+    return compiled;
   }
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".
   // An editor-thread caller loads the ones its rules use (WaffleDRC.prepare); the worker has them all.
   const RULE_MODULES={viaStub:"WaffleViaStubs",dfaSpacing:"WaffleDFA",length:"WaffleLength",matchedLengths:"WaffleLength",
     delay:"WaffleTiming",matchedDelays:"WaffleTiming",relativeDelay:"WaffleTiming",componentClearance:"WaffleCollision3D",routingTopology:"WaffleTopology",
     parallelSegment:"WaffleParallelSegment",returnPath:"WaffleReturnPath",currentCapacity:"WaffleIPC2152",returnPathVia:"WaffleViaFence",
-    zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks"};
+    zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks",
+    sameNetClearance:"WaffleSameNetClearance",solderMaskSliver:"WaffleMoreRules",smtToCorner:"WaffleMoreRules",smtToPlane:"WaffleMoreRules",smtNeckDown:"WaffleMoreRules",viaCount:"WaffleMoreRules",
+    fabricationTestpointUsage:"WaffleMoreRules",assemblyTestpoint:"WaffleMoreRules",assemblyTestpointUsage:"WaffleMoreRules"};
   const TIMING_MODULES=new Set(["delay","matchedDelays","relativeDelay"]);
+  // Object kinds read by each rule type that declares them (used by incremental DRC to skip unaffected rules).
+  const RULE_READS=Object.freeze(Object.fromEntries(ORDER.filter(t=>Array.isArray(TYPES[t].reads)).map(t=>[t,Object.freeze([...TYPES[t].reads])])));
+  const MORE_RULE_TYPES=ORDER.filter(t=>RULE_MODULES[t]==="WaffleMoreRules");
+  function rulesReadingKinds(ruleTypes,kinds){
+    if(!kinds)return [...ruleTypes];
+    const set=kinds instanceof Set?kinds:new Set(kinds);
+    return [...ruleTypes].filter(t=>!own(RULE_READS,t)||RULE_READS[t].some(k=>set.has(k)));
+  }
   function modulesFor(rules,doc){
     const lazy=new Set(globalThis.WaffleLazy?.modules?.()||[]),out=new Set();
     const add=name=>{if(!globalThis[name]&&lazy.has(name))out.add(name);};
@@ -1098,7 +1217,7 @@ globalThis.WaffleRules = (() => {
       // The tuner and Constraint Manager address a timing subject by its net name.
       if(a.net&&!a.kind&&!a.item&&NET_TIMING_RULES.has(type))Object.assign(a,netSubject(a.net));
       // A long-lived resolver drops cached profile values when the stack-up changes (edits mutate it in place).
-      if(globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
+      if(board&&globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
       if(TYPES[type].two)return constraint(R.pair(type,a,objectFor(R,{...o,net:o.net2??"",pairName:undefined,pair:undefined})),o.layer,null,board,R.profiles,st);
       if(type==="viaStyle"){
         const {first,land,hole,diameter,drill}=R.viaStyle(a);
@@ -1161,7 +1280,7 @@ globalThis.WaffleRules = (() => {
   const hasXsDep=plan=>!!plan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
   const XS_SCOPE=r=>hasXsDep(r?.scopePlan)||hasXsDep(r?.scope2Plan);
   function matchedGroups(board,options={}){
-    const R=options.compiled??compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
+    const R=options.compiled??(options.rules!=null?compile(migrate(options.rules),{doc:board,project:options.project,explicit:true}):compiledRules(board,{project:options.project}));
     if(!R.byType.matchedLengths.length)return [];
     const nets=options.nets?[...options.nets]:boardNets(board,R.set,options.boardNames);
     const groups=R.byType.matchedLengths.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
@@ -1371,10 +1490,12 @@ globalThis.WaffleRules = (() => {
   // Teardrops (teardrops.js) that no longer belong to the track and the pad or via
   // they were made for: either is gone, changed net or layer, or moved away.
   // Returns [{id, reason, at, layer, net, locked}].
-  function staleTeardrops(doc,defs){
-    const drops=(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
+  // o.drops, o.byId: the teardrops to check and a lookup of the board's objects by id, from a caller
+  // that keeps both (pcb-edit.js after an edit); otherwise the board is read.
+  function staleTeardrops(doc,defs,o){
+    const drops=o?.drops||(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
     if(!drops.length)return [];
-    const byId=new Map(doc.items.map(i=>[i.id,i])),out=[];
+    const byId=o?.byId||new Map(doc.items.map(i=>[i.id,i])),out=[];
     for(const t of drops){
       const reason=teardropFault(t,byId,defs);
       if(reason)out.push({id:t.id,reason,at:Array.isArray(t.points?.[0])?t.points[0].slice():null,layer:t.layer,net:t.net||"",locked:t.locked===true});
@@ -1485,7 +1606,8 @@ globalThis.WaffleRules = (() => {
       if(!holesOnly&&options.planeHoles&&i.drill>0){
         base.planeHole=feature({},PCB.padDrillCore(i,parent,center),i.drill/2);
       }
-      if(!holesOnly&&!nettedCopperOnly&&i.fabTestpoint)geo.testpoints.push({...base,item:i});
+      const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
+      if(!holesOnly&&!nettedCopperOnly&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...i,fabTestpoint:fabTP}});
       if(i.kind==="via"){
         const viaStack=i.stackMode&&VS?stackLayers("via"):null;
         if(!nettedCopperOnly){
@@ -1900,6 +2022,31 @@ globalThis.WaffleRules = (() => {
   }
 
   // ---------------------------------------------------------------- design rule check
+  // The Short-Circuit findings of a connectivity result's shorts, for the rules R holds: flag(rule,
+  // finding) takes each. A short is one pair of nets in contact, or the nets an object of no net joins
+  // (bridge): marked where its two objects meet when they touch (at), else at each object. Its nets
+  // (subject.nets) are part of its key; island, the ids its island's one short had in earlier versions.
+  function shortFlags(R,conn,flag){
+    for(const s of conn.shorts){
+      let rule=null;
+      for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
+      if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.bridge?s.fromLabel+" (no net)":s.fromLabel+" ↔ "+s.toLabel,
+        detail:"Short circuit between nets "+s.nets.join(", ")+(s.bridge?" through copper of no net":""),at:s.at||s.from,otherAt:s.at||s.to,
+        subject:{nets:s.nets,...(s.island?{island:s.island}:null),...(s.bridge?{bridge:true}:null)}});
+    }
+  }
+  // WaffleRules.shortFindings(board, defs, rules?, connections, {project, compiled, limit}): the
+  // Short-Circuit findings drc() makes from a connectivity result (WaffleConnectivity.inspect), without
+  // reading the board's geometry: online DRC takes the whole board's shorts from the editor's connectivity.
+  function shortFindings(doc,defs,rules,conn,options={}){
+    const compiled=options.compiled??compiledRules(doc,{rules:rules??undefined,defs,project:options.project}),set=compiled.set;
+    const cap=options.limit??2000,tallies=new Map(),out=[];
+    shortFlags(compiled,conn,(r,v)=>{
+      let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
+      if(++t.count<=cap)out.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
+    });
+    return out;
+  }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
@@ -1920,7 +2067,7 @@ globalThis.WaffleRules = (() => {
       if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
     }
     R.measurementIssues.clear();
-    const geo=options.geo??extract(doc,defs,options.padSlots ? {padSlots:true} : undefined);
+    const geo=options.geo??extract(doc,defs,(options.padSlots||active("sameNetClearance")) ? {padSlots:true} : undefined);
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -2135,11 +2282,7 @@ globalThis.WaffleRules = (() => {
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
-        if(active("short"))for(const s of conn.shorts){
-          let rule=null;
-          for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
-          if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.fromLabel+" ↔ "+s.toLabel,detail:"Short circuit between nets "+s.nets.join(", "),at:s.from,otherAt:s.to});
-        }
+        if(active("short"))shortFlags(R,conn,flag);
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
         if(active("unrouted"))for(const a of conn.airwires){
           const r=R.first("unrouted",netSubject(a.net));
@@ -2162,6 +2305,8 @@ globalThis.WaffleRules = (() => {
     if(active("layerPairs")||active("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
     if(active("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
     if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
+    if(active("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
+    if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR)stats.candidates+=MR.drc(doc,defs,{geo,R,active,flag,notes,scopeDoc})||0;else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
     if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
@@ -3312,6 +3457,7 @@ globalThis.WaffleRules = (() => {
           }
           return out;
         };
+        const xs=globalThis.WaffleSignals?.xsView?.(doc,project)||doc.lengthTuning;
         return {
           nets:mergeNames(netList(),Object.values(eff?.netClasses||{}).flat(),(eff?.diffPairs||[]).flatMap(p=>[p?.positive,p?.negative])),
           netClasses:builtin("All Nets",mergeNames(Object.keys(eff?.netClasses||{}),Object.keys(working.netClasses||{}))),
@@ -3322,6 +3468,8 @@ globalThis.WaffleRules = (() => {
           componentClasses:builtin("All Components",componentClassNames),
           signals:signalNames.signals,
           tags:signalNames.tags,
+          xsignals:mergeNames((xs?.xSignals||[]).map(x=>x?.name)),
+          xsignalClasses:mergeNames(Object.keys(xs?.xSignalClasses||{}),(xs?.xSignals||[]).map(x=>x?.class)),
           rooms:(doc.rooms||[]).map(x=>x.name).filter(Boolean),
           polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
         };
@@ -3826,7 +3974,9 @@ globalThis.WaffleRules = (() => {
           if(adopted.size)doc.appliedSourceRuleRecords=[...adopted].sort((a,b)=>a-b);
           else delete doc.appliedSourceRuleRecords;
         }
-      });
+      // The rule book, the board's own fields (its source rules, its stored copper's signature), what was
+      // typed in the fields and, on the other boards, what a rule edit writes: no object's content.
+      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
       baseline=json;extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
@@ -4249,12 +4399,12 @@ globalThis.WaffleRules = (() => {
   }
   const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
-    create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
+    create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,BATCH_ONLY,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
-    types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],DEFAULT_RULE_SET,ruleSetOf,ruleActive,
+    types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
 })();
 // The project rule book (project-rules.js) is the store a board's rules come from, and the signal model

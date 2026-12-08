@@ -90,6 +90,36 @@ localWork(compare("undo of obstacle delete").result,"lower","stage2");
 
 journalEdit("relief",()=>{find("relief").y+=.61;});
 const thermal=compare("moved four-spoke thermal");
+// What a finished island keeps of the arc table (areaArcValues) is by arc id: the same arcs read the
+// same whatever order the rings list them in (the arc scan may start a ring at another vertex), and
+// a table whose arc changed, or an empty one, does not.
+{
+  const I=P._internal,A=[1,2,3, 4,5,6, 7,8,9, 10,11,12],tags=Int32Array.of(-1,3,3,-1,1,1,-1),turned=Int32Array.of(1,1,-1,-1,3,3,-1);
+  const V=I.areaArcValues([{tags}],A);
+  assert.equal(I.areaSameArcs(V,A),true);
+  assert.equal(I.areaSameArcs(I.areaArcValues([{tags:turned}],A),A),true);
+  assert.deepEqual([...V].sort((a,b)=>a-b),[...I.areaArcValues([{tags:turned}],A)].sort((a,b)=>a-b),"the same arcs from either start");
+  assert.equal(I.areaSameArcs(V,[0,0,0, 1,2,3, 0,0,0, 10,11,12]),false,"arc 1 is another arc now");
+  assert.equal(I.areaSameArcs(V,[9,9,9, 4,5,6, 9,9,9, 10,11,12, 5,5,5]),true,"other arcs changed and the table grew");
+  assert.equal(I.areaSameArcs(V,[]),false);
+  assert.equal(I.areaSameArcs(I.areaArcValues([{tags}],[]),[]),true);
+  assert.equal(I.areaSameArcs(I.areaArcValues([{tags}],[]),A),false);
+  assert.equal(I.areaSameArcs(I.areaArcValues([{tags:null}],A),A.slice(0,3)),true,"an island that names no arc");
+}
+// A refill in which nothing changed finishes each island it still holds as it was: no ring of it
+// is scanned for true arcs again. (A pour with relief spokes joins
+// them to its copper at every refill, which makes its islands anew: not counted here.)
+{
+  P.repourAll(doc,defs,{...options,area});
+  const idle=compare("nothing changed").result.stats.polygons;
+  let held=0;
+  for(const [id,st] of Object.entries(idle)){
+    if(!st.arcsKept)continue;
+    held++;
+    assert.ok(!st.arcScans,"a refill that changed nothing scanned "+st.arcScans+" island(s) of "+id+" for arcs");
+  }
+  assert.ok(held>0,"a pour whose islands the refill holds");
+}
 localWork(thermal.result,"upper","stage1");
 assert.ok(thermal.result.regions.some(r=>r.links.some(l=>l[0]==="relief")),"the relocated thermal links to copper");
 

@@ -67,7 +67,9 @@ globalThis.WafflePCBEdit = (() => {
    * The definition a part uses on the other side; created in `project.library` when new.
    * A stale mirror (its original changed) is regenerated in place under the same id, so
    * every part using it follows; o.refreshed collects those. o.inner: the board's inner
-   * copper layer count (used only by footprints with inner-layer copper).
+   * copper layer count (used only by footprints with inner-layer copper). o.library collects
+   * every definition the call changed, for the undo journal: one added, one restamped, and
+   * both the old and the new object of one regenerated.
    */
   function counterpart(project, def, created, o = {}) {
     const lib = project.library;
@@ -82,20 +84,21 @@ globalThis.WafflePCBEdit = (() => {
     if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
     if (m) {
       // A signature from an older build with the same content: just restamp it.
-      if (sameMirror(m, fresh)) { m.mirrorSig = sig; return m; }
-      lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh);
-    } else { lib.push(fresh); created?.push(fresh); }
+      if (sameMirror(m, fresh)) { m.mirrorSig = sig; o.library?.push(m); return m; }
+      lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh); o.library?.push(m, fresh);
+    } else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
     return fresh;
   }
   /**
    * Regenerate every mirrored definition whose original changed since it was made.
-   * Returns the regenerated definitions; parts using them keep the same def id.
+   * Returns the regenerated definitions; parts using them keep the same def id. o.library
+   * collects every definition changed (see counterpart).
    */
   function refreshMirrors(project, o = {}) {
     const lib = project?.library || [], refreshed = [];
     for (const m of lib.filter(d => d.mirrorOf)) {
       const orig = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf);
-      if (orig) counterpart(project, orig, null, {inner: (usesInner(orig.footprint) || (Array.isArray(orig.footprints) && orig.footprints.some(usesInner))) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed});
+      if (orig) counterpart(project, orig, null, {inner: (usesInner(orig.footprint) || (Array.isArray(orig.footprints) && orig.footprints.some(usesInner))) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed, library: o.library});
     }
     return refreshed;
   }
@@ -128,17 +131,18 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * Apply a flip plan in place (call inside the editor's edit()). Returns the parts changed.
    * plan.refreshed lists stale mirrored definitions regenerated on the way (other parts on
-   * those definitions change with them: report it).
+   * those definitions change with them: report it); plan.library every library definition the
+   * flip changed (added, restamped, or regenerated: old and new), for the undo journal.
    */
   function applyFlip(doc, project, plan, defs) {
-    const lookup = defs || new Map(project.library.map(d => [d.id, d])), done = [], refreshed = [], inner = innerCount(doc, lookup);
+    const lookup = defs || new Map(project.library.map(d => [d.id, d])), done = [], refreshed = [], library = [], inner = innerCount(doc, lookup);
     for (const step of plan.parts) {
       const part = doc.items.find(i => i.id === step.id);
       let def = part && (lookup.get(part.def) || project.library.find(d => d.id === part.def));
       if (!def?.footprint) continue;
       // Use the library's current object (lookup may hold one replaced by a refresh).
       def = project.library.find(d => d.id === def.id) || def;
-      const other = counterpart(project, def, null, {inner, refreshed});
+      const other = counterpart(project, def, null, {inner, refreshed, library});
       lookup.set?.(other.id, other);
       part.def = other.id; part.angle = step.to.angle; part.x = step.to.x; part.y = step.to.y;
       // Top is the default side: leave `layer` unset there, so flipping twice is exact.
@@ -151,7 +155,7 @@ globalThis.WafflePCBEdit = (() => {
       done.push(part);
     }
     for (const d of refreshed) lookup.set?.(d.id, d);
-    plan.refreshed = refreshed;
+    plan.refreshed = refreshed; plan.library = library;
     return done;
   }
   /** One-call helper: flip `ids` in `doc` (headless API). */
@@ -273,24 +277,70 @@ globalThis.WafflePCBEdit = (() => {
     graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]]
   };
+  const SCH_ROT_OPTS = [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]];
+  const SCH_IO_OPTS = [["unspecified", "Unspecified"], ["input", "Input"], ["output", "Output"], ["bidirectional", "Bidirectional"]];
+  const SCH_POWER_OPTS = [["gnd", "Power ground"], ["signal", "Signal ground"], ["earth", "Earth"], ["bar", "Bar"], ["arrow", "Arrow"], ["circle", "Circle"], ["wave", "Wave"]];
+  const SCH_DIR_OPTS = [["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]];
+  const SCH_COMP_OPTS = [["standard", "Standard"], ["mechanical", "Mechanical"], ["graphical", "Graphical"], ["netTie", "Net tie"], ["netTieNoBom", "Net tie (no BOM)"], ["standardNoBom", "Standard (no BOM)"], ["jumper", "Jumper"]];
+  const SCH_NOERC_OPTS = [["cross", "Cross (×)"], ["thinCross", "Thin cross"], ["triangle", "Triangle"], ["circle", "Circle"], ["checkbox", "Checkbox"]];
+  const SCH_POL_OPTS = [["", "Auto"], ["1", "+ (positive)"], ["-1", "− (negative)"]];
+  const XY = [["x", "X", "length"], ["y", "Y", "length"]];
+  const WH = [["w", "Width", "length"], ["h", "Height", "length"]];
+  const ROT = ["angle", "Rotation (°)", "select", SCH_ROT_OPTS];
+  const LOCK = ["locked", "Locked", "bool"];
+  const SIG_SHORT = [["signal", "Signal", "text"], ["tags", "Tags", "text"]];
+  const SIG_FULL = [["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"]];
   const SCH_FIELDS = {
-    part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["locked", "Locked", "bool"]],
-    label: [["size", "Text height", "length"], ["locked", "Locked", "bool"]],
-    graphic: [["width", "Width", "length"], ["locked", "Locked", "bool"]]
+    part: [["value", "Comment", "text"], ...XY, ROT, ["mirror", "Mirrored", "bool"], ["showRef", "Show designator", "bool"], ["showValue", "Show comment", "bool"], ["componentKind", "Component type", "select", SCH_COMP_OPTS], LOCK],
+    wire: [["width", "Width", "length"], ...SIG_FULL, LOCK],
+    bus: [["net", "Net / Bus", "text"], ["width", "Width", "length"], LOCK],
+    busentry: [...XY, ROT, ["size", "Size", "length"], LOCK],
+    netlabel: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ...SIG_FULL, LOCK],
+    power: [["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["showName", "Show net name", "bool"], ...XY, ...SIG_SHORT, LOCK],
+    port: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ROT, ...XY, ...SIG_SHORT, LOCK],
+    offsheet: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ROT, ...XY, ...SIG_SHORT, LOCK],
+    junction: [...XY, ["size", "Size", "length"], LOCK],
+    sheetsymbol: [["name", "Designator", "text"], ["file", "File", "text"], ...XY, ...WH, LOCK],
+    label: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ["url", "URL", "text"], LOCK],
+    textframe: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], LOCK],
+    note: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], LOCK],
+    frame: [["text", "Name", "text"], ...XY, ...WH, LOCK],
+    noerc: [...XY, ["symbol", "Symbol", "select", SCH_NOERC_OPTS], ["color", "Colour", "color"], LOCK],
+    graphic: [["width", "Width", "length"], ["closed", "Closed", "bool"], ["fill", "Filled", "bool"], LOCK],
+    image: [...XY, ...WH, LOCK],
+    compilemask: [["enabled", "Enabled", "bool"], ["text", "Label", "text"], ...XY, ...WH, LOCK],
+    blanket: [["text", "Name", "text"], ...XY, ...WH, ["signal", "Signal", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["tags", "Tags", "text"], LOCK],
+    directive: [["text", "Label", "text"], ...XY, ROT, ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], LOCK],
+    harnessconnector: [["harnessType", "Harness type", "text"], ...XY, ...WH, LOCK],
+    signalharness: [["width", "Width", "length"], LOCK]
   };
+  const BOOL_FALSE_DEF = new Set(["mirror", "note", "closed"]);
+  const BOOL_TRUE_DEF = new Set(["plated", "showRef", "showValue", "showName", "border", "enabled"]);
   function read(i, key, doc) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
-    if (key === "plated") return i.plated !== false;
+    if (BOOL_FALSE_DEF.has(key)) return !!i[key];
+    if (BOOL_TRUE_DEF.has(key)) return i[key] !== false;
+    if (key === "fill") return doc?.kind === "schematic" && i.kind === "graphic" ? !!i.fill : i.fill || (i.note ? "#ffffd5" : "#ffffff");
+    if (key === "color") return i.color || (Array.isArray(i.checks) && i.checks.length ? "#d97706" : "#ff0000");
+    if (key === "symbol") return i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross");
+    if (key === "componentKind") return globalThis.WaffleSchObjects?.componentKind?.(i) || i.componentKind || "standard";
+    if (key === "io") return A()?.offsheetIO?.(i.io) || i.io || "unspecified";
+    if (key === "style") return i.style || "gnd";
+    if (key === "direction") return String(i.direction ?? 0);
+    if (key === "polarity") return i.polarity === 1 ? "1" : i.polarity === -1 ? "-1" : "";
+    if (key === "tags") return Array.isArray(i.tags) ? i.tags.join(", ") : "";
     if (key === "slotLength") return i.drill > 0 && i.slotLength > i.drill ? i.slotLength : 0;
     if (key === "slotAngle") return i.drill > 0 && i.slotLength > i.drill ? norm(i.slotAngle || 0) : 0;
-    if (key === "angle") return norm(i.angle || 0);
+    if (key === "angle") return doc?.kind === "schematic" ? String(norm(i.kind === "offsheet" ? A().offsheetAngle(i) : i.angle || 0)) : norm(i.angle || 0);
     if (key === "net") return i.net || "";
     if (key === "layer") return isKeepout(i) && /^keep-?out/i.test(i.layer || "") ? "Keepout" : i.layer || (i.kind === "label" ? "Silk" : "Top");
-    if (key === "size") return i.size ?? (doc?.kind === "schematic" ? 2 : .75);
+    if (key === "size") return i.size ?? (doc?.kind === "schematic" ? (i.kind === "busentry" ? 2.54 : i.kind === "junction" ? 0.6 : 2) : .75);
+    if (key === "width") return i.width ?? (doc?.kind === "schematic" ? (i.kind === "bus" ? 0.6 : i.kind === "wire" || i.kind === "graphic" ? 0.254 : null) : i.width);
+    if (key === "text" || key === "name" || key === "file" || key === "url" || key === "signal" || key === "netClass" || key === "diffPair" || key === "harnessType") return i[key] ?? "";
     return i[key];
   }
-  const bucketKind = (doc, i) => doc?.kind === "schematic" && A()?.isNoteTextFrame?.(i) ? "note" : i.kind;
+  const bucketKind = (doc, i) => doc?.kind === "schematic" ? (globalThis.WaffleSchObjects?.isFrame?.(i) ? "frame" : A()?.isNoteTextFrame?.(i) ? "note" : i.kind) : i.kind;
   function padSharedDefs(items) {
     const out = [["net", "Net", "text"]];
     if (items.some(i => i.drill > 0)) {
@@ -314,9 +364,10 @@ globalThis.WafflePCBEdit = (() => {
     out.push(["locked", "Locked", "bool"]);
     return out;
   }
-  /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
-  function sharedFields(doc, ids) {
-    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
+  /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). A caller that
+   *  holds the selected objects gives them (given), in the order they were selected, and the list is not read. */
+  function sharedFields(doc, ids, given) {
+    const s = ids instanceof Set ? ids : new Set(ids), items = given || doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
     for (const i of items) {
       const k = bucketKind(doc, i);
       kinds.set(k, (kinds.get(k) || 0) + 1);
@@ -324,21 +375,28 @@ globalThis.WafflePCBEdit = (() => {
       byKind.get(k).push(i);
     }
     const allKeepout = doc?.kind !== "schematic" && items.length > 0 && items.every(isKeepout);
-    if (kinds.size !== 1 && !allKeepout) return {kinds, byKind, kind: null, items, fields: []};
-    const kind = kinds.size === 1 ? [...kinds.keys()][0] : "keepout";
-    const table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
-    const defs = allKeepout ? keepoutSharedDefs(items)
-      : doc?.kind !== "schematic" && kind === "pad" ? padSharedDefs(items)
-      : doc?.kind !== "schematic" && kind === "polygon" ? polygonSharedDefs(items)
-      : (table[kind] || [["locked", "Locked", "bool"]]);
-    const fields = defs.map(([key, label, type]) => {
-      const scope = allKeepout && key === "width" ? items.filter(i => !i.fill)
-        : doc?.kind !== "schematic" && kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
-        : doc?.kind !== "schematic" && kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
-        : doc?.kind !== "schematic" && kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
+    const single = kinds.size === 1 || allKeepout;
+    const kind = single ? (kinds.size === 1 ? [...kinds.keys()][0] : "keepout") : null;
+    let defs = [];
+    if (single) {
+      const table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
+      defs = allKeepout ? keepoutSharedDefs(items)
+        : doc?.kind !== "schematic" && kind === "pad" ? padSharedDefs(items)
+        : doc?.kind !== "schematic" && kind === "polygon" ? polygonSharedDefs(items)
+        : (table[kind] || [LOCK]);
+    } else if (doc?.kind === "schematic" && items.length > 1) {
+      // On schematics, also expose common fields shared across every selected kind (e.g. X, Y, Locked).
+      const defsList = [...kinds.keys()].map(k => SCH_FIELDS[k] || [LOCK]);
+      defs = defsList[0].filter(([key, , type]) => defsList.every(d => d.some(f => f[0] === key && f[2] === type)));
+    }
+    const fields = defs.map(([key, label, type, options]) => {
+      const scope = single && allKeepout && key === "width" ? items.filter(i => !i.fill)
+        : single && doc?.kind !== "schematic" && kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
+        : single && doc?.kind !== "schematic" && kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
+        : single && doc?.kind !== "schematic" && kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
         : items;
       const first = read(scope[0], key, doc), same = scope.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
-      return {key, label, type, value: same ? first : VARIES};
+      return {key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES};
     });
     return {kinds, byKind, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
   }
@@ -376,9 +434,17 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
+  function resizeLinkedBox(doc, defs, i, key, val) {
+    const isSym = i.kind === "sheetsymbol", mod = isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness;
+    const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
+    i[key] = val; mod?.reflow?.(i);
+    wires?.apply(); wires?.finish();
+    return wires?.affected || null;
+  }
   /**
    * Set `key` to `value` on every selected object of the shared kind (call inside edit()).
-   * o.values: per-object values (from ruleCheck) that replace `value`.
+   * o.values: per-object values (from ruleCheck) that replace `value`. o.library: a list that
+   * receives the library definitions a side change made or regenerated (mirrored footprints).
    */
   function applyField(doc, project, ids, key, value, defs, o = {}) {
     const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id));
@@ -387,7 +453,9 @@ globalThis.WafflePCBEdit = (() => {
     const base = value;
     if (key === "side") {
       const flipIds = items.filter(i => i.kind === "part" && (isBottom(i) ? "Bottom" : "Top") !== value).map(i => i.id);
-      return applyFlip(doc, project, flipPlan(doc, defs, flipIds, {about: "each"}), defs).length;
+      const plan = flipPlan(doc, defs, flipIds, {about: "each"}), flipped = applyFlip(doc, project, plan, defs).length;
+      o.library?.push(...plan.library);
+      return flipped;
     }
     for (const i of items) {
       value = o.values?.has(i.id) ? o.values.get(i.id) : base;
@@ -402,10 +470,62 @@ globalThis.WafflePCBEdit = (() => {
         n++; continue;
       }
       if (key === "angle" && i.kind === "part") {
-        const deg = doc?.kind === "schematic" ? norm(Math.round(value / 90) * 90) : norm(value);
+        const num = Number(value);
+        if (!Number.isFinite(num)) continue;
+        const deg = doc?.kind === "schematic" ? norm(Math.round(num / 90) * 90) : norm(num);
         const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
         if (o.touched) for (const obj of moved) o.touched.add(obj);
         n++; continue;
+      }
+      if (doc?.kind === "schematic") {
+        if (key === "angle") {
+          const num = Number(value); if (!Number.isFinite(num)) continue;
+          const deg = norm(Math.round(num / 90) * 90);
+          if (i.kind === "offsheet" && i.schPaint?.offSheet) i.angle = deg + (i.schPaint.direction || 0) * 90;
+          else i.angle = deg;
+          n++; continue;
+        }
+        if (key === "direction" && i.kind === "power") {const d = Number(value); if ([0, 1, 2, 3].includes(d)) {i.direction = d; n++;} continue;}
+        if (key === "mirror" && i.kind === "part") {
+          let moved = A().transformPart(doc, i, defs.get(i.def), {mirror: !!value}, undefined, {defs, avoidPinShorts: true});
+          if (!i.mirror) delete i.mirror;
+          const ws = moved.filter(obj => obj.kind === "wire");
+          if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(doc, ws)];
+          if (o.touched) for (const obj of moved) o.touched.add(obj);
+          n++; continue;
+        }
+        if (key === "x" || key === "y") {
+          if (!Number.isFinite(value)) continue;
+          if (i.kind === "part") {
+            const moved = A().transformPart(doc, i, defs.get(i.def), {[key]: value}, undefined, {defs});
+            if (o.touched) for (const obj of moved) o.touched.add(obj);
+          } else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) {
+            const dx = key === "x" ? value - (i.x || 0) : 0, dy = key === "y" ? value - (i.y || 0) : 0;
+            A().moveItem(i, dx, dy);
+          } else if (key in i) i[key] = value;
+          n++; continue;
+        }
+        if ((key === "w" || key === "h") && (i.kind === "sheetsymbol" || i.kind === "harnessconnector")) {
+          if (!(value > 0)) continue;
+          const affected = resizeLinkedBox(doc, defs, i, key, value);
+          if (o.touched && affected) for (const obj of affected) o.touched.add(obj);
+          n++; continue;
+        }
+        if (key === "showRef" || key === "showValue" || key === "showName" || key === "border" || key === "enabled") {
+          if (value) delete i[key]; else i[key] = false;
+          n++; continue;
+        }
+        if (key === "note" || key === "closed" || (key === "fill" && i.kind === "graphic")) {
+          if (value) i[key] = true; else delete i[key];
+          n++; continue;
+        }
+        if (key === "componentKind" && i.kind === "part") {if (value === "standard") delete i.componentKind; else i.componentKind = value; n++; continue;}
+        if (key === "io" && (i.kind === "port" || i.kind === "offsheet")) {if (i.kind === "offsheet" && value === "unspecified") delete i.io; else i.io = value; n++; continue;}
+        if (key === "symbol" && i.kind === "noerc") {if (value === "cross") delete i.symbol; else i.symbol = value; n++; continue;}
+        if (key === "polarity") {if (!value) delete i.polarity; else i.polarity = +value; n++; continue;}
+        if (key === "tags") {const t = [...new Set(String(value).split(",").map(x => x.trim()).filter(Boolean))]; if (t.length) i.tags = t; else delete i.tags; n++; continue;}
+        if (["signal", "netClass", "diffPair", "url", "file", "harnessType"].includes(key)) {const s = String(value ?? "").trim(); if (s) i[key] = s; else delete i[key]; n++; continue;}
+        if (key === "text" && i.kind === "netlabel" && i.autoName) delete i.autoName;
       }
       if (doc?.kind === "schematic" && key === "net" && i.kind === "graphic") continue;
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
@@ -517,20 +637,37 @@ globalThis.WafflePCBEdit = (() => {
    */
   function objectSnap(doc, defs, p, o = {}) {
     const k = o.kinds || snapPrefs, r = o.radius, x = p[0], y = p[1];
-    let best = null, d2 = r * r;
-    const consider = (q, kind, id) => { const dx = q[0] - x, dy = q[1] - y, d = dx * dx + dy * dy; if (d < d2) { d2 = d; best = {point: [q[0], q[1]], kind, id}; } };
+    let best = null, d2 = r * r, item = null, shown = 0;
+    // An object's visibility is asked only when one of its hotspots is nearer than the best so far
+    // (shown: 0 not asked yet, 1 visible, -1 not).
+    const consider = (q, kind, id) => {
+      const dx = q[0] - x, dy = q[1] - y, d = dx * dx + dy * dy;
+      if (!(d < d2)) return;
+      if (!shown) shown = !o.visible || o.visible(item) ? 1 : -1;
+      if (shown > 0) { d2 = d; best = {point: [q[0], q[1]], kind, id}; }
+    };
     const items = o.query ? o.query([x - r, y - r, x + r, y + r]) : doc.items, ex = o.exclude, Aw = A().world;
-    for (const i of items) {
-      if (ex && ex.has(i.id) || o.visible && !o.visible(i)) continue;
+    for (let n = 0; n < items.length; n++) {
+      const i = items[n];
+      if (ex && ex.has(i.id)) continue;
+      item = i; shown = 0;
       if (i.kind === "via") { if (k.vias) consider([i.x, i.y], "via", i.id); }
       else if (i.kind === "pad") { if (k.pads) consider([i.x, i.y], "pad", i.id); }
-      else if (i.kind === "track") { if (k.tracks) for (const q of i.points) consider(q, "track", i.id); }
+      else if (i.kind === "track") { if (k.tracks) for (let m = 0; m < i.points.length; m++) consider(i.points[m], "track", i.id); }
       else if (i.kind === "part" && k.pads) {
         const fp = defs.get(i.def)?.footprint; if (!fp) continue;
         if (Math.abs(i.x - x) > r + 60 || Math.abs(i.y - y) > r + 60) continue;
-        for (const pad of fp.pads || []) if (!o.padVisible || o.padVisible(i, pad)) consider(Aw([pad.x, pad.y], i), "pad", i.id);
+        // The point in the part's own frame (placing is a rotation, after a mirror): a pad farther than the
+        // radius along either axis there is farther in the board too, and is not placed.
+        const a = (i.angle || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = x - i.x, dy = y - i.y;
+        const lx = (dx * c + dy * s) * (i.mirror ? -1 : 1), ly = dy * c - dx * s, reach = r * (1 + 1e-9) + 1e-9;
+        for (const pad of fp.pads || []) {
+          if (Math.abs(pad.x - lx) > reach || Math.abs(pad.y - ly) > reach) continue;
+          if (!o.padVisible || o.padVisible(i, pad)) consider(Aw([pad.x, pad.y], i), "pad", i.id);
+        }
       }
     }
+    item = null; shown = 1;
     if (k.outline && Array.isArray(doc.outline)) for (const q of doc.outline) consider(q, "outline", null);
     return best;
   }
@@ -565,17 +702,28 @@ globalThis.WafflePCBEdit = (() => {
    * pad or via was deleted, moved, flipped or changed net or layer). A removed teardrop that
    * remembers its settings (teardropStyle) is made again for the same track and anchor, with
    * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
-   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids]}.
+   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids],
+   * library:[every library definition changed, old and new]}.
    */
-  function settle(doc, project, defs) {
-    const out = {mirrors: [], teardrops: [], rebuilt: []};
+  const mirrorsAt = new WeakMap();
+  function settle(doc, project, defs, o) {
+    const out = {mirrors: [], teardrops: [], rebuilt: [], library: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
-    out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
+    // A mirrored footprint follows its original in the library and the board's count of inner layers. An
+    // edit that names objects alone changes neither, on a board whose layers come from its stackup
+    // (without one, the count is read from the objects): the mirrors stand as the last settle left them.
+    const named = pcb && o && namedBy(o.touched, doc), M = pcb && mirrorsAt.get(doc);
+    if (!(named && !named.wide && M && M.project === project && M.library === project.library && M.stackup === doc.stackup)) {
+      let fixed = false;
+      if (pcb) try { fixed = !!globalThis.WaffleStackup?.stored?.(doc); } catch {}
+      out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
+      if (fixed) mirrorsAt.set(doc, {project, library: project.library, stackup: doc.stackup}); else if (pcb) mirrorsAt.delete(doc);
+    }
     if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id)), drops = [];
-      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (i.teardropStyle && drops.push(i), false)); out.teardrops = [...gone]; }
+      const gone = new Set(staleDrops(doc, project, lookup, o, out.mirrors.length > 0).filter(t => !t.locked).map(t => t.id)), drops = [];
+      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (out.teardrops.push(i.id), i.teardropStyle && drops.push(i), false)); }
       const T = globalThis.WaffleTeardrops;
       let add = [];
       // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
@@ -584,6 +732,67 @@ globalThis.WafflePCBEdit = (() => {
     }
     if (pcb) globalThis.Waffle?.pruneOrphanMeanders?.(doc);
     return out;
+  }
+  // ---- which teardrops an edit can have left stale
+  // The teardrops that hang off each object ("=" + the id of teardropTrack and of teardropAnchor's object),
+  // and "*" for every teardrop, kept from edit to edit by the change summary (edit-summary.js). recorded()
+  // brings it to the journal's position after each recorded change. settle() then checks the teardrops an
+  // edit names and those that hang off an object it names, and reads the board only when the edit does not
+  // say what it changed.
+  let dropTally = null, dropsAt = null;
+  const isDrop = i => i?.kind === "graphic" && i.teardrop === true;
+  function dropKeys(item, doc, defs, add) {
+    if (!isDrop(item)) return;
+    add("*");
+    if (item.teardropTrack != null) add("=" + item.teardropTrack);
+    const a = String(item.teardropAnchor ?? ""), k = a.search(/[@:]/), id = k < 0 ? a : a.slice(0, k);
+    if (id) add("=" + id);
+  }
+  function recorded(doc, project, defs) {
+    dropsAt = null;
+    const E = globalThis.WaffleEditSummary, U = globalThis.WaffleUndoStore;
+    if (doc?.kind !== "pcb" || !E?.tally || !U?.declaredItems) return;
+    dropTally ??= E.tally({keys: dropKeys, outside: () => false, members: true});
+    const state = dropTally.read(doc, {project, defs}), byId = state.kept && U.documentItems?.(doc, project)?.byId;
+    if (byId) dropsAt = {doc, project, seq: state.cursor.seq, members: state.members, byId};
+  }
+  // The objects of this document an edit names (the hint of WaffleUndoStore.record), or null when it does not
+  // say. wide: it names the library or a field too, or nothing at all: a pad or the layer stack may have changed.
+  function namedBy(touched, doc) {
+    if (!Array.isArray(touched)) return null;
+    if (!touched.some(h => h && !h.kind && (h.doc?.items || h.library === true || h.fields))) return {items: touched, wide: !touched.length};
+    const items = [];
+    let wide = false;
+    for (const h of touched) {
+      if (!h) continue;
+      if (h.library || h.fields) wide = true;
+      if (h.doc === doc) for (const i of h.items || []) items.push(i);
+    }
+    return {items, wide: wide || !items.length};
+  }
+  function staleDrops(doc, project, lookup, o, wide) {
+    const R = globalThis.WaffleRules, U = globalThis.WaffleUndoStore, B = dropsAt, named = o && namedBy(o.touched, doc);
+    const all = () => R.staleTeardrops(doc, lookup);
+    if (!named || !B || B.doc !== doc || B.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== B.seq) return all();
+    // A board that had no teardrop has none to go stale but one the edit names.
+    if (!B.members.size && named.items.every(i => i !== null && typeof i === "object" && !isDrop(i))) return [];
+    const told = U.declaredItems(doc, named.items);
+    if (!told) return all();
+    const now = new Map(), check = new Set();
+    for (const [item, here, fresh] of told.items) {
+      // An object the index has under another id (the edit gave it a new one): its teardrops name the old one.
+      if (typeof item.id !== "string" || !fresh && B.byId.get(item.id) !== item) return all();
+      if (here) now.set(item.id, item); else if (!now.has(item.id)) now.set(item.id, null);
+    }
+    const byId = {get: id => now.has(id) ? now.get(id) ?? undefined : B.byId.get(id)};
+    if (wide || named.wide) for (const id of B.members.get("*") || []) check.add(id);
+    for (const [id, item] of now) {
+      for (const t of B.members.get("=" + id) || []) check.add(t);
+      if (isDrop(item)) check.add(id);
+    }
+    const drops = [];
+    for (const id of check) { const t = byId.get(id); if (isDrop(t)) drops.push(t); }
+    return drops.length ? R.staleTeardrops(doc, lookup, {drops, byId}) : [];
   }
   const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
   function settleText(r) {
@@ -627,19 +836,31 @@ globalThis.WafflePCBEdit = (() => {
       }
       return overlay;
     }
+    // What the overlay shows is cleared where it was drawn (the snap mark's square and the HUD's box), not over
+    // the whole canvas; with nothing drawn and nothing to draw, it is left as it is.
+    let drawn = [];
     function paintOverlay() {
       if (!hud && !snapMark && !overlayCanvas) return;
+      if (!hud && !snapMark && !drawn.length) return;
       const g = ensureOverlay(); if (!g) return;
-      const c = ctx.canvas(), w = c.clientWidth, h = c.clientHeight, dpr = Math.max(1, Math.min(4, globalThis.devicePixelRatio || 1));
-      if (overlayCanvas.width !== Math.round(w * dpr) || overlayCanvas.height !== Math.round(h * dpr)) { overlayCanvas.width = Math.round(w * dpr); overlayCanvas.height = Math.round(h * dpr); overlayCanvas.style.width = w + "px"; overlayCanvas.style.height = h + "px"; }
-      overlayCanvas.style.left = c.offsetLeft + "px"; overlayCanvas.style.top = c.offsetTop + "px";
-      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      // Where the board's canvas is, as the editor measured it for the frame (the layout is not read here, in
+      // the frame's callbacks); read from the page when it was never measured.
+      const c = ctx.canvas(), m = ctx.view().measured?.(), dpr = Math.max(1, Math.min(4, globalThis.devicePixelRatio || 1));
+      const w = m ? Math.round(m.width) : c.clientWidth, h = m ? Math.round(m.height) : c.clientHeight;
+      if (overlayCanvas.width !== Math.round(w * dpr) || overlayCanvas.height !== Math.round(h * dpr)) { overlayCanvas.width = Math.round(w * dpr); overlayCanvas.height = Math.round(h * dpr); overlayCanvas.style.width = w + "px"; overlayCanvas.style.height = h + "px"; drawn = []; }
+      const left = (m ? m.left : c.offsetLeft) + "px", top = (m ? m.top : c.offsetTop) + "px";
+      if (overlayCanvas.style.left !== left) overlayCanvas.style.left = left;
+      if (overlayCanvas.style.top !== top) overlayCanvas.style.top = top;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const r of drawn) g.clearRect(r[0], r[1], r[2], r[3]);
+      drawn = [];
       const view = ctx.view();
       if (snapMark) {
         const [x, y] = view.worldToScreen(snapMark.point);
         g.strokeStyle = "#ffd400"; g.lineWidth = 1.5; g.beginPath();
         if (snapMark.kind === "track" || snapMark.kind === "outline") g.rect(x - 5, y - 5, 10, 10); else g.arc(x, y, 6, 0, Math.PI * 2);
         g.moveTo(x - 9, y); g.lineTo(x + 9, y); g.moveTo(x, y - 9); g.lineTo(x, y + 9); g.stroke();
+        drawn.push([Math.floor(x) - 12, Math.floor(y) - 12, 25, 25]);
       }
       if (hud && lastPointer && ctx.pcb()) {
         const p = lastPointer, hit = ctx.hit(p), tol = 8 / view.scale();
@@ -651,6 +872,7 @@ globalThis.WafflePCBEdit = (() => {
           bw += 12; const bh = lines.length * 15 + 8;
           let bx = sx + 18, by = sy + 18; if (bx + bw > w) bx = sx - 18 - bw; if (by + bh > h) by = sy - 18 - bh;
           g.fillStyle = "rgba(20,24,28,.72)"; g.fillRect(bx, by, bw, bh);
+          drawn.push([Math.floor(bx) - 2, Math.floor(by) - 2, Math.ceil(bw) + 4, Math.ceil(bh) + 4]);
           lines.forEach((l, n) => { g.fillStyle = l.startsWith("⚠") ? "#ff8c7a" : n === 0 && origin ? "#9fe6ff" : "#e8eef0"; g.fillText(l, bx + 6, by + 5 + n * 15); });
         }
       }
@@ -659,21 +881,27 @@ globalThis.WafflePCBEdit = (() => {
     const violations = () => globalThis.WaffleDRCView?.published?.(ctx.doc().id) || [];
 
     // ---------- snapping (editor snapAt hook)
+    const snapKind = i => i.kind === "via" || i.kind === "pad" || i.kind === "track" || i.kind === "part";
     function snap(p, o = {}) {
       snapMark = null;
       if (!ctx.pcb() || !snapPrefs.objects || modHeld && !o.force) return null;
       const view = ctx.view(), d = ctx.doc(), defs = ctx.defs(), hidden = ctx.hiddenLayers?.();
-      // Only what the user can see and select attracts the cursor.
-      const visible = i => (!ctx.selectable || ctx.selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
+      // Only what the user can see and select attracts the cursor; only vias, pads, tracks and parts are asked for.
+      const selectable = ctx.selector ? ctx.selector() : ctx.selectable;
+      const visible = i => (!selectable || selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
       const padVisible = hidden?.size ? (part, pad) => { const l = pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"); return l === "Multi" || !hidden.has(l); } : null;
-      const hit = objectSnap(d, defs, p, {radius: snapPrefs.radius / view.scale(), exclude: o.exclude, query: b => view.query(d, defs, b), visible, padVisible});
+      const hit = objectSnap(d, defs, p, {radius: snapPrefs.radius / view.scale(), exclude: o.exclude, query: b => view.query(d, defs, b, snapKind), visible, padVisible});
       snapMark = hit; return hit ? hit.point : null;
     }
 
     // ---------- pointer
+    // The overlay follows the pointer in the next frame, once for all the moves before it.
+    let overlayDue = false;
     function pointerMove(p) {
       lastPointer = p;
-      if (hud || snapMark || overlayCanvas) paintOverlay();
+      if (overlayDue || !(hud || snapMark || overlayCanvas)) return;
+      overlayDue = true;
+      (globalThis.requestAnimationFrame || (f => f(0)))(() => { overlayDue = false; paintOverlay(); });
     }
     function pointerDown(p) { origin = p; }
 
@@ -728,7 +956,10 @@ globalThis.WafflePCBEdit = (() => {
       lockCueTimer = setTimeout(() => { if (lockCue === cue) lockCue = null; cue.remove(); lockCueTimer = 0; }, 1100);
     }
     function guardLocked(ids) {
-      const d = ctx.doc(), locked = lockedIn(d, ids);
+      // The journal's index of the document finds the selection without reading the item list
+      // (it is withheld while an edit is unrecorded).
+      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.());
+      const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
       const msg = locked.length === 1 ?
@@ -748,7 +979,7 @@ globalThis.WafflePCBEdit = (() => {
         // Mid-drag: change the model now; the drag commits it as one undo step.
         const parts = applyFlip(d, ctx.project(), plan, ctx.defs()), dr = ctx.drag();
         if (dr) {
-          dr.flipLibrary = true;
+          (dr.flipLibrary ??= []).push(...plan.library);   // the mirrored definitions the flip made or regenerated
           dr.mirrorItems ??= new Set();
           for (const part of parts) dr.mirrorItems.add(part);
         }
@@ -765,12 +996,12 @@ globalThis.WafflePCBEdit = (() => {
       if (!guardLocked(plan.parts.map(p => p.id))) return;
       run();
       function run() {
-        let refreshed = [], changed = [];
+        let refreshed = [], changed = [], library = [];
         ctx.edit(() => {
           const p = flipPlan(d, ctx.defs(), ids), parts = applyFlip(d, ctx.project(), p, ctx.defs());
-          refreshed = p.refreshed || [];
+          refreshed = p.refreshed || []; library = p.library || [];
           changed = parts.concat(ctx.afterFlip?.(parts.map(part => part.id)) || []);
-        }, undefined, () => [{doc:d, items:changed, library:true}]);
+        }, undefined, () => [{doc:d, items:changed, library}]);
         ctx.info(plan.parts.length + (plan.parts.length === 1 ? " component" : " components") + " flipped to the " + plan.parts[0].to.side.toLowerCase() + " side." + (refreshed.length ? " " + settleText({mirrors: refreshed, teardrops: []}) + "." : ""));
       }
     }
@@ -784,11 +1015,13 @@ globalThis.WafflePCBEdit = (() => {
       ghost.def = m.id; ghost.layer = isBottom(ghost) ? "Top" : "Bottom"; ghost.angle = norm(-(ghost.angle || 0));
       return ghostDefs.map;
     }
-    // After a placed or moved part commits (inside the same undo step).
+    // After a placed or moved part commits (inside the same undo step). Returns the library definitions
+    // the flip changed (a mirrored definition made or regenerated), or false when the part was not flipped.
     function commitGhost(part) {
       if (!ghostFlip || part?.kind !== "part") return false;
-      applyFlip(ctx.doc(), ctx.project(), flipPlan(ctx.doc(), ctx.defs(), [part.id], {about: "each"}), ctx.defs());
-      ghostFlip = false; return true;
+      const plan = flipPlan(ctx.doc(), ctx.defs(), [part.id], {about: "each"});
+      applyFlip(ctx.doc(), ctx.project(), plan, ctx.defs());
+      ghostFlip = false; return plan.library;
     }
     const reset = () => { ghostFlip = false; snapMark = null; paintOverlay(); };
 
@@ -817,8 +1050,15 @@ globalThis.WafflePCBEdit = (() => {
       addProperties(panel, (ui, target) => ui.inspectMulti(target, section));
       return true;
     }
+    // The section is the same node for as long as it would be built the same: Properties is rebuilt after
+    // an edit of the selection and on every selection, and the class list alone can be hundreds of options.
+    let filterBuilt = null;
     function filterBar(panel) {
       const docKind = ctx.pcb() ? "pcb" : "schematic", kinds = docKind === "pcb" ? KINDS : SCH_KINDS, f = filters[docKind];
+      const CC = docKind === "pcb" ? globalThis.WaffleComponentClasses : null;
+      const key = JSON.stringify([docKind, f, CC ? [CC.filterValue?.(), CC.names?.(ctx.doc(), ctx.project())] : null, globalThis.WaffleI18n?.locale?.() ?? null]);
+      // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
+      if (filterBuilt?.key === key && filterBuilt.ctx === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
       const changed = () => {
         ctx.pruneSelection?.();
         ctx.inspect();
@@ -853,11 +1093,13 @@ globalThis.WafflePCBEdit = (() => {
       section.append(header, bar);
       if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);
       panel.append(section);
+      filterBuilt = {key, ctx: ctx.doc(), section};
     }
 
     // After every editor edit (editor.js calls this inside the same undo step).
-    function settleNow(doc = ctx.doc()) {
-      let r; try { r = settle(doc, ctx.project(), ctx.defs()); } catch { return null; }
+    // touched: what the edit names, as it will tell the journal (settle then checks only what hangs off it).
+    function settleNow(doc = ctx.doc(), touched) {
+      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched}); } catch { return null; }
       const text = settleText(r);
       // Shown after the edit's own message (which follows the edit synchronously).
       if (text) setTimeout(() => { const prev = document.getElementById("status")?.textContent || ""; ctx.info((/[.!?]$/.test(prev) && !prev.includes(text) ? prev + " " : "") + text + "."); }, 0);
@@ -870,7 +1112,8 @@ globalThis.WafflePCBEdit = (() => {
       const stale = lib.filter(m => m.mirrorOf).some(m => { const o = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf); return o && signature(o, sigInner(m.mirrorSig) ?? 0) !== m.mirrorSig; });
       if (!stale) return;
       let r = [];
-      ctx.edit(() => { const d = ctx.doc(); r = refreshMirrors(project, d?.kind === "pcb" ? {inner: innerCount(d, ctx.defs())} : {}); }, undefined, [{library:true}]);
+      const library = [];
+      ctx.edit(() => { const d = ctx.doc(); r = refreshMirrors(project, d?.kind === "pcb" ? {inner: innerCount(d, ctx.defs()), library} : {library}); }, undefined, () => [{library}]);
       if (r.length) ctx.info(settleText({mirrors: r, teardrops: []}) + ".");
     }
 
@@ -915,12 +1158,12 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "lock": case "unlock": {
           const plan = lockPlan(d, ctx.selection(), a === "lock");
-          if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan));
+          if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan), undefined, plan.ids);
           ctx.info(plural(plan.ids.length, "object") + (a === "lock" ? " locked." : " unlocked.")); return true;
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
@@ -936,13 +1179,13 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, snap, pointerMove, pointerDown, guardLocked, renderDefs, commitGhost, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, beforeOutput, mates,
+    return {act, snap, pointerMove, pointerDown, guardLocked, renderDefs, commitGhost, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;
   const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
-  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle,
+  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle, recorded,
     isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
     KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});

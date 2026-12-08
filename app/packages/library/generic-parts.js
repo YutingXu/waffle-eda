@@ -42,23 +42,9 @@ globalThis.WaffleGenericParts = (() => {
   const fail = m => { throw Error(m); };
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
 
-  // ------------------------------------------------------------------ hashing (stable ids and digests)
-  function fnv(text, seed = 0x811c9dc5) {
-    let h = seed >>> 0;
-    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-    return h.toString(16).padStart(8, "0");
-  }
-  const hash = text => fnv(text) + fnv(text, 0x9e3779b9);
-  // JSON with sorted object keys, so equal values always hash alike.
-  function canonical(v) {
-    if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
-    if (obj(v)) return "{" + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}";
-    return JSON.stringify(v);
-  }
-  function digestOf(def) {
-    const {symbol, schDrawing, footprint} = A().definitionGeometry(def);
-    return hash(canonical({symbol:symbol || null, schDrawing:schDrawing || null, footprint:footprint || null}));
-  }
+  // Hashing, digests and what a generic definition is: generic-definitions.js (loaded with the app).
+  if (!globalThis.WaffleGenericDefinitions && typeof require === "function") require("./generic-definitions.js");
+  const {fnv, hash, canonical, digestOf, isGeneric, customised} = globalThis.WaffleGenericDefinitions;
 
   // ------------------------------------------------------------------ values
   // Engineering notation: 4k7, 4.7k, 4.7 kΩ, 100n, 100nF, 2u2, 2.2µH, 4R7, R10, 0R, 1M, 1meg, 16MHz,
@@ -538,25 +524,52 @@ globalThis.WaffleGenericParts = (() => {
     def.generic.digest = digestOf(def);
     return def;
   }
-  const isGeneric = d => !!d && obj(d.generic) && typeof d.generic.family === "string";
-  const customised = d => isGeneric(d) && d.generic.digest !== digestOf(d);
   // The project's definition for these parameters, added if missing. Returns the def.
-  function ensure(project, spec) {
+  // added (optional): a list that receives the definition when it was added.
+  function ensure(project, spec, added) {
     const def = make(spec, project), have = project.library.find(d => d.id === def.id);
     if (have) return have;
     project.library.push(def);
+    added?.push(def);
     return def;
   }
-  // Generic definitions no part uses any more (after an edit retargeted the last one).
-  function prune(project, keep = new Set()) {
-    const used = new Set();
-    for (const d of project.documents) for (const i of d.items || []) if (i.kind === "part") used.add(i.def);
-    if (Array.isArray(project.componentFamilies)) for (const family of project.componentFamilies) {
-      if (Array.isArray(family?.members)) for (const member of family.members) used.add(member?.defId);
+  // The parts placed with any of the definitions `ids`, [[document, part], …] in document order. The undo
+  // journal's item projections answer it when they can (WaffleUndoStore.partsOf); inside an edit, `left`
+  // names the definitions the edit has moved parts away from so far. Otherwise every document is read.
+  function partsUsing(project, ids, left) {
+    const U = globalThis.WaffleUndoStore, known = U?.partsOf?.(project, ids, left);
+    if (known) return known;
+    const want = new Set(ids), out = [];
+    for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && want.has(i.def)) out.push([d, i]);
+    return out;
+  }
+  // Generic definitions no part uses any more (after an edit retargeted the last one), taken out of the
+  // library in place (the list is left as it is when none is).
+  // gone (optional): a list that receives the definitions removed.
+  // from (optional): the definitions the edit moved parts away from, the only ones that can have lost their
+  // last part; without it every generic definition is checked against every placed part.
+  function prune(project, keep = new Set(), gone, from) {
+    let unused;
+    if (from) {
+      unused = new Set();
+      for (const id of from) {
+        const d = project.library.find(x => x.id === id);
+        if (isGeneric(d) && !keep.has(id) && !customised(d) && !partsUsing(project, [id], from).length) unused.add(id);
+      }
+    } else {
+      const used = new Set();
+      for (const d of project.documents) for (const i of d.items || []) if (i.kind === "part") used.add(i.def);
+      unused = new Set(project.library.filter(d => isGeneric(d) && !used.has(d.id) && !keep.has(d.id) && !customised(d)).map(d => d.id));
     }
-    const before = project.library.length;
-    project.library = project.library.filter(d => !isGeneric(d) || used.has(d.id) || keep.has(d.id) || customised(d));
-    return before - project.library.length;
+    if (unused.size && Array.isArray(project.componentFamilies)) for (const family of project.componentFamilies) {
+      if (Array.isArray(family?.members)) for (const member of family.members) unused.delete(member?.defId);
+    }
+    if (!unused.size) return 0;
+    const L = project.library, before = L.length, removed = [];
+    for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && isGeneric(L[k])) removed.push(...L.splice(k, 1));
+    // In library order, as a filter would have listed them.
+    for (let k = removed.length - 1; k >= 0; k--) gone?.push(removed[k]);
+    return before - L.length;
   }
 
   // ------------------------------------------------------------------ per-part values
@@ -618,13 +631,25 @@ globalThis.WaffleGenericParts = (() => {
     return {def, part};
   }
   // Parts that are one component with `part`: itself, its gates (same designator) and its board copies (same link).
-  function family(project, part) {
+  // left (optional, inside an edit): the definitions the edit has moved the component away from so far.
+  function family(project, part, left) {
     const out = [];
-    for (const d of project.documents) for (const i of d.items || []) {
-      if (i.kind !== "part" || i.def !== part.def) continue;
+    for (const [d, i] of partsUsing(project, [part.def], left)) {
       if (i === part || (part.link && i.link === part.link) || (part.ref && !String(part.ref).includes("?") && i.ref === part.ref && d.kind === "schematic")) out.push([d, i]);
     }
     return out;
+  }
+  // What an edit of one component declares to the undo journal. Call it before the edit, while the
+  // component's gates and board copies can still be found; the function it returns gives the hints
+  // after the edit. narrow: only those parts changed (their value and parameters). Otherwise the
+  // component moved to another definition: wires and labels of the documents that hold it follow
+  // its pins, so each of those documents is named whole, with library: the definitions the edit
+  // added or removed (the report's library), or the library as a whole when the caller has no list.
+  function touching(project, part) {
+    const docs = new Map();
+    for (const [d, i] of family(project, part)) { if (!docs.has(d)) docs.set(d, []); docs.get(d).push(i); }
+    return (narrow, library) => narrow ? [...docs].map(([doc, items]) => ({doc, items}))
+      : [...[...docs.keys()].map(doc => ({doc, items: doc.items})), {library: library ?? true}];
   }
   // Pins of the old definition that would disappear and have something connected.
   function losses(project, part, next) {
@@ -646,10 +671,11 @@ globalThis.WaffleGenericParts = (() => {
   }
   // Move one component (all its gates and board copies) to another definition. Schematic wires
   // follow pins that moved (matched by number); nets of pads that no longer exist are dropped.
+  // report.library: the definitions added (def, when the project did not have it).
   function retarget(project, part, def) {
-    const Lib = L(), report = {parts: 0, rewired: 0, stubs: 0, dropped: 0, removedGates: 0};
+    const Lib = L(), report = {parts: 0, rewired: 0, stubs: 0, dropped: 0, removedGates: 0, library: []};
     const oldDef = project.library.find(d => d.id === part.def);
-    if (!project.library.some(d => d.id === def.id)) project.library.push(def);
+    if (!project.library.some(d => d.id === def.id)) { project.library.push(def); report.library.push(def); }
     const members = family(project, part);
     const beforeDefs = new Map(project.library.map(d => [d.id, d]));
     const pads = new Set((def.footprint?.pads || []).map(p => String(p.number))), parts = Math.max(1, def.symbol?.parts || 1);
@@ -759,12 +785,13 @@ globalThis.WaffleGenericParts = (() => {
   function newerGuard(def) {
     if (typeof def.generic?.v === "number" && def.generic.v > VERSION) fail("The generic part " + (def.name || def.id) + " was made by a newer version of Waffle. This version keeps it as it is and can't regenerate or edit it.");
   }
-  // change: {value, parameters, package, style, subtype, ...family parameters}. Returns a report.
+  // change: {value, parameters, package, style, subtype, ...family parameters}. Returns a report;
+  // report.library: the definitions the edit added or removed.
   function edit(project, part, change = {}) {
     const def = project.library.find(d => d.id === part?.def);
     if (!isGeneric(def)) fail("That part is not a generic part.");
     newerGuard(def);
-    const g = def.generic, report = {designator: part.ref, def_id: def.id, regenerated: false};
+    const g = def.generic, report = {designator: part.ref, def_id: def.id, regenerated: false, library: []};
     const shape = EXTRA[g.family] ? EXTRA[g.family].shapeKeys : ["package", "style", "subtype"];
     const asked = shape.filter(k => change[k] !== undefined && change[k] !== g[k]);
     let target = def;
@@ -800,13 +827,14 @@ globalThis.WaffleGenericParts = (() => {
       for (const k of Object.keys(now)) if (params[k] == null || params[k] === was[k]) params[k] = now[k];
     }
     if (obj(change.parameters)) for (const [k, v] of Object.entries(change.parameters)) if (fieldsOf(target).some(f => f[0] === k)) params[k] = v == null ? "" : String(v);
-    for (const [d, i] of family(project, part)) { void d; applyValues(i, target, value ?? (i.value === def.value ? target.value : i.value), params); }
-    if (report.regenerated) report.pruned = prune(project);
+    for (const [d, i] of family(project, part, [def.id])) { void d; applyValues(i, target, value ?? (i.value === def.value ? target.value : i.value), params); }
+    if (report.regenerated) report.pruned = prune(project, undefined, report.library, [def.id]);
     report.value = part.value;
     return report;
   }
   // Regenerate a definition from its parameters (discards hand edits); parts keep their pins.
-  function regenerate(project, defId) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints.
+  function regenerate(project, defId, touched) {
     const def = project.library.find(d => d.id === defId);
     if (!isGeneric(def)) fail("That definition is not a generic part.");
     newerGuard(def);
@@ -816,7 +844,8 @@ globalThis.WaffleGenericParts = (() => {
     next.generic.digest = digestOf(next);
     const k = project.library.indexOf(def);
     project.library[k] = next;
-    if (L()?.updateParts) L().updateParts(project, next, {oldDef: def});
+    touched?.push({library: [def, next]});
+    if (L()?.updateParts) L().updateParts(project, next, {oldDef: def, touched});
     return next;
   }
   // Every generic definition: whether it matches its parameters ("current"), was edited by hand
@@ -840,7 +869,7 @@ globalThis.WaffleGenericParts = (() => {
     copy.name = def.name + " (" + part.ref + ")";
     project.library.push(copy);
     for (const [, i] of family(project, part)) i.def = copy.id;
-    prune(project);
+    prune(project, undefined, undefined, [def.id]);
     return copy;
   }
 
@@ -925,7 +954,8 @@ globalThis.WaffleGenericParts = (() => {
     // Placeholders (placeholder-parts.js): resolve to a library component, or revert to the placeholder.
     const PH = globalThis.WafflePlaceholders;
     if (op === "edit" && PH && (a.resolve_def_id || a.revert_placeholder)) {
-      const r = PH.headless(a.revert_placeholder ? "revert" : "resolve", a, ctx), {message, unused, ...rest} = r;
+      // library (the definitions the edit added or removed) is for the undo journal, not the reply.
+      const r = PH.headless(a.revert_placeholder ? "revert" : "resolve", a, ctx), {message, unused, library, ...rest} = r;
       return {...rest, refused: !!r.refused, unused_pins: (unused || []).length, untrusted_design_text: {...(message ? {message} : {}), unused: (unused || []).slice(0, 64)}};
     }
     const p = op === "list" ? ctx.project() : ctx.mutable();
@@ -975,7 +1005,7 @@ globalThis.WaffleGenericParts = (() => {
       else r = edit(p, part, a);
       if (!r.refused) ctx.touched();
       const now = defs.get(part.def) || p.library.find(d => d.id === part.def);
-      const {message, ...rest} = r;
+      const {message, library, ...rest} = r;
       return {...rest, ...(message ? {} : {}), refused: !!r.refused, ...(now && isGeneric(now) ? {part: row(p, now, [part])} : {}),
         untrusted_design_text: {...(message ? {message} : {}), ...(now ? partRow(part, now) : {})}};
     }
@@ -986,7 +1016,7 @@ globalThis.WaffleGenericParts = (() => {
   const bomKey = (part, def) => isGeneric(def) ? JSON.stringify([part.value, ...fieldsOf(def).map(([k]) => part.parameters?.[k] ?? "")]) : null;
 
   const api = {VERSION, FAMILIES, PACKAGES, ORDER, SERIES, UNIT, parseValue, formatValue, rkm, series, seriesFor, nearest, hint,
-    normalise, make, ensure, prune, isGeneric, customised, digestOf, idOf, place, edit, retarget, losses, family, regenerate, check, detach,
+    normalise, make, ensure, prune, partsUsing, isGeneric, customised, digestOf, idOf, place, edit, retarget, losses, family, touching, regenerate, check, detach,
     candidates, bind, unbind, defaults, fieldsOf, valueText, applyValues, describe, headless, bomKey, registerFamily, canonical, hash, fnv,
     dress, thtLand, silkAround, smd, tht, silk, box, SILK_W};
   return api;

@@ -1,12 +1,14 @@
 "use strict";
-// Undo store touched sets and content hashes (app/kernel/transactions/undo-store.js). Random edit sequences on a board
-// and on a multi-sheet hierarchical project, each edit recorded from the items it reports (hinted),
-// with a few unhinted edits and derived changes mixed in; then undo all the way back must give the
-// original bytes, redo all the way forward the final bytes, and random jumps each step's bytes.
-// Verification runs in "throw" mode: every hinted sync is followed by a full comparison that must
-// find nothing more, and every undo/redo checks the restored root hash (Merkle, chunked by order)
-// against the state's. Also: an incomplete hint is caught and still recorded; the hinted record
-// costs O(changed) on the 25.6k-object board.
+// Undo store declared edits and content hashes (app/kernel/transactions/undo-store.js). Random edit sequences on a board
+// and on a multi-sheet hierarchical project, each edit recorded from what it declares (items changed,
+// added and removed, fields of a document or the project, the library), with a few undeclared edits
+// and derived changes mixed in; then undo all the way back must give the original bytes, redo all the
+// way forward the final bytes, and random jumps each step's bytes.
+// Verification runs in "throw" mode: every declared sync is followed by a full comparison that must
+// find nothing more, and every undo/redo checks the restored root hash against the state's. The hash
+// kept from edit to edit must equal one worked out afresh. Also: an incomplete declaration is caught
+// and still recorded; a declared record costs what it changed on the 25.6k-object board, whether it
+// moves, adds or removes.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh undo-touched).
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
@@ -30,12 +32,33 @@ function editor(project) {
   return {history, future, get project() { return project; },
     edit(fn, hint) { const before = mark(); fn(); U.checkpoint(history, future, before, "e"); U.record(project, hint); },
     derive(fn) { fn(); U.touch(project); U.sync(); },
-    go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project); return t; }};
+    // As the editor restores: a touch that says it follows the restore. The sync then compares the whole
+    // project with the shadow the replay left, which must find nothing.
+    go(n) { const here = mark(), t = U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project, undefined, true); U.sync(); return t; }};
+}
+
+// One random edit of the library and the definitions it names: one changed in place, one added, one
+// removed, one replaced under its id (both named), two changed (one by id) with an object, one put in
+// the middle of the list, two removed from the middle and one appended.
+function libraryEdit(E, d, it) {
+  const L = E.project.library, j = rnd(L.length), def = L[j], c = rnd(7), made = () => ({...L[rnd(L.length)], id: "def" + seed + "." + rnd(1e6)});
+  if (c === 0) return E.edit(() => { def.note = "lib" + rnd(99); }, {library: [def]});
+  if (c === 1) { const n = made(); return E.edit(() => { L.push(n); }, {library: [n]}); }
+  if (c === 2 && L.length > 3) return E.edit(() => { L.splice(j, 1); }, {library: [def]});
+  if (c === 3) { const n = {...def, note: "replaced" + rnd(9)}; return E.edit(() => { L[j] = n; }, {library: [def, n]}); }
+  if (c === 4) { const n = made(); return E.edit(() => { L.splice(j, 0, n); }, {library: [n]}); }
+  if (c === 5 && L.length > 6) {
+    const a = L[rnd(L.length)], b = L[rnd(L.length)], n = made();
+    return E.edit(() => { L.splice(L.indexOf(a), 1); if (L.includes(b)) L.splice(L.indexOf(b), 1); L.push(n); }, {library: [a, b, n]});
+  }
+  const other = L[rnd(L.length)];
+  return E.edit(() => { def.note = "a" + rnd(9); other.value = "v" + rnd(9); if (it) it.x = (it.x || 0) + 1; }, [{library: [def.id, other]}, ...(it ? [{doc: d, items: [it]}] : [])]);
 }
 
 // One random edit: what it does and the hint it reports (undefined: unhinted, a full comparison).
 function randomEdit(E, docs) {
-  const p = E.project, d = docs()[rnd(docs().length)], items = d.items, it = items[rnd(items.length)], k = rnd(14);
+  const p = E.project, d = docs()[rnd(docs().length)], items = d.items, it = items[rnd(items.length)], k = rnd(21);
+  const fresh = () => ({id: "n" + seed + "." + rnd(1e6), kind: "via", x: rnd(100), y: rnd(100), net: "N" + rnd(9)});
   if (!it || k === 0) return E.edit(() => items.push({id: "n" + seed, kind: "via", x: rnd(100), y: rnd(100), net: "N" + rnd(9)}), {doc: d, items: []});
   if (k === 1) return E.edit(() => { d.items = items.filter(i => i !== it); }, {doc: d, items: []});
   if (k === 2) return E.edit(() => items.splice(rnd(items.length), 1), {doc: d, items: []});
@@ -44,11 +67,22 @@ function randomEdit(E, docs) {
   if (k === 5) return E.edit(() => { delete it.net; it.note = "n" + rnd(5); }, {doc: d, items: [it]});
   if (k === 6) { const d2 = docs()[rnd(docs().length)], o = d2.items[rnd(d2.items.length)]; return E.edit(() => { it.x = (it.x || 0) + 2; if (o) o.x = (o.x || 0) - 2; }, [{doc: d, items: [it]}, {doc: d2, items: o ? [o] : []}]); }
   if (k === 7) return E.edit(() => { const def = p.library[rnd(p.library.length)]; def.note = "lib" + rnd(9); }, {library: true, doc: d, items: []});
-  if (k === 8) return E.edit(() => { d.grid = [0.25, 0.5, 1.27][rnd(3)]; }, {doc: d, items: []});   // a document key: compared regardless
+  if (k === 8) return E.edit(() => { d.grid = [0.25, 0.5, 1.27][rnd(3)]; }, {doc: d, items: []});   // a plain value of a declared document: seen regardless
   if (k === 9) return E.edit(() => { it.x = (it.x || 0) + 3; d.items = [...d.items.slice(1), d.items[0]]; }, {doc: d, items: [it]});   // reorder
   if (k === 10) return E.edit(() => { p.parameters = {...(p.parameters || {}), Rev: "r" + rnd(9)}; });   // unhinted
   if (k === 11) return E.derive(() => { it.derived = rnd(9); });   // a derived change in place (unhinted, no step)
-  if (k === 12) return E.edit(() => { const j = rnd(items.length); items[j] = {...items[j], id: "r" + seed}; }, {doc: d, items: []});   // replaced element
+  if (k === 12) { const j = rnd(items.length), old = items[j]; return E.edit(() => { items[j] = {...old, id: "r" + seed}; }, {doc: d, items: [old]}); }   // one element in place of another: the one that left is named
+  // Structure the edit names: an item removed, one removed and two appended (as a reroute does), one put in the middle.
+  // Definitions the edit names: one changed in place, one added, one removed, one replaced under its id (both named), two changed.
+  if (k === 13) return libraryEdit(E, d, it);
+  if (k === 14) { const j = rnd(items.length), x = items[j]; return E.edit(() => { items.splice(j, 1); }, {doc: d, items: [x]}); }
+  if (k === 15) { const j = rnd(items.length), x = items[j], a = fresh(), b = fresh(); return E.edit(() => { items.splice(j, 1); items.push(a, b); it.x = (it.x || 0) + 1; }, {doc: d, items: [x, a, b, it]}); }
+  if (k === 16) { const a = fresh(); return E.edit(() => { items.splice(rnd(items.length), 0, a); }, {doc: d, items: [a]}); }
+  if (k === 17) { const xs = [0, 1, 2].map(() => items[rnd(items.length)]).filter((x, i, l) => x && l.indexOf(x) === i); return E.edit(() => { d.items = d.items.filter(i => !xs.includes(i)); }, {doc: d, items: xs}); }
+  // Fields the edit names: a document's (a whole field, and one inside it), and the project's.
+  if (k === 18) return E.edit(() => { d.meta ||= {a: 0, list: [{v: 1}]}; d.meta.list[0].v = rnd(99); }, {doc: d, fields: ["meta"]});
+  if (k === 19) return E.edit(() => { const pours = d.pcbDrawing?.pours; if (pours) pours[0].count = rnd(99); else { d.meta ||= {a: 0, list: [{v: 1}]}; d.meta.a = rnd(99); } }, {doc: d, fields: [d.pcbDrawing?.pours ? "pcbDrawing.pours" : "meta.a"]});
+  if (k === 20) return E.edit(() => { p.tags ||= {list: [{t: 0}]}; p.tags.list[0].t = rnd(99); it.x = (it.x || 0) + 1; }, [{fields: ["tags"]}, {doc: d, items: [it]}]);
   return E.edit(() => { it.x = (it.x || 0) + 1; it.extra = {deep: [rnd(5), {k: rnd(3)}]}; }, {doc: d, items: [it]});
 }
 
@@ -57,6 +91,7 @@ function exact(name, project, docs, steps) {
   for (let s = 0; s < steps; s++) {
     randomEdit(E, docs);
     states.length = E.history.length + 1; states[E.history.length] = json(E.project);
+    if (s % 7 === 0) { const kept = U.hash(); assert.equal(kept, U.hash(true), name + ": the hash kept from edit to edit equals one worked out afresh (step " + s + ")"); }
     // An occasional undo or redo mid-sequence (the next edit then forks a branch).
     if (s % 17 === 16) { E.go(-1); assert.equal(json(E.project), states[E.history.length], name + ": undo mid-sequence"); }
   }
@@ -73,6 +108,8 @@ function exact(name, project, docs, steps) {
   const st = U.stats();
   assert.equal(st.missed, 0, name + ": every hint was complete"); assert.equal(st.mismatch, 0);
   assert.ok(st.scoped > steps / 2 && st.verified > n, name + ": hinted syncs " + st.scoped + ", hash checks " + st.verified);
+  // A list's structure was read from the declared items alone, and compared in full where they did not bear it out.
+  assert.ok(st.told > steps / 20 && st.structure > st.told, name + ": " + st.told + " of " + st.structure + " structural syncs read from the declaration");
   return st;
 }
 
@@ -107,6 +144,311 @@ test("an incomplete hint is caught by verification and still recorded", () => {
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
 });
 
+test("a named object put in place of one the edit does not name is still recorded", () => {
+  // A whole document named after the edit ({doc, items: doc.items}) holds the new objects and not the
+  // ones they replaced; so does an edit that names what it added and forgets what it took out.
+  const make = () => { const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb"); for (let i = 0; i < 6; i++) d.items.push({id: "v" + i, kind: "via", x: i, y: 0}); return [p, d]; };
+  const cases = [
+    ["one replaced in place", d => { d.items[2] = {id: "n2", kind: "via", x: 99, y: 0}; }, d => ({doc: d, items: d.items, fields: true})],
+    ["one replaced under its id", d => { d.items[2] = {...d.items[2], x: 99}; }, d => ({doc: d, items: d.items, fields: true})],
+    ["one taken out, one appended", d => { d.items.splice(1, 1); d.items.push({id: "n", kind: "via", x: 7, y: 7}); }, d => ({doc: d, items: d.items, fields: true})],
+    ["one put in the middle for another", d => { d.items.splice(1, 1, {id: "m", kind: "via", x: 5, y: 5}); }, d => ({doc: d, items: [d.items[1]]})],
+    ["every object replaced", d => { d.items = d.items.map(i => ({...i, x: i.x + 1})); }, d => ({doc: d, items: d.items, fields: true})],
+    // Objects that leave without being named (a repour drops the tracks an importer derived from a pour) beside named ones that come.
+    ["two taken out, one named appended", d => { d.items.splice(1, 2); d.items.push({id: "n", kind: "via", x: 7, y: 7}); }, d => ({doc: d, items: [d.items.at(-1)]})],
+    ["one taken out, two named appended", d => { d.items.splice(4, 1); d.items.push({id: "n", kind: "via", x: 7, y: 7}, {id: "o", kind: "via", x: 8, y: 8}); }, d => ({doc: d, items: d.items.slice(-2)})],
+    ["the last taken out, one named appended, one named changed", d => { d.items.pop(); d.items[0].x = 40; d.items.push({id: "n", kind: "via", x: 7, y: 7}); }, d => ({doc: d, items: [d.items[0], d.items.at(-1)]})]];
+  // The declared record alone must get it right (verification off), and the comparison that follows it finds nothing more (on).
+  try {
+    for (const verify of [false, "throw"]) for (const [name, change, hint] of cases) {
+      globalThis.ATRIUM_UNDO_VERIFY = verify;
+      const [p, d] = make(), E = editor(p), before = json(p);
+      E.edit(() => change(d), hint(d));
+      const after = json(p);
+      E.go(-1); assert.equal(json(E.project), before, name + ": undo");
+      E.go(1); assert.equal(json(E.project), after, name + ": redo");
+    }
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+});
+
+test("a container changed in place and then removed or replaced in the same edit comes back as it was", () => {
+  // Undo puts the old container object back; what the edit did to it before letting it go must be
+  // undone too. Containers of the project, of a document, and documents in the project's list.
+  const make = () => { const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+    p.ruleSets = {sets: [{name: "a"}, {name: "b"}], active: "a"}; d.layerSets = {saved: [{name: "x", layers: ["Top"]}]};
+    d.items.push({id: "v", kind: "via", x: 1, y: 1}); return [p, d]; };
+  const cases = [
+    ["a project container emptied, then removed", (p, d) => { p.ruleSets.sets.length = 0; p.ruleSets.active = null; delete p.ruleSets; }, () => [{fields: ["ruleSets"]}]],
+    ["a project container changed, then replaced", (p, d) => { p.ruleSets.sets.pop(); p.ruleSets = {sets: []}; }, () => [{fields: ["ruleSets"]}]],
+    ["a nested container changed, then its owner removed", (p, d) => { p.ruleSets.sets[0].name = "z"; delete p.ruleSets; }, () => [{fields: ["ruleSets"]}]],
+    ["a document's container changed, then removed", (p, d) => { d.layerSets.saved[0].layers.push("Bottom"); delete d.layerSets; }, (p, d) => [{doc: d, items: [], fields: ["layerSets"]}]],
+    ["a document changed, then taken out of the project", (p, d) => { d.name = "Renamed"; d.items[0].x = 5; p.documents.splice(p.documents.indexOf(d), 1); }, () => undefined],
+    ["the same, declared", (p, d) => { d.name = "Renamed"; d.items.at(-1).x = 5; p.documents.splice(p.documents.indexOf(d), 1); }, (p, d) => [{doc: d, items: [d.items.at(-1)], fields: ["name"]}, {fields: ["documents"]}]]];
+  try {
+    for (const verify of [false, "throw"]) for (const [name, change, hint] of cases) {
+      globalThis.ATRIUM_UNDO_VERIFY = verify;
+      const [p, d] = make(), E = editor(p), before = json(p);
+      E.edit(() => change(p, d), hint(p, d));
+      const after = json(p);
+      E.go(-1); assert.equal(json(E.project), before, name + ": undo");
+      E.go(1); assert.equal(json(E.project), after, name + ": redo");
+      E.go(-1); assert.equal(json(E.project), before, name + ": undo again");
+    }
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+});
+
+test("what an edit changes outside its items is recorded when it is declared, and only then", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.items.push({id: "a", kind: "via", x: 1, y: 1});
+  d.pcbDrawing = {pours: [{polygon: "g", net: "GND", layer: "Top", bounds: [0, 0, 5, 5], count: 1, data: "A".repeat(200)}]};
+  d.notes = [{text: "one"}]; p.tags = {list: [{t: 0}]};
+  const E = editor(p), via = d.items.at(-1), undone = fn => { const before = json(p); fn(); E.go(-1); assert.equal(json(E.project), before); };
+  // Declared: a field of the document, one inside its drawing, a field of the project.
+  undone(() => E.edit(() => { d.notes[0].text = "two"; }, {doc: d, fields: ["notes"]}));
+  undone(() => E.edit(() => { d.pcbDrawing.pours[0].count = 7; via.x = 2; }, {doc: d, items: [via], fields: ["pcbDrawing.pours"]}));
+  undone(() => E.edit(() => { p.tags.list[0].t = 5; }, {fields: ["tags"]}));
+  assert.equal(U.stats().missed, 0);
+  // Not declared: each is caught by verification.
+  assert.throws(() => E.edit(() => { d.notes[0].text = "three"; via.x = 3; }, {doc: d, items: [via]}), /did not report/);
+  assert.throws(() => E.edit(() => { d.pcbDrawing.pours[0].count = 8; via.x = 4; }, {doc: d, items: [via]}), /did not report/);
+  assert.throws(() => E.edit(() => { p.tags.list[0].t = 6; }, {doc: d, fields: ["notes"]}), /did not report/);
+  const other = Waffle.project("Other", WaffleParts.catalogue).documents.find(x => x.kind === "pcb");
+  other.id = "other-board"; other.items.push({id: "z", kind: "via", x: 0, y: 0}); p.documents.push(other);
+  E.edit(() => {}, undefined);   // the new document, by a full comparison
+  assert.throws(() => E.edit(() => { other.items[0].x = 4; via.x = 9; }, {doc: d, items: [via]}), /did not report/, "a document the edit does not name");
+  // Seen without being declared, at no cost per object: a replaced list, a list that grew, a new key, a plain value.
+  const seen = U.stats().missed;
+  undone(() => E.edit(() => { d.notes = [{text: "new list"}]; via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { d.notes.push({text: "more"}); via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { d.title = "T"; d.grid = 0.5; via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { d.pcbDrawing = {pours: []}; via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { p.name = "Renamed"; via.x += 1; }, {doc: d, items: [via]}));
+  assert.equal(U.stats().missed, seen);
+  // A hint that names nothing says only that no item's content changed: everything else is compared.
+  undone(() => E.edit(() => { d.notes[0].text = "four"; d.pcbDrawing.pours[0].count = 9; p.tags.list[0].t = 7; }, {doc: d, items: []}));
+  undone(() => E.edit(() => { d.notes[0].text = "five"; other.notes = [{text: "elsewhere"}]; d.items[0] = {...d.items[0], id: "swapped"}; }, []));
+  assert.equal(U.stats().missed, seen);
+  assert.throws(() => E.edit(() => { via.x += 1; }, {doc: d, items: []}), /did not report/, "but an item's content is not");
+  // An item that left without being named, in the same edit as one that was added and named: the
+  // list no longer ends where the declaration says, so it is compared in full.
+  globalThis.ATRIUM_UNDO_VERIFY = false;
+  d.items.push({id: "last", kind: "via", x: 7, y: 7});
+  E.edit(() => {}, undefined);
+  const fresh = {id: "fresh", kind: "via", x: 8, y: 8};
+  undone(() => E.edit(() => { d.items.pop(); d.items.push(fresh); }, {doc: d, items: [fresh]}));
+  globalThis.ATRIUM_UNDO_VERIFY = "throw";
+});
+
+test("a library of 3,000 definitions: a record that names one definition costs that definition", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), base = p.library[0];
+  for (let i = 0; i < 3000; i++) p.library.push({...JSON.parse(JSON.stringify(base)), id: "big" + i, note: "x".repeat(400)});
+  const E = editor(p), time = (fn, hint) => { const t = clock(); E.edit(fn, hint); return clock() - t; };
+  globalThis.ATRIUM_UNDO_VERIFY = false;
+  try {
+    const L = p.library, med = a => a.sort((x, y) => x - y)[a.length >> 1], one = [], all = [];
+    for (let r = 0; r < 9; r++) {
+      const def = L[1 + r * 300];
+      one.push(time(() => { def.note = "one" + r; }, {library: [def]}));
+      all.push(time(() => { def.note = "all" + r; }, {library: true}));
+    }
+    console.log("3k library: record naming one definition " + med(one).toFixed(3) + " ms, the whole library " + med(all).toFixed(3) + " ms");
+    assert.ok(med(one) * 20 < med(all), "naming one definition is not a pass over the library");
+    // The store's counters: a record that names one definition compares that one and not the library.
+    const was = U.stats();
+    E.edit(() => { L[7].note = "counted"; }, {library: [L[7]]});
+    let now = U.stats();
+    assert.equal(now.library - was.library, 0, "a named definition: no comparison of the whole library");
+    assert.equal(now.defs - was.defs, 1, "a named definition: one definition compared");
+    E.edit(() => { L[8].note = "counted"; }, {library: true});
+    const whole = U.stats();
+    assert.equal(whole.library - now.library, 1, "the library as a whole: counted");
+    assert.equal(whole.defs - now.defs, L.length, "the library as a whole: every definition compared");
+    now = whole;
+    E.edit(() => { L[9].note = "counted"; }, {library: [L[9].id]});
+    assert.equal(U.stats().library - now.library, 0, "a definition named by id: no comparison of the whole library");
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+});
+
+// Random library edits, each naming the definitions it changes, on a small library and on one of
+// thousands (lists of 512 and more are indexed differently): every declared record is verified against
+// a full comparison, and undo, redo and jumps reproduce every state's bytes.
+for (const [name, size, steps] of [["small library", 0, 160], ["library of 2,400 definitions", 2400, 160]]) test(name + ": random edits that name definitions reproduce every state's bytes", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), base = p.library[0];
+  for (let i = 0; i < size; i++) p.library.push({...JSON.parse(JSON.stringify(base)), id: "many" + i, note: "n" + i});
+  seed = 31 + size;
+  const E = editor(p), d = p.documents.find(x => x.kind === "pcb"), states = [json(p)], was = U.stats();
+  for (let s = 0; s < steps; s++) {
+    libraryEdit(E, d, null);
+    states.length = E.history.length + 1; states[E.history.length] = json(E.project);
+  }
+  const st = U.stats();
+  assert.equal(st.missed - was.missed, 0, name + ": every definition the edits changed was named");
+  assert.equal(st.library - was.library, 0, name + ": no record compared the whole library");
+  assert.ok(st.defs - was.defs < steps * 4, name + ": " + (st.defs - was.defs) + " definitions compared in " + steps + " records");
+  const last = json(E.project), n = E.history.length;
+  while (E.go(-1)) assert.equal(json(E.project), states[E.history.length], name + ": undo to step " + E.history.length);
+  assert.equal(json(E.project), states[0], name + ": undo all the way back gives the original bytes");
+  while (E.go(1)) assert.equal(json(E.project), states[E.history.length], name + ": redo to step " + E.history.length);
+  assert.equal(json(E.project), last, name + ": redo all the way gives the final bytes");
+  for (let j = 0; j < 20; j++) { const to = rnd(n + 1); if (to - E.history.length) E.go(to - E.history.length); assert.equal(json(E.project), states[to], name + ": jump to step " + to); }
+  assert.equal(U.stats().mismatch, 0);
+});
+
+// reconcile (a disk load that installs definitions without an undo step) with the definitions it
+// installs named: what it records is what reconcile with the whole library records, and a full
+// comparison afterwards finds nothing left.
+for (const size of [0, 1500]) test("reconcile naming the definitions it installs, " + (size ? "a library of " + size : "a small library"), () => {
+  const make = () => {
+    const p = Waffle.project("Board", WaffleParts.catalogue), base = p.library[0];
+    for (let i = 0; i < size; i++) p.library.push({...JSON.parse(JSON.stringify(base)), id: "disk" + i});
+    return p;
+  };
+  seed = 77 + size;
+  const plan = [];
+  for (let r = 0; r < 24; r++) plan.push([rnd(4), rnd(1e6), rnd(1e6)]);
+  const run = named => {
+    const p = make(), L = p.library, E = editor(p), outcomes = [];
+    E.edit(() => { L[0].note = "first"; }, {library: [L[0]]});
+    for (const [c, a, b] of plan) {
+      const j = a % L.length, id = "load" + b, def = {...L[b % L.length], id}, ids = [c === 1 || c === 2 ? id : L[j].id];
+      // A stub replaced by its full definition, a definition put in its place in the list, one appended, one updated in place.
+      const fn = c === 0 ? () => { L[j] = {...L[j], full: true}; } : c === 1 ? () => { L.splice(j, 0, def); } :
+        c === 2 ? () => { L.push(def); } : () => { L[j].loaded = b; };
+      const before = U.stats().records;
+      U.reconcile(p, fn, {library: named ? ids : true});
+      outcomes.push(U.stats().records - before);
+      U.touch(p); const checked = U.stats().records; U.sync(p);
+      assert.equal(U.stats().records, checked, "nothing is left for a full comparison after reconcile (" + (named ? "named" : "whole") + ", case " + c + ")");
+    }
+    return {json: json(p.library), outcomes};
+  };
+  const named = run(true), whole = run(false);
+  assert.equal(named.json, whole.json);
+  assert.deepEqual(named.outcomes, whole.outcomes, "the same records as with the whole library");
+});
+
+// The parts placed with given definitions, from the item projections (partsOf), against a pass over every
+// document, after random declared edits, undos, redos and jumps on a sheet and a board of thousands of
+// objects and on small ones. Inside an edit (nothing recorded yet) the answer is the project as the edit
+// began, the parts the edit moved away from the definitions it names in `left` included.
+for (const size of [12, 3000]) test("parts by definition: the projections answer as a pass over the documents does (" + size + " objects)", () => {
+  seed = 77 + size;
+  const defs = Array.from({length: 9}, (_, i) => "def" + i);
+  const make = (k, d) => k % 3 ? {id: d + "-" + k, kind: "part", def: defs[k % defs.length], ref: "R" + k, x: k, y: 0} : {id: d + "-" + k, kind: "via", x: k, y: 1};
+  const p = {name: "Parts", library: defs.map(id => ({id, name: id})), documents: [
+    {id: "s", kind: "schematic", name: "Sheet", items: Array.from({length: size}, (_, k) => make(k, "s"))},
+    {id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => make(k, "b"))}]};
+  const E = editor(p);
+  const scan = ids => { const want = new Set(ids), out = []; for (const d of p.documents) for (const i of d.items) if (i.kind === "part" && want.has(i.def)) out.push(d.id + ":" + i.id); return out; };
+  // (Asked whether any part uses them, it gives one of those parts, or none.)
+  const read = (ids, left) => {
+    const r = U.partsOf(p, ids, left), one = U.partsOf(p, ids, left, true); assert.ok(r && one, "the journal answers");
+    const all = r.map(([d, i]) => d.id + ":" + i.id), some = one.map(([d, i]) => d.id + ":" + i.id);
+    assert.ok(some.length === Math.min(1, all.length) && (!all.length || all.includes(some[0])), "any part: " + some + " of " + all.length);
+    return all;
+  };
+  const pick = () => { const n = 1 + rnd(3), out = new Set(); while (out.size < n) out.add(defs[rnd(defs.length)]); return [...out]; };
+  let nid = 0;
+  for (let s = 0; s < 220; s++) {
+    const d = p.documents[rnd(2)], items = d.items, it = items[rnd(items.length)], c = rnd(9);
+    if (c < 3 && it?.kind === "part") E.edit(() => { it.def = defs[rnd(defs.length)]; }, {doc: d, items: [it]});
+    else if (c === 3) { const n = make(1 + 3 * rnd(100), d.id + "n" + (++nid)); E.edit(() => { items.splice(rnd(items.length + 1), 0, n); }, {doc: d, items: [n]}); }
+    else if (c === 4 && it && items.length > 4) E.edit(() => { items.splice(items.indexOf(it), 1); }, {doc: d, items: [it]});
+    else if (c === 5 && it) { const n = {...it, def: defs[rnd(defs.length)], kind: rnd(2) ? "part" : "via"}; E.edit(() => { items[items.indexOf(it)] = n; }, {doc: d, items: [it, n]}); }
+    else if (c === 6 && it?.kind === "via") E.edit(() => { it.kind = "part"; it.def = defs[rnd(defs.length)]; }, {doc: d, items: [it]});
+    else if (c === 7 && E.history.length) E.go(-1 - rnd(Math.min(3, E.history.length)));
+    else if (c === 8 && E.future.length) E.go(1 + rnd(Math.min(2, E.future.length)));
+    const ids = pick();
+    assert.deepEqual(read(ids), scan(ids), "step " + s + ": parts of " + ids);
+    // Inside an edit: parts moved from one definition to another, then asked for with the one they left.
+    if (s % 11 === 0) {
+      const from = defs[rnd(defs.length)], to = defs[rnd(defs.length)], hint = [];
+      E.edit(() => {
+        for (const doc of p.documents) {
+          const moved = [];
+          for (const i of doc.items) if (i.kind === "part" && i.def === from && rnd(2)) { i.def = to; moved.push(i); }
+          // and one part of each taken out
+          for (const def of [from, to]) { const k = doc.items.findIndex(i => i.kind === "part" && i.def === def); if (k >= 0) moved.push(...doc.items.splice(k, 1)); }
+          hint.push({doc, items: moved});
+        }
+        assert.deepEqual(read([to], [from]), scan([to]), "step " + s + ": inside the edit, parts moved to " + to);
+        assert.deepEqual(read([from], [from]), scan([from]), "step " + s + ": inside the edit, parts left with " + from);
+      }, hint);
+    }
+  }
+  // Not answered while a change is not recorded.
+  p.documents[0].items[0].def = "def1"; U.touch(p);
+  assert.equal(U.partsOf(p, ["def1"]), null);
+  U.sync();
+  assert.deepEqual(read(["def1"]), scan(["def1"]));
+  assert.equal(U.stats().missed, 0);
+});
+
+// A declared reorder ({doc, items, order: true}, {library: [...], order: true}): the named objects are put in
+// the places they held among them, in another order. Recorded from the declaration (no comparison of the
+// list, let alone the project), verified in full after each record, and undo, redo and jumps reproduce
+// every state's bytes; on lists of thousands and small ones. A reorder that moved an object it did not
+// name is caught.
+for (const size of [12, 3000]) test("a declared reorder is recorded from what it names (" + size + " objects)", () => {
+  seed = 501 + size;
+  const p = {name: "Order", library: Array.from({length: size}, (_, k) => ({id: "d" + k, name: "D" + k})),
+    documents: [{id: "b", kind: "pcb", name: "Board", items: Array.from({length: size}, (_, k) => ({id: "i" + k, kind: "via", x: k, y: 0}))}]};
+  const E = editor(p), d = p.documents[0], states = [json(p)];
+  // Permutes k places of the list: returns the objects that moved.
+  const shuffle = (list, k) => {
+    const at = new Set(); while (at.size < Math.min(k, list.length)) at.add(rnd(list.length));
+    const places = [...at].sort((a, b) => a - b), objs = places.map(i => list[i]);
+    for (let i = objs.length - 1; i > 0; i--) { const j = rnd(i + 1); [objs[i], objs[j]] = [objs[j], objs[i]]; }
+    const moved = [];
+    places.forEach((i, j) => { if (list[i] !== objs[j]) moved.push(objs[j]); list[i] = objs[j]; });
+    return moved;
+  };
+  for (let s = 0; s < 60; s++) {
+    const before = U.stats(), c = rnd(4);
+    if (c === 0) { const moved = []; E.edit(() => moved.push(...shuffle(d.items, 2 + rnd(6))), [{doc: d, items: moved, order: true}]); }
+    else if (c === 1) { const moved = []; E.edit(() => moved.push(...shuffle(p.library, 2 + rnd(6))), [{library: moved, order: true}]); }
+    else if (c === 2) { const it = d.items[rnd(d.items.length)], moved = [it]; E.edit(() => { moved.push(...shuffle(d.items, 3)); it.x += 1; }, [{doc: d, items: moved, order: true}]); }
+    else { const n = {id: "n" + s, kind: "via", x: -s, y: 1}, moved = [n]; E.edit(() => { moved.push(...shuffle(d.items, 3)); d.items.splice(rnd(d.items.length), 0, n); }, [{doc: d, items: moved, order: true}]); }
+    const after = U.stats();
+    assert.equal(after.full - before.full, 0, "step " + s + ": recorded from its declaration");
+    assert.equal(after.missed - before.missed, 0, "step " + s + ": nothing it did not name");
+    if (c < 3) assert.equal(after.told - before.told, after.structure - before.structure, "step " + s + ": the reorder is read from what it names");
+    states.length = E.history.length + 1; states[E.history.length] = json(p);
+  }
+  const n = E.history.length;
+  while (E.go(-1)) assert.equal(json(p), states[E.history.length], "undo to step " + E.history.length);
+  while (E.go(1)) assert.equal(json(p), states[E.history.length], "redo to step " + E.history.length);
+  for (let j = 0; j < 12; j++) { const to = rnd(n + 1); if (to - E.history.length) E.go(to - E.history.length); assert.equal(json(p), states[to], "jump to step " + to); }
+  // A reorder that also moved objects it did not name (two of them swapped elsewhere in the list).
+  const [a, b, c, e] = [d.items[1], d.items[3], d.items[5], d.items[7]];
+  assert.throws(() => E.edit(() => { d.items[1] = b; d.items[3] = a; d.items[5] = e; d.items[7] = c; }, [{doc: d, items: [a, b], order: true}]), /did not report/);
+  // One that put an object it did not name in a named one's place is compared as a list, and recorded.
+  const [f, g, k] = [d.items[2], d.items[4], d.items[6]], was = U.stats();
+  E.edit(() => { d.items[2] = g; d.items[4] = k; d.items[6] = f; }, [{doc: d, items: [f, g], order: true}]);
+  assert.equal(U.stats().missed, was.missed);
+  assert.deepEqual([d.items[2], d.items[4], d.items[6]], [g, k, f]);
+  E.go(-1); assert.deepEqual([d.items[2], d.items[4], d.items[6]], [f, g, k]);
+  assert.equal(U.stats().mismatch, 0);
+});
+
+test("the hash kept from edit to edit follows order and plain containers", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.items.push({id: "a", kind: "via", x: 1, y: 1}, {id: "b", kind: "via", x: 2, y: 2}, {id: "c", kind: "via", x: 3, y: 3});
+  d.flags = {x: 1, y: "two"};   // a container of plain values only
+  const E = editor(p), same = label => assert.equal(U.hash(), U.hash(true), label);
+  const first = U.hash(), n = d.items.length;
+  // The same elements in another order hash differently.
+  E.edit(() => { const [a, b] = d.items.splice(n - 3, 2); d.items.splice(n - 3, 0, b, a); }, {doc: d, items: [d.items[n - 3], d.items[n - 2]]});
+  assert.notEqual(U.hash(), first, "two elements swapped"); same("after a swap");
+  E.go(-1); assert.equal(U.hash(), first, "and back"); same("after undoing the swap");
+  // A key of a plain container.
+  E.edit(() => { d.flags.x = 2; }, {doc: d, fields: ["flags"]});
+  assert.notEqual(U.hash(), first); same("after a plain container's key changed");
+  E.go(-1); assert.equal(U.hash(), first); same("after undoing it");
+  E.edit(() => { delete d.flags.y; d.flags.z = 3; }, {doc: d, fields: ["flags"]}); same("after keys came and went");
+  E.go(-1); assert.equal(U.hash(), first);
+});
+
 test("the hash check detects a restored state that differs", () => {
   const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1});
@@ -136,6 +478,30 @@ test("25.6k board: a hinted record is O(changed), the full comparison is not", (
   console.log("25.6k board: record full " + med(full).toFixed(3) + " ms, hinted " + med(hint).toFixed(3) + " ms, undo with hash check " + med(undo).toFixed(3) + " ms");
   assert.ok(med(hint) < 1, "hinted record " + med(hint));
   assert.ok(med(hint) * 10 < med(full), "hinted " + med(hint) + " vs full " + med(full));
+  // What a declared edit makes the store serialise does not depend on the board: counted, not timed.
+  const real = JSON.stringify, counted = fn => { let n = 0, chars = 0; JSON.stringify = function (...a) { const s = real.apply(JSON, a); n++; chars += s?.length || 0; return s; }; try { fn(); } finally { JSON.stringify = real; } return {n, chars}; };
+  const step = (change, hint) => { const before = U.mark(p, {}); change(); U.checkpoint(E.history, E.future, before, "x"); const structure = U.stats().structure, told = U.stats().told; const c = counted(() => U.record(p, hint)); return {...c, compared: U.stats().structure - structure - (U.stats().told - told)}; };
+  // Beside the one pour an edit names, the drawing holds a long value it does not name.
+  d.pcbDrawing = {pours: [{polygon: "g", net: "GND", layer: "Top", bounds: [0, 0, 5, 5], count: 1, data: "A".repeat(200)}], annotations: {note: "N".repeat(50000)}};
+  U.touch(p); U.sync();
+  const vias = d.items.filter(i => i.kind === "via"), added = {id: "added", kind: "via", x: 1, y: 1, net: "N1"}, also = {id: "also", kind: "via", x: 2, y: 2, net: "N1"};
+  const cases = {
+    "move one": step(() => { vias[5].x += 1; }, {doc: d, items: [vias[5]]}),
+    "move fifty": step(() => { for (const v of vias.slice(100, 150)) v.x += 1; }, {doc: d, items: vias.slice(100, 150)}),
+    "add at the end": step(() => { d.items.push(added); }, {doc: d, items: [added]}),
+    "remove from the middle": step(() => { d.items.splice(d.items.indexOf(vias[900]), 1); }, {doc: d, items: [vias[900]]}),
+    "remove one and add one": step(() => { d.items.splice(d.items.indexOf(vias[40]), 1); d.items.push(also); }, {doc: d, items: [vias[40], also]}),
+    "move after those": step(() => { vias[2000].x += 1; vias[10].x += 1; }, {doc: d, items: [vias[2000], vias[10]]}),
+    "a named field inside the drawing": step(() => { d.pcbDrawing.pours[0].count = 2; }, {doc: d, fields: ["pcbDrawing.pours"]})};
+  console.log("values serialised by a declared record on " + d.items.length + " objects: " + Object.entries(cases).map(([k, c]) => k + " " + c.n).join(", "));
+  for (const [k, c] of Object.entries(cases)) {
+    // The named items, and the plain values of the project and of the one document the edit names.
+    assert.ok(c.n <= (k === "move fifty" ? 50 : 2) + 10, k + ": " + c.n + " values serialised");
+    assert.ok(c.chars < (k === "move fifty" ? 20000 : 2000), k + ": " + c.chars + " characters serialised");
+    assert.equal(c.compared, 0, k + ": the list's structure was not compared element by element");
+  }
+  while (E.go(-1)) { /* back to the start: every restored state's hash is checked */ }
+  assert.equal(U.stats().mismatch, 0);
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
 });
 

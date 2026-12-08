@@ -507,7 +507,8 @@ globalThis.WaffleRouteSuggest = (() => {
     }
     pre = {preview: part.legs.map(l => ({points: l.points, width: l.width, layer: l.layer}))};
     let placed = false;
-    H.edit(() => { globalThis.WaffleRouter.apply(H.doc(), plan); placed = true; }, "Accept route suggestion");
+    const board = H.doc(), touched = [];
+    H.edit(() => { globalThis.WaffleRouter.apply(board, plan, touched); placed = true; }, "Accept route suggestion", () => globalThis.WaffleRouter.planHint(board, plan, touched));
     if (!placed) return true;
     cancelRequest();
     S.accepting = true;

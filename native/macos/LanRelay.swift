@@ -108,7 +108,9 @@ final class LanRelay {
         let ws = NWProtocolWebSocket.Options()
         ws.autoReplyPing = true
         ws.maximumMessageSize = Limits.frame
-        let params = NWParameters.tcp
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcp)
         params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
         params.prohibitedInterfaceTypes = [.cellular, .other]   // Wi-Fi, Ethernet and loopback only
         params.includePeerToPeer = false
@@ -273,7 +275,12 @@ final class LanRelay {
         guard let id = p.id else { return }
         p.id = nil
         let others = joined().filter { $0 !== p }
-        for o in others { send(o, ["t": "peer", "id": id, "joined": false]); send(o, ["t": "peers", "n": others.count - 1]) }
+        for o in others {
+            o.conn.batch {
+                send(o, ["t": "peer", "id": id, "joined": false])
+                send(o, ["t": "peers", "n": others.count - 1])
+            }
+        }
     }
 
     /// Sends a close frame with this code (where the framework can say it) after what is queued, and ends.
@@ -400,7 +407,12 @@ final class LanRelay {
         let newId = "c" + (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         p.id = newId; p.owner = owner
         send(p, ["t": "joined", "v": 2, "id": newId, "peers": others.compactMap { $0.id }, "ice": [Any](), "ttl": 3600, "owner": owner])
-        for o in others { send(o, ["t": "peer", "id": newId, "joined": true]); send(o, ["t": "peers", "n": others.count]) }
+        for o in others {
+            o.conn.batch {
+                send(o, ["t": "peer", "id": newId, "joined": true])
+                send(o, ["t": "peers", "n": others.count])
+            }
+        }
         watch(p)   // the idle timeout from now on
         next()
     }

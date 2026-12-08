@@ -220,6 +220,8 @@ void main(){
     // Blob: x, y, half w, half h | angle, shape, shape parameter, kind | drill radius, hole kind (1 via, 2 pad), hairline, npth.
     // Shapes: 0 ellipse, 1 rectangle, 2 rounded rectangle, 3 octagon, 4 ring, 5 hole only, 6 rectangle outline.
     // Shapes 7–9 are the capped, filled and backdrilled via marks, with a CSS-pixel minimum drill diameter.
+    // Shape 10 is a slotted hole only: half w is half the slot's length along the blob's angle, the drill radius
+    // its half width. npth also marks the hole edge of an unplated hole drawn on its own (shapes 5 and 10).
     blob: [HEAD + CLIP + `
 layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
 out vec2 v_p; flat out vec4 v_b; flat out vec4 v_c; flat out vec2 v_h; flat out float v_st;
@@ -245,7 +247,7 @@ float sdf(vec2 p,vec2 r,int shape,float k){
 }
 void main(){
   float px=1./u_cam.z; int shape=int(v_b.y+.5);
-  if(shape>=7){
+  if(shape>=7&&shape<=9){
     if(2.*v_h.x*u_scale<v_c.z)discard;
     vec3 ink=shape==7?vec3(181.,138.,76.)/255.:shape==8?vec3(110.,115.,122.)/255.:vec3(224.,108.,117.)/255.;
     float radius=v_h.x, distance=length(v_p)-radius;
@@ -257,7 +259,7 @@ void main(){
     o=vec4(ink*alpha,alpha);return;
   }
   vec2 h=v_h;if(shape==0&&v_c.w<.5&&v_c.z>0.)h=max(h,vec2(.5*v_c.z/u_scale));
-  float aL=v_c.w>.5||shape==5?0.:clamp(.5-sdf(v_p,h,shape,v_b.z)/px,0.,1.);
+  float aL=v_c.w>.5||shape==5||shape==10?0.:clamp(.5-sdf(v_p,h,shape,v_b.z)/px,0.,1.);
   // Keep the coverage of native legacy silk dots, whose zero-width GPU edge
   // contributed only within the fill's antialias band.
   if(shape==0&&v_b.z>.5)aL+=(1.-aL)*clamp(.5-abs(length(v_p)-v_h.x)/px,0.,1.);
@@ -268,7 +270,8 @@ void main(){
   if(via&&u_blind>.5&&min(v_h.x,v_h.y)*2.*u_scale>=8.)land=mix(u_holeA,u_holeB,clamp(.5+v_p.y/px,0.,1.));
   vec4 c=vec4((v_st>.5?u_sel:land)*aL,aL);
   if(v_c.x>0.){
-    float r=length(v_p), aH=clamp(.5-(r-v_c.x)/px,0.,1.);
+    // A slot is a capsule: the distance to its spine, a segment of length 2 (half w - drill radius).
+    float r=shape==10?length(vec2(max(abs(v_p.x)-(v_h.x-v_c.x),0.),v_p.y)):length(v_p), aH=clamp(.5-(r-v_c.x)/px,0.,1.);
     vec3 hc=v_c.y>1.5?u_padHole:u_hole;
     c=vec4(hc*aH,aH)+c*(1.-aH);
     if(v_c.w>.5){float aE=clamp(.5-(abs(r-v_c.x)-.4/u_scale)/px,0.,1.);c=vec4(u_drillEdge*aE,aE)+c*(1.-aE);}
@@ -899,24 +902,32 @@ void main(){
       const g = PCB.padGeometry(p0, active, l.layer);
       if (!g) return;
       if (S.captions) captioned.push(l, p0, g, net, over);
-      const {w, h, shape, min:m} = g;
+      const {w, h, shape, min:m} = g, blobs = parts ? l.pblob : l.blob;
       let drill = g.drill > 0 ? g.drill / 2 : 0;
       const npth = g.holeOnly ? 1 : 0;
       const holeKind = p0.kind === "via" ? 1 : 2;
-      if(g.x!==p0.x || g.y!==p0.y){
-        if(drill)put(parts ? l.pblob : l.blob,[...tf([x,y]),drill,drill,angle,5,0,kind,drill,holeKind,0,0],net);
-        drill=0;x+=g.x-p0.x;y+=g.y-p0.y;
+      // A hole drawn as an instance of its own, after the land: one away from the land's centre, a slot (along
+      // the pad's angle plus its slot angle, as Waffle.drillCore turns it), or the edged hole of an unplated pad.
+      const slot = drill > 0 && g.slotLength > g.drill, unplated = npth || p0.plated === false;
+      let hole = null;
+      if (drill && (slot || unplated && !npth || g.x !== p0.x || g.y !== p0.y)) {
+        const at = tf([x, y]), edge = unplated ? 1 : 0;
+        hole = slot ? [...at, g.slotLength / 2, drill, angle + (mirror ? -1 : 1) * rad(g.slotAngle || 0), 10, 0, kind, drill, holeKind, 0, edge]
+          : [...at, drill, drill, angle, 5, 0, kind, drill, holeKind, 0, edge];
+        drill = 0;
       }
+      x += g.x - p0.x; y += g.y - p0.y;
       const turn=rad(g.angle-(p0.angle||0));local+=turn;angle+=mirror?-turn:turn;
       if (!npth && m > S.maxPad) S.maxPad = m;
       if (shape === "custom" && g.poly?.length > 2) {
         const a = Math.cos(local), s = Math.sin(local), at = q => tf([x + q[0] * a - q[1] * s, y + q[0] * s + q[1] * a]);
         if (!npth) fill(parts ? l.ptri : l.tri, PCB.padPolygon(g), false, kind, net, at);
-        if (drill || npth) put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, 5, 0, kind, drill, holeKind, 0, npth], net);
-        return;
+        if (!hole && (drill || npth)) put(blobs, [...tf([x, y]), w / 2, h / 2, angle, 5, 0, kind, drill, holeKind, 0, npth], net);
+      } else if (!(hole && npth)) {
+        const code = shape === "circle" || shape === "ellipse" ? 0 : shape === "octagon" ? 3 : shape === "roundrect" || shape === "obround" ? 2 : 1;
+        put(blobs, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
       }
-      const code = shape === "circle" || shape === "ellipse" ? 0 : shape === "octagon" ? 3 : shape === "roundrect" || shape === "obround" ? 2 : 1;
-      put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
+      if (hole) put(blobs, hole, net);
     };
     const id = p => p;
     // Lettering (WaffleCanvas.partVectorText, itemVectorText) as segments and triangles in its layers' text buffers.
@@ -1041,7 +1052,8 @@ void main(){
       }
       return out;
     } else if (i.kind === "track" && geometry) {
-      const owner = geometry.owner(sourceOwner(S.cache,i.id));
+      // The instances are uploaded and kept on the GPU: the resolved features are not kept (once).
+      const owner = geometry.owner(sourceOwner(S.cache,i.id), true);
       let path, samples;
       for (const {key, ink, net} of owner?.features || []) {
         if (ink.kind !== "stroke") continue;
@@ -1113,7 +1125,9 @@ void main(){
     }
     S.recs.delete(id);
   }
-  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r); for (const x of r) S.fresh.push(x); } return r; }
+  // The record kept per object is an exact-size copy: the list emit() grew by pushing has room for
+  // many more ranges than the one or two most objects take.
+  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r.slice()); for (const x of r) S.fresh.push(x); } return r; }
   function replace(S, i, insertedBefore, geometry) {
     const previous = S.recs.get(i.id); kill(S, i.id);
     const next = add(S, i, previous, geometry);
@@ -1123,7 +1137,8 @@ void main(){
   // A move or property change with the same slots writes those instances back in place.
   function reorder(S) {
     if (!S.reorder.size) return;
-    const order = new Map(S.cache.all.map((item, index) => [item, index]));
+    // (The cache's ranks grow along its list where it keeps them: canvas.js ranksOf.)
+    const ranks = S.cache.ranks, order = ranks || new Map(S.cache.all.map((item, index) => [item, index]));
     for (const b of S.reorder) {
       const slots = [];
       for (let s = 0; s < b.n; s++) if (b.own[s]) slots.push(s);
@@ -1138,7 +1153,7 @@ void main(){
         if (i === last) range[2]++;
         else {
           const recs = S.recs.get(i.id).filter(r => r[0] !== b);
-          recs.push(range = [b, s, 1]); S.recs.set(i.id, recs); last = i;
+          recs.push(range = [b, s, 1]); S.recs.set(i.id, recs.slice()); last = i;
         }
       }
     }
@@ -1149,7 +1164,7 @@ void main(){
   function fillOrder(S, l) {
     const tri = l.tri, seg = l.seg, key = [S.rev, tri.n, seg.n, tri.dead, seg.dead].join("|");
     if (l.fillOrder?.key === key) return l.fillOrder.runs;
-    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: new Map(S.cache.all.map((item, n) => [item, n]))};
+    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: S.cache.ranks || new Map(S.cache.all.map((item, n) => [item, n]))};
     const of = S.itemOrder.of, runs = [];
     let s = 0, owner = null, rank = 0;
     for (let v = 0; v < tri.n;) {
@@ -1290,8 +1305,12 @@ void main(){
         }
       }
       S.rev = c.rev; S.cache = c; S.lib = c.lib; S.defs = c.defs; S.byId = c.byId; S.viewItems = null;
+      // An object put in place of another under its id takes over its slots (replace), as an edit in place does.
+      let again = null;
       for (const {id, item} of contiguous ? p ? p.removed.values() : delta.removed : []) {
-        kill(S, id); S.prints?.delete(item);
+        again ??= new Set(Array.from(changed = Array.from(changed), i => i.id));
+        if (!again.has(id)) kill(S, id);
+        S.prints?.delete(item);
         S.textItems.delete(item);
         n++;
       }
@@ -1307,7 +1326,8 @@ void main(){
       }
       for (const i of changed) {
         if (twoD(i)) S.textItems.add(i); else S.textItems.delete(i);
-        if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); n++;
+        if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); else if (again?.has(i.id)) kill(S, i.id);
+        n++;
       }
     }
     // Pad and via stacks show the active layer's land. The first scene can
@@ -1346,7 +1366,7 @@ void main(){
     let ranges = null;
     if (rest === S.stKey && S.stSel && chosen.size <= 64) {
       const changed = [...chosen].filter(x => !S.stSel.has(x)).concat([...S.stSel].filter(x => !chosen.has(x)));
-      if (!changed.length && !S.fresh.length) return;
+      if (!changed.length && !S.fresh.length) return 0;
       ranges = S.fresh.slice();
       for (const id of changed) for (const r of S.recs.get(id) || []) ranges.push(r);
       // Connection lines and the edge carry no ids.
@@ -1354,8 +1374,10 @@ void main(){
     S.stKey = rest; S.stSel = chosen.size <= 64 ? chosen : null;
     const hi = opts.highlight ? S.nets.get(opts.highlight) ?? -2 : -2, sel = opts.selected, gone = hidden?.length ? new Set(hidden) : null;
     const tn = tint.byNet, names = S.netNames;
+    let visited = 0;
     for (const [b, s0, n0] of ranges || [...bufs(S)].map(b => [b, 0, b.n])) {
       const own = b.own, st = b.st, net = b.net, tb = tn && b.tint;
+      visited += n0;
       for (let s = s0; s < s0 + n0; s++) {
         const o = own[s];
         const v = !o ? -1 : o.id == null ? (net[s] === hi ? 1 : 0) : gone?.has(o.id) ? -1 : (o.id === sel || ids?.has(o.id) || net[s] === hi) ? 1 : 0;
@@ -1364,6 +1386,7 @@ void main(){
       }
     }
     S.fresh.length = 0;
+    return visited;
   }
 
   // ------------------------------------------------------------------ pours, outline, connection lines
@@ -1598,9 +1621,12 @@ void main(){
     return S.outline;
   }
   function airwires(S, result, tint) {
-    if (S.airRes === result && S.airTint === tint.key) return;
+    // The same wires as the last result's (a list that stands while no wire changed) are in the buffer already.
+    if (S.airRes?.airwires === result?.airwires && S.airTint === tint.key) { S.airRes = result; return; }
     S.airRes = result; S.airTint = tint.key; S.airGroups = null;
-    const b = S.air; clear(b); b.glCap = 0;
+    // (The lines go to the GPU buffer they had, by bufferSubData: a new allocation each time they change would
+    // also ask for a driver memory check, a wait on the GPU, after every edit that moves a connection.)
+    const b = S.air; clear(b);
     const wires = result?.airwires || [], colours = tint.byNet;
     const append = w => push(b, [w.from[0], w.from[1], w.to[0], w.to[1], 0, 1, 0, 1], EDGE, netOf(S, w.net));
     if (colours && !fault("wireTintOrder")) {
@@ -1619,7 +1645,8 @@ void main(){
       }
       S.airGroups = {plain, ranges};
     } else for (const w of wires) append(w);
-    S.stKey = null;
+    // Only the connection lines' own slots take their states again (states): the board's are as they were.
+    if (b.n) S.fresh.push([b, 0, b.n]);
   }
   function* airwireRanges(I, S, colours) {
     const {plain, ranges} = S.airGroups;
@@ -1673,7 +1700,7 @@ void main(){
     if (!st.shown) return;
     st.canvas.style.display = "none";
     I.canvas.style.position = st.position;
-    releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); freeWide(st); releaseCanvas(st, "wideCanvas");
+    releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
     st.exact = null;
     st.shown = false;
   }
@@ -1798,7 +1825,7 @@ void main(){
       stats: {builds: 0, buildMs: 0, updates: 0, updateMs: 0, updated: 0, pourBytes: 0, pourMs: 0, pourUploads: 0, pourUploadBytes: 0,
         pourCacheBytes: 0, pourCacheHits: 0, gridBufferAllocations: 0, driverFenceSubmissions: 0,
         driverMemoryChecks: 0, driverMemoryCheckMs: 0, setupMs: 0, last: null, restored: 0,
-        settleWorkMs: 0, wideWorkMs: 0,
+        settleWorkMs: 0, wideWorkMs: 0, revealCopies: 0,
         acc: {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0}}};
     listen(I, st);
     views.set(I, st);
@@ -1825,14 +1852,15 @@ void main(){
       if (st.gl.drawingBufferWidth !== g.width || st.gl.drawingBufferHeight !== g.height) return false;
       st.backingValid = true;
     }
-    const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + c.offsetLeft + "," + c.offsetTop;
+    const left = I.placedLeft ?? c.offsetLeft, top = I.placedTop ?? c.offsetTop;
+    const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + left + "," + top;
     if (st.place !== key) {
       // The top layer's pixels (moveOverlay, scrollOverlay) were for the old size.
       if (st.place.split("/")[1] !== W + "x" + H) { releaseOverlayCopy(st); st.ovAt = null; }
       st.place = key;
       // In the 2D canvas's own CSS pixels per device pixel: the view's part lies exactly under it, the rest is clipped.
       const kx = width / W, ky = height / H, right = (g.width - W) * kx, above = (g.height - H) * ky;
-      g.style.left = c.offsetLeft + "px"; g.style.top = c.offsetTop - above + "px"; g.style.width = g.width * kx + "px"; g.style.height = g.height * ky + "px";
+      g.style.left = left + "px"; g.style.top = top - above + "px"; g.style.width = g.width * kx + "px"; g.style.height = g.height * ky + "px";
       g.style.clipPath = right || above ? "inset(" + above + "px " + right + "px 0 0)" : "";
     }
     if (!st.shown) { g.style.display = "block"; I.canvas.style.position = "relative"; st.shown = true; }
@@ -1866,6 +1894,7 @@ void main(){
     freeUnion(st);
     freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
+    releaseRevealCopy(st);
     st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
   }
   function freeBoard(st) {
@@ -2227,7 +2256,8 @@ void main(){
     const tint = tints(st, opts);
     const showWires = opts.showUnrouted && !opts.transientGeometry;
     if (showWires) airwires(S, wireResult === undefined ? I.airwireConnectivity(doc, defs) : wireResult, tint);
-    states(S, opts, tint);
+    // (The slots whose states the frames worked out, counted up: a selection or an edit costs its own objects' slots.)
+    st.stats.stateSlots = (st.stats.stateSlots || 0) + states(S, opts, tint);
     const segs = (b, color, alpha, o = {}) => {
       const first = o.first ?? 0, end = o.end ?? b.n;
       if (end <= first) return;
@@ -2559,6 +2589,72 @@ void main(){
     }
   }
 
+  // Layers that tie in PCB.order paint in the order the objects in view are met (scope). An edit
+  // of objects leaves that order in two cases. Every layer the objects paint, before and after, is
+  // a layer of the scene with a rank of its own: such an object is not one a tied layer is first
+  // met at, and it brings or takes no layer. Or an object changed where it stands in the list (a
+  // part moved or turned), paints the same layers as before, and is in view as before: it is met
+  // at the same place with the same layers. The change summary (edit-summary.js) names the
+  // objects; anything else that changed, an object that came or went on a tied layer, or an edit
+  // the journal cannot name, asks the order again.
+  function orderStands(I, S, doc, defs, c) {
+    const E = G.WaffleEditSummary, at = S.orderAt;
+    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || at.lod !== c.lod || !I.paintLayers || G.WaffleUndoStore?.unrecorded?.()) return false;
+    const B = c.bounds, v = at.viewport, whole = !!(B && v[0] <= B[0] && v[1] <= B[1] && v[2] >= B[2] && v[3] >= B[3]);
+    if (whole !== at.whole) return false;
+    const sum = E.of(doc, at.cursor, {defs});
+    if (!sum?.outside || sum.outside.any || sum.outside.pours) return false;
+    const alone = side => !side || I.paintLayers(doc, defs, side.item).every(layer => at.alone.has(layer));
+    // Met by the painter: every object with a box when the view holds the whole board, else those whose box reaches the view.
+    const met = box => !!box && box.every(Number.isFinite) && (whole || box[0] <= v[2] && box[2] >= v[0] && box[1] <= v[3] && box[3] >= v[1]);
+    // Whether no object the journal names was taken out of the list and put back (it may stand elsewhere in it): asked once.
+    let stayed;
+    const inPlace = () => stayed ??= !!G.WaffleUndoStore?.orderedItemChanges?.(doc, sum.from, id => !!sum.objects.get(id)?.was);
+    for (const o of sum.objects.values()) {
+      if (alone(o.was) && alone(o.now)) continue;
+      if (!o.was || !o.now || !o.live || !I.itemBox || !inPlace()) return false;
+      const before = I.paintLayers(doc, defs, o.was.item), after = I.paintLayers(doc, defs, o.live);
+      if (before.length !== after.length || before.some((layer, i) => layer !== after[i])) return false;
+      if (met(I.itemBox(doc, defs, o.was.item)) !== met(I.itemBox(doc, defs, o.live))) return false;
+    }
+    at.cursor = sum.cursor;
+    return true;
+  }
+  // The ids a view's options mark as chosen (canvas.js chosen()).
+  function chosenIds(opts) {
+    const ids = new Set(opts.selectedIds || []);
+    if (opts.selected != null) ids.add(opts.selected);
+    return ids;
+  }
+  // Whether the layer order stands for another selection of the same view. An object that came into or
+  // left the selection may be met where it stands instead of with its batch, which moves a layer in the
+  // order only where that layer ties with another and is not met before the object: so every layer such
+  // an object paints either has a rank of its own (orderAt.alone), or was first met (orderMet) by an object
+  // before it in the list the order read (orderList). That list is read up to the latest of those first
+  // meetings, which come early in a board's list; past FIRST_MET objects the order is asked again.
+  const FIRST_MET = 4096;
+  function selectionStands(I, S, doc, defs, c, opts) {
+    const at = S.orderAt, was = S.orderChosen, met = S.orderMet, list = S.orderList;
+    if (!at || at.doc !== doc || at.defs !== defs || !was || !I.paintLayers || !c.byId) return false;
+    const now = chosenIds(opts);
+    if (now.size + was.size > 128) return false;
+    const stands = id => {
+      const item = c.byId.get(id);
+      if (!item) return true;
+      let before = -1;
+      for (const layer of I.paintLayers(doc, defs, item)) {
+        if (at.alone.has(layer)) continue;
+        const k = met?.get(layer);
+        if (k === undefined || !list || k >= Math.min(list.length, FIRST_MET)) return false;
+        if (k > before) before = k;
+      }
+      for (let k = 0; k <= before; k++) if (list[k] === item) return false;
+      return true;
+    };
+    for (const id of now) if (!was.has(id) && !stands(id)) return false;
+    for (const id of was) if (!now.has(id) && !stands(id)) return false;
+    return true;
+  }
   // A frame's view for the 2D top layer: the viewport, whether the active layer is painted
   // above everything, and the options for a flipped board. It also settles the order of layers that tie in
   // PCB.order, which canvas.js paints in the order it meets them in view.
@@ -2573,8 +2669,16 @@ void main(){
     const plan = layerPlan(st, opts, flipped);
     // Single-layer mode shows only the active layer and spanning Multi copper, whose ranks differ.
     const tied = opts.layerMode !== "single" && I.paintOrder && plan.tied;
-    const key = tied ? [c.rev, ...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
-      ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null;
+    const baseKey = tied ? [...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", ...(goneIds(opts) || [])].join("|") : null;
+    const viewKey = tied ? baseKey + "|" + [opts.selected, ...(opts.selectedIds || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
+    // The same view after an edit that cannot change the order (orderStands): the order is not asked again.
+    if (tied && key !== S.orderKey && S.order && S.orderView === viewKey && S.orderPours === list && !opts.transientGeometry &&
+        orderStands(I, S, doc, defs, c)) { S.orderKey = key; S.orderRev = c.rev; }
+    // The same view and board with another selection: a selected object is painted on its own (not in its
+    // batch), so it may meet a layer first. Where every layer the objects that came into or left the
+    // selection paint has a rank of its own, no tie can change (selectionStands) and the order stands.
+    if (tied && key !== S.orderKey && S.order && S.orderBase === baseKey && S.orderRev === c.rev && S.orderPours === list && !opts.transientGeometry &&
+        selectionStands(I, S, doc, defs, c, opts)) { S.orderKey = key; S.orderView = viewKey; S.orderChosen = chosenIds(opts); }
     const orderChanged = tied && (key !== S.orderKey || S.orderPours !== list);
     if (orderChanged) {
       let pourLayers = null;
@@ -2603,11 +2707,25 @@ void main(){
         const names = [...new Set([...exact, ...[...S.layers.values()].map(l => l.layer)])].sort((a, b) => plan.rank(a) - plan.rank(b));
         if (S.order?.size !== names.length || names.some((layer, i) => S.order.get(layer) !== i))
           S.order = new Map(names.map((l, i) => [l, i]));
-        S.orderKey = key; S.orderPourSignature = contribution;
+        S.orderKey = key; S.orderPourSignature = contribution; S.orderView = viewKey;
+        S.orderBase = baseKey; S.orderRev = c.rev; S.orderChosen = chosenIds(opts); const first = I.firstMet?.(); S.orderMet = first?.met || null; S.orderList = first?.candidates || null;
+        // The scene's layers whose rank no other layer of the order shares (orderStands).
+        const E = G.WaffleEditSummary, cursor = !opts.transientGeometry && E ? E.cursor(doc, {defs}) : null;
+        if (!cursor?.stamp) S.orderAt = null;
+        else {
+          const alone = new Set(), scene = new Set();
+          for (const l of S.layers.values()) scene.add(l.layer);
+          names.forEach((layer, i) => {
+            const r = plan.rank(layer);
+            if (scene.has(layer) && (!i || plan.rank(names[i - 1]) !== r) && (i + 1 === names.length || plan.rank(names[i + 1]) !== r)) alone.add(layer);
+          });
+          S.orderAt = {doc, defs, cursor, size: S.layers.size, alone, viewport, lod: c.lod,
+            whole: !!(B && viewport[0] <= B[0] && viewport[1] <= B[1] && viewport[2] >= B[2] && viewport[3] >= B[3])};
+        }
       }
       S.orderPours = list;
     } else if (!tied) {
-      S.order = null; S.orderKey = null; S.orderPours = null;
+      S.order = null; S.orderKey = null; S.orderPours = null; S.orderAt = null;
     }
     return {viewport, top, active, o2};
   }
@@ -2768,7 +2886,24 @@ void main(){
   }
   // Selection boxes, Board Planning, settled connection lines and tools above the GPU board.
   function overlay(I, st, doc, defs, opts, cam, V, exactWires, frame) {
-    st.overlayKey = overlayKey(opts);
+    const key = overlayKey(opts);
+    // A Repour All reveal frame (pour-anim.js) changes only how pours paint. The selection, Board Planning and
+    // settled wires below the tools are then the pixels the frame before it painted: copy them back
+    // instead of stroking every wire again.
+    const reveal = exactWires && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
+      {doc, wires: exactWires, at: [st.scene.cache.rev, ...cam, I.canvas.width, I.canvas.height, key, opts.highlight ?? "",
+        st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.region ?? ""].join("|")} : null;
+    const kept = st.revealCopy;
+    if (reveal && kept && kept.doc === doc && kept.wires === exactWires && kept.at === reveal.at && st.overlayKey === key) {
+      const g = I.ctx;
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "copy";
+      g.drawImage(kept.canvas, 0, 0); g.restore();
+      I.boardTransform();
+      st.stats.revealCopies++;
+      overlayTop(I, doc, defs, opts, null, undefined, V, frame);
+      return;
+    }
+    st.overlayKey = key;
     overlayWorld(I, st, doc, defs, opts, cam, V);
     if (exactWires) {
       // The editor already has a transparent tool canvas. Rasterize the settled wire path there
@@ -2778,7 +2913,12 @@ void main(){
       if (fault("wireGeometry") || fault("wireTintOrder")) faultWireRaster(I, exactWires, opts, cam[2]*cam[6], paint);
       else paint(opts.netColors);
     }
+    if (reveal) st.revealCopy = {...reveal, canvas: copyCanvas(I.canvas, kept?.canvas)};
+    else releaseRevealCopy(st);
     overlayTop(I, doc, defs, opts, null, undefined, V, frame);
+  }
+  function releaseRevealCopy(st) {
+    if (st.revealCopy) { st.revealCopy.canvas.width = st.revealCopy.canvas.height = 1; st.revealCopy = null; }
   }
   function overlayTop(I, doc, defs, opts, area, strips, V, frame) {
     const before = overlays;

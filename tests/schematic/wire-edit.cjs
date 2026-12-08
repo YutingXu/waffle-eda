@@ -45,7 +45,12 @@ const start=[0,0],finish=[12,0],tap=[4,0];
   const moving=W.begin(context,vertical,defs,[5,3]);
   assert.deepEqual(moving.pointsAt([5,9],1),[[0,0],[0,4],[10,4],[10,6]]);
   assert.deepEqual(moving.pointsAt([5,-4],1),[[0,0],[0,1],[10,1],[10,6]]);
-  assert.equal(W.begin(sheet,wire("x",[0,0],[1,1]),defs,[.5,.5]),null);
+  const diag45=wire("x",[0,0],[4,4]);
+  const diagDrag=W.begin(doc(diag45),diag45,defs,[2,2]);
+  assert.ok(diagDrag,"45-degree segment is draggable");
+  assert.deepEqual(diagDrag.pointsAt([2,2],1),[[0,0],[4,4]]);
+  const movedDiag=diagDrag.pointsAt([2,4],1);
+  assert.ok(movedDiag.length>=4 && Math.abs((movedDiag[2][1]-movedDiag[1][1])-(movedDiag[2][0]-movedDiag[1][0]))<1e-5,"45-degree drag preserves 45-degree slope");
 }
 {
   const w=wire("bend",[0,0],[10,0],[10,10]);

@@ -166,7 +166,8 @@ globalThis.WafflePinSwap = (() => {
     }
     return queue;
   }
-  function applyBoard(board, defs, plan, terms = null) {
+  // touched (optional): a list that receives the board objects the call changed or removed.
+  function applyBoard(board, defs, plan, terms = null, touched = null) {
     const part = board.items.find(i => i.id === plan.partId) || fail("The component is no longer on the board.");
     terms ||= terminals(board, defs);
     const actions = [];
@@ -182,11 +183,13 @@ globalThis.WafflePinSwap = (() => {
     const nets = {...(part.pinNets || {})};
     for (const [a, b] of plan.pairs) { const x = nets[a] ?? "", y = nets[b] ?? ""; nets[a] = y; nets[b] = x; }
     part.pinNets = nets;
+    touched?.push(part);
     let unrouted = 0, renetted = 0;
     const drop = new Set();
     for (const x of actions) for (const {item: i} of x.copper) {
       if (x.leads) { drop.add(i.id); unrouted++; }
       else { i.net = x.to; renetted++; }
+      touched?.push(i);
     }
     if (drop.size) board.items = board.items.filter(i => !drop.has(i.id));
     return {unrouted, renetted};
@@ -283,24 +286,28 @@ globalThis.WafflePinSwap = (() => {
   // ------------------------------------------------------------------ apply with back-annotation
   // Applies board plans in order, then back-annotates the schematic (when the project has one).
   // Call inside one editor edit: everything is one undo step.
+  // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the
+  // board's objects and sync record and, when the swap was written back, the schematic sheets.
   function applyPlans(project, board, defs, plans, o = {}) {
     let unrouted = 0, renetted = 0;
+    const items = o.touched ? [] : null;
     const affected = new Set();
     // A net's own pins on the board, for names spelled as one of them (Net-U1-1 2).
     const pinsOn = name => board.items.flatMap(i => i?.kind === "part" && i.pinNets ? Object.keys(i.pinNets).filter(k => i.pinNets[k] === name).map(k => [i.ref, k]) : []);
     for (const p of plans) { const part = board.items.find(i => i.id === p.partId); for (const n of p.pairs.flat()) { const net = part?.pinNets?.[n]; if (A().isAutoNetName(net) || typeof net === "string" && net.startsWith("Net") && A().isAutoNetName(net, pinsOn(net))) affected.add(net); } }
     for (const p of plans) {
       // Pin plans are transpositions; each is applied on the current nets.
-      if (p.kind === "pin") for (const pair of p.pairs) { const r = applyBoard(board, defs, {...p, pairs: [pair]}); unrouted += r.unrouted; renetted += r.renetted; }
-      else { const r = applyBoard(board, defs, p); unrouted += r.unrouted; renetted += r.renetted; }
+      if (p.kind === "pin") for (const pair of p.pairs) { const r = applyBoard(board, defs, {...p, pairs: [pair]}, null, items); unrouted += r.unrouted; renetted += r.renetted; }
+      else { const r = applyBoard(board, defs, p, null, items); unrouted += r.unrouted; renetted += r.renetted; }
     }
-    const back = o.backAnnotate === false ? null : backAnnotate(project, board, affected);
+    if (items) o.touched.push({doc: board, items});
+    const back = o.backAnnotate === false ? null : backAnnotate(project, board, affected, o.touched);
     return {unrouted, renetted, back};
   }
   // Automatic net names (Net-U1-3) follow the first pin of a net, so a swap renames them in the
   // schematic. Give the swapped nets the schematic's names on the board too (pads and copper),
   // when every pad of the net agrees, so neither direction shows a difference afterwards.
-  function harmonize(project, board, affected) {
+  function harmonize(project, board, affected, touched = null) {
     const E = globalThis.WaffleECO, plan = E.plan(project, {direction: "pcb", board: board.id}), map = new Map(), bad = new Set();
     for (const c of plan.changes) if (c.action === "padNet" && affected.has(c.before) && c.after) {
       if (map.has(c.before) && map.get(c.before) !== c.after) bad.add(c.before); else map.set(c.before, c.after);
@@ -310,18 +317,27 @@ globalThis.WafflePinSwap = (() => {
     for (const [from, to] of [...map]) if (used.has(to) && !map.has(to)) map.delete(from);
     if (!map.size) return 0;
     for (const i of board.items) {
-      if (i.pinNets) { let ch = false; const n = {...i.pinNets}; for (const k in n) if (map.has(n[k])) { n[k] = map.get(n[k]); ch = true; } if (ch) i.pinNets = n; }
-      if (i.net && map.has(i.net)) i.net = map.get(i.net);
+      if (i.pinNets) { let ch = false; const n = {...i.pinNets}; for (const k in n) if (map.has(n[k])) { n[k] = map.get(n[k]); ch = true; } if (ch) { i.pinNets = n; touched?.push(i); } }
+      if (i.net && map.has(i.net)) { i.net = map.get(i.net); touched?.push(i); }
     }
     return map.size;
   }
-  function backAnnotate(project, board, affected = null) {
+  // touched (optional): a list that receives the undo journal's hints for what the write-back changed:
+  // every schematic sheet, with the objects it held before and holds after (re-wiring replaces objects),
+  // the board's sync record and the board objects whose net was renamed.
+  function backAnnotate(project, board, affected = null, touched = null) {
     const E = globalThis.WaffleECO;
     if (!project.documents.some(d => d.kind === "schematic")) return {applied: 0, failed: 0, messages: ["No schematic to update."]};
     if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update Schematics to back-annotate."]};
+    const sheets = touched ? project.documents.filter(d => d.kind === "schematic").map(d => [d, d.items.slice()]) : [];
     const r = E.update(project, {direction: "sch", board: board.id, only: ["gateSwap", "pinSwap"]});
     const rows = r.report.rows.filter(x => x.action === "gateSwap" || x.action === "pinSwap");
-    if (affected?.size && rows.some(x => x.state === "done")) harmonize(project, board, affected);
+    const done = rows.some(x => x.state === "done"), renamed = touched ? [] : null;
+    if (affected?.size && done) harmonize(project, board, affected, renamed);
+    if (touched && done) {
+      touched.push({doc: board, items: renamed, fields: ["sync"]});
+      for (const [d, was] of sheets) touched.push({doc: d, items: [...was, ...d.items], fields: true});
+    }
     return {applied: rows.filter(x => x.state === "done").length, failed: rows.filter(x => x.state === "failed").length,
       messages: rows.filter(x => x.state === "failed").map(x => x.object + ": " + x.message), rows};
   }
@@ -494,7 +510,8 @@ globalThis.WafflePinSwap = (() => {
   function commit(plans, what) {
     const d = board(), project = host.project();
     let res = null;
-    try { host.edit(() => { res = applyPlans(project, d, host.defs(), plans); }); }
+    const touched = [];
+    try { host.edit(() => { res = applyPlans(project, d, host.defs(), plans, {touched}); }, undefined, () => touched); }
     catch (e) { host.info(e.message); return null; }
     host.info(what + (describe(res) ? " · " + describe(res) : ""));
     return res;

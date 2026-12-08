@@ -977,4 +977,30 @@ test("stripMeanderOnShadow validates partner segment before mutating primary tra
   assert.deepEqual(b.items.find(i => i.id === primary.id).points, primaryPts);
 });
 
+test("a plan applied with the caller's index equals one applied by reading the list", () => {
+  // Seeded random plans (changes, removals, additions) on boards of 40 and 900 objects; a plan whose
+  // removals the index does not hold falls back to the pass over the list.
+  let seed = 7;
+  const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  for (const size of [40, 900]) for (let round = 0; round < 60; round++) {
+    const items = [];
+    for (let i = 0; i < size; i++) items.push({id: "t" + i, kind: "track", net: "N" + (i % 7), layer: "Top", width: .2, points: [[i, 0], [i, 1]]});
+    const ids = items.map(i => i.id), pick = () => ids[rnd(ids.length)];
+    const plan = {modify: [], remove: [], add: []};
+    for (let k = rnd(4); k--;) plan.modify.push({id: pick(), set: {width: .1 + rnd(5) / 10}});
+    for (let k = rnd(round % 3 ? 5 : 40); k--;) plan.remove.push(pick());
+    if (round % 7 === 0) plan.remove.push("absent");
+    for (let k = rnd(3); k--;) plan.add.push({id: "n" + round + "_" + k, kind: "track", net: "N1", layer: "Top", width: .2, points: [[0, 0], [1, 1]]});
+    // What the plan means, worked out plainly.
+    const gone = new Set(plan.remove), want = {items: JSON.parse(JSON.stringify(items)).filter(i => !gone.has(i.id))};
+    for (const m of plan.modify) { const i = want.items.find(x => x.id === m.id); if (i) Object.assign(i, m.set); }
+    want.items.push(...JSON.parse(JSON.stringify(plan.add)));
+    const a = {items: JSON.parse(JSON.stringify(items))}, b = {items: JSON.parse(JSON.stringify(items))};
+    L.applyPlan(a, plan);
+    L.applyPlan(b, plan, {byId: new Map(b.items.map(i => [i.id, i]))});
+    assert.equal(JSON.stringify(a), JSON.stringify(want), size + " objects, round " + round + ", by reading the list");
+    assert.equal(JSON.stringify(b), JSON.stringify(want), size + " objects, round " + round + ", with the index");
+  }
+});
+
 console.log("PASS " + passed + " length-tuning tests");

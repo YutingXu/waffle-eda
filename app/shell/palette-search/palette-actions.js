@@ -68,11 +68,12 @@ globalThis.WafflePaletteActions = (() => {
     return endpoint && ctx.endpoint ? ctx.endpoint.slice() : ctx.host.snapAt(ctx.point);
   }
   // A single guarded editor operation owns the new item, its library definition (if needed) and Undo.
-  function add(ctx, label, create, library = false) {
+  // library (optional): gives the definitions create added, after the edit ran.
+  function add(ctx, label, create, library = null) {
     const {host} = ctx, doc = owner(ctx);
     let item;
     host.edit(() => {item = create(doc, host.project()); doc.items.push(item);}, label,
-      () => library ? [{doc, items:[item]}, {library:true}] : [item]);
+      () => library ? [{doc, items:[item]}, {library:library()}] : [item]);
     if (!item) return;
     host.setTool("select"); host.select([item.id]); host.canvas().focus(); return item;
   }
@@ -107,7 +108,7 @@ globalThis.WafflePaletteActions = (() => {
       }
       if (request.part?.parameters) part.parameters = model().clone(request.part.parameters);
       return part;
-    }, !saved);
+    }, saved ? null : () => [def]);
   }
   const icons = {
     "sch-port":"junction", "sch-netlabel":"label", "sch-power":"junction", "sch-offsheet":"schematic", "sch-sheetsymbol":"schematic",
@@ -337,7 +338,7 @@ globalThis.WafflePaletteActions = (() => {
         const P = await need("WafflePanel"), d = owner(c);
         const old = P.normalize(d.panel);
         if (old[key] >= 30) return;
-        c.host.edit(() => {d.panel = P.normalize({...old, [key]:old[key] + 1});}, label);
+        c.host.edit(() => {d.panel = P.normalize({...old, [key]:old[key] + 1});}, label, [{doc:d, items:[], fields:["panel"]}]);
         c.host.info("Board array " + d.panel.rows + " × " + d.panel.cols + ".");
       }));
     }

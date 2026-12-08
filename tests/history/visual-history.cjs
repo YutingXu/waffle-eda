@@ -295,3 +295,47 @@ assert.deepEqual(branched,newTip);
     if (blocked) assert.equal(T.get(item.widget.state,destination.id,column.id).content.text,"New occupant");
   }
 }
+
+// A restore that puts a document's objects or the library's definitions back in an earlier order declares
+// it as a reorder of the objects it moved (order: true): recorded from that declaration under strict
+// verification, with no comparison of the whole project, and undone and redone to the same bytes. On a
+// list of thousands and on a small one, with random reorders, alone and with other changes.
+for (const size of [12,3000]) {
+  let seed=91+size;
+  const rnd=n=>{seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/2147483648*n);};
+  const q={format:"atrium",version:1,name:"Order",library:Array.from({length:size},(_,k)=>({id:"d"+k,name:"D"+k,footprint:{pads:[],shapes:[]}})),
+    documents:[{...Waffle.sheet("pcb","Board"),id:"b",items:Array.from({length:size},(_,k)=>({id:"i"+k,kind:"label",text:"L"+k,x:k,y:0}))}]};
+  const hist=[],fut=[];
+  const qhost={project:()=>q,docById:key=>q.documents.find(d=>d.id===key),undoSteps:()=>({history:hist,future:fut}),
+    edit(fn,label,touched){const mark=U.mark(q);fn();U.checkpoint(hist,fut,mark,label);U.record(q,typeof touched==="function"?touched():touched);return true;}};
+  const shuffle=list=>{const at=new Set();while(at.size<Math.min(2+rnd(5),list.length))at.add(rnd(list.length));
+    const places=[...at].sort((a,b)=>a-b),objs=places.map(i=>list[i]);
+    for(let i=objs.length-1;i>0;i--){const j=rnd(i+1);[objs[i],objs[j]]=[objs[j],objs[i]];}
+    if(places.every((i,j)=>list[i]===objs[j]))objs.push(objs.shift());
+    places.forEach((i,j)=>{list[i]=objs[j];});};
+  const verify=globalThis.ATRIUM_UNDO_VERIFY;globalThis.ATRIUM_UNDO_VERIFY="throw";
+  try{
+    U.reset();U.mark(q);
+    for(let s=0;s<24;s++){
+      const earlier=copy(q),c=rnd(4),d=earlier.documents[0];
+      if(c===0)shuffle(d.items);
+      else if(c===1)shuffle(earlier.library);
+      else if(c===2){shuffle(d.items);d.items[rnd(d.items.length)].x+=1;earlier.library[rnd(size)].name="N"+s;}
+      else{shuffle(d.items);d.items.splice(rnd(d.items.length),0,{id:"n"+s,kind:"label",text:"New",x:-s,y:1});}
+      const before=JSON.stringify(q),stats=U.stats(),result=E.restore(qhost,E.plan(copy(q),earlier),"Restore order");
+      assert.ok(result.applied>0,"step "+s+": restored");
+      assert.equal(JSON.stringify(q),JSON.stringify(earlier),"step "+s+": the earlier order is back");
+      const now=U.stats();
+      assert.equal(now.full-stats.full,0,"step "+s+": recorded from its declaration");
+      assert.equal(now.missed-stats.missed,0,"step "+s+": declared everything it changed");
+      if(c<3)assert.equal(now.told-stats.told,now.structure-stats.structure,"step "+s+": the reorder is read from the objects it moved");
+      const after=JSON.stringify(q);
+      U.jump(hist,fut,U.mark(q),-1);U.touch(q,undefined,true);U.sync();
+      assert.equal(JSON.stringify(q),before,"step "+s+": undo");
+      U.jump(hist,fut,U.mark(q),1);U.touch(q,undefined,true);U.sync();
+      assert.equal(JSON.stringify(q),after,"step "+s+": redo");
+    }
+    assert.equal(U.stats().mismatch,0);
+  }finally{globalThis.ATRIUM_UNDO_VERIFY=verify;U.reset();}
+}
+console.log("PASS a restored order is declared as a reorder of the objects it moved");

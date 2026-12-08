@@ -637,9 +637,9 @@ async function run() {
 run().then(
   reply => {
     const head = JSON.stringify({ok: reply.ok, ...(reply.ok ? {result: reply.result} : {code: reply.code || "tool_failed", error: reply.error})});
-    writeExact(head + "\n" + (reply.projectJson || ""));
+    writeExact([head, "\n", reply.projectJson || ""]);
   },
   err => {
-    writeExact(JSON.stringify({ok: false, code: err?.code || "tool_failed", error: err?.message || String(err)}) + "\n");
+    writeExact([JSON.stringify({ok: false, code: err?.code || "tool_failed", error: err?.message || String(err)}), "\n"]);
   }
 );

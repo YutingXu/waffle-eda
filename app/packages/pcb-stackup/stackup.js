@@ -768,23 +768,28 @@ globalThis.WaffleStackup = (() => {
     return issues.length ? {ok:false, problems:issues} : {ok:true, problems:[], stackup:stack, map};
   }
   // Apply a successful plan inside the caller's undoable edit.
-  function apply(doc, defs, result) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints: the
+  // stack, the objects and poured copper whose layer was renamed and the definitions whose footprint was.
+  function apply(doc, defs, result, touched) {
     guard(doc);
     if (!result?.ok) throw Error(result?.problems?.[0] || "The layer stack change is not valid.");
     const map = new Map([...result.map].filter(([a, b]) => a !== b));
     let moved = 0;
+    const library = [];
+    const items = [];
     const remap = o => {
-      for (const f of FIELDS) if (map.has(o[f])) {o[f] = map.get(o[f]); moved++;}
+      let hit = false;
+      for (const f of FIELDS) if (map.has(o[f])) {o[f] = map.get(o[f]); moved++; hit = true;}
       if (o?.kind === "via" && o.backdrill && typeof o.backdrill === "object") {
         const bd = o.backdrill;
         if (Array.isArray(bd)) {
           let chg = false;
-          const next = bd.map(e => e && map.has(e.toLayer) ? (chg = true, moved++, {...e, toLayer:map.get(e.toLayer)}) : e);
+          const next = bd.map(e => e && map.has(e.toLayer) ? (chg = true, moved++, hit = true, {...e, toLayer:map.get(e.toLayer)}) : e);
           if (chg) o.backdrill = next;
         } else {
-          if (obj(bd.top) && map.has(bd.top.toLayer)) {bd.top = {...bd.top, toLayer:map.get(bd.top.toLayer)}; moved++;}
-          if (obj(bd.bottom) && map.has(bd.bottom.toLayer)) {bd.bottom = {...bd.bottom, toLayer:map.get(bd.bottom.toLayer)}; moved++;}
-          if (bd.toLayer && map.has(bd.toLayer)) {o.backdrill = {...bd, toLayer:map.get(bd.toLayer)}; moved++;}
+          if (obj(bd.top) && map.has(bd.top.toLayer)) {bd.top = {...bd.top, toLayer:map.get(bd.top.toLayer)}; moved++; hit = true;}
+          if (obj(bd.bottom) && map.has(bd.bottom.toLayer)) {bd.bottom = {...bd.bottom, toLayer:map.get(bd.bottom.toLayer)}; moved++; hit = true;}
+          if (bd.toLayer && map.has(bd.toLayer)) {o.backdrill = {...bd, toLayer:map.get(bd.toLayer)}; moved++; hit = true;}
         }
       }
       if (o?.kind === "via" && o.stackMode === "full" && obj(o.padStack)) {
@@ -792,21 +797,27 @@ globalThis.WaffleStackup = (() => {
         let psChanged = false;
         for (const [k, v] of Object.entries(o.padStack)) {
           const nk = map.has(k) ? map.get(k) : k;
-          if (nk !== k) {psChanged = true; moved++;}
+          if (nk !== k) {psChanged = true; moved++; hit = true;}
           nextPs[nk] = v;
         }
         if (psChanged) o.padStack = nextPs;
       }
+      return hit;
     };
     if (map.size) {
-      for (const item of doc.items) remap(item);
-      for (const def of footprints(doc, defs)) {(def.footprint.pads || []).forEach(remap); (def.footprint.shapes || []).forEach(remap);}
+      for (const item of doc.items) if (remap(item)) items.push(item);
+      for (const def of footprints(doc, defs)) {
+        let hit = false;
+        for (const o of [...(def.footprint.pads || []), ...(def.footprint.shapes || [])]) if (remap(o)) hit = true;
+        if (hit) library.push(def);
+      }
       for (const r of doc.pcbDrawing?.pours || []) remap(r);
     }
     const stack = JSON.parse(JSON.stringify(result.stackup));
     delete stack.derived;
     doc.stackup = stack;
     touch(doc);
+    if (touched) { touched.push({doc, items, fields:["stackup", "pcbDrawing"]}); if (library.length) touched.push({library}); }
     return moved;
   }
 
@@ -3197,9 +3208,10 @@ globalThis.WaffleStackup = (() => {
       const result = plan(doc, defs, layers, {moves:movesByKey, drillPairs:drill, backdrillPairs:bdPairs, project, extras:extras(), source:stackSource});
       if (!result.ok) {select("stackup"); say(result.problems.join(" "), "error"); return;}
       let moved = 0;
+      const touched = [{doc, items:[], fields:["sourceRuleLayers"]}];
       try {
         ctx.edit(() => {
-          moved = apply(doc, defs, result);
+          moved = apply(doc, defs, result, touched);
           if (pendingRuleLayers !== undefined) {
             if (pendingRuleLayers && Object.keys(pendingRuleLayers).length) doc.sourceRuleLayers = JSON.parse(JSON.stringify(pendingRuleLayers));
             else delete doc.sourceRuleLayers;
@@ -3214,7 +3226,7 @@ globalThis.WaffleStackup = (() => {
               doc.sourceRuleLayers = nextMap;
             }
           }
-        });
+        }, undefined, () => touched);
       }
       catch (error) {say(error.message, "error"); return;}
       ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + moved + " layer references updated" : ""));

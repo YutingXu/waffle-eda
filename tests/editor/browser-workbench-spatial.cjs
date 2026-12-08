@@ -79,6 +79,7 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
     const remove = await page.evaluate(async id => {
       motionCalls.length = 0;
       const changed = await WaffleDocTabs.run(WaffleNavHost,"close",{id,pane:null});
+      WaffleNavHost.flushChrome?.();
       const ghost = document.querySelector(`body>.ui-spatial-ghost[data-tab="${id}"][inert][aria-hidden=true]`);
       if (!ghost) return {changed,trace:motionCalls};
       ghost.getAnimations()[0].currentTime = 60;
@@ -93,7 +94,7 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
     const added = await page.evaluate(() => {
       const host = WaffleNavHost, doc = Waffle.sheet("drawing", "Spatial test drawing");
       motionCalls.length = 0;
-      host.edit(() => host.project().documents.unshift(doc), "Add drawing");
+      host.edit(() => host.project().documents.unshift(doc), "Add drawing"); host.flushChrome?.();
       return {id:doc.id, trace:motionCalls.slice()};
     });
     assert.ok(added.trace.some(r => r.key === added.id && !r.projectRow && r.ms === 150), JSON.stringify(added));

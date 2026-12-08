@@ -108,17 +108,23 @@ globalThis.WaffleInsightsIntent = (() => {
   const supply = r => r.role === "rail" || r.role === "ground";
   const here = (F, name, doc) => (F.names.get(name)?.items || []).filter(i => i.doc === doc.id && i.kind !== "wire" && i.at);
   // Renames a net name everywhere in the project (labels, ports, power ports, wire names); returns the ids.
-  function renameAll(project, doc, from, to) {
+  // touched (optional): a list that receives the renamed objects, by sheet, as the undo journal's hints.
+  function renameAll(project, doc, from, to, touched) {
     const changed = [];
-    for (const d of project?.documents || [doc]) for (const it of d.items || []) {
-      if ((it.kind === "netlabel" || it.kind === "power" || it.kind === "port" || it.kind === "offsheet") && it.text === from) { it.text = to; changed.push(it.id); }
-      else if (it.kind === "wire" && it.net === from) { it.net = to; changed.push(it.id); }
+    for (const d of project?.documents || [doc]) {
+      const items = [];
+      for (const it of d.items || []) {
+        if ((it.kind === "netlabel" || it.kind === "power" || it.kind === "port" || it.kind === "offsheet") && it.text === from) { it.text = to; items.push(it); }
+        else if (it.kind === "wire" && it.net === from) { it.net = to; items.push(it); }
+      }
+      for (const it of items) changed.push(it.id);
+      if (items.length) touched?.push({doc: d, items});
     }
     if (!changed.length) throw Error(from + " is no longer in the design; check it again.");
     return changed;
   }
   const renameFix = (from, to, label) => ({label, command:{type:"rename", from, to},
-    apply: (doc, project) => renameAll(project, doc, from, to)});
+    apply: (doc, project, _defs, touched) => renameAll(project, doc, from, to, touched)});
 
   // ---------------------------------------------------------------- pairs
   const INVERTS = /^(?:PCIE\d?|SATA|SGMII|MIPI|CSI|DSI)$/;
@@ -331,13 +337,27 @@ globalThis.WaffleInsightsIntent = (() => {
       out.push({objects: [c.part.id], at: c.pins[0].at.slice(), net: a, severity: "advice", message: t("insights.iso.part", {ref: c.ref, a, b}), sig: ["iso", ...[a, b].sort()].join("|")});
     return out;
   }
-  function isolationBridgeBoard(ctx) {
-    const {F} = P(ctx), out = [], mine = new Set(ctx.doc.items.map(i => i.id));
-    for (const {c, a, b} of bridges(ctx, F.boardTwo.filter(x => mine.has(x.part.id)))) {
+  // The board's two-pin parts that bridge the barrier. Incrementally, the parts the edit changed (each
+  // part's finding reads that part and how the names of its nets read); the conventions the names are
+  // read with are the check's input stamp, and a change of them reads every part again.
+  function isolationBridgeBoard(ctx, scope) {
+    const out = [];
+    let list;
+    if (scope?.ids) {
+      list = [];
+      for (const id of scope.ids) { const two = X().twoPinOf(ctx.byId.get(id), ctx.defs, ctx.doc.id); if (two) list.push(two); }
+      if (!list.length) return out;
+    } else list = P(ctx).F.boardTwo.filter(x => x.doc === ctx.doc.id);
+    for (const {c, a, b} of bridges(ctx, list)) {
       const at = Number.isFinite(c.part.x) ? [c.part.x, c.part.y] : null;
       if (at) out.push({objects: [c.part.id], at, net: a, severity: "advice", message: t("insights.iso.part", {ref: c.ref, a, b}), sig: ["iso", ...[a, b].sort()].join("|")});
     }
     return out;
+  }
+  // What the names of nets are read with (classify): the conventions' stems, never-rail list and lone-N reading.
+  function namingStamp(project, doc, defs) {
+    const F = X().facts(project || {documents: [doc], library: []}, defs), c = X().conventions(project, F).effective;
+    return JSON.stringify([c.stems, c.never?.rail, c.loneN]);
   }
 
   // A part on two ground domains, one isolated, without a rated creepage (the board check reads the rating).
@@ -368,7 +388,7 @@ globalThis.WaffleInsightsIntent = (() => {
   const GROUP = 4;
   function declarationFix(groups, label) {
     return {label, command:{type:"declare", groups}, open(host) {
-      const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label);
+      const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label, [{fields: ["signals"]}]);
       if (G.WaffleSignals) return run();
       return G.WaffleLazy?.need?.("WaffleSignals").then(run, e => host.info?.(e.message));
     }};
@@ -418,7 +438,7 @@ globalThis.WaffleInsightsIntent = (() => {
     reg("isolationRating", [t("insights.isorating.title"), t("insights.isorating.why"), t("insights.isorating.learn"), () => t("insights.isorating.pref_help")], isolationRating, {severity: "tip"});
     reg("nameSuggestion", [t("insights.suggest.title"), t("insights.suggest.why"), t("insights.suggest.learn"), () => t("insights.suggest.pref_help")], nameSuggestion, {severity: "tip", dirtyKinds: NAMES});
     G.WaffleCreepage?.install?.(); // the layout creepage hint (creepage.js, loaded with the rules engine)
-    R({id: "isolationBridgeBoard", kind: "pcb", severity: "advice", title: t("insights.iso.title"), why: t("insights.iso.why"), prefHelp: () => t("insights.iso.pref_help"), learnMore: t("insights.iso.learn"), scope: "doc", dirtyKinds: ["part"], run: isolationBridgeBoard});
+    R({id: "isolationBridgeBoard", kind: "pcb", severity: "advice", title: t("insights.iso.title"), why: t("insights.iso.why"), prefHelp: () => t("insights.iso.pref_help"), learnMore: t("insights.iso.learn"), scope: "object", dirtyKinds: ["part"], inputStamp: namingStamp, run: isolationBridgeBoard});
     return true;
   }
   install();

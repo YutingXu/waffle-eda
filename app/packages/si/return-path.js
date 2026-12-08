@@ -19,7 +19,7 @@ if (!globalThis.WafflePCBAppearance && typeof require === "function") require(".
 // capacitor. A violation carries fix: {kind:"via", net, at, from, to} when a site was found;
 // apply(doc, fix) adds the via (one undo step in the UI).
 //
-//   drc(doc, defs, {R, rules, flag, notes, project}) (rules.js) · suggest(ctx, row) · apply(doc, fix)
+//   drc(doc, defs, {R, rules, flag, notes, project}) (rules.js) · suggest(ctx, row) · sites(at, r, o) · reference(row) · apply(doc, fix)
 globalThis.WaffleReturnPath = (() => {
   const EPS = 1e-6;
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
@@ -85,18 +85,17 @@ globalThis.WaffleReturnPath = (() => {
   // Spatial obstacle index for SMD pads, unplated holes/slots, keepouts and non-track copper fills.
   // Kept separate from plated return-via bridges so SMD pads cannot satisfy return-via stitching.
   const obstacleFallbackCache = new WeakMap();
-  function buildObstacles(doc, defs) {
-    const A = globalThis.Waffle, obs = [], grid = new Map();
-    const add = (ob, x0, y0, x1, y1) => { ob._i = obs.length; obs.push(ob); putBox(grid, x0, y0, x1, y1, ob); };
+  function itemObstacles(defs, items, emit) {
+    const A = globalThis.Waffle;
     const addPoly = (pts, net, unplated) => {
       if (!Array.isArray(pts) || pts.length < 3) return;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const q of pts) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
-      add({kind: "poly", net, points: pts, unplated}, x0, y0, x1, y1);
+      emit({kind: "poly", net, points: pts, unplated}, x0, y0, x1, y1);
     };
     const addSeg = (a, b, w, net, unplated) => {
       if (dist(a, b) <= EPS) return;
-      add({kind: "seg", net, a, b, w, unplated}, Math.min(a[0], b[0]) - w, Math.min(a[1], b[1]) - w, Math.max(a[0], b[0]) + w, Math.max(a[1], b[1]) + w);
+      emit({kind: "seg", net, a, b, w, unplated}, Math.min(a[0], b[0]) - w, Math.min(a[1], b[1]) - w, Math.max(a[0], b[0]) + w, Math.max(a[1], b[1]) + w);
     };
     const addShape = (pts, w, net, unplated, fill, closed) => {
       if (fill) { addPoly(pts, net, unplated); return; }
@@ -111,15 +110,15 @@ globalThis.WaffleReturnPath = (() => {
         const plated = p.plated !== false && !p.holeOnly;
         if (plated && net) return;
         const r = Math.max(drill, +p.slotLength || 0, w, h, +p.diameter || 0) / 2;
-        add({kind: "hole", net: plated ? "" : net, at, r, unplated: true}, at[0] - r, at[1] - r, at[0] + r, at[1] + r);
+        emit({kind: "hole", net: plated ? "" : net, at, r, unplated: true}, at[0] - r, at[1] - r, at[0] + r, at[1] + r);
         return;
       }
       if (p.layer && p.layer !== "Multi" && !isCopper(p.layer)) return;
       const angle = partAngle + (partMirror ? -(+p.angle || 0) : (+p.angle || 0));
       const rBound = Math.hypot(w, h) / 2;
-      add({kind: "pad", net, at, w, h, angle, shape: p.shape || "rect", unplated: false}, at[0] - rBound, at[1] - rBound, at[0] + rBound, at[1] + rBound);
+      emit({kind: "pad", net, at, w, h, angle, shape: p.shape || "rect", unplated: false}, at[0] - rBound, at[1] - rBound, at[0] + rBound, at[1] + rBound);
     };
-    for (const i of doc?.items || []) {
+    for (const i of items) {
       if (i.kind === "pad" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
         addPad(i, i.net || "", [i.x, i.y]);
       } else if (i.kind === "part") {
@@ -142,14 +141,21 @@ globalThis.WaffleReturnPath = (() => {
         addPoly(i.points, "", true);
       }
     }
+  }
+  function buildObstacles(doc, defs) {
+    const obs = [], grid = new Map();
+    itemObstacles(defs, doc?.items || [], (ob, x0, y0, x1, y1) => {
+      ob._i = obs.length; obs.push(ob); putBox(grid, x0, y0, x1, y1, ob);
+    });
     const q = makeGridQuery(grid, obs.length, ob => ob._i);
     return (p, r, visit) => q(p[0], p[1], p[0], p[1], r, visit);
   }
   function obstaclesNearFor(ctx, p, r, visit) {
     if (ctx.obstaclesNear) { ctx.obstaclesNear(p, r, visit); return; }
     if (!ctx.doc) return;
-    let fn = obstacleFallbackCache.get(ctx);
-    if (!fn) { fn = buildObstacles(ctx.doc, ctx.defs); obstacleFallbackCache.set(ctx, fn); }
+    const key = ctx.cache || ctx;
+    let fn = obstacleFallbackCache.get(key);
+    if (!fn) { fn = buildObstacles(ctx.doc, ctx.defs); obstacleFallbackCache.set(key, fn); }
     fn(p, r, visit);
   }
   function obstacleHits(ob, p, rad, ref) {
@@ -170,18 +176,29 @@ globalThis.WaffleReturnPath = (() => {
     }
     return false;
   }
+  // The sites suggest tries around a via of radius r at `at`, in order, and how far from each
+  // another net's copper keeps it out (beyond the copper's own half width or radius).
+  function sites(at, r, o = {}) {
+    const size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
+    const ring = Math.max(r + size / 2 + clear, Math.min(o.distance ?? 1, r + size + clear) * .9), points = [];
+    for (let k = 0; k < 16; k++) {
+      const ang = (k % 8) * Math.PI / 4 + (k >= 8 ? Math.PI / 8 : 0), d = k >= 8 ? ring * 1.25 : ring;
+      points.push([at[0] + d * Math.cos(ang), at[1] + d * Math.sin(ang)]);
+    }
+    return {points, clear: size / 2 + clear};
+  }
+  // The net a stitching via for a missing-via row joins: a reference net on both sides of the via.
+  const reference = row => (row.refsFrom || []).find(a => isRef(a.net) && (row.refsTo || []).some(b => b.net === a.net))?.net;
   // A stitching via site near `at`: free of other nets' tracks, pads, fills, keepouts and holes by `clear`.
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias?.find(v => v.id === row.via), r = o.viaRadius ?? via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
-    const ring = Math.max(r + size / 2 + clear, Math.min(o.distance ?? 1, r + size + clear) * .9);
-    const ref = (row.refsFrom || []).find(a => isRef(a.net) && (row.refsTo || []).some(b => b.net === a.net))?.net;
+    const ref = reference(row);
     if (!ref) return null;
-    const {outline, cutouts} = boardBoundary(o.doc || ctx.doc, o), rad = size / 2 + clear;
-    for (let k = 0; k < 16; k++) {
-      const ang = (k % 8) * Math.PI / 4 + (k >= 8 ? Math.PI / 8 : 0), d = k >= 8 ? ring * 1.25 : ring;
-      const p = [row.at[0] + d * Math.cos(ang), row.at[1] + d * Math.sin(ang)];
+    const {points, clear: rad} = sites(row.at, r, o);
+    const {outline, cutouts} = boardBoundary(o.doc || ctx.doc, o);
+    for (const p of points) {
       let ok = true;
-      ctx.near?.(p, p, rad + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + rad) ok = false; });
+      ctx.near?.(p, p, rad + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + rad) ok = false; return !ok; }, undefined, undefined, ref);
       if (ok) ctx.holesNear?.(p, size + clear + 1, h => { if (ok && (h.unplated || h.net !== ref) && dist(h.at, p) < h.r + rad) ok = false; });
       if (ok) obstaclesNearFor(ctx, p, rad + 1, ob => { if (ok && obstacleHits(ob, p, rad, ref)) ok = false; });
       if (ok && o.extraSegs) for (const s of o.extraSegs) if (s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + rad) { ok = false; break; }
@@ -239,7 +256,6 @@ globalThis.WaffleReturnPath = (() => {
       }
     }
   }
-
   // ------------------------------------------------------------------ live return-path feedback while routing
   // Lightweight per-revision board cache: indexes only the nominal reference layers touched by the
   // active routing layer (via WaffleSI.copperIndex), keeping per-frame pointer evaluation sub-millisecond.
@@ -835,5 +851,5 @@ globalThis.WaffleReturnPath = (() => {
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 
-  return Object.freeze({drc, suggest, apply, liveContext, evaluateLive, drawLive, placeSuggestedVia, attach, setLive, live: isLiveOn, lastLive: () => lastLive});
+  return Object.freeze({drc, suggest, sites, reference, apply, itemObstacles, obstacleHits, liveContext, evaluateLive, drawLive, placeSuggestedVia, attach, setLive, live: isLiveOn, lastLive: () => lastLive});
 })();

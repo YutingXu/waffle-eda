@@ -7,9 +7,9 @@
 // Run: scripts/test-jsc.sh insights   (or node tests/checks/insights.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
-  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "insights", "insights-pcb", "insights-sch", "problem-marks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch", "problem-marks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Waffle, I = WaffleInsights, S = WaffleStackup, R = WaffleRules, PP = WafflePolygonPour;
+const A = Waffle, I = WaffleInsights, S = WaffleStackup, R = WaffleRules, PP = WafflePolygonPour, U = WaffleUndoStore;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -55,7 +55,10 @@ const ringRules = list => ruleSet([], {list: list.map(([name, min, source], i) =
   min, priority: i + 1, scope: WaffleDesignQueryRecord.create(source)
 }))});
 const poured = doc => { for (const i of doc.items) if (i.kind === "polygon" && !i.keepout) i.removeDeadCopper = false; PP.apply(doc, defs); return doc; };
-const fixed = (doc, x) => { x.fix.apply(doc, project(doc), defs); };
+// Applies a fix the way the editor does (insights-ui.js): one undo step recorded from the list the fix
+// fills, checked by the journal's strict verification, then undone and redone (support/declared-edit.cjs).
+const {declared} = require("../support/declared-edit.cjs");
+const fixed = (doc, x, p = project(doc), lib = defs) => declared(p, touched => x.fix.apply(doc, p, lib, touched), {label: x.fix.label});
 
 // ---------------------------------------------------------------- PCB
 test("neck: a pour narrowing to 0.3 mm between two wide areas; none in a solid pour, parallel bridges or a peninsula", () => {
@@ -110,7 +113,7 @@ test("returnPlane: a high-speed track over a split, a void, and a layer change w
   assert.ok(miss && miss.fix, "the missing via has a fix");
   const doc = lc, before = doc.items.length;
   const r = I.analyze(project(doc), doc, defs, {checks: ["returnPlane"]}).insights.find(x => x.key === miss.key);
-  r.fix.apply(doc, project(doc), defs);
+  fixed(doc, r);
   assert.equal(doc.items.length, before + 1, "one via added");
   assert.equal(run(doc, "returnPlane").filter(x => /stitching via/.test(x.message)).length, 0, "the fix clears it");
   // A via of the reference net 1.5 mm away already counts (within 2 mm).
@@ -157,7 +160,7 @@ test("returnPlane and Return Path DRC give actionable advice on unassigned Plane
 test("SI working data ends with each Insights pass while published stitching fixes remain usable", () => {
   const doc = board([poly("GND", "Inner 1", rect(0, 0, 60, 40)), poly("GND", "Inner 2", rect(0, 0, 60, 40)),
     track("CLK", "Top", [[5, 10], [20, 10]]), via("CLK", 20, 10), track("CLK", "Bottom", [[20, 10], [35, 10]])]);
-  const p = project(doc), e = I.engine(), U = WaffleUndoStore;
+  const p = project(doc), e = I.engine();
   const opts = {prefs: false, checks: ["returnPlane", "diffPair", "crosstalk", "siPassProbe"]};
   let held = null;
   I.register({id: "siPassProbe", kind: "pcb", scope: "doc", on: false, heavy: true, run(ctx) {
@@ -225,6 +228,10 @@ test("stub: a branch off a high-speed net mid-route; a daisy chain through the p
   pair("stub", board([u("U1", 5, 5), u("U2", 40, 5), u("U3", 20, 15), track("CLK", "Top", [[5, 5], [40, 5]]), track("CLK", "Top", [[20, 5], [20, 15]])]),
     board([u("U1", 5, 5), u("U2", 40, 5), u("U3", 20, 15), track("CLK", "Top", [[5, 5], [20, 15]]), track("CLK", "Top", [[20, 15], [40, 5]])]));
   assert.equal(run(board([u("U1", 5, 5), u("U2", 40, 5), track("LED", "Top", [[5, 5], [40, 5]]), track("LED", "Top", [[20, 5], [20, 15]])]), "stub").length, 0, "slow nets may branch");
+  // A branch that leaves the route at a pad of the net goes through the pad; at a pad of another net it is a branch.
+  const at = net => board([u("U1", 5, 5), u("U2", 40, 5), part("U3", "ic8", 20, 5, {"1": net}), track("CLK", "Top", [[5, 5], [40, 5]]), track("CLK", "Top", [[20, 5], [20, 15]])]);
+  assert.equal(run(at("CLK"), "stub").length, 0, "a pad of the net is a stop");
+  assert.equal(run(at("LED"), "stub").length, 1, "a pad of another net is no stop");
 });
 
 test("widthCurrent and thermalCurrent: IPC-2152 against the net's current, with fixes", () => {
@@ -232,7 +239,7 @@ test("widthCurrent and thermalCurrent: IPC-2152 against the net's current, with 
   const bad = board([track("VBUS", "Top", [[5, 5], [30, 5]], .2)], {rules});
   const [w] = pair("widthCurrent", bad, board([track("VBUS", "Top", [[5, 5], [30, 5]], 3)], {rules}));
   assert.equal(w.severity, "advice");
-  I.analyze(project(bad), bad, defs, {checks: ["widthCurrent"]}).insights[0].fix.apply(bad);
+  fixed(bad, I.analyze(project(bad), bad, defs, {checks: ["widthCurrent"]}).insights[0]);
   assert.ok(bad.items[0].width > 1, "widened " + bad.items[0].width);
   assert.equal(run(bad, "widthCurrent").length, 0, "fix clears it (with margin)");
   assert.equal(run(board([track("SIG", "Top", [[5, 5], [30, 5]], .1)], {rules}), "widthCurrent").length, 0, "nets without a current are not judged");
@@ -242,7 +249,7 @@ test("widthCurrent and thermalCurrent: IPC-2152 against the net's current, with 
   const t = pair("thermalCurrent", mk(hot, "relief"), mk(hot, "direct"));
   assert.match(t[0].message, /8 A/);
   const d = mk(hot, "relief"), x = I.analyze(project(d), d, defs, {checks: ["thermalCurrent"]}).insights[0];
-  x.fix.apply(d);
+  fixed(d, x);
   assert.equal(run(d, "thermalCurrent").length, 0, "direct-connect override clears it");
   assert.equal(run(mk(ruleSet([], {netCurrents: {VBUS: .1}}), "relief"), "thermalCurrent").length, 0, "small currents are fine");
 });
@@ -257,13 +264,13 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
     const m = WaffleInsightsUI._markAt(vipFound, .2), off = (vipFound.land + .2) * Math.SQRT1_2;
     assert.ok(Math.abs(m[0] - vipFound.at[0] - off) < 1e-9 && Math.abs(vipFound.at[1] - m[1] - off) < 1e-9 && Math.hypot(m[0] - vipFound.at[0], m[1] - vipFound.at[1]) > vipFound.land);
   }
-  vipFound.fix.apply(vip);
+  fixed(vip, vipFound);
   assert.equal(run(vip, "viaInPad").length, 0);
   assert.equal(run(board([part("U1", "qfn", 20, 20, {"1": "GND"}), via("GND", 30, 30)]), "viaInPad").length, 0, "a via beside the pad is fine");
   const rr = ruleSet([rule("annularRing", "AR", {min: .1})]);
   const ring = board([via("A", 10, 10, {diameter: .5, drill: .3})], {rules: rr});
   pair("ringMin", ring, board([via("A", 10, 10, {diameter: .6, drill: .3})], {rules: rr}));
-  I.analyze(project(ring), ring, defs, {checks: ["ringMin"]}).insights[0].fix.apply(ring);
+  fixed(ring, I.analyze(project(ring), ring, defs, {checks: ["ringMin"]}).insights[0]);
   assert.equal(run(ring, "ringMin").length, 0);
   assert.equal(run(board([via("A", 10, 10, {diameter: .45, drill: .3})], {rules: rr}), "ringMin").length, 0, "below the minimum is DRC's");
   const slotNear = board([{id: "sp1", kind: "pad", number: "1", x: 10, y: 10, w: 2.04, h: 1.6, drill: .8, slotLength: 1.8, shape: "oval", layer: "Multi", net: "A"}], {rules: rr});
@@ -277,7 +284,7 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
 test("viaInPad reads the flipped face and its actual layer row through Undo", () => {
   require("../../app/packages/pcb-editing/pcb-edit.js");
   const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts} = require("../support/a1-geometry.cjs");
-  const U = WaffleUndoStore, history = [], future = [];
+  const history = [], future = [];
   const at = (q,row) => mirroredLandPoint(q,row).map(v=>v+20);
   const row = {...mirroredTopRow};
   const def = {id:"vip-land", name:"Land", footprint:{shapes:[],pads:[
@@ -294,8 +301,7 @@ test("viaInPad reads the flipped face and its actual layer row through Undo", ()
   WafflePCBEdit.applyFlip(doc,p,WafflePCBEdit.flipPlan(doc,lib,[placed.id]),lib);
   const e = I.engine(), opts = {prefs:false,checks:["viaInPad"]};
   function read(mode, expected) {
-    const from=e.state(doc.id)?.at??null, hint=U.changed(doc,from);
-    let result; const queue=e.update(p,doc,lib,{...hint,from,to:hint.seq},{...opts,outer:U.outer()});
+    let result; const queue=e.update(p,doc,lib,{store:U},opts);
     do { result=queue.next(); } while (!result.done);
     assert.equal(result.value.mode,mode);
     const hints=result.value.insights;
@@ -385,7 +391,7 @@ test("ringMin dismissal keys identify physical footprint pads and accept unambig
 });
 
 test("ringMin: one edited via stays local through live edit, Undo and Redo", () => {
-  const U = WaffleUndoStore, history = [], future = [];
+  const history = [], future = [];
   const changed = via("A", 10, 10, {diameter: .54});
   const background = Array.from({length: 200}, (_, n) => via("A", 30 + n * 3, 10, {diameter: .64}));
   const doc = board([changed, ...background], {rules: ringRules([
@@ -395,8 +401,7 @@ test("ringMin: one edited via stays local through live edit, Undo and Redo", () 
   const p = project(doc), e = I.engine(), opts = {prefs: false, checks: ["ringMin"]};
   const signature = list => list.map(x => [x.key, x.message, x.value, x.subject]);
   const pass = (mode, hintCount) => {
-    const from = e.state(doc.id)?.at ?? null, delta = U.changed(doc, from);
-    const it = e.update(p, doc, defs, {...delta, from, to: delta.seq}, {...opts, outer: U.outer()});
+    const it = e.update(p, doc, defs, {store: U}, opts);
     let r; do { r = it.next(); } while (!r.done);
     const actual = r.value.insights.filter(x => x.objects[0] === changed.id);
     assert.equal(r.value.mode, mode);
@@ -444,30 +449,42 @@ test("ringMin uses the drill geometry and updates when a distant scope anchor mo
     ["Default ring", .1, "object"]
   ])});
   const p = project(doc), e = I.engine(), opts = {prefs: false, checks: ["ringMin"]};
-  const drain = hint => {
-    const pass = e.update(p, doc, defs, hint, opts);
+  // Each edit is recorded in the undo journal, which the engine reads.
+  const drain = (...edited) => {
+    if (edited.length) U.record(p, {doc, items: edited});
+    const pass = e.update(p, doc, defs, {store: U}, opts);
     let r; do { r = pass.next(); } while (!r.done);
     return r.value.insights;
   };
   const drc = () => R.drc(doc, defs, R.stored(doc, p), {project: p, types: ["annularRing"]}).violations;
   assert.ok(drc().some(x => x.id === v.id && x.required === .15), "the drilled edge is within 10 mm");
-  assert.equal(drain({to: 1}).length, 0);
-  anchor.x += 5;
-  assert.equal(drc().length, 0);
-  const changed = drain({from: 1, to: 2, ids: new Set([anchor.id]), items: new Map([[anchor.id, anchor]])});
-  assert.equal(changed.length, 1, "the via 15 mm from the edited anchor now meets its governing minimum");
-  assert.match(changed[0].message, /0\.1 mm minimum/);
-  assert.deepEqual(changed.map(x => x.key), I.analyze(p, doc, defs, opts).insights.map(x => x.key));
-  anchor.x -= 5;
-  assert.equal(drain({from: 2, to: 3, ids: new Set([anchor.id]), items: new Map([[anchor.id, anchor]])}).length, 0);
-  const duplicate = part("U3", "ic8", 40, 10, {});
-  doc.items.push(duplicate);
-  assert.equal(drain({from: 3, to: 4, ids: new Set([duplicate.id]), items: new Map([[duplicate.id, duplicate]])}).length, 1);
-  doc.items.pop();
-  const restored = drain({from: 4, to: 5, ids: new Set([duplicate.id]), items: new Map()});
-  assert.deepEqual(restored, [], "resolving the ambiguous reference restores the strict rule away from the deletion");
+  U.reset(); U.mark(p); U.prime();
+  try {
+    assert.equal(drain().length, 0);
+    anchor.x += 5;
+    assert.equal(drc().length, 0);
+    const changed = drain(anchor);
+    assert.equal(changed.length, 1, "the via 15 mm from the edited anchor now meets its governing minimum");
+    assert.match(changed[0].message, /0\.1 mm minimum/);
+    assert.deepEqual(changed.map(x => x.key), I.analyze(p, doc, defs, opts).insights.map(x => x.key));
+    anchor.x -= 5;
+    assert.equal(drain(anchor).length, 0);
+    const duplicate = part("U3", "ic8", 40, 10, {});
+    doc.items.push(duplicate);
+    assert.equal(drain(duplicate).length, 1);
+    doc.items.pop();
+    const restored = drain(duplicate);
+    assert.deepEqual(restored, [], "resolving the ambiguous reference restores the strict rule away from the deletion");
+  } finally { U.reset(); }
 });
 
+test("deadCopper: a poured island that touches nothing of its net, with its fix", () => {
+  const doc = poured(board([poly("GND", "Bottom", rect(2, 2, 20, 20))]));
+  const [x] = run(doc, "deadCopper");
+  assert.ok(x?.fix, "found, with a fix");
+  fixed(doc, x);
+  assert.equal(doc.items[0].removeDeadCopper, true, "the pour removes dead copper from now on");
+});
 test("decap: the nearest decoupling capacitor 20 mm from a power pin; 2 mm is fine", () => {
   const mk = x => board([part("U1", "ic8", 10, 10, {"1": "3V3", "2": "GND", "3": "SIG"}), part("C1", "c0402", x, 10, {"1": "3V3", "2": "GND"})]);
   const [d] = pair("decap", mk(30), mk(12));
@@ -527,6 +544,26 @@ test("silk tests the entire stroke against placed land", () => {
   assert.equal(check(crosses,"Silk"),0,"silk on the opposite face");
 });
 
+test("silk over two pads names the first in the document, from the stroke's own reach", () => {
+  // The stroke touches both pads. The later one also reaches into the grid cell before the stroke's:
+  // a search wider than the stroke's own box would meet it first.
+  const first = {id: "pad-first", kind: "pad", number: "1", x: 3.5, y: 1, w: .6, h: .6, shape: "rect", layer: "Top", net: "A"};
+  const later = {id: "pad-later", kind: "pad", number: "2", x: 2, y: 1, w: 1, h: .6, shape: "rect", layer: "Top", net: "B"};
+  const stroke = {id: "silk", kind: "graphic", layer: "Silk", width: .15, points: [[2.1, 1], [3.9, 1]]};
+  const [hit] = run(board([first, later, stroke]), "silk");
+  assert.deepEqual(hit?.objects, ["silk", "pad-first"]);
+  // The same from the engine's index after an edit of the stroke.
+  const doc = board([first, later, stroke]), p = project(doc), e = I.engine();
+  const pass = () => { const it = e.update(p, doc, defs, {store: U}, {prefs: false, checks: ["silk"]}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  U.reset(); U.mark(p); U.prime();
+  try {
+    assert.deepEqual(pass().insights.map(x => x.objects), [["silk", "pad-first"]]);
+    stroke.points = [[2.1, 1], [3.9, 1.01]]; U.record(p, {doc, items: [stroke]});
+    const r = pass();
+    assert.equal(r.mode, "incremental"); assert.deepEqual(r.insights.map(x => x.objects), [["silk", "pad-first"]]);
+  } finally { U.reset(); }
+});
+
 test("silk keeps an elliptical tangent across board scales and placement angles", () => {
   const theta=Math.PI/6, c=Math.cos(theta), s=Math.sin(theta), normal=Math.hypot(c/2,s/.5);
   for (const scale of [.001,1,16]) for (const angle of [0,17,47]) {
@@ -559,6 +596,58 @@ test("silk, diffPair and crosstalk", () => {
   const far = board([...gnd, track("CLK", "Top", [[5, 10], [45, 10]], .15), track("USB_DP", "Top", [[5, 20], [45, 20]], .15)]);
   const c = pair("crosstalk", xt, far);
   assert.equal(c.length, 1, "one insight per pair of nets");
+});
+
+test("diffPair: an edit of either net of a pair finds the pair's findings again", () => {
+  // A pair's findings stand under one of its nets and name one of its tracks: the skew under the
+  // negative net, naming the first track of the positive one. An edit of another positive track
+  // changes the skew, and must take the earlier skew finding with it.
+  const gnd = [poly("GND", "Inner 1", rect(0, 0, 60, 40)), poly("GND", "Inner 2", rect(0, 0, 60, 40))];
+  const pr = ruleSet([], {diffPairs: [{name: "USB", positive: "USB_P", negative: "USB_N"}]});
+  const p1 = track("USB_P", "Top", [[5, 10], [20, 10]], .2), p2 = track("USB_P", "Top", [[20, 10], [40, 10]], .2);
+  const n1 = track("USB_N", "Top", [[5, 10.35], [20, 10.35]], .2), n2 = track("USB_N", "Top", [[20, 10.35], [40, 10.35]], .2);
+  const doc = board([...gnd, p1, p2, n1, n2], {rules: pr}), p = project(doc), e = I.engine(), checks = ["diffPair"];
+  const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  const shown = x => JSON.stringify([x.key, x.message, x.net, x.objects, x.at, x.value]);
+  const pass = what => { const r = drain(e.update(p, doc, defs, {store: U}, {prefs: false, checks})), full = I.analyze(p, doc, defs, {checks}).insights;
+    assert.deepEqual(r.insights.map(shown), full.map(shown), what); return r; };
+  const of = (r, re) => r.insights.filter(x => re.test(x.message));
+  U.reset(); U.mark(p); U.prime();
+  try {
+    assert.equal(pass("open").insights.length, 0, "a well-coupled pair");
+    p2.points = [[20, 10], [40, 10], [40, 4]]; U.record(p, {doc, items: [p2]});
+    let r = pass("a tail on the positive net");
+    assert.equal(r.mode, "incremental"); assert.equal(of(r, /skew|longer|length/i).length, 1, JSON.stringify(r.insights.map(x => x.message)));
+    p2.points = [[20, 10], [40, 10], [40, 2]]; U.record(p, {doc, items: [p2]});
+    r = pass("a longer tail on the positive net");
+    assert.equal(r.mode, "incremental"); assert.equal(r.insights.length, 1, "one finding of the pair's skew: " + JSON.stringify(r.insights.map(x => x.message)));
+    p2.points = [[20, 10], [40, 10]]; U.record(p, {doc, items: [p2]});
+    assert.equal(pass("the tail removed").insights.length, 0);
+    // The uncoupled length stands under the positive net and names a negative track near the gap.
+    n1.points = [[5, 10.35], [15, 10.35], [15, 10.75], [20, 10.75]]; n2.points = [[20, 10.75], [20.2, 10.75], [20.2, 10.35], [40, 10.35]]; U.record(p, {doc, items: [n1, n2]});
+    r = pass("a detour of the negative net");
+    assert.equal(r.mode, "incremental");
+    n2.points = [[20, 10.75], [20.6, 10.75], [20.6, 10.35], [40, 10.35]]; U.record(p, {doc, items: [n2]});
+    pass("the detour made longer by its second track");
+    n1.points = [[5, 10.35], [20, 10.35]]; n2.points = [[20, 10.35], [40, 10.35]]; U.record(p, {doc, items: [n1, n2]});
+    assert.equal(pass("the pair coupled again").insights.length, 0);
+  } finally { U.reset(); }
+});
+
+test("a part's lands are those of the footprint it is placed with", () => {
+  const sq = (number, x) => ({number, x, y: 0, w: .8, h: .8, shape: "rect"});
+  const narrow = {name: "narrow", shapes: [], pads: [sq("1", -1), sq("2", 1)]}, wide = {name: "wide", shapes: [], pads: [sq("1", -4), sq("2", 4)]};
+  const two = {id: "two-fp", name: "Two footprints", prefix: "U", footprint: narrow, footprints: [narrow, wide]};
+  const own = new Map([...defs, [two.id, two]]);
+  const silkAt = x => ({id: id("s"), kind: "graphic", layer: "Silk", width: .15, points: [[20 + x, 18], [20 + x, 22]]});
+  const found = (footprintName, x) => {
+    const u = part("U1", "two-fp", 20, 20, {"1": "A", "2": "B"}, footprintName ? {footprintName} : {}), doc = board([u, silkAt(x)]);
+    return I.analyze(project(doc), doc, own, {checks: ["silk"]}).insights.filter(i => i.check === "silk").length;
+  };
+  assert.equal(found(null, -1), 1, "silk over a land of the footprint it has");
+  assert.equal(found(null, -4), 0, "no land of its own there");
+  assert.equal(found("wide", -4), 1, "silk over a land of its second footprint");
+  assert.equal(found("wide", -1), 0, "the first footprint's land is not placed");
 });
 
 // ---------------------------------------------------------------- schematic
@@ -595,7 +684,7 @@ test("schematic: net-name typos (and the rename fix), never digits or P/N suffix
   for (const [a, b] of [["D0", "D1"], ["USB_DP", "USB_DM"], ["CANH", "CANL"], ["AGND", "DGND"], ["GND", "GNDA"], ["SDA", "SCL"], ["TX", "RX"], ["LED1", "LED2"]]) assert.equal(S2.typoKind(a, b), null, a + " / " + b);
   const bad = mcuSheet({typo: "GDN"}), x = spair("netTypo", bad, mcuSheet())[0];
   assert.match(x.message, /GDN.*GND/);
-  x.fix.apply(bad, sprj(bad));
+  fixed(bad, x, sprj(bad), schDefs);
   assert.equal(srun(bad, "netTypo").length, 0, "renamed");
 });
 test("schematic: decoupling, I²C pull-ups, floating inputs, single-pin nets and wire ends near pins", () => {
@@ -607,7 +696,7 @@ test("schematic: decoupling, I²C pull-ups, floating inputs, single-pin nets and
   // EN wire stopping 0.3 mm short of the pin at (45, 52.54).
   const gap = mcuSheet({en: false}); gap.items.push(wire([[44.7, 52.54], [30, 52.54]]), label("VCC", 30, 52.54));
   const [n] = spair("wireNearPin", gap, mcuSheet());
-  n.fix.apply(gap);
+  fixed(gap, n, sprj(gap), schDefs);
   assert.equal(srun(gap, "wireNearPin").length, 0, "snapped onto the pin");
   assert.equal(srun(gap, "floatingInput").length, 0, "and now connected");
   // Across sheets: SDA pulled up on another sheet counts.
@@ -650,35 +739,41 @@ test("engine: incremental runs from the undo journal match a full run, and touch
     track("B", "Top", [[30, 30], [40, 30], [50, 38]]), via("A", 10, 10, {diameter: .5, drill: .3})], {rules: ruleSet([rule("annularRing", "AR", {min: .1})])});
   const p = project(doc), e = I.engine(), checks = ["decap", "acuteAngle", "ringMin", "stub", "widthCurrent"];
   const drain = it => { let r = it.next(), steps = 0; while (!r.done) { r = it.next(); steps++; } return {...r.value, steps}; };
-  let r = drain(e.update(p, doc, defs, {from: null, to: 1, ids: null, items: null}, {prefs: false, checks}));
-  assert.equal(r.mode, "full"); assert.ok(r.steps >= checks.length, "yields between checks");
-  const keys = () => drain(e.update(p, doc, defs, {from: e.state(doc.id).at, to: e.state(doc.id).at, ids: new Set(), items: new Map()}, {prefs: false, checks})).insights.map(x => x.key).sort();
-  assert.deepEqual(keys(), I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort());
-  // Bend track B into an acute corner: one area re-checked.
-  const b = doc.items[3]; b.points[2] = [32, 36];
-  r = drain(e.update(p, doc, defs, {from: 1, to: 2, ids: new Set([b.id]), items: new Map([[b.id, b]])}, {prefs: false, checks}));
-  assert.equal(r.mode, "incremental"); assert.equal(r.dirty, 1);
-  assert.deepEqual(r.insights.map(x => x.key).sort(), I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort(), "incremental = full");
-  // Move the capacitor next to the IC: the decap insight goes.
-  const c = doc.items[1]; c.x = 12;
-  r = drain(e.update(p, doc, defs, {from: 2, to: 3, ids: new Set([c.id]), items: new Map([[c.id, c]])}, {prefs: false, checks}));
-  assert.ok(!r.insights.some(x => x.check === "decap"));
-  assert.deepEqual(r.insights.map(x => x.key).sort(), I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort());
-  // Delete the via: its ring insight goes.
-  const v = doc.items.pop();
-  r = drain(e.update(p, doc, defs, {from: 3, to: 4, ids: new Set([v.id]), items: new Map()}, {prefs: false, checks}));
-  assert.ok(!r.insights.some(x => x.check === "ringMin"));
-  const rebuilt = I.engine();
-  drain(rebuilt.update(p, doc, defs, null, {prefs: false, checks}));
-  const cells = engine => [...engine.state(doc.id).grid]
-    .map(([cell, occupants]) => [cell, [...occupants].sort()]).sort((a, b) => a[0] - b[0]);
-  assert.deepEqual(cells(e), cells(rebuilt), "moves and deletions leave exactly the occupied cells of a fresh index");
-  // Nothing changed: no work.
-  r = drain(e.update(p, doc, defs, {from: 4, to: 4, ids: new Set(), items: new Map()}, {prefs: false, checks}));
-  assert.equal(r.mode, "none");
-  // A journal gap (ids unknown) runs everything.
-  r = drain(e.update(p, doc, defs, {from: 4, to: 6, ids: null, items: null}, {prefs: false, checks}));
-  assert.equal(r.mode, "full");
+  // Each edit is recorded in the undo journal, which the engine reads from where its last pass ended.
+  const run = (...edited) => { if (edited.length) U.record(p, {doc, items: edited}); return drain(e.update(p, doc, defs, {store: U}, {prefs: false, checks})); };
+  U.reset(); U.mark(p); U.prime();
+  try {
+    let r = run();
+    assert.equal(r.mode, "full"); assert.ok(r.steps >= checks.length, "yields between checks");
+    const keys = () => run().insights.map(x => x.key).sort();
+    assert.deepEqual(keys(), I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort());
+    // Bend track B into an acute corner: one area re-checked.
+    const b = doc.items[3]; b.points[2] = [32, 36];
+    r = run(b);
+    assert.equal(r.mode, "incremental"); assert.equal(r.dirty, 1);
+    assert.deepEqual(r.insights.map(x => x.key).sort(), I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort(), "incremental = full");
+    // Move the capacitor next to the IC: the decap insight goes.
+    const c = doc.items[1]; c.x = 12;
+    r = run(c);
+    assert.ok(!r.insights.some(x => x.check === "decap"));
+    assert.deepEqual(r.insights.map(x => x.key).sort(), I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort());
+    // Delete the via: its ring insight goes.
+    const v = doc.items.pop();
+    r = run(v);
+    assert.equal(r.mode, "incremental");
+    assert.ok(!r.insights.some(x => x.check === "ringMin"));
+    const rebuilt = I.engine();
+    drain(rebuilt.update(p, doc, defs, null, {prefs: false, checks}));
+    const cells = engine => { const x = engine.indexes(doc.id); return [[...x.cells].sort((a, b) => a[0] < b[0] ? -1 : 1), x.big, [...x.boxes].sort()]; };
+    assert.deepEqual(cells(e), cells(rebuilt), "moves and deletions leave exactly the occupied cells of a fresh index");
+    // Nothing changed: no work.
+    r = run();
+    assert.equal(r.mode, "none");
+    // A journal that starts over cannot say what changed: everything runs.
+    U.reset(); U.mark(p); U.prime();
+    r = run();
+    assert.equal(r.mode, "full"); assert.equal(r.why, "journal");
+  } finally { U.reset(); }
 });
 
 test("headless list_insights and Messages rows", () => {
@@ -706,12 +801,15 @@ test("cost on the 25.6k-object board: full run and an incremental edit", () => {
   d.items.push(poly("GND", "Inner 1", rect(0, 0, 368, 275)), poly("VCC", "Inner 2", rect(0, 0, 368, 275)));
   const p = {format: "atrium", version: 1, name: "Bench", library: WaffleParts.catalogue, documents: [d]}, bd = new Map(WaffleParts.catalogue.map(x => [x.id, x]));
   const e = I.engine(), checks = I.checks("pcb").filter(c => !c.heavy).map(c => c.id);
-  let t0 = now(), it = e.update(p, d, bd, {from: null, to: 1, ids: null, items: null}, {prefs: false, checks}), r = it.next(), worst = 0, last = now();
+  U.reset(); U.mark(p); U.prime();
+  let t0 = now(), it = e.update(p, d, bd, {store: U}, {prefs: false, checks}), r = it.next(), worst = 0, last = now();
   while (!r.done) { const t = now(); worst = Math.max(worst, t - last); r = it.next(); last = now(); }
   const full = now() - t0;
   const tr = d.items.find(i => i.kind === "track"); tr.points[1] = [tr.points[1][0], tr.points[1][1] - .2];
-  t0 = now(); it = e.update(p, d, bd, {from: 1, to: 2, ids: new Set([tr.id]), items: new Map([[tr.id, tr]])}, {prefs: false, checks}); r = it.next(); while (!r.done) r = it.next();
+  U.record(p, {doc: d, items: [tr]});
+  t0 = now(); it = e.update(p, d, bd, {store: U}, {prefs: false, checks}); r = it.next(); while (!r.done) r = it.next();
   const inc = now() - t0;
+  U.reset();
   console.log("  ran: " + JSON.stringify(r.value.ran));
   console.log("  25.6k board: full " + full.toFixed(0) + " ms (" + r.value.insights.length + " insights), incremental " + inc.toFixed(1) + " ms");
   assert.equal(r.value.mode, "incremental");
@@ -727,22 +825,28 @@ test("engine: heavy checks an Efficiency-mode pass skips are owed and re-run by 
   const p = project(doc), e = I.engine(), checks = ["testHeavyThin", "acuteAngle"];
   const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
   const keys = r => r.insights.map(x => x.key).sort(), full = () => I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort();
-  let r = drain(e.update(p, doc, defs, {from: null, to: 1, ids: null, items: null}, {prefs: false, checks, skipHeavy: true}));
-  assert.deepEqual(keys(r), full(), "a first pass runs heavy checks too");
-  assert.deepEqual(r.owed, []);
-  a.width = .1;
-  r = drain(e.update(p, doc, defs, {from: 1, to: 2, ids: new Set([a.id]), items: new Map([[a.id, a]])}, {prefs: false, checks, skipHeavy: true}));
-  assert.equal(r.mode, "incremental"); assert.deepEqual(r.owed, ["testHeavyThin"], "the skipped heavy check is owed");
-  assert.equal(r.insights.filter(x => x.check === "testHeavyThin").length, 1, "until then its result is the cached one");
-  // Nothing changed since: an Efficiency-mode pass still owes it; the heavy pass runs it whole.
-  r = drain(e.update(p, doc, defs, {from: 2, to: 2, ids: new Set(), items: new Map()}, {prefs: false, checks, skipHeavy: true}));
-  assert.equal(r.mode, "none"); assert.deepEqual(r.owed, ["testHeavyThin"]);
-  r = drain(e.update(p, doc, defs, {from: 2, to: 2, ids: new Set(), items: new Map()}, {prefs: false, checks}));
-  assert.equal(r.mode, "incremental"); assert.deepEqual(r.ran.map(x => x.id), ["testHeavyThin"], "only the owed check runs");
-  assert.deepEqual(keys(r), full(), "the heavy pass catches up with a full run");
-  assert.deepEqual(r.owed, []); assert.equal(e.state(doc.id).owed.size, 0);
-  r = drain(e.update(p, doc, defs, {from: 2, to: 2, ids: new Set(), items: new Map()}, {prefs: false, checks}));
-  assert.equal(r.mode, "none", "and then nothing runs");
+  // The engine reads the undo journal, where the edit is recorded.
+  const pass = skipHeavy => drain(e.update(p, doc, defs, {store: U}, {prefs: false, checks, ...(skipHeavy && {skipHeavy})}));
+  U.reset(); U.mark(p); U.prime();
+  try {
+    let r = pass(true);
+    assert.deepEqual(keys(r), full(), "a first pass runs heavy checks too");
+    assert.deepEqual(r.owed, []);
+    a.width = .1;
+    U.record(p, {doc, items: [a]});
+    r = pass(true);
+    assert.equal(r.mode, "incremental"); assert.deepEqual(r.owed, ["testHeavyThin"], "the skipped heavy check is owed");
+    assert.equal(r.insights.filter(x => x.check === "testHeavyThin").length, 1, "until then its result is the cached one");
+    // Nothing changed since: an Efficiency-mode pass still owes it; the heavy pass runs it whole.
+    r = pass(true);
+    assert.equal(r.mode, "none"); assert.deepEqual(r.owed, ["testHeavyThin"]);
+    r = pass();
+    assert.equal(r.mode, "incremental"); assert.deepEqual(r.ran.map(x => x.id), ["testHeavyThin"], "only the owed check runs");
+    assert.deepEqual(keys(r), full(), "the heavy pass catches up with a full run");
+    assert.deepEqual(r.owed, []); assert.equal(e.state(doc.id).owed.size, 0);
+    r = pass();
+    assert.equal(r.mode, "none", "and then nothing runs");
+  } finally { U.reset(); }
 });
 
 console.log(passed + " insight tests passed");

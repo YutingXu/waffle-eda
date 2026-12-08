@@ -54,13 +54,13 @@ edit(()=>{s.sourceName="Imported.SchDoc";},{doc:s,items:[]}); check("source net 
 const sym=project.documents[0].items.find(i=>i.kind==="sheetsymbol");
 edit(()=>{sym.sheet=stable.id; sym.entries[0].name="NEW_PORT";},{doc:project.documents[0],items:[sym]}); check("rewire hierarchy");
 const beforeScope=A.sheetEntry(project,stable,defs);
-edit(()=>{project.rules.list.find(x=>x.type==="ercNetScope").netScope="global";},[]); check("net scope");
+edit(()=>{project.rules.list.find(x=>x.type==="ercNetScope").netScope="global";},[{fields:["rules"]}]); check("net scope");
 assert.equal(A.sheetEntry(project,stable,defs),beforeScope,"a project net scope reuses local geometry");
 edit(()=>{project.multichannel={naming:"custom",template:"{ref}_{n}"};},[]); check("instance naming");
 const board=project.documents.find(d=>d.kind==="pcb");
 edit(()=>{project.rules.list.push({id:"scoped",type:"ercSinglePinNets",enabled:true,priority:1,where:"schematic",severity:"off",
-  scope:{kind:"componentclass",value:"selected"}});board.componentClasses={selected:[]};},[]);
-edit(()=>{board.componentClasses.selected.push(part.ref);},{doc:board,items:[]});check("board class membership");
+  scope:{kind:"componentclass",value:"selected"}});board.componentClasses={selected:[]};},[{fields:["rules"]},{doc:board,items:[]}]);
+edit(()=>{board.componentClasses.selected.push(part.ref);},{doc:board,fields:["componentClasses"]});check("board class membership");
 const cachedMessages=E.run(project,{cache,time:new Date(1000)}).messages;
 assert.ok(cachedMessages.every(m=>m.time.getTime()===1000),"a new compilation dates every finding");
 const def=defs.get(part.def), beforePin=A.sheetEntry(project,s,defs);
@@ -95,18 +95,17 @@ const previous=project;
 edit(()=>{project=A.clone(project);project.documents.find(d=>d.id===s.id).items.find(i=>i.id===label.id).text="REPLACED";});
 check("replacement with reused ids");assert.equal(A.sheetEntry(project,previous.documents[0],defs),null);
 go(-1);check("undo replacement");go(1);check("redo replacement");
-const engine=I.engine(), current=sheet(ids[2]), checkOpts={prefs:false,checks:["singlePin","netTypo"],outer:U.outer(),sheetChanged:()=>false};
-const first=U.recordedChanges(current), initial=engine.update(project,current,defs,{from:null,to:first.seq,ids:null},checkOpts);
+const engine=I.engine(), current=sheet(ids[2]), checkOpts={prefs:false,checks:["singlePin","netTypo"],sheetChanged:()=>false}, journal={store:U,settle:false};
+const first=U.recordedChanges(current), initial=engine.update(project,current,defs,journal,checkOpts);
 while (!initial.next().done) {}
 const old=engine.state(current.id), onSheet=current.items.find(i=>i.kind==="netlabel");
 edit(()=>{onSheet.text="INTERRUPTED";},{doc:current,items:[onSheet]});
-const delta=U.recordedChanges(current,first.seq), hint={...delta,from:first.seq,to:delta.seq};
-const interrupted=engine.update(project,current,defs,hint,checkOpts);
+const interrupted=engine.update(project,current,defs,journal,checkOpts);
 let chunk;
 do {chunk=interrupted.next();} while(!chunk.done&&chunk.value.phase!=="check");
 assert.ok(!chunk.done);interrupted.return();
 assert.equal(engine.state(current.id),old);assert.equal(old.at,first.seq);
-const done=engine.update(project,current,defs,hint,checkOpts);while(!done.next().done) {}
+const done=engine.update(project,current,defs,journal,checkOpts);while(!done.next().done) {}
 const freshProject=A.clone(project);
 const fresh=I.analyze(freshProject,freshProject.documents.find(d=>d.id===current.id),definitions(freshProject),checkOpts).insights;
 assert.deepEqual(engine.list(current.id).map(i=>i.key),fresh.map(i=>i.key));

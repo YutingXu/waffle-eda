@@ -119,7 +119,7 @@ globalThis.WaffleThermalView = (() => {
     const next = TH().normalize(setup);
     if (JSON.stringify(next) === JSON.stringify(TH().read(doc)) && doc.thermal) return;
     if (!doc.thermal && JSON.stringify(next) === JSON.stringify(TH().normalize({}))) return;   // defaults: nothing to store
-    try { H.edit(() => { TH().write(doc, next); }); } catch (e) { H.info?.(e.message); }
+    try { H.edit(() => { TH().write(doc, next); }, undefined, [{doc, items: [], fields: ["thermal"]}]); } catch (e) { H.info?.(e.message); }
   }
   function paint() {
     if (!ui) return;

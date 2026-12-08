@@ -58,7 +58,7 @@
 .rules-editor fieldset { border: 0; margin: var(--s-12) 0 var(--s-8); padding: 0; min-width: 0; }
 .rules-editor legend { width: 100%; padding: 0 0 var(--s-4); margin-bottom: var(--s-6); border-bottom: 1px solid var(--line); font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--head-ink); }
 .rules-scope-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 4px 0 8px; }
-.rules-scope-row select { min-width: 160px; }
+.rules-scope-row > select { min-width: 160px; }
 .rules-query { display: block; font: var(--fs-11)/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
 td .rules-query { display: inline; }
 .rules-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; align-items: center; }

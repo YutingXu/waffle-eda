@@ -1039,23 +1039,97 @@ globalThis.WaffleRouter = (() => {
     while (Math.ceil((x1 - x0) / cs) * Math.ceil((y1 - y0) / cs) > 4e6) cs *= 1.5;
     const G = {ox:x0, oy:y0, cs, nx:Math.max(1, Math.ceil((x1 - x0) / cs)), ny:Math.max(1, Math.ceil((y1 - y0) / cs))};
     const cells = G.nx * G.ny, start = new Int32Array(cells + 1);
+    // One pass over the features lists their cells (feature order); the cells' lists are then filled in
+    // that order.
+    let cellOf = new Int32Array(Math.max(1024, n * 2)), byF = new Int32Array(n + 1), m = 0;
     for (let f = 0; f < n; f++) {
       const k = featureBand(W, G, f), rb = W.rb;
-      for (let i = 0; i < k; i += 3) for (let c = rb[i + 1], base = rb[i] * G.nx; c <= rb[i + 2]; c++) start[base + c + 1]++;
+      byF[f] = m;
+      for (let i = 0; i < k; i += 3) for (let c = rb[i + 1], base = rb[i] * G.nx; c <= rb[i + 2]; c++) {
+        if (m >= cellOf.length) { const q = new Int32Array(cellOf.length * 2); q.set(cellOf); cellOf = q; }
+        cellOf[m++] = base + c; start[base + c + 1]++;
+      }
     }
+    byF[n] = m;
     for (let i = 0; i < cells; i++) start[i + 1] += start[i];
     const refs = new Int32Array(start[cells]), fill = start.slice(0, cells);
-    for (let f = 0; f < n; f++) {
-      const k = featureBand(W, G, f), rb = W.rb;
-      for (let i = 0; i < k; i += 3) for (let c = rb[i + 1], base = rb[i] * G.nx; c <= rb[i + 2]; c++) refs[fill[base + c]++] = f;
-    }
+    for (let f = 0; f < n; f++) for (let j = byF[f], e = byF[f + 1]; j < e; j++) refs[fill[cellOf[j]]++] = f;
     G.start = start; G.refs = refs; W.grid = G;
   }
-  function buildWorld(board, defs, holes) {
+  // A world is built afresh for each drag (a drag takes its world, and a world patched after edits lists
+  // features in another order). The last world built for a board is kept as a template, with the journal
+  // version it was built at: a new world copies the features of the objects the journal says are unchanged
+  // since, in the board's order, and adds only the others anew. Net ids are given in the order a build from
+  // scratch gives them (an object's net names are asked again in the order it asked them), so the world is
+  // the one a build from scratch makes, feature for feature.
+  const templates = new WeakMap();
+  function templateFor(board, defs, holes, v) {
+    const T = v && templates.get(board), journal = globalThis.WaffleUndoStore;
+    if (!T || T.defs !== defs || T.holes !== holes || !sameWorldDependencies(T.v, v) || T.W.board !== board || !journal?.orderedItemChanges) return null;
+    if (T.v.items === v.items && T.v.seq === v.seq) return {T, changed: new Set()};
+    const ordered = journal.orderedItemChanges(board, T.v.seq, id => T.W.itemOwners.has(id));
+    return ordered ? {T, changed: ordered.change.ids} : null;
+  }
+  // Copies the features of an unchanged object (owners T.W.owners[a..b)) from the template; false when the
+  // template's owners are not this object's.
+  function copyItem(W, TW, it, a, b, asked) {
+    for (let i = a; i < b; i++) { const r = TW.owners[i]; if ((r.parent || r.item) !== it) return false; }
+    const first = W.owners.length;
+    if (asked) for (const name of asked) W.nid(name);
+    for (let i = a; i < b; i++) {
+      const r = TW.owners[i], o = W.owners.length, net = r.net >= 0 ? W.nid(TW.netNames[r.net]) : r.net;
+      const rec = {...r, first: W.n};
+      rec.net = net;
+      W.owners.push(rec);
+      for (let g = r.first, e = g + r.count; g < e; g++) {
+        if (W.n >= W.cap) W.grow();
+        const f = W.n++, k = TW.kind[g], gn = TW.net[g];
+        W.kind[f] = k; W.ax[f] = TW.ax[g]; W.ay[f] = TW.ay[g]; W.bx[f] = TW.bx[g]; W.by[f] = TW.by[g]; W.r[f] = TW.r[g];
+        W.x0[f] = TW.x0[g]; W.y0[f] = TW.y0[g]; W.x1[f] = TW.x1[g]; W.y1[f] = TW.y1[g]; W.lo[f] = TW.lo[g]; W.hi[f] = TW.hi[g];
+        W.net[f] = gn === r.net ? net : gn >= 0 ? W.nid(TW.netNames[gn]) : gn; W.own[f] = o; W.dead[f] = 0; W.stamp[f] = 0;
+        if (k === 1) {
+          const len = TW.plen[g] * 2, from = TW.poff[g];
+          while (W.pn + len > W.pcap) { const q = new Float64Array(W.pcap * 2); q.set(W.pv); W.pv = q; W.pcap *= 2; }
+          W.poff[f] = W.pn; W.plen[f] = TW.plen[g];
+          const pv = W.pv, tv = TW.pv, at = W.pn;
+          for (let j = 0; j < len; j++) pv[at + j] = tv[from + j];
+          W.pn += len;
+        }
+        if (TW.r[g] > W.maxR) W.maxR = TW.r[g];
+      }
+      if (rec.kind === "keepout" && rec.item.keepoutRestrictions != null && rec.item.keepoutRestrictions !== 31) W.restrictedKeepouts = true;
+      if (!r.parent && it.id != null) W.ownerById.set(it.id, o);
+    }
+    W.itemOwners.set(it.id, [first, W.owners.length]);
+    return true;
+  }
+  function buildWorld(board, defs, holes, v = null) {
     const t0 = now(), W = createWorld();
     W.board = board; W.defs = defs; W.holes = holes;
     W.padCopper = () => W.copperKeys ??= globalThis.WaffleStackup?.copperLayers(W.board,W.defs) || ["Top","Bottom"];
-    for (const it of board.items || []) addBoardItem(W, it, defs);
+    // The net names each object asks for when it is added, where they are not those of its owners in order
+    // (an owner that came to no feature), for the next build from this world (copyItem).
+    const asked = new Map(), log = [], nid = W.nid;
+    if (v) W.nid = name => { if (name) log.push(name); return nid(name); };
+    // (An id two objects bear names the last one's owners: its objects are added anew.)
+    const from = templateFor(board, defs, holes, v), twins = v && new Set();
+    let copied = 0;
+    for (const it of board.items || []) {
+      const id = it.id, twin = id != null && W.itemOwners.has(id);
+      if (twin && twins) twins.add(id);
+      const range = from && id != null && !twin && !from.changed.has(id) && !from.T.twins.has(id) ? from.T.W.itemOwners.get(id) : null;
+      log.length = 0;
+      if (range && copyItem(W, from.T.W, it, range[0], range[1], from.T.asked.get(id))) { copied++; if (from.T.asked.has(id)) asked.set(id, from.T.asked.get(id)); continue; }
+      const o0 = W.owners.length;
+      addBoardItem(W, it, defs);
+      if (v && id != null && log.length) {
+        let k = 0, same = true;
+        for (let o = o0; o < W.owners.length && same; o++) { const n = W.owners[o].net; if (n >= 0) same = W.netNames[n] === log[k++]; }
+        if (!same || k !== log.length) asked.set(id, log.slice());
+      }
+    }
+    W.nid = nid;
+    W.copied = copied;
     const ol = board.outline;
     if (Array.isArray(ol) && ol.length >= 3) {
       const o = W.owners.length; W.owners.push({item:null, kind:"outline", first:W.n, count:0, movable:false, net:OUTLINE});
@@ -1076,6 +1150,7 @@ globalThis.WaffleRouter = (() => {
     buildGrid(W);
     W.buildMs = now() - t0;
     W.scene = createScene(W);
+    if (v) templates.set(board, {W, v, defs, holes, asked, twins});
     return W;
   }
   // Persistent additions after the build use a hashed overflow grid.
@@ -1977,11 +2052,13 @@ globalThis.WaffleRouter = (() => {
   // The editor calls this just after the Undo mark, before the first translation.
   // A drag masks and appends features, so give it exclusive ownership of the world.
   function takeDragWorld(board, defs, o) {
-    const c = worlds.get(board);
-    // A patched world may enumerate contacts in a different order from a fresh one.
-    if (!c?.v || c.defs !== defs || c.items !== board.items || c.count !== board.items.length || c.revision !== o.revision || c.W.hullEpoch || c.W.scene.dirty) return;
-    const v = globalThis.WaffleUndoStore?.documentVersions?.(board, o.project, true);
-    if (!sameWorldDependencies(c.v, v) || c.v.items !== v.items || c.W.holes !== !!rulesFor(board, o.rules, o.project, defs).holes) return;
+    const c = worlds.get(board), v = globalThis.WaffleUndoStore?.documentVersions?.(board, o.project, true);
+    if (!v) return;
+    const holes = !!rulesFor(board, o.rules, o.project, defs).holes;
+    // A patched world may enumerate contacts in a different order from a fresh one: the drag then has a
+    // fresh one, made from the last world built (buildWorld), at the cost of what changed since.
+    if (!c?.v || c.defs !== defs || c.items !== board.items || c.count !== board.items.length || c.revision !== o.revision || c.W.hullEpoch || c.W.scene.dirty ||
+        !sameWorldDependencies(c.v, v) || c.v.items !== v.items || c.W.holes !== holes) return templates.has(board) ? buildWorld(board, defs, holes, v) : undefined;
     worlds.delete(board);
     return c.W;
   }
@@ -2007,7 +2084,7 @@ globalThis.WaffleRouter = (() => {
         c.W.scene.reset(); return c.W;
       }
     }
-    const W = buildWorld(board, defs, holes);
+    const W = buildWorld(board, defs, holes, v);
     worlds.set(board, {W, defs, v, revision:o.revision, items:board.items, count:board.items.length});
     return W;
   }
@@ -2040,16 +2117,20 @@ globalThis.WaffleRouter = (() => {
     else persistFeatures(W, from);
     W.hullEpoch = (W.hullEpoch || 0) + 1;
   }
+  // What applying a plan changes, for the edit that applies it (the undo journal's hint): the objects it
+  // modifies (the list apply() filled, else their ids), the ids it removes and the objects it adds.
+  const planHint = (board, plan, touched) => [{doc: board, items: [...(touched || (plan?.modify || []).map(m => m.id)), ...(plan?.remove || []), ...(plan?.add || [])].filter(x => x && (typeof x === "string" || typeof x === "object"))}];
   // Applies an edit plan to the board items. The undo hint can collect in-place changes here;
   // the journal records insertions and removals from the array itself.
   function apply(board, plan, touched) {
     const modify = plan.modify || [];
     if (modify.length) {
-      const byId = new Map();
+      const byId = new Map(), U = globalThis.WaffleUndoStore;
       for (const m of modify) byId.set(m.id, null);
-      // Resolve only the requested IDs against the destination array, preserving the
-      // last match when a board contains repeated IDs.
+      // Resolve only the requested IDs: by the places the undo journal keeps for them, else against the
+      // destination array, preserving the last match when a board contains repeated IDs.
       let pending = byId.size;
+      if (U?.placeOf && pending <= 64) for (const id of byId.keys()) { const i = U.placeOf(board, id); if (i >= 0) { byId.set(id, board.items[i]); pending--; } }
       for (let i = board.items.length - 1; i >= 0 && pending; i--) {
         const it = board.items[i];
         if (byId.get(it.id) !== null) continue;
@@ -2062,7 +2143,10 @@ globalThis.WaffleRouter = (() => {
         touched?.push(it);
       }
     }
-    if (plan.remove?.length) { const gone = new Set(plan.remove); board.items = board.items.filter(it => !gone.has(it.id)); }
+    if (plan.remove?.length) {
+      const gone = new Set(plan.remove);
+      if (globalThis.Waffle?.takeItems) Waffle.takeItems(board, gone); else board.items = board.items.filter(it => !gone.has(it.id));
+    }
     for (const it of plan.add || []) board.items.push(it);
     return board;
   }
@@ -4434,6 +4518,6 @@ globalThis.WaffleRouter = (() => {
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
     hdiRuleHints, staggerDirs, offsetPoint, placeSpan, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
     boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
-  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, routingLayers, dragSession, slideSession, slideRefusal, tabs,
+  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, planHint, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, routingLayers, dragSession, slideSession, slideRefusal, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, slideStatusNames:SLIDE_STATUS, core});
 })();

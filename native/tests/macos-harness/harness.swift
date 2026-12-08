@@ -695,6 +695,59 @@ extension Desktop {
         log(cleared, "the first native Save retires the imported state and its banner")
         w.window.performClose(nil)
         await pause(0.3)
+
+        // Issue #240: two concurrent openRecent(..., {activate:true}) calls for one imported .PrjPcb
+        // leave a single window instead of spawning a duplicate while the import is still in flight.
+        // Test 1: from a window that already has a project open (deduplicates via incoming).
+        let recentPath = canon(folder.appendingPathComponent(manifest))
+        let beforeRecent = Set(NSApp.windows.compactMap { $0.delegate as? Desktop }.map { ObjectIdentifier($0) })
+        let recentPair = await js("""
+            const [a, b] = await Promise.all([
+                WaffleHost.openRecent({path}, {activate:true}),
+                WaffleHost.openRecent({path}, {activate:true})
+            ]);
+            return [a.length, b.length];
+            """, ["path": recentPath]) as? [Int]
+        var recentOpened: [Desktop] = []
+        let recentReady = await until(30) {
+            recentOpened = NSApp.windows.compactMap { $0.delegate as? Desktop }.filter { !beforeRecent.contains(ObjectIdentifier($0)) }
+            guard recentOpened.count == 1, let win = recentOpened.first, win.web != nil, !win.web.isLoading else { return false }
+            return await Harness(win).truthy("return !!globalThis.WaffleNavHost && !WaffleNavHost.isStarter()")
+        }
+        await pause(0.5)
+        recentOpened = NSApp.windows.compactMap { $0.delegate as? Desktop }.filter { !beforeRecent.contains(ObjectIdentifier($0)) }
+        log(recentReady && recentOpened.count == 1 && recentPair == [0, 0],
+            "two openRecent(activate:true) calls for one imported Altium project open one window",
+            ["count": recentOpened.count, "pair": recentPair as Any])
+        for extra in recentOpened { extra.window.performClose(nil) }
+        await pause(0.3)
+
+        // Test 2: from a fresh starter window (hasProject == false, deduplicates via openingProjectPath).
+        let starter = Desktop()
+        starter.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        let starterHarness = Harness(starter)
+        let starterLoaded = await until(15) {
+            guard starter.web != nil, !starter.web.isLoading else { return false }
+            return await starterHarness.truthy("return !!globalThis.WaffleNavHost && WaffleNavHost.isStarter()")
+        }
+        let beforeStarterOpen = Set(NSApp.windows.compactMap { $0.delegate as? Desktop }.map { ObjectIdentifier($0) })
+        let starterPair = starterLoaded ? await starterHarness.js("""
+            const [a, b] = await Promise.all([
+                WaffleHost.openRecent({path}, {activate:true}),
+                WaffleHost.openRecent({path}, {activate:true})
+            ]);
+            if (a.length) await WaffleNavHost.openFiles(a);
+            return [a.length, b.length];
+            """, ["path": recentPath]) as? [Int] : nil
+        await pause(0.5)
+        let starterExtra = NSApp.windows.compactMap { $0.delegate as? Desktop }.filter { !beforeStarterOpen.contains(ObjectIdentifier($0)) }
+        let starterImported = await starterHarness.truthy("return !!globalThis.WaffleNavHost && !WaffleNavHost.isStarter()")
+        log(starterLoaded && starterImported && starterExtra.isEmpty && (starterPair?.first ?? 0) > 0 && starterPair?.last == 0,
+            "two concurrent openRecent(activate:true) calls from a starter window keep one window via openingProjectPath",
+            ["extra": starterExtra.count, "pair": starterPair as Any])
+        for extra in starterExtra { extra.window.performClose(nil) }
+        starter.window.performClose(nil)
+        await pause(0.3)
     }
 
     func editForeignLabel(_ name: String) async -> Bool {

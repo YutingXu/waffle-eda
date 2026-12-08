@@ -441,6 +441,9 @@ globalThis.WaffleProposal = (() => {
 
   // Apply a version 2 proposal, or the operations whose indexes are in
   // `options.select`. Structural and chosen field guards are checked before any write.
+  // options.touch(owner, items, fields) is told what each operation writes: objects of a document
+  // (changed, added or removed), fields of a document or of the project (owner is p), or library
+  // definitions (owner null; items: the definitions changed, added or removed).
   function apply(p, proposal, options = {}) {
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
@@ -457,15 +460,19 @@ globalThis.WaffleProposal = (() => {
         const owner = o.target === "project" ? p : o.target === "document" ? docs.get(o.id) : o.target === "library" ? lib.get(o.id) : items.get(o.id).i;
         write(owner, o.path, o);
         if (o.target === "item") options.touch?.(items.get(o.id).d, [owner]);
-        if (o.target === "library") options.touch?.(null);
+        else if (o.target === "library") options.touch?.(null, [owner]);
+        else options.touch?.(owner, [], [String(o.path[0])]);
       } else if (o.target === "item") {
         const d = docs.get(o.document);
-        if (o.op === "add") after(d.items, o.after_id, clone(o.value));
-        else d.items.splice(d.items.findIndex(i => i.id === o.id), 1);
+        if (o.op === "add") { const v = clone(o.value); after(d.items, o.after_id, v); options.touch?.(d, [v]); }
+        else options.touch?.(d, d.items.splice(d.items.findIndex(i => i.id === o.id), 1));
       } else {
         const list = o.target === "document" ? p.documents : p.library;
-        if (o.op === "add") { const v = clone(o.value); after(list, o.after_id, v); (o.target === "document" ? docs : lib).set(v.id, v); }
-        else list.splice(list.findIndex(x => x.id === o.id), 1);
+        let changed;
+        if (o.op === "add") { const v = clone(o.value); after(list, o.after_id, v); (o.target === "document" ? docs : lib).set(v.id, v); changed = [v]; }
+        else changed = list.splice(list.findIndex(x => x.id === o.id), 1);
+        // (A document that comes or goes is seen in the project's list of documents.)
+        if (o.target === "library") options.touch?.(null, changed);
       }
     }
     return count;
@@ -526,12 +533,17 @@ globalThis.WaffleProposal = (() => {
         if (!byDoc.has(d)) byDoc.set(d, []);
         byDoc.get(d).push(i);
       }
-      // Undo tracks document fields separately. Keep the exact item changes
-      // even when validation had to check the whole document.
-      for (const doc of docs.keys()) if (!byDoc.has(doc)) byDoc.set(doc, []);
+      // The declaration names the exact items changed and each field a document or the project has set.
+      const fields = new Map([[p, new Set()]]);
+      for (const op of proposal.ops) if (op.target !== "item") {
+        const owner = ownerOf(op);
+        if (!fields.has(owner)) fields.set(owner, new Set());
+        fields.get(owner).add(String(op.path[0]));
+        if (owner !== p && !byDoc.has(owner)) byDoc.set(owner, []);
+      }
       return edit(() => {
         for (const op of proposal.ops) write(ownerOf(op), op.path, op);
-      }, [...byDoc].map(([doc,items]) => ({doc,items})), footprint(proposal));
+      }, [...[...byDoc].map(([doc,items]) => fields.has(doc) ? {doc,items,fields:[...fields.get(doc)]} : {doc,items}), {fields:[...fields.get(p)]}], footprint(proposal));
     }};
   }
 
@@ -665,19 +677,25 @@ globalThis.WaffleProposal = (() => {
     }
     if (options.validateOnly) return 0;
     let count = 0;
-    const byDoc = new Map();
-    let library = false, unknown = false;
-    function touch(doc, items) {
-      if (!doc) { library = true; return; }
+    const byDoc = new Map(), fields = new Map([[p, new Set()]]);
+    let library = null, unknown = false;
+    function touch(doc, items, names) {
+      // The library: the definitions named, or the library as a whole when none are.
+      if (!doc) { if (!items) library = true; else if (library !== true) (library ??= []).push(...items); return; }
       if (!items) { unknown = true; return; }
+      if (names) { if (!fields.has(doc)) fields.set(doc, new Set()); for (const k of names) fields.get(doc).add(k); }
+      if (doc === p) return;
       if (!byDoc.has(doc)) byDoc.set(doc, new Set());
       for (const item of items) byDoc.get(doc).add(item);
     }
-    // Structural writes are recorded by identity. Collect only live, selected in-place changes.
+    // What the edit declares to the undo journal: the objects each operation changed, added or removed,
+    // the fields it set on a document or on the project, and the library definitions. The project's entry is always
+    // there (with no field when none is set), so the declaration never reads as one that names nothing.
     const scope = footprint(proposal, select);
     if (trialItems) scope.items = [...trialItems];
     const accepted = edit(() => { count = once(p, touch); if (validate) validate(p); }, undefined,
-      () => unknown ? undefined : [...[...byDoc].map(([doc, items]) => ({doc, items})), ...(library ? [{library:true}] : [])],
+      () => unknown ? undefined : [...[...byDoc].map(([doc, items]) => fields.has(doc) ? {doc, items: [...items], fields: [...fields.get(doc)]} : {doc, items: [...items]}),
+        ...(library ? [{library}] : []), {fields: [...fields.get(p)]}],
       scope);
     return accepted === false ? 0 : count;
   }

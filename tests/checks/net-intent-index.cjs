@@ -231,6 +231,31 @@ test("netless board edits preserve the merged facts with a complete journal", ()
   } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
 });
 
+test("shape: kept while an edit only adds to or takes from named nets; a new or gone name, a pin or a two-pin part changes it", () => {
+  // The conventions and the creepage voltages are kept while F.shape is; what they read must move it.
+  const D = design([{def:"two",ref:"R1",nets:["+48V","GND"]}]), file = require("../support/app-source-paths.cjs").appFile("undo-store.js");
+  delete require.cache[require.resolve(file)]; require(file);
+  const U = globalThis.WaffleUndoStore, project = D.p, board = D.pcb;
+  const edit = fn => { U.mark(project); fn(); U.touch(project); U.sync(project); return X.facts(project); };
+  const t = (id, net, y) => ({id, kind: "track", layer: "Top", width: .2, net, points: [[2, y], [10, y]]});
+  const part = {id: "bp1", kind: "part", def: "conn", ref: "J1", value: "", x: 0, y: 0, angle: 0, pinNets: {"1": "SA", "2": "SB", "3": "SC"}};
+  U.reset(); U.touch(project); U.sync(project);
+  try {
+    let F = edit(() => board.items.push(t("a", "SA", 1), t("b", "SB", 2), t("c", "SC", 3), t("d", "SD", 4), part)), shape = F.shape;
+    const same = (G, why) => { assert.notEqual(G, F, why + ": new facts"); assert.equal(G.shape, shape, why + ": the same shape"); F = G; };
+    const moved = (G, why) => { assert.notEqual(G.shape, shape, why + ": a new shape"); F = G; shape = G.shape; };
+    same(edit(() => board.items.push(t("a2", "SA", 5))), "a track on a named net");
+    same(edit(() => board.items.splice(board.items.findIndex(i => i.id === "a2"), 1)), "a track taken from a net still named");
+    moved(edit(() => board.items.push(t("e", "SE", 6))), "a track on a new net");
+    moved(edit(() => board.items.splice(board.items.findIndex(i => i.id === "e"), 1)), "the last track of a net taken");
+    moved(edit(() => { part.pinNets = {"1": "SD", "2": "SB", "3": "SC"}; }), "a pin moved to a named net (SA keeps its track)");
+    assert.deepEqual([...F.names.keys()].sort(), ["+48V", "GND", "SA", "SB", "SC", "SD"].filter(n => F.names.has(n)).sort(), "no name came or went");
+    moved(edit(() => { part.value = "inlet"; }), "a part's value");
+    const r = {id: "bp2", kind: "part", def: "two", ref: "R9", value: "", x: 0, y: 0, angle: 0, pinNets: {"1": "SA", "2": "SB"}};
+    moved(edit(() => board.items.push(r)), "a two-pin part on named nets");
+    assert.equal(edit(() => { r.x = 5; }), F, "a part moved: the facts are kept");
+  } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
+});
 test("MCP: conventions and completion read as the Naming view does", () => {
   const D = design([], {labels: ["3V3", "1V8", "2V5", "1V2", "5V0", "USB_DP"]});
   const H = {project: () => D.p};

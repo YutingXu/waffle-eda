@@ -116,18 +116,17 @@ globalThis.WaffleDRCMarkers = (() => {
   function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, publication = null, focused = null} = {}, eligibility = null) {
     return rowViews(rowsOf(doc, defs, list, rev, preview, publication), {hidden, selectable, view, publication, focused}, eligibility);
   }
-  function rowViews(entry, {hidden, selectable, view, publication, focused = null}, eligibility, members = null) {
+  // views: a pane's resolved rows (eligibilityFor), by row object.
+  function rowViews(entry, {hidden, selectable, view, publication, focused = null}, views, members = null) {
     const out = [];
     if (!entry) return out;
-    let cached = eligibility?.get(entry);
-    if (eligibility && !cached) eligibility.set(entry, cached = []);
     for (let i = 0; i < entry.rows.length; i++) {
       const r = entry.rows[i];
       if (!r || listedOut(r.v, focused) || !(members ? members(r, i) : reaches(r.box, view))) continue;
-      let row = cached?.[i];
+      let row = views?.get(r);
       if (row === undefined) {
         row = rowView(r, hidden, selectable, !!publication);
-        if (cached) cached[i] = row;
+        views?.set(r, row);
       }
       if (row) out.push(row);
     }
@@ -299,15 +298,27 @@ globalThis.WaffleDRCMarkers = (() => {
     try { return R().units.format(v.actual, unit, true); } catch { return v.actual.toFixed(3) + " mm"; }
   }
   const LOD_ROWS = 250, PADDING = P.MAX * 4 + 12;
-  // Camera moves keep layer and selection eligibility. Cache it against the publication, journal and
-  // pane filters. Within that snapshot, resolve newly exposed rows only when their world bounds reach
-  // the current viewport. The exact scale and viewport still decide every cell winner and draw order.
+  // Layer and selection eligibility, kept against the pane's filters. A row's view is resolved once for
+  // its row object: rowsOf replaces the row of a finding whose objects an edit touched, and a new
+  // publication carries the rows it kept, so an edit or a DRC reply resolves only the rows it changed.
+  // Newly exposed rows are resolved only when their world bounds reach the current viewport. The exact
+  // scale and viewport still decide every cell winner and draw order.
   const paneEligibility = new WeakMap();
-  function eligibilityFor(canvas, stamp) {
+  function eligibilityFor(canvas, stamp, doc, seq) {
     if (!canvas || !stamp) return null;
     const old = paneEligibility.get(canvas);
-    if (old?.stamp.length === stamp.length && stamp.every((v, i) => v === old.stamp[i])) return old;
-    const state = {stamp, rows: new WeakMap(), allowed: new Map()};
+    if (old?.stamp.length === stamp.length && stamp.every((v, i) => v === old.stamp[i])) {
+      if (old.seq !== seq) {
+        // An object the journal recorded may now answer the pane's filter differently: forget its
+        // answer, or every answer when the journal cannot say which objects changed.
+        const changed = old.seq != null && seq != null ? globalThis.WaffleUndoStore?.recordedChanges?.(doc, old.seq) : null;
+        if (changed?.ids && changed.items) for (const id of changed.ids) { const item = changed.items.get(id); if (item) old.allowed.delete(item); }
+        else old.allowed = new WeakMap();
+        old.seq = seq;
+      }
+      return old;
+    }
+    const state = {stamp, seq, views: new WeakMap(), allowed: new WeakMap(), index: null};
     paneEligibility.set(canvas, state);
     return state;
   }
@@ -323,7 +334,8 @@ globalThis.WaffleDRCMarkers = (() => {
         ...(o.visual || []), ...(o.hidden || [])] : null;
     const stamp = input && [...input, o.focused, o.hover];
     return planFor(doc, frame, stamp, () => {
-      const eligibility = eligibilityFor(frame.canvas, input);
+      // Eligibility outlives a publication and an edit: only the pane's filters reset it.
+      const eligibility = input && eligibilityFor(frame.canvas, [doc, defs, v.outer, v.library, ...(o.visual || []), ...(o.hidden || [])], doc, v.seq);
       const q = {...o, view: o.view || frame.worldViewport?.(null, PADDING)};
       if (o.selectable && (eligibility || o.publication && (list?.length || 0) + (o.waived?.length || 0) > LOD_ROWS)) {
         const allowed = eligibility?.allowed || new Map();
@@ -336,8 +348,8 @@ globalThis.WaffleDRCMarkers = (() => {
       const z = P.size(frame.scale, "pcb");
       if (cell) return coarsePlan(doc, defs, list, q, frame, z, cell, eligibility);
       if (eligibility) eligibility.index = null;
-      const rows = visibleList(doc, defs, list, q, eligibility?.rows);
-      const waived = visibleList(doc, defs, o.waived, q, eligibility?.rows);
+      const rows = visibleList(doc, defs, list, q, eligibility?.views);
+      const waived = visibleList(doc, defs, o.waived, q, eligibility?.views);
       const overview = rows.length + waived.length > LOD_ROWS && !!frame.worldToScreen;
       const detail = overview ? null : detailMarks(rows, waived, o, z, frame.scale);
       return {rows, waived, overview, ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
@@ -511,7 +523,7 @@ globalThis.WaffleDRCMarkers = (() => {
     const count = entry?.rows.length || 0, total = count + (exceptions?.rows.length || 0);
     const next = new Int32Array(total).fill(-1), ids = new Int32Array(total).fill(-1);
     const columns = new Map(), cells = [], anchorless = [], listed = [];
-    const active = owner.rows.get(entry), waived = owner.rows.get(exceptions);
+    const views = owner.views;
     const raw = i => i < count ? entry.rows[i] : exceptions.rows[i - count];
     for (let i = 0; i < total; i++) {
       const row = raw(i);
@@ -533,7 +545,7 @@ globalThis.WaffleDRCMarkers = (() => {
       // On a later band, the pane may already have filtered all members.
       // Build those groups in the same pass, without consulting a new object.
       if (bin.complete) {
-        const row = i < count ? active?.[i] : waived?.[i - count];
+        const row = views.get(raw(i));
         if (row === undefined) { bin.complete = false; bin.group = undefined; }
         else bin.group = addIndexedMember(bin.group, row, i);
       }
@@ -553,16 +565,11 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   function indexedRows(index, o, eligibility) {
     const {entry, exceptions, cell, count, cells, columns, raw, next, ids, anchorless, listed} = index, view = o.view;
-    const resolved = e => {
-      let rows = eligibility.rows.get(e);
-      if (!rows && e) eligibility.rows.set(e, rows = []);
-      return rows;
-    };
-    const active = resolved(entry), waived = resolved(exceptions);
+    const views = eligibility.views;
     const resolve = i => {
-      const list = i < count ? active : waived, k = i < count ? i : i - count;
-      let row = list[k];
-      if (row === undefined) list[k] = row = rowView(raw(i), o.hidden, o.selectable, true);
+      const r = raw(i);
+      let row = views.get(r);
+      if (row === undefined) views.set(r, row = rowView(r, o.hidden, o.selectable, true));
       return row;
     };
     const groups = [], outlines = [], admitted = new Uint8Array(cells.length), relevant = new Uint8Array(cells.length);
@@ -625,8 +632,8 @@ globalThis.WaffleDRCMarkers = (() => {
     // The full 2D raster cache still compares ordered rows. The direct GPU,
     // strip, and pointer routes only consume the smaller cell/outline plan.
     const include = (row, i) => i === focus ? focusAdmitted : ids[i] >= 0 ? admitted[ids[i]] : reaches(row.box, view);
-    const rowLists = () => ({rows: rowViews(entry, o, eligibility.rows, include),
-      waived: rowViews(exceptions, o, eligibility.rows, (row, i) => include(row, i + count))});
+    const rowLists = () => ({rows: rowViews(entry, o, views, include),
+      waived: rowViews(exceptions, o, views, (row, i) => include(row, i + count))});
     return {groups, outlines, rowLists, hasRows};
   }
   function coarsePlan(doc, defs, list, o, frame, z, cell, eligibility) {
@@ -643,8 +650,8 @@ globalThis.WaffleDRCMarkers = (() => {
         if (key) relevant.add(key);
       }
       const members = view && (r => reaches(r.box, view) || relevant.has(coarseKey(r.v, cell)));
-      rows = rowViews(entry, o, eligibility?.rows, members);
-      waived = rowViews(exceptions, o, eligibility?.rows, members);
+      rows = rowViews(entry, o, eligibility?.views, members);
+      waived = rowViews(exceptions, o, eligibility?.views, members);
       groups = P.cells([...rows, ...waived], atOf, 1, cell, scoreOf);
       outlines = rows.filter(r => !atOf(r));
     }
@@ -1001,6 +1008,67 @@ globalThis.WaffleDRCMarkers = (() => {
     return true;
   }
 
+  // A chosen short lights its copper: every object of its island that carries one of its nets
+  // (connectivity-live.js copperOf), outlined through the Filter's highlight (query.js applyIds, without
+  // selecting, zooming or dimming), pads of a part as their pads. Choosing another finding, or none,
+  // takes the light away again unless the Filter was applied since. While the last connectivity pass is
+  // not of the board as it is, it asks again after a moment.
+  // The light follows edits: after each, once the connectivity pass has the edit, only the objects it
+  // changed are lit or put out (query.js amendIds), while the island's copper stands; when the island
+  // itself changed, its copper is read again. A short whose objects no longer touch lights nothing.
+  let lit = null;
+  const following = new WeakSet();
+  function lightShort(host, v) {
+    const Q = globalThis.WaffleQuery, doc = host?.doc?.();
+    if (lit && (lit.v !== v || lit.doc !== doc)) {
+      clearTimeout(lit.timer);
+      if (lit.applied && Q?.owner?.() === lit) Q.clear(true);
+      lit = null;
+    }
+    if (!v || v.type !== "short" || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
+    if (typeof host.on === "function" && !following.has(host)) {
+      following.add(host);
+      host.on("change", () => {if (lit?.host === host && lit.copper !== false) {clearTimeout(lit.timer); lit.tries = 0; lit.go();}});
+    }
+    const mine = lit = {v, doc, host, copper:null, applied:false, timer:0, tries:0, go:null};
+    const subOf = e => ({id:e.id, at:e.at.slice(), w:e.box[2] - e.box[0], h:e.box[3] - e.box[1], ownerId:e.id});
+    const padded = e => e.at && e.box.every(Number.isFinite);
+    const go = mine.go = () => {
+      if (lit !== mine || host.doc() !== doc) return;
+      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQuery, U = globalThis.WaffleUndoStore;
+      const copper = live?.copperOf?.(doc, host.defs(), U, v, mine.copper || undefined);
+      if (!copper || !Q) {
+        if (++mine.tries > 40) return;
+        if (!Q && globalThis.WaffleLazy?.modules?.().includes("WaffleQuery")) globalThis.WaffleLazy.need("WaffleQuery").then(go, () => {});
+        else mine.timer = setTimeout(go, Math.min(250, 16 << mine.tries));
+        return;
+      }
+      // (the Filter was applied since: the light is not ours to change)
+      if (mine.applied && Q.owner?.() !== mine) {mine.copper = false; return;}
+      if (!Array.isArray(copper)) {
+        const changes = new Map();
+        for (const [id, list] of copper.edited) {
+          const item = copper.items.get(id), part = item?.kind === "part";
+          changes.set(id, {in:!!item && !part && list.length > 0, subs:part ? list.filter(padded).map(subOf) : []});
+        }
+        if (mine.applied && !Q.amendIds(mine, changes)) {mine.copper = false; return;}
+        mine.copper = copper;
+        return;
+      }
+      const ids = new Set(), subs = [], items = U?.documentItems?.(doc, host.project?.())?.byId || itemIndex(doc);
+      for (const e of copper) {
+        const item = items.get(e.id);
+        if (!item) continue;
+        if (item.kind !== "part") ids.add(e.id);
+        else if (padded(e)) subs.push(subOf(e));
+      }
+      mine.copper = copper;
+      if (ids.size || subs.length) {Q.applyIds(doc.id, [...ids], subs, {select:false, zoom:false, mask:false, highlight:true}, {owner:mine}); mine.applied = true;}
+      else if (mine.applied) {Q.clear(true); mine.applied = false;}
+    };
+    go();
+  }
+
   // ------------------------------------------------------------------ host
   function setVisible(on, host) {
     visible = !!on; save(); C()?.setChecked("drc-markers", visible); host?.invalidate?.();
@@ -1014,5 +1082,5 @@ globalThis.WaffleDRCMarkers = (() => {
   globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
-    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, attach});
+    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, lightShort, attach});
 })();
