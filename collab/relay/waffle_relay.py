@@ -61,6 +61,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import ssl
 import struct
 import sys
@@ -110,10 +111,54 @@ def unmask(data, mask):
     return (int.from_bytes(data, "big") ^ int.from_bytes(key, "big")).to_bytes(n, "big")
 
 
+MAX_IOV = 64
+MAX_BATCH_BYTES = 512 * 1024
+
+
+def frame_head(op, n):
+    if n < 126:
+        return bytes((0x80 | op, n))
+    if n < 65536:
+        return struct.pack("!BBH", 0x80 | op, 126, n)
+    return struct.pack("!BBQ", 0x80 | op, 127, n)
+
+
+def frame_parts(op, payload):
+    head = frame_head(op, len(payload))
+    return (head, payload) if payload else (head,)
+
+
 def frame(op, payload):
-    n = len(payload)
-    head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack("!H", n) if n < 65536 else bytes([127]) + struct.pack("!Q", n))
-    return head + payload
+    return frame_head(op, len(payload)) + payload
+
+
+def _advance_iov(buffers, written):
+    for i, buf in enumerate(buffers):
+        n = len(buf)
+        if written < n:
+            return [memoryview(buf)[written:], *buffers[i + 1:]] if written else list(buffers[i:])
+        written -= n
+    return []
+
+
+def _writev_nonblocking(writer, buffers, total=None):
+    """Send discontiguous buffers via Unix writev(2) when plain TCP and idle; return unsent slices."""
+    if not buffers or not hasattr(os, "writev") or writer.is_closing() or writer.get_extra_info("ssl_object") is not None:
+        return buffers
+    transport, sock = writer.transport, writer.get_extra_info("socket")
+    if transport is None or transport.get_write_buffer_size() != 0 or sock is None or sock.fileno() < 0:
+        return buffers
+    if total is None:
+        total = sum(len(b) for b in buffers)
+    while True:
+        try:
+            written = os.writev(sock.fileno(), buffers[:MAX_IOV])
+            break
+        except InterruptedError:
+            continue
+        except OSError:
+            return buffers
+    return () if written >= total else _advance_iov(buffers, written)
 
 
 class Closed(Exception):
@@ -193,7 +238,7 @@ class Peer:
                 await self.close(1000)
                 raise Closed()
             if op == 0x9:
-                self.push(frame(0xA, bytes(data)))
+                self.push(frame_parts(0xA, data))
                 continue
             if op == 0xA:
                 continue
@@ -205,30 +250,38 @@ class Peer:
             elif op != 0x0 or opcode is None:
                 await self.close(1002)
                 raise Closed()
-            parts.append(bytes(data))
+            parts.append(data)
             size += length
             if fin:
                 if opcode != 0x1:
                     await self.close(1003)
                     raise Closed()
                 try:
-                    return b"".join(parts).decode("utf-8")
+                    raw = parts[0] if len(parts) == 1 else b"".join(parts)
+                    return raw.decode("utf-8")
                 except UnicodeDecodeError:
                     await self.close(1007)
                     raise Closed() from None
 
     def push(self, data):
-        """Queue a frame for this peer without waiting. False when the peer is too far behind."""
+        """Queue a frame (bytes or a tuple of buffer parts) without waiting. False when too far behind."""
         if self.closing:
             return False
-        if self.queued + len(data) > Limits.queue:
+        parts = data if isinstance(data, tuple) else (data,)
+        size = sum(len(p) for p in parts)
+        if self.queued + size > Limits.queue:
             self.abort(1013)
             return False
-        self.out.append(data)
-        self.queued += len(data)
-        Peer.total += len(data)
+        self.out.append((parts, size))
+        self.queued += size
+        Peer.total += size
         self.wake.set()
         return True
+
+    def _enqueue_close(self, code):
+        close_frame = frame(0x8, struct.pack("!H", code))
+        self.out.append(((close_frame,), len(close_frame)))
+        self.wake.set()
 
     def abort(self, code):
         """Drop what is queued and close: this peer is too far behind."""
@@ -238,12 +291,11 @@ class Peer:
         Peer.total -= self.queued
         self.out.clear()
         self.queued = 0
-        self.out.append(frame(0x8, struct.pack("!H", code)))
-        self.wake.set()
+        self._enqueue_close(code)
         self.drained.set()
 
     def send(self, obj):
-        return self.push(frame(0x1, json.dumps(obj, separators=(",", ":")).encode("utf-8")))
+        return self.push(frame_parts(0x1, json.dumps(obj, separators=(",", ":")).encode("utf-8")))
 
     async def writer_loop(self):
         try:
@@ -251,17 +303,35 @@ class Peer:
                 await self.wake.wait()
                 self.wake.clear()
                 while self.out:
-                    data = self.out.popleft()
-                    if not self.closing or data[0] != 0x88:
-                        self.queued -= len(data)
-                        Peer.total -= len(data)
+                    iov = []
+                    batch_bytes = 0
+                    closing = False
+                    while self.out and (not iov or len(iov) + len(self.out[0][0]) <= MAX_IOV):
+                        parts, size = self.out[0]
+                        if iov and batch_bytes + size > MAX_BATCH_BYTES:
+                            break
+                        self.out.popleft()
+                        is_close = bool(parts and parts[0] and parts[0][0] == 0x88)
+                        if not self.closing or not is_close:
+                            self.queued -= size
+                            Peer.total -= size
+                        for part in parts:
+                            if part:
+                                iov.append(part)
+                        batch_bytes += size
+                        if is_close:
+                            closing = True
+                            break
                     if self.queued <= Limits.queue_soft:
                         self.drained.set()
-                    self.writer.write(data)
-                    await self.writer.drain()
-                    if data[0] == 0x88:
+                    if iov:
+                        rem = _writev_nonblocking(self.writer, iov, batch_bytes)
+                        if rem:
+                            self.writer.writelines(rem)
+                        await self.writer.drain()
+                    if closing:
                         raise Closed()
-        except (Closed, ConnectionError, RuntimeError, asyncio.CancelledError):
+        except (Closed, ConnectionError, OSError, RuntimeError, asyncio.CancelledError):
             pass
         finally:
             Peer.total -= self.queued
@@ -277,8 +347,7 @@ class Peer:
         """Send a close frame (after what is queued) and stop."""
         if not self.closing:
             self.closing = True
-            self.out.append(frame(0x8, struct.pack("!H", code)))
-            self.wake.set()
+            self._enqueue_close(code)
         if self.task:
             try:
                 await asyncio.wait_for(asyncio.shield(self.task), 2.0)
@@ -400,9 +469,12 @@ class Relay:
 
     # ---- HTTP ----------------------------------------------------------------------------------------
     def respond(self, writer, status, body=b"", kind="text/plain; charset=utf-8", extra=""):
-        head = ("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-                "Referrer-Policy: no-referrer\r\nConnection: close\r\n%s\r\n") % (status, kind, len(body), extra)
-        writer.write(head.encode("latin-1") + body)
+        head_bytes = (("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                       "Referrer-Policy: no-referrer\r\nConnection: close\r\n%s\r\n") % (status, kind, len(body), extra)).encode("latin-1")
+        parts = (head_bytes, body) if body else (head_bytes,)
+        rem = _writev_nonblocking(writer, parts, len(head_bytes) + len(body))
+        if rem:
+            writer.writelines(rem)
 
     def http(self, writer, path):
         path = path.split("?", 1)[0]
@@ -496,6 +568,12 @@ class Relay:
         self.connections += 1
         peer, addr = None, None
         try:
+            sock = writer.get_extra_info("socket")
+            if sock is not None:
+                try:
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
             got = await self.request(reader, writer)
             if not got:
                 return
@@ -521,7 +599,7 @@ class Relay:
             await self.session(peer)
         except Closed:
             pass
-        except (ConnectionError, asyncio.CancelledError):
+        except (ConnectionError, OSError, asyncio.CancelledError):
             pass
         finally:
             self.connections -= 1
@@ -642,10 +720,11 @@ class Relay:
                     targets = [p for p in peers.values() if p is not peer]
                 members["active"] = time.monotonic()
                 if targets:
-                    data = frame(0x1, json.dumps(out, separators=(",", ":")).encode("utf-8"))
-                    await self.room_for(peer, len(data) * len(targets))
+                    parts = frame_parts(0x1, json.dumps(out, separators=(",", ":")).encode("utf-8"))
+                    frame_size = sum(len(p) for p in parts)
+                    await self.room_for(peer, frame_size * len(targets))
                     for other in targets:
-                        other.push(data)   # each peer has its own queue
+                        other.push(parts)   # each peer has its own queue; payload bytes are shared
                     await self.backpressure(peer, targets)
                 peer.release()
             elif kind == "sig" and isinstance(msg.get("d"), str) and len(msg["d"]) <= Limits.signal and isinstance(msg.get("to"), str):

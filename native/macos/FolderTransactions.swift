@@ -77,13 +77,36 @@ private func futureMinor(_ header: [String:Any]?) -> Int? {
     guard let minor = AdditiveFile.minor(header), minor > 0, !AdditiveFile.tableProfile(header) else { return nil }
     return minor
 }
+private func writevAll(_ fd: Int32, _ buffers: [UnsafeRawBufferPointer]) {
+    var iovs = buffers.compactMap { b in b.count > 0 ? b.baseAddress.map { iovec(iov_base: UnsafeMutableRawPointer(mutating: $0), iov_len: b.count) } : nil }
+    var start = 0, maxIov = min(Int(IOV_MAX), 64)
+    while start < iovs.count {
+        let n = iovs.withUnsafeBufferPointer { Darwin.writev(fd, $0.baseAddress! + start, Int32(min($0.count - start, maxIov))) }
+        if n < 0 { if errno == EINTR { continue }; return }
+        guard n > 0 else { return }
+        var left = n
+        while left > 0 && start < iovs.count {
+            if left < iovs[start].iov_len {
+                iovs[start].iov_base = iovs[start].iov_base!.advanced(by: left)
+                iovs[start].iov_len -= left
+                left = 0
+            } else { left -= iovs[start].iov_len; start += 1 }
+        }
+    }
+}
+
 // The packaged MCP process selects its one root before it accepts any requests.
 // This protocol stays local to the parent/child pipe and never runs in WebKit.
 func runFolderMCP(_ selection: String, checkpoint: @escaping FolderTransactions.Checkpoint = { _,_ in }) -> Int32 {
     func send(_ value: [String:Any]) {
         let bytes = (try? JSONSerialization.data(withJSONObject:value, options:[.sortedKeys])) ??
             Data("{\"error\":{\"message\":\"The native folder response was invalid.\"}}".utf8)
-        FileHandle.standardOutput.write(bytes + Data([10]))
+        var newline: UInt8 = 10
+        bytes.withUnsafeBytes { body in
+            withUnsafeBytes(of: &newline) { nl in
+                writevAll(STDOUT_FILENO, [body, nl])
+            }
+        }
     }
     func sendError(_ error: Error) {
         let failure = error as? FolderFailure
@@ -801,7 +824,7 @@ private final class FD {
     func sync(directory: Bool = false, witness: FD? = nil) throws {
         try folderDeviceBarrier(value,directory:directory,witness:witness?.value)
     }
-    private func rawChunks(cap: Int, privateTemporary: Bool = false, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
+    func rawChunks(cap: Int, privateTemporary: Bool = false, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
         let initial = try info()
         guard (initial.st_mode & S_IFMT) == S_IFREG, (initial.st_nlink == 1 || (privateTemporary && initial.st_nlink == 0)), initial.st_size >= 0,
               initial.st_size <= cap else { throw FolderFailure("The member must be a bounded, singly linked regular file.") }
@@ -818,9 +841,6 @@ private final class FD {
         guard offset == initial.st_size, sameContents(initial,end) else {
             throw FolderFailure("The member changed during the read.")
         }
-    }
-    func chunks(cap: Int, privateTemporary: Bool = false, _ body: (Data) throws -> Void) throws {
-        try rawChunks(cap:cap,privateTemporary:privateTemporary) { try body(Data($0)) }
     }
     func read(_ cap: Int) throws -> Data {
         let size = try info().st_size
@@ -881,16 +901,18 @@ private final class FD {
               hex(rawHash.finalize()) == expected.sha256 else { throw invalid }
         return Desired(sha256:hex(storedHash.finalize()),length:received)
     }
-    func write(_ data: Data) throws {
-        try data.withUnsafeBytes { b in
-            var offset = 0
-            while offset < b.count {
-                let n = Darwin.write(value, b.baseAddress! + offset, b.count - offset)
-                if n < 0 { if errno == EINTR { continue }; throw systemFailure("Writing staged data") }
-                guard n > 0 else { throw FolderFailure("A staged write made no progress.") }
-                offset += n
-            }
+    func write(_ raw: UnsafeRawBufferPointer) throws {
+        guard raw.count > 0, let base = raw.baseAddress else { return }
+        var offset = 0
+        while offset < raw.count {
+            let n = Darwin.write(value, base + offset, raw.count - offset)
+            if n < 0 { if errno == EINTR { continue }; throw systemFailure("Writing staged data") }
+            guard n > 0 else { throw FolderFailure("A staged write made no progress.") }
+            offset += n
         }
+    }
+    func write(_ data: Data) throws {
+        try data.withUnsafeBytes { try write($0) }
     }
 }
 private func sameFile(_ a: stat, _ b: stat) -> Bool { a.st_dev == b.st_dev && a.st_ino == b.st_ino }
@@ -1698,7 +1720,7 @@ final class FolderTransactions {
             for (i,c) in captures.enumerated() {
                 guard let desired = c.target.desired, written.insert(desired.sha256).inserted else { continue }
                 let f = try freshFile(stage,desired.sha256)
-                if let b = c.data { try f.write(b) } else if let a = c.asset { try a.file.chunks(cap:folderCap,privateTemporary:true) { try f.write($0) } } else { throw folderBad }
+                if let b = c.data { try f.write(b) } else if let a = c.asset { try a.file.rawChunks(cap:folderCap,privateTemporary:true) { try f.write($0) } } else { throw folderBad }
                 try point("after-stage-write:\(i)",c.target.path)
                 try f.flushForCommit(); try point("after-stage-flush:\(i)",c.target.path)
                 guard try f.digest() == desired else { throw folderBad }
@@ -1911,7 +1933,7 @@ final class FolderTransactions {
                     let temp = ".install-" + uuidName(), out = try freshFile(stage,temp)
                     guard let source = try regular(stage,desired.sha256) else { throw folderBad }
                     var hash = SHA256(), count = 0
-                    try source.chunks(cap:desired.length) { try out.write($0); hash.update(data:$0); count += $0.count }
+                    try source.rawChunks(cap:desired.length) { try out.write($0); hash.update(bufferPointer:$0); count += $0.count }
                     guard hex(hash.finalize()) == desired.sha256, count == desired.length else { throw folderBad }
                     try point("after-install-temp-write:\(i)",t.path)
                     try out.flushForCommit(); try point("after-install-temp-flush:\(i)",t.path)
@@ -2019,7 +2041,7 @@ final class FolderTransactions {
         try stageAsset(owner:owner,media:mediaType) { out,cap in
             let input = try FD(dup(source.fileDescriptor),"Holding the selected attachment")
             var hash = SHA256(), size = 0
-            try input.chunks(cap:cap) { try out.write($0); hash.update(data:$0); size += $0.count }
+            try input.rawChunks(cap:cap) { try out.write($0); hash.update(bufferPointer:$0); size += $0.count }
             return Desired(sha256:hex(hash.finalize()),length:size)
         }
     }
@@ -2125,7 +2147,7 @@ final class FolderTransactions {
         let copy = try FD(mkstemp(&temp),"Preparing the verified attachment")
         guard unlink(String(cString:temp)) == 0 else { throw systemFailure("Protecting the attachment snapshot") }
         var hash = SHA256(), pos = 0
-        try f.chunks(cap:size) { chunk in try copy.write(chunk); hash.update(data:chunk); pos += chunk.count }
+        try f.rawChunks(cap:size) { chunk in try copy.write(chunk); hash.update(bufferPointer:chunk); pos += chunk.count }
         guard pos == size, hex(hash.finalize()) == digest else { throw FolderFailure.conflict("assets/"+digest) }
         if snapshot.media.count >= 16 || snapshot.media.values.reduce(0,{ $0+$1.length }) + size > folderTotal { snapshot.media.removeAll() }
         snapshot.observed[manifest] = try manifestFile.info()
@@ -2249,7 +2271,7 @@ extension FolderTransactions {
         }
         let out = try freshFile(directory,value.sha256)
         var hash = SHA256(), size = 0
-        try file.chunks(cap:value.length) { try out.write($0); hash.update(data:$0); size += $0.count }
+        try file.rawChunks(cap:value.length) { try out.write($0); hash.update(bufferPointer:$0); size += $0.count }
         guard size == value.length, hex(hash.finalize()) == value.sha256 else { throw folderBad }
         try out.sync()
     }

@@ -89,6 +89,38 @@ try {
 }
 assert.equal(Buffer.concat(written).toString("hex"), Buffer.from("😀-café", "utf8").toString("hex") + "c3a9");
 
+if (typeof fs.writevSync === "function") {
+  const savedWritev = fs.writevSync;
+  const vecWritten = [];
+  let maxBatch = 0;
+  fs.writevSync = function(fd, buffers) {
+    assert.equal(fd, 1);
+    assert.ok(buffers.length >= 1 && buffers.length <= 64, "writevSync batch respects IOV_MAX cap");
+    if (buffers.length > maxBatch) maxBatch = buffers.length;
+    const flat = Buffer.concat(buffers);
+    const count = Math.min(flat.length, 3);
+    vecWritten.push(flat.subarray(0, count));
+    return count;
+  };
+  try {
+    writeExact(["😀-", Buffer.from("café", "utf8"), "", "\n"]);
+    const many = Array.from({length: 80}, (_, i) => String(i % 10));
+    writeExact(many);
+  } finally {
+    fs.writevSync = savedWritev;
+  }
+  assert.equal(maxBatch, 64);
+  const expectedMany = Array.from({length: 80}, (_, i) => String(i % 10)).join("");
+  assert.equal(Buffer.concat(vecWritten).toString("utf8"), "😀-café\n" + expectedMany);
+
+  fs.writevSync = () => 0;
+  try {
+    assert.throws(() => writeExact(["ab", "cd"]), /Short vectored write/);
+  } finally {
+    fs.writevSync = savedWritev;
+  }
+}
+
 const boundary = 1048576;
 for (const size of [boundary - 1, boundary]) {
   const wire = Buffer.alloc(12 + size);

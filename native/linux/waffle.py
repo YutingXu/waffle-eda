@@ -3,7 +3,6 @@
 import argparse
 import base64
 from contextlib import contextmanager
-from concurrent.futures import ThreadPoolExecutor
 import errno
 import fcntl
 import hashlib
@@ -20,13 +19,45 @@ import tempfile
 import time
 import uuid
 from urllib.parse import unquote, urlsplit
-import webbrowser
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "app" / "index.html"
 sys.path.insert(0, str(ROOT / "native"))
 sys.path.insert(0, str(ROOT / "native" / "linux"))
-from git_head import ProjectHistory, baseline, query as git_query, SOURCE_EXTENSIONS as HISTORY_TYPES, SOURCE_QUERIES, FOLDER_QUERIES
+
+
+class _LazyModule:
+    """Defer native helper imports until first attribute use."""
+    def __init__(self, name):
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_mod", None)
+    def _load(self):
+        mod = object.__getattribute__(self, "_mod")
+        if mod is None:
+            import importlib
+            name = object.__getattribute__(self, "_name")
+            mod = importlib.import_module(name)
+            object.__setattr__(self, "_mod", mod)
+            if globals().get(name) is self:
+                globals()[name] = mod
+        return mod
+    def __getattr__(self, attr): return getattr(self._load(), attr)
+    def __setattr__(self, attr, value): setattr(self._load(), attr, value)
+    def __delattr__(self, attr): delattr(self._load(), attr)
+
+
+webbrowser, git_head, external_tools, folder_project, import_export, notebook_media = (
+    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "folder_project", "import_export", "notebook_media")
+)
+_LAZY_GIT_ATTRS = {"ProjectHistory": "ProjectHistory", "baseline": "baseline", "git_query": "query",
+                   "HISTORY_TYPES": "SOURCE_EXTENSIONS", "SOURCE_QUERIES": "SOURCE_QUERIES", "FOLDER_QUERIES": "FOLDER_QUERIES"}
+
+
+def __getattr__(name):
+    if name in _LAZY_GIT_ATTRS:
+        globals()[name] = value = getattr(git_head, _LAZY_GIT_ATTRS[name])
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 AI_CREDENTIAL_MAX_BYTES = 4096
@@ -59,10 +90,6 @@ def ai_secret_tool(operation, provider, secret=None):
     if result.returncode and not (operation == "forget" and missing):
         raise ValueError("The system Secret Service could not change this credential.")
     return {"available": True, "configured": operation == "configure", "maxBytes": AI_CREDENTIAL_MAX_BYTES}
-import external_tools
-import folder_project
-import import_export
-import notebook_media
 
 
 def atomic_write(destination, payload):
@@ -85,7 +112,7 @@ def atomic_write(destination, payload):
 
 PROJECT_EXTENSIONS = {".waffle"}
 
-DOCUMENT_KINDS = {suffix: kind for kind, suffix in folder_project.MEMBER_SUFFIX.items() if kind != "block"}
+DOCUMENT_KINDS = {".wsch": "schematic", ".wpcb": "pcb", ".wdraw": "drawing", ".wpanel": "panel", ".wlib": "library"}
 
 
 def document_named(path):
@@ -1760,6 +1787,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     support = data_dir()
     library_reads = LibraryReads(support)
     library_folders = LibraryFolders(support)
+    from concurrent.futures import ThreadPoolExecutor
     library_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="atrium-library")
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
     external_store, external_runner = external_tools.Store(support), external_tools.Runner()
@@ -1824,7 +1852,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             picked_history = None
             manifests = [i for i, p in enumerate(paths) if Path(p).suffix.lower() in (".prjpcb", ".kicad_pro")]
             index = 0 if len(paths) == 1 else manifests[0] if len(manifests) == 1 else None
-            if index is not None and Path(paths[index]).suffix.lower() in HISTORY_TYPES:
+            if index is not None and Path(paths[index]).suffix.lower() in git_head.SOURCE_EXTENSIONS:
                 picked_history = str(uuid.uuid4()), Path(paths[index]).resolve()
                 files[index]["historyToken"] = picked_history[0]
         return files
@@ -2679,13 +2707,13 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return False
         def read():
             if action == "gitQuery":
-                return git_query(binding[1], op, query_args)
+                return git_head.query(binding[1], op, query_args)
             if action == "gitHistory":
-                return ProjectHistory(binding[1]).history()
+                return git_head.ProjectHistory(binding[1]).history()
             if action == "gitRevision" and not isinstance(revision,str):
                 raise ValueError("Choose a full commit identifier from the project history.")
             # Any locally reachable commit can be used, including a branch or tag tip.
-            return ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
+            return git_head.ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
 
         try:
             if closed or renderer_failed:
@@ -2901,10 +2929,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 saved_folder = record["root"] if record else None
                 if not isinstance(op, str):
                     raise ValueError("Waffle does not run that Git query.")
-                if saved_folder is not None and op not in FOLDER_QUERIES:
+                if saved_folder is not None and op not in git_head.FOLDER_QUERIES:
                     raise ValueError("This Git command is unavailable for a folder project.")
                 binding = (token, saved_folder.directory / saved_folder.manifest) if saved_folder is not None else (
-                    git_source if git_source and token == git_source[0] and op in SOURCE_QUERIES else None)
+                    git_source if git_source and token == git_source[0] and op in git_head.SOURCE_QUERIES else None)
                 if binding is None or request.get("token") != binding[0]:
                     raise ValueError("Save or open a Waffle project to compare its Git revision.")
                 # This host calls the shared helper in process. Its worker validates

@@ -998,10 +998,7 @@ class BoardRunner:
         # quoting the entire project as a JSON string would duplicate its storage.
         header = _frame_header(parts)
         try:
-            worker.stdin.write(header)
-            for part in parts:
-                worker.stdin.write(part)
-            worker.stdin.flush()
+            _write_parts(worker.stdin, (header, *parts))
             line = self._read_node_reply(worker, timeout)
             if not line:
                 raise BrokenPipeError()
@@ -1125,6 +1122,38 @@ def _frames(parts):
     return _frame_header(parts) + b"".join(parts)
 
 
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from pipe_io import write_parts as _write_parts
+
+
+def _communicate_parts(process, parts, timeout):
+    """Stream framed parts via writev(2) on a feeder thread while communicate() reads stdout."""
+    from threading import Thread
+    header = _frame_header(parts)
+    stdin, process.stdin = process.stdin, None
+
+    def feed():
+        try:
+            _write_parts(stdin, (header, *parts))
+        except OSError:
+            pass
+        finally:
+            try:
+                stdin.close()
+            except OSError:
+                pass
+
+    feeder = Thread(target=feed, daemon=True)
+    feeder.start()
+    try:
+        out, _ = process.communicate(timeout=timeout)
+        return out
+    finally:
+        if process.poll() is not None:
+            feeder.join(timeout=1.0)
+
+
 class TranslationCancelled(ValueError):
     code = "cancelled"
 
@@ -1165,7 +1194,7 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
                         return
         Thread(target=monitor, daemon=True).start()
     try:
-        out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
+        out = _communicate_parts(process, parts, timeout + SCRIPT_GRACE)
     except subprocess.TimeoutExpired:
         kill_tree()
         process.communicate()
@@ -1264,9 +1293,9 @@ def _script_child():
             head, body = {"log": [], "error": "The script did not finish within its time limit. Headless scripts cannot wait on timers.", "result": None}, None
     except ValueError as error:
         head, body = ({"log": [], "error": str(error), "result": None} if "time limit" in str(error) else {"error": str(error)}), None
-    out = json.dumps(head, ensure_ascii=True).encode("ascii") + (b"\n" + body.encode("utf-8", "surrogatepass") if body is not None else b"")
-    sys.stdout.buffer.write(out)
-    sys.stdout.buffer.flush()
+    head_bytes = json.dumps(head, ensure_ascii=True).encode("ascii")
+    out_parts = (head_bytes, b"\n", body.encode("utf-8", "surrogatepass")) if body is not None else (head_bytes,)
+    _write_parts(sys.stdout.buffer, out_parts)
 
 
 def _translate_child():
@@ -1290,14 +1319,13 @@ def _translate_child():
             if request["streamOutput"]:
                 result = json.loads(out)
                 stream_out = sys.stdout.buffer
-                stream_out.write(out.encode("utf-8") + b"\n")
+                _write_parts(stream_out, (out.encode("utf-8"), b"\n"))
                 del parts, out
                 for index, file in enumerate(result["files"]):
                     query = json.dumps({"op": "translated_file", "args": {"index": index}}).encode("ascii")
                     _, data = _split(context.run((query,), "WaffleHeadless", timeout=timeout))
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
-                    stream_out.write(struct.pack("<I", len(raw)))
-                    stream_out.write(raw)
+                    _write_parts(stream_out, (struct.pack("<I", len(raw)), raw))
                     del data, raw
                 return
             success = True
