@@ -19,17 +19,9 @@
 // beyond the ones KiCad's generator publishes (gull-wing, J-lead, flat no-lead, pull-back) are
 // flagged the same way. Every preset lists its `source`.
 globalThis.WaffleFootprintPackages = function footprintPackages(K) {
-  const {r6, near, up, tol, rss, lands, goal, GOALS, pad, thPad, padBox, dressing, pin1Dot, clipSegment, n2, heightCode, clampWidth, thtLand, rowName, depopulated, SILK_W, SILK_GAP} = K;
-  const R = (min, max) => ({min, max});
-  // Pad 1 by its number, not its place in the list (a pin grid may list pin 2 first); else the first pad.
-  const padOne = fp => fp.pads.find(p => String(p.number) === "1") || fp.pads[0];
-  const PM = (nom, t) => ({min: r6(nom - t), max: r6(nom + t), nom});
+  const {r6, near, up, R, PM, bool, PREFIX, UNVERIFIED, tolField, numField, intField, tol, rss, lands, setGap, goal, GOALS, pad, thPad, padOne, box, silkDot: dot, asmPath, asmCircle, arc, dressing, bodyDressing, pin1Dot, silkPoly, dualPads, perimeter, quadPads, sotLayout, twoTerm: wizardTwoTerm, n2, heightCode, clampWidth, thtLand, rowName, depopulated, SILK_W, SILK_GAP} = K;
   const RECALLED = "Dimensions recalled from the outline/datasheet named in the source; not re-checked against the document. Verify before production use.";
   const EXAMPLE = "Example layout of a typical part: enter the pin positions and sizes from your part's datasheet.";
-  // Presets checked on 2026-11-19 against makers' public outline drawings that cite the JEDEC outline
-  // (NXP SOT… package information) or KiCad's JEDEC-cited size definitions carry no flag; JEDEC's own
-  // documents need a login, so ranges no public drawing confirmed are flagged UNVERIFIED.
-  const UNVERIFIED = "Not checked against a public outline drawing (JEDEC documents need a login); check the datasheet.";
 
   // ------------------------------------------------------------------ goal tables
   // [Most (A), Nominal (B), Least (C)] in mm. Checked on 2026-11-19 against the IPC-7351B tables KiCad's
@@ -59,96 +51,26 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   });
 
   // ------------------------------------------------------------------ helpers
-  const silk = (pts, closed) => ({kind: "path", style: "silk", width: SILK_W, points: pts.map(p => p.map(r6)), ...(closed ? {closed: true} : {})});
-  const dot = (x, y) => ({kind: "circle", style: "silk", x: r6(x), y: r6(y), r: .1, fill: true});
-  const asmPath = (pts, closed = true) => ({kind: "path", layer: "Mechanical 13", style: "assembly", width: .1, ...(closed ? {closed: true} : {}), points: pts.map(p => p.map(r6))});
-  const asmCircle = (x, y, r) => ({kind: "circle", layer: "Mechanical 13", style: "assembly", x: r6(x), y: r6(y), r: r6(r), width: .1});
-  const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-  const arc = (cx, cy, r, a0, a1, n = 48) => { const out = []; for (let i = 0; i <= n; i++) { const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } return out; };
-  const len = l => l.reduce((s, p, i) => i ? s + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0, 0);
-  // A silk polyline clipped SILK_GAP (0.2 mm) clear of every pad edge, pieces joined back up.
-  function silkPoly(fp, pts, closed = false, minLength = .2) {
-    const e = SILK_W / 2, g = SILK_GAP + e;
-    const boxes = fp.pads.map(p => { const q = padBox(p); return [q[0] - g, q[1] - g, q[2] + g, q[3] + g]; });
-    const out = [], n = pts.length;
-    for (let i = 0; i < (closed ? n : n - 1); i++) for (const [a, b] of clipSegment(pts[i], pts[(i + 1) % n], boxes)) {
-      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-3) continue;
-      const last = out.at(-1), end = last?.at(-1);
-      if (end && Math.hypot(end[0] - a[0], end[1] - a[1]) < 1e-6) last.push(b); else out.push([a, b]);
-    }
-    if (closed && out.length > 1) { const f = out[0], l = out.at(-1); if (Math.hypot(l.at(-1)[0] - f[0][0], l.at(-1)[1] - f[0][1]) < 1e-6) { out.pop(); out[0] = [...l, ...f.slice(1)]; } }
-    return out.filter(l => len(l) >= minLength).map(l => silk(l));
-  }
   const nom = (v, label) => tol(v, label).nom;
   const lv = ctx => ctx.density;
   const push = (ctx, ...a) => { for (const x of a) if (x) ctx.flagged.push(x); };
   const srcOf = spec => [spec.source].filter(Boolean);
-  // Wizard-style family record. presets: {name: dims}.
-  function fam(id, title, group, presets, extra) {
+  const fam = (id, title, group, presets, extra) => {
     const names = Object.keys(presets), first = extra.preset || names[0];
     return {id, title, group, presets: names, keywords: extra.keywords || "",
       defaults: p => ({preset: presets[p] ? p : first, ...JSON.parse(JSON.stringify(presets[presets[p] ? p : first]))}), ...extra};
-  }
-  // Pins of a SOT-style package: [number, side (-1 left / 1 right), position in pitches].
-  function sotLayout(n) {
-    if (n === 3) return [[1, -1, -1], [2, -1, 1], [3, 1, 0]];
-    if (n === 4) return [[1, -1, -.5], [2, -1, .5], [3, 1, .5], [4, 1, -.5]];
-    if (n === 5) return [[1, -1, -1], [2, -1, 0], [3, -1, 1], [4, 1, 1], [5, 1, -1]];
-    if (n === 6) return [[1, -1, -1], [2, -1, 0], [3, -1, 1], [4, 1, 1], [5, 1, 0], [6, 1, -1]];
-    if (n === 8) return [[1, -1, -1.5], [2, -1, -.5], [3, -1, .5], [4, -1, 1.5], [5, 1, 1.5], [6, 1, .5], [7, 1, -.5], [8, 1, -1.5]];
-    throw Error("This package has 3, 4, 5, 6 or 8 pins.");
-  }
-  // Perimeter order of a quad package: CCW from pin 1. start "left-top" (QFN/QFP: top of the left
-  // side) or "top-centre" (PLCC/LCC: centre of the top side, JEDEC). Returns [{side, i}] where i
-  // indexes the side's positions from left to right (top/bottom) or top to bottom (left/right).
-  function perimeter(perY, perX, start = "left-top") {
-    const out = [];
-    const left = () => { for (let i = 0; i < perY; i++) out.push({side: "L", i}); };
-    const bottom = () => { for (let i = 0; i < perX; i++) out.push({side: "B", i}); };
-    const right = () => { for (let i = perY - 1; i >= 0; i--) out.push({side: "R", i}); };
-    if (start === "top-centre") {
-      const c = Math.floor(perX / 2);
-      for (let i = c; i >= 0; i--) out.push({side: "T", i});
-      left(); bottom(); right();
-      for (let i = perX - 1; i > c; i--) out.push({side: "T", i});
-    } else { left(); bottom(); right(); for (let i = perX - 1; i >= 0; i--) out.push({side: "T", i}); }
-    return out;
-  }
-  // Quad lands from two land results (rx: left/right rows, ry: top/bottom rows).
-  function quadPads(ctx, order, perY, perX, pitch, rx, ry, shape) {
-    order.forEach((q, k) => {
-      const n = k + 1, py = (q.i - (perY - 1) / 2) * pitch, px = (q.i - (perX - 1) / 2) * pitch;
-      if (q.side === "L") ctx.fp.pads.push(pad(n, -rx.padCentre, py, rx.padLength, rx.X, shape));
-      else if (q.side === "R") ctx.fp.pads.push(pad(n, rx.padCentre, py, rx.padLength, rx.X, shape));
-      else if (q.side === "B") ctx.fp.pads.push(pad(n, px, ry.padCentre, ry.X, ry.padLength, shape));
-      else ctx.fp.pads.push(pad(n, px, -ry.padCentre, ry.X, ry.padLength, shape));
-    });
-  }
-  // Corner clearance of a quad layout: the inner (heel) ends of one side's lands must clear the end
-  // lands of the adjacent sides by `gap`. When they do not, the heel is shortened (G grows) and flagged.
+  };
+  // Corner clearance of a quad layout: shorten heels (grow G) when adjacent sides get closer than `gap`.
   function cornerFix(r, endOffset, endWidth, ctx, gap = .15) {
     const need = r6(2 * (endOffset + endWidth / 2 + gap));
     if (r.G >= need - 1e-9) return;
     const G = up(need, .05);
     if ((r.Z - G) / 2 < .3) throw Error("The lands at the corners would be shorter than 0.3 mm: check the pins per side and the pitch.");
     ctx.flagged.push("Land heels shortened at the corners (G " + r.G.toFixed(2) + " → " + G.toFixed(2) + " mm) to keep " + gap.toFixed(2) + " mm from the adjacent side's lands.");
-    r.G = G; r.padLength = r6((r.Z - G) / 2); r.padCentre = r6((r.Z + G) / 4);
+    setGap(r, G);
   }
-  // Two-terminal part: lands from L (terminal span), W (terminal width), T or S. Body BL × BW.
-  function twoTerm(spec, ctx, table, o = {}) {
-    const g = goal(table, lv(ctx)); push(ctx, g.flagged);
-    const r = lands({L: spec.L, W: spec.W, T: spec.T, S: spec.S}, g, ctx.opts);
-    // A large heel goal (density A, inward-L terminals) can close the gap: keep 0.30 mm between the lands.
-    if (r.G < .3) { ctx.flagged.push("Gap between the lands raised from " + r.G.toFixed(2) + " to 0.30 mm."); r.G = .3; r.padLength = r6((r.Z - r.G) / 2); r.padCentre = r6((r.Z + r.G) / 4); }
-    ctx.fp.pads.push(pad(1, -r.padCentre, 0, r.padLength, r.X, ctx.shape), pad(2, r.padCentre, 0, r.padLength, r.X, ctx.shape));
-    const bl = tol(spec.BL ?? spec.L, "body length"), bw = tol(spec.BW ?? spec.W, "body width");
-    const bodyMax = [-bl.max / 2, -bw.max / 2, bl.max / 2, bw.max / 2], bodyNom = [-bl.nom / 2, -bw.nom / 2, bl.nom / 2, bw.nom / 2];
-    dressing(ctx.fp, bodyMax, g, {chamfer: false, silkBody: bodyNom, pin1: o.polar ? pin1Dot(padOne(ctx.fp)) : null, assembly: o.assembly});
-    if (o.polar) ctx.fp.shapes.push(asmPath([[-bl.nom / 2 + bl.nom * .2, -bw.nom / 2], [-bl.nom / 2 + bl.nom * .2, bw.nom / 2]], false));
-    return {r, g, bl, bw};
-  }
-  // Bottom terminations at given centres: [{n, x, y, l, w, toe: "x" | "y" | null}], l along the toe
-  // axis. Land = terminal + toe (outward) + heel (inward) + side × 2 + √(C² + F² + P²).
+  const twoTerm = (spec, ctx, table, o = {}) => wizardTwoTerm(ctx.fp, spec, goal(table, lv(ctx)), ctx.opts, ctx.shape, ctx.flagged, {minGap: .3, ...o});
+  // Bottom terminations at given centres: [{n, x, y, l, w, toe: "x" | "y" | null}], l along the toe axis.
   function bottomTerms(spec, ctx, list, table = "bottom") {
     const g = goal(table, lv(ctx)); push(ctx, g.flagged);
     const t = rss(spec.termTol ?? .1, ctx.opts.fab ?? .1, ctx.opts.place ?? .05);
@@ -161,32 +83,24 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
     }
     return g;
   }
-  // Through-hole pins: [{n, x, y, shape?}]. Hole and land from the lead (diagonal for a rectangular
-  // lead) and the nearest pin, IPC-7251-style (the wizard's tht goals, ring ≥ 0.20 mm).
+  // Through-hole pins: [{n, x, y, shape?}]. Hole and land from lead + nearest pin (IPC-7251-style).
   function thtPins(spec, ctx, list, o = {}) {
     const g = goal("tht", lv(ctx)); push(ctx, g.flagged);
     let room = Infinity;
-    // Nearest pin by the larger axis offset: lands are checked by their bounding boxes, so diagonal
-    // neighbours (pitch circles, staggered grids) are kept apart as if they were side by side.
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) room = Math.min(room, Math.max(Math.abs(list[i].x - list[j].x), Math.abs(list[i].y - list[j].y)));
     const lead = tol(spec.lead, "lead size"), diag = spec.leadT != null ? Math.hypot(lead.max, tol(spec.leadT, "lead thickness").max) : lead.max;
     const t = thtLand(diag, Number.isFinite(room) ? room : 0, g, {minHole: spec.minHole});
     push(ctx, t.note);
     const oval = spec.padShape === "oval" && o.oval !== false, long = oval ? up(Math.max(t.land * 1.45, t.land + .5), .05) : t.land;
-    const one = Math.max(0, list.findIndex(q => String(q.n) === "1"));
-    list.forEach((q, i) => {
-      const shape = q.shape || (i === one && o.pin1Square !== false ? "rect" : oval ? "oval" : "round");
-      const [w, h] = o.ovalAxis === "x" ? [long, t.land] : [t.land, long];
-      ctx.fp.pads.push(thPad(q.n, q.x, q.y, w, t.hole, shape, h));
-    });
+    const one = Math.max(0, list.findIndex(q => String(q.n) === "1")), [w, h] = o.ovalAxis === "x" ? [long, t.land] : [t.land, long];
+    list.forEach((q, i) => ctx.fp.pads.push(thPad(q.n, q.x, q.y, w, t.hole, q.shape || (i === one && o.pin1Square !== false ? "rect" : oval ? "oval" : "round"), h)));
     ctx.ipc.hole = t.hole; ctx.ipc.land = t.land;
     return {g, ...t};
   }
   const NPTH = (x, y, d) => ({number: "", x: r6(x), y: r6(y), w: r6(d), h: r6(d), drill: r6(d), shape: "round", angle: 0, layer: "Multi", plated: false});
-  const tolField = (k, l) => [k, l, "tol"], numField = (k, l) => [k, l, "num"], intField = (k, l) => [k, l, "int"];
+  const silkDot1 = (fp, side = "left") => dot(...pin1Dot(padOne(fp), side));
 
-  const families = [];
-  const add = f => families.push(f);
+  const families = [], add = f => families.push(f);
 
   // ================================================================== SMD
   // ---- chip arrays (RESCAV / CAPCAV): terminals on the two long sides, concave.
@@ -205,11 +119,9 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       if (n < 4 || n % 2) throw Error("A chip array has an even number of pins (4 or more).");
       const r = lands({L: spec.L, W: spec.W, T: spec.T}, g, ctx.opts);
       clampWidth(r, pitch, spec, ctx.flagged);
-      const per = n / 2;
-      for (let i = 0; i < per; i++) ctx.fp.pads.push(pad(i + 1, -r.padCentre, (i - (per - 1) / 2) * pitch, r.padLength, r.X, ctx.shape));
-      for (let i = 0; i < per; i++) ctx.fp.pads.push(pad(per + i + 1, r.padCentre, ((per - 1) / 2 - i) * pitch, r.padLength, r.X, ctx.shape));
+      dualPads(ctx.fp, n / 2, pitch, r, ctx.shape);
       const L = tol(spec.L), D = tol(spec.D, "body length");
-      dressing(ctx.fp, [-L.max / 2, -D.max / 2, L.max / 2, D.max / 2], g, {silkBody: [-L.nom / 2, -D.nom / 2, L.nom / 2, D.nom / 2], pin1: pin1Dot(padOne(ctx.fp))});
+      bodyDressing(ctx.fp, L, D, g, {pin1: pin1Dot(padOne(ctx.fp))});
       const cap = spec.kind === "CAP";
       return {name: (cap ? "CAPCAV" : "RESCAV") + n2(pitch) + "P" + n2(D.nom) + "X" + n2(L.nom) + "X" + heightCode(ctx.height ?? .5) + "-" + n + lv(ctx), prefix: cap ? "C" : "RN",
         ipc: {...r, goal: g, sources: srcOf(spec)}};
@@ -290,9 +202,9 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       const g = goal("flatlead", lv(ctx)); push(ctx, g.flagged, spec.flag);
       const r = lands({L: spec.L, W: spec.W, T: spec.T}, g, ctx.opts), n = spec.pins | 0, pitch = spec.pitch;
       clampWidth(r, pitch, spec, ctx.flagged);
-      for (const [num, side, k] of sotLayout(n)) ctx.fp.pads.push(pad(num, side * r.padCentre, k * pitch, r.padLength, r.X, ctx.shape));
+      for (const [num, side, k] of sotLayout(n, "This package has 3, 4, 5, 6 or 8 pins.")) ctx.fp.pads.push(pad(num, side * r.padCentre, k * pitch, r.padLength, r.X, ctx.shape));
       const D = tol(spec.D, "body length"), E = tol(spec.E, "body width");
-      dressing(ctx.fp, [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2], pin1: pin1Dot(padOne(ctx.fp))});
+      bodyDressing(ctx.fp, E, D, g, {pin1: pin1Dot(padOne(ctx.fp))});
       return {name: "SOTFL" + n2(pitch) + "P" + n2(nom(spec.L)) + "X" + heightCode(ctx.height ?? .6) + "-" + n + lv(ctx), prefix: n === 3 ? "Q" : "U", ipc: {...r, goal: g, sources: srcOf(spec)}};
     }}));
 
@@ -321,7 +233,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       ctx.fp.pads.push(pad(1, -r.padCentre, y1, r.padLength, r1.X, ctx.shape), pad(2, -r.padCentre, p / 2, r.padLength, r.X, ctx.shape),
         pad(3, r.padCentre, p / 2, r.padLength, r.X, ctx.shape), pad(4, r.padCentre, -p / 2, r.padLength, r.X, ctx.shape));
       const D = tol(spec.D), E = tol(spec.E);
-      dressing(ctx.fp, [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2], pin1: pin1Dot(padOne(ctx.fp))});
+      bodyDressing(ctx.fp, E, D, g, {pin1: pin1Dot(padOne(ctx.fp))});
       return {name: "SOT" + n2(p) + "P" + n2(nom(spec.L)) + "X" + heightCode(ctx.height ?? 1.1) + "-4" + lv(ctx), prefix: "Q", ipc: {...r, pin1Width: r1.X, goal: g, sources: srcOf(spec)}};
     }}));
 
@@ -340,7 +252,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       ctx.fp.pads.push(pad(2, (inner + outer) / 2, 0, outer - inner, tabX, "rect"));
       const E = tol(spec.E), D = tol(spec.D), bx1 = Lsp.nom / 2, bx0 = bx1 - E.nom;
       dressing(ctx.fp, [r6(Lsp.max / 2 - E.max), -D.max / 2, Lsp.max / 2, D.max / 2], g, {silk: false});
-      ctx.fp.shapes.push(...silkPoly(ctx.fp, box(bx0, -D.nom / 2, bx1, D.nom / 2), true), dot(padOne(ctx.fp).x - padOne(ctx.fp).w / 2 - .35, -p));
+      ctx.fp.shapes.push(...silkPoly(ctx.fp, box(bx0, -D.nom / 2, bx1, D.nom / 2), true), silkDot1(ctx.fp));
       return {name: "SOT" + n2(p) + "P" + n2(Lsp.nom) + "X" + heightCode(ctx.height ?? 1.6) + "-3" + lv(ctx), prefix: "Q", ipc: {...r, tabX, goal: g, sources: srcOf(spec)}};
     }}));
 
@@ -362,7 +274,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       tolField("tabL", "Tab length (from the tab end)"), tolField("H", "Height")],
     generate(spec, ctx) {
       const g = goal("gullwing", lv(ctx)); push(ctx, spec.flag);
-      const n = spec.pins | 0, p = spec.pitch, cut = spec.cut === true || spec.cut === "true";
+      const n = spec.pins | 0, p = spec.pitch, cut = bool(spec.cut);
       if (n < 2 || n > 9) throw Error("Enter 2 to 9 lead positions.");
       const r = lands({L: spec.L, W: spec.W, T: spec.T}, g, ctx.opts);
       clampWidth(r, p, spec, ctx.flagged);
@@ -373,7 +285,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       ctx.fp.pads.push(pad(tabNum, (inner + outer) / 2, 0, outer - inner, tabX, "rect"));
       const E = tol(spec.E), D = tol(spec.D), bx1 = Lsp.nom / 2 - .5, bx0 = bx1 - D.nom;
       dressing(ctx.fp, [r6(Lsp.max / 2 - .5 - D.max), -E.max / 2, Lsp.max / 2, E.max / 2], g, {silk: false});
-      ctx.fp.shapes.push(...silkPoly(ctx.fp, box(bx0, -E.nom / 2, bx1, E.nom / 2), true), dot(padOne(ctx.fp).x - padOne(ctx.fp).w / 2 - .35, padOne(ctx.fp).y));
+      ctx.fp.shapes.push(...silkPoly(ctx.fp, box(bx0, -E.nom / 2, bx1, E.nom / 2), true), silkDot1(ctx.fp));
       return {name: "TO" + n2(p) + "P" + n2(Lsp.nom) + "X" + heightCode(ctx.height ?? 2.4) + "-" + (ctx.fp.pads.length) + lv(ctx), prefix: "Q", ipc: {...r, tabX, tab: tabNum, goal: g, sources: srcOf(spec)}};
     }}));
 
@@ -409,9 +321,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       let name;
       if (spec.style === "SOJ") {
         if (n % 2) throw Error("An SOJ has an even pin count.");
-        const per = n / 2;
-        for (let i = 0; i < per; i++) ctx.fp.pads.push(pad(i + 1, -rx.padCentre, (i - (per - 1) / 2) * p, rx.padLength, rx.X, ctx.shape));
-        for (let i = 0; i < per; i++) ctx.fp.pads.push(pad(per + i + 1, rx.padCentre, ((per - 1) / 2 - i) * p, rx.padLength, rx.X, ctx.shape));
+        dualPads(ctx.fp, n / 2, p, rx, ctx.shape);
         name = "SOJ" + n2(p) + "P" + n2(nom(spec.L)) + "X" + heightCode(ctx.height ?? 3.75) + "-" + n + lv(ctx);
       } else {
         const perY = spec.perY | 0 || n / 4, perX = n / 2 - perY;
@@ -419,12 +329,10 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
         const ry = lands({L: spec.L2 ?? spec.L, W: spec.W, ...(spec.S2 ?? spec.S ? {S: spec.S2 ?? spec.S} : {T: spec.T})}, g, ctx.opts);
         clampWidth(ry, p, spec, []);
         cornerFix(rx, (perX - 1) / 2 * p, ry.X, ctx); cornerFix(ry, (perY - 1) / 2 * p, rx.X, ctx);
-        quadPads(ctx, perimeter(perY, perX, "top-centre"), perY, perX, p, rx, ry, ctx.shape);
+        quadPads(ctx.fp, perY, perX, p, rx, ry, ctx.shape, "top-centre");
         name = "PLCC" + n2(p) + "P" + n2(nom(spec.L)) + "X" + n2(nom(spec.L2 ?? spec.L)) + "X" + heightCode(ctx.height ?? 4.57) + "-" + n + lv(ctx);
       }
-      const p1 = padOne(ctx.fp);
-      dressing(ctx.fp, [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2],
-        pin1: spec.style === "SOJ" ? pin1Dot(p1) : [p1.x, p1.y - p1.h / 2 - .35]});
+      bodyDressing(ctx.fp, E, D, g, {pin1: pin1Dot(padOne(ctx.fp), spec.style === "SOJ" ? "left" : "top")});
       return {name, prefix: "U", ipc: {...rx, goal: g, sources: srcOf(spec)}};
     }}));
 
@@ -440,9 +348,9 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
         const r = lands({L: spec.D, W: spec.W, T: spec.T}, g, ctx.opts);
         clampWidth(r, p, spec, ctx.flagged);
         cornerFix(r, (per - 1) / 2 * p, r.X, ctx);
-        quadPads(ctx, perimeter(per, per, "top-centre"), per, per, p, r, r, ctx.shape);
-        const D = tol(spec.D), p1 = padOne(ctx.fp);
-        dressing(ctx.fp, [-D.max / 2, -D.max / 2, D.max / 2, D.max / 2], g, {silkBody: [-D.nom / 2, -D.nom / 2, D.nom / 2, D.nom / 2], pin1: [p1.x, p1.y - p1.h / 2 - .35]});
+        quadPads(ctx.fp, per, per, p, r, r, ctx.shape, "top-centre");
+        const D = tol(spec.D);
+        bodyDressing(ctx.fp, D, D, g, {pin1: pin1Dot(padOne(ctx.fp), "top")});
         return {name: "LCC" + n2(p) + "P" + n2(D.nom) + "X" + n2(D.nom) + "X" + heightCode(ctx.height ?? 2) + "-" + n + lv(ctx), prefix: "U", ipc: {...r, goal: g, sources: srcOf(spec)}};
       }}));
 
@@ -537,20 +445,12 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       if (!(po > 0 && pi >= 0)) throw Error("Enter the pins per side.");
       const r = lands({L: spec.D, W: spec.W, T: spec.T}, g, ctx.opts);
       clampWidth(r, p, spec, ctx.flagged);
-      quadPads(ctx, perimeter(po, po), po, po, p, r, r, ctx.shape);
-      ctx.fp.pads.forEach(q => { q.number = "A" + q.number; });
-      // Inner row: a bottom-only land centred one row pitch inside the outer terminals
-      // (dual-row parts leave little room between the rows: the inner land is the nominal terminal + 0.10).
-      const il = near(T.nom + .1, .05), iw = Math.min(r.X, near(Wt.nom + .05, .05));
-      const c = D.nom / 2 - T.nom / 2 - rp;
+      quadPads(ctx.fp, po, po, p, r, r, ctx.shape, "left-top", "A");
+      const il = near(T.nom + .1, .05), iw = Math.min(r.X, near(Wt.nom + .05, .05)), c = D.nom / 2 - T.nom / 2 - rp;
       if (r.G / 2 - (c + il / 2) < .1 - 1e-9 || c - il / 2 < .1) throw Error("The inner row is closer than 0.1 mm to the outer lands or the centre: change the row spacing.");
-      perimeter(pi, pi).forEach((q, k) => {
-        const off = (q.i - (pi - 1) / 2) * p, n = "B" + (k + 1);
-        if (q.side === "L") ctx.fp.pads.push(pad(n, -c, off, il, iw, ctx.shape)); else if (q.side === "R") ctx.fp.pads.push(pad(n, c, off, il, iw, ctx.shape));
-        else if (q.side === "B") ctx.fp.pads.push(pad(n, off, c, iw, il, ctx.shape)); else ctx.fp.pads.push(pad(n, off, -c, iw, il, ctx.shape));
-      });
+      quadPads(ctx.fp, pi, pi, p, {padCentre: c, padLength: il, X: iw}, {padCentre: c, padLength: il, X: iw}, ctx.shape, "left-top", "B");
       if (spec.EP) K.exposedPad(ctx.fp, spec, "EP", ctx.ipc);
-      dressing(ctx.fp, [-D.max / 2, -D.max / 2, D.max / 2, D.max / 2], g, {silkBody: [-D.nom / 2, -D.nom / 2, D.nom / 2, D.nom / 2], pin1: pin1Dot(padOne(ctx.fp))});
+      bodyDressing(ctx.fp, D, D, g, {pin1: pin1Dot(padOne(ctx.fp))});
       const count = 4 * (po + pi) + (spec.EP ? 1 : 0);
       return {name: "QFN" + n2(p) + "P" + n2(D.nom) + "X" + n2(D.nom) + "X" + heightCode(ctx.height ?? .9) + "-" + count + lv(ctx), prefix: "U", ipc: {...r, inner: {length: il, width: iw, centre: r6(c)}, goal: g, sources: srcOf(spec)}};
     }}));
@@ -571,7 +471,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       const w = near(Math.min(spec.termW, p - .15), .01), h = near(Math.min(spec.termH, p - .15), .01), shape = spec.termShape === "round" ? "round" : "rect";
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const id = rowName(r) + (c + 1); if (!skip.has(id)) ctx.fp.pads.push(pad(id, (c - (cols - 1) / 2) * p, (r - (rows - 1) / 2) * p, w, h, shape)); }
       const D = tol(spec.D), E = tol(spec.E ?? spec.D);
-      dressing(ctx.fp, [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2], pin1: [-E.nom / 2 - .4, -D.nom / 2 - .4]});
+      bodyDressing(ctx.fp, E, D, g, {pin1: [-E.nom / 2 - .4, -D.nom / 2 - .4]});
       const n = ctx.fp.pads.length;
       return {name: "LGA" + n + "P" + n2(p) + "P" + cols + "X" + rows + "_" + n2(E.nom) + "X" + n2(D.nom) + "X" + heightCode(ctx.height ?? 1) + lv(ctx), prefix: "U", ipc: {land: w, goal: g, sources: srcOf(spec)}};
     }}));
@@ -634,8 +534,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
         const bl = +spec.BL, bw = +spec.BW;
         dressing(ctx.fp, [-bl / 2, -bw / 2, bl / 2, bw / 2], g, {silk: false, chamfer: o.chamfer !== false});
         ctx.fp.shapes.push(...silkPoly(ctx.fp, box(-bl / 2 - SILK_W / 2 - .05, -bw / 2 - SILK_W / 2 - .05, bl / 2 + SILK_W / 2 + .05, bw / 2 + SILK_W / 2 + .05), true));
-        const p1 = padOne(ctx.fp);
-        if (o.polar !== false) ctx.fp.shapes.push(dot(p1.x - p1.w / 2 - .35, p1.y));
+        if (o.polar !== false) ctx.fp.shapes.push(silkDot1(ctx.fp));
         const pins = ctx.fp.pads.length;
         return {name: o.name(spec, ctx, pins), prefix: o.prefix, ipc: {goal: g, sources: srcOf(spec), terminals: list.length}};
       }}));
@@ -687,7 +586,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       else ctx.fp.pads.push(pad(1, -r.padCentre, -y, r.padLength, r.X, ctx.shape), pad(2, -r.padCentre, y, r.padLength, r.X, ctx.shape), pad(3, r.padCentre, y, r.padLength, r.X, ctx.shape), pad(4, r.padCentre, -y, r.padLength, r.X, ctx.shape));
       const bl = +spec.BL, bw = +spec.BW;
       dressing(ctx.fp, [-bl / 2, -bw / 2, bl / 2, bw / 2], g, {silk: false});
-      ctx.fp.shapes.push(...silkPoly(ctx.fp, box(-bl / 2 - .14, -bw / 2 - .14, bl / 2 + .14, bw / 2 + .14), true), ...silkPoly(ctx.fp, arc(0, 0, Math.min(bl, bw) * .3, 0, 360), true), dot(padOne(ctx.fp).x - padOne(ctx.fp).w / 2 - .35, padOne(ctx.fp).y));
+      ctx.fp.shapes.push(...silkPoly(ctx.fp, box(-bl / 2 - .14, -bw / 2 - .14, bl / 2 + .14, bw / 2 + .14), true), ...silkPoly(ctx.fp, arc(0, 0, Math.min(bl, bw) * .3, 0, 360), true), silkDot1(ctx.fp));
       return {name: "SWT" + n2(bl) + "X" + n2(bw) + "X" + heightCode(ctx.height ?? 4) + "-" + (spec.pins | 0) + lv(ctx), prefix: "SW", ipc: {...r, goal: g, sources: srcOf(spec)}};
     }}));
 
@@ -707,7 +606,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
     generate(spec, ctx) {
       const d = +spec.size;
       if (!(d >= .3 && d <= 10)) throw Error("Enter a pad size from 0.3 to 10 mm.");
-      const shape = spec.padShape === "rect" ? "rect" : "round", paste = spec.paste === true || spec.paste === "true";
+      const shape = spec.padShape === "rect" ? "rect" : "round", paste = bool(spec.paste);
       ctx.fp.pads.push(pad(1, 0, 0, d, d, shape, paste ? undefined : {pasteExpansion: r6(-d / 2), noPaste: true}));
       const g = goal("bottom", lv(ctx));
       dressing(ctx.fp, [-d / 2, -d / 2, d / 2, d / 2], {...g, courtyard: .25}, {silk: false, assembly: false});
@@ -738,7 +637,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       clampWidth(rx, p, spec, ctx.flagged); clampWidth(ry, p, spec, []);
       const lr = Math.max(per[0], per[sides >= 3 ? 2 : 1]), tb = sides >= 3 ? Math.max(per[1], sides === 4 ? per[3] : 0) : 0;
       if (tb) { cornerFix(rx, (tb - 1) / 2 * p, ry.X, ctx); cornerFix(ry, (lr - 1) / 2 * p, rx.X, ctx); }
-      const half = spec.halfHoles === true || spec.halfHoles === "true", hole = +spec.hole || .6;
+      const half = bool(spec.halfHoles), hole = +spec.hole || .6;
       const order = [["L", per[0]], ...(sides >= 3 ? [["B", per[1]]] : []), ["R", per[sides >= 3 ? 2 : 1]], ...(sides === 4 ? [["T", per[3]]] : [])];
       let n = 1;
       for (const [side, count] of order) for (let k = 0; k < count; k++) {
@@ -750,7 +649,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
         } else if (side === "L" || side === "R") ctx.fp.pads.push(pad(n++, (side === "L" ? -1 : 1) * rx.padCentre, off, rx.padLength, rx.X, ctx.shape));
         else ctx.fp.pads.push(pad(n++, off, (side === "T" ? -1 : 1) * ry.padCentre, ry.X, ry.padLength, ctx.shape));
       }
-      dressing(ctx.fp, [-Wm.max / 2, -Lm.max / 2, Wm.max / 2, Lm.max / 2], g, {silkBody: [-Wm.nom / 2, -Lm.nom / 2, Wm.nom / 2, Lm.nom / 2], pin1: pin1Dot(padOne(ctx.fp))});
+      bodyDressing(ctx.fp, Wm, Lm, g, {pin1: pin1Dot(padOne(ctx.fp))});
       if (half) ctx.ipc.halfHoles = {drill: hole, note: "Castellated (half-hole) plating is a fab option: JLCPCB needs ≥ 0.5 mm holes and ≥ 1 mm hole-to-edge on the module."};
       return {name: (half ? "MODCAST" : "MODLAND") + n2(p) + "P" + n2(Wm.nom) + "X" + n2(Lm.nom) + "X" + heightCode(ctx.height ?? 3) + "-" + (n - 1) + lv(ctx), prefix: "U", ipc: {...rx, goal: g, sources: srcOf(spec)}};
     }}));
@@ -760,7 +659,6 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   // ================================================================== THT
   function thtFamilies() {
     const out = [], A = f => out.push(f);
-    const PREFIX = {RES: "R", DIO: "D", CAP: "C", IND: "L", FUS: "F", LED: "D"};
 
     // ---- axial: lying (pads at ±pitch/2) or standing (body over pin 1). DIN 44 052 body codes; JEDEC DO-35/41/15/201AD.
     const AX = (kind, L, D, lead, pitch, src, mount = "horizontal") => ({kind, L, D, lead, pitch, mount, padShape: "round", source: src, flag: RECALLED});
@@ -949,7 +847,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
         tolField("lead", "Pin diameter"), ["depop", "Depopulate (A1, C3-C5, center:N)", "text"], numField("D", "Body size"), numField("H", "Height")],
       generate(spec, ctx) {
         push(ctx, spec.flag);
-        const rows = spec.rows | 0, cols = spec.cols | 0, p = +spec.pitch, rp = +spec.rowPitch || p, st = spec.stagger === true || spec.stagger === "true", skip = depopulated(spec);
+        const rows = spec.rows | 0, cols = spec.cols | 0, p = +spec.pitch, rp = +spec.rowPitch || p, st = bool(spec.stagger), skip = depopulated(spec);
         if (!(rows > 0 && cols > 0 && rows * cols <= 2500)) throw Error("Enter up to 2500 pins.");
         const list = [];
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
@@ -998,7 +896,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       fields: [numField("pitch", "Pin pitch"), tolField("lead", "Pin size"), numField("BL", "Body length"), numField("BW", "Body width"), tolField("H", "Height")],
       generate(spec, ctx) {
         push(ctx, spec.flag);
-        const p = +spec.pitch, l = +spec.BL / 2, w = +spec.BW / 2, fp = ctx.fp, round = spec.round === true || spec.round === "true";
+        const p = +spec.pitch, l = +spec.BL / 2, w = +spec.BW / 2, fp = ctx.fp, round = bool(spec.round);
         const t = thtPins(spec, ctx, [{n: 1, x: -p / 2, y: 0}, {n: 2, x: p / 2, y: 0}], {pin1Square: false});
         dressing(fp, [-l, -w, l, w], t.g, {silk: false, assembly: !round ? undefined : false, chamfer: false});
         if (round) fp.shapes.push(...silkPoly(fp, arc(0, 0, l + SILK_W / 2 + .05, 0, 360), true), asmCircle(0, 0, l));
@@ -1035,7 +933,6 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   // dialog loads it on demand); headless callers load generic-parts.js and connector-gen.js.
   function connectorFamily(id, title, group, presets, types, keywords) {
     const keys = ["type", "pitch", "rows", "cols", "numbering", "gender", "orientation", "mount", "shrouded", "key", "pegs"];
-    const bool = v => v === true || v === "true";
     return fam(id, title, group, presets, {keywords, needs: "WaffleGenericPartsUI", padShape: "round",
       fields: [["type", "Type", types.map(t => [t, {header: "Pin header", socket: "Pin socket", box: "Box header (IDC)", jst: "Wire-to-board", terminal: "Terminal block", cardedge: "Card edge fingers"}[t]])],
         numField("pitch", "Pitch"), intField("rows", "Rows"), intField("cols", "Pins per row"), ["numbering", "Numbering", [["odd-even", "Odd/even (1–2 across rows)"], ["row-by-row", "Row by row"], ["ccw", "Counter-clockwise (DIP)"], ["zigzag", "Zigzag (staggered)"]]],
@@ -1070,7 +967,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
       fields: [numField("drill", "Hole"), numField("pad", "Pad / keep-out diameter"), ["plated", "Plating", [["true", "Plated (pad 1)"], ["false", "Unplated (NPTH)"]]], intField("vias", "Vias in the ring"),
         numField("viaDrill", "Via drill"), numField("viaPad", "Via land")],
       generate(spec, ctx) {
-        const d = +spec.drill, pd = +spec.pad, plated = spec.plated === true || spec.plated === "true", fp = ctx.fp;
+        const d = +spec.drill, pd = +spec.pad, plated = bool(spec.plated), fp = ctx.fp;
         push(ctx, spec.flag);
         if (!(d >= .5 && pd >= d)) throw Error("Enter a hole of 0.5 mm or more and a pad at least as large.");
         if (plated) {

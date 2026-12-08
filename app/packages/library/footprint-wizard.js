@@ -25,11 +25,14 @@ globalThis.WaffleFootprintWizard = (() => {
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const near = (v, step) => r6(Math.round(v / step + 1e-9) * step);
   const up = (v, step) => r6(Math.ceil(v / step - 1e-9) * step);
+  const R = (min, max) => ({min, max}), PM = (nom, t) => ({min: r6(nom - t), max: r6(nom + t), nom});
+  const bool = v => v === true || v === "true";
+  const PREFIX = {RES: "R", CAP: "C", IND: "L", DIO: "D", LED: "D", FUS: "F"};
+  const tolField = (k, l) => [k, l, "tol"], numField = (k, l) => [k, l, "num"], intField = (k, l) => [k, l, "int"];
   const LEVEL = {A: "M", B: "N", C: "L", M: "M", N: "N", L: "L", most: "M", nominal: "N", least: "L"};
   // Silkscreen line width: 0.18 mm clears every built-in fab preset's minimum line (JLCPCB 0.15,
   // Eurocircuits class 6 0.17), the same width generic-parts.js uses. Silk stays 0.2 mm from copper.
-  const SILK_W = .18, SILK_GAP = .2;
-  const IDX = {M: 0, N: 1, L: 2};
+  const SILK_W = .18, SILK_GAP = .2, IDX = {M: 0, N: 1, L: 2};
 
   // ------------------------------------------------------------------ goal tables
   // [Most(A), Nominal(B), Least(C)] for toe, heel, side and courtyard excess, mm.
@@ -110,6 +113,7 @@ globalThis.WaffleFootprintWizard = (() => {
     return {Z, G, X, Zraw: r6(Zraw), Graw: r6(Graw), Xraw: r6(Xraw), Smin: r6(Smin), Smax: r6(Smax), CS: r6(CS), F, P, roundOff: kicad ? "kicad" : step,
       padLength: r6((Z - G) / 2), padCentre: r6((Z + G) / 4)};
   }
+  function setGap(r, G) { r.G = r6(G); r.padLength = r6((r.Z - r.G) / 2); r.padCentre = r6((r.Z + r.G) / 4); }
   // Exposed-pad clearance: a land's heel stays spec.epClearance (default 0.20 mm, KiCad's
   // min_ep_to_pad_clearance) from the exposed pad; G grows to EP + 2 × clearance when it is closer.
   function epClear(r, ep, spec, flagged) {
@@ -118,16 +122,23 @@ globalThis.WaffleFootprintWizard = (() => {
     const G = r6(ep + 2 * c);
     if (!(r.Z > G)) throw Error("The exposed pad leaves no room for the lands at " + c.toFixed(2) + " mm clearance.");
     flagged.push("Land heels shortened (G " + r.G.toFixed(2) + " → " + G.toFixed(2) + " mm) to keep " + c.toFixed(2) + " mm from the exposed pad.");
-    r.G = G; r.padLength = r6((r.Z - G) / 2); r.padCentre = r6((r.Z + G) / 4);
+    setGap(r, G);
   }
 
   // ------------------------------------------------------------------ geometry
   const pad = (number, x, y, w, h, shape = "roundrect", extra) => ({number: String(number), x: r6(x), y: r6(y), w: r6(w), h: r6(h), shape, angle: 0, drill: 0, ...extra});
   const thPad = (number, x, y, d, drill, shape = "round", h = d) => ({number: String(number), x: r6(x), y: r6(y), w: r6(d), h: r6(h), drill: r6(drill), shape, angle: 0, layer: "Multi", plated: true});
-  const rectPath = (x0, y0, x1, y1, extra) => ({kind: "path", points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => p.map(r6)), closed: true, ...extra});
+  const padOne = fp => fp.pads.find(p => String(p.number) === "1") || fp.pads[0];
+  const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const rectPath = (x0, y0, x1, y1, extra) => ({kind: "path", points: box(x0, y0, x1, y1).map(p => p.map(r6)), closed: true, ...extra});
+  const silkPath = (pts, closed, w = SILK_W) => ({kind: "path", style: "silk", width: w, points: pts.map(p => p.map(r6)), ...(closed ? {closed: true} : {})});
+  const silkDot = (x, y) => ({kind: "circle", style: "silk", x: r6(x), y: r6(y), r: .1, fill: true});
+  const asmPath = (pts, closed = true) => ({kind: "path", layer: "Mechanical 13", style: "assembly", width: .1, ...(closed ? {closed: true} : {}), points: pts.map(p => p.map(r6))});
+  const asmCircle = (x, y, r) => ({kind: "circle", layer: "Mechanical 13", style: "assembly", x: r6(x), y: r6(y), r: r6(r), width: .1});
+  const arc = (cx, cy, r, a0, a1, n = 48) => Array.from({length: n + 1}, (_, i) => { const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+  const polyLen = l => l.reduce((s, p, i) => i ? s + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0, 0);
   const padBox = p => {
-    const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2 === 1;
-    const w = a ? p.h : p.w, h = a ? p.w : p.h;
+    const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2 === 1, w = a ? p.h : p.w, h = a ? p.w : p.h;
     return [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
   };
   const union = (a, b) => a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b.slice();
@@ -137,7 +148,6 @@ globalThis.WaffleFootprintWizard = (() => {
     let parts = [[0, 1]];
     const dx = b[0] - a[0], dy = b[1] - a[1];
     for (const r of boxes) {
-      // Liang–Barsky entry/exit of the segment through the box.
       let t0 = 0, t1 = 1, ok = true;
       for (const [p, q] of [[-dx, a[0] - r[0]], [dx, r[2] - a[0]], [-dy, a[1] - r[1]], [dy, r[3] - a[1]]]) {
         if (Math.abs(p) < 1e-12) { if (q < 0) { ok = false; break; } continue; }
@@ -156,16 +166,26 @@ globalThis.WaffleFootprintWizard = (() => {
     }
     return parts.map(([s, e]) => [[a[0] + dx * s, a[1] + dy * s], [a[0] + dx * e, a[1] + dy * e]]);
   }
+  const padClearBoxes = (pads, g) => pads.map(p => { const q = padBox(p); return [q[0] - g, q[1] - g, q[2] + g, q[3] + g]; });
+  // A silk polyline clipped clear of every pad edge, consecutive segments rejoined when join=true.
+  function silkPoly(fp, pts, closed = false, minLength = .2, o = {}) {
+    const w = o.width ?? SILK_W, gap = o.clearance ?? SILK_GAP, join = o.join !== false;
+    const boxes = padClearBoxes(Array.isArray(fp) ? fp : fp.pads, gap + w / 2), out = [], n = pts.length;
+    for (let i = 0; i < (closed ? n : n - 1); i++) for (const [a, b] of clipSegment(pts[i], pts[(i + 1) % n], boxes)) {
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-3) continue;
+      const last = join ? out.at(-1) : null, end = last?.at(-1);
+      if (end && Math.hypot(end[0] - a[0], end[1] - a[1]) < 1e-6) last.push(b); else out.push([a, b]);
+    }
+    if (join && closed && out.length > 1) {
+      const f = out[0], l = out.at(-1);
+      if (Math.hypot(l.at(-1)[0] - f[0][0], l.at(-1)[1] - f[0][1]) < 1e-6) { out.pop(); out[0] = [...l, ...f.slice(1)]; }
+    }
+    return out.filter(l => polyLen(l) >= minLength).map(l => silkPath(l, false, w));
+  }
   // Silkscreen: the body outline, moved out by half the line width, with gaps around pads.
   function silkOutline(body, pads, o = {}) {
-    const w = o.width ?? SILK_W, gap = o.clearance ?? SILK_GAP, minLen = o.minLength ?? .2;
-    const e = w / 2, b = [body[0] - e, body[1] - e, body[2] + e, body[3] + e];
-    const boxes = pads.map(p => { const q = padBox(p); return [q[0] - gap - e, q[1] - gap - e, q[2] + gap + e, q[3] + gap + e]; });
-    const corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], out = [];
-    for (let i = 0; i < 4; i++) for (const [p, q] of clipSegment(corners[i], corners[(i + 1) % 4], boxes)) {
-      if (Math.hypot(q[0] - p[0], q[1] - p[1]) >= minLen) out.push({kind: "path", style: "silk", width: w, points: [p.map(r6), q.map(r6)]});
-    }
-    return out;
+    const e = (o.width ?? SILK_W) / 2;
+    return silkPoly(pads, box(body[0] - e, body[1] - e, body[2] + e, body[3] + e), true, o.minLength ?? .2, {...o, join: false});
   }
   // Courtyard, assembly outline (pin-1 chamfer, .Designator) and silk around a body.
   function dressing(fp, body, g, o = {}) {
@@ -173,23 +193,65 @@ globalThis.WaffleFootprintWizard = (() => {
     const all = union(ext, body), cy = g.courtyard ?? .25;
     const c = [-up(-all[0] + cy, .05), -up(-all[1] + cy, .05), up(all[2] + cy, .05), up(all[3] + cy, .05)];
     fp.shapes.push(rectPath(c[0], c[1], c[2], c[3], {layer: "Mechanical 15", style: "courtyard", width: .05}));
-    // Assembly (Mechanical 13): body with a 1 mm (or 25%) chamfer at pin 1.
     const [x0, y0, x1, y1] = body, ch = Math.min(1, (x1 - x0) * .25, (y1 - y0) * .25);
-    const asm = o.chamfer === false ? [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] : [[x0 + ch, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0 + ch]];
-    // o.assembly === false: the caller draws its own body (a circle gives a cylinder in 3D).
-    if (o.assembly !== false) fp.shapes.push({kind: "path", layer: "Mechanical 13", style: "assembly", width: .1, closed: true, points: asm.map(p => p.map(r6))});
+    const asm = o.chamfer === false ? box(x0, y0, x1, y1) : [[x0 + ch, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0 + ch]];
+    if (o.assembly !== false) fp.shapes.push(asmPath(asm));
     const size = Math.max(.3, Math.min(1, (x1 - x0) / 11, (y1 - y0) * .5));
     fp.shapes.push({kind: "text", text: ".Designator", layer: "Mechanical 13", x: r6((x0 + x1) / 2), y: r6((y0 + y1) / 2 + size * .35), size: r6(size), align: "center"});
     if (o.silk !== false) fp.shapes.push(...silkOutline(o.silkBody || body, fp.pads, o));
-    if (o.pin1) fp.shapes.push({kind: "circle", style: "silk", x: r6(o.pin1[0]), y: r6(o.pin1[1]), r: .1, fill: true});
+    if (o.pin1) fp.shapes.push(silkDot(o.pin1[0], o.pin1[1]));
     fp.courtyard = c;
   }
+  const bodyDressing = (fp, E, D, g, o = {}) => dressing(fp, [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2], ...o});
   // A silk pin-1 dot just outside the toe of pad 1, on its outer side.
   function pin1Dot(p, side = "left") {
     const b = padBox(p), d = .35;
-    if (side === "left") return [b[0] - d, p.y];
-    if (side === "top") return [p.x, b[1] - d];
-    return [b[0] - d, b[1] - d];
+    return side === "left" ? [b[0] - d, p.y] : side === "top" ? [p.x, b[1] - d] : [b[0] - d, b[1] - d];
+  }
+  // Dual-row CCW pads (left top->bottom 1..per, right bottom->top per+1..2*per).
+  function dualPads(fp, per, pitch, r, shape) {
+    for (let i = 0; i < per; i++) fp.pads.push(pad(i + 1, -r.padCentre, (i - (per - 1) / 2) * pitch, r.padLength, r.X, shape));
+    for (let i = 0; i < per; i++) fp.pads.push(pad(per + i + 1, r.padCentre, ((per - 1) / 2 - i) * pitch, r.padLength, r.X, shape));
+  }
+  // Perimeter order of a quad package: CCW from pin 1 ("left-top" for QFN/QFP, "top-centre" for PLCC/LCC).
+  function perimeter(perY, perX, start = "left-top") {
+    const out = [], pushSide = (side, a, b, step) => { for (let i = a; step > 0 ? i <= b : i >= b; i += step) out.push({side, i}); };
+    if (start === "top-centre") {
+      const c = Math.floor(perX / 2);
+      pushSide("T", c, 0, -1); pushSide("L", 0, perY - 1, 1); pushSide("B", 0, perX - 1, 1); pushSide("R", perY - 1, 0, -1); pushSide("T", perX - 1, c + 1, -1);
+    } else {
+      pushSide("L", 0, perY - 1, 1); pushSide("B", 0, perX - 1, 1); pushSide("R", perY - 1, 0, -1); pushSide("T", perX - 1, 0, -1);
+    }
+    return out;
+  }
+  function quadPads(fp, perY, perX, pitch, rx, ry, shape, start = "left-top", prefix = "") {
+    perimeter(perY, perX, start).forEach((q, k) => {
+      const n = prefix + (k + 1), py = (q.i - (perY - 1) / 2) * pitch, px = (q.i - (perX - 1) / 2) * pitch;
+      if (q.side === "L" || q.side === "R") fp.pads.push(pad(n, (q.side === "L" ? -1 : 1) * rx.padCentre, py, rx.padLength, rx.X, shape));
+      else fp.pads.push(pad(n, px, (q.side === "T" ? -1 : 1) * ry.padCentre, ry.X, ry.padLength, shape));
+    });
+  }
+  // Pins of a SOT-style package: [number, side (-1 left / 1 right), position in pitches].
+  const SOT_LAYOUTS = {
+    3: [[1, -1, -1], [2, -1, 1], [3, 1, 0]],
+    4: [[1, -1, -.5], [2, -1, .5], [3, 1, .5], [4, 1, -.5]],
+    5: [[1, -1, -1], [2, -1, 0], [3, -1, 1], [4, 1, 1], [5, 1, -1]],
+    6: [[1, -1, -1], [2, -1, 0], [3, -1, 1], [4, 1, 1], [5, 1, 0], [6, 1, -1]],
+    8: [[1, -1, -1.5], [2, -1, -.5], [3, -1, .5], [4, -1, 1.5], [5, 1, 1.5], [6, 1, .5], [7, 1, -.5], [8, 1, -1.5]]
+  };
+  function sotLayout(n, msg) {
+    const out = SOT_LAYOUTS[n]; if (!out) throw Error(msg || ""); return out;
+  }
+  // Two-terminal SMD package: lands, body dressing and optional polarity bar on Mechanical 13.
+  function twoTerm(fp, spec, g, opts, shape, flagged, o = {}) {
+    if (g.flagged) flagged.push(g.flagged);
+    const r = lands({L: spec.L, W: o.W ?? spec.W, T: spec.T, S: spec.S}, g, opts);
+    if (o.minGap && r.G < o.minGap) { flagged.push("Gap between the lands raised from " + r.G.toFixed(2) + " to " + o.minGap.toFixed(2) + " mm."); setGap(r, o.minGap); }
+    fp.pads.push(pad(1, -r.padCentre, 0, r.padLength, r.X, shape), pad(2, r.padCentre, 0, r.padLength, r.X, shape));
+    const bl = tol(o.BL ?? spec.BL ?? spec.L, "body length"), bw = tol(o.BW ?? spec.BW ?? spec.W, "body width");
+    bodyDressing(fp, bl, bw, g, {chamfer: o.chamfer ?? false, pin1: o.polar ? pin1Dot(padOne(fp)) : null, assembly: o.assembly});
+    if (o.polar) { const x = -bl.nom / 2 + bl.nom * (o.barAt ?? .2); fp.shapes.push(asmPath([[x, -bw.nom / 2], [x, bw.nom / 2]], false)); }
+    return {r, g, bl, bw};
   }
 
   // ------------------------------------------------------------------ names
@@ -254,62 +316,46 @@ globalThis.WaffleFootprintWizard = (() => {
     {id: "smdheader", title: "SMD header", presets: ["2×5 1.27 SMD", "2×10 2.54 SMD"]}
   ];
 
+  const MELF = {MicroMELF: {L: R(1.9, 2.1), D: R(1.05, 1.15), T: R(.2, .3)}, MiniMELF: {L: R(3.3, 3.7), D: R(1.4, 1.6), T: R(.25, .5)}, MELF: {L: R(4.8, 5.2), D: R(2.4, 2.6), T: R(.4, .6)}};
+  const SOD = {"SOD-123": {L: R(3.55, 3.85), T: R(.25, .6), W: R(.45, .65), D: R(2.55, 2.85), E: R(1.4, 1.7), H: 1.35},
+    "SOD-323": {L: R(2.3, 2.7), T: R(.2, .45), W: R(.25, .4), D: R(1.6, 1.8), E: R(1.15, 1.35), H: 1.1},
+    "SOD-523": {L: R(1.5, 1.7), T: R(.15, .3), W: R(.25, .35), D: R(1.15, 1.25), E: R(.75, .85), H: .7}};
+  const BGA_P = {"BGA-64 0.8": {rows: 8, cols: 8, pitch: .8, ball: .4, D: 7, E: 7, H: 1.2, depop: ""},
+    "BGA-256 1.0": {rows: 16, cols: 16, pitch: 1, ball: .5, D: 17, E: 17, H: 1.7, depop: ""},
+    "BGA-144 0.8 (perimeter)": {rows: 15, cols: 15, pitch: .8, ball: .4, D: 13, E: 13, H: 1.4, depop: "center:9"}};
+  const HDR_P = {"1×6 2.54": {rows: 1, cols: 6, pitch: 2.54, lead: .64}, "2×5 2.54": {rows: 2, cols: 5, pitch: 2.54, lead: .64},
+    "1×4 2.00": {rows: 1, cols: 4, pitch: 2, lead: .5}, "2×10 1.27": {rows: 2, cols: 10, pitch: 1.27, lead: .4}};
+  const pickPreset = (map, preset, fallback) => { const k = map[preset] ? preset : fallback; return [k, structuredCopy(map[k])]; };
+
   function defaults(family, preset) {
     const base = {family, density: "B", fab: .1, place: .05, padShape: "roundrect"};
     switch (family) {
-      case "chip": { const k = CHIPS[preset] ? preset : "0603", c = CHIPS[k]; return {...base, preset: k, kind: "RES", ...structuredCopy(c)}; }
-      case "melf": {
-        const m = {MicroMELF: {L: {min: 1.9, max: 2.1}, D: {min: 1.05, max: 1.15}, T: {min: .2, max: .3}}, MiniMELF: {L: {min: 3.3, max: 3.7}, D: {min: 1.4, max: 1.6}, T: {min: .25, max: .5}},
-          MELF: {L: {min: 4.8, max: 5.2}, D: {min: 2.4, max: 2.6}, T: {min: .4, max: .6}}};
-        const k = m[preset] ? preset : "MiniMELF";
-        // Height = the largest body diameter, so the 3D body is a full cylinder.
-        return {...base, preset: k, kind: "DIO", ...m[k], H: m[k].D.max};
-      }
-      case "sod": {
-        const s = {"SOD-123": {L: {min: 3.55, max: 3.85}, T: {min: .25, max: .6}, W: {min: .45, max: .65}, D: {min: 2.55, max: 2.85}, E: {min: 1.4, max: 1.7}, H: 1.35},
-          "SOD-323": {L: {min: 2.3, max: 2.7}, T: {min: .2, max: .45}, W: {min: .25, max: .4}, D: {min: 1.6, max: 1.8}, E: {min: 1.15, max: 1.35}, H: 1.1},
-          "SOD-523": {L: {min: 1.5, max: 1.7}, T: {min: .15, max: .3}, W: {min: .25, max: .35}, D: {min: 1.15, max: 1.25}, E: {min: .75, max: .85}, H: .7}};
-        const k = s[preset] ? preset : "SOD-123";
-        return {...base, preset: k, ...s[k]};
-      }
+      case "chip": { const [k, c] = pickPreset(CHIPS, preset, "0603"); return {...base, preset: k, kind: "RES", ...c}; }
+      case "melf": { const [k, c] = pickPreset(MELF, preset, "MiniMELF"); return {...base, preset: k, kind: "DIO", ...c, H: c.D.max}; }
+      case "sod": { const [k, c] = pickPreset(SOD, preset, "SOD-123"); return {...base, preset: k, ...c}; }
       case "sot23": {
         const k = ["SOT-23-3", "SOT-23-5", "SOT-23-6"].includes(preset) ? preset : "SOT-23-3", three = k === "SOT-23-3";
-        return {...base, preset: k, pins: +k.slice(-1), pitch: .95, L: three ? {min: 2.1, max: 2.64} : {min: 2.6, max: 3}, T: {min: .3, max: .6}, W: {min: .3, max: .5},
-          D: {min: 2.8, max: 3.04}, E: three ? {min: 1.2, max: 1.4} : {min: 1.5, max: 1.7}, H: three ? 1.12 : 1.45,
+        return {...base, preset: k, pins: +k.slice(-1), pitch: .95, L: three ? R(2.1, 2.64) : R(2.6, 3), T: R(.3, .6), W: R(.3, .5),
+          D: R(2.8, 3.04), E: three ? R(1.2, 1.4) : R(1.5, 1.7), H: three ? 1.12 : 1.45,
           source: three ? "JEDEC TO-236AB" : "JEDEC MO-178" + (k === "SOT-23-5" ? "AA" : "AB") + " (lead length 0.30–0.60 and width 0.30–0.50 as in KiCad sot.yaml)",
           flag: three ? UNVERIFIED : "Lead span 2.60–3.00 not checked against MO-178 (KiCad uses 2.80 BSC); check the datasheet."};
       }
-      case "sot223": return {...base, preset: "SOT-223", pitch: 2.3, L: {min: 6.7, max: 7.3}, T: {min: .75, max: 1.1}, W: {min: .6, max: .84}, tab: {min: 2.9, max: 3.1},
-        D: {min: 6.3, max: 6.7}, E: {min: 3.3, max: 3.7}, H: 1.8};
-      case "gullwing": { const k = GULL[preset] ? preset : "SOIC-8"; return {...base, preset: k, ...structuredCopy(GULL[k])}; }
+      case "sot223": return {...base, preset: "SOT-223", pitch: 2.3, L: R(6.7, 7.3), T: R(.75, 1.1), W: R(.6, .84), tab: R(2.9, 3.1), D: R(6.3, 6.7), E: R(3.3, 3.7), H: 1.8};
+      case "gullwing": { const [k, c] = pickPreset(GULL, preset, "SOIC-8"); return {...base, preset: k, ...c}; }
       case "nolead": {
-        const k = NOLEAD[preset] ? preset : "QFN-32 5×5", q = structuredCopy(NOLEAD[k]);
-        const vias = q.vias; delete q.vias;
-        // Thermal-via land 0.70 on a 0.30 drill: a 0.20 mm ring, above JLCPCB's 0.18 mm PTH minimum
-        // (a 0.50 land, the earlier default, failed DFM "Annular ring" on the JLCPCB presets).
+        const [k, q] = pickPreset(NOLEAD, preset, "QFN-32 5×5"), vias = q.vias; delete q.vias;
         return {...base, preset: k, ...q, pasteCoverage: .6, thermalVias: vias ? {drill: .3, pitch: 1.2, pad: .7} : null};
       }
-      case "bga": {
-        const b = {"BGA-64 0.8": {rows: 8, cols: 8, pitch: .8, ball: .4, D: 7, E: 7, H: 1.2, depop: ""},
-          "BGA-256 1.0": {rows: 16, cols: 16, pitch: 1, ball: .5, D: 17, E: 17, H: 1.7, depop: ""},
-          "BGA-144 0.8 (perimeter)": {rows: 15, cols: 15, pitch: .8, ball: .4, D: 13, E: 13, H: 1.4, depop: "center:9"}};
-        const k = b[preset] ? preset : "BGA-64 0.8";
-        return {...base, preset: k, padShape: "round", ...b[k]};
-      }
-      case "header": {
-        const h = {"1×6 2.54": {rows: 1, cols: 6, pitch: 2.54, lead: .64}, "2×5 2.54": {rows: 2, cols: 5, pitch: 2.54, lead: .64},
-          "1×4 2.00": {rows: 1, cols: 4, pitch: 2, lead: .5}, "2×10 1.27": {rows: 2, cols: 10, pitch: 1.27, lead: .4}};
-        const k = h[preset] ? preset : "1×6 2.54", p = h[k];
-        return {...base, preset: k, padShape: "round", ...p, squareLead: true, H: p.pitch === 2.54 ? 8.5 : 6, numbering: "zigzag"};
-      }
+      case "bga": { const [k, c] = pickPreset(BGA_P, preset, "BGA-64 0.8"); return {...base, preset: k, padShape: "round", ...c}; }
+      case "header": { const [k, p] = pickPreset(HDR_P, preset, "1×6 2.54"); return {...base, preset: k, padShape: "round", ...p, squareLead: true, H: p.pitch === 2.54 ? 8.5 : 6, numbering: "zigzag"}; }
       case "dip": {
         const k = /^DIP-([1-9]\d?)( wide)?$/.test(preset || "") && !(parseInt(preset.slice(4), 10) % 2) ? preset : "DIP-8", pins = parseInt(k.slice(4), 10), wide = /wide/.test(k);
-        return {...base, preset: k, padShape: "oval", pins, pitch: 2.54, span: wide ? 15.24 : 7.62, lead: {min: .36, max: .56}, D: pins * 1.27 + .9, E: wide ? 13.7 : 6.35, H: wide ? 5.1 : 5.33};
+        return {...base, preset: k, padShape: "oval", pins, pitch: 2.54, span: wide ? 15.24 : 7.62, lead: R(.36, .56), D: pins * 1.27 + .9, E: wide ? 13.7 : 6.35, H: wide ? 5.1 : 5.33};
       }
       case "smdheader": {
         const k = preset === "2×10 2.54 SMD" ? preset : "2×5 1.27 SMD", wide = k.startsWith("2×10");
-        return {...base, preset: k, rows: 2, cols: wide ? 10 : 5, pitch: wide ? 2.54 : 1.27, L: wide ? {min: 7.8, max: 8.2} : {min: 4.9, max: 5.3}, T: wide ? {min: 1.6, max: 2} : {min: 1, max: 1.4},
-          W: wide ? {min: .59, max: .69} : {min: .35, max: .45}, E: wide ? 5.08 : 3.4, H: wide ? 8.5 : 4.5};
+        return {...base, preset: k, rows: 2, cols: wide ? 10 : 5, pitch: wide ? 2.54 : 1.27, L: wide ? R(7.8, 8.2) : R(4.9, 5.3), T: wide ? R(1.6, 2) : R(1, 1.4),
+          W: wide ? R(.59, .69) : R(.35, .45), E: wide ? 5.08 : 3.4, H: wide ? 8.5 : 4.5};
       }
     }
     if (EXT[family]) return {...base, ...structuredCopy(EXT[family].defaults(preset)), family};
@@ -460,42 +506,24 @@ globalThis.WaffleFootprintWizard = (() => {
     switch (fam) {
       case "chip": {
         const L = tol(spec.L, "body length"), W = tol(spec.W, "body width");
-        const small = L.nom < 1.55, g = goal(small ? "chipSmall" : "chip", density);
-        if (g.flagged) flagged.push(g.flagged);
-        const r = lands({L: spec.L, W: spec.W, T: spec.T, S: spec.S}, g, opts);
-        fp.pads.push(pad(1, -r.padCentre, 0, r.padLength, r.X, shape), pad(2, r.padCentre, 0, r.padLength, r.X, shape));
-        const body = [-L.nom / 2, -W.nom / 2, L.nom / 2, W.nom / 2];
-        const kind = ["RES", "CAP", "IND", "DIO", "LED", "FUS"].includes(spec.kind) ? spec.kind : "RES";
-        // Diodes and LEDs (pin 1 cathode) and polarised capacitors (spec.polar, pin 1 +) mark pad 1, as MELF and SOD do.
-        const polar = kind === "DIO" || kind === "LED" || spec.polar === true;
-        dressing(fp, [-L.max / 2, -W.max / 2, L.max / 2, W.max / 2], g, {chamfer: false, silkBody: body, pin1: polar ? pin1Dot(fp.pads[0]) : null});
-        if (polar) fp.shapes.push({kind: "path", layer: "Mechanical 13", width: .1, points: [[r6(-L.nom / 2 + L.nom * .2), r6(-W.nom / 2)], [r6(-L.nom / 2 + L.nom * .2), r6(W.nom / 2)]]});
-        prefix = {RES: "R", CAP: "C", IND: "L", DIO: "D", LED: "D", FUS: "F"}[kind];
-        name = kind + "C" + n2(L.nom, 10).padStart(2, "0") + n2(W.nom, 10).padStart(2, "0") + "X" + heightCode(height ?? .5) + density;
+        const g = goal(L.nom < 1.55 ? "chipSmall" : "chip", density);
+        const kind = PREFIX[spec.kind] ? spec.kind : "RES";
+        const {r} = twoTerm(fp, spec, g, opts, shape, flagged, {polar: kind === "DIO" || kind === "LED" || spec.polar === true});
+        prefix = PREFIX[kind];
+        name = kind + "C" + n2(L.nom, 10) + n2(W.nom, 10) + "X" + heightCode(height ?? .5) + density;
         ipc = {...ipc, ...r, goal: g};
         break;
       }
       case "melf": {
-        const L = tol(spec.L, "body length"), D = tol(spec.D, "diameter"), g = goal("melf", density);
-        flagged.push(g.flagged);
-        const r = lands({L: spec.L, W: spec.D, T: spec.T}, g, opts);
-        fp.pads.push(pad(1, -r.padCentre, 0, r.padLength, r.X, shape), pad(2, r.padCentre, 0, r.padLength, r.X, shape));
-        const kind = spec.kind === "RES" ? "RES" : "DIO";
-        dressing(fp, [-L.max / 2, -D.max / 2, L.max / 2, D.max / 2], g, {chamfer: false, silkBody: [-L.nom / 2, -D.nom / 2, L.nom / 2, D.nom / 2], pin1: kind === "DIO" ? pin1Dot(fp.pads[0]) : null});
-        if (kind === "DIO") fp.shapes.push({kind: "path", layer: "Mechanical 13", width: .1, points: [[r6(-L.nom / 2 + L.nom * .2), r6(-D.nom / 2)], [r6(-L.nom / 2 + L.nom * .2), r6(D.nom / 2)]]});
-        prefix = kind === "RES" ? "R" : "D";
+        const L = tol(spec.L, "body length"), D = tol(spec.D, "diameter"), g = goal("melf", density), kind = spec.kind === "RES" ? "RES" : "DIO";
+        const {r} = twoTerm(fp, spec, g, opts, shape, flagged, {W: spec.D, BW: spec.D, polar: kind === "DIO"});
+        prefix = PREFIX[kind];
         name = kind + "MELF" + n2(L.nom, 10) + n2(D.nom, 10) + density;
         ipc = {...ipc, ...r, goal: g};
         return finish();
       }
       case "sod": {
-        const g = goal("gullwing", density);
-        const r = lands({L: spec.L, W: spec.W, T: spec.T}, g, opts);
-        fp.pads.push(pad(1, -r.padCentre, 0, r.padLength, r.X, shape), pad(2, r.padCentre, 0, r.padLength, r.X, shape));
-        // Body is D (length, along the leads) × E (width).
-        const d = tol(spec.D, "body length"), e = tol(spec.E, "body width");
-        dressing(fp, [-d.max / 2, -e.max / 2, d.max / 2, e.max / 2], g, {silkBody: [-d.nom / 2, -e.nom / 2, d.nom / 2, e.nom / 2], pin1: pin1Dot(fp.pads[0])});
-        fp.shapes.push({kind: "path", layer: "Mechanical 13", width: .1, points: [[r6(-d.nom / 4), r6(-e.nom / 2)], [r6(-d.nom / 4), r6(e.nom / 2)]]});
+        const g = goal("gullwing", density), {r, bw: e} = twoTerm(fp, spec, g, opts, shape, flagged, {BL: spec.D, BW: spec.E, chamfer: true, polar: true, barAt: .25});
         prefix = "D";
         name = "SOD" + n2(tol(spec.L).nom, 10) + n2(e.nom, 10) + "X" + heightCode(height) + density;
         ipc = {...ipc, ...r, goal: g};
@@ -505,128 +533,96 @@ globalThis.WaffleFootprintWizard = (() => {
         const pitch = spec.pitch, g = goal(pitch <= .625 ? "gullwingFine" : "gullwing", density);
         const r = lands({L: spec.L, W: spec.W, T: spec.T, heelReduction: spec.heelReduction}, g, opts);
         if (fam !== "sot223") clampWidth(r, pitch, spec, flagged);
-        // Exposed pad across x (dual and quad packages): the side lands keep their clearance from it.
         if (spec.EP && fam === "gullwing") epClear(r, tol(spec.EP.E ?? spec.EP.D).nom, spec, flagged);
         ipc = {...ipc, ...r, goal: g};
         if (fam === "sot223") {
           const rt = lands({L: spec.L, W: spec.tab, T: spec.T}, g, opts);
           [-1, 0, 1].forEach((k, i) => fp.pads.push(pad(i + 1, -r.padCentre, k * pitch, r.padLength, r.X, shape)));
           fp.pads.push(pad(4, r.padCentre, 0, r.padLength, rt.X, shape));
-          ipc.tabX = rt.X;
-          prefix = "U";
+          ipc.tabX = rt.X; prefix = "U";
           name = "SOT" + n2(pitch, 100) + "P" + n2(tol(spec.L).nom, 100) + "X" + heightCode(height) + "-4" + density;
         } else if (fam === "sot23") {
           const n = spec.pins;
-          const left = n === 3 ? [[1, -1], [2, 1]] : n === 8 ? [[1, -1.5], [2, -.5], [3, .5], [4, 1.5]] : [[1, -1], [2, 0], [3, 1]];
-          const right = n === 3 ? [[3, 0]] : n === 5 ? [[4, 1], [5, -1]] : n === 8 ? [[5, 1.5], [6, .5], [7, -.5], [8, -1.5]] : [[4, 1], [5, 0], [6, -1]];
           if (![3, 5, 6, 8].includes(n)) throw Error("A SOT-23 style package has 3, 5, 6 or 8 pins.");
-          for (const [num, k] of left) fp.pads.push(pad(num, -r.padCentre, k * pitch, r.padLength, r.X, shape));
-          for (const [num, k] of right) fp.pads.push(pad(num, r.padCentre, k * pitch, r.padLength, r.X, shape));
+          for (const [num, side, k] of sotLayout(n)) fp.pads.push(pad(num, side * r.padCentre, k * pitch, r.padLength, r.X, shape));
           prefix = n === 3 ? "Q" : "U";
           name = "SOT" + n2(pitch, 100) + "P" + n2(tol(spec.L).nom, 100) + "X" + heightCode(height) + "-" + n + density;
         } else if (fam === "smdheader") {
           const cols = spec.cols, rows = spec.rows === 1 ? 1 : 2;
           for (let c = 0; c < cols; c++) {
             const y = (c - (cols - 1) / 2) * pitch;
-            if (rows === 2) { fp.pads.push(pad(2 * c + 1, -r.padCentre, y, r.padLength, r.X, "rect")); fp.pads.push(pad(2 * c + 2, r.padCentre, y, r.padLength, r.X, "rect")); }
-            else fp.pads.push(pad(c + 1, c % 2 ? r.padCentre : -r.padCentre, y, r.padLength, r.X, "rect"));
+            if (rows === 2) fp.pads.push(pad(2 * c + 1, -r.padCentre, y, r.padLength, r.X, "rect"), pad(2 * c + 2, r.padCentre, y, r.padLength, r.X, "rect"));
+            else fp.pads.push(pad(c + 1, (c % 2 ? 1 : -1) * r.padCentre, y, r.padLength, r.X, "rect"));
           }
           prefix = "J";
           name = "HDRSMD" + rows * cols + "P" + n2(pitch, 100) + "_" + rows + "X" + cols + "_" + n2(tol(spec.L).nom, 100) + "X" + heightCode(height) + density;
         } else {
           const n = spec.pins, quad = spec.style === "QFP";
           if (quad) {
-            // spec.perSide = [pins on the left/right sides, pins on the top/bottom] for rectangular QFPs.
             const [perY, perX] = Array.isArray(spec.perSide) ? spec.perSide.map(v => v | 0) : [n / 4, n / 4];
             if (spec.perSide ? 2 * (perY + perX) !== n || !(perY > 0 && perX > 0) : n % 4) throw Error("A quad flat pack needs a pin count divisible by four (or pins per side that add up).");
             const Ly = spec.L2 ?? spec.L, ry = lands({L: Ly, W: spec.W, T: spec.T, heelReduction: spec.heelReduction}, g, opts);
             clampWidth(ry, pitch, spec, []);
             if (spec.EP) epClear(ry, tol(spec.EP.D).nom, spec, flagged);
-            let num = 1;
-            for (let i = 0; i < perY; i++) fp.pads.push(pad(num++, -r.padCentre, (i - (perY - 1) / 2) * pitch, r.padLength, r.X, shape));
-            for (let i = 0; i < perX; i++) fp.pads.push(pad(num++, (i - (perX - 1) / 2) * pitch, ry.padCentre, ry.X, ry.padLength, shape));
-            for (let i = 0; i < perY; i++) fp.pads.push(pad(num++, r.padCentre, ((perY - 1) / 2 - i) * pitch, r.padLength, r.X, shape));
-            for (let i = 0; i < perX; i++) fp.pads.push(pad(num++, ((perX - 1) / 2 - i) * pitch, -ry.padCentre, ry.X, ry.padLength, shape));
+            quadPads(fp, perY, perX, pitch, r, ry, shape);
             const ep = spec.EP ? (exposedPad(fp, spec, String(spec.EPnumber ?? n + 1), ipc), 1) : 0;
             name = (spec.ipcPrefix || "QFP") + n2(pitch, 100) + "P" + n2(tol(spec.L).nom, 100) + "X" + n2(tol(Ly).nom, 100) + "X" + heightCode(height) + "-" + (n + ep) + density;
           } else {
             if (n % 2) throw Error("A dual package needs an even pin count.");
-            const per = n / 2;
-            for (let i = 0; i < per; i++) fp.pads.push(pad(i + 1, -r.padCentre, (i - (per - 1) / 2) * pitch, r.padLength, r.X, shape));
-            for (let i = 0; i < per; i++) fp.pads.push(pad(per + i + 1, r.padCentre, ((per - 1) / 2 - i) * pitch, r.padLength, r.X, shape));
+            dualPads(fp, n / 2, pitch, r, shape);
             const ep = spec.EP ? (exposedPad(fp, spec, String(spec.EPnumber ?? n + 1), ipc), 1) : 0;
-            const style = spec.ipcPrefix || (spec.style === "SOIC" ? "SOIC" : "SOP");
-            name = style + n2(pitch, 100) + "P" + n2(tol(spec.L).nom, 100) + "X" + heightCode(height) + "-" + (n + ep) + density;
+            name = (spec.ipcPrefix || (spec.style === "SOIC" ? "SOIC" : "SOP")) + n2(pitch, 100) + "P" + n2(tol(spec.L).nom, 100) + "X" + heightCode(height) + "-" + (n + ep) + density;
           }
           prefix = "U";
         }
-        // Body: E across the leads (x), D along the rows (y). QFP bodies are E × D.
         const d = tol(spec.D ?? (fam === "smdheader" ? r6(spec.cols * spec.pitch) : undefined), "body length"), e = tol(spec.E ?? spec.D, "body width");
-        const bodyMax = [-e.max / 2, -d.max / 2, e.max / 2, d.max / 2], bodyNom = [-e.nom / 2, -d.nom / 2, e.nom / 2, d.nom / 2];
-        dressing(fp, bodyMax, g, {silkBody: bodyNom, pin1: pin1Dot(fp.pads[0], "left")});
+        bodyDressing(fp, e, d, g, {pin1: pin1Dot(fp.pads[0], "left")});
         break;
       }
       case "nolead": {
-        // goalTable: "nolead" (toe fillet), "noleadPullBack" (pull-back terminals, PQFN/PSON) or
-        // "bottom" (bottom-only terminations, LGA). Lt / Lt2: terminal spans when the terminals are
-        // pulled back from the body edge (default: the body).
         const g = goal(spec.goalTable || "nolead", density), pitch = spec.pitch, n = spec.pins;
         if (g.flagged) flagged.push(g.flagged);
-        const D = tol(spec.D, "body length"), E = tol(spec.E ?? spec.D, "body width");
-        // Terminals sit at the body edge: L is the body, S follows from the terminal length.
-        const hr = spec.heelReduction;
-        const rx = lands({L: spec.Lt ?? spec.E ?? spec.D, W: spec.W, T: spec.T, heelReduction: hr}, g, opts), ry = lands({L: spec.Lt2 ?? spec.Lt ?? spec.D, W: spec.W, T: spec.T, heelReduction: hr}, g, opts);
+        const D = tol(spec.D, "body length"), E = tol(spec.E ?? spec.D, "body width"), hr = spec.heelReduction;
+        const rx = lands({L: spec.Lt ?? spec.E ?? spec.D, W: spec.W, T: spec.T, heelReduction: hr}, g, opts);
+        const ry = lands({L: spec.Lt2 ?? spec.Lt ?? spec.D, W: spec.W, T: spec.T, heelReduction: hr}, g, opts);
         clampWidth(rx, pitch, spec, flagged); clampWidth(ry, pitch, spec, []);
         if (spec.EP) { epClear(rx, tol(spec.EP.E ?? spec.EP.D).nom, spec, flagged); epClear(ry, tol(spec.EP.D).nom, spec, flagged); }
         ipc = {...ipc, ...rx, goal: g};
         const quad = spec.style !== "SON";
         if (quad) {
           if (n % 4) throw Error("A QFN needs a pin count divisible by four.");
-          const per = n / 4;
-          let num = 1;
-          for (let i = 0; i < per; i++) fp.pads.push(pad(num++, -rx.padCentre, (i - (per - 1) / 2) * pitch, rx.padLength, rx.X, shape));
-          for (let i = 0; i < per; i++) fp.pads.push(pad(num++, (i - (per - 1) / 2) * pitch, ry.padCentre, ry.X, ry.padLength, shape));
-          for (let i = 0; i < per; i++) fp.pads.push(pad(num++, rx.padCentre, ((per - 1) / 2 - i) * pitch, rx.padLength, rx.X, shape));
-          for (let i = 0; i < per; i++) fp.pads.push(pad(num++, ((per - 1) / 2 - i) * pitch, -ry.padCentre, ry.X, ry.padLength, shape));
+          quadPads(fp, n / 4, n / 4, pitch, rx, ry, shape);
         } else {
           if (n % 2) throw Error("A DFN needs an even pin count.");
-          const per = n / 2;
-          for (let i = 0; i < per; i++) fp.pads.push(pad(i + 1, -rx.padCentre, (i - (per - 1) / 2) * pitch, rx.padLength, rx.X, shape));
-          for (let i = 0; i < per; i++) fp.pads.push(pad(per + i + 1, rx.padCentre, ((per - 1) / 2 - i) * pitch, rx.padLength, rx.X, shape));
+          dualPads(fp, n / 2, pitch, rx, shape);
         }
         let total = n;
         if (spec.EP) { exposedPad(fp, spec, String(spec.EPnumber ?? n + 1), ipc); total++; }
-        const bodyMax = [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], bodyNom = [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2];
-        dressing(fp, bodyMax, g, {silkBody: bodyNom, pin1: pin1Dot(fp.pads[0], "left")});
+        bodyDressing(fp, E, D, g, {pin1: pin1Dot(fp.pads[0], "left")});
         prefix = "U";
         name = (spec.ipcPrefix || (quad ? "QFN" : "SON")) + n2(pitch, 100) + "P" + n2(E.nom, 100) + "X" + n2(D.nom, 100) + "X" + heightCode(height) + "-" + total + density;
         break;
       }
       case "bga": {
         const g = goal("bga", density); flagged.push(g.flagged);
-        // spec.map: a custom ball map, one text line per row ("X"/"O"/"1" a ball, "."/"-"/"0" none);
-        // it sets rows and columns. spec.stagger: odd rows shift by half a pitch (staggered arrays);
-        // spec.rowPitch sets the row spacing (default the pitch).
         const map = typeof spec.map === "string" && spec.map.trim() ? spec.map.trim().split(/\r?\n|;/).map(l => l.trim().replace(/\s+/g, "")) : null;
         const rows = map ? map.length : spec.rows | 0, cols = map ? Math.max(...map.map(l => l.length)) : spec.cols | 0, pitch = spec.pitch, rowPitch = spec.rowPitch || pitch;
         if (!(rows > 0 && cols > 0 && rows * cols <= 4096)) throw Error("Enter between 1 and 4096 balls.");
         const land = spec.land || bgaLand(spec.ball, spec.collapsing !== false), skip = depopulated(spec);
         if (skip.invalid?.length) flagged.push("Depopulation entries not understood: " + skip.invalid.join(", ") + " (use A1, C3-C5 or A1-C3).");
-        // Solder mask: 0.05 mm over the land (NSMD), less at fine pitch so a 0.1 mm mask web remains.
         const mask = r6(Math.max(0, Math.min(.05, Math.floor(((Math.min(pitch, rowPitch) - land - .101) / 2) / .005 + 1e-9) * .005)));
+        const stagger = bool(spec.stagger);
         let count = 0;
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
           const id = rowName(r) + (c + 1);
           if (skip.has(id) || map && !/[XxOo1#*]/.test(map[r][c] || ".")) continue;
-          const stagger = spec.stagger === true || spec.stagger === "true", dx = stagger && r % 2 ? pitch / 2 : 0;
           if (stagger && r % 2 && c === cols - 1 && spec.staggerTrim !== false) continue;
-          fp.pads.push(pad(id, (c - (cols - 1) / 2) * pitch + dx, (r - (rows - 1) / 2) * rowPitch, land, land, "round", {maskExpansion: mask}));
+          fp.pads.push(pad(id, (c - (cols - 1) / 2) * pitch + (stagger && r % 2 ? pitch / 2 : 0), (r - (rows - 1) / 2) * rowPitch, land, land, "round", {maskExpansion: mask}));
           count++;
         }
         if (!count) throw Error("The ball map has no balls.");
         const D = tol(spec.D, "body length"), E = tol(spec.E ?? spec.D, "body width");
-        const body = [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2];
-        dressing(fp, body, g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2], pin1: [-E.nom / 2 - .4, -D.nom / 2 - .4]});
+        bodyDressing(fp, E, D, g, {pin1: [-E.nom / 2 - .4, -D.nom / 2 - .4]});
         prefix = "U";
         name = "BGA" + count + (spec.collapsing === false ? "N" : "C") + n2(pitch, 100) + "P" + cols + "X" + rows + "_" + n2(E.nom, 100) + "X" + n2(D.nom, 100) + "X" + heightCode(height) + density;
         ipc = {...ipc, land, balls: count, goal: g};
@@ -639,13 +635,10 @@ globalThis.WaffleFootprintWizard = (() => {
         if (note) flagged.push(note);
         ipc = {...ipc, hole, land, goal: g};
         if (fam === "header") {
-          const rows = spec.rows | 0, cols = spec.cols | 0, pitch = spec.pitch;
-          let n = 1;
-          const at = (r, c) => [(r - (rows - 1) / 2) * pitch, (c - (cols - 1) / 2) * pitch];
-          const order = [];
+          const rows = spec.rows | 0, cols = spec.cols | 0, pitch = spec.pitch, order = [];
           if (spec.numbering === "columns") for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) order.push([r, c]);
           else for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) order.push([r, c]);
-          for (const [r, c] of order) { const [x, y] = at(r, c); fp.pads.push(thPad(n, x, y, land, hole, n === 1 ? "rect" : shape === "oval" ? "oval" : "round")); n++; }
+          order.forEach(([r, c], i) => fp.pads.push(thPad(i + 1, (r - (rows - 1) / 2) * pitch, (c - (cols - 1) / 2) * pitch, land, hole, i === 0 ? "rect" : shape === "oval" ? "oval" : "round")));
           const bx = rows * pitch / 2, by = cols * pitch / 2;
           dressing(fp, [-bx, -by, bx, by], g, {chamfer: true, silk: true, clearance: .2, pin1: [-bx - .45, -by + pitch / 2]});
           prefix = "J";
@@ -657,9 +650,8 @@ globalThis.WaffleFootprintWizard = (() => {
           for (let i = 0; i < per; i++) fp.pads.push(thPad(i + 1, -span / 2, (i - (per - 1) / 2) * pitch, w, hole, i === 0 ? "rect" : oval ? "oval" : "round", land));
           for (let i = 0; i < per; i++) fp.pads.push(thPad(per + i + 1, span / 2, ((per - 1) / 2 - i) * pitch, w, hole, oval ? "oval" : "round", land));
           const D = tol(spec.D, "body length"), E = tol(spec.E, "body width");
-          dressing(fp, [-E.max / 2, -D.max / 2, E.max / 2, D.max / 2], g, {silkBody: [-E.nom / 2, -D.nom / 2, E.nom / 2, D.nom / 2]});
-          // Silk notch at the pin-1 end.
-          fp.shapes.push({kind: "path", style: "silk", width: SILK_W, points: [[-.6, r6(-D.nom / 2 - .09)], [0, r6(-D.nom / 2 + .5)], [.6, r6(-D.nom / 2 - .09)]]});
+          bodyDressing(fp, E, D, g);
+          fp.shapes.push(silkPath([[-.6, -D.nom / 2 - .09], [0, -D.nom / 2 + .5], [.6, -D.nom / 2 - .09]]));
           prefix = "U";
           name = "DIP" + n2(span, 100) + "W" + n2(lead.nom, 100) + "P" + n2(pitch, 100) + "L" + n2(D.nom, 100) + "H" + heightCode(height ?? 5.33) + "Q" + n + density;
         }
@@ -795,11 +787,19 @@ globalThis.WaffleFootprintWizard = (() => {
       b.onclick = () => { spec.density = k; sync(); recompute(true); }; levels.append(b);
     }
     // Round-off (house style), kept with the spec (fp.wizard) and remembered for the next wizard run.
-    const ROUND_KEY = "atrium.footprintWizard.roundOff", roundSel = el("select");
-    roundSel.setAttribute("aria-label", "Round-off"); roundSel.title = "Round-off of the land dimensions Z, G and X";
-    for (const [v, t] of [["0.05", "Round 0.05 (IPC)"], ["0.025", "Round 0.025"], ["0.01", "Round 0.01"], ["kicad", "Round as KiCad"]]) roundSel.add(new Option(t, v));
-    if (spec.roundOff == null) { try { const v = globalThis.localStorage?.getItem(ROUND_KEY); if (v) spec.roundOff = v === "kicad" ? v : +v; } catch { /* storage unavailable */ } }
-    roundSel.onchange = () => { spec.roundOff = roundSel.value === "kicad" ? "kicad" : +roundSel.value; try { globalThis.localStorage?.setItem(ROUND_KEY, roundSel.value); } catch { /* storage unavailable */ } recompute(); };
+    const ROUND_KEY = "atrium.footprintWizard.roundOff";
+    const makeSel = (items, value, label, onChange, cls) => {
+      const s = el("select", null, cls); s.setAttribute("aria-label", label);
+      for (const item of items) { const [v, t] = Array.isArray(item) ? item : [item, item]; s.add(new Option(t, v)); }
+      if (value != null) s.value = String(value);
+      s.onchange = () => onChange(s.value);
+      return s;
+    };
+    const roundSel = makeSel([["0.05", "Round 0.05 (IPC)"], ["0.025", "Round 0.025"], ["0.01", "Round 0.01"], ["kicad", "Round as KiCad"]], null, "Round-off", v => {
+      spec.roundOff = v === "kicad" ? "kicad" : +v; try { globalThis.localStorage?.setItem(ROUND_KEY, v); } catch {} recompute();
+    });
+    roundSel.title = "Round-off of the land dimensions Z, G and X";
+    if (spec.roundOff == null) { try { const v = globalThis.localStorage?.getItem(ROUND_KEY); if (v) spec.roundOff = v === "kicad" ? v : +v; } catch {} }
     density.append(levels, roundSel);
     presetSel.onchange = () => { spec = {...defaults(spec.family, presetSel.value), density: spec.density, ...(spec.roundOff != null ? {roundOff: spec.roundOff} : {})}; buildFields(); recompute(true); };
     function buildPresets() {
@@ -808,8 +808,7 @@ globalThis.WaffleFootprintWizard = (() => {
       presetSel.value = spec.preset || "";
     }
     function numberInput(value, label, write, unit = "mm") {
-      const i = el("input"); i.classList.add("ui-field", "ui-field-number"); i.type = "text"; i.inputMode = "decimal"; i.value = value ?? ""; i.setAttribute("aria-label", label); i.spellcheck = false;
-
+      const i = el("input", null, "ui-field ui-field-number"); i.type = "text"; i.inputMode = "decimal"; i.value = value ?? ""; i.setAttribute("aria-label", label); i.spellcheck = false;
       globalThis.WaffleLazy?.numericField?.(i, {unit: unit ?? "", integer: unit === "ea", nanometres: unit === "mm"});
       i.oninput = () => { const v = unit === "mm" && globalThis.Waffle ? Waffle.units.parse(i.value, unit) : Number(i.value); ui.rejectField(i, !Number.isFinite(v)); if (Number.isFinite(v)) { write(v); presetSel.value = ""; spec.preset = ""; recompute(); } };
       i.onkeydown = e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const v = Number(i.value) || 0, step = e.shiftKey ? .1 : .01; i.value = r6(v + (e.key === "ArrowUp" ? step : -step)); i.oninput(); } };
@@ -817,10 +816,7 @@ globalThis.WaffleFootprintWizard = (() => {
     }
     function wideNumber(value, label, write, unit, count = false) {
       const input = numberInput(value, label, write, count ? "ea" : unit);
-      if (!unit) {
-        input.classList.add("fw-wide");
-        return input;
-      }
+      if (!unit) { input.classList.add("fw-wide"); return input; }
       const control = el("label", null, "fw-wide ui-field-measure");
       control.append(input, el("span", unit, "ui-field-unit"));
       return control;
@@ -832,28 +828,23 @@ globalThis.WaffleFootprintWizard = (() => {
         const row = el("div", null, "fw-row"), v = getPath(spec, key);
         row.append(el("span", label, "fw-label"));
         if (Array.isArray(kind)) {
-          const s = el("select"); s.setAttribute("aria-label", label);
-          for (const [val, text] of kind) s.add(new Option(text, val));
-          s.value = String(v ?? kind[0][0]);
-          s.onchange = () => { const num = Number(s.value); setPath(spec, key, String(num) === s.value ? num : s.value); recompute(); };
-          s.className = "fw-wide"; row.append(s);
+          row.append(makeSel(kind, v ?? kind[0][0], label, val => { const num = Number(val); setPath(spec, key, String(num) === val ? num : val); recompute(); }, "fw-wide"));
         } else if (kind === "tol") {
           let t; try { t = tol(v ?? 0); } catch { t = {min: 0, nom: 0, max: 0}; }
           const cur = {min: t.min, nom: t.nom, max: t.max};
           for (const part of ["min", "nom", "max"]) row.append(numberInput(r6(cur[part]), label + " " + part, x => {
             cur[part] = x;
-            if (part === "nom") { const h = (cur.max - cur.min) / 2; cur.min = r6(x - h); cur.max = r6(x + h); row.querySelectorAll("input")[0].value = cur.min; row.querySelectorAll("input")[2].value = cur.max; }
+            const ins = row.querySelectorAll("input");
+            if (part === "nom") { const h = (cur.max - cur.min) / 2; cur.min = r6(x - h); cur.max = r6(x + h); ins[0].value = cur.min; ins[2].value = cur.max; }
             setPath(spec, key, {min: cur.min, max: cur.max, nom: part === "nom" ? x : r6((cur.min + cur.max) / 2)});
-            if (part !== "nom") row.querySelectorAll("input")[1].value = r6((cur.min + cur.max) / 2);
+            if (part !== "nom") ins[1].value = r6((cur.min + cur.max) / 2);
           }));
         } else if (kind === "text") {
-          // Lists (pads per side, terminal tables) are shown as text and parsed back by the family.
           const text = Array.isArray(v) ? v.map(o => o && typeof o === "object" ? [o.n, o.x, o.y, o.l, o.w, o.toe || "none"].join(" ") : o).join(v.some(o => o && typeof o === "object") ? "; " : ", ") : v;
-          const i = el("input"); i.value = text ?? ""; i.setAttribute("aria-label", label); i.className = "fw-wide"; i.spellcheck = false;
+          const i = el("input", null, "fw-wide"); i.value = text ?? ""; i.setAttribute("aria-label", label); i.spellcheck = false;
           i.oninput = () => { setPath(spec, key, i.value); recompute(); }; row.append(i);
         } else {
-          const unit = kind === "num" && key !== "pasteCoverage" ? "mm" : null;
-          row.append(wideNumber(v, label, x => setPath(spec, key, kind === "int" ? Math.round(x) : x), unit, kind === "int"));
+          row.append(wideNumber(v, label, x => setPath(spec, key, kind === "int" ? Math.round(x) : x), kind === "num" && key !== "pasteCoverage" ? "mm" : null, kind === "int"));
         }
         fields.append(row);
       }
@@ -861,14 +852,11 @@ globalThis.WaffleFootprintWizard = (() => {
       for (const [key, label] of [["fab", "Fabrication tolerance F"], ["place", "Placement tolerance P"]]) {
         const row = el("div", null, "fw-row"); row.append(el("span", label, "fw-label"), wideNumber(spec[key], label, x => { spec[key] = x; }, "mm")); adv.append(row);
       }
-      const shapeRow = el("div", null, "fw-row"), shapeSel = el("select");
-      for (const s of ["roundrect", "rect", "round", "oval"]) shapeSel.add(new Option(s, s));
-      shapeSel.value = spec.padShape || "roundrect"; shapeSel.className = "fw-wide"; shapeSel.setAttribute("aria-label", "Pad shape");
-      shapeSel.onchange = () => { spec.padShape = shapeSel.value; recompute(); };
-      shapeRow.append(el("span", "Pad shape", "fw-label"), shapeSel); adv.append(shapeRow);
+      const shapeRow = el("div", null, "fw-row");
+      shapeRow.append(el("span", "Pad shape", "fw-label"), makeSel(["roundrect", "rect", "round", "oval"], spec.padShape || "roundrect", "Pad shape", v => { spec.padShape = v; recompute(); }, "fw-wide"));
       const symRow = el("label", null, "fw-check"), sym = el("input"); sym.type = "checkbox"; sym.checked = spec.symbol !== false;
       sym.onchange = () => { spec.symbol = sym.checked; recompute(); }; symRow.append(sym, el("span", "Also create a schematic symbol"));
-      adv.append(symRow); fields.append(adv);
+      adv.append(shapeRow, symRow); fields.append(adv);
     }
     function sync() { for (const b of levels.children) b.setAttribute("aria-pressed", String(b.dataset.level === (spec.density || "B"))); roundSel.value = String(roundOffOf(spec)); if (famList.hidden) showFamily(); }
     let frame = 0;
@@ -1085,7 +1073,7 @@ globalThis.WaffleFootprintWizard = (() => {
   // Either file may load first; install() runs once per module.
   for (const f of FAMILIES) f.group ||= /^(header|dip)$/.test(f.id) ? "THT" : "SMD";
   const EXT = {};
-  const KIT = {r6, near, up, tol, rss, lands, goal, GOALS, pad, thPad, rectPath, padBox, union, dressing, pin1Dot, silkOutline, clipSegment, n2, heightCode,
+  const KIT = {r6, near, up, R, PM, bool, PREFIX, UNVERIFIED, tolField, numField, intField, tol, rss, lands, setGap, goal, GOALS, pad, thPad, padOne, box, rectPath, silkPath, silkDot, asmPath, asmCircle, arc, padBox, union, dressing, bodyDressing, pin1Dot, silkOutline, silkPoly, clipSegment, dualPads, perimeter, quadPads, sotLayout, twoTerm, n2, heightCode,
     clampWidth, thtLand, exposedPad, rowName, rowIndex, depopulated, bgaLand, SILK_W, SILK_GAP, RING_MIN, LEVEL, IDX, structuredCopy,
     generate: (...a) => generate(...a), defaults: (...a) => defaults(...a), fieldsOf: id => FIELDS[id] || []};
   let installed = null;
@@ -1100,6 +1088,6 @@ globalThis.WaffleFootprintWizard = (() => {
     }
   }
   install(globalThis.WaffleFootprintPackages);
-  return Object.freeze({GOALS, FAMILIES, CHIPS, GULL, NOLEAD, SILK_W, ROUND_OFFS, roundTo, goal, tol, lands, generate, name, defaults, checkPreset, depopulated, rowName, bgaLand, silkOutline, clipSegment, thtLand, install, open,
+  return Object.freeze({GOALS, FAMILIES, CHIPS, GULL, NOLEAD, SILK_W, SILK_GAP, ROUND_OFFS, roundTo, goal, tol, lands, generate, name, defaults, checkPreset, depopulated, rowName, bgaLand, silkOutline, clipSegment, thtLand, install, open,
     family: id => FAMILIES.find(f => f.id === id) || null, batch: (...a) => batch(...a), parseBatch: (...a) => parseBatch(...a), headless: (...a) => headless(...a)});
 })();

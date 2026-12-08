@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleSymbolEditor && typeof require === "function") try { require("./symbol-editor.js"); } catch {}
 // Symbol Wizard: a schematic symbol from a datasheet pin table, in one dialog.
 //
 // Paste a pin table (tab, comma or semicolon separated, PDF text with column gaps, or plain
@@ -32,6 +33,7 @@ globalThis.WaffleSymbolWizard = (() => {
   const UNIQUE = new Set(["number", "name", "type", "alternates", "side", "gate", "hidden"]);
   const natural = s => String(s ?? "").replace(/\d+/g, d => d.padStart(8, "0")).toLowerCase();
   const byNatural = (a, b) => natural(a).localeCompare(natural(b));
+  const pushMap = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, a = []); a.push(v); return a; };
 
   // ------------------------------------------------------------------ vocabulary
   // Electrical type words from datasheets, spreadsheets and KiCad (0..7 in Altium order, "nc").
@@ -300,8 +302,11 @@ globalThis.WaffleSymbolWizard = (() => {
     const pins = all.filter(p => p.include !== false), out = [];
     if (!pins.length) { out.push({level: "error", code: "empty", message: "No pins: paste a pin table or import one.", keys: []}); return out; }
     const byNumber = new Map();
-    for (const p of pins) { if (!p.number) { out.push({level: "error", code: "number", message: "Row " + (p.row + 1) + " (" + (p.base || "unnamed") + ") has no pin number.", keys: [p.key]}); continue; } const k = p.number.toUpperCase(); if (!byNumber.has(k)) byNumber.set(k, []); byNumber.get(k).push(p); }
-    for (const [n, list] of byNumber) if (list.length > 1) out.push({level: "error", code: "duplicate", message: "Pin " + list[0].number + " appears " + list.length + " times (" + list.map(p => p.base || "unnamed").join(", ") + ").", keys: list.map(p => p.key)});
+    for (const p of pins) {
+      if (!p.number) { out.push({level: "error", code: "number", message: "Row " + (p.row + 1) + " (" + (p.base || "unnamed") + ") has no pin number.", keys: [p.key]}); continue; }
+      pushMap(byNumber, p.number.toUpperCase(), p);
+    }
+    for (const [, list] of byNumber) if (list.length > 1) out.push({level: "error", code: "duplicate", message: "Pin " + list[0].number + " appears " + list.length + " times (" + list.map(p => p.base || "unnamed").join(", ") + ").", keys: list.map(p => p.key)});
     // Gaps in a numeric range, and in each row of BGA ball ids.
     const ints = [...byNumber.keys()].filter(n => /^\d+$/.test(n)).map(Number).filter(Number.isSafeInteger).sort((a, b) => a - b);
     if (ints.length > 1 && ints.length >= .6 * byNumber.size) {
@@ -315,9 +320,7 @@ globalThis.WaffleSymbolWizard = (() => {
     const balls = new Map();
     for (const n of byNumber.keys()) {
       const m = /^([A-Z]{1,2})(\d+)$/.exec(n);
-      if (!m || !Number.isSafeInteger(+m[2])) continue;
-      if (!balls.has(m[1])) balls.set(m[1], []);
-      balls.get(m[1]).push(+m[2]);
+      if (m && Number.isSafeInteger(+m[2])) pushMap(balls, m[1], +m[2]);
     }
     if (balls.size > 1) {
       const missing = [];
@@ -332,7 +335,7 @@ globalThis.WaffleSymbolWizard = (() => {
     }
     // One name, several types.
     const byName = new Map();
-    for (const p of pins) { if (p.nc || !p.base) continue; const k = p.base.toUpperCase(); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(p); }
+    for (const p of pins) if (!p.nc && p.base) pushMap(byName, p.base.toUpperCase(), p);
     const E = Lib().ELECTRICAL;
     for (const list of byName.values()) {
       const types = [...new Set(list.map(p => p.electrical))];
@@ -409,7 +412,7 @@ globalThis.WaffleSymbolWizard = (() => {
       if (p.side) { fixed[p.side].push(p); continue; }
       const k = kind(p), pk = portKey(p.base);
       if (k === "power") power.push(p); else if (k === "ground") ground.push(p); else if (k === "nc") nc.push(p);
-      else if (pk && counts.get(pk) > 1 && (k === "io" || k === "passive" || /^P/.test(pk))) { if (!ports.has(pk)) ports.set(pk, []); ports.get(pk).push(p); }
+      else if (pk && counts.get(pk) > 1 && (k === "io" || k === "passive" || /^P/.test(pk))) pushMap(ports, pk, p);
       else if (k === "input") inputs.push(p); else if (k === "output") outputs.push(p); else loose.push(p);
     }
     const byName = (a, b) => byNatural(a.base, b.base) || byNatural(a.number, b.number);
@@ -692,17 +695,7 @@ globalThis.WaffleSymbolWizard = (() => {
   }
 
   // ------------------------------------------------------------------ dialog
-  function footprintChoices(library) {
-    const C = globalThis.WaffleCatalogue, ids = new Set(library.map(d => d.id));
-    let defs = library.filter(d => d.footprint && !d.mirrorOf && !(C && C.hidden(d, ids)));
-    if (C) defs = C.uniqueFootprints(defs);
-    else { const seen = new Set(); defs = defs.filter(d => { const k = (d.footprint.name || d.name) + "|" + JSON.stringify((d.footprint.pads || []).map(Waffle.terminalGeometry)); if (seen.has(k)) return false; seen.add(k); return true; }); }
-    const out = defs.map(d => ({id: d.id, footprint: d.footprint, name: d.footprint.name || d.name, pads: new Set((d.footprint.pads || []).filter(p => !p.thermalVia).map(p => String(p.number))).size, part: d.name}));
-    const byName = new Map(); for (const o of out) byName.set(o.name, (byName.get(o.name) || 0) + 1);
-    for (const o of out) { const n = o.pads + (o.pads === 1 ? " pad" : " pads"); o.label = byName.get(o.name) > 1 ? o.name + " (" + n + ", " + o.part + ")" : o.name + " · " + n; }
-    const compare = new Intl.Collator("en", {numeric: true, sensitivity: "base"}).compare;
-    return out.sort((a, b) => compare(a.label, b.label));
-  }
+  const footprintChoices = library => globalThis.WaffleSymbolEditor.footprintChoices(library, {uniquePads: true});
 
   function open(ctx = {}) {
     const L = Lib(), ui = L.ui, el = ui.el;

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleFootprintEditor && typeof require === "function") try { require("./footprint-editor.js"); } catch {}
 // Graphical schematic symbol editor (modal work surface, like the footprint editor; see
 // footprint-editor.js for why it is not a document tab). Pins carry number, name,
 // electrical type, length, orientation, hidden, inverted, clock, swapGroup, partSwapGroup
@@ -136,12 +137,7 @@ globalThis.WaffleSymbolEditor = (() => {
   }
 
   function incrementPinNumber(str) {
-    if (globalThis.WaffleFootprintEditor?.incrementNumber) return WaffleFootprintEditor.incrementNumber(str);
-    const s = String(str ?? "1");
-    const m = /^(.*?)(\d+)$/.exec(s);
-    if (!m) return s + "1";
-    const next = String(Number(m[2]) + 1);
-    return m[1] + (m[2].length > next.length ? next.padStart(m[2].length, "0") : next);
+    return WaffleFootprintEditor.incrementNumber(str);
   }
 
   function generatePinArray(opts = {}) {
@@ -323,9 +319,22 @@ globalThis.WaffleSymbolEditor = (() => {
 
   // Delegate model binding helpers to WaffleLibraryStore when present.
   const store = () => globalThis.WaffleLibraryStore;
+  const ORIENT_OPTS = [["left", "← Left"], ["right", "→ Right"], ["up", "↑ Up"], ["down", "↓ Down"]];
+
+  function footprintChoices(library, {excludeId = null, uniquePads = false} = {}) {
+    const C = globalThis.WaffleCatalogue, ids = new Set(library.map(d => d.id));
+    let defs = library.filter(d => d.footprint && !d.mirrorOf && d.id !== excludeId && !(C && C.hidden(d, ids)));
+    if (C) defs = C.uniqueFootprints(defs);
+    else { const seen = new Set(); defs = defs.filter(d => { const k = (d.footprint.name || d.name) + "|" + JSON.stringify((d.footprint.pads || []).map(A.terminalGeometry)); if (seen.has(k)) return false; seen.add(k); return true; }); }
+    const padCount = fp => { const list = (fp.pads || []).filter(p => !p.thermalVia); return uniquePads ? new Set(list.map(p => String(p.number))).size : list.length; };
+    const out = defs.map(d => ({id: d.id, footprint: d.footprint, name: d.footprint.name || d.name, pads: padCount(d.footprint), part: d.name}));
+    const byName = new Map(); for (const o of out) byName.set(o.name, (byName.get(o.name) || 0) + 1);
+    for (const o of out) { const n = o.pads + (o.pads === 1 ? " pad" : " pads"); o.label = byName.get(o.name) > 1 ? o.name + " (" + n + ", " + o.part + ")" : o.name + " · " + n; }
+    return out.sort((a, b) => a.label.localeCompare(b.label, "en", {numeric: true, sensitivity: "base"}));
+  }
 
   function open(ctx = {}) {
-    const L = WaffleLibrary, ui = L.ui, el = ui.el, S = store();
+    const L = WaffleLibrary, ui = L.ui, el = ui.el, S = store(), FE = WaffleFootprintEditor, SH = FE._shared;
     if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(() => {});
     const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components", state: "draft"};
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
@@ -343,7 +352,6 @@ globalThis.WaffleSymbolEditor = (() => {
     let template = {number: "1", name: "", electrical: 4, length: 2 * G, orientation: "left"}, tab = "props";
     let roundRectRadius = 1.27;
     let pinArrayOpts = {startNumber: "1", count: 4, namePrefix: "D", nameStart: 0, busStyle: "plain", orientation: "left", length: 2 * G, pitch: G, electrical: 1, stepDir: "down"};
-    const undo = [], redo = [];
     // Footprint assignments (active + alternates) are part of the edit state (undo, dirty mark,
     // discard prompt); footprint objects are kept by reference so STEP text is never serialised per step.
     const fpSnapshots = [];
@@ -357,9 +365,8 @@ globalThis.WaffleSymbolEditor = (() => {
       if (k < 0) { fpSnapshots.push(cur); k = fpSnapshots.length - 1; }
       return k;
     };
-    const state = () => JSON.stringify({model, meta, simModels, fp: fpIndex()});
-    let saved = state();
-    function change(fn) { const before = state(); fn(); if (state() !== before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; } refresh(); }
+    const snapshot = () => JSON.stringify({model, meta, simModels, fp: fpIndex()});
+    const clearSel = () => { selection = {pins: new Set(), shapes: new Set()}; };
     function restore(s) {
       const v = JSON.parse(s), snap = fpSnapshots[v.fp];
       Object.assign(model, v.model);
@@ -368,15 +375,14 @@ globalThis.WaffleSymbolEditor = (() => {
       Object.assign(meta, v.meta);
       simModels.spice = v.simModels?.spice ?? null;
       simModels.ibis = v.simModels?.ibis ?? null;
-      if (snap?.footprint) source.footprint = snap.footprint; else delete source.footprint;
-      if (snap?.footprints) source.footprints = snap.footprints.slice(); else delete source.footprints;
-      if (snap?.activeFootprint) source.activeFootprint = snap.activeFootprint; else delete source.activeFootprint;
-      if (snap?.footprintName) source.footprintName = snap.footprintName; else delete source.footprintName;
-      if (snap?.pinMap) source.pinMap = clone(snap.pinMap); else delete source.pinMap;
+      for (const k of ["footprint", "footprints", "activeFootprint", "footprintName", "pinMap"]) {
+        if (!snap?.[k]) delete source[k];
+        else source[k] = k === "footprints" ? snap[k].slice() : k === "pinMap" ? clone(snap[k]) : snap[k];
+      }
       clearSel(); refresh();
     }
-    function doUndo(back = true) { const f = back ? undo : redo, t = back ? redo : undo; if (!f.length) return; t.push(state()); restore(f.pop()); }
-    const clearSel = () => { selection = {pins: new Set(), shapes: new Set()}; };
+    const hist = SH.createHistory({snapshot, restore, refresh, confirmMessage: "Discard the changes to this symbol?", dlg});
+    const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
     const selShapes = () => [...selection.shapes].map(i => model.shapes[i]).filter(Boolean);
     const hasModes = () => model.displayModes.length > 1 || !!model.alternate;
@@ -471,12 +477,11 @@ globalThis.WaffleSymbolEditor = (() => {
         let d;
         if (s.kind === "circle") d = Math.abs(Math.hypot(q[0] - s.x, q[1] - s.y) - s.r);
         else if (s.kind === "text") { const sz = s.size || 1.5, w = String(s.text).length * sz * .6; d = q[0] >= s.x - (s.align === "center" ? w / 2 : 0) && q[0] <= s.x + w && q[1] >= s.y - sz && q[1] <= s.y + .3 ? 0 : Infinity; }
-        else { const pts = s.closed ? [...s.points, s.points[0]] : s.points; d = Infinity; for (let k = 1; k < pts.length; k++) d = Math.min(d, A.nearSegment(q, pts[k - 1], pts[k])); if (s.fill && s.closed && insidePoly(q, s.points)) d = Math.min(d, tol * .9); }
+        else { const pts = s.closed ? [...s.points, s.points[0]] : s.points; d = Infinity; for (let k = 1; k < pts.length; k++) d = Math.min(d, A.nearSegment(q, pts[k - 1], pts[k])); if (s.fill && s.closed && FE.pointInPolygon(q, s.points)) d = Math.min(d, tol * .9); }
         if (d <= bd) { bd = d; best = {type: "shape", index: i}; }
       });
       return best;
     }
-    function insidePoly(q, pts) { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > q[1]) !== (yj > q[1]) && q[0] < (xj - xi) * (q[1] - yi) / (yj - yi) + xi) c = !c; } return c; }
     const shapeBox = s => s.kind === "circle" ? [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r] : s.kind === "text" ? [s.x, s.y - (s.size || 1.5), s.x + String(s.text).length * (s.size || 1.5) * .6, s.y] : A.bounds(s.points);
     function move(s, dx, dy) {
       if (s.points) s.points = s.points.map(([x, y]) => [r6(x + dx), r6(y + dy)]); else { s.x = r6(s.x + dx); s.y = r6(s.y + dy); }
@@ -544,29 +549,21 @@ globalThis.WaffleSymbolEditor = (() => {
         if (drawing.kind === "rect") { const a = S(pts[0]), b = S(pts.at(-1)); c.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]); }
         else if (drawing.kind === "roundrect") {
           const rr = roundRectPoints(pts[0][0], pts[0][1], pts.at(-1)[0], pts.at(-1)[1], roundRectRadius);
-          rr.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          if (rr.length) c.closePath();
+          if (rr.length) SH.tracePath(c, rr, S, true);
         }
         else if (drawing.kind === "circle" || drawing.kind === "arc" && pts.length === 2) { const a = S(pts[0]), b = S(pts.at(-1)); c.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, Math.PI * 2); }
         else if (drawing.kind === "ellipse") {
           const cx = (pts[0][0] + pts.at(-1)[0]) / 2, cy = (pts[0][1] + pts.at(-1)[1]) / 2;
           const rx = Math.abs(pts.at(-1)[0] - pts[0][0]) / 2, ry = Math.abs(pts.at(-1)[1] - pts[0][1]) / 2;
           const g = rx > 0 && ry > 0 ? ellipsePoints(cx, cy, rx, ry, 0, 360) : null;
-          if (g) g.points.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
+          if (g) SH.tracePath(c, g.points, S);
         }
-        else if (drawing.kind === "arc") { const [cx, cy] = pts[0], r = Math.hypot(pts[1][0] - cx, pts[1][1] - cy), a0 = Math.atan2(pts[1][1] - cy, pts[1][0] - cx) * 180 / Math.PI, a1 = Math.atan2(pts[2][1] - cy, pts[2][0] - cx) * 180 / Math.PI; arcPoints(cx, cy, r, a0, a1).forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); }
+        else if (drawing.kind === "arc") { const [cx, cy] = pts[0], r = Math.hypot(pts[1][0] - cx, pts[1][1] - cy), a0 = Math.atan2(pts[1][1] - cy, pts[1][0] - cx) * 180 / Math.PI, a1 = Math.atan2(pts[2][1] - cy, pts[2][0] - cx) * 180 / Math.PI; SH.tracePath(c, arcPoints(cx, cy, r, a0, a1), S); }
         else if (drawing.kind === "bezier") {
-          pts.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          c.stroke();
-          if (pts.length >= 4 && (pts.length - 1) % 3 === 0) {
-            c.setLineDash([]); c.beginPath();
-            bezierPoints(pts, 16).forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          }
+          SH.tracePath(c, pts, S); c.stroke();
+          if (pts.length >= 4 && (pts.length - 1) % 3 === 0) { c.setLineDash([]); SH.tracePath(c, bezierPoints(pts, 16), S); }
         }
-        else {
-          pts.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          if (drawing.kind === "polygon" && pts.length >= 3) c.closePath();
-        }
+        else SH.tracePath(c, pts, S, drawing.kind === "polygon" && pts.length >= 3);
         c.stroke(); c.setLineDash([]);
       }
       if (drag?.marquee) { const a = S(drag.from), b = S(drag.to); c.strokeStyle = "#0a8f6a"; c.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); }
@@ -598,13 +595,8 @@ globalThis.WaffleSymbolEditor = (() => {
       hint.replaceChildren(id === "pin" ? "Click to place pin " + template.number : "", ...shortcutText(help || ""));
       renderSide(); stage.render();
     }
-    function nextPinNumber() {
-      const nums = model.pins.map(p => String(p.number)), ints = nums.filter(n => /^\d+$/.test(n)).map(Number);
-      if (!nums.length) return "1";
-      if (ints.length === nums.length) return String(Math.max(...ints) + 1);
-      let n = incrementPinNumber(nums.at(-1)); const used = new Set(nums); while (used.has(n)) n = incrementPinNumber(n); return n;
-    }
-    const localPoint = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const nextPinNumber = () => FE.nextNumber(model.pins);
+    const localPoint = e => SH.localPoint(canvas, e);
     canvas.addEventListener("pointermove", e => {
       screenPointer = localPoint(e); pointer = stage.toLocal(screenPointer);
       const at = snapG(pointer); coords.textContent = "X " + at[0].toFixed(2) + "  Y " + at[1].toFixed(2) + " mm  (" + (at[0] / .254).toFixed(0) + ", " + (at[1] / .254).toFixed(0) + " × 10 mil)";
@@ -641,7 +633,7 @@ globalThis.WaffleSymbolEditor = (() => {
           const copy = e.pointerType === "touch" && e.ctrlKey;
           if (e.shiftKey || e.metaKey || e.ctrlKey && !copy) { const set = selection[key]; if (set.has(h.index)) set.delete(h.index); else set.add(h.index); }
           else if (!selection[key].has(h.index)) { clearSel(); selection[key].add(h.index); }
-          drag = {move: true, copy, start: pointer, before: state(), pins: selection.pins.size > 0, origin: {pins: [...selection.pins].map(i => [i, model.pins[i].x, model.pins[i].y]), shapes: [...selection.shapes].map(i => [i, clone(model.shapes[i])])}};
+          drag = {move: true, copy, start: pointer, before: snapshot(), pins: selection.pins.size > 0, origin: {pins: [...selection.pins].map(i => [i, model.pins[i].x, model.pins[i].y]), shapes: [...selection.shapes].map(i => [i, clone(model.shapes[i])])}};
         } else { if (!e.shiftKey) clearSel(); drag = {marquee: true, from: pointer, to: pointer}; }
         if (!globalThis.WaffleCanvasInput?.isReplay(e)) canvas.setPointerCapture?.(e.pointerId); renderSide(); stage.render(); return;
       }
@@ -682,7 +674,7 @@ globalThis.WaffleSymbolEditor = (() => {
       if (before) restore(before); else stage.render();
     });
     canvas.addEventListener("pointerup", () => {
-      if (drag?.move && drag.moved) { undo.push(drag.before); redo.length = 0; refresh(); }
+      if (drag?.move && drag.moved) { hist.push(drag.before); refresh(); }
       else if (drag?.marquee) {
         const b = [Math.min(drag.from[0], drag.to[0]), Math.min(drag.from[1], drag.to[1]), Math.max(drag.from[0], drag.to[0]), Math.max(drag.from[1], drag.to[1])];
         if ((b[2] - b[0]) * stage.scale() > 3) {
@@ -752,17 +744,23 @@ globalThis.WaffleSymbolEditor = (() => {
 
     // ---------------- side panel
     const field = ui.propertyFields(), section = ui.editorSection;
+    const rowBox = (parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
     const ELEC = L.ELECTRICAL.map((t, i) => [String(i), t]);
     const modeOptions = () => [["all", "All modes"], ...model.displayModes.map((m, i) => [String(i), m])];
+    const swapButtons = (indices, pinLabel, partLabel) => [
+      ui.button(pinLabel, () => change(() => assignSwapGroup(model.pins, indices, {pinSwapGroup: nextSwapGroupId(model.pins, "swapGroup")})), "lib-mini"),
+      ui.button(partLabel, () => change(() => assignSwapGroup(model.pins, indices, {partSwapGroup: nextSwapGroupId(model.pins, "partSwapGroup")})), "lib-mini"),
+      ui.button("Clear swaps", () => change(() => clearSwapGroups(model.pins, indices)), "lib-mini")
+    ];
     function pinFields(s, pins, apply, indices) {
       const same = k => pins.every(p => JSON.stringify(p[k]) === JSON.stringify(pins[0][k])) ? pins[0][k] : undefined;
       const set = (k, v) => apply(p => { if (v === undefined || v === false) delete p[k]; else p[k] = v; });
-      if (pins.length === 1) { const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Number", pins[0].number, v => set("number", String(v).trim())); field(pr, "Name", pins[0].name, v => set("name", String(v))); }
+      if (pins.length === 1) { const pr = rowBox(s); field(pr, "Number", pins[0].number, v => set("number", String(v).trim())); field(pr, "Name", pins[0].name, v => set("name", String(v))); }
       field(s, "Electrical type", same("electrical") != null ? String(same("electrical")) : "", v => v !== "" && apply(p => L.setPinElectrical(p, +v)), {values: [["", "—"], ...ELEC]});
-      const pr = el("div", null, "fe-pair"); s.append(pr);
+      const pr = rowBox(s);
       field(pr, "Length", same("length") ?? "", v => set("length", v), {number: true, min: 0});
-      field(pr, "Orientation", same("orientation") || "", v => v && set("orientation", v), {values: [["", "—"], ["left", "← Left"], ["right", "→ Right"], ["up", "↑ Up"], ["down", "↓ Down"]]});
-      const flags = el("div", null, "se-flags"); s.append(flags);
+      field(pr, "Orientation", same("orientation") || "", v => v && set("orientation", v), {values: [["", "—"], ...ORIENT_OPTS]});
+      const flags = rowBox(s, "se-flags");
       for (const [k, t, title] of [["hidden", "Hidden", "Hidden pins keep their connection point; use for implicit power pins"], ["inverted", "Inverted (dot)", ""], ["clock", "Clock", ""], ["hideName", "Hide name", ""], ["hideNumber", "Hide number", ""]]) field(flags, t, pins.every(p => p[k]), v => set(k, v || undefined), {check: true, title});
       if (pins.some(p => p.hidden)) field(s, "Connect to", same("connectTo") ?? "", v => set("connectTo", String(v).trim() || undefined), {title: "Implicit power net for hidden power pins (defaults to pin name when empty)"});
       if (model.parts > 1) field(s, "Gate", same("part") != null ? String(same("part")) : "", v => v !== "" && set("part", +v || undefined), {values: [["", "—"], ["0", "All gates (shared)"], ...Array.from({length: model.parts}, (_, i) => [String(i + 1), "Gate " + gateName(i + 1)])]});
@@ -771,21 +769,12 @@ globalThis.WaffleSymbolEditor = (() => {
         const sameMode = curModes.every(m => m === curModes[0]) ? (curModes[0] == null ? "all" : String(curModes[0])) : "";
         field(s, "Display mode", sameMode, v => { if (v === "") return; apply(p => setItemDisplayMode(p, v === "all" ? null : +v)); }, {values: [["", "—"], ...modeOptions()]});
       }
-      // Swap groups (pin swap + part/gate swap + optional seq)
-      const sw = el("div", null, "fe-pair"); s.append(sw);
+      const sw = rowBox(s);
       field(sw, "Pin swap", same("swapGroup") ?? "", v => set("swapGroup", cleanSwap(v) || undefined), {title: "Pin swap group (interchangeable pins within the same gate)"});
       field(sw, "Part swap", same("partSwapGroup") ?? "", v => apply(p => { const c = cleanSwap(v); if (c) p.partSwapGroup = c; else { delete p.partSwapGroup; delete p.partSwapSeq; } }), {title: "Part/gate swap group (equivalent pins across swappable gates)"});
       field(s, "Swap seq", same("partSwapSeq") ?? "", v => apply(p => { const c = cleanSwap(v); if (c && cleanSwap(p.partSwapGroup)) p.partSwapSeq = c; else delete p.partSwapSeq; }), {title: "Optional part swap sequence identifier"});
-      if (indices && indices.length) {
-        const bulk = el("div", null, "se-table-actions");
-        bulk.append(
-          ui.button("Assign pin swap", () => change(() => assignSwapGroup(model.pins, indices, {pinSwapGroup: nextSwapGroupId(model.pins, "swapGroup")})), "lib-mini"),
-          ui.button("Assign part swap", () => change(() => assignSwapGroup(model.pins, indices, {partSwapGroup: nextSwapGroupId(model.pins, "partSwapGroup")})), "lib-mini"),
-          ui.button("Clear swaps", () => change(() => clearSwapGroups(model.pins, indices)), "lib-mini")
-        );
-        s.append(bulk);
-      }
-      if (pins.length === 1) { const pq = el("div", null, "fe-pair"); s.append(pq); field(pq, "X", pins[0].x, v => set("x", v), {number: true}); field(pq, "Y", pins[0].y, v => set("y", v), {number: true}); }
+      if (indices?.length) rowBox(s, "se-table-actions").append(...swapButtons(indices, "Assign pin swap", "Assign part swap"));
+      if (pins.length === 1) { const pq = rowBox(s); field(pq, "X", pins[0].x, v => set("x", v), {number: true}); field(pq, "Y", pins[0].y, v => set("y", v), {number: true}); }
     }
     function renderSide() {
       for (const b of tabs.children) {
@@ -796,20 +785,20 @@ globalThis.WaffleSymbolEditor = (() => {
       pane.replaceChildren();
       if (tab === "pins") { pinTable(); return; }
       if (tab === "models") { modelsTab(); return; }
-      if (tool === "pin") { const s = section(pane, "New pin"); const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Number", template.number, v => { template.number = String(v); }); field(pr, "Name", template.name, v => { template.name = String(v); }); pinFields(s, [template], fn => { fn(template); stage.render(); }); return; }
+      if (tool === "pin") { const s = section(pane, "New pin"); const pr = rowBox(s); field(pr, "Number", template.number, v => { template.number = String(v); }); field(pr, "Name", template.name, v => { template.name = String(v); }); pinFields(s, [template], fn => { fn(template); stage.render(); }); return; }
       if (tool === "pin-array") {
         const s = section(pane, "Pin array / bus");
-        const r1 = el("div", null, "fe-pair"); s.append(r1);
+        const r1 = rowBox(s);
         field(r1, "Count", pinArrayOpts.count, v => { pinArrayOpts.count = Math.max(1, Math.min(128, Math.round(v))); stage.render(); }, {number: true, min: 1});
         field(r1, "Start #", pinArrayOpts.startNumber, v => { pinArrayOpts.startNumber = String(v).trim() || "1"; stage.render(); });
-        const r2 = el("div", null, "fe-pair"); s.append(r2);
+        const r2 = rowBox(s);
         field(r2, "Name prefix", pinArrayOpts.namePrefix, v => { pinArrayOpts.namePrefix = String(v); stage.render(); });
         field(r2, "Start index", pinArrayOpts.nameStart, v => { pinArrayOpts.nameStart = Math.round(v); stage.render(); }, {number: true});
-        const r3 = el("div", null, "fe-pair"); s.append(r3);
+        const r3 = rowBox(s);
         field(r3, "Pitch", pinArrayOpts.pitch, v => { if (v > 0) { pinArrayOpts.pitch = v; stage.render(); } }, {number: true, min: 0.254});
         field(r3, "Length", pinArrayOpts.length, v => { if (v >= 0) { pinArrayOpts.length = v; stage.render(); } }, {number: true, min: 0});
-        const r4 = el("div", null, "fe-pair"); s.append(r4);
-        field(r4, "Orientation", pinArrayOpts.orientation, v => { pinArrayOpts.orientation = v; pinArrayOpts.stepDir = (v === "left" || v === "right") ? "down" : "right"; renderSide(); stage.render(); }, {values: [["left", "← Left"], ["right", "→ Right"], ["up", "↑ Up"], ["down", "↓ Down"]]});
+        const r4 = rowBox(s);
+        field(r4, "Orientation", pinArrayOpts.orientation, v => { pinArrayOpts.orientation = v; pinArrayOpts.stepDir = (v === "left" || v === "right") ? "down" : "right"; renderSide(); stage.render(); }, {values: ORIENT_OPTS});
         field(r4, "Step direction", pinArrayOpts.stepDir, v => { pinArrayOpts.stepDir = v; stage.render(); }, {values: [["down", "↓ Down"], ["up", "↑ Up"], ["right", "→ Right"], ["left", "← Left"]]});
         field(s, "Bus style", pinArrayOpts.busStyle, v => { pinArrayOpts.busStyle = v; stage.render(); }, {values: [["plain", "D0, D1, …"], ["bracket", "D[0], D[1], …"]]});
         field(s, "Electrical type", String(pinArrayOpts.electrical), v => { pinArrayOpts.electrical = +v; stage.render(); }, {values: ELEC});
@@ -887,81 +876,53 @@ globalThis.WaffleSymbolEditor = (() => {
     function componentProps() {
       const s = section(pane, "Component");
       field(s, "Name", meta.name, v => change(() => { meta.name = String(v).trim(); }));
-      const pr = el("div", null, "fe-pair"); s.append(pr);
+      const pr = rowBox(s);
       field(pr, "Prefix", meta.prefix, v => change(() => { meta.prefix = String(v).trim(); })); field(pr, "Default value", meta.value, v => change(() => { meta.value = v; }));
       field(s, "Description", meta.description, v => change(() => { meta.description = v; }));
-      const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
-      const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
-      field(s, "Lifecycle", meta.state, v => change(() => { meta.state = v; }), {values: lifeStates.map(st => [st, lifeLabels[st] || st])});
-      const g = section(pane, "Gates and display modes");
-      const row = el("div", null, "fe-pair"); g.append(row);
+      field(s, "Lifecycle", meta.state, v => change(() => { meta.state = v; }), {values: SH.lifecycleOptions()});
+      const g = section(pane, "Gates and display modes"), row = rowBox(g);
       field(row, "Gates", model.parts, v => change(() => { const n = Math.max(1, Math.min(26, Math.round(v))); if (n > 1 && model.parts <= 1) { model.pins.forEach(p => { if (p.part == null) p.part = 1; }); model.shapes.forEach(s => { if (s.part == null && s.style !== "pin") s.part = 1; }); } model.parts = n; if (n <= 1) { model.pins.forEach(p => delete p.part); model.shapes.forEach(s => delete s.part); } gate = Math.min(gate, n); }), {number: true, min: 1});
       field(row, "De Morgan view", model.alternate, v => change(() => {
-        if (v) {
-          if (model.displayModes.length < 2) addDisplayMode(model, "De Morgan");
-        } else {
-          while (model.displayModes.length > 1) removeDisplayMode(model, model.displayModes.length - 1);
-          displayMode = 0;
-        }
+        if (v) { if (model.displayModes.length < 2) addDisplayMode(model, "De Morgan"); }
+        else { while (model.displayModes.length > 1) removeDisplayMode(model, model.displayModes.length - 1); displayMode = 0; }
       }), {check: true});
-      const modeList = el("div", null, "se-mode-list");
+      const modeList = rowBox(g, "se-mode-list");
       model.displayModes.forEach((mName, mi) => {
-        const mr = el("div", null, "se-mode-row");
-        const inp = el("input", null, "ui-field");
-        inp.value = mName;
-        inp.setAttribute("aria-label", "Display mode " + (mi + 1) + " name");
+        const mr = rowBox(modeList, "se-mode-row"), inp = el("input", null, "ui-field");
+        inp.value = mName; inp.setAttribute("aria-label", "Display mode " + (mi + 1) + " name");
         inp.onchange = () => change(() => { renameDisplayMode(model, mi, inp.value); });
         mr.append(inp);
         if (mi > 0) {
-          const rm = globalThis.WaffleUIKit
-            ? WaffleUIKit.iconButton("minus", "Remove display mode " + mName, {size: "sm", run: () => change(() => { removeDisplayMode(model, mi); if (displayMode >= model.displayModes.length) displayMode = model.displayModes.length - 1; })})
-            : ui.button("−", () => change(() => { removeDisplayMode(model, mi); if (displayMode >= model.displayModes.length) displayMode = model.displayModes.length - 1; }), "lib-mini", "quiet");
-          mr.append(rm);
+          const rmRun = () => change(() => { removeDisplayMode(model, mi); if (displayMode >= model.displayModes.length) displayMode = model.displayModes.length - 1; });
+          mr.append(globalThis.WaffleUIKit ? WaffleUIKit.iconButton("minus", "Remove display mode " + mName, {size: "sm", run: rmRun}) : ui.button("−", rmRun, "lib-mini", "quiet"));
         }
-        modeList.append(mr);
       });
-      g.append(modeList);
-      const modeActs = el("div", null, "se-table-actions");
+      const modeActs = rowBox(g, "se-table-actions");
       modeActs.append(ui.button("Add display mode", () => change(() => { displayMode = addDisplayMode(model); }), "lib-mini"));
       if (model.parts > 1) modeActs.append(ui.button("Copy gate " + gateName(gate) + " drawing to every gate", () => change(() => copyGate()), "lib-mini"));
-      g.append(modeActs);
       g.append(el("p", "Pins in gate 0 (\"All gates\") — usually power — appear on every gate. Display modes switch alternate symbol views (Normal, De Morgan, IEEE, …).", "fe-note"));
-      const fpS = section(pane, "Footprints");
-      const K = globalThis.WaffleUIKit;
-      const fps = footprintChoices(ctx.library || []);
+      const fpS = section(pane, "Footprints"), K = globalThis.WaffleUIKit;
+      const fps = footprintChoices(ctx.library || [], {excludeId: source.id});
       const attached = S?.footprintsOf ? S.footprintsOf(source) : (source.footprint ? [source.footprint] : []);
       const activeFpName = (S?.activeFootprintName ? S.activeFootprintName(source) : (source.activeFootprint || source.footprint?.name || "")).toUpperCase();
       field(fpS, "Use footprint of", "", v => {
         const d = fps.find(x => x.id === v);
         if (d) change(() => {
-          if (S && Array.isArray(source.footprints) && source.footprints.length) {
-            S.addFootprint(source, d.footprint, {activate: true, replace: true});
-          } else {
-            source.footprint = clone(d.footprint);
-            if (source.footprint.name) source.footprintName = source.footprint.name;
-          }
+          if (S && Array.isArray(source.footprints) && source.footprints.length) S.addFootprint(source, d.footprint, {activate: true, replace: true});
+          else { source.footprint = clone(d.footprint); if (source.footprint.name) source.footprintName = source.footprint.name; }
         });
       }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "— none —"], ...fps.map(d => [d.id, d.label])]});
       if (S) {
         const attachedNames = new Set(attached.map(f => String(f.name || "").trim().toUpperCase()));
         const addChoices = fps.filter(d => !attachedNames.has(String(d.footprint?.name || d.name || "").trim().toUpperCase()));
-        if (addChoices.length) {
-          field(fpS, "Add alternate", "", v => {
-            const d = addChoices.find(x => x.id === v);
-            if (d) change(() => { S.addFootprint(source, d.footprint, {activate: !source.footprint}); });
-          }, {values: [["", "— attach footprint —"], ...addChoices.map(d => [d.id, d.label])]});
-        }
+        if (addChoices.length) field(fpS, "Add alternate", "", v => { const d = addChoices.find(x => x.id === v); if (d) change(() => { S.addFootprint(source, d.footprint, {activate: !source.footprint}); }); }, {values: [["", "— attach footprint —"], ...addChoices.map(d => [d.id, d.label])]});
       }
       if (attached.length > 1 && K?.list && K?.row && S) {
         const rows = attached.map(fp => {
           const name = fp.name || "Footprint", isActive = name.trim().toUpperCase() === activeFpName;
           const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
           const row = K.row({
-            title: name,
-            detail: pads + (pads === 1 ? " pad" : " pads"),
-            meta: isActive ? K.badge("Default", "accent") : null,
-            current: isActive,
-            role: "listitem",
+            title: name, detail: pads + (pads === 1 ? " pad" : " pads"), meta: isActive ? K.badge("Default", "accent") : null, current: isActive, role: "listitem",
             actions: [K.iconButton("minus", "Remove footprint " + name, {size: "sm", run: e => { e.stopPropagation(); change(() => { S.removeFootprint(source, name); }); }})],
             run: !isActive ? () => change(() => { S.setActiveFootprint(source, name); }) : undefined
           });
@@ -970,25 +931,15 @@ globalThis.WaffleSymbolEditor = (() => {
         });
         fpS.append(K.list(rows, {role: "list", label: "Attached footprints"}));
       }
-      // The current footprint, drawn by the board renderer (WaffleCanvas.preview).
       if (source.footprint && globalThis.WaffleCanvas?.preview) {
-        const c = el("canvas", null, "se-fp-preview"); c.setAttribute("role", "img"); c.setAttribute("aria-label", "Footprint " + (source.footprint.name || "") + ", " + (source.footprint.pads || []).length + " pads");
-        fpS.append(c, el("p", (source.footprint.name || "Footprint") + " · " + ((n => n + (n === 1 ? " pad" : " pads"))((source.footprint.pads || []).filter(p => !p.thermalVia).length)), "fe-note"));
+        const c = el("canvas", null, "se-fp-preview"), n = (source.footprint.pads || []).filter(p => !p.thermalVia).length;
+        c.setAttribute("role", "img"); c.setAttribute("aria-label", "Footprint " + (source.footprint.name || "") + ", " + (source.footprint.pads || []).length + " pads");
+        fpS.append(c, el("p", (source.footprint.name || "Footprint") + " · " + n + (n === 1 ? " pad" : " pads"), "fe-note"));
         requestAnimationFrame(() => { if (c.isConnected) try { WaffleCanvas.preview(c, {footprint: source.footprint}, "pcb"); } catch {} });
       }
       const pm = section(pane, "Parameters");
-      for (const [k, v] of Object.entries(meta.parameters)) { const r = el("div", null, "fe-pair se-param"); pm.append(r); field(r, "Name", k, nk => change(() => { const val = meta.parameters[k]; delete meta.parameters[k]; if (String(nk).trim()) meta.parameters[String(nk).trim()] = val; })); field(r, "Value", v, nv => change(() => { meta.parameters[k] = nv; })); }
+      for (const [k, v] of Object.entries(meta.parameters)) { const r = rowBox(pm, "fe-pair se-param"); field(r, "Name", k, nk => change(() => { const val = meta.parameters[k]; delete meta.parameters[k]; if (String(nk).trim()) meta.parameters[String(nk).trim()] = val; })); field(r, "Value", v, nv => change(() => { meta.parameters[k] = nv; })); }
       pm.append(ui.button("Add parameter", () => change(() => { let k = "Parameter", n = 1; while (k in meta.parameters) k = "Parameter " + ++n; meta.parameters[k] = ""; }), "lib-mini"));
-    }
-    function footprintChoices(library) {
-      const C = globalThis.WaffleCatalogue, ids = new Set(library.map(d => d.id));
-      let defs = library.filter(d => d.footprint && !d.mirrorOf && d.id !== source.id && !(C && C.hidden(d, ids)));
-      if (C) defs = C.uniqueFootprints(defs);
-      else { const seen = new Set(); defs = defs.filter(d => { const k = (d.footprint.name || d.name) + "|" + JSON.stringify((d.footprint.pads || []).map(A.terminalGeometry)); if (seen.has(k)) return false; seen.add(k); return true; }); }
-      const out = defs.map(d => ({id: d.id, footprint: d.footprint, name: d.footprint.name || d.name, pads: (d.footprint.pads || []).filter(p => !p.thermalVia).length, part: d.name}));
-      const byName = new Map(); for (const o of out) byName.set(o.name, (byName.get(o.name) || 0) + 1);
-      for (const o of out) { const n = o.pads + (o.pads === 1 ? " pad" : " pads"); o.label = byName.get(o.name) > 1 ? o.name + " (" + n + ", " + o.part + ")" : o.name + " · " + n; }
-      return out.sort((a, b) => a.label.localeCompare(b.label, "en", {numeric: true, sensitivity: "base"}));
     }
     function copyGate() {
       const mine = model.shapes.filter(s => s.part === gate);
@@ -1038,27 +989,35 @@ globalThis.WaffleSymbolEditor = (() => {
       table.append(tbody); wrap.append(table); parent.append(wrap);
     }
     function modelsTab() {
-      const k = globalThis.WaffleUIKit;
-      const pins = uniquePins();
-      const curDef = build();
+      const k = globalThis.WaffleUIKit, pins = uniquePins(), curDef = build();
+      const appendModelFooter = (sec, modelObj, kind, placeholder, ariaPrefix) => {
+        renderPinMapTable(sec, pins, modelObj.pinMap, placeholder, (pinNum, val) => change(() => {
+          modelObj.pinMap ||= {};
+          if (val) modelObj.pinMap[pinNum] = val; else delete modelObj.pinMap[pinNum];
+        }), ariaPrefix);
+        if (S) {
+          const v = S.validateModelPinMap(curDef, kind);
+          const msg = v.errors[0] || v.warnings[0] || (v.mapped + "/" + v.total + " pins mapped");
+          const tone = v.errors.length ? "danger" : v.warnings.length ? "warning" : "success";
+          sec.append(k ? k.statusLine(msg, {tone}) : el("p", msg, "fe-note"));
+        }
+      };
 
       // ---- SPICE section
       const spSec = section(pane, "SPICE model");
-      const sp = simModels.spice;
       const ensureSp = () => (simModels.spice ||= {name: meta.name || "", kind: "subckt", subckt: "", modelText: "", file: "", pinMap: {}});
-      const spKind = sp ? (sp.kind || "subckt") : "none";
-      field(spSec, "Model kind", spKind, v => change(() => {
+      field(spSec, "Model kind", simModels.spice ? (simModels.spice.kind || "subckt") : "none", v => change(() => {
         if (v === "none") { simModels.spice = null; return; }
-        const m = ensureSp(); m.kind = v;
+        ensureSp().kind = v;
       }), {values: [["none", "None"], ["subckt", "Subcircuit (.subckt)"], ["model", "Model (.model)"], ["builtin", "Built-in"]]});
 
       if (simModels.spice) {
-        const m = simModels.spice;
-        const r1 = el("div", null, "fe-pair"); spSec.append(r1);
+        const m = simModels.spice, r1 = rowBox(spSec);
         field(r1, "SPICE name", m.name || "", v => change(() => { m.name = String(v).trim(); }));
-        if (m.kind === "subckt") field(r1, "Subcircuit", m.subckt || "", v => change(() => { m.subckt = String(v).trim(); }));
-        else field(r1, "Model file", m.file || "", v => change(() => { m.file = String(v).trim(); }));
-        if (m.kind === "subckt") field(spSec, "Model file", m.file || "", v => change(() => { m.file = String(v).trim(); }));
+        if (m.kind === "subckt") {
+          field(r1, "Subcircuit", m.subckt || "", v => change(() => { m.subckt = String(v).trim(); }));
+          field(spSec, "Model file", m.file || "", v => change(() => { m.file = String(v).trim(); }));
+        } else field(r1, "Model file", m.file || "", v => change(() => { m.file = String(v).trim(); }));
         const ta = el("textarea", null, "ui-field se-paste");
         ta.rows = 5; ta.spellcheck = false; ta.value = m.modelText || "";
         ta.placeholder = ".SUBCKT MY_AMP IN+ IN- VCC VEE OUT\n...\n.ENDS MY_AMP";
@@ -1066,77 +1025,50 @@ globalThis.WaffleSymbolEditor = (() => {
         ta.onchange = () => change(() => {
           m.modelText = ta.value;
           const parsed = S?.parseSpiceText?.(ta.value);
-          if (parsed?.firstSubckt) {
-            m.kind = "subckt";
-            if (!m.subckt) m.subckt = parsed.firstSubckt.name;
-            if (!m.name) m.name = parsed.firstSubckt.name;
-          } else if (parsed?.firstModel) {
-            if (!m.name) m.name = parsed.firstModel.name;
-          }
+          if (parsed?.firstSubckt) { m.kind = "subckt"; if (!m.subckt) m.subckt = parsed.firstSubckt.name; if (!m.name) m.name = parsed.firstSubckt.name; }
+          else if (parsed?.firstModel && !m.name) m.name = parsed.firstModel.name;
         });
         spSec.append(ta);
         const parsedSp = S?.parseSpiceText?.(m.modelText || "") || {subckts: [], models: []};
         const activeSub = parsedSp.subckts.find(x => x.name.toUpperCase() === (m.subckt || m.name || "").toUpperCase()) || parsedSp.firstSubckt;
         if (activeSub?.ports?.length) spSec.append(el("p", "Parsed .SUBCKT " + activeSub.name + " ports: " + activeSub.ports.join(", "), "fe-note"));
         else if (parsedSp.firstModel) spSec.append(el("p", "Parsed .MODEL " + parsedSp.firstModel.name + " (" + parsedSp.firstModel.type + ")", "fe-note"));
-
-        const spActs = el("div", null, "se-table-actions");
-        spActs.append(
+        rowBox(spSec, "se-table-actions").append(
           ui.button("Load SPICE file…", () => pickLocalFile(".lib,.mod,.sub,.cir,.ckt,.mdl,.sp,.txt", (fname, text) => change(() => {
             const sm = ensureSp(); sm.file = fname; sm.modelText = text;
             const p = S?.parseSpiceText?.(text);
             if (p?.firstSubckt) { sm.kind = "subckt"; sm.subckt = p.firstSubckt.name; sm.name = p.firstSubckt.name; sm.pinMap = S.autoMapSpicePins(pins, p.firstSubckt.ports); }
             else if (p?.firstModel) { sm.kind = "model"; sm.name = p.firstModel.name; }
           })), "lib-mini"),
-          ui.button("Auto-map pins", () => change(() => {
-            if (!S) return;
-            const ports = activeSub?.ports || [];
-            if (ports.length) m.pinMap = S.autoMapSpicePins(pins, ports);
-          }), "lib-mini"),
+          ui.button("Auto-map pins", () => change(() => { if (S && activeSub?.ports?.length) m.pinMap = S.autoMapSpicePins(pins, activeSub.ports); }), "lib-mini"),
           ui.button("Visual mapper…", async () => {
             const L = globalThis.WaffleLazy;
             if (!globalThis.WaffleSpiceImportUI && L) await L.need("WaffleSpiceImportUI");
             const cur = build();
             globalThis.WaffleSpiceImportUI?.open({
-              project: {library: [cur]}, def: cur, allowEmbed: false,
-              edit: fn => fn(),
+              project: {library: [cur]}, def: cur, allowEmbed: false, edit: fn => fn(),
               onSaved: updated => change(() => { simModels.spice = S ? S.readSpiceModel(updated) : clone(updated.spiceModel); })
             });
           }, "lib-mini"),
           ui.button("Remove SPICE", () => change(() => { simModels.spice = null; }), "lib-mini")
         );
-        spSec.append(spActs);
-        renderPinMapTable(spSec, pins, m.pinMap, "SPICE node", (pinNum, val) => change(() => {
-          m.pinMap ||= {};
-          if (val) m.pinMap[pinNum] = val; else delete m.pinMap[pinNum];
-        }), "SPICE");
-        if (S) {
-          const v = S.validateModelPinMap(curDef, "spice");
-          const msg = v.errors[0] || v.warnings[0] || (v.mapped + "/" + v.total + " pins mapped");
-          const tone = v.errors.length ? "danger" : v.warnings.length ? "warning" : "success";
-          spSec.append(k ? k.statusLine(msg, {tone}) : el("p", msg, "fe-note"));
-        }
+        appendModelFooter(spSec, m, "spice", "SPICE node", "SPICE");
       }
 
       // ---- IBIS section
-      const ibSec = section(pane, "IBIS model");
-      const ib = simModels.ibis;
+      const ibSec = section(pane, "IBIS model"), ib = simModels.ibis;
       const ensureIb = () => (simModels.ibis ||= {file: "", component: "", model: "", text: "", pinMap: {}});
+      const loadIbis = () => pickLocalFile(".ibs,.ibis,.txt", (fname, text) => change(() => {
+        const im = ensureIb(); im.file = fname; im.text = text;
+        const p = S?.parseIbisText?.(text);
+        if (p?.components?.[0]) { im.component = p.components[0].name; im.pinMap = S.autoMapIbisPins(pins, p, im.component); }
+        if (p?.models?.[0]) im.model = p.models[0];
+      }));
       if (!ib) {
         ibSec.append(el("p", "Attach an IBIS buffer model to automatically resolve pins during Signal Integrity simulation.", "fe-note"));
-        const ibInit = el("div", null, "se-table-actions");
-        ibInit.append(
-          ui.button("Attach IBIS model", () => change(() => { ensureIb(); }), "lib-mini"),
-          ui.button("Load IBIS file…", () => pickLocalFile(".ibs,.ibis,.txt", (fname, text) => change(() => {
-            const im = ensureIb(); im.file = fname; im.text = text;
-            const p = S?.parseIbisText?.(text);
-            if (p?.components?.[0]) { im.component = p.components[0].name; im.pinMap = S.autoMapIbisPins(pins, p, im.component); }
-            if (p?.models?.[0]) im.model = p.models[0];
-          })), "lib-mini")
-        );
-        ibSec.append(ibInit);
+        rowBox(ibSec, "se-table-actions").append(ui.button("Attach IBIS model", () => change(() => { ensureIb(); }), "lib-mini"), ui.button("Load IBIS file…", loadIbis, "lib-mini"));
       } else {
-        const r1 = el("div", null, "fe-pair"); ibSec.append(r1);
+        const r1 = rowBox(ibSec);
         field(r1, "IBIS file", ib.file || "", v => change(() => { ib.file = String(v).trim(); }));
         field(r1, "IBIS component", ib.component || "", v => change(() => { ib.component = String(v).trim(); }));
         field(ibSec, "Default IBIS model", ib.model || "", v => change(() => { ib.model = String(v).trim(); }));
@@ -1152,34 +1084,14 @@ globalThis.WaffleSymbolEditor = (() => {
         });
         ibSec.append(ta);
         const parsedIb = S?.parseIbisText?.(ib.text || "") || {components: [], models: [], selectors: []};
-        if (parsedIb.components.length || parsedIb.models.length) {
+        if (parsedIb.components.length || parsedIb.models.length)
           ibSec.append(el("p", "Parsed IBIS: " + (parsedIb.components.map(c => c.name).join(", ") || "no component") + (parsedIb.models.length ? " · models: " + parsedIb.models.slice(0, 6).join(", ") : ""), "fe-note"));
-        }
-        const ibActs = el("div", null, "se-table-actions");
-        ibActs.append(
-          ui.button("Load IBIS file…", () => pickLocalFile(".ibs,.ibis,.txt", (fname, text) => change(() => {
-            ib.file = fname; ib.text = text;
-            const p = S?.parseIbisText?.(text);
-            if (p?.components?.[0]) { ib.component = p.components[0].name; ib.pinMap = S.autoMapIbisPins(pins, p, ib.component); }
-            if (p?.models?.[0]) ib.model = p.models[0];
-          })), "lib-mini"),
-          ui.button("Auto-map IBIS pins", () => change(() => {
-            if (!S) return;
-            if (parsedIb.components.length) ib.pinMap = S.autoMapIbisPins(pins, parsedIb, ib.component);
-          }), "lib-mini"),
+        rowBox(ibSec, "se-table-actions").append(
+          ui.button("Load IBIS file…", loadIbis, "lib-mini"),
+          ui.button("Auto-map IBIS pins", () => change(() => { if (S && parsedIb.components.length) ib.pinMap = S.autoMapIbisPins(pins, parsedIb, ib.component); }), "lib-mini"),
           ui.button("Remove IBIS", () => change(() => { simModels.ibis = null; }), "lib-mini")
         );
-        ibSec.append(ibActs);
-        renderPinMapTable(ibSec, pins, ib.pinMap, "IBIS pin / model", (pinNum, val) => change(() => {
-          ib.pinMap ||= {};
-          if (val) ib.pinMap[pinNum] = val; else delete ib.pinMap[pinNum];
-        }), "IBIS");
-        if (S) {
-          const v = S.validateModelPinMap(curDef, "ibis");
-          const msg = v.errors[0] || v.warnings[0] || (v.mapped + "/" + v.total + " pins mapped");
-          const tone = v.errors.length ? "danger" : v.warnings.length ? "warning" : "success";
-          ibSec.append(k ? k.statusLine(msg, {tone}) : el("p", msg, "fe-note"));
-        }
+        appendModelFooter(ibSec, ib, "ibis", "IBIS pin / model", "IBIS");
       }
     }
 
@@ -1197,31 +1109,30 @@ globalThis.WaffleSymbolEditor = (() => {
       for (const [, t] of cols) head.append(el("th", t));
       const thead = el("thead"); thead.append(head); table.append(thead);
       const tbody = el("tbody");
+      const selectCell = (opts, val, label, onChange) => {
+        const sel = el("select");
+        for (const [v, t] of opts) sel.add(new Option(t, v));
+        sel.value = val; sel.setAttribute("aria-label", label);
+        sel.onchange = () => change(() => onChange(sel.value));
+        return sel;
+      };
       model.pins.forEach((p, i) => {
         const tr = el("tr"); if (selection.pins.has(i)) tr.className = "sel";
         for (const [k] of cols) {
           const td = el("td");
           if (!k) {
-            const b = globalThis.WaffleUIKit
-              ? WaffleUIKit.iconButton("minus", "Delete pin " + p.number, {size: "sm", run: () => change(() => { model.pins.splice(i, 1); clearSel(); })})
-              : ui.button("−", () => change(() => { model.pins.splice(i, 1); clearSel(); }), null, "quiet");
+            const del = () => change(() => { model.pins.splice(i, 1); clearSel(); });
+            const b = globalThis.WaffleUIKit ? WaffleUIKit.iconButton("minus", "Delete pin " + p.number, {size: "sm", run: del}) : ui.button("−", del, null, "quiet");
             if (!b.getAttribute("aria-label")) b.setAttribute("aria-label", "Delete pin " + p.number);
             td.append(b);
           }
-          else if (k === "electrical") { const sel = el("select"); for (const [v, t] of ELEC) sel.add(new Option(t, v)); sel.value = String(p.electrical ?? 4); sel.onchange = () => change(() => { L.setPinElectrical(p, +sel.value); }); sel.setAttribute("aria-label", "Type of pin " + p.number); td.append(sel); }
-          else if (k === "orientation") { const sel = el("select"); for (const [v, t] of [["left", "Left"], ["right", "Right"], ["up", "Top"], ["down", "Bottom"]]) sel.add(new Option(t, v)); sel.value = p.orientation; sel.onchange = () => change(() => { p.orientation = sel.value; }); sel.setAttribute("aria-label", "Side of pin " + p.number); td.append(sel); }
-          else if (k === "displayMode") {
-            const sel = el("select");
-            for (const [v, t] of modeOptions()) sel.add(new Option(t, v));
-            const dm = itemDisplayMode(p); sel.value = dm == null ? "all" : String(dm);
-            sel.onchange = () => change(() => setItemDisplayMode(p, sel.value === "all" ? null : +sel.value));
-            sel.setAttribute("aria-label", "Display mode of pin " + p.number);
-            td.append(sel);
-          }
+          else if (k === "electrical") td.append(selectCell(ELEC, String(p.electrical ?? 4), "Type of pin " + p.number, v => L.setPinElectrical(p, +v)));
+          else if (k === "orientation") td.append(selectCell([["left", "Left"], ["right", "Right"], ["up", "Top"], ["down", "Bottom"]], p.orientation, "Side of pin " + p.number, v => { p.orientation = v; }));
+          else if (k === "displayMode") { const dm = itemDisplayMode(p); td.append(selectCell(modeOptions(), dm == null ? "all" : String(dm), "Display mode of pin " + p.number, v => setItemDisplayMode(p, v === "all" ? null : +v))); }
           else if (k === "hidden") { const c = el("input"); c.type = "checkbox"; c.checked = !!p.hidden; c.onchange = () => change(() => { if (c.checked) p.hidden = true; else delete p.hidden; }); c.setAttribute("aria-label", "Hide pin " + p.number); td.append(c); }
           else {
             const inp = el("input"); inp.value = p[k] ?? "";
-            const lbl = k === "number" ? "Number" : k === "name" ? "Name" : k === "swapGroup" ? "Pin swap" : k === "partSwapGroup" ? "Part swap" : k;
+            const lbl = {number: "Number", name: "Name", swapGroup: "Pin swap", partSwapGroup: "Part swap"}[k] || k;
             inp.setAttribute("aria-label", lbl + " of pin " + (i + 1)); inp.dataset.row = i; inp.dataset.col = k;
             inp.onchange = () => change(() => {
               if (k === "length") { const v = Number(inp.value); if (v >= 0) p.length = v; }
@@ -1243,59 +1154,40 @@ globalThis.WaffleSymbolEditor = (() => {
         const text = e.clipboardData?.getData("text/plain") || "";
         if (!/\n|\t/.test(text.trim())) return;
         e.preventDefault();
-        const rows = L.pinsFromTable(text), at = +(e.target.dataset?.row ?? model.pins.length);
-        change(() => applyRows(rows, at, false));
+        change(() => applyRows(L.pinsFromTable(text), +(e.target.dataset?.row ?? model.pins.length), false));
       });
       pane.append(s);
-      const actions = el("div", null, "se-table-actions");
-      actions.append(ui.button("Add pin", () => change(() => { const last = model.pins.at(-1); model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: nextPinNumber(), name: "", electrical: 4, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last ? last.x : -5.08 - 2 * G, y: last ? r6(last.y + G) : 0, ...(model.parts > 1 ? {part: gate} : {})}); }), "lib-mini"));
-      actions.append(ui.button("Copy as TSV", () => globalThis.navigator?.clipboard?.writeText(L.tableFromPins(model.pins, model.parts)), "lib-mini"));
-      if (selection.pins.size) {
-        actions.append(
-          ui.button("Pin swap selected", () => change(() => assignSwapGroup(model.pins, selection.pins, {pinSwapGroup: nextSwapGroupId(model.pins, "swapGroup")})), "lib-mini"),
-          ui.button("Part swap selected", () => change(() => assignSwapGroup(model.pins, selection.pins, {partSwapGroup: nextSwapGroupId(model.pins, "partSwapGroup")})), "lib-mini"),
-          ui.button("Clear swaps", () => change(() => clearSwapGroups(model.pins, selection.pins)), "lib-mini")
-        );
-      }
-      pane.append(actions);
+      const actions = rowBox(pane, "se-table-actions");
+      actions.append(
+        ui.button("Add pin", () => change(() => { const last = model.pins.at(-1); model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: nextPinNumber(), name: "", electrical: 4, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last ? last.x : -5.08 - 2 * G, y: last ? r6(last.y + G) : 0, ...(model.parts > 1 ? {part: gate} : {})}); }), "lib-mini"),
+        ui.button("Copy as TSV", () => globalThis.navigator?.clipboard?.writeText(L.tableFromPins(model.pins, model.parts)), "lib-mini"),
+        ...(selection.pins.size ? swapButtons(selection.pins, "Pin swap selected", "Part swap selected") : [])
+      );
       const box = section(pane, "Paste or generate from a pin list");
       const ta = el("textarea", null, "se-paste"); ta.rows = 6; ta.placeholder = "Number, Name, Type, Side — paste CSV or TSV from a datasheet or spreadsheet.\n1\tVDD\tpower\n2\tPA0\tio\n3\tGND\tpower";
       ta.setAttribute("aria-label", "Pin list"); ta.spellcheck = false; box.append(ta);
       const parsed = el("p", null, "fe-note"); box.append(parsed);
       ta.oninput = () => { const rows = L.pinsFromTable(ta.value); parsed.textContent = rows.length ? rows.length + " pins: " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""; };
-      const acts = el("div", null, "se-table-actions"); box.append(acts);
-      acts.append(ui.button("Generate symbol", () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }, "lib-primary"),
-        ui.button("Update pins by number", () => { const rows = L.pinsFromTable(ta.value); change(() => applyRows(rows, 0, true)); }, "lib-mini"));
-      acts.append(ui.button("Symbol Wizard…", () => { globalThis.WaffleLazy?.need("WaffleSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; model.displayModes = ["Normal"]; gate = 1; displayMode = 0; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }, "lib-mini"));
+      rowBox(box, "se-table-actions").append(
+        ui.button("Generate symbol", () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }, "lib-primary"),
+        ui.button("Update pins by number", () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }, "lib-mini"),
+        ui.button("Symbol Wizard…", () => { globalThis.WaffleLazy?.need("WaffleSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; model.displayModes = ["Normal"]; gate = 1; displayMode = 0; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }, "lib-mini")
+      );
       box.append(el("p", "Generate lays the pins out around a fresh body: power on top, ground at the bottom, inputs left, outputs right, buses together in order. Update keeps positions and changes names and types of matching numbers, adding new pins below.", "fe-note"));
     }
     function applyRows(rows, at, byNumber) {
-      if (byNumber) {
-        const map = new Map(model.pins.map(p => [String(p.number), p]));
-        let y = Math.max(0, ...model.pins.map(p => p.y)) + G;
-        for (const r of rows) {
-          const p = map.get(String(r.number));
-          if (p) {
-            p.name = r.name; L.setPinElectrical(p, r.electrical);
-            if (r.hidden) p.hidden = true;
-            if (r.swapGroup) p.swapGroup = r.swapGroup;
-            if (r.partSwapGroup) p.partSwapGroup = r.partSwapGroup;
-            if (r.partSwapSeq) p.partSwapSeq = r.partSwapSeq;
-          } else {
-            model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: r.number, name: r.name, electrical: r.electrical, length: 2 * G, orientation: "left", x: -5.08 - 2 * G, y: r6(y), ...(r.swapGroup ? {swapGroup: r.swapGroup} : {}), ...(r.partSwapGroup ? {partSwapGroup: r.partSwapGroup} : {}), ...(r.partSwapSeq ? {partSwapSeq: r.partSwapSeq} : {})});
-            y += G;
-          }
-        }
-        return;
-      }
+      const map = byNumber ? new Map(model.pins.map(p => [String(p.number), p])) : null;
+      let nextY = byNumber ? Math.max(0, ...model.pins.map(p => p.y)) + G : 0;
+      const optProps = r => ({...(r.swapGroup ? {swapGroup: r.swapGroup} : {}), ...(r.partSwapGroup ? {partSwapGroup: r.partSwapGroup} : {}), ...(r.partSwapSeq ? {partSwapSeq: r.partSwapSeq} : {})});
       rows.forEach((r, k) => {
-        const p = model.pins[at + k];
+        const p = byNumber ? map.get(String(r.number)) : model.pins[at + k];
         if (p) {
-          Object.assign(p, {number: r.number, name: r.name}, r.hidden ? {hidden: true} : {}, r.swapGroup ? {swapGroup: r.swapGroup} : {}, r.partSwapGroup ? {partSwapGroup: r.partSwapGroup} : {}, r.partSwapSeq ? {partSwapSeq: r.partSwapSeq} : {});
+          Object.assign(p, byNumber ? {name: r.name} : {number: r.number, name: r.name}, r.hidden ? {hidden: true} : {}, optProps(r));
           L.setPinElectrical(p, r.electrical);
         } else {
-          const last = model.pins.at(-1);
-          model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: r.number, name: r.name, electrical: r.electrical, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last?.x ?? -5.08 - 2 * G, y: r6((last?.y ?? -G) + G), ...(r.swapGroup ? {swapGroup: r.swapGroup} : {}), ...(r.partSwapGroup ? {partSwapGroup: r.partSwapGroup} : {}), ...(r.partSwapSeq ? {partSwapSeq: r.partSwapSeq} : {})});
+          const last = byNumber ? null : model.pins.at(-1);
+          model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: r.number, name: r.name, electrical: r.electrical, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last?.x ?? -5.08 - 2 * G, y: r6(byNumber ? nextY : (last?.y ?? -G) + G), ...optProps(r)});
+          if (byNumber) nextY += G;
         }
       });
     }
@@ -1318,40 +1210,27 @@ globalThis.WaffleSymbolEditor = (() => {
       }
     }
     function renderChecks() {
-      checks.replaceChildren();
-      const k = globalThis.WaffleUIKit;
       const d = build(), v = L.validateDef(d);
       const spVal = S && simModels.spice ? S.validateModelPinMap(d, "spice") : null;
       const ibVal = S && simModels.ibis ? S.validateModelPinMap(d, "ibis") : null;
       const allErrors = [...v.errors, ...(spVal?.errors || []), ...(ibVal?.errors || [])];
       const allWarnings = [...v.warnings, ...(spVal?.warnings || []), ...(ibVal?.warnings || [])];
       const off = model.pins.filter(p => Math.abs(p.x / G - Math.round(p.x / G)) > 1e-6 || Math.abs(p.y / G - Math.round(p.y / G)) > 1e-6);
+      const items = [
+        ...allErrors.map(message => ({level: "error", message})),
+        ...allWarnings.map(message => ({level: "warning", message})),
+        ...(off.length ? [{level: "warning", message: off.length + " pin tip(s) are off the 2.54 mm grid; wires may not connect."}] : [])
+      ];
       const summary = allErrors.length ? allErrors.length + " error(s)" : allWarnings.length || off.length ? (allWarnings.length + (off.length ? 1 : 0)) + " warning(s)" : "All clear";
       const tone = allErrors.length ? "danger" : (allWarnings.length || off.length) ? "warning" : "success";
-      const rows = [];
-      if (k) {
-        for (const e of allErrors) rows.push(k.row({title: e, icon: k.dot("danger"), role: "listitem"}));
-        for (const w of allWarnings) rows.push(k.row({title: w, icon: k.dot("warning"), role: "listitem"}));
-        if (off.length) rows.push(k.row({title: off.length + " pin tip(s) are off the 2.54 mm grid; wires may not connect.", icon: k.dot("warning"), role: "listitem"}));
-        const listEl = rows.length ? k.list(rows, {role: "list", label: "Symbol checks"}) : null;
-        const modeSummary = hasModes() ? " · " + model.displayModes.length + " modes" : "";
-        const stats = k.statusLine(model.pins.length + " pins" + (model.parts > 1 ? " · " + model.parts + " gates" : "") + modeSummary);
-        checks.append(k.section("Checks", {quiet: true, actions: [k.badge(summary, tone)]}, ...(listEl ? [listEl, stats] : [stats])));
-      } else {
-        const ul = el("ul");
-        for (const e of allErrors) ul.append(el("li", e, "lvl-error"));
-        for (const w of allWarnings) ul.append(el("li", w, "lvl-warning"));
-        if (off.length) ul.append(el("li", off.length + " pin tip(s) are off the 2.54 mm grid; wires may not connect.", "lvl-warning"));
-        checks.append(ul);
-      }
+      const stats = model.pins.length + " pins" + (model.parts > 1 ? " · " + model.parts + " gates" : "") + (hasModes() ? " · " + model.displayModes.length + " modes" : "");
+      SH.renderChecksSection(checks, {items, summary, tone, stats, listLabel: "Symbol checks", ui, el});
     }
     function heading() { return "Symbol Editor — " + meta.name; }
     function refresh() {
       title.textContent = heading();
-      saveButton.textContent = state() === saved ? "Save" : "Save •";
-      const obsolete = meta.state === "obsolete";
-      placeButton.disabled = obsolete;
-      placeButton.title = obsolete ? "Obsolete components cannot be placed." : "";
+      saveButton.textContent = hist.isDirty() ? "Save •" : "Save";
+      SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
     function build() {
@@ -1360,10 +1239,8 @@ globalThis.WaffleSymbolEditor = (() => {
       if (meta.description) d.description = meta.description; else delete d.description;
       if (Object.keys(meta.parameters).length) d.parameters = {...meta.parameters}; else delete d.parameters;
       if (b.schDrawing) d.schDrawing = b.schDrawing; else delete d.schDrawing;
-      if (S) {
-        S.setSpiceModel(d, simModels.spice);
-        S.setIbisModel(d, simModels.ibis);
-      } else {
+      if (S) { S.setSpiceModel(d, simModels.spice); S.setIbisModel(d, simModels.ibis); }
+      else {
         if (simModels.spice) d.spiceModel = clone(simModels.spice); else delete d.spiceModel;
         if (simModels.ibis) d.ibisModel = clone(simModels.ibis); else delete d.ibisModel;
       }
@@ -1371,25 +1248,10 @@ globalThis.WaffleSymbolEditor = (() => {
       return d;
     }
     function save(place) {
-      const d = build(), v = L.validateDef(d, {footprintWarnings: false});
-      if (!v.ok) { hint.textContent = v.errors[0]; hint.classList.add("bad"); return; }
-      if (d.state === "released" && S?.canTransition) {
-        const chk = S.canTransition(d, "released");
-        if (!chk.ok) { hint.textContent = chk.errors[0]; hint.classList.add("bad"); return; }
-      }
-      if (place && d.state === "obsolete") { hint.textContent = S?.obsoleteMessage ? S.obsoleteMessage(d) : "Obsolete components cannot be placed."; hint.classList.add("bad"); return; }
-      saved = state(); dlg.close(); ctx.commit?.(d, place);
+      const d = build();
+      if (!SH.validateSave(d, place, hint, L)) return;
+      hist.markSaved(); dlg.close(); ctx.commit?.(d, place);
     }
-    let discarded = null;
-    const unsaved = () => { const s = state(); return s !== saved && s !== discarded; };
-    function mayDiscard() {
-      if (!unsaved()) return true;
-      if (typeof confirm === "function" && !confirm("Discard the changes to this symbol?")) return false;
-      discarded = state(); return true;
-    }
-    function tryClose() { if (mayDiscard()) dlg.close(); }
-    dlg.requestClose = () => tryClose();
-    Object.assign(dlg, {unsaved, mayDiscard, keepDraft: () => { discarded = null; }});
     ui.paletteSurface(dlg, "symbol", canvas, stage, {
       pins: () => model.pins,
       select: i => { clearSel(); gate = model.pins[i].part || gate; selection.pins.add(i); refresh(); },
@@ -1416,20 +1278,12 @@ globalThis.WaffleSymbolEditor = (() => {
       setDisplayMode: m => { displayMode = Math.max(0, Math.min(m | 0, model.displayModes.length - 1)); clearSel(); refresh(); }
     };
   }
+  const STORE_FORWARD = ["parseSpiceText", "parseIbisText", "readSpiceModel", "readIbisModel", "setSpiceModel", "setIbisModel", "syncDefModels", "autoMapSpicePins", "autoMapIbisPins", "validateModelPinMap"];
   return Object.freeze({
-    open,
+    open, footprintChoices,
     arcPoints, roundRectPoints, buildRoundRectShape, ellipsePoints, buildEllipseShape, ellipseParams, bezierPoints, buildBezierShape, buildPolygonShape, generatePinArray,
     displayModesOf, itemDisplayMode, setItemDisplayMode, addDisplayMode, renameDisplayMode, removeDisplayMode, filterGate,
     nextSwapGroupId, assignSwapGroup, clearSwapGroups, swapGroupSummary,
-    parseSpiceText: (...a) => store()?.parseSpiceText(...a),
-    parseIbisText: (...a) => store()?.parseIbisText(...a),
-    readSpiceModel: (...a) => store()?.readSpiceModel(...a),
-    readIbisModel: (...a) => store()?.readIbisModel(...a),
-    setSpiceModel: (...a) => store()?.setSpiceModel(...a),
-    setIbisModel: (...a) => store()?.setIbisModel(...a),
-    syncDefModels: (...a) => store()?.syncDefModels(...a),
-    autoMapSpicePins: (...a) => store()?.autoMapSpicePins(...a),
-    autoMapIbisPins: (...a) => store()?.autoMapIbisPins(...a),
-    validateModelPinMap: (...a) => store()?.validateModelPinMap(...a)
+    ...Object.fromEntries(STORE_FORWARD.map(k => [k, (...a) => store()?.[k](...a)]))
   });
 })();

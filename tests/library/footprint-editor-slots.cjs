@@ -9,13 +9,9 @@ function makeDOM() {
   let doc;
   class Node {
     constructor(tag = "div") {
-      this.tagName = String(tag).toUpperCase();
-      this.nodeType = 1;
-      this.ownerDocument = doc;
-      this.children = [];
-      this.parentElement = null;
-      this.dataset = {};
-      this.style = {setProperty() {}, removeProperty() {}};
+      Object.assign(this, {tagName: String(tag).toUpperCase(), nodeType: 1, ownerDocument: doc, children: [], parentElement: null,
+        dataset: {}, style: {setProperty() {}, removeProperty() {}}, _listeners: new Map(), value: "", checked: false,
+        indeterminate: false, disabled: false, open: false, textContent: ""});
       this.classList = {
         _set: new Set(),
         add(...cs) { for (const c of cs) if (c) for (const s of String(c).split(/\s+/)) if (s) this._set.add(s); },
@@ -23,13 +19,6 @@ function makeDOM() {
         contains(c) { return this._set.has(c); },
         toggle(c, f) { const on = f === undefined ? !this._set.has(c) : !!f; if (on) this._set.add(c); else this._set.delete(c); return on; }
       };
-      this._listeners = new Map();
-      this.value = "";
-      this.checked = false;
-      this.indeterminate = false;
-      this.disabled = false;
-      this.open = false;
-      this.textContent = "";
       attrsOf.set(this, new Map());
     }
     get className() { return [...this.classList._set].join(" "); }
@@ -37,17 +26,8 @@ function makeDOM() {
     get firstChild() { return this.children[0] || null; }
     get lastChild() { return this.children.at(-1) || null; }
     get lastElementChild() { return this.children.at(-1) || null; }
-    get nextSibling() {
-      const p = this.parentElement;
-      if (!p) return null;
-      const i = p.children.indexOf(this);
-      return i >= 0 ? p.children[i + 1] || null : null;
-    }
-    setAttribute(k, v) {
-      attrsOf.get(this).set(k, String(v));
-      if (k === "class") this.className = v;
-      if (k === "id") this.id = String(v);
-    }
+    get nextSibling() { const p = this.parentElement, i = p ? p.children.indexOf(this) : -1; return i >= 0 ? p.children[i + 1] || null : null; }
+    setAttribute(k, v) { attrsOf.get(this).set(k, String(v)); if (k === "class") this.className = v; if (k === "id") this.id = String(v); }
     getAttribute(k) { return attrsOf.get(this).has(k) ? attrsOf.get(this).get(k) : null; }
     removeAttribute(k) { attrsOf.get(this).delete(k); }
     hasAttribute(k) { return attrsOf.get(this).has(k); }
@@ -55,35 +35,19 @@ function makeDOM() {
       for (const n of nodes) {
         if (n == null || typeof n === "boolean") continue;
         if (typeof n === "string" || typeof n === "number") { this.textContent += String(n); continue; }
-        if (n.parentElement) n.parentElement.removeChild(n);
-        n.parentElement = this;
-        this.children.push(n);
+        n.parentElement?.removeChild(n); n.parentElement = this; this.children.push(n);
       }
     }
-    removeChild(n) {
-      const i = this.children.indexOf(n);
-      if (i >= 0) { this.children.splice(i, 1); n.parentElement = null; }
-      return n;
-    }
+    removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) { this.children.splice(i, 1); n.parentElement = null; } return n; }
     replaceWith(n) {
-      const p = this.parentElement;
-      if (!p) return;
-      const i = p.children.indexOf(this);
+      const p = this.parentElement, i = p ? p.children.indexOf(this) : -1;
       if (i < 0) return;
-      if (n.parentElement) n.parentElement.removeChild(n);
-      n.parentElement = p;
-      p.children[i] = n;
-      this.parentElement = null;
+      n.parentElement?.removeChild(n); n.parentElement = p; p.children[i] = n; this.parentElement = null;
     }
-    replaceChildren(...nodes) {
-      for (const c of this.children) c.parentElement = null;
-      this.children.length = 0;
-      this.textContent = "";
-      this.append(...nodes);
-    }
+    replaceChildren(...nodes) { for (const c of this.children) c.parentElement = null; this.children.length = 0; this.textContent = ""; this.append(...nodes); }
     remove() { this.parentElement?.removeChild(this); }
     add(opt) { this.append(opt); }
-    addEventListener(t, fn) { if (!this._listeners.has(t)) this._listeners.set(t, []); this._listeners.get(t).push(fn); }
+    addEventListener(t, fn) { (this._listeners.get(t) || this._listeners.set(t, []).get(t)).push(fn); }
     removeEventListener(t, fn) { const l = this._listeners.get(t); if (l) this._listeners.set(t, l.filter(x => x !== fn)); }
     dispatchEvent(e) {
       if (e.type === "change") this.onchange?.(e);
@@ -92,61 +56,39 @@ function makeDOM() {
       return true;
     }
     click() { this.onclick?.({target: this, preventDefault() {}, stopPropagation() {}}); }
-    focus() {}
-    blur() {}
+    focus() {} blur() {}
     showModal() { this.open = true; }
     close() { this.open = false; this.dispatchEvent({type: "close"}); }
-    matches(sel) {
-      if (sel.startsWith(".")) return this.classList.contains(sel.slice(1));
-      return false;
-    }
-    closest(sel) {
-      for (let n = this; n; n = n.parentElement) if (n.matches(sel)) return n;
-      return null;
-    }
+    matches(sel) { return sel.startsWith(".") && this.classList.contains(sel.slice(1)); }
+    closest(sel) { for (let n = this; n; n = n.parentElement) if (n.matches(sel)) return n; return null; }
     getBoundingClientRect() { return {left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400}; }
     getContext() { return new Proxy({}, {get: (_, k) => k === "canvas" ? this : () => {}}); }
-    walk(out = []) {
-      for (const c of this.children) { out.push(c); c.walk(out); }
-      return out;
-    }
+    walk(out = []) { for (const c of this.children) { out.push(c); c.walk(out); } return out; }
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
     querySelectorAll(sel) {
       const all = this.walk();
       if (sel.startsWith(".")) return all.filter(n => n.classList.contains(sel.slice(1)));
-      const m = /^\[aria-label="([^"]+)"\]$/.exec(sel);
-      if (m) return all.filter(n => n.getAttribute("aria-label") === m[1]);
-      const m2 = /^\[aria-label="([^"]+)"\] button\[value="([^"]+)"\]$/.exec(sel);
-      if (m2) {
-        const g = all.find(n => n.getAttribute("aria-label") === m2[1]);
-        return g ? g.walk().filter(n => n.tagName === "BUTTON" && n.value === m2[2]) : [];
+      const m = /^\[aria-label="([^"]+)"\](?: button\[value="([^"]+)"\])?$/.exec(sel);
+      if (m) {
+        const hit = all.filter(n => n.getAttribute("aria-label") === m[1]);
+        return m[2] ? (hit[0]?.walk().filter(n => n.tagName === "BUTTON" && n.value === m[2]) || []) : hit;
       }
-      if (/^[a-z0-9]+$/i.test(sel)) return all.filter(n => n.tagName === sel.toUpperCase());
-      return [];
+      return /^[a-z0-9]+$/i.test(sel) ? all.filter(n => n.tagName === sel.toUpperCase()) : [];
     }
   }
   const body = new Node("body");
   doc = {
-    body,
-    documentElement: new Node("html"),
-    createElement: tag => new Node(tag),
-    createElementNS: (_, tag) => new Node(tag),
-    createTextNode: text => String(text ?? ""),
+    body, documentElement: new Node("html"),
+    createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag), createTextNode: t => String(t ?? ""),
     getElementById: id => body.walk().find(n => n.id === id) || null,
-    querySelector: sel => body.querySelector(sel),
-    querySelectorAll: sel => body.querySelectorAll(sel),
-    addEventListener() {},
-    removeEventListener() {}
+    querySelector: sel => body.querySelector(sel), querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() {}, removeEventListener() {}
   };
   body.ownerDocument = doc; doc.documentElement.ownerDocument = doc;
   const win = {
-    document: doc,
-    addEventListener() {},
-    removeEventListener() {},
-    requestAnimationFrame: fn => fn(),
-    cancelAnimationFrame() {},
+    document: doc, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: fn => fn(), cancelAnimationFrame() {},
     ResizeObserver: class { observe() {} disconnect() {} },
-    Option: class { constructor(text, value) { const n = new Node("option"); n.textContent = String(text ?? ""); n.value = String(value ?? text ?? ""); return n; } }
+    Option: class { constructor(t, v) { const n = new Node("option"); n.textContent = String(t ?? ""); n.value = String(v ?? t ?? ""); return n; } }
   };
   return {doc, win, Node};
 }

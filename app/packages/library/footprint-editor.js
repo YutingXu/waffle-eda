@@ -52,7 +52,96 @@ globalThis.WaffleFootprintEditor = (() => {
     return pads;
   }
   const ROWS = "ABCDEFGHJKLMNPRTUVWY";
-  const rowName = i => { let s = "", n = i; do { s = ROWS[n % ROWS.length] + s; n = Math.floor(n / ROWS.length) - 1; } while (n >= 0); return s; };
+  const rowName = i => globalThis.WaffleFootprintWizard?.rowName ? WaffleFootprintWizard.rowName(i) : (() => { let s = "", n = i; do { s = ROWS[n % ROWS.length] + s; n = Math.floor(n / ROWS.length) - 1; } while (n >= 0); return s; })();
+
+  // ------------------------------------------------------------------ shared editor helpers (used with symbol-editor.js)
+  const localPoint = (canvas, e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  function tracePath(c, pts, project, close = false) {
+    c.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const q = project ? project(pts[i]) : pts[i];
+      if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]);
+    }
+    if (close) c.closePath();
+  }
+  function createHistory({snapshot, restore, refresh, confirmMessage, dlg}) {
+    const undo = [], redo = [];
+    let saved = snapshot(), discarded = null;
+    const unsaved = () => { const s = snapshot(); return s !== saved && s !== discarded; };
+    const mayDiscard = () => {
+      if (!unsaved()) return true;
+      if (typeof confirm === "function" && !confirm(confirmMessage)) return false;
+      discarded = snapshot(); return true;
+    };
+    const tryClose = force => { if (!force && !mayDiscard()) return; dlg.close(); };
+    dlg.requestClose = () => tryClose();
+    Object.assign(dlg, {unsaved, mayDiscard, keepDraft: () => { discarded = null; }});
+    return {
+      undo, redo,
+      push(before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; },
+      change(fn, onAfter) {
+        const before = snapshot();
+        fn();
+        if (snapshot() !== before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; }
+        onAfter?.();
+        refresh();
+      },
+      doUndo(back = true) {
+        const from = back ? undo : redo, to = back ? redo : undo;
+        if (!from.length) return;
+        to.push(snapshot());
+        restore(from.pop());
+      },
+      isDirty: () => snapshot() !== saved,
+      markSaved() { saved = snapshot(); },
+      tryClose, mayDiscard
+    };
+  }
+  const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
+  const LIFE_LABELS = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+  function lifecycleOptions() {
+    const S = globalThis.WaffleLibraryStore;
+    const states = S?.LIFECYCLE_STATES || LIFE_STATES, labels = S?.LIFECYCLE_LABELS || LIFE_LABELS;
+    return states.map(st => [st, labels[st] || st]);
+  }
+  const isObsolete = def => {
+    const S = globalThis.WaffleLibraryStore;
+    return S?.isPlaceable ? !S.isPlaceable(def) : String(def?.state || "").trim().toLowerCase() === "obsolete";
+  };
+  function syncPlaceButton(btn, obsolete) {
+    btn.disabled = obsolete;
+    btn.title = obsolete ? "Obsolete components cannot be placed." : "";
+  }
+  function validateSave(def, place, hint, L) {
+    const v = L.validateDef(def, {footprintWarnings: false}), S = globalThis.WaffleLibraryStore;
+    const fail = msg => { hint.textContent = msg; hint.classList.add("bad"); return false; };
+    if (!v.ok) return fail(v.errors[0]);
+    if (def.state === "released" && S?.canTransition) {
+      const chk = S.canTransition(def, "released");
+      if (!chk.ok) return fail(chk.errors[0]);
+    }
+    if (place && isObsolete(def)) return fail(S?.obsoleteMessage ? S.obsoleteMessage(def) : "Obsolete components cannot be placed.");
+    hint.classList.remove("bad");
+    return true;
+  }
+  function renderChecksSection(host, {items, summary, tone, stats, listLabel, actions = [], onSelect, ui, el}) {
+    host.replaceChildren();
+    const k = globalThis.WaffleUIKit;
+    if (k) {
+      const rows = items.map(x => k.row({title: x.message, icon: k.dot(x.level === "error" ? "danger" : "warning"), role: onSelect ? undefined : "listitem", ...(onSelect ? {run: () => onSelect(x)} : {})}));
+      const listEl = rows.length ? k.list(rows, {role: "list", label: listLabel}) : null;
+      const statusEl = k.statusLine(stats);
+      host.append(k.section("Checks", {quiet: true, actions: [k.badge(summary, tone), ...actions]}, ...(listEl ? [listEl, statusEl] : [statusEl])));
+    } else {
+      const ul = el("ul");
+      for (const x of items) {
+        const li = el("li", onSelect ? null : x.message, "lvl-" + x.level);
+        if (onSelect) li.append(ui.button(x.message, () => onSelect(x)));
+        ul.append(li);
+      }
+      host.append(ul);
+    }
+  }
 
   // Pad arrays. Every pad copies the template (shape, size, drill, stack, expansions).
   //   linear:   {count, dx, dy}
@@ -243,6 +332,14 @@ globalThis.WaffleFootprintEditor = (() => {
     if (opts.thermal) pad.thermal = true;
     return pad;
   }
+  function syncTopStack(pad) {
+    const top = pad.padStack?.Top;
+    if (!top) return;
+    top.w = pad.w; top.h = pad.h; top.shape = pad.shape;
+    if (pad.shape === "custom" && Array.isArray(pad.poly)) top.poly = clone(pad.poly); else delete top.poly;
+    if (pad.shape === "roundrect" && pad.roundrectRadiusRatio != null) top.roundrectRadiusRatio = pad.roundrectRadiusRatio;
+    else if (pad.shape !== "roundrect") delete top.roundrectRadiusRatio;
+  }
   function updateCustomPadPolygon(pad, localPoints) {
     const pts = cleanPolygonPoints(localPoints);
     if (pts.length < 3) throw Error("A custom pad needs at least three vertices.");
@@ -253,13 +350,7 @@ globalThis.WaffleFootprintEditor = (() => {
     pad.w = r6(Math.max(b[2] - b[0], 0.01));
     pad.h = r6(Math.max(b[3] - b[1], 0.01));
     delete pad.roundrectRadiusRatio;
-    if (pad.padStack?.Top) {
-      pad.padStack.Top.shape = "custom";
-      pad.padStack.Top.poly = clone(pts);
-      pad.padStack.Top.w = pad.w;
-      pad.padStack.Top.h = pad.h;
-      delete pad.padStack.Top.roundrectRadiusRatio;
-    }
+    syncTopStack(pad);
     return pad;
   }
   function recenterCustomPad(pad) {
@@ -272,11 +363,7 @@ globalThis.WaffleFootprintEditor = (() => {
     pad.poly = pad.poly.map(([px, py]) => [r6(px - ox), r6(py - oy)]);
     pad.w = r6(Math.max(b[2] - b[0], 0.01));
     pad.h = r6(Math.max(b[3] - b[1], 0.01));
-    if (pad.padStack?.Top) {
-      pad.padStack.Top.poly = clone(pad.poly);
-      pad.padStack.Top.w = pad.w;
-      pad.padStack.Top.h = pad.h;
-    }
+    syncTopStack(pad);
     return pad;
   }
 
@@ -419,42 +506,36 @@ globalThis.WaffleFootprintEditor = (() => {
     p.x = r6(at[0]); p.y = r6(at[1]);
     return p;
   }
+  function transformStackCoords(p, fn, ox, oy, onRow) {
+    if (!p.padStack) return;
+    for (const row of Object.values(p.padStack)) {
+      if (!row) continue;
+      if (Number.isFinite(row.x) || Number.isFinite(row.y)) {
+        const [nx, ny] = fn([Number.isFinite(row.x) ? row.x : ox, Number.isFinite(row.y) ? row.y : oy]);
+        if (Math.abs(nx - p.x) < 1e-6) delete row.x; else row.x = nx;
+        if (Math.abs(ny - p.y) < 1e-6) delete row.y; else row.y = ny;
+      }
+      onRow?.(row);
+    }
+  }
   function rotatePadWithStack(p, rot, deg) {
     const ox = p.x, oy = p.y;
     [p.x, p.y] = rot([ox, oy]);
     p.angle = r6(mod((p.angle || 0) + deg, 360));
-    if (p.padStack) {
-      for (const row of Object.values(p.padStack)) {
-        if (!row) continue;
-        if (Number.isFinite(row.x) || Number.isFinite(row.y)) {
-          const [nx, ny] = rot([Number.isFinite(row.x) ? row.x : ox, Number.isFinite(row.y) ? row.y : oy]);
-          if (Math.abs(nx - p.x) < 1e-6) delete row.x; else row.x = nx;
-          if (Math.abs(ny - p.y) < 1e-6) delete row.y; else row.y = ny;
-        }
-        if (Number.isFinite(row.angle)) row.angle = r6(mod(row.angle + deg, 360));
-      }
-    }
+    transformStackCoords(p, rot, ox, oy, row => { if (Number.isFinite(row.angle)) row.angle = r6(mod(row.angle + deg, 360)); });
     return p;
   }
   function mirrorPadWithStack(p, f, axis) {
-    const ox = p.x, oy = p.y;
+    const ox = p.x, oy = p.y, flipPoly = poly => poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
     [p.x, p.y] = f([ox, oy]);
     if (p.angle) p.angle = r6(mod(360 - p.angle, 360));
     if (p.slotLength > p.drill && p.slotAngle) p.slotAngle = r6(-p.slotAngle);
-    if (p.poly) p.poly = p.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
+    if (p.poly) p.poly = flipPoly(p.poly);
     if (Array.isArray(p.pasteApertures)) p.pasteApertures = p.pasteApertures.map(q => axis === 0 ? {...q, x: r6(-q.x)} : {...q, y: r6(-q.y)});
-    if (p.padStack) {
-      for (const row of Object.values(p.padStack)) {
-        if (!row) continue;
-        if (Number.isFinite(row.x) || Number.isFinite(row.y)) {
-          const [nx, ny] = f([Number.isFinite(row.x) ? row.x : ox, Number.isFinite(row.y) ? row.y : oy]);
-          if (Math.abs(nx - p.x) < 1e-6) delete row.x; else row.x = nx;
-          if (Math.abs(ny - p.y) < 1e-6) delete row.y; else row.y = ny;
-        }
-        if (Number.isFinite(row.angle)) row.angle = r6(mod(360 - row.angle, 360));
-        if (row.poly) row.poly = row.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
-      }
-    }
+    transformStackCoords(p, f, ox, oy, row => {
+      if (Number.isFinite(row.angle)) row.angle = r6(mod(360 - row.angle, 360));
+      if (row.poly) row.poly = flipPoly(row.poly);
+    });
     return p;
   }
 
@@ -610,94 +691,65 @@ globalThis.WaffleFootprintEditor = (() => {
   }
 
   // ------------------------------------------------------------------ 3D bodies (multi-body + legacy model3d)
-  function hexToBgr(hex) {
-    const s = String(hex || "").trim(), m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
-    if (!m) return 0x473f3a;
+  function parseHexRgb(hex, fallback) {
+    const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return fallback;
     const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1];
-    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-    return ((b & 255) << 16) | ((g & 255) << 8) | (r & 255);
+    return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  }
+  function hexToBgr(hex) {
+    const rgb = parseHexRgb(hex, null);
+    return rgb ? ((rgb[2] & 255) << 16) | ((rgb[1] & 255) << 8) | (rgb[0] & 255) : 0x473f3a;
   }
   function bgrToHex(bgr) {
     if (!Number.isInteger(bgr) || bgr < 0 || bgr > 0xffffff) return "#3a3f47";
-    const r = bgr & 255, g = (bgr >>> 8) & 255, b = (bgr >>> 16) & 255;
-    return "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("");
+    return "#" + [bgr & 255, (bgr >>> 8) & 255, (bgr >>> 16) & 255].map(v => v.toString(16).padStart(2, "0")).join("");
   }
+  const hexToRgb = hex => parseHexRgb(hex, [136, 136, 136]);
   function rectRing(cx, cy, w, h) {
     const hw = Math.max(.05, w) / 2, hh = Math.max(.05, h) / 2;
     return [[cx - hw, cy - hh], [cx + hw, cy - hh], [cx + hw, cy + hh], [cx - hw, cy + hh]].map(p => p.map(r6));
   }
   function defaultEnvelopeRing(fp) {
     const pts = [];
-    for (const p of fp?.pads || []) {
-      const b = padRectOf(p);
-      pts.push([b[0], b[1]], [b[2], b[3]]);
-    }
-    for (const s of fp?.shapes || []) {
-      if (layerKey(s) === "courtyard") continue;
-      const b = shapeBox(s);
-      if (b) pts.push([b[0], b[1]], [b[2], b[3]]);
-    }
+    for (const p of fp?.pads || []) { const b = padRectOf(p); pts.push([b[0], b[1]], [b[2], b[3]]); }
+    for (const s of fp?.shapes || []) { if (layerKey(s) !== "courtyard") { const b = shapeBox(s); if (b) pts.push([b[0], b[1]], [b[2], b[3]]); } }
     const box = A.bounds(pts);
-    if (!box) return rectRing(0, 0, 2, 2);
-    return rectRing((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, Math.max(.4, box[2] - box[0]), Math.max(.4, box[3] - box[1]));
+    return box ? rectRing((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, Math.max(.4, box[2] - box[0]), Math.max(.4, box[3] - box[1])) : rectRing(0, 0, 2, 2);
+  }
+  function makeBody3d(type, spec, {cx, cy, dz, minZ, maxZ, identifier, modelId, w, h, defaultHex}) {
+    const rings = Array.isArray(spec.rings) && spec.rings.length ? spec.rings.map(cleanPolygonPoints).filter(r => r.length >= 3) : [];
+    if (!rings.length) rings.push(rectRing(cx, cy, w, h));
+    return {
+      type, layer: String(spec.layer || "Mechanical 13"), side: spec.side === "Bottom" ? "Bottom" : "Top", ownerSide: "Top",
+      sourceRecord: String(spec.sourceRecord || ("waffle/body/" + A.id())), identifier, modelId,
+      at: [cx, cy], angle: r6(spec.angle || 0), dz, minZ, maxZ,
+      rotation: [0, 1, 2].map(i => r6(spec.rotation?.[i] ?? 0)), rings,
+      color: Number.isInteger(spec.color) ? clamp(spec.color, 0, 0xffffff) : hexToBgr(spec.hexColor || defaultHex),
+      opacity: Number.isFinite(spec.opacity) ? r6(clamp(spec.opacity, 0, 1)) : 1
+    };
   }
   function createExtrudedBody(spec = {}) {
     const cx = r6(spec.at?.[0] ?? spec.x ?? 0), cy = r6(spec.at?.[1] ?? spec.y ?? 0);
-    const w = Math.max(.05, Number.isFinite(spec.w) ? spec.w : 2);
-    const h = Math.max(.05, Number.isFinite(spec.h) ? spec.h : 2);
     const minZ = r6(Number.isFinite(spec.minZ) ? spec.minZ : (Number.isFinite(spec.standoff) ? spec.standoff : 0));
     const height = Number.isFinite(spec.height) ? Math.max(.01, spec.height) : 1.5;
-    const maxZ = r6(Number.isFinite(spec.maxZ) && spec.maxZ > minZ ? spec.maxZ : minZ + height);
-    const rings = Array.isArray(spec.rings) && spec.rings.length ? spec.rings.map(r => cleanPolygonPoints(r)).filter(r => r.length >= 3) : [rectRing(cx, cy, w, h)];
-    if (!rings.length) rings.push(rectRing(cx, cy, w, h));
-    return {
-      type: "extruded",
-      layer: String(spec.layer || "Mechanical 13"),
-      side: spec.side === "Bottom" ? "Bottom" : "Top",
-      ownerSide: "Top",
-      sourceRecord: String(spec.sourceRecord || ("waffle/body/" + A.id())),
-      identifier: String(spec.identifier || "Extruded body"),
-      modelId: "",
-      at: [cx, cy],
-      angle: r6(spec.angle || 0),
-      dz: r6(spec.dz || 0),
-      minZ,
-      maxZ,
-      rotation: [r6(spec.rotation?.[0] ?? 0), r6(spec.rotation?.[1] ?? 0), r6(spec.rotation?.[2] ?? 0)],
-      rings,
-      color: Number.isInteger(spec.color) ? clamp(spec.color, 0, 0xffffff) : hexToBgr(spec.hexColor || "#3a3f47"),
-      opacity: Number.isFinite(spec.opacity) ? r6(clamp(spec.opacity, 0, 1)) : 1
-    };
+    return makeBody3d("extruded", spec, {
+      cx, cy, dz: r6(spec.dz || 0), minZ, maxZ: r6(Number.isFinite(spec.maxZ) && spec.maxZ > minZ ? spec.maxZ : minZ + height),
+      identifier: String(spec.identifier || "Extruded body"), modelId: "",
+      w: Math.max(.05, Number.isFinite(spec.w) ? spec.w : 2), h: Math.max(.05, Number.isFinite(spec.h) ? spec.h : 2), defaultHex: "#3a3f47"
+    });
   }
   function createStepBody(spec = {}) {
-    const file = String(spec.file || "model.step");
-    const modelId = String(spec.modelId || A.id());
+    const file = String(spec.file || "model.step"), modelId = String(spec.modelId || A.id());
     const cx = r6(spec.at?.[0] ?? spec.offset?.[0] ?? spec.x ?? 0);
-    // Legacy model3d.offset is 3D Y-up while bodies3d.at is 2D PCB Y-down.
     const cy = r6(spec.at?.[1] ?? (spec.offset ? -(spec.offset[1] ?? 0) : undefined) ?? spec.y ?? 0);
     const dz = r6(spec.dz ?? spec.offset?.[2] ?? 0);
     const minZ = r6(Number.isFinite(spec.minZ) ? spec.minZ : dz);
-    const maxZ = r6(Number.isFinite(spec.maxZ) && spec.maxZ > minZ ? spec.maxZ : minZ + (Number.isFinite(spec.height) ? Math.max(.1, spec.height) : 2));
-    const rings = Array.isArray(spec.rings) && spec.rings.length ? spec.rings.map(r => cleanPolygonPoints(r)).filter(r => r.length >= 3) : [rectRing(cx, cy, spec.w || 2, spec.h || 2)];
-    if (!rings.length) rings.push(rectRing(cx, cy, 2, 2));
-    const body = {
-      type: "step",
-      layer: String(spec.layer || "Mechanical 13"),
-      side: spec.side === "Bottom" ? "Bottom" : "Top",
-      ownerSide: "Top",
-      sourceRecord: String(spec.sourceRecord || ("waffle/body/" + A.id())),
+    const body = makeBody3d("step", spec, {
+      cx, cy, dz, minZ, maxZ: r6(Number.isFinite(spec.maxZ) && spec.maxZ > minZ ? spec.maxZ : minZ + (Number.isFinite(spec.height) ? Math.max(.1, spec.height) : 2)),
       identifier: String(spec.identifier || file.replace(/\.[^.]+$/, "") || "STEP body"),
-      modelId: spec.stepText ? modelId : (spec.modelId || ""),
-      at: [cx, cy],
-      angle: r6(spec.angle || 0),
-      dz,
-      minZ,
-      maxZ,
-      rotation: [r6(spec.rotation?.[0] ?? 0), r6(spec.rotation?.[1] ?? 0), r6(spec.rotation?.[2] ?? 0)],
-      rings,
-      color: Number.isInteger(spec.color) ? clamp(spec.color, 0, 0xffffff) : hexToBgr(spec.hexColor || "#5b6572"),
-      opacity: Number.isFinite(spec.opacity) ? r6(clamp(spec.opacity, 0, 1)) : 1
-    };
+      modelId: spec.stepText ? modelId : (spec.modelId || ""), w: spec.w || 2, h: spec.h || 2, defaultHex: "#5b6572"
+    });
     const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : null;
     return {body, model};
   }
@@ -882,40 +934,26 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     return inside;
   }
+  function expandDrillBox(p, b) {
+    const r = p.drill / 2, core = p.slotLength > p.drill ? A.drillCore(p, [p.x, p.y], p.angle || 0) : [[p.x, p.y]];
+    let [x0, y0, x1, y1] = b || [Infinity, Infinity, -Infinity, -Infinity];
+    for (const q of core) { x0 = Math.min(x0, q[0] - r); y0 = Math.min(y0, q[1] - r); x1 = Math.max(x1, q[0] + r); y1 = Math.max(y1, q[1] + r); }
+    return [r6(x0), r6(y0), r6(x1), r6(y1)];
+  }
   function padRectOf(p) {
     const land = WafflePCBAppearance.padGeometry(p, "Top");
-    if (land?.holeOnly && p.drill > 0) {
-      const r = p.drill / 2;
-      const core = p.slotLength > p.drill ? A.drillCore(p, [p.x, p.y], p.angle || 0) : [[p.x, p.y]];
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const q of core) {
-        x0 = Math.min(x0, q[0] - r); y0 = Math.min(y0, q[1] - r);
-        x1 = Math.max(x1, q[0] + r); y1 = Math.max(y1, q[1] + r);
-      }
-      return [r6(x0), r6(y0), r6(x1), r6(y1)];
-    }
+    if (land?.holeOnly && p.drill > 0) return expandDrillBox(p);
     let b;
     if (p.shape === "custom" && Array.isArray(p.poly) && p.poly.length >= 3) {
       const frame = {x: p.x, y: p.y, angle: p.angle || 0};
       b = A.bounds(p.poly.map(q => A.world(q, frame)));
     }
     if (!b) {
-      const ang = (p.angle || 0) * Math.PI / 180;
-      const hw = (p.w || 0) / 2, hh = (p.h || 0) / 2;
-      const c = Math.abs(Math.cos(ang)), s = Math.abs(Math.sin(ang));
-      const rx = hw * c + hh * s, ry = hw * s + hh * c;
+      const ang = (p.angle || 0) * Math.PI / 180, hw = (p.w || 0) / 2, hh = (p.h || 0) / 2;
+      const c = Math.abs(Math.cos(ang)), s = Math.abs(Math.sin(ang)), rx = hw * c + hh * s, ry = hw * s + hh * c;
       b = [r6(p.x - rx), r6(p.y - ry), r6(p.x + rx), r6(p.y + ry)];
     }
-    if (p.drill > 0 && p.slotLength > p.drill) {
-      const r = p.drill / 2;
-      let [x0, y0, x1, y1] = b;
-      for (const q of A.drillCore(p, [p.x, p.y], p.angle || 0)) {
-        x0 = Math.min(x0, q[0] - r); y0 = Math.min(y0, q[1] - r);
-        x1 = Math.max(x1, q[0] + r); y1 = Math.max(y1, q[1] + r);
-      }
-      return [r6(x0), r6(y0), r6(x1), r6(y1)];
-    }
-    return b;
+    return p.drill > 0 && p.slotLength > p.drill ? expandDrillBox(p, b) : b;
   }
   function padContains(p, q, tol = 0, layer = "Top") {
     const land = WafflePCBAppearance.padGeometry(p, layer);
@@ -965,58 +1003,43 @@ globalThis.WaffleFootprintEditor = (() => {
   }
 
   // ------------------------------------------------------------------ live 3D preview engine (headless)
+  function sampleArc(cx, cy, r, a0, sweep, segs) {
+    return Array.from({length: segs + 1}, (_, i) => {
+      const a = a0 + sweep * i / segs;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    });
+  }
   function padOutline2D(p, layer = "Top") {
     const eff = WaffleResolvedLand.effective(p, layer);
     const w = eff.w ?? p.w ?? 1, h = eff.h ?? p.h ?? 1;
     const shape = normalizeShapeName(eff.shape ?? p.shape);
     const frame = {x: eff.x ?? p.x ?? 0, y: eff.y ?? p.y ?? 0, angle: eff.angle ?? p.angle ?? 0};
+    const x = w / 2, y = h / 2;
     let local;
     if (shape === "custom" && Array.isArray(eff.poly) && eff.poly.length >= 3) {
       local = eff.poly;
     } else if (shape === "round" || shape === "oval") {
-      const n = 16;
       if (Math.abs(w - h) < 1e-6) {
-        local = Array.from({length: n}, (_, i) => [w / 2 * Math.cos(2 * Math.PI * i / n), h / 2 * Math.sin(2 * Math.PI * i / n)]);
+        local = sampleArc(0, 0, x, 0, 2 * Math.PI, 16).slice(0, 16);
       } else {
-        // Obround stadium
-        const horiz = w >= h, r = Math.min(w, h) / 2, half = Math.abs(w - h) / 2, segs = 8;
-        local = [];
-        for (let i = 0; i <= segs; i++) {
-          const a = (horiz ? -Math.PI / 2 : 0) + Math.PI * i / segs;
-          local.push([horiz ? half + r * Math.cos(a) : r * Math.cos(a), horiz ? r * Math.sin(a) : half + r * Math.sin(a)]);
-        }
-        for (let i = 0; i <= segs; i++) {
-          const a = (horiz ? Math.PI / 2 : Math.PI) + Math.PI * i / segs;
-          local.push([horiz ? -half + r * Math.cos(a) : r * Math.cos(a), horiz ? r * Math.sin(a) : -half + r * Math.sin(a)]);
-        }
+        const horiz = w >= h, r = Math.min(w, h) / 2, half = Math.abs(w - h) / 2;
+        local = [
+          ...sampleArc(horiz ? half : 0, horiz ? 0 : half, r, horiz ? -Math.PI / 2 : 0, Math.PI, 8),
+          ...sampleArc(horiz ? -half : 0, horiz ? 0 : -half, r, horiz ? Math.PI / 2 : Math.PI, Math.PI, 8)
+        ];
       }
     } else if (shape === "octagon") {
-      const x = w / 2, y = h / 2, t = Math.min(w, h) * .25;
+      const t = Math.min(w, h) * .25;
       local = [[-x + t, -y], [x - t, -y], [x, -y + t], [x, y - t], [x - t, y], [-x + t, y], [-x, y - t], [-x, -y + t]];
     } else if (shape === "roundrect") {
       const r = Math.min(w, h) * (A.padCornerRatio ? A.padCornerRatio(eff) : (eff.roundrectRadiusRatio ?? .25));
-      const x = w / 2, y = h / 2, segs = 3;
-      if (r <= 1e-4) local = [[-x, -y], [x, -y], [x, y], [-x, y]];
-      else {
-        local = [];
-        const corners = [[x - r, -y + r, -Math.PI / 2], [x - r, y - r, 0], [-x + r, y - r, Math.PI / 2], [-x + r, -y + r, Math.PI]];
-        for (const [cx, cy, a0] of corners) {
-          for (let i = 0; i <= segs; i++) {
-            const a = a0 + (Math.PI / 2) * i / segs;
-            local.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-          }
-        }
-      }
+      local = r <= 1e-4 ? [[-x, -y], [x, -y], [x, y], [-x, y]] : [
+        [x - r, -y + r, -Math.PI / 2], [x - r, y - r, 0], [-x + r, y - r, Math.PI / 2], [-x + r, -y + r, Math.PI]
+      ].flatMap(([cx, cy, a0]) => sampleArc(cx, cy, r, a0, Math.PI / 2, 3));
     } else {
-      const x = w / 2, y = h / 2;
       local = [[-x, -y], [x, -y], [x, y], [-x, y]];
     }
     return local.map(q => A.world(q, frame));
-  }
-  function hexToRgb(hex) {
-    const s = String(hex || "#888888").replace("#", "");
-    const h = s.length === 3 ? s.replace(/./g, c => c + c) : s.padEnd(6, "8");
-    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
   function rotateEuler3D(pt, rotDeg = [0, 0, 0]) {
     let [x, y, z] = pt;
@@ -1237,24 +1260,14 @@ globalThis.WaffleFootprintEditor = (() => {
     ctx.fillRect(0, 0, w, h);
     for (const f of proj.faces) {
       if (f.pts.length < 3) continue;
-      ctx.beginPath();
-      f.pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
-      ctx.closePath();
-      ctx.fillStyle = f.fill;
-      ctx.fill();
-      if (f.edge) {
-        ctx.strokeStyle = "rgba(10,14,20,0.35)";
-        ctx.lineWidth = .75;
-        ctx.stroke();
-      }
+      tracePath(ctx, f.pts, null, true);
+      ctx.fillStyle = f.fill; ctx.fill();
+      if (f.edge) { ctx.strokeStyle = "rgba(10,14,20,0.35)"; ctx.lineWidth = .75; ctx.stroke(); }
     }
     for (const l of proj.lines) {
       if (l.pts.length < 2) continue;
-      ctx.beginPath();
-      l.pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
-      ctx.strokeStyle = l.color;
-      ctx.lineWidth = l.width;
-      ctx.stroke();
+      tracePath(ctx, l.pts);
+      ctx.strokeStyle = l.color; ctx.lineWidth = l.width; ctx.stroke();
     }
     ctx.restore();
     return {scene, projected: proj};
@@ -1284,30 +1297,23 @@ globalThis.WaffleFootprintEditor = (() => {
     // ---------------- state
     let tool = "select", grid = .05, selection = {pads: new Set(), shapes: new Set()}, hover = null, pointer = [0, 0], screenPointer = null;
     let drawing = null, drag = null, measure = null, renumberState = null, arraySpec = null, guideSession = null, guideResult = null;
-    let drawLayer = "silk", activeLayer = "Top", viewMode = "2d", issues = [], showIssues = true, saved = "";
+    let drawLayer = "silk", activeLayer = "Top", viewMode = "2d", issues = [], showIssues = true;
     let pasteTargetPad = -1, selectedBody = 0;
     const hidden = new Set();
     let template = {number: "1", x: 0, y: 0, w: 1.5, h: .6, shape: "roundrect", angle: 0, drill: 0};
     let cam3d = defaultCamera3D(fp()), cachedScene3d = null;
     const invalidate3D = () => { cachedScene3d = null; };
     const getScene3D = () => cachedScene3d || (cachedScene3d = build3DScene(fp(), {showPaste: !hidden.has("Top paste")}));
-    const undo = [], redo = [];
     const stepTexts = [];
     let stepTranslation = null, stepRequest = 0;
     const stepRef = v => { let k = stepTexts.indexOf(v); if (k < 0) { stepTexts.push(v); k = stepTexts.length - 1; } return "\u0000step:" + k; };
-    function snapshot() { return JSON.stringify(draft, (k, v) => k === "stepText" && typeof v === "string" ? stepRef(v) : v); }
-    saved = snapshot();
+    const snapshot = () => JSON.stringify(draft, (k, v) => k === "stepText" && typeof v === "string" ? stepRef(v) : v);
     const thaw = text => JSON.parse(text, (k, v) => k === "stepText" && typeof v === "string" && v.startsWith("\u0000step:") ? stepTexts[+v.slice(6)] : v);
-    function change(fn, keepSelection = true) {
-      const before = snapshot();
-      fn();
-      if (snapshot() !== before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; }
-      if (!keepSelection) clearSelection();
-      refresh();
-    }
-    function restore(state) { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); }
-    function doUndo(back = true) { const from = back ? undo : redo, to = back ? redo : undo; if (!from.length) return; to.push(snapshot()); restore(from.pop()); }
-    function clearSelection() { selection = {pads: new Set(), shapes: new Set()}; hover = null; }
+    const clearSelection = () => { selection = {pads: new Set(), shapes: new Set()}; hover = null; };
+    const restore = state => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); };
+    const hist = createHistory({snapshot, restore, refresh, confirmMessage: "Discard the changes to this footprint?", dlg});
+    const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
+    const {undo, redo, doUndo, tryClose} = hist;
     const selectedPads = () => [...selection.pads].map(i => fp().pads[i]).filter(Boolean);
     const selectedShapes = () => [...selection.shapes].map(i => fp().shapes[i]).filter(Boolean);
 
@@ -1540,61 +1546,33 @@ globalThis.WaffleFootprintEditor = (() => {
     // ---------------- overlay (screen space)
     function overlay(c, s) {
       const S = s.toScreen;
-      // Draw slots, paste apertures, solder mask overrides, and 3D body envelopes.
       for (const p of fp().pads) {
         const slot = slotGeometry(p);
         if (slot) {
-          c.save();
-          c.beginPath();
-          slot.outline.forEach((pt, i) => { const q = S(pt); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          c.closePath();
-          c.fillStyle = WafflePCBAppearance.system.padHole;
-          c.fill();
+          c.save(); tracePath(c, slot.outline, S, true);
+          c.fillStyle = WafflePCBAppearance.system.padHole; c.fill();
           c.strokeStyle = slot.plated ? WafflePCBAppearance.color("Multi") : WafflePCBAppearance.system.drillEdge;
-          c.lineWidth = 1.2;
-          c.stroke();
-          c.restore();
+          c.lineWidth = 1.2; c.stroke(); c.restore();
         }
         const padSide = p.layer === "Bottom" ? "Bottom" : "Top";
         if (!p.drill && !p.noPaste && Array.isArray(p.pasteApertures) && p.pasteApertures.length && !hidden.has(padSide + " paste")) {
           const frame = {x: p.x, y: p.y, angle: p.angle || 0};
-          c.save();
-          c.fillStyle = "rgba(180,190,204,0.42)";
-          c.strokeStyle = WafflePCBAppearance.color(padSide + " paste");
-          c.lineWidth = 1;
+          c.save(); c.fillStyle = "rgba(180,190,204,0.42)"; c.strokeStyle = WafflePCBAppearance.color(padSide + " paste"); c.lineWidth = 1;
           for (const ap of p.pasteApertures) {
             const hw = ap.w / 2, hh = ap.h / 2;
-            const pts = [[ap.x - hw, ap.y - hh], [ap.x + hw, ap.y - hh], [ap.x + hw, ap.y + hh], [ap.x - hw, ap.y + hh]].map(q => S(A.world(q, frame)));
-            c.beginPath();
-            pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]));
-            c.closePath();
+            tracePath(c, [[ap.x - hw, ap.y - hh], [ap.x + hw, ap.y - hh], [ap.x + hw, ap.y + hh], [ap.x - hw, ap.y + hh]].map(q => A.world(q, frame)), S, true);
             c.fill(); c.stroke();
           }
           c.restore();
         }
         if (Number.isFinite(p.maskExpansion) && !hidden.has(padSide + " mask")) {
-          c.save();
-          c.strokeStyle = WafflePCBAppearance.color(padSide + " mask");
-          c.lineWidth = 1;
-          c.setLineDash([3, 2]);
-          outlinePad(c, p, S, p.maskExpansion * stage.scale());
-          c.restore();
+          c.save(); c.strokeStyle = WafflePCBAppearance.color(padSide + " mask"); c.lineWidth = 1; c.setLineDash([3, 2]);
+          outlinePad(c, p, S, p.maskExpansion * stage.scale()); c.restore();
         }
       }
       if (!hidden.has("Mechanical") && fp().bodies3d?.length) {
-        c.save();
-        c.strokeStyle = WafflePCBAppearance.color("Mechanical");
-        c.lineWidth = 1;
-        c.setLineDash([4, 2]);
-        for (const b of fp().bodies3d) {
-          for (const ring of b.rings || []) {
-            if (ring.length < 3) continue;
-            c.beginPath();
-            ring.forEach((pt, i) => { const q = S(pt); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-            c.closePath();
-            c.stroke();
-          }
-        }
+        c.save(); c.strokeStyle = WafflePCBAppearance.color("Mechanical"); c.lineWidth = 1; c.setLineDash([4, 2]);
+        for (const b of fp().bodies3d) for (const ring of b.rings || []) if (ring.length >= 3) { tracePath(c, ring, S, true); c.stroke(); }
         c.restore();
       }
       c.lineWidth = 1.5;
@@ -1632,7 +1610,7 @@ globalThis.WaffleFootprintEditor = (() => {
         renumberState.order.forEach((i, k) => { const p = fp().pads[i]; if (!p) return; const q = S([p.x, p.y]); c.fillStyle = "#18c58f"; c.beginPath(); c.arc(q[0], q[1] - 14, 8, 0, Math.PI * 2); c.fill(); c.fillStyle = "#04140f"; c.fillText(String(k + 1), q[0], q[1] - 14); });
       }
       // Ghosts for pad placement and arrays.
-      const ghosts = tool === "pad" && screenPointer ? [{...template, ...snap(pointer).at.reduce((o, v, i) => (o[i ? "y" : "x"] = v, o), {})}] : tool === "array" && arraySpec ? previewArray() : [];
+      const ghosts = tool === "pad" && screenPointer ? [{...template, x: snap(pointer).at[0], y: snap(pointer).at[1]}] : tool === "array" && arraySpec ? previewArray() : [];
       c.strokeStyle = "#ffe08a"; c.setLineDash([4, 3]);
       for (const p of ghosts.slice(0, 600)) outlinePad(c, p, S, 0);
       c.setLineDash([]);
@@ -1642,36 +1620,23 @@ globalThis.WaffleFootprintEditor = (() => {
       }
       // In-progress drawing.
       if (drawing) {
-        const curPt = snap(pointer).at;
-        const pts = [...drawing.points, curPt];
-        c.strokeStyle = "#ffe08a"; c.setLineDash([5, 3]); c.beginPath();
+        const pts = [...drawing.points, snap(pointer).at];
+        c.strokeStyle = "#ffe08a"; c.setLineDash([5, 3]);
         if ((drawing.kind === "rect" || drawing.kind === "pasteWindow") && pts.length >= 2) {
           const a = S(pts[0]), b = S(pts.at(-1));
-          c.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+          c.beginPath(); c.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
           if (drawing.kind === "pasteWindow") { c.fillStyle = "rgba(180,190,204,0.28)"; c.fill(); }
         } else if (drawing.kind === "circle" && pts.length >= 2) {
-          const a = S(pts[0]), b = S(pts.at(-1));
-          c.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, Math.PI * 2);
-        } else if (drawing.kind === "arc") {
-          if (pts.length === 2) {
-            const a = S(pts[0]), b = S(pts[1]); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]);
-          } else if (pts.length >= 3) {
-            const arc = arcFrom3Points(pts[0], pts[1], pts[2]);
-            const sampled = arc ? A.arcProjection(arc, 5) : pts;
-            sampled.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          }
-        } else if (drawing.kind === "polygon" || drawing.kind === "customPad") {
-          pts.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
-          if (pts.length >= 3) {
-            c.closePath();
-            c.fillStyle = drawing.kind === "customPad" ? "rgba(255,96,96,0.22)" : "rgba(255,224,138,0.18)";
-            c.fill();
-          }
+          const a = S(pts[0]), b = S(pts.at(-1)); c.beginPath(); c.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, Math.PI * 2);
+        } else if (drawing.kind === "arc" && pts.length >= 3) {
+          const arc = arcFrom3Points(pts[0], pts[1], pts[2]);
+          tracePath(c, arc ? A.arcProjection(arc, 5) : pts, S);
         } else {
-          pts.forEach((p, i) => { const q = S(p); if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); });
+          const close = (drawing.kind === "polygon" || drawing.kind === "customPad") && pts.length >= 3;
+          tracePath(c, pts, S, close);
+          if (close) { c.fillStyle = drawing.kind === "customPad" ? "rgba(255,96,96,0.22)" : "rgba(255,224,138,0.18)"; c.fill(); }
         }
         c.stroke(); c.setLineDash([]);
-        // Draw placed vertices for multi-point tools.
         if (["line", "polygon", "customPad", "arc"].includes(drawing.kind)) {
           c.fillStyle = "#ffe08a";
           for (const p of drawing.points) { const q = S(p); c.fillRect(q[0] - 2.5, q[1] - 2.5, 5, 5); }
@@ -1682,15 +1647,15 @@ globalThis.WaffleFootprintEditor = (() => {
         c.fillStyle = "rgba(94,232,255,.08)"; c.strokeStyle = "#5ee8ff"; c.setLineDash(drag.to[0] < drag.from[0] ? [4, 3] : []);
         c.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); c.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); c.setLineDash([]);
       }
-      if (measure && !measure.b && screenPointer) { const a = S(measure.a); c.strokeStyle = "#b3fff0"; c.beginPath(); c.moveTo(a[0], a[1]); const b = S(snap(pointer).at); c.lineTo(b[0], b[1]); c.stroke(); }
+      if (measure && !measure.b && screenPointer) { tracePath(c, [measure.a, snap(pointer).at], S); c.strokeStyle = "#b3fff0"; c.stroke(); }
       if (screenPointer && tool !== "select") { const q = S(snap(pointer).at); c.strokeStyle = "#ffffff"; c.lineWidth = 1; c.beginPath(); c.moveTo(q[0] - 6, q[1]); c.lineTo(q[0] + 6, q[1]); c.moveTo(q[0], q[1] - 6); c.lineTo(q[0], q[1] + 6); c.stroke(); }
     }
     function outlinePad(c, p, S, grow) {
-      const sc = stage.scale(), g = grow / sc;
+      const g = grow / stage.scale();
       const box = (deg, w, h) => {
         const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-        const corners = [[-w - g, -h - g], [w + g, -h - g], [w + g, h + g], [-w - g, h + g]].map(([x, y]) => S([p.x + x * ca - y * sa, p.y + x * sa + y * ca]));
-        c.beginPath(); corners.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); c.stroke();
+        tracePath(c, [[-w - g, -h - g], [w + g, -h - g], [w + g, h + g], [-w - g, h + g]].map(([x, y]) => [p.x + x * ca - y * sa, p.y + x * sa + y * ca]), S, true);
+        c.stroke();
       };
       const isSlot = p.drill > 0 && p.slotLength > p.drill;
       const holeOnly = p.holeOnly === true || (p.drill > 0 && p.drill >= Math.min(p.w, p.h) - 1e-5);
@@ -1698,11 +1663,8 @@ globalThis.WaffleFootprintEditor = (() => {
       if (holeOnly && p.drill > 0) { box(p.angle || 0, p.drill / 2, p.drill / 2); return; }
       if (p.shape === "custom" && Array.isArray(p.poly) && p.poly.length >= 3) {
         const frame = {x: p.x, y: p.y, angle: p.angle || 0};
-        const pts = p.poly.map(q => S(A.world(q, frame)));
-        c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); c.stroke();
-      } else {
-        box(p.angle || 0, p.w / 2, p.h / 2);
-      }
+        tracePath(c, p.poly.map(q => A.world(q, frame)), S, true); c.stroke();
+      } else box(p.angle || 0, p.w / 2, p.h / 2);
       if (isSlot && p.slotLength > Math.min(p.w, p.h)) box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2);
     }
 
@@ -1750,7 +1712,7 @@ globalThis.WaffleFootprintEditor = (() => {
       hint.replaceChildren(lead, ...shortcutText(help));
       renderProps(); stage.render();
     }
-    function local(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+    const local = e => localPoint(canvas, e);
     canvas.addEventListener("pointermove", e => {
       screenPointer = local(e); pointer = stage.toLocal(screenPointer);
       const at = snap(pointer).at;
@@ -1943,7 +1905,7 @@ globalThis.WaffleFootprintEditor = (() => {
       paint3D();
     }
     function endMove() {
-      if (drag.moved) { undo.push(drag.before); redo.length = 0; }
+      if (drag.moved) hist.push(drag.before);
       drag = null; guideSession = null; guideResult = null; refresh();
     }
 
@@ -2055,33 +2017,26 @@ globalThis.WaffleFootprintEditor = (() => {
 
     // ---------------- properties panel
     const field = ui.propertyFields(() => grid), section = ui.editorSection;
+    const rowBox = (parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
     function padFields(parent, pads, apply, {isTemplate = false} = {}) {
       const same = k => pads.every(p => JSON.stringify(p[k]) === JSON.stringify(pads[0][k])) ? pads[0][k] : undefined;
       const set = (k, v) => apply(p => { if (v === undefined) delete p[k]; else p[k] = v; });
       if (pads.length === 1 && !isTemplate) field(parent, "Number", pads[0].number, v => set("number", String(v).trim()), {title: "Pad designator. Several pads may share a number (they join one net)."});
-      const pos = el("div", null, "fe-pair"); parent.append(pos);
+      const pos = rowBox(parent);
       field(pos, "X", same("x"), v => apply(p => movePadWithStack(p, v - (p.x || 0), 0)), {number: true});
       field(pos, "Y", same("y"), v => apply(p => movePadWithStack(p, 0, v - (p.y || 0))), {number: true});
-      const size = el("div", null, "fe-pair"); parent.append(size);
+      const size = rowBox(parent);
       field(size, "Width", same("w"), v => apply(p => { p.w = v; if (p.padStack?.Top) p.padStack.Top.w = v; }), {number: true, min: .001});
       field(size, "Height", same("h"), v => apply(p => { p.h = v; if (p.padStack?.Top) p.padStack.Top.h = v; }), {number: true, min: .001});
       const hasHole = pads.every(p => p.drill > 0), smd = pads.every(p => !(p.drill > 0));
       const thPlated = hasHole && pads.every(p => p.plated !== false), npth = hasHole && pads.every(p => p.plated === false);
       field(parent, "Shape", same("shape") || "", v => v && apply(p => {
         p.shape = v;
-        if (v === "custom" && (!Array.isArray(p.poly) || p.poly.length < 3)) {
+        if (v === "custom" && (!Array.isArray(p.poly) || p.poly.length < 3))
           p.poly = [[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [-p.w / 4, p.h / 2], [-p.w / 2, p.h / 4]].map(q => q.map(r6));
-        }
         if (v !== "custom") delete p.poly;
         if (v !== "roundrect") delete p.roundrectRadiusRatio;
-        if (p.padStack?.Top) {
-          p.padStack.Top.shape = v;
-          p.padStack.Top.w = p.w; p.padStack.Top.h = p.h;
-          if (v === "custom") { p.padStack.Top.poly = clone(p.poly); delete p.padStack.Top.roundrectRadiusRatio; }
-          else delete p.padStack.Top.poly;
-          if (v === "roundrect" && p.roundrectRadiusRatio != null) p.padStack.Top.roundrectRadiusRatio = p.roundrectRadiusRatio;
-          else if (v !== "roundrect") delete p.padStack.Top.roundrectRadiusRatio;
-        }
+        syncTopStack(p);
       }), {values: [["", "—"], ...PAD_SHAPE_OPTIONS]});
       if (pads.every(p => p.shape === "roundrect")) {
         const curRatio = same("roundrectRadiusRatio");
@@ -2145,19 +2100,16 @@ globalThis.WaffleFootprintEditor = (() => {
         holeRow.append(el("span", "Hole shape"), seg);
         parent.append(holeRow);
         if (pads.some(p => p.slotLength > p.drill)) {
-          const slotRow = el("div", null, "fe-pair"); parent.append(slotRow);
+          const slotRow = rowBox(parent);
+          const sameOf = fn => { const v = fn(pads[0]); return pads.every(p => fn(p) === v) ? v : undefined; };
           const slotLenOf = p => p.slotLength > p.drill ? p.slotLength : undefined;
-          const sameSlotLen = pads.every(p => slotLenOf(p) === slotLenOf(pads[0])) ? slotLenOf(pads[0]) : undefined;
           // Omit o.unit so propertyFields uses A.units.parse (accepting mm, mil, and in).
-          field(slotRow, "Slot length", sameSlotLen, v => apply(p => {
-            if (v > p.drill) setPadSlot(p, {enabled: true, drill: p.drill, slotLength: v, slotAngle: p.slotAngle || 0, plated: p.plated !== false});
-            else setPadSlot(p, {enabled: false});
+          field(slotRow, "Slot length", sameOf(slotLenOf), v => apply(p => {
+            setPadSlot(p, v > p.drill ? {enabled: true, drill: p.drill, slotLength: v, slotAngle: p.slotAngle || 0, plated: p.plated !== false} : {enabled: false});
           }), {number: true, min: 0, title: "Total slot length (mm, mil, or in). Setting at or below drill diameter returns to a round hole."});
           const slotAngOf = p => p.slotLength > p.drill ? r6((((p.slotAngle || 0) % 360) + 360) % 360) : undefined;
-          const sameSlotAng = pads.every(p => slotAngOf(p) === slotAngOf(pads[0])) ? slotAngOf(pads[0]) : undefined;
-          field(slotRow, "Slot angle °", sameSlotAng, v => apply(p => {
-            if (!(p.slotLength > p.drill)) return;
-            setPadSlot(p, {enabled: true, drill: p.drill, slotLength: p.slotLength, slotAngle: v, plated: p.plated !== false});
+          field(slotRow, "Slot angle °", sameOf(slotAngOf), v => apply(p => {
+            if (p.slotLength > p.drill) setPadSlot(p, {enabled: true, drill: p.drill, slotLength: p.slotLength, slotAngle: v, plated: p.plated !== false});
           }), {number: true, unit: "deg", title: "Slot rotation relative to the pad (degrees clockwise)."});
         }
         // Full per-layer padstack editor (simple, tmb, full).
@@ -2168,40 +2120,30 @@ globalThis.WaffleFootprintEditor = (() => {
           title: "Per-layer pad stack: shape, size, corner radius and offset per copper layer."
         });
         if (pads.length === 1 && pads[0].padStack && pads[0].stackMode && pads[0].stackMode !== "simple") {
-          const p0 = pads[0], layers = padStackLayers(p0);
-          const stackBox = el("div", null, "fe-stack-list");
-          parent.append(stackBox);
-          for (const lk of layers) {
-            const st = p0.padStack[lk];
-            const [ox, oy] = padStackOffset(p0, lk);
-            const grp = el("div", null, "fe-stack-item");
-            const head = el("div", null, "fe-stack-head");
+          const p0 = pads[0], stackBox = rowBox(parent, "fe-stack-list");
+          for (const lk of padStackLayers(p0)) {
+            const st = p0.padStack[lk], [ox, oy] = padStackOffset(p0, lk);
+            const grp = rowBox(stackBox, "fe-stack-item"), head = rowBox(grp, "fe-stack-head");
             head.append(el("span", lk, "fe-stack-name"));
-            if (p0.stackMode === "full" && /^Inner \d+$/.test(lk)) {
+            if (p0.stackMode === "full" && /^Inner \d+$/.test(lk))
               head.append(ui.button("Remove", () => apply(p => { delete p.padStack[lk]; }), "lib-mini", "quiet"));
-            }
-            grp.append(head);
             field(grp, "Shape", normalizeShapeName(st.shape), v => apply(p => setPadStackLayer(p, lk, {shape: v})), {values: PAD_SHAPE_OPTIONS});
-            const wh = el("div", null, "fe-pair"); grp.append(wh);
+            const wh = rowBox(grp);
             field(wh, "W", st.w, v => apply(p => setPadStackLayer(p, lk, {w: v})), {number: true, min: .01});
             field(wh, "H", st.h, v => apply(p => setPadStackLayer(p, lk, {h: v})), {number: true, min: .01});
-            const off = el("div", null, "fe-pair"); grp.append(off);
+            const off = rowBox(grp);
             field(off, "Off X", ox, v => apply(p => setPadStackLayer(p, lk, {offsetX: v})), {number: true});
             field(off, "Off Y", oy, v => apply(p => setPadStackLayer(p, lk, {offsetY: v})), {number: true});
             if (normalizeShapeName(st.shape) === "roundrect") {
               field(grp, "Corner %", r6((st.roundrectRadiusRatio ?? (A.padCornerRatio ? A.padCornerRatio(p0) : .25)) * 200),
                 v => apply(p => setPadStackLayer(p, lk, {roundrectRadiusRatio: clamp(v / 200, 0, .5)})), {number: true, min: 0, unit: "%"});
             }
-            stackBox.append(grp);
           }
           if (p0.stackMode === "full") {
-            const addRow = el("div", null, "fe-inline-actions");
-            addRow.append(ui.button("+ Inner layer", () => apply(p => {
+            rowBox(parent, "fe-inline-actions").append(ui.button("+ Inner layer", () => apply(p => {
               const nums = Object.keys(p.padStack || {}).map(k => /^Inner (\d+)$/.exec(k)?.[1]).filter(Boolean).map(Number);
-              const nextN = nums.length ? Math.max(...nums) + 1 : 1;
-              setPadStackLayer(p, "Inner " + nextN, {w: p.w, h: p.h, shape: p.shape});
+              setPadStackLayer(p, "Inner " + (nums.length ? Math.max(...nums) + 1 : 1), {w: p.w, h: p.h, shape: p.shape});
             }), "lib-mini", "quiet"));
-            parent.append(addRow);
           }
         }
       } else if (smd) {
@@ -2209,15 +2151,13 @@ globalThis.WaffleFootprintEditor = (() => {
       }
 
       // Solder mask & paste mask controls.
-      const exp = el("div", null, "fe-pair"); parent.append(exp);
+      const exp = rowBox(parent);
       field(exp, "Mask ±", same("maskExpansion"), v => set("maskExpansion", v), {number: true, optional: true, placeholder: "rule", title: "Solder mask expansion override. Blank uses the design rule."});
       if (!hasHole) field(exp, "Paste ±", same("pasteExpansion"), v => set("pasteExpansion", v), {number: true, optional: true, placeholder: "rule", title: "Paste mask expansion override (negative shrinks). Blank uses the design rule."});
-      const tentRow = el("div", null, "fe-pair"); parent.append(tentRow);
+      const tentRow = rowBox(parent);
       field(tentRow, "Tent top", pads.every(p => p.tent?.top === true), v => apply(p => setPadMaskControl(p, {tent: {top: v, bottom: !!p.tent?.bottom}})), {check: true});
       field(tentRow, "Tent bot", pads.every(p => p.tent?.bottom === true), v => apply(p => setPadMaskControl(p, {tent: {top: !!p.tent?.top, bottom: v}})), {check: true});
-      if (!hasHole) {
-        field(parent, "Paste enabled", pads.every(p => !p.noPaste), v => apply(p => setPadMaskControl(p, {noPaste: !v})), {check: true});
-      }
+      if (!hasHole) field(parent, "Paste enabled", pads.every(p => !p.noPaste), v => apply(p => setPadMaskControl(p, {noPaste: !v})), {check: true});
       field(parent, "Thermal / exposed pad", pads.every(p => p.thermal), v => set("thermal", v ? true : undefined), {check: true, title: "Marks an exposed thermal pad: segmented paste and thermal vias are expected."});
 
       // Explicit paste window / aperture controls on single SMD pad.
@@ -2225,30 +2165,25 @@ globalThis.WaffleFootprintEditor = (() => {
         const p0 = pads[0], aps = p0.pasteApertures || [];
         const ps = section(parent, "Paste windows (" + aps.length + ")");
         const gridState = {cols: Math.max(2, Math.round(p0.w / 1.4)), rows: Math.max(2, Math.round(p0.h / 1.4)), coverage: 65};
-        const gp = el("div", null, "fe-pair fe-triple"); ps.append(gp);
+        const gp = rowBox(ps, "fe-pair fe-triple");
         field(gp, "Cols", gridState.cols, v => { gridState.cols = Math.max(1, Math.round(v)); }, {number: true, min: 1, integer: true, unit: ""});
         field(gp, "Rows", gridState.rows, v => { gridState.rows = Math.max(1, Math.round(v)); }, {number: true, min: 1, integer: true, unit: ""});
         field(gp, "Area %", gridState.coverage, v => { gridState.coverage = clamp(v, 5, 100); }, {number: true, min: 5, unit: "%"});
-        const acts = el("div", null, "fe-inline-actions");
+        const acts = rowBox(ps, "fe-inline-actions");
         acts.append(
-          ui.button("Generate grid", () => apply(p => {
-            const g = generatePasteWindows(p, {cols: gridState.cols, rows: gridState.rows, coverage: gridState.coverage / 100});
-            setPadMaskControl(p, {pasteApertures: g.apertures});
-          }), "lib-mini"),
+          ui.button("Generate grid", () => apply(p => setPadMaskControl(p, {pasteApertures: generatePasteWindows(p, {cols: gridState.cols, rows: gridState.rows, coverage: gridState.coverage / 100}).apertures})), "lib-mini"),
           ui.button("Draw window", () => { pasteTargetPad = [...selection.pads][0]; setTool("pasteWindow"); }, "lib-mini", "quiet")
         );
-        if (aps.length) acts.append(ui.button("Clear", () => apply(p => setPadMaskControl(p, {pasteApertures: []})), "lib-mini", "quiet"));
-        ps.append(acts);
         if (aps.length) {
-          const list = el("div", null, "fe-paste-list");
+          acts.append(ui.button("Clear", () => apply(p => setPadMaskControl(p, {pasteApertures: []})), "lib-mini", "quiet"));
+          const list = rowBox(ps, "fe-paste-list");
           aps.slice(0, 16).forEach((ap, idx) => {
-            const row = el("div", null, "fe-paste-row");
-            row.append(el("span", `#${idx + 1} (${ap.x}, ${ap.y}) ${ap.w}×${ap.h}`, "fe-note"));
-            row.append(ui.button("Remove", () => apply(p => { const next = [...(p.pasteApertures || [])]; next.splice(idx, 1); setPadMaskControl(p, {pasteApertures: next}); }), "lib-mini", "quiet"));
-            list.append(row);
+            rowBox(list, "fe-paste-row").append(
+              el("span", `#${idx + 1} (${ap.x}, ${ap.y}) ${ap.w}×${ap.h}`, "fe-note"),
+              ui.button("Remove", () => apply(p => { const next = [...(p.pasteApertures || [])]; next.splice(idx, 1); setPadMaskControl(p, {pasteApertures: next}); }), "lib-mini", "quiet")
+            );
           });
           if (aps.length > 16) list.append(el("p", "+" + (aps.length - 16) + " more windows", "fe-note"));
-          ps.append(list);
         }
       }
     }
@@ -2361,10 +2296,7 @@ globalThis.WaffleFootprintEditor = (() => {
       field(s, "Prefix", draft.prefix || "U", v => change(() => { draft.prefix = String(v).trim(); }));
       field(s, "Value", draft.value || "", v => change(() => { draft.value = v; }));
       const S = globalThis.WaffleLibraryStore;
-      const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
-      const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
-      const life = S?.lifecycleOf ? S.lifecycleOf(draft) : (draft.state || "draft");
-      field(s, "Lifecycle", life, v => change(() => { draft.state = v; }), {values: lifeStates.map(st => [st, lifeLabels[st] || st])});
+      field(s, "Lifecycle", S?.lifecycleOf ? S.lifecycleOf(draft) : (draft.state || "draft"), v => change(() => { draft.state = v; }), {values: lifecycleOptions()});
 
       // Multi-body 3D section (supports extruded + STEP bodies + legacy model3d).
       const bodies = listBodies3d(fp());
@@ -2419,63 +2351,52 @@ globalThis.WaffleFootprintEditor = (() => {
 
       if (bodies.length) {
         selectedBody = clamp(selectedBody, 0, bodies.length - 1);
-        const listEl = el("div", null, "ui-list fe-body-list");
+        const listEl = rowBox(bSec, "ui-list fe-body-list");
         listEl.setAttribute("role", "listbox"); listEl.setAttribute("aria-label", "3D bodies");
         bodies.forEach((entry, idx) => {
           const row = el("button", null, "ui-row");
-          row.type = "button"; row.setAttribute("role", "option");
-          row.setAttribute("aria-selected", String(idx === selectedBody));
-          const sw = el("span", null, "fe-swatch");
-          sw.style.setProperty("--swatch", bgrToHex(entry.body.color));
-          const txt = el("span", null, "ui-row-text");
-          txt.append(el("span", entry.body.identifier || ("Body " + (idx + 1)), "ui-row-title"));
-          const meta = el("span", entry.body.type === "step" ? "STEP" : `${r6(entry.body.maxZ - entry.body.minZ)} mm`, "ui-row-meta");
-          row.append(sw, txt, meta);
+          row.type = "button"; row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(idx === selectedBody));
+          const sw = el("span", null, "fe-swatch"); sw.style.setProperty("--swatch", bgrToHex(entry.body.color));
+          const txt = el("span", null, "ui-row-text"); txt.append(el("span", entry.body.identifier || ("Body " + (idx + 1)), "ui-row-title"));
+          row.append(sw, txt, el("span", entry.body.type === "step" ? "STEP" : `${r6(entry.body.maxZ - entry.body.minZ)} mm`, "ui-row-meta"));
           row.onclick = () => { selectedBody = idx; renderProps(); };
           listEl.append(row);
         });
-        bSec.append(listEl);
-
         const cur = bodies[selectedBody];
         if (cur) {
-          const b = cur.body;
-          field(bSec, "Name", b.identifier, v => change(() => updateBody3d(fp(), selectedBody, {identifier: v})));
-          field(bSec, "Side", b.side, v => change(() => updateBody3d(fp(), selectedBody, {side: v})), {values: [["Top", "Top"], ["Bottom", "Bottom"]]});
+          const b = cur.body, upd = patch => change(() => updateBody3d(fp(), selectedBody, patch));
+          field(bSec, "Name", b.identifier, v => upd({identifier: v}));
+          field(bSec, "Side", b.side, v => upd({side: v}), {values: [["Top", "Top"], ["Bottom", "Bottom"]]});
           if (b.type === "extruded") {
-            const wh = el("div", null, "fe-pair"); bSec.append(wh);
-            field(wh, "Width", cur.w, v => change(() => updateBody3d(fp(), selectedBody, {w: v})), {number: true, min: .05});
-            field(wh, "Depth", cur.h, v => change(() => updateBody3d(fp(), selectedBody, {h: v})), {number: true, min: .05});
-            const zRow = el("div", null, "fe-pair"); bSec.append(zRow);
-            field(zRow, "Standoff", b.minZ, v => change(() => updateBody3d(fp(), selectedBody, {minZ: v})), {number: true});
-            field(zRow, "Height", r6(b.maxZ - b.minZ), v => change(() => updateBody3d(fp(), selectedBody, {height: v})), {number: true, min: .05});
-            const off = el("div", null, "fe-pair"); bSec.append(off);
-            field(off, "Off X", b.at[0], v => change(() => updateBody3d(fp(), selectedBody, {x: v})), {number: true});
-            field(off, "Off Y", b.at[1], v => change(() => updateBody3d(fp(), selectedBody, {y: v})), {number: true});
+            const wh = rowBox(bSec);
+            field(wh, "Width", cur.w, v => upd({w: v}), {number: true, min: .05});
+            field(wh, "Depth", cur.h, v => upd({h: v}), {number: true, min: .05});
+            const zRow = rowBox(bSec);
+            field(zRow, "Standoff", b.minZ, v => upd({minZ: v}), {number: true});
+            field(zRow, "Height", r6(b.maxZ - b.minZ), v => upd({height: v}), {number: true, min: .05});
+            const off = rowBox(bSec);
+            field(off, "Off X", b.at[0], v => upd({x: v}), {number: true});
+            field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
           } else {
-            const infoText = (cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : "");
-            bSec.append(el("p", infoText, "fe-note"));
-            const off = el("div", null, "fe-pair fe-triple"); bSec.append(off);
-            field(off, "Off X", b.at[0], v => change(() => updateBody3d(fp(), selectedBody, {x: v})), {number: true});
-            field(off, "Off Y", b.at[1], v => change(() => updateBody3d(fp(), selectedBody, {y: v})), {number: true});
-            field(off, "Off Z", b.dz, v => change(() => updateBody3d(fp(), selectedBody, {dz: v})), {number: true});
-            const rot = el("div", null, "fe-pair fe-triple"); bSec.append(rot);
-            ["X", "Y", "Z"].forEach((ax, i) => field(rot, "Rot " + ax + "°", b.rotation[i] ?? 0, v => change(() => {
-              const next = [...b.rotation]; next[i] = v;
-              updateBody3d(fp(), selectedBody, {rotation: next});
-            }), {number: true, unit: "deg"}));
+            bSec.append(el("p", (cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : ""), "fe-note"));
+            const off = rowBox(bSec, "fe-pair fe-triple");
+            field(off, "Off X", b.at[0], v => upd({x: v}), {number: true});
+            field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
+            field(off, "Off Z", b.dz, v => upd({dz: v}), {number: true});
+            const rot = rowBox(bSec, "fe-pair fe-triple");
+            ["X", "Y", "Z"].forEach((ax, i) => field(rot, "Rot " + ax + "°", b.rotation[i] ?? 0, v => {
+              const next = [...b.rotation]; next[i] = v; upd({rotation: next});
+            }, {number: true, unit: "deg"}));
           }
-          // Color well + Opacity using library controls.
           const colorInput = el("input", null, "ui-color-well");
           colorInput.type = "color"; colorInput.value = bgrToHex(b.color); colorInput.setAttribute("aria-label", "3D body colour");
-          colorInput.onchange = () => change(() => updateBody3d(fp(), selectedBody, {hexColor: colorInput.value}));
+          colorInput.onchange = () => upd({hexColor: colorInput.value});
           const colorRow = el("label", null, "ui-prop-row fe-field");
-          colorRow.append(el("span", "Colour"), colorInput);
-          bSec.append(colorRow);
-          field(bSec, "Opacity", Math.round((b.opacity ?? 1) * 100), v => change(() => updateBody3d(fp(), selectedBody, {opacity: clamp(v / 100, .1, 1)})), {number: true, min: 10, unit: "%"});
-          const rowActs = el("div", null, "fe-inline-actions");
+          colorRow.append(el("span", "Colour"), colorInput); bSec.append(colorRow);
+          field(bSec, "Opacity", Math.round((b.opacity ?? 1) * 100), v => upd({opacity: clamp(v / 100, .1, 1)}), {number: true, min: 10, unit: "%"});
+          const rowActs = rowBox(bSec, "fe-inline-actions");
           if (b.type === "step") rowActs.append(ui.button("Replace STEP…", () => { stepReplaceIndex = selectedBody; stepInput.value = ""; stepInput.click(); }, "lib-mini", "quiet"));
           rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "danger"));
-          bSec.append(rowActs);
         }
       }
       quickAddSection();
@@ -2487,7 +2408,7 @@ globalThis.WaffleFootprintEditor = (() => {
       quick("Courtyard from pads and body (+0.25)", function courtyard() { return addCourtyard(.25); });
       quick("Silk outline around pads", function silk() { return addSilk(); });
       quick(".Designator text on silk", function designator() { return addDesignator(); });
-      if (fp().wizard && ctx.reopenWizard) q.append(ui.button("Re-open in IPC wizard…", () => { if (snapshot() !== saved && !confirmDiscard()) return; dlg.close(); ctx.reopenWizard(build()); }, "lib-mini"));
+      if (fp().wizard && ctx.reopenWizard) q.append(ui.button("Re-open in IPC wizard…", () => { if (!hist.mayDiscard()) return; dlg.close(); ctx.reopenWizard(build()); }, "lib-mini"));
     }
     function quickAdd(make) {
       let added = [];
@@ -2540,49 +2461,28 @@ globalThis.WaffleFootprintEditor = (() => {
       const pads = fp().pads;
       if (!pads.length) return [];
       const bodyShapes = fp().shapes.filter(s => ["assembly", "body"].includes(layerKey(s)));
-      let b = bodyShapes.length ? A.bounds(bodyShapes.flatMap(s => { const r = shapeBox(s); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })) : null;
-      const W = WaffleFootprintWizard, gap = W.SILK_GAP ?? .2, w = W.SILK_W ?? .18, grow = gap + w;
-      if (!b) { const r = pads.map(padRectOf); b = [Math.min(...r.map(x => x[0])) - grow, Math.min(...r.map(x => x[1])) - grow, Math.max(...r.map(x => x[2])) + grow, Math.max(...r.map(x => x[3])) + grow].map(r6); }
-      let out = W.silkOutline(b, pads, {});
-      if (!out.length && bodyShapes.length) { const r = pads.map(padRectOf); out = W.silkOutline([Math.min(...r.map(x => x[0])) - grow, Math.min(...r.map(x => x[1])) - grow, Math.max(...r.map(x => x[2])) + grow, Math.max(...r.map(x => x[3])) + grow].map(r6), pads, {}); }
+      const b = bodyShapes.length ? A.bounds(bodyShapes.flatMap(s => { const r = shapeBox(s); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })) : null;
+      const W = WaffleFootprintWizard, grow = (W.SILK_GAP ?? .2) + (W.SILK_W ?? .18);
+      const padBounds = () => { const r = pads.map(padRectOf); return [Math.min(...r.map(x => x[0])) - grow, Math.min(...r.map(x => x[1])) - grow, Math.max(...r.map(x => x[2])) + grow, Math.max(...r.map(x => x[3])) + grow].map(r6); };
+      let out = W.silkOutline(b || padBounds(), pads, {});
+      if (!out.length && b) out = W.silkOutline(padBounds(), pads, {});
       fp().shapes.push(...out);
       return out;
     }
 
     // ---------------- checks
     function renderChecks() {
-      checks.replaceChildren();
       const k = globalThis.WaffleUIKit;
       const errs = issues.filter(x => x.level === "error").length, warns = issues.filter(x => x.level === "warning").length;
       const summary = errs || warns ? errs + " error" + (errs === 1 ? "" : "s") + " · " + warns + " warning" + (warns === 1 ? "" : "s") : "All clear";
       const tone = errs ? "danger" : warns ? "warning" : "success";
-      const pads = fp().pads.filter(p => !p.thermalVia).length;
-      const bodiesCount = listBodies3d(fp()).length;
-      const statsText = pads + " pads · " + fp().shapes.length + " shapes" + (bodiesCount ? " · " + bodiesCount + " 3D " + (bodiesCount === 1 ? "body" : "bodies") : fp().height ? " · " + fp().height + " mm tall" : "");
-      if (k) {
-        const toggle = k.button(showIssues ? "Hide markers" : "Show markers", {variant: "quiet", size: "sm", run: () => { showIssues = !showIssues; renderChecks(); stage.render(); }});
-        const rows = issues.map(x => k.row({
-          title: x.message,
-          icon: k.dot(x.level === "error" ? "danger" : "warning"),
-          run: () => {
-            if (x.pads?.length) { selection = {pads: new Set(x.pads), shapes: new Set()}; renderProps(); }
-            stage.render();
-          }
-        }));
-        const listEl = rows.length ? k.list(rows, {role: "list", label: "Footprint checks"}) : null;
-        const stats = k.statusLine(statsText);
-        checks.append(k.section("Checks", {quiet: true, actions: [k.badge(summary, tone), toggle]}, ...(listEl ? [listEl, stats] : [stats])));
-      } else {
-        const ul = el("ul");
-        for (const x of issues) {
-          const li = el("li", null, "lvl-" + x.level), b = ui.button(x.message, () => {
-            if (x.pads?.length) { selection = {pads: new Set(x.pads), shapes: new Set()}; renderProps(); }
-            stage.render();
-          });
-          li.append(b); ul.append(li);
-        }
-        checks.append(ul);
-      }
+      const pads = fp().pads.filter(p => !p.thermalVia).length, bodiesCount = listBodies3d(fp()).length;
+      const stats = pads + " pads · " + fp().shapes.length + " shapes" + (bodiesCount ? " · " + bodiesCount + " 3D " + (bodiesCount === 1 ? "body" : "bodies") : fp().height ? " · " + fp().height + " mm tall" : "");
+      renderChecksSection(checks, {
+        items: issues, summary, tone, stats, listLabel: "Footprint checks", ui, el,
+        actions: k ? [k.button(showIssues ? "Hide markers" : "Show markers", {variant: "quiet", size: "sm", run: () => { showIssues = !showIssues; renderChecks(); stage.render(); }})] : [],
+        onSelect: x => { if (x.pads?.length) { selection = {pads: new Set(x.pads), shapes: new Set()}; renderProps(); } stage.render(); }
+      });
     }
     let checkTimer = 0;
     function runChecks() { checkTimer = 0; issues = WaffleLibrary.checkFootprint(fp()); renderChecks(); stage.render(); }
@@ -2592,11 +2492,8 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       title.textContent = heading();
-      saveButton.textContent = snapshot() === saved ? "Save" : "Save •";
-      const S = globalThis.WaffleLibraryStore;
-      const obsolete = S?.isPlaceable ? !S.isPlaceable(draft) : String(draft.state || "").trim().toLowerCase() === "obsolete";
-      placeButton.disabled = obsolete;
-      placeButton.title = obsolete ? "Obsolete components cannot be placed." : "";
+      saveButton.textContent = hist.isDirty() ? "Save •" : "Save";
+      syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();
       rebuildActiveLayers();
@@ -2610,34 +2507,14 @@ globalThis.WaffleFootprintEditor = (() => {
       return def;
     }
     function save(place) {
-      const def = build(), v = WaffleLibrary.validateDef(def, {footprintWarnings: false});
-      if (!v.ok) { hint.textContent = v.errors[0]; hint.classList.add("bad"); return; }
-      const S = globalThis.WaffleLibraryStore;
-      if (def.state === "released" && S?.canTransition) {
-        const chk = S.canTransition(def, "released");
-        if (!chk.ok) { hint.textContent = chk.errors[0]; hint.classList.add("bad"); return; }
-      }
-      if (place && (S?.isPlaceable ? !S.isPlaceable(def) : String(def.state || "").trim().toLowerCase() === "obsolete")) {
-        hint.textContent = S?.obsoleteMessage ? S.obsoleteMessage(def) : "Obsolete components cannot be placed.";
-        hint.classList.add("bad"); return;
-      }
-      hint.classList.remove("bad");
-      saved = snapshot();
+      const def = build();
+      if (!validateSave(def, place, hint, WaffleLibrary)) return;
+      hist.markSaved();
       dlg.close();
       ctx.commit?.(def, place);
       if (stepTranslation && (def.footprint.model3d?.stepText === stepTranslation.text || def.footprint.bodyModels?.some(m => m.stepText === stepTranslation.text)))
         globalThis.WaffleNavHost?.showImportReport?.(stepTranslation.result, [], [def.footprint.model3d?.file || def.footprint.bodyModels?.at(-1)?.file || "model.step"]);
     }
-    function tryClose(force) {
-      if (!force && !mayDiscard()) return;
-      dlg.close();
-    }
-    function confirmDiscard() { return typeof confirm === "function" ? confirm("Discard the changes to this footprint?") : true; }
-    let discarded = null;
-    const unsaved = () => { const s = snapshot(); return s !== saved && s !== discarded; };
-    function mayDiscard() { if (!unsaved()) return true; if (!confirmDiscard()) return false; discarded = snapshot(); return true; }
-    dlg.requestClose = () => tryClose();
-    Object.assign(dlg, {unsaved, mayDiscard, keepDraft: () => { discarded = null; }});
     ui.paletteSurface(dlg, "footprint", canvas, stage, {
       pins: () => fp().pads,
       select: i => { clearSelection(); selection.pads.add(i); refresh(); },
@@ -2676,13 +2553,14 @@ globalThis.WaffleFootprintEditor = (() => {
   return Object.freeze({
     open, padArray, incrementNumber, nextNumber, renumber,
     LAYERS, VISIBILITY_LAYERS, layerShape, layerKey, layerVisibilityName, footprintLayerList,
-    padContains, padRectOf, shapeDistance, shapeBox, moveShape,
+    padContains, padRectOf, shapeDistance, shapeBox, moveShape, pointInPolygon,
     customPadFromPolygon, updateCustomPadPolygon, recenterCustomPad,
     PAD_SHAPES, PADSTACK_MODES, normalizePadStack, padStackLayers, padStackOffset, setPadStackLayer, movePadWithStack, placePadFromTemplate, rotatePadWithStack, mirrorPadWithStack,
     setPadSlot, slotGeometry,
     generatePasteWindows, pasteWindowFromRect, setPadMaskControl,
     arcFrom3Points, arcFromCenter, arcShape, filledPolygonShape,
     hexToBgr, bgrToHex, createExtrudedBody, createStepBody, listBodies3d, addBody3d, updateBody3d, removeBody3d,
-    defaultCamera3D, build3DScene, project3DPoint, project3DScene, render3DPreview
+    defaultCamera3D, build3DScene, project3DPoint, project3DScene, render3DPreview,
+    _shared: Object.freeze({localPoint, tracePath, createHistory, lifecycleOptions, isObsolete, syncPlaceButton, validateSave, renderChecksSection})
   });
 })();

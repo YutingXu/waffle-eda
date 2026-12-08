@@ -17,28 +17,20 @@ const SiChannel = require("../../extensions/si/channel.js");
 globalThis.WaffleIBIS = Ibis;
 globalThis.WaffleSIChannel = SiChannel;
 
-const A = Waffle;
-const S = WaffleLibraryStore;
-const L = WaffleLibrary;
-const SE = WaffleSymbolEditor;
-const C = WaffleSchCurves;
-
-function makeDef(pins, shapes) {
-  return {
-    id: "def-test-1",
-    name: "TestPart",
-    prefix: "U",
-    value: "TestPart",
-    symbol: {
-      pins: pins || [
-        {number: "1", name: "OUT", x: 10.16, y: 0, electrical: 2, orientation: "right", length: 5.08},
-        {number: "2", name: "IN-", x: -10.16, y: 2.54, electrical: 0, orientation: "left", length: 5.08},
-        {number: "3", name: "IN+", x: -10.16, y: -2.54, electrical: 0, orientation: "left", length: 5.08}
-      ],
-      shapes: shapes || [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}]
-    }
-  };
-}
+const A = Waffle, S = WaffleLibraryStore, L = WaffleLibrary, SE = WaffleSymbolEditor, C = WaffleSchCurves;
+const makeSymDef = (id, name, prefix, pins, shapes = []) => ({id, name, prefix, value: name, symbol: {pins, shapes}});
+const makeDef = (pins, shapes) => makeSymDef("def-test-1", "TestPart", "U",
+  pins || [
+    {number: "1", name: "OUT", x: 10.16, y: 0, electrical: 2, orientation: "right", length: 5.08},
+    {number: "2", name: "IN-", x: -10.16, y: 2.54, electrical: 0, orientation: "left", length: 5.08},
+    {number: "3", name: "IN+", x: -10.16, y: -2.54, electrical: 0, orientation: "left", length: 5.08}
+  ],
+  shapes || [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}]
+);
+const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
+  title, netlist: {components: [{id, ref, value: def.value, pins}]},
+  parts: [{id, ref, value: def.value, def: def.id}], defs: [def]
+});
 
 // =========================================================================
 // 1. Library-level SPICE model bindings + netlist/simulation resolution
@@ -140,103 +132,33 @@ function makeDef(pins, shapes) {
   assert.ok(Math.abs(vout - 2 * 1000 / 1001) < 1e-3, "Unity-gain follower simulated VOUT ~ 1.998V, got " + vout);
 
   // Also test .MODEL library binding (MOSFET with custom pinMap G=1, S=2, D=3)
-  const mosDef = {
-    id: "def-mos",
-    name: "CUSTOM_NMOS",
-    prefix: "Q",
-    value: "CUSTOM_NMOS",
-    symbol: {
-      pins: [
-        {number: "1", name: "P1", x: -5.08, y: 0, orientation: "left", length: 2.54},
-        {number: "2", name: "P2", x: 5.08, y: 2.54, orientation: "right", length: 2.54},
-        {number: "3", name: "P3", x: 5.08, y: -2.54, orientation: "right", length: 2.54}
-      ],
-      shapes: []
-    }
-  };
-  S.setSpiceModel(mosDef, {
-    name: "MY_NMOS",
-    kind: "model",
-    modelText: ".MODEL MY_NMOS NMOS(VTO=1.0 KP=0.5)",
-    pinMap: {"1": "G", "2": "S", "3": "D"}
-  });
-  const mosExp = SpiceExport.exportNetlist({
-    title: "Library SPICE Model Test",
-    netlist: {
-      components: [
-        {id: "q1", ref: "Q1", value: "CUSTOM_NMOS", pins: [{number: "1", net: "GATE"}, {number: "2", net: "GND"}, {number: "3", net: "DRAIN"}]}
-      ]
-    },
-    parts: [{id: "q1", ref: "Q1", value: "CUSTOM_NMOS", def: mosDef.id}],
-    defs: [mosDef]
-  });
+  const mosDef = makeSymDef("def-mos", "CUSTOM_NMOS", "Q", [
+    {number: "1", name: "P1", x: -5.08, y: 0, orientation: "left", length: 2.54},
+    {number: "2", name: "P2", x: 5.08, y: 2.54, orientation: "right", length: 2.54},
+    {number: "3", name: "P3", x: 5.08, y: -2.54, orientation: "right", length: 2.54}
+  ]);
+  S.setSpiceModel(mosDef, {name: "MY_NMOS", kind: "model", modelText: ".MODEL MY_NMOS NMOS(VTO=1.0 KP=0.5)", pinMap: {"1": "G", "2": "S", "3": "D"}});
+  const mosExp = exportSingle("Library SPICE Model Test", mosDef, "q1", "Q1", [{number: "1", net: "GATE"}, {number: "2", net: "GND"}, {number: "3", net: "DRAIN"}]);
   assert.equal(mosExp.elements.find(e => e.ref === "Q1").line, "MQ1 DRAIN GATE 0 0 MY_NMOS", "MOSFET pinMap reorders D G S B properly");
 
   // Numeric .SUBCKT port names (.SUBCKT AMP 3 2 1) must match exact port names before positional fallback
-  const numSubDef = {
-    id: "def-num-sub",
-    name: "NUM_AMP",
-    prefix: "U",
-    value: "NUM_AMP",
-    symbol: {
-      pins: [
-        {number: "1", name: "P1", x: -5.08, y: -2.54, orientation: "left", length: 2.54},
-        {number: "2", name: "P2", x: -5.08, y: 2.54, orientation: "left", length: 2.54},
-        {number: "3", name: "P3", x: 5.08, y: 0, orientation: "right", length: 2.54}
-      ],
-      shapes: []
-    }
-  };
-  S.setSpiceModel(numSubDef, {
-    name: "AMP",
-    kind: "subckt",
-    subckt: "AMP",
-    modelText: ".SUBCKT AMP 3 2 1\nR1 3 2 1k\nR2 2 1 1k\n.ENDS AMP",
-    pinMap: {"1": "1", "2": "2", "3": "3"}
-  });
-  const numSubExp = SpiceExport.exportNetlist({
-    title: "Numeric Subckt Ports Test",
-    netlist: {
-      components: [
-        {id: "u2", ref: "U2", value: "NUM_AMP", pins: [{number: "1", net: "NET1"}, {number: "2", net: "NET2"}, {number: "3", net: "NET3"}]}
-      ]
-    },
-    parts: [{id: "u2", ref: "U2", value: "NUM_AMP", def: numSubDef.id}],
-    defs: [numSubDef]
-  });
+  const numSubDef = makeSymDef("def-num-sub", "NUM_AMP", "U", [
+    {number: "1", name: "P1", x: -5.08, y: -2.54, orientation: "left", length: 2.54},
+    {number: "2", name: "P2", x: -5.08, y: 2.54, orientation: "left", length: 2.54},
+    {number: "3", name: "P3", x: 5.08, y: 0, orientation: "right", length: 2.54}
+  ]);
+  S.setSpiceModel(numSubDef, {name: "AMP", kind: "subckt", subckt: "AMP", modelText: ".SUBCKT AMP 3 2 1\nR1 3 2 1k\nR2 2 1 1k\n.ENDS AMP", pinMap: {"1": "1", "2": "2", "3": "3"}});
+  const numSubExp = exportSingle("Numeric Subckt Ports Test", numSubDef, "u2", "U2", [{number: "1", net: "NET1"}, {number: "2", net: "NET2"}, {number: "3", net: "NET3"}]);
   assert.equal(numSubExp.elements.find(e => e.ref === "U2").line, "XU2 NET3 NET2 NET1 AMP", "numeric .SUBCKT ports 3 2 1 resolve by exact port name");
 
   // JFET .MODEL binding requires 3 pins (D G S)
-  const jfetDef = {
-    id: "def-jfet",
-    name: "J2N3819",
-    prefix: "J",
-    value: "J2N3819",
-    symbol: {
-      pins: [
-        {number: "1", name: "D", x: 5.08, y: -2.54, orientation: "right", length: 2.54},
-        {number: "2", name: "S", x: 5.08, y: 2.54, orientation: "right", length: 2.54},
-        {number: "3", name: "G", x: -5.08, y: 0, orientation: "left", length: 2.54}
-      ],
-      shapes: []
-    }
-  };
-  S.setSpiceModel(jfetDef, {
-    name: "J2N3819",
-    kind: "model",
-    modelText: ".MODEL J2N3819 NJF(VTO=-3 BETA=1m)",
-    pinMap: {"1": "D", "3": "G", "2": "S"}
-  });
-  const jfetExp = SpiceExport.exportNetlist({
-    title: "JFET Model Test",
-    netlist: {
-      components: [
-        {id: "j1", ref: "J1", value: "J2N3819", pins: [{number: "1", net: "DRAIN"}, {number: "2", net: "SOURCE"}, {number: "3", net: "GATE"}]}
-      ]
-    },
-    parts: [{id: "j1", ref: "J1", value: "J2N3819", def: jfetDef.id}],
-    defs: [jfetDef]
-  });
+  const jfetDef = makeSymDef("def-jfet", "J2N3819", "J", [
+    {number: "1", name: "D", x: 5.08, y: -2.54, orientation: "right", length: 2.54},
+    {number: "2", name: "S", x: 5.08, y: 2.54, orientation: "right", length: 2.54},
+    {number: "3", name: "G", x: -5.08, y: 0, orientation: "left", length: 2.54}
+  ]);
+  S.setSpiceModel(jfetDef, {name: "J2N3819", kind: "model", modelText: ".MODEL J2N3819 NJF(VTO=-3 BETA=1m)", pinMap: {"1": "D", "3": "G", "2": "S"}});
+  const jfetExp = exportSingle("JFET Model Test", jfetDef, "j1", "J1", [{number: "1", net: "DRAIN"}, {number: "2", net: "SOURCE"}, {number: "3", net: "GATE"}]);
   assert.equal(jfetExp.elements.find(e => e.ref === "J1").line, "J1 DRAIN GATE SOURCE J2N3819", "JFET .MODEL uses 3 pins D G S");
 
   // Clear SPICE model removes both spiceModel and SIM entry
@@ -303,28 +225,13 @@ function makeDef(pins, shapes) {
   assert.equal(summary.components[0].name, "DEMO_IC");
   assert.deepEqual(summary.models, ["DRV_FAST", "RCV_STD"]);
 
-  const drvDef = {
-    id: "def-drv",
-    name: "DEMO_IC",
-    prefix: "U",
-    symbol: {
-      pins: [
-        {number: "10", name: "TX_OUT", x: 5.08, y: 0, electrical: 2, orientation: "right", length: 2.54},
-        {number: "11", name: "RX_IN", x: -5.08, y: 0, electrical: 0, orientation: "left", length: 2.54}
-      ],
-      shapes: []
-    }
-  };
+  const drvDef = makeSymDef("def-drv", "DEMO_IC", "U", [
+    {number: "10", name: "TX_OUT", x: 5.08, y: 0, electrical: 2, orientation: "right", length: 2.54},
+    {number: "11", name: "RX_IN", x: -5.08, y: 0, electrical: 0, orientation: "left", length: 2.54}
+  ]);
   const autoIbis = S.autoMapIbisPins(drvDef.symbol.pins, summary, "DEMO_IC");
   assert.deepEqual(autoIbis, {"10": "1", "11": "2"}, "maps by signal name TX_OUT->1, RX_IN->2");
-
-  S.setIbisModel(drvDef, {
-    file: "demo_buf.ibs",
-    component: "DEMO_IC",
-    model: "DRV_FAST",
-    text: IBIS_TEXT,
-    pinMap: autoIbis
-  });
+  S.setIbisModel(drvDef, {file: "demo_buf.ibs", component: "DEMO_IC", model: "DRV_FAST", text: IBIS_TEXT, pinMap: autoIbis});
   assert.equal(drvDef.ibisModel.component, "DEMO_IC");
   assert.equal(drvDef.models.length, 1);
   assert.equal(drvDef.models[0].type, "SI");
