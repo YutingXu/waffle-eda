@@ -1036,6 +1036,18 @@ def encode_files(paths, *, background=False, receipts=None, copy_proof=None):
     return files
 
 
+def same_project_target(a, b):
+    if a is None or b is None:
+        return False
+    if a == b:
+        return True
+    if a.suffix.lower() in PROJECT_EXTENSIONS and a.parent == b:
+        return True
+    if b.suffix.lower() in PROJECT_EXTENSIONS and b.parent == a:
+        return True
+    return False
+
+
 class ProjectOpen:
     """Route a native selection without replacing another window's active project."""
     def __init__(self, read_files, open_window, note_recent, library_types=None):
@@ -1045,16 +1057,21 @@ class ProjectOpen:
         self.library_types = TRANSLATORS.libraries if library_types is None else library_types
         self.has_project = False
         self.opening = False
+        self.opening_path = None
         self.importing = None
 
     def open(self, paths):
         check_open_selection(paths)
         independent = any(Path(p).suffix.lower() not in self.library_types for p in paths)
         if independent:
+            selected = Path(paths[0]).resolve() if len(paths) == 1 else None
+            if self.opening and same_project_target(self.opening_path, selected):
+                return []
             if self.has_project or self.opening:
                 self.open_window([Path(p).absolute() for p in paths])
                 return []
             self.opening = True
+            self.opening_path = selected
             manifests = [Path(p).resolve() for p in paths if Path(p).suffix.lower() == ".prjpcb"]
             self.importing = manifests[0] if len(manifests) == 1 else None
         try:
@@ -1068,6 +1085,7 @@ class ProjectOpen:
         if success and self.importing is not None:
             self.note_recent(self.importing)
         self.importing = None
+        self.opening_path = None
         self.opening = False
 
     def recent(self, entries, value, activate):
@@ -1157,14 +1175,19 @@ def main():
                 owner = active if active in writers else writers[0]
                 windows[owner]["follow"](link)
                 return
-        if len(paths) == 1 and (paths[0].is_dir() or paths[0].suffix.lower() in PROJECT_EXTENSIONS):
+        if len(paths) == 1:
             selected = paths[0].resolve()
+            native_target = paths[0].is_dir() or paths[0].suffix.lower() in PROJECT_EXTENSIONS
             for window, peer in windows.items():
-                scope = peer["scope"]()
-                current = scope[0] if scope else None
-                if current == selected or (current is not None and selected.is_dir() and current.parent == selected):
+                if same_project_target(peer["opening"](), selected):
                     peer["present"]()
                     return
+                if native_target:
+                    scope = peer["scope"]()
+                    current = scope[0] if scope else None
+                    if same_project_target(current, selected):
+                        peer["present"]()
+                        return
         create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link)
 
     def command_line(_app, command):
@@ -1766,6 +1789,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             root = folder_project.RootFolder.selected(candidates[0])
             selection = grant_folder(root)
             folder_pending = selection["grant"]
+            if not background and project_open.opening:
+                project_open.opening_path = (root.directory / root.manifest).resolve()
             return [{"name": root.manifest, "folderProject": selection}]
         if any(not TRANSLATORS.accepts(p) for p in paths):
             raise HostError("Choose a file in a supported import format.")
@@ -1777,6 +1802,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 selection = grant_folder(root)
                 folders[selection["grant"]]["recover_on_read"] = False
                 folder_pending = selection["grant"]
+                if project_open.opening:
+                    project_open.opening_path = (root.directory / root.manifest).resolve()
                 return [{"name": path.name, "folderProject": selection, "memberPath": member}]
             if len(native_members) >= 8:
                 raise HostError("Close an open Waffle document first.")
@@ -3523,6 +3550,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             editor.run_javascript("window.__waffleOpenLink(" + json.dumps(url) + ")", None, None, None)
 
     windows[window] = {"scope": workspace_scope, "follow": follow_link, "present": present,
+                       "opening": lambda: project_open.opening_path or (startup[0].resolve() if len(startup) == 1 else None),
                        "writer": lambda: workspace_group is None or workspace_group.writer is workspace_peer}
 
     launch_timer = 0
@@ -3575,6 +3603,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         nonlocal startup_link
         if event == WebKit2.LoadEvent.STARTED:
             close_all_tool_windows()
+            project_open.finished(False)
             lan.stop()   # a reloaded page has no session to share
         if event == WebKit2.LoadEvent.FINISHED:
             accent_changed(editor)
@@ -3623,10 +3652,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         dialog.show()
 
     def renderer_terminated(_editor, reason):
-        nonlocal renderer_failed
+        nonlocal renderer_failed, startup
         if renderer_failed:
             return
         renderer_failed = True
+        startup = []
+        project_open.finished(False)
         close_all_tool_windows()
         if not workspace:
             reveal()
