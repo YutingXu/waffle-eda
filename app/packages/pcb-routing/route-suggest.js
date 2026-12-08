@@ -25,6 +25,9 @@ globalThis.WaffleRouteSuggest = (() => {
     return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
   };
   const DEBOUNCE = 12, HOVER_PX = 7, IDLE_STOP = 300000;
+  const suppressionGate = () => globalThis.WaffleAdaptiveStats?.SuppressionGate;
+  const maxDwellMs = () => { const v = suppressionGate()?.MAX_DWELL_MS; return finite(v) && v > 0 ? v : 360; };
+  const velocityThreshold = () => { const v = suppressionGate()?.VELOCITY_THRESHOLD; return finite(v) && v > 0 ? v : 0.45; };
   // State: the current query key, the result (alternatives), the chosen one, the remaining part
   // after partial accepts, and the accept flash.
   const S = {key: "", dismissed: "", query: null, result: null, index: 0, pinned: false, seq: 0, wantSeq: 0, timer: 0, trigger: 0,
@@ -220,23 +223,70 @@ globalThis.WaffleRouteSuggest = (() => {
   }
   // A connection's identity, whatever showed it (hover, live route, next after accept): Esc dismisses that connection.
   const connKey = q => q.net + "|" + [q.from, q.to].map(p => p.map(x => x.toFixed(3)).join(",")).sort().join("|");
+  const recordMainMs = (tag, ms) => { if (S.mainMs.length >= 400) S.mainMs.shift(); S.mainMs.push([tag, ms]); };
   function cancelRequest() {
-    clearTimeout(S.timer); clearTimeout(S.nextTimer); S.refreshJob?.cancel(); S.refreshJob = null;
+    clearTimeout(S.timer); S.timer = 0; clearTimeout(S.nextTimer); S.nextTimer = 0; S.refreshJob?.cancel(); S.refreshJob = null;
     finishTrace("cancelled");
     S.wantSeq = ++S.seq; S.firstPaint.clear();
     if (S.pendingSince || S.workerState === "starting") stopWorker();
   }
   function clear() {
     const redraw = !!S.result;
-    cancelRequest(); S.key = ""; S.query = null; S.result = null; S.index = 0; S.pinned = false;
+    cancelRequest(); S.key = ""; S.query = null; S.result = null; S.index = 0; S.pinned = false; tipQuery = null;
     if (redraw) host()?.redrawOverlay?.();
   }
   function schedule(retry) {
-    clearTimeout(S.timer);
+    clearTimeout(S.timer); S.timer = 0;
     finishTrace("cancelled");
     const recorder = globalThis.WaffleDiagnostics?.performance, request = recorder?.queue("routing", "request");
     if (request) trace = {request, recorder, attempt: null, id: null};
-    S.timer = setTimeout(() => { if (S.query) send(S.query); else finishTrace("cancelled"); }, retry ? 0 : DEBOUNCE);
+    let delay = retry ? 0 : DEBOUNCE;
+    const hover = !retry && !!S.query && !S.query.session && !S.pinned;
+    let adaptiveSuppression = false;
+    if (hover) {
+      try {
+        const A = globalThis.WaffleAdaptive;
+        if (A?.enabled?.("suppression")) {
+          adaptiveSuppression = true;
+          const sensors = globalThis.WaffleAdaptiveSensors;
+          const maxDwell = maxDwellMs();
+          const evalResult = A.suppression?.evaluate?.("route-suggest", "pcb:hover", {
+            velocityPxPerMs: sensors?.pointerVelocity?.() ?? 0,
+            settledMs: sensors?.stillMs?.() ?? 0,
+            baseDwellMs: DEBOUNCE
+          });
+          if (evalResult && typeof evalResult === "object") {
+            const reason = evalResult.reason;
+            if (reason === "quiet" || reason === "moving") {
+              delay = Math.max(80, Math.min(maxDwell, Math.round(evalResult.dwellMs || 80)));
+            } else if (evalResult.suppressed || evalResult.show === false) {
+              finishTrace("cancelled");
+              return;
+            } else {
+              const raw = finite(evalResult.dwellMs) && evalResult.dwellMs > 0 ? evalResult.dwellMs : DEBOUNCE;
+              delay = Math.max(DEBOUNCE, Math.min(maxDwell, Math.round(raw)));
+            }
+          }
+        }
+      } catch { /* adaptive optional */ }
+    }
+    const query = S.query;
+    let deferrals = 0;
+    const fire = () => {
+      S.timer = 0;
+      if (!S.query || S.query !== query) { finishTrace("cancelled"); return; }
+      if (hover && adaptiveSuppression && !S.query.session && !S.pinned && deferrals < 2) {
+        let vel = 0;
+        try { vel = globalThis.WaffleAdaptiveSensors?.pointerVelocity?.() ?? 0; } catch { vel = 0; }
+        if (finite(vel) && vel > velocityThreshold()) {
+          deferrals++;
+          S.timer = setTimeout(fire, delay);
+          return;
+        }
+      }
+      send(S.query);
+    };
+    S.timer = setTimeout(fire, delay);
   }
   function request() { schedule(false); }
 
@@ -319,7 +369,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const t0 = now();
     let b;
     try { b = build(q); } catch (e) { finishTrace("failed"); globalThis.console?.warn?.(e); return; }
-    S.mainMs.push(["build", now() - t0]);
+    recordMainMs("build", now() - t0);
     const id = S.wantSeq = ++S.seq;
     if (current) current.id = id;
     const w = S.worker || startWorker();
@@ -332,7 +382,7 @@ globalThis.WaffleRouteSuggest = (() => {
       for (const id2 of defIds) { const d = b.defs.get(id2); if (d && S.sentDefs.get(id2) !== d) { fresh.push(d); S.sentDefs.set(id2, d); } }
       if (!S.pendingSince) S.pendingSince = now();
       if (current) current.attempt = current.recorder.begin("routing", "compute");
-      try { (S.worker || w).postMessage({type: "suggest", id, board: b.meta, defs: fresh, defIds, query: b.query, options}); S.mainMs.push(["post", now() - t0]); return; }
+      try { (S.worker || w).postMessage({type: "suggest", id, board: b.meta, defs: fresh, defIds, query: b.query, options}); recordMainMs("post", now() - t0); return; }
       catch { current?.attempt?.end("failed"); stopWorker(true); S.workerState = "broken"; }
     }
     // No worker (tests, locked-down webviews): run here after the frame, with a small budget.
@@ -354,7 +404,16 @@ globalThis.WaffleRouteSuggest = (() => {
     const keep = S.result && partial === false ? S.result.alternatives[S.index] : null;
     S.result = {...result, net: S.query.net, partial};
     if (keep) { const i = result.alternatives.findIndex(a => a.kind === keep.kind); S.index = i >= 0 ? i : 0; } else if (partial) S.index = 0;
-    if (!S.firstPaint.has(id)) S.firstPaint.set(id, {t0: S.trigger, t1: 0, worker: result.ms});
+    if (!S.firstPaint.has(id)) {
+      S.firstPaint.set(id, {t0: S.trigger, t1: 0, worker: result.ms});
+      if (!S.query.session && !S.pinned) {
+        try {
+          if (globalThis.WaffleAdaptive?.enabled?.("suppression")) {
+            globalThis.WaffleAdaptive.suppression?.record?.("route-suggest", "pcb:hover", "shown");
+          }
+        } catch { /* adaptive optional */ }
+      }
+    }
     span?.end("completed");
     host()?.redrawOverlay?.();
   }
@@ -482,7 +541,7 @@ globalThis.WaffleRouteSuggest = (() => {
   }
   function accept(mode = "all") {
     const H = host(), alt0 = current(); if (!alt0 || !H) return false;
-    const doc = H.doc(), defs = H.defs(), q0 = S.query, result = S.result, net = q0.net, Eg = E();
+    const doc = H.doc(), defs = H.defs(), q0 = S.query, wasHover = !!q0 && !q0.session && !S.pinned, result = S.result, net = q0.net, Eg = E();
     if (mode === "word" && alt0.modify?.length) { H.info?.("Push suggestions apply as a whole — press Tab to accept."); return true; }
     let part = alt0, rest = null, atVia = false;
     if (mode === "word") { const st = Eg.steps(alt0); if (st.length > 1) { ({head: part, rest} = Eg.prefix(alt0, 0)); atVia = !!st[0].via; } }
@@ -516,6 +575,14 @@ globalThis.WaffleRouteSuggest = (() => {
     S.accepting = false;
     S.flash = globalThis.WaffleRouteFeel?.fadesOK?.() === false ? null : {legs: part.legs, t0: now()};
     try { HB()?.observe?.(plan, H.doc(), defs, {source: "accepted", project: H.project?.()}); } catch { /* learning optional */ }
+    if (wasHover) {
+      try {
+        if (globalThis.WaffleAdaptive?.enabled?.("suppression")) {
+          globalThis.WaffleAdaptive.suppression?.record?.("route-suggest", "pcb:hover", "accept");
+        }
+        globalThis.WaffleAdaptiveSensors?.noteAccept?.("route-suggest", "pcb:hover");
+      } catch { /* adaptive optional */ }
+    }
     const accLen = part.legs.reduce((a, l) => a + Eg.pathLength(l.points), 0);
     const K = globalThis.WaffleKeymap;
     const stepKey = K?.bindingsFor?.("route-suggest-word")[0]?.key;
@@ -555,7 +622,20 @@ globalThis.WaffleRouteSuggest = (() => {
     const a = current(); host()?.info?.("Suggestion " + (S.index + 1) + "/" + n + ": " + a.label + " · " + a.viaCount + " via" + (a.viaCount === 1 ? "" : "s") + " · " + (host()?.len ? host().len(a.length) : a.length.toFixed(2) + " mm"));
     host()?.redrawOverlay?.(); return true;
   }
-  function dismiss() { if (!S.key) return false; S.dismissed = S.query ? connKey(S.query) : S.key; clear(); return true; }
+  function dismiss() {
+    if (!S.key) return false;
+    const wasHover = !!S.query && !S.query.session && !S.pinned;
+    S.dismissed = S.query ? connKey(S.query) : S.key;
+    clear();
+    if (wasHover) {
+      try {
+        if (globalThis.WaffleAdaptive?.enabled?.("suppression")) {
+          globalThis.WaffleAdaptive.suppression?.record?.("route-suggest", "pcb:hover", "dismiss");
+        }
+      } catch { /* adaptive optional */ }
+    }
+    return true;
+  }
   function toggle() {
     const v = !enabled();
     try { (globalThis.WafflePref || globalThis.WafflePrefs)?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
@@ -571,7 +651,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const c = H.canvas?.(); if (!c || e.target !== c || !enabled()) return;
     S.refreshJob?.cancel(); S.refreshJob = null;
     const r = c.getBoundingClientRect(), p = H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]);
-    const t0 = now(); probe(p); const ms = now() - t0; if (ms > 0.05) S.mainMs.push(["probe", ms]);
+    const t0 = now(); probe(p); const ms = now() - t0; if (ms > 0.05) recordMainMs("probe", ms);
   }
 
   function changed() {
@@ -627,7 +707,8 @@ globalThis.WaffleRouteSuggest = (() => {
       S.lastPointer = null;
       if (!S.query?.session && !S.pinned) clear();
     }, true);
-    H.on?.("document", () => { S.lastPointer = null; S.dismissed = ""; clear(); });
+    H.on?.("document", () => { S.lastPointer = null; S.dismissed = ""; S.aw = null; tipQuery = null; clear(); });
+    H.on?.("replace", () => { S.lastPointer = null; S.dismissed = ""; S.aw = null; tipQuery = null; clear(); stopWorker(); });
     H.on?.("change", changed);
     globalThis.WafflePower?.onChange?.(state => {
       if (!state.visible || state.efficient) {

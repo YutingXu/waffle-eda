@@ -3626,6 +3626,8 @@
   "prefs.routing.conflict_help": "Last used remembers {cycle} mode changes for this session.",
   "prefs.routing.key_help": "Default: {flip} flips, {cycle} cycles.",
   "prefs.routing_defaults": "Routing defaults",
+  "prefs.routing_habits": "Routing habits",
+  "prefs.routing_habits_exported": "Routing habits exported.",
   "prefs.routing_habits_imported": "Routing habits imported.",
   "prefs.routing_habits_reset_to_the_defaults": "Routing habits reset to the defaults.",
   "prefs.running_external_tools_needs_the_waffle_desktop": "Running external tools needs the Waffle desktop app.",

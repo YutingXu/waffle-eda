@@ -97,10 +97,12 @@ test("habits bias the layer and width, inside the rules only", () => {
   for (const x of a) if (!x.modify.length) assert.ok(legal(walled.d, walled.defs, x, "SIG"));
 });
 
-test("learning requires an opt-in and reset restores the defaults", () => {
+test("learning is enabled by default, respects explicit opt-out, and reset restores the defaults", () => {
   const {d, defs} = board(), store = new Map();
   globalThis.localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)};
   try {
+    assert.equal(HB.enabled(), true);
+    globalThis.WafflePref = {get: k => k === "routing.habits" ? false : undefined};
     assert.equal(HB.enabled(), false);
     assert.equal(HB.observe({add:[{kind:"track",net:"SIG",points:[[0,0],[1,0]]}]}, d, defs), false);
     globalThis.WafflePref = {get: k => k === "routing.habits" ? true : undefined};

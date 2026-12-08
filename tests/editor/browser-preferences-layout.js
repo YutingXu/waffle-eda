@@ -8,7 +8,7 @@ const {fields, measureFieldText, fieldTextResults, failures} = require("../suppo
 
 const providers = ["WaffleCanvasGPUPref", "WaffleExtensionDev", "WaffleCollabPresence", "WaffleCamera", "WaffleChecks",
   "WaffleExternalTools", "WaffleInsightsUI", "WaffleRouteSuggest", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleThemePicker"];
-const routes = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard", "toolbars",
+const routes = ["general", "schematic", "pcb", "routing", "checks", "insights", "adaptive", "appearance", "display", "mouse", "keyboard", "toolbars",
   "extensions", "library", "collaboration"];
 const legacySections = {search:"keyboard", "route-suggestions":"routing", clipboard:"general", history:"general",
   energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};

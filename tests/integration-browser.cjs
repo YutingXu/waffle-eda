@@ -933,6 +933,7 @@ async function main(){
     await require("./ui/browser-ui-kit.js")(browser);
     await require("./ui/browser-ui-gallery.cjs")(browser);
     await require("./editor/browser-preferences-layout.js")(browser);
+    await require("./adaptive/browser-adaptive.js")(browser);
     await require("./editor/browser-prefs-held.js")(browser);
     await require("./editor/browser-editor-chrome.js")(browser);
     await require("./editor/browser-chrome-pixels.js")(browser);

@@ -15,6 +15,7 @@ GUIDE = os.path.join(ROOT, "app", "getting-started-guide.js")
 # Generated reference pages: their headings are tables of ids, not help topics.
 SKIP = {"headless-parity.md", "reachability.md"}
 PREF_RENDERERS = {"routing": "shell/prefs-theme-i18n/prefs-routing.js"}
+PREF_PAGE_MODULES = (("adaptive", "Adaptive", "shell/prefs-theme-i18n/adaptive-prefs.js"),)
 
 
 def prefs():
@@ -32,6 +33,16 @@ def prefs():
             with open(os.path.join(app, PREF_RENDERERS[key]), encoding="utf-8") as renderer:
                 body += renderer.read()
         out.extend([m[1], m[2], m[3] or "", key, title] for m in row.finditer(body))
+    row_obj = re.compile(
+        r'\{[^{}]*?key:\s*"([\w.]+)"[^{}]*?label:\s*"((?:[^"\\]|\\.)*)"'
+        r'(?:[^{}]*?help:\s*"((?:[^"\\]|\\.)*)")?[^{}]*?\}'
+    )
+    for key, title, rel in PREF_PAGE_MODULES:
+        with open(os.path.join(app, rel), encoding="utf-8") as source:
+            mod_src = source.read()
+        rows_match = re.search(r'\bROWS\s*=\s*(?:Object\.freeze\()?\[(.*?)\](?:\))?\s*;', mod_src, re.S)
+        if rows_match:
+            out.extend([m[1], m[2], m[3] or "", key, title] for m in row_obj.finditer(rows_match.group(1)))
     return out
 
 
