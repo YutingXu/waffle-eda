@@ -264,7 +264,7 @@ globalThis.WaffleLivePourClient = (() => {
       // as the design rule mirror gives a delta its own item array.
       const edits = v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
         previous.defs === defs && sameCopper && stableVersions(previous.versions, versions, doc, check) &&
-        journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id)));
+        boardEdits(doc, journal, previous));
       const setup = performance.now() - start;
       const stats = {mode:edits ? scoped ? "scoped-journal" : "journal" : scoped ? "scoped-snapshot" : "snapshot", rows:0, messages:0, ms:setup, longest:setup, clone:0};
       const ids = edits ? previous.ids : new Set();
