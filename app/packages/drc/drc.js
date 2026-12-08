@@ -77,7 +77,7 @@ globalThis.WaffleDRC = (() => {
   }
 
   function measure(v,unit){
-    const f=x=>v.unit?String(Math.round((+x)*100)/100)+v.unit:R().units.format(x,unit,true);
+    const f=x=>R().units.formatValue(x,unit,v.unit,true);
     if(v.required!=null&&v.actual!=null)return (v.what?v.what+" ":"")+f(v.actual)+(v.limit==="max"?" > ":" < ")+f(v.required)+(v.target!=null?" (target "+f(v.target)+")":"");
     if(v.actual!=null)return (v.detail||"")+" "+f(v.actual);
     return v.detail||"";

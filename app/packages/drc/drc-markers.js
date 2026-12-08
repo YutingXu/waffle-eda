@@ -299,12 +299,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const cross = glyph(v) === "x" && sev !== "waived";
     ctx.beginPath(); appendMarkerInterior(ctx, at, r, sev, px, cross); if (cross) ctx.stroke(); else ctx.fill();
   }
-  const unitFmt = (x, u) => String(Math.round((+x) * 100) / 100) + u;
+  const fmtVal = (x, unit, u) => { try { return R().units.formatValue(x, unit, u, true); } catch { return u != null ? String(Math.round((+x) * 100) / 100) + u : (+x).toFixed(3) + " mm"; } };
   function valueText(v, unit) {
     if (v.delay) return (v.delay.actual).toFixed(v.what === "Phase skew" ? 2 : 1) + " ps";
     if (v.actual == null) return "";
-    if (v.unit) return unitFmt(v.actual, v.unit);
-    try { return R().units.format(v.actual, unit, true); } catch { return v.actual.toFixed(3) + " mm"; }
+    return fmtVal(v.actual, unit, v.unit);
   }
   const LOD_ROWS = 250, PADDING = P.MAX * 4 + 12;
   // Layer and selection eligibility, kept against the pane's filters. A row's view is resolved once for
@@ -929,8 +928,7 @@ globalThis.WaffleDRCMarkers = (() => {
   // Tooltip text: {title, measured, objects[], where}.
   function describe(v, unit = "mm") {
     const T = R()?.types?.[v.type], rule = T?.title || v.typeTitle || v.type;
-    const f = x => { try { return R().units.format(x, unit, true); } catch { return x.toFixed(3) + " mm"; } };
-    const fv = x => v.unit ? unitFmt(x, v.unit) : f(x);
+    const f = x => fmtVal(x, unit), fv = x => fmtVal(x, unit, v.unit);
     let measured = "";
     if (v.delay) measured = "Measured " + v.delay.actual.toFixed(2) + " ps · required " + (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps" + (v.delay.target != null ? " (target " + v.delay.target.toFixed(1) + " ps)" : "");
     else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + fv(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + fv(v.required) + (v.target != null ? " (target " + fv(v.target) + ")" : "");
@@ -957,7 +955,7 @@ globalThis.WaffleDRCMarkers = (() => {
     let value = "";
     if (v.delay) value = v.delay.actual.toFixed(1) + (v.delay.limit === "max" ? " > " : " < ") + v.delay.required.toFixed(1) + " ps";
     else if (v.actual != null && v.required != null) value = v.unit
-      ? unitFmt(v.actual, "") + (v.limit === "max" ? " > " : " < ") + unitFmt(v.required, v.unit)
+      ? fmtVal(v.actual, unit, "") + (v.limit === "max" ? " > " : " < ") + fmtVal(v.required, unit, v.unit)
       : n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
     else if (v.detail) value = String(v.detail);
     const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");

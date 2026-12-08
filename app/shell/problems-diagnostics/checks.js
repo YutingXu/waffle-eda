@@ -181,7 +181,11 @@ globalThis.WaffleChecks = (() => {
     // its identity, since one object pair can short several pairs (a part's pads under one copper area).
     const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
     const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : x.xSignal ? "xsignal:" + x.xSignal : "");
+    const acuteLoc = x.type === "acuteAngle" ? pt(x.at) : null;
+    const vipLoc = x.type === "viasUnderSmd" ? pt(x.otherAt || x.at) : null;
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") :
+      x.xSignal ? "xsignal:" + x.xSignal : acuteLoc ? "acute:" + acuteLoc.join(",") :
+      x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc.join(",") : "") : "");
     const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
@@ -243,14 +247,17 @@ globalThis.WaffleChecks = (() => {
   const MERGED_INTO = new Map(Object.entries(MERGES).flatMap(([to, from]) => from.map(f => [f, to])));
   const mergedId = id => MERGED_INTO.get(id) || id;
   const TIER_RANK = {fatal: 0, error: 1, warning: 2, hint: 3};
+  const ACUTE_ANGLE = "layout.acuteAngle", VIAS_UNDER_SMD = "layout.viasUnderSmd";
+  const GROUP_SHADOW = new Set([ANNULAR_RING, ACUTE_ANGLE, VIAS_UNDER_SMD]);
   function mergeGroup(v, check) {
     const ids = v.objects.length ? v.objects.map(o => o.id).sort().join(",") : v.key;
     // Ring producers use (land - drill)/2 in mm. Equal lands give equal values without rounding.
     // Stacked lands with different measured rings, and separate footprint drills, keep their own rows.
     if (check === ANNULAR_RING) return JSON.stringify([check, v.doc, ids, v.subject?.padIndex, v.subject?.ring]);
+    if (check === VIAS_UNDER_SMD) return JSON.stringify([check, v.doc, ids, v.subject?.pad ?? ""]);
     if (v.subject?.legendPrimitive) return JSON.stringify([check, v.doc, ids, v.subject.legendPrimitive]);
     if (v.subject?.clearanceKey) return JSON.stringify([check, v.doc, ids, v.subject.clearanceKey]);
-    const at = v.domain === "schematic" ? v.at[0]?.point?.map(x => Math.round(x * 100)).join(",") ?? "" : "";
+    const at = v.domain === "schematic" || check === ACUTE_ANGLE ? v.at[0]?.point?.map(x => Math.round(x * 100)).join(",") ?? "" : "";
     return check + "|" + (v.doc ?? "") + "|" + ids + "|" + at;
   }
   // violations → the merged list (others pass through unchanged, in order).
@@ -416,7 +423,7 @@ globalThis.WaffleChecks = (() => {
       for (const x of listOf(l)) {
         const check = mergedId(x.check);
         if (x.source === "insights" || !MERGES[check]) continue;
-        if (check === ANNULAR_RING) set.add(mergeGroup(x, check));
+        if (GROUP_SHADOW.has(check)) set.add(mergeGroup(x, check));
         else for (const o of x.objects) set.add(check + "|" + o.id);
       }
     }
@@ -430,7 +437,7 @@ globalThis.WaffleChecks = (() => {
     const m = MERGED_INTO.get(v?.check);
     if (!m) return false;
     const set = shadows();
-    return m === ANNULAR_RING ? set.has(mergeGroup(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
+    return GROUP_SHADOW.has(m) ? set.has(mergeGroup(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
   }
   function summary(f = {}) {
     const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};

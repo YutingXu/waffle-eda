@@ -206,15 +206,22 @@ test("acuteAngle batch DRC: corners, junctions, thresholds, scopes, arcs, keepou
     track("SIG", "Bottom", [[35, 30], [40, 35]], {id: "tBot"}),
     // Keepout track with sharp 30° bend -> ignored
     track("", "Top", [[10, 45], [20, 45], [12, 48]], {id: "tKeep", keepout: true}),
-    // Curved arc track (approximated smooth polyline chords) -> ignored
-    track("SIG", "Top", [[55, 10], [65, 20]], {id: "tArc", arc: {mid: [60, 18]}})
+    // Valid Waffle.pathArc curved arc track meeting a 90° perpendicular exit -> NO false positive
+    ...(() => {
+      const arc90 = {kind: "arc", c: [60, 20], r: 10, start: 0, end: 90, ccw: true};
+      return [
+        track("SIG", "Top", A.arcProjection(arc90, 6), {id: "tArc", arc: arc90}),
+        track("SIG", "Top", [[60, 10], [60, 2]], {id: "tArcPerp"})
+      ];
+    })()
   ], [
     makeRule("acuteAngle", "Clk60", {priority: 1, scope: NET("CLK"), minAngle: 60}),
     makeRule("acuteAngle", "All90", {priority: 2, scope: ALL(), minAngle: 90})
   ]);
 
+  assert.ok(A.pathArc(doc.items.find(i => i.id === "tArc")), "tArc is a valid Waffle.pathArc");
   const res = D.batch(doc, defs, rules, {types: ["acuteAngle"]});
-  assert.equal(res.violations.length, 2, "45° corner + 60° junction flagged; 90°, 135°, diff-layer, keepout, arc clean");
+  assert.equal(res.violations.length, 2, "45° corner + 60° junction flagged; 90°, 135°, diff-layer, keepout, 90° arc tangent clean");
   const corner = res.violations.find(v => v.id === "tCorner45");
   const junction = res.violations.find(v => v.otherId != null);
   assert.ok(corner && Math.abs(corner.actual - 45) < 0.1 && corner.required === 60 && corner.unit === "°");
@@ -469,6 +476,206 @@ test("Constraint Manager Manufacturing sheet reads and writes acuteAngle and via
   const cells = m2.metrics("manufacturing", m2.rows("manufacturing")[0]).cells;
   assert.equal(cells.acuteAngle, 75);
   assert.equal(cells.viasUnderSmd, false);
+});
+
+// 8. Closed tracks, X-crossings, interior T-junctions, self-junctions, multi-way & coinciding-net junctions, arc tangents, IsTrack
+test("acuteAngle geometry edge cases: closed tracks, X/T/self/multi-way/multi-net junctions, arc tangents, IsTrack", () => {
+  const arcSpec = {kind: "arc", c: [20, 20], r: 10, start: 0, end: 90, ccw: true};
+  // Arc starts at [30, 20] (tangent UP [0,-1]), ends at [20, 10] (tangent RIGHT [1,0]).
+  // [20, 10] -> [20, 2] is 90° (clean); [30, 20] -> [38.660254, 15] is 60° to UP tangent (caught!).
+  // Also straight line [18, 10] -> [30, 22] crosses arc interior near [27.071, 12.929] cleanly at < 90°.
+  const {project, doc, defs, rules} = makeProject([
+    // Closed track (distinct last point): 50.19° closing corner at [10, 10] and 21.8° at [30, 10]
+    track("CLOSED", "Top", [[10, 10], [30, 10], [15, 16]], {id: "tClosed", closed: true}),
+    // Closed track with duplicate end point: closing corner at [10, 40] (index 0)
+    track("CLOSED2", "Top", [[10, 40], [30, 40], [15, 46], [10, 40]], {id: "tClosedDup", closed: true}),
+    // X-crossing without endpoints at intersection (20, 60) at 45°
+    track("XNET", "Top", [[10, 60], [30, 60]], {id: "tX1"}),
+    track("XNET", "Top", [[15, 55], [25, 65]], {id: "tX2"}),
+    // Interior-vertex T-junction without endpoint at intersection (20, 75) at 45°
+    track("TNET", "Top", [[10, 75], [30, 75]], {id: "tTHost"}),
+    track("TNET", "Top", [[15, 70], [20, 75], [25, 70]], {id: "tTBent"}),
+    // Self-junction: non-adjacent segments of same unclosed track meet at (10, 90) at 45°
+    track("SNET", "Top", [[10, 90], [25, 90], [20, 95], [10, 90]], {id: "tSelfLoop"}),
+    // Self-X-crossing: non-adjacent segments of same track cross at (45, 90)
+    track("SXNET", "Top", [[40, 90], [55, 90], [55, 95], [42, 85]], {id: "tSelfCross"}),
+    // 3-way junction at (50, 20): 0°, 35°, 75° -> BOTH (t3a, t3b) 35° and (t3b, t3c) 40° must be emitted!
+    track("M3", "Top", [[50, 20], [60, 20]], {id: "t3a"}),
+    track("M3", "Top", [[50, 20], [50 + 10 * Math.cos(35 * Math.PI / 180), 20 + 10 * Math.sin(35 * Math.PI / 180)]], {id: "t3b"}),
+    track("M3", "Top", [[50, 20], [50 + 10 * Math.cos(75 * Math.PI / 180), 20 + 10 * Math.sin(75 * Math.PI / 180)]], {id: "t3c"}),
+    // Coinciding junctions on DIFFERENT nets at (50, 40)
+    track("NETA", "Top", [[50, 40], [60, 40]], {id: "tNa1"}),
+    track("NETA", "Top", [[50, 40], [57, 47]], {id: "tNa2"}),
+    track("NETB", "Top", [[50, 40], [40, 40]], {id: "tNb1"}),
+    track("NETB", "Top", [[50, 40], [43, 47]], {id: "tNb2"}),
+    // Valid Waffle.pathArc track + 90° clean exit + 60° acute exit
+    track("ARC", "Top", A.arcProjection(arcSpec, 6), {id: "tArc", arc: arcSpec}),
+    track("ARC", "Top", [[20, 10], [20, 2]], {id: "tArcClean"}),
+    track("ARC", "Top", [[30, 20], [38.660254, 15]], {id: "tArcAcute"})
+  ], [
+    R.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=TrackScope90|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=IsTrack|SCOPE2EXPRESSION=All|MINIMUMANGLE=90").rule
+  ]);
+
+  const compCheck = R.compiled(doc, {rules, defs, project});
+  assert.equal(compCheck.diagnostics.length, 0, "IsTrack scope compiles cleanly");
+  const res = D.batch(doc, defs, rules, {types: ["acuteAngle"]});
+  const ins = I.analyze(project, doc, defs, {prefs: false, checks: ["acuteAngle"], settings: {acuteAngle: {angle: 90}}});
+  const hasDrc = (a, b = null) => res.violations.some(v => (b ? [v.id, v.otherId].sort().join() === [a, b].sort().join() : v.id === a && !v.otherId));
+
+  // Closed tracks: closing vertex P[0] + corner P[1] caught on both; cornerFix works on index 0
+  const closedHits = res.violations.filter(v => v.id === "tClosed");
+  assert.equal(closedHits.length, 2, "closed track catches closing vertex P[0] and corner P[1]");
+  assert.equal(res.violations.filter(v => v.id === "tClosedDup").length, 2, "closed track with duplicate end catches closing vertex and corner");
+
+  // X-crossing (single hit, not duplicated for both opposite wedges), interior T-junction, self-junctions
+  assert.equal(res.violations.filter(v => [v.id, v.otherId].sort().join() === "tX1,tX2").length, 1, "line-line X-crossing flagged once");
+  assert.ok(hasDrc("tTHost", "tTBent"), "interior-vertex T-junction caught");
+  assert.ok(hasDrc("tSelfLoop"), "unclosed self-loop junction caught");
+  assert.ok(hasDrc("tSelfCross"), "same-track self-X-crossing caught");
+
+  // Multi-way junction emits ALL distinct acute pairs
+  assert.ok(hasDrc("t3a", "t3b") && hasDrc("t3b", "t3c"), "3-way junction emits BOTH (t3a, t3b) and (t3b, t3c)");
+
+  // Coinciding junctions on different nets both caught
+  assert.ok(hasDrc("tNa1", "tNa2") && hasDrc("tNb1", "tNb2"), "coinciding junctions on NETA and NETB both caught");
+
+  // Arc track with IsTrack scope: 90° clean, 60° acute caught
+  assert.ok(!hasDrc("tArc", "tArcClean"), "exact 90° tangent to pathArc has no false positive");
+  assert.ok(hasDrc("tArc", "tArcAcute"), "60° tangent to pathArc caught even under IsTrack scope");
+
+  // Insights parity on closed cornerFix for index 0
+  const closedIns0 = ins.insights.find(x => x.objects[0] === "tClosedDup" && Math.hypot(x.at[0] - 10, x.at[1] - 40) < 1e-3);
+  assert.ok(closedIns0?.fix, "Insights finds closing vertex corner with fix");
+  closedIns0.fix.apply(doc, project, defs);
+  assert.equal(doc.items.find(i => i.id === "tClosedDup").points.length, 5, "cornerFix splices closing vertex safely");
+  const d0 = doc.items.find(i => i.id === "tClosedDup").points;
+  assert.deepEqual(d0[0], d0[d0.length - 1], "duplicate closing point stays closed after cornerFix");
+});
+
+// 9. Multi-corner track & multi-via part shadowing/merging, bridging via, 89.996° formatting, and priority override
+test("multi-corner/multi-via shadowing & merging, bridging via, 89.996° formatting, priority override", () => {
+  const rad89996 = 89.996 * Math.PI / 180;
+  // Multi-corner track: 45° at (20, 10) and 75° at (40, 10) -> DRC minAngle=60 flags ONLY 45°; Insights/DFM flag BOTH
+  const multiCorner = track("MULTI", "Top", [
+    [10, 10],
+    [20, 10],
+    [13, 17],
+    [20, 24],
+    [40, 24],
+    [40, 10],
+    [40 - 10 * Math.sin(75 * Math.PI / 180), 10 + 10 * Math.cos(75 * Math.PI / 180)]
+  ], {id: "tMulti"});
+  // 89.996° corner track
+  const near90 = track("NEAR90", "Top", [
+    [10, 30], [20, 30], [20 - 10 * Math.cos(rad89996), 30 + 10 * Math.sin(rad89996)]
+  ], {id: "t89996"});
+  // Priority test: wider track (0.5mm, rule priority 1, minAngle 45) meets 0.2mm track (rule priority 2, minAngle 90) at 60°
+  const wideA = track("PRIO", "Top", [[10, 50], [30, 50]], {id: "tPrioA", width: 0.5});
+  const thinB = track("PRIO", "Top", [[20, 50], [25, 50 + 5 * Math.sqrt(3)]], {id: "tPrioB", width: 0.2});
+  // Multi-via under same part U1: v1 under U1-1 (disallowed), v2 under U1-2 (allowed by net rule, so DRC skips v2)
+  // Bridging via vBridge touching adjacent SMD pads on U2 (touching at x=72)
+  const adjDef = {
+    id: "adj2", name: "ADJ2", prefix: "U",
+    footprint: {shapes: [], pads: [
+      {number: "1", x: -0.5, y: 0, w: 1.0, h: 1.2, shape: "rect"},
+      {number: "2", x: 0.5, y: 0, w: 1.0, h: 1.2, shape: "rect"}
+    ]}
+  };
+  const {project, doc, defs, rules} = makeProject([
+    multiCorner, near90, wideA, thinB,
+    {id: "u1", kind: "part", def: "smd2", ref: "U1", x: 60, y: 10, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "PWR"}},
+    via("GND", 60, 10, {id: "v1"}),
+    via("PWR", 64, 10, {id: "v2"}),
+    {id: "u2", kind: "part", def: "adj2", ref: "U2", x: 72, y: 30, angle: 0, layer: "Top", pinNets: {"1": "SIG", "2": "SIG"}},
+    via("SIG", 72, 30, {id: "vBridge"})
+  ], [
+    makeRule("acuteAngle", "Multi60", {priority: 1, scope: NET("MULTI"), minAngle: 60}),
+    makeRule("acuteAngle", "Wide45", {priority: 2, scope: QR.create('track where width >= 0.4mm'), minAngle: 45}),
+    makeRule("acuteAngle", "Thin90", {priority: 3, scope: QR.create('track where width < 0.4mm'), minAngle: 90}),
+    makeRule("acuteAngle", "All90", {priority: 4, scope: ALL(), minAngle: 90}),
+    makeRule("viasUnderSmd", "AllowPwrVip", {priority: 1, scope: NET("PWR"), allowed: true, allowFilled: true}),
+    makeRule("viasUnderSmd", "DisallowAllVip", {priority: 2, scope: ALL(), allowed: false, allowFilled: true})
+  ], [smdDef(), thDef(), adjDef]);
+
+  const drcRes = D.batch(doc, defs, rules, {types: ["acuteAngle", "viasUnderSmd"]});
+  const insRes = I.analyze(project, doc, defs, {prefs: false, checks: ["acuteAngle", "viaInPad"], settings: {acuteAngle: {angle: 90}}});
+
+  // Rule priority override: Wide45 (prio 2, minAngle 45) overrides Thin90 (prio 3, minAngle 90)
+  assert.ok(!drcRes.violations.some(v => v.id === "tPrioA" || v.otherId === "tPrioA"), "higher-priority minAngle=45 overrides lower-priority minAngle=90");
+
+  // Swapping priorities (Thin90 prio 2 < Wide45 prio 3) makes Thin90 (90°) win!
+  rules.list.find(r => r.name === "Wide45").priority = 3;
+  rules.list.find(r => r.name === "Thin90").priority = 2;
+  const swapRes = D.batch(doc, defs, rules, {types: ["acuteAngle"]});
+  assert.ok(swapRes.violations.some(v => [v.id, v.otherId].sort().join() === "tPrioA,tPrioB"), "higher-priority Thin90 (minAngle=90) catches 60° junction");
+
+  // Equal priority in compiled set breaks ties by stricter minAngle=90
+  const compTie = R.compiled(doc, {rules, defs, project});
+  for (const r of compTie.byType.acuteAngle) if (r.name === "Wide45" || r.name === "Thin90") r.priority = 2;
+  const tieRes = R.drc(doc, defs, rules, {compiled: compTie, types: ["acuteAngle"]});
+  assert.ok(tieRes.violations.some(v => [v.id, v.otherId].sort().join() === "tPrioA,tPrioB"), "equal priority breaks ties by stricter minAngle=90");
+
+  // 89.996° formatting: never shows 90° < 90°
+  const v90 = drcRes.violations.find(v => v.id === "t89996");
+  assert.ok(v90 && v90.actual < 90 && v90.actual === 89.99, "89.996° rounds down below 90: " + v90?.actual);
+  assert.ok(D.message(v90, "mm").includes("89.99° < 90°"), "drc.js avoids 90° < 90°: " + D.message(v90, "mm"));
+  assert.ok(M.describe(v90, "mm").measured.includes("89.99°"), "drc-markers describe avoids 90°");
+  assert.ok(M.statusText(v90, "mm").includes("89.99 < 90°"), "drc-markers statusText avoids 90°");
+  assert.deepEqual(DI.values(v90, "mm"), {actual: "89.99°", required: "≥ 90°"});
+  assert.equal(R.units.formatValue(45, "mm", "°", true), "45°");
+  assert.equal(R.units.formatValue(0.15, "mm", null, false), "0.15 mm");
+  const ins90 = insRes.insights.find(x => x.objects.includes("t89996"));
+  assert.ok(ins90 && ins90.value < 90 && !ins90.message.includes("90°"), "Insights avoids 90° for 89.996°: " + ins90?.message);
+
+  // Bridging via flags BOTH adjacent disallowing pads on U2 with distinct keys
+  const bridgeHits = drcRes.violations.filter(v => v.id === "vBridge");
+  assert.equal(bridgeHits.length, 2, "bridging via flags both adjacent SMD pads");
+  const bridgeKeys = bridgeHits.map(v => K.fromDRC(v, doc).key);
+  assert.equal(new Set(bridgeKeys).size, 2, "bridging via hits get distinct keys per pad");
+
+  // Multi-corner shadowing & merging + distinct vias under same part
+  K.clear();
+  try {
+    const multiDrc = drcRes.violations.filter(v => v.id === "tMulti");
+    assert.equal(multiDrc.length, 1, "DRC flags only 45° corner on tMulti under minAngle=60");
+    const multiIns = insRes.insights.filter(x => x.objects.includes("tMulti"));
+    assert.ok(multiIns.length >= 2, "Insights flags both 45° and 75° corners on tMulti");
+    const c45 = multiIns.find(x => Math.hypot(x.at[0] - 20, x.at[1] - 10) < 1e-3);
+    const c75 = multiIns.find(x => Math.hypot(x.at[0] - 40, x.at[1] - 10) < 1e-3);
+    assert.ok(c45 && c75);
+
+    const drcAll = drcRes.violations;
+    const keys = drcAll.map(v => K.fromDRC(v, doc).key);
+    assert.equal(new Set(keys).size, drcAll.length, "all DRC findings including multi-pad bridging via get distinct keys");
+
+    K.publish(doc.id, "drc", drcRes.violations, v => K.fromDRC(v, doc));
+    K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), K.fromInsight);
+
+    assert.ok(K.shadowed(K.fromInsight({...c45, doc: doc.id})), "45° corner hint is shadowed by DRC");
+    assert.ok(!K.shadowed(K.fromInsight({...c75, doc: doc.id})), "distinct 75° corner hint on same track is NOT shadowed by DRC");
+
+    const v1Ins = insRes.insights.find(x => x.check === "viaInPad" && x.objects.includes("v1"));
+    const v2Ins = insRes.insights.find(x => x.check === "viaInPad" && x.objects.includes("v2"));
+    assert.ok(v1Ins && v2Ins);
+    assert.ok(K.shadowed(K.fromInsight({...v1Ins, doc: doc.id})), "v1 under U1-1 is shadowed by DRC");
+    assert.ok(!K.shadowed(K.fromInsight({...v2Ins, doc: doc.id})), "distinct v2 under U1-2 is NOT shadowed by DRC on U1-1");
+
+    // Now also publish DFM for both corners and verify clean merging without double-reporting
+    K.publish(doc.id, "dfm", [
+      {check: "acid", level: "warning", title: "Acid trap", text: "Corner A", id: "tMulti", at: [20, 10], actual: 45, required: 80, unit: "°"},
+      {check: "acid", level: "warning", title: "Acid trap", text: "Corner B", id: "tMulti", at: [40, 10], actual: 75, required: 80, unit: "°"}
+    ], i => K.fromDFM(i, doc, "jlc"));
+    assert.ok(K.shadowed(K.fromInsight({...c75, doc: doc.id})), "75° corner hint is shadowed once DFM also reports Corner B");
+
+    const mergedMulti = K.violations({doc: doc.id, merge: true}).filter(v => v.objects.some(o => o.id === "tMulti") && v.objects.length === 1);
+    assert.equal(mergedMulti.length, 2, "multi-corner track merges into exactly 2 corner rows without double-reporting");
+    const m45 = mergedMulti.find(v => Math.hypot(v.at[0].point[0] - 20, v.at[0].point[1] - 10) < 1e-2);
+    const m75 = mergedMulti.find(v => Math.hypot(v.at[0].point[0] - 40, v.at[0].point[1] - 10) < 1e-2);
+    assert.equal(m45?.severity, "error", "Corner A merges DRC+DFM+Insights into DRC error");
+    assert.equal(m75?.severity, "warning", "Corner B merges DFM+Insights into DFM warning");
+  } finally {
+    K.clear();
+  }
 });
 
 console.log("PASS acute-vip-rules (" + passed + " tests passed)");

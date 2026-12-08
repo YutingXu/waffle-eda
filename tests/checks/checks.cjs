@@ -156,6 +156,37 @@ test("merge groups pair checks by both objects and never merges two findings of 
   assert.equal(m.filter(v => v.check === "layout.silkToMask").length, 2);
 });
 
+test("acuteAngle and viasUnderSmd key, merge and shadow per corner and per via/pad", () => {
+  K.clear();
+  const drc = [
+    {type: "acuteAngle", ruleName: "AA60", id: "T1", actual: 45, required: 60, limit: "min", unit: "°", at: [10, 10], title: "Track T1"},
+    {type: "viasUnderSmd", ruleName: "VIP", id: "V1", otherId: "U1", subject: {pad: "1"}, at: [20, 10], otherAt: [20, 10], title: "Via ↔ Pad U1-1"}
+  ];
+  const drc2 = {type: "acuteAngle", ruleName: "AA60", id: "T1", actual: 50, required: 60, limit: "min", unit: "°", at: [30, 10], title: "Track T1"};
+  const vipSamePart = {type: "viasUnderSmd", ruleName: "VIP", id: "V2", otherId: "U1", subject: {pad: "2"}, at: [24, 10], otherAt: [24, 10], title: "Via ↔ Pad U1-2"};
+  assert.notEqual(K.fromDRC(drc[0], "B").key, K.fromDRC(drc2, "B").key, "distinct acute corners on one track have distinct DRC keys");
+  assert.notEqual(K.fromDRC(drc[1], "B").key, K.fromDRC(vipSamePart, "B").key, "distinct vias under one part have distinct DRC keys");
+  assert.notEqual(
+    K.fromDRC(drc[1], "B").key,
+    K.fromDRC({...drc[1], subject: {pad: "2"}, otherAt: [21, 10]}, "B").key,
+    "one via bridging two pads of one part gets distinct keys per pad"
+  );
+  K.publish("B", "drc", drc, v => K.fromDRC(v, "B"));
+  K.publish("B", "insights", [
+    {check: "acuteAngle", kind: "pcb", severity: "tip", objects: ["T1"], at: [10, 10], doc: "B", sig: "corner|1|9|Top"},
+    {check: "acuteAngle", kind: "pcb", severity: "tip", objects: ["T1"], at: [30, 10], doc: "B", sig: "corner|2|15|Top"},
+    {check: "viaInPad", kind: "pcb", severity: "advice", objects: ["V1", "U1"], subject: {pad: "1"}, at: [20, 10], doc: "B", sig: "vip|1|none"},
+    {check: "viaInPad", kind: "pcb", severity: "advice", objects: ["V2", "U1"], subject: {pad: "2"}, at: [24, 10], doc: "B", sig: "vip|2|none"}
+  ], K.fromInsight);
+  assert.equal(K.shadowed(K.fromInsight({check: "acuteAngle", kind: "pcb", objects: ["T1"], at: [10, 10], doc: "B", sig: "corner|1|9|Top"})), true);
+  assert.equal(K.shadowed(K.fromInsight({check: "acuteAngle", kind: "pcb", objects: ["T1"], at: [30, 10], doc: "B", sig: "corner|2|15|Top"})), false);
+  assert.equal(K.shadowed(K.fromInsight({check: "viaInPad", kind: "pcb", objects: ["V1", "U1"], subject: {pad: "1"}, at: [20, 10], doc: "B", sig: "vip|1|none"})), true);
+  assert.equal(K.shadowed(K.fromInsight({check: "viaInPad", kind: "pcb", objects: ["V2", "U1"], subject: {pad: "2"}, at: [24, 10], doc: "B", sig: "vip|2|none"})), false);
+  const merged = K.violations({doc: "B", merge: true});
+  assert.equal(merged.length, 4, "Corner A merged, Corner B unshadowed hint, V1 merged, V2 unshadowed hint");
+  K.clear();
+});
+
 test("ERC keys: structured, not the message text; net-wide DRC keyed on the net", () => {
   const e1 = {class: "Warning", check: "danglingWires", text: "Unconnected wire end on net Net-7", sig: "end:0", documentId: "S", objectId: "W1", point: [0, 0]};
   assert.equal(K.fromERC(e1).key, K.fromERC({...e1, text: "Unconnected wire end on net Net-8"}).key, "an auto net renumbered by an unrelated edit keeps the key");

@@ -52,6 +52,13 @@ globalThis.WaffleRules = (() => {
     if(mm==null||!Number.isFinite(mm))return "—";
     return lengthValue(mm,unit)+(compact?"":" ")+unitOf(unit);
   }
+  function formatValue(value,unit,customUnit,compact){
+    if(customUnit!=null){
+      if(value==null||!Number.isFinite(+value))return "—";
+      return String(Math.round((+value)*100)/100)+customUnit;
+    }
+    return formatLength(value,unit,compact);
+  }
 
   // ---------------------------------------------------------------- version 1
   const specs=[
@@ -4608,7 +4615,7 @@ globalThis.WaffleRules = (() => {
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
-    units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
+    units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
 })();
 // The project rule book (project-rules.js) is the store a board's rules come from, and the signal model
 // (signals.js) holds its classes and pairs; the browser loads them with this (lazy.js WaffleRules), CommonJS

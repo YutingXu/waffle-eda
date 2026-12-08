@@ -145,10 +145,14 @@ globalThis.WaffleInsightsPCB = (() => {
   const cornerFix = (id, at, idx) => ({label: t("insights.acute.fix"), apply(doc, _project, _defs, touched) {
     const it = doc.items.find(i => i.id === id), pts = it?.points;
     if (!pts || !pts[idx] || Math.hypot(pts[idx][0] - at[0], pts[idx][1] - at[1]) > 1e-6) throw Error("The track changed; check the board again.");
-    const p = pts[idx], a = pts[idx - 1], b = pts[idx + 1], la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+    const sameEnd = it.closed && pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= 1e-9;
+    const n = sameEnd ? pts.length - 1 : pts.length;
+    const p = pts[idx], a = pts[(idx - 1 + n) % n], b = pts[(idx + 1) % n], la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
     const c = Math.min(.4 * la, .4 * lb, Math.max(2 * (+it.width || .2), .5));
-    const q1 = [p[0] + (a[0] - p[0]) / la * c, p[1] + (a[1] - p[1]) / la * c], q2 = [p[0] + (b[0] - p[0]) / lb * c, p[1] + (b[1] - p[1]) / lb * c];
-    pts.splice(idx, 1, q1.map(v => Math.round(v * 1e4) / 1e4), q2.map(v => Math.round(v * 1e4) / 1e4));
+    const q1 = [p[0] + (a[0] - p[0]) / la * c, p[1] + (a[1] - p[1]) / la * c].map(v => Math.round(v * 1e4) / 1e4);
+    const q2 = [p[0] + (b[0] - p[0]) / lb * c, p[1] + (b[1] - p[1]) / lb * c].map(v => Math.round(v * 1e4) / 1e4);
+    pts.splice(idx, 1, q1, q2);
+    if (sameEnd && idx === 0) pts[pts.length - 1] = q1.slice();
     touched?.push({doc, items: [it]});
     return [id];
   }});
@@ -563,14 +567,15 @@ globalThis.WaffleInsightsPCB = (() => {
     let step = gen.next();
     while (!step.done) { yield; step = gen.next(); }
     for (const h of step.value) {
+      const ang = Math.round(h.angle) >= h.limit ? Math.floor(h.angle) : Math.round(h.angle);
       if (h.kind === "corner") {
-        out.push({objects: h.objects, at: h.at, net: h.net || null, layer: h.layer, value: Math.round(h.angle),
-          message: t("insights.acute.corner", {layer: layerName(h.layer), angle: Math.round(h.angle)}),
+        out.push({objects: h.objects, at: h.at, net: h.net || null, layer: h.layer, value: ang,
+          message: t("insights.acute.corner", {layer: layerName(h.layer), angle: ang}),
           sig: ["corner", h.index, Math.round(h.angle / 5), h.layer].join("|"),
           fix: cornerFix(h.track.id, h.at, h.index)});
       } else {
-        out.push({objects: h.objects, at: h.at, net: h.net || null, layer: h.layer, value: Math.round(h.angle),
-          message: t("insights.acute.junction", {net: h.net || "(no net)", angle: Math.round(h.angle), layer: layerName(h.layer)}),
+        out.push({objects: h.objects, at: h.at, net: h.net || null, layer: h.layer, value: ang,
+          message: t("insights.acute.junction", {net: h.net || "(no net)", angle: ang, layer: layerName(h.layer)}),
           sig: ["junction", Math.round(h.angle / 5), h.layer].join("|")});
       }
     }
@@ -685,6 +690,7 @@ globalThis.WaffleInsightsPCB = (() => {
       ({via: v, pad: hit}) => {
         const id = v.id, label = (hit.part.ref || "") + "-" + hit.number;
         out.push({objects: [id, hit.part.id], at: [v.x, v.y], land: (+v.diameter || .6) / 2, net: v.net || null, severity: "advice",
+          subject: {pad: String(hit.number ?? "")},
           message: t("insights.vip.message", {pad: label, type: v.ipc4761 && v.ipc4761 !== "none" ? v.ipc4761 : "none"}),
           sig: ["vip", hit.number, v.ipc4761 || "none"].join("|"),
           fix: vipFix(id)});
@@ -1006,5 +1012,5 @@ globalThis.WaffleInsightsPCB = (() => {
     return true;
   }
   install();
-  return Object.freeze({necksOf, padContains, install, releaseSI});
+  return Object.freeze({necksOf, install, releaseSI});
 })();

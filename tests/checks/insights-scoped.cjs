@@ -321,8 +321,8 @@ test("a hairline track that ends a hair from a junction changes it, though the j
   assert.ok(res.insights.some(x => x.check === "acuteAngle" && x.objects.join() === "a,b"));
 });
 test("a track of another net at a track's end, or across it, makes no junction when the end is read again", () => {
-  // a and b (SDA) meet at (20, 10) at 60°; x (SCL) ends at the junction, y (SCL) runs through it at 20°.
-  const s = session([tr("a", "SDA", [[30, 10], [20, 10]]), tr("b", "SDA", [[20, 10], [25, 18.66]]), tr("x", "SCL", [[20, 10], [28, 12]]), tr("y", "SCL", [[10, 6.36], [30, 13.64]])]);
+  // a and b (SDA) meet at (20, 10) at 60°; x (SCL) ends at the junction, y (CLK) runs through it at 20°.
+  const s = session([tr("a", "SDA", [[30, 10], [20, 10]]), tr("b", "SDA", [[20, 10], [25, 18.66]]), tr("x", "SCL", [[20, 10], [28, 12]]), tr("y", "CLK", [[10, 6.36], [30, 13.64]])]);
   let res = s.check("open");
   assert.deepEqual(res.insights.filter(x => x.check === "acuteAngle").map(x => x.objects), [["a", "b"]]);
   const a = s.find("a");

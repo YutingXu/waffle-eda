@@ -250,11 +250,6 @@ globalThis.WaffleMoreRules = (() => {
     return total * (1 - hi);
   }
 
-  function angleBetween(u, v) {
-    const lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
-    return lu <= EPS() || lv <= EPS() ? 0 : Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * (180 / Math.PI);
-  }
-
   // ------------------------------------------------------------------ 2. SMT To Corner
   function checkSmtToCorner(ctx, shared) {
     const K = kit(), R = ctx.R, eps = EPS();
@@ -278,7 +273,7 @@ globalThis.WaffleMoreRules = (() => {
           const atA = dist2d(o.a, inPt) <= tol, atB = dist2d(o.b, inPt) <= tol;
           if (!atA && !atB) continue;
           const other = atA ? o.b : o.a, inDir = [inPt[0] - other[0], inPt[1] - other[1]];
-          if (Math.hypot(inDir[0], inDir[1]) > eps && angleBetween(inDir, currDir) > 5) { edgeBend = true; break; }
+          if (Math.hypot(inDir[0], inDir[1]) > eps && G.WaffleLandContours.angleAt([0, 0], inDir, currDir) > 5) { edgeBend = true; break; }
         }
       }
 
@@ -296,7 +291,7 @@ globalThis.WaffleMoreRules = (() => {
             if (!atA && !atB) continue;
             const far = atA ? o.b : o.a, oDir = [far[0] - currPt[0], far[1] - currPt[1]], oLen = Math.hypot(oDir[0], oDir[1]);
             if (oLen <= eps) { visited.add(j); continue; }
-            if (angleBetween(currDir, oDir) > 5) { hasBend = true; break; }
+            if (G.WaffleLandContours.angleAt([0, 0], currDir, oDir) > 5) { hasBend = true; break; }
             if (!collinear) collinear = {j, far, oDir, oLen};
           }
           if (hasBend || !collinear) break;
@@ -566,27 +561,39 @@ globalThis.WaffleMoreRules = (() => {
   function checkAcuteAngle(ctx) {
     const R = ctx.R, LC = G.WaffleLandContours;
     if (!(R.byType.acuteAngle || []).length || !LC?.acuteAngles) return 0;
-    const tracks = (ctx.geo?.tracks || []).filter(t => Array.isArray(t.points) && t.points.length > 1);
+    const tracks = ctx.geo?.tracks || [];
     if (!tracks.length) return 0;
     const cache = new Map();
     const ruleOf = tr => {
       let r = cache.get(tr);
-      if (r === undefined) cache.set(tr, r = R.first("acuteAngle", tr) || null);
+      if (r === undefined) {
+        let got = R.first("acuteAngle", tr) || null;
+        if (tr.kind === "arc" && tr.item?.kind === "track") {
+          const asTrack = R.first("acuteAngle", {...tr, kind: "track"});
+          if (asTrack && (!got || asTrack.priority < got.priority)) got = asTrack;
+        }
+        cache.set(tr, r = got);
+      }
       return r;
     };
     const pickRule = (a, b) => {
       const ra = ruleOf(a), rb = b ? ruleOf(b) : null;
-      return ra && rb ? (rb.minAngle > ra.minAngle ? rb : ra) : (ra || rb);
+      if (!ra || !rb) return ra || rb;
+      if (rb.priority !== ra.priority) return rb.priority < ra.priority ? rb : ra;
+      return rb.minAngle > ra.minAngle ? rb : ra;
     };
     const hits = LC.acuteAngles(tracks, {limitOf: (a, b) => pickRule(a, b)?.minAngle || 0});
     for (const h of hits) {
       const r = h.kind === "corner" ? ruleOf(h.track) : pickRule(h.tracks[0], h.tracks[1]);
       if (!r) continue;
-      const actual = Math.round(h.angle * 100) / 100;
-      if (h.kind === "corner") {
+      let actual = Math.round(h.angle * 100) / 100;
+      if (actual >= r.minAngle) actual = Math.floor(h.angle * 100) / 100;
+      if (actual >= r.minAngle) actual = Math.round((r.minAngle - 0.01) * 100) / 100;
+      if (h.kind === "corner" || h.tracks[0].id === h.tracks[1].id) {
+        const tr = h.track || h.tracks[0];
         ctx.flag(r, {
-          id: h.track.id,
-          title: h.track.label || ("Track (" + h.layer + ")" + (h.net ? " " + h.net : "")),
+          id: tr.id,
+          title: tr.label || ("Track (" + h.layer + ")" + (h.net ? " " + h.net : "")),
           what: "Acute angle", actual, required: r.minAngle, limit: "min", unit: "°", at: h.at
         });
       } else {
@@ -601,41 +608,23 @@ globalThis.WaffleMoreRules = (() => {
     return tracks.length;
   }
 
-  function checkViasUnderSmd(doc, defs, ctx) {
-    const R = ctx.R, PCB = G.WafflePCBAppearance, LC = G.WaffleLandContours;
+  function checkViasUnderSmd(ctx, shared) {
+    const K = kit(), R = ctx.R, LC = G.WaffleLandContours;
     const rulesList = R.byType.viasUnderSmd || [];
-    if (!rulesList.length || rulesList.every(r => r.allowed) || !PCB || !LC?.viasUnderSmd) return 0;
-    const vias = (doc.items || []).filter(i => i.kind === "via");
-    if (!vias.length) return 0;
-    const copper = LC.copperLookup(doc, defs), cell = 2, grid = new Map();
-    const keyOf = (x, y) => Math.floor(x / cell) + "," + Math.floor(y / cell);
-    let padCount = 0;
-    for (const item of doc.items || []) {
-      if (item.kind !== "part" && item.kind !== "pad") continue;
-      const part = item.kind === "part" ? item : null;
-      const pads = part ? (PCB.readDefinition?.(defs, item.def, doc, item) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
-      for (const pad of pads) {
-        if (pad.drill > 0 || pad.holeOnly) continue;
-        const net = part ? (own(part.pinNets, pad.number) ? part.pinNets[pad.number] : pad.net || "") : (pad.net || "");
-        for (const q of LC.placedCopper(pad, part, copper)) {
-          if (PCB.index(q.layer) < 0) continue;
-          padCount++;
-          const entry = {
-            ...q, ownerId: item.id, part, pad, net, number: String(pad.number ?? ""),
-            label: part ? (part.ref || part.id) + "-" + (pad.number ?? "?") : "Pad " + (pad.number || item.id)
-          };
-          const [x0, y0, x1, y1] = LC.contactBox(q);
-          for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) {
-            for (let y = Math.floor(y0 / cell); y <= Math.floor(y1 / cell); y++) {
-              const k = keyOf(x, y); let bucket = grid.get(k);
-              if (!bucket) grid.set(k, bucket = []);
-              bucket.push(entry);
-            }
-          }
+    if (!K || !rulesList.length || rulesList.every(r => r.allowed) || !LC?.viasUnderSmd) return 0;
+    const vias = ctx.geo?.vias || [], smds = shared.smds();
+    if (!vias.length || !smds.length) return 0;
+    const cell = 2, grid = new Map(), keyOf = (x, y) => Math.floor(x / cell) + "," + Math.floor(y / cell);
+    for (const pad of smds) {
+      const [x0, y0, x1, y1] = pad.box;
+      for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) {
+        for (let y = Math.floor(y0 / cell); y <= Math.floor(y1 / cell); y++) {
+          const k = keyOf(x, y); let bucket = grid.get(k);
+          if (!bucket) grid.set(k, bucket = []);
+          bucket.push(pad);
         }
       }
     }
-    if (!padCount) return 0;
     const queryPads = (v, fn) => {
       const seen = new Set(), b = [v.x - .01, v.y - .01, v.x + .01, v.y + .01];
       for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) {
@@ -644,25 +633,27 @@ globalThis.WaffleMoreRules = (() => {
         }
       }
     };
-    LC.viasUnderSmd(vias, queryPads, {}, ({via: v, pad, filled}) => {
-      const [s0, s1] = PCB.copperSpan(v) || [0, 127], pIdx = PCB.index(pad.layer);
-      const viaSubj = {id: v.id, item: v, kind: "via", ck: "via", net: v.net || "", layer: "Multi", span: [s0, s1], diameter: v.diameter || 0, drill: v.drill || 0, at: [v.x, v.y]};
-      const padSubj = {id: pad.ownerId, item: pad.pad, parent: pad.part, part: pad.part, component: pad.part?.ref, pin: pad.number, kind: "pad", ck: "smd", padKind: "smd", net: pad.net, layer: pad.layer, span: [pIdx, pIdx], at: pad.at};
+    const viaByItem = new Map(vias.map(v => [v.item, v]));
+    LC.viasUnderSmd(vias.map(v => v.item), queryPads, {contains: (pad, at) => pointDistToPad(K, at, pad, 1e-9) <= 1e-9}, ({via: v, pad, filled}) => {
+      const viaSubj = viaByItem.get(v);
+      const layer = pad.layer || (pad.span[0] === 0 ? "Top" : pad.span[0] === 127 ? "Bottom" : "Inner " + pad.span[0]);
+      const padSubj = pad.layer === layer ? pad : {...pad, layer};
       const rv = R.first("viasUnderSmd", viaSubj), rp = R.first("viasUnderSmd", padSubj);
       const r = rv && rp ? (rp.priority < rv.priority ? rp : rv) : (rp || rv);
       if (!r || r.allowed || (filled && r.allowFilled)) return;
       const ipc = v.ipc4761 && v.ipc4761 !== "none" ? v.ipc4761 : "none";
-      const padName = pad.part ? "Pad " + pad.label : pad.label;
+      const padShort = pad.part ? (pad.part.ref || pad.id) + "-" + (pad.pin ?? "?") : "Pad " + (pad.pin || pad.id);
+      const padName = pad.part ? "Pad " + padShort : padShort;
       ctx.flag(r, {
-        id: v.id, otherId: pad.ownerId,
+        id: v.id, otherId: pad.id,
+        subject: {pad: String(pad.pin ?? "")},
         title: "Via" + (v.net ? " " + v.net : "") + " ↔ " + padName,
         what: "Via under SMD",
         detail: filled
-          ? "Filled via under SMD pad " + pad.label + " is disallowed by rule " + r.name + "."
-          : "Unfilled via (IPC-4761 " + ipc + ") under SMD pad " + pad.label + (r.allowFilled ? "; fill/cap (IPC-4761 V–VII) or move via outside pad." : " is disallowed."),
+          ? "Filled via under SMD pad " + padShort + " is disallowed by rule " + r.name + "."
+          : "Unfilled via (IPC-4761 " + ipc + ") under SMD pad " + padShort + (r.allowFilled ? "; fill/cap (IPC-4761 V–VII) or move via outside pad." : " is disallowed."),
         at: [v.x, v.y], otherAt: pad.at
       });
-      return false;
     });
     return vias.length;
   }
@@ -685,7 +676,7 @@ globalThis.WaffleMoreRules = (() => {
     if (ctx.active("fabricationTestpointUsage")) candidates += checkTestpointUsage(ctx, shared, "fabricationTestpointUsage", "fab", "fabrication");
     if (ctx.active("assemblyTestpointUsage")) candidates += checkTestpointUsage(ctx, shared, "assemblyTestpointUsage", "assy", "assembly");
     if (ctx.active("acuteAngle")) candidates += checkAcuteAngle(ctx);
-    if (ctx.active("viasUnderSmd")) candidates += checkViasUnderSmd(doc, defs, ctx);
+    if (ctx.active("viasUnderSmd")) candidates += checkViasUnderSmd(ctx, shared);
     return candidates;
   }
 
