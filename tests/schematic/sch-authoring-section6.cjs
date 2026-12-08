@@ -1,46 +1,26 @@
 "use strict";
 // Roadmap Section 6 — Subgroup A: Schematic Authoring & Editing (6 items + 8 smaller items).
 const assert = require("node:assert/strict");
-const {appFile} = require("../support/app-source-paths.cjs");
+const {load, defsOf, wire, nl, close: closeVal, mockCanvas} = require("./support/helpers.cjs");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 
-globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of [
+load([
   "model", "parts", "prefs", "sch-appearance", "sch-objects", "sch-harness", "sch-fields",
   "wire-edit", "sch-author", "edit-selection", "hierarchy", "erc", "eco", "variants", "bom",
   "nav-common", "pcb-appearance", "pcb-edit", "pcb-list", "spatial", "canvas",
   "sch-place", "paste-special", "sch-import", "auto-wire", "parameter-manager", "sch-templates"
-]) require(appFile(m + ".js"));
+], {cfb: true});
 
 const A = Waffle, S = WaffleSchObjects, WE = WaffleWireEdit, SA = WaffleSchAppearance;
 const PE = WafflePCBEdit, PL = WafflePCBList, PM = WaffleParameterManager;
 const AW = WaffleAutoWire, PS = WafflePasteSpecial, ST = WaffleSchTemplates, V = WaffleVariants;
-
-const R_DEF = WaffleParts.catalogue.find(d => d.prefix === "R");
-const C_DEF = WaffleParts.catalogue.find(d => d.prefix === "C");
-const U_DEF = WaffleParts.catalogue.find(d => d.symbol?.pins?.length > 2);
+const R_DEF = WaffleParts.catalogue.find(d => d.prefix === "R"), C_DEF = WaffleParts.catalogue.find(d => d.prefix === "C"), U_DEF = WaffleParts.catalogue.find(d => d.symbol?.pins?.length > 2);
 assert.ok(R_DEF && C_DEF && U_DEF);
-
-const wire = (...points) => ({id: A.id(), kind: "wire", points});
-const nl = (x, y, text, extra) => ({id: A.id(), kind: "netlabel", x, y, text, ...extra});
-const close = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, `expected ${a} ≈ ${b} (tol ${tol})`);
-function makeProject(name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) {
-  const project = A.project(name, lib);
-  const sch = project.documents.find(d => d.kind === "schematic");
-  return {project, sch, defs: new Map(project.library.map(d => [d.id, d]))};
-}
-function mockCanvas() {
-  const texts = [], strokes = [], rects = [], stack = [];
-  const ctx = new Proxy({
-    save() { stack.push(Object.fromEntries(Object.entries(this).filter(([, v]) => typeof v !== "function"))); },
-    restore() { Object.assign(this, stack.pop() || {}); },
-    fillText(text, x, y) { texts.push({text: String(text), x, y}); },
-    stroke() { strokes.push(this.strokeStyle); },
-    strokeRect(x, y, w, h) { rects.push([x, y, w, h]); },
-    measureText(text) { return {width: String(text).length * 1.3}; }
-  }, {get: (o, k) => o[k] ?? (() => {})});
-  return {texts, strokes, rects, ctx, view: WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 1000, height: 700})})};
-}
+const close = (a, b, tol = 1e-4) => closeVal(a, b, tol);
+const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
+  const project = A.project(name, lib), sch = project.documents.find(d => d.kind === "schematic");
+  return {project, sch, defs: defsOf(project)};
+};
 
 // ============================================================================
 // 1. Dropping a two-pin part onto a wire splits the wire instead of shorting
@@ -283,6 +263,11 @@ function mockCanvas() {
   const docRes = docSess.apply();
   assert.deepEqual([sch1.sheet.params.Author, sch1.sheet.params.LegacyRev, sch1.parameters.LegacyRev], ["Ada", "B", "B"]);
   assert.ok(docRes.touchedScopes.some(t => t.doc === sch1 && t.fields.includes("parameters")));
+  // Array-shaped doc.parameters is never corrupted into an indexed object on remove.
+  sch2.parameters = [{name: "Keep", value: "1"}];
+  const arrSess = PM.createSession(project, {defs, scope: "documents"});
+  arrSess.remove(sch2.id, "Keep"); arrSess.apply();
+  assert.ok(Array.isArray(sch2.parameters));
 
   const projSess = PM.createSession(project, {defs, scope: "project"});
   projSess.addColumn("ProjectRev"); projSess.set(projSess.rows[0].key, "ProjectRev", "2.1"); projSess.apply();

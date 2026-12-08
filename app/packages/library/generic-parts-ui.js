@@ -135,17 +135,36 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
   const quickPlace = (host, family) => startPlace(host, lastSpec(family));
 
+  function editPart(ctx, host, part, label, fn) {
+    const touched = GP().touching(host.project(), part);
+    let r = null;
+    try { ctx.edit(() => { r = fn(host.project()); }, label, () => touched(r === true || !!r && !r.regenerated, r?.library)); } catch (e) { ctx.info?.(e.message); }
+    return r;
+  }
+  function createPickerDialog(title, {groupLabel, primaryLabel = "Place", onPlace, cls = "gp-dialog", shortcutLabel} = {}) {
+    ensureCss();
+    const ui = L().ui, d = ui.dialog(title, cls);
+    const body = el("div", null, "gp-body"), list = el("div", null, "gp-families"), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
+    list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", groupLabel);
+    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
+    const foot = el("div", null, "lib-actions");
+    const go = button(primaryLabel, onPlace, "is-primary");
+    if (shortcutLabel) globalThis.WaffleNavCommon?.shortcutTitle(go, globalThis.WaffleI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
+    foot.append(status, button("Cancel", () => d.close()), go);
+    body.append(list, form, preview);
+    d.append(body, foot);
+    return {ui, d, body, list, form, preview, status, go};
+  }
+
   // ------------------------------------------------------------------ Generic Part dialog
   function partDialog(host, family0) {
-    ensureCss();
-    const ui = L().ui, d = ui.dialog("Place Generic Component", "gp-dialog");
     let family = family0 || memory().lastFamily || "resistor";
     if (!GP().FAMILIES[family]) family = "resistor"; // the last placement was a placeholder or connector
-    let spec = lastSpec(family);
-    const body = el("div", null, "gp-body"), list = el("div", null, "gp-families"), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
-    list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Part family");
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    let def = null, views = null;
+    let spec = lastSpec(family), def = null, views = null;
+    const {ui, d, list, form, preview, status, go} = createPickerDialog("Place Generic Component", {
+      groupLabel: "Part family", shortcutLabel: "Place on the schematic",
+      onPlace: () => { if (!def) return; d.close(); startPlace(host, spec); }
+    });
     function make() { try { def = GP().make(spec, host.project()); status.textContent = def.footprint.name + " · " + def.footprint.pads.length + " pad" + (def.footprint.pads.length === 1 ? "" : "s") + (def.footprint.height ? " · " + def.footprint.height + " mm tall" : ""); status.classList.remove("is-error"); }
       catch (e) { def = null; status.textContent = e.message; status.classList.add("is-error"); } }
     function tiles() {
@@ -183,14 +202,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       refresh();
     }
     function refresh() { make(); if (!views) views = stages(preview, () => def); views.refresh(); fade(preview); }
-    const foot = el("div", null, "lib-actions");
-    const go = button("Place", () => { if (!def) return; d.close(); startPlace(host, spec); }, "is-primary");
-    const shortcutLabel = "Place on the schematic";
-    globalThis.WaffleNavCommon?.shortcutTitle(go, globalThis.WaffleI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
-    foot.append(status, button("Cancel", () => d.close()), go);
     d.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey || e.target?.tagName !== "BUTTON") && e.target?.tagName !== "SELECT") { e.preventDefault(); go.click(); } });
-    body.append(list, form, preview);
-    d.append(body, foot);
     tiles(); ui.show(d); build();
     list.querySelector('[aria-checked="true"]')?.focus();
     return d;
@@ -311,11 +323,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     box.append(head);
     // fn returns true when only the component's own parts changed, or GP().edit's report: its regenerated
     // and library say what else changed (GP().touching).
-    const edit = (fn, label) => {
-      const touched = GP().touching(host.project(), part);
-      let r = null;
-      try { ctx.edit(() => { r = fn(host.project()); }, label, () => touched(r === true || !!r && !r.regenerated, r?.library)); } catch (e) { ctx.info?.(e.message); }
-    };
+    const edit = (fn, label) => editPart(ctx, host, part, label, fn);
     const apply = change => edit(p => {
       const r = GP().edit(p, part, change);
       if (r.refused) throw Error(r.message);
@@ -431,8 +439,8 @@ globalThis.WaffleGenericPartsUI = (() => {
         const all = L().sourceStore.list();
         let lib = all.find(l => l.id === which.value);
         if (!lib) { lib = {id: globalThis.Waffle.id(), name: libName.value.trim() || "My parts", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
-        let saved;
-        host.edit(() => { const project = host.project(); saved = project.library.find(x => x.id === frozen.id); L().saveToLibrary(lib, saved, project); }, "Save to library", () => [{library: [saved]}]);
+        let savedDef;
+        host.edit(() => { const project = host.project(); savedDef = project.library.find(x => x.id === frozen.id); L().saveToLibrary(lib, savedDef, project); }, "Save to library", () => [{library: [savedDef]}]);
         saved = L().sourceStore.save(all) ? " and saved to " + lib.name : " (the library could not be saved in this browser)";
       }
       d.close();
@@ -489,5 +497,5 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
-  return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS});
+  return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS, _ui: Object.freeze({el, button, select, field, radios, editPart, createPickerDialog})});
 })();

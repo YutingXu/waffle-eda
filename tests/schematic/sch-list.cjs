@@ -1,285 +1,137 @@
 "use strict";
 // Schematic List (app/packages/pcb-editing/pcb-list.js): text strings, text frames, notes,
-// bus entries and No-ERC markers — enumeration, filtering, metadata, editability and bulk apply.
+// bus entries, No-ERC markers, graphics, images — enumeration, filtering, editability and bulk apply.
 const assert = require("node:assert/strict");
-const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "parts", "sch-objects", "nav-common", "pcb-list"]) require(appFile(m + ".js"));
+const {load, defsOf, appFile, miniNode} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "nav-common", "pcb-list"]);
 
 const A = Waffle, S = WaffleSchObjects, L = WafflePCBList;
 const project = A.project("SCH List", WaffleParts.catalogue);
-const sch = project.documents.find(d => d.kind === "schematic");
-const pcb = project.documents.find(d => d.kind === "pcb");
-const defs = new Map(project.library.map(d => [d.id, d]));
+const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
+const defs = defsOf(project);
 
 const textStr = {id: A.id(), kind: "label", x: 10, y: 20, text: "Rev A", angle: 90};
 const textFrame = S.make("textframe", [30, 40], {w: 25, h: 12, text: "Frame details"});
 const orgFrame = S.make("frame", [0, 0], {w: 100, h: 80, text: "Power Supply"});
 const note = S.make("textframe", [50, 60], {w: 20, h: 10, text: "Check R1", note: true});
-const richNote = {
-  ...S.make("textframe", [55, 65], {w: 20, h: 10, text: "Rich note", note: true}),
-  richText: {blocks: [{style: "paragraph", runs: [{text: "Rich note"}]}]}
-};
+const richNote = {...S.make("textframe", [55, 65], {w: 20, h: 10, text: "Rich note", note: true}), richText: {blocks: [{style: "paragraph", runs: [{text: "Rich note"}]}]}};
 const busEntry = S.make("busentry", [70, 80], {angle: 180});
 const noErc = S.make("noerc", [90, 100]);
 const graphic = {id: A.id(), kind: "graphic", points: [[15, 25], [35, 25]]};
 const image = {id: A.id(), kind: "image", x: 12, y: 18, w: 30, h: 20, src: "data:image/png;base64,AAAA", angle: 90};
 const assetImage = {id: A.id(), kind: "image", name: "photo.png", x: 14, y: 22, w: 30, h: 20, angle: 90, asset: {sha256: "a".repeat(64), byteLength: 16, mediaType: "image/png"}};
 const imageMarkup = {id: A.id(), kind: "imageMarkup", imageId: image.id, shape: "box", at: [100000, 100000], to: [400000, 400000], width: 4000, colour: "#aa3344"};
-const penStroke = {
-  ...S.make("textframe", [40, 45], {w: 15, h: 8, text: "Pen stroke", note: true}),
-  ink: {brush: "pen", colour: "violet", width: 0.55, at: [0, 0], p: 128, path: [2, 2, 128]}
-};
-const highlightStroke = {
-  ...S.make("textframe", [42, 48], {w: 15, h: 8, text: "Highlight", note: true}),
-  ink: {brush: "highlighter", colour: "yellow", width: 2.4, at: [0, 0], p: 128, path: [3, 0, 128]}
-};
+const penStroke = {...S.make("textframe", [40, 45], {w: 15, h: 8, text: "Pen stroke", note: true}), ink: {brush: "pen", colour: "violet", width: 0.55, at: [0, 0], p: 128, path: [2, 2, 128]}};
+const highlightStroke = {...S.make("textframe", [42, 48], {w: 15, h: 8, text: "Highlight", note: true}), ink: {brush: "highlighter", colour: "yellow", width: 2.4, at: [0, 0], p: 128, path: [3, 0, 128]}};
 
 sch.items.push(textStr, textFrame, orgFrame, note, richNote, busEntry, noErc, graphic, image, assetImage, imageMarkup, penStroke, highlightStroke);
 A.validate(project);
 
-// 1. SCH_KINDS includes schematic item kinds with expected labels.
-assert.equal(L.SCH_KINDS.label, "Text");
-assert.equal(L.SCH_KINDS.textframe, "Text Frame");
-assert.equal(L.SCH_KINDS.note, "Note");
-assert.equal(L.SCH_KINDS.busentry, "Bus Entry");
-assert.equal(L.SCH_KINDS.noerc, "No ERC");
-assert.equal(L.SCH_KINDS.graphic, "Graphic");
-assert.equal(L.SCH_KINDS.image, "Image");
-assert.equal(L.SCH_KINDS.imageMarkup, "Image Annotation");
+// 1. SCH_KINDS labels.
+for (const [k, lbl] of [["label", "Text"], ["textframe", "Text Frame"], ["note", "Note"], ["busentry", "Bus Entry"], ["noerc", "No ERC"], ["graphic", "Graphic"], ["image", "Image"], ["imageMarkup", "Image Annotation"]])
+  assert.equal(L.SCH_KINDS[k], lbl);
 
 // 2. Enumeration and cell metadata.
-const all = L.rows(sch, defs);
-assert.equal(all.length, sch.items.length);
-assert.ok(all.every(r => L.SCH_KINDS[r.kind]), "every row has a known SCH_KINDS key");
-
-const byId = new Map(all.map(r => [r.id, r]));
-assert.deepEqual(byId.get(textStr.id).kind, "label");
-const textCells = byId.get(textStr.id).cells;
+const all = L.rows(sch, defs), byId = new Map(all.map(r => [r.id, r]));
+assert.ok(all.length === sch.items.length && all.every(r => L.SCH_KINDS[r.kind]));
 const wantText = {kind: "Text", name: "Rev A", value: "", layer: "", net: "", x: 10, y: 20, width: null, size: undefined, drill: null, rotation: 90, length: null, sheet: sch.name, locked: "No"};
-assert.deepEqual(Object.fromEntries(Object.keys(wantText).map(k => [k, textCells[k]])), wantText);
+assert.deepEqual(Object.fromEntries(Object.keys(wantText).map(k => [k, byId.get(textStr.id).cells[k]])), wantText);
+for (const [item, kind, lbl, name, x, y, rot] of [
+  [textFrame, "textframe", "Text Frame", "Frame details", 30, 40, null],
+  [orgFrame, "textframe", "Text Frame", "Power Supply", 0, 0, null],
+  [note, "note", "Note", "Check R1", 50, 60, null],
+  [richNote, "note", "Note", "Rich note", 55, 65, null],
+  [busEntry, "busentry", "Bus Entry", "", 70, 80, 180],
+  [noErc, "noerc", "No ERC", "", 90, 100, null],
+  [graphic, "graphic", "Graphic", "", 15, 25, null],
+  [image, "image", "Image", "", 12, 18, null],
+  [assetImage, "image", "Image", "", 14, 22, 90],
+  [imageMarkup, "imageMarkup", "Image Annotation", "", undefined, undefined, null],
+  [penStroke, "note", "Note", "Pen stroke", 40, 45, null],
+  [highlightStroke, "note", "Note", "Highlight", 42, 48, null]
+]) {
+  const row = byId.get(item.id);
+  assert.deepEqual([row.kind, row.cells.kind, row.cells.name, row.cells.x, row.cells.y, row.cells.rotation], [kind, lbl, name, x, y, rot]);
+}
 
-assert.equal(byId.get(textFrame.id).kind, "textframe");
-assert.equal(byId.get(textFrame.id).cells.kind, "Text Frame");
-assert.equal(byId.get(textFrame.id).cells.name, "Frame details");
-assert.equal(byId.get(textFrame.id).cells.x, 30);
-assert.equal(byId.get(textFrame.id).cells.y, 40);
-assert.equal(byId.get(textFrame.id).cells.rotation, null);
+// 3. Kind & ID filtering.
+for (const [opts, ids] of [
+  [{kinds: ["label"]}, [textStr.id]], [{kinds: ["textframe"]}, [textFrame.id, orgFrame.id]],
+  [{kinds: ["note"]}, [note.id, richNote.id, penStroke.id, highlightStroke.id]], [{kinds: ["busentry"]}, [busEntry.id]],
+  [{kinds: ["noerc"]}, [noErc.id]], [{kinds: ["graphic"]}, [graphic.id]], [{kinds: ["image"]}, [image.id, assetImage.id]],
+  [{kinds: ["imageMarkup"]}, [imageMarkup.id]], [{ids: [textStr.id, note.id, noErc.id]}, [textStr.id, note.id, noErc.id]],
+  [{kinds: ["note", "busentry"]}, [note.id, richNote.id, busEntry.id, penStroke.id, highlightStroke.id]]
+]) assert.deepEqual(L.rows(sch, defs, opts).map(r => r.id), ids);
 
-assert.equal(byId.get(orgFrame.id).kind, "textframe");
-assert.equal(byId.get(orgFrame.id).cells.kind, "Text Frame");
-assert.equal(byId.get(orgFrame.id).cells.name, "Power Supply");
-
-assert.equal(byId.get(note.id).kind, "note");
-assert.equal(byId.get(note.id).cells.kind, "Note");
-assert.equal(byId.get(note.id).cells.name, "Check R1");
-assert.equal(byId.get(note.id).cells.x, 50);
-assert.equal(byId.get(note.id).cells.y, 60);
-assert.equal(byId.get(note.id).cells.rotation, null);
-
-assert.equal(byId.get(richNote.id).kind, "note");
-assert.equal(byId.get(richNote.id).cells.kind, "Note");
-assert.equal(byId.get(richNote.id).cells.name, "Rich note");
-
-assert.equal(byId.get(busEntry.id).kind, "busentry");
-assert.equal(byId.get(busEntry.id).cells.kind, "Bus Entry");
-assert.equal(byId.get(busEntry.id).cells.name, "");
-assert.equal(byId.get(busEntry.id).cells.x, 70);
-assert.equal(byId.get(busEntry.id).cells.y, 80);
-assert.equal(byId.get(busEntry.id).cells.rotation, 180);
-
-assert.equal(byId.get(noErc.id).kind, "noerc");
-assert.equal(byId.get(noErc.id).cells.kind, "No ERC");
-assert.equal(byId.get(noErc.id).cells.name, "");
-assert.equal(byId.get(noErc.id).cells.x, 90);
-assert.equal(byId.get(noErc.id).cells.y, 100);
-assert.equal(byId.get(noErc.id).cells.rotation, null);
-
-assert.equal(byId.get(graphic.id).kind, "graphic");
-assert.equal(byId.get(graphic.id).cells.kind, "Graphic");
-assert.equal(byId.get(graphic.id).cells.x, 15);
-assert.equal(byId.get(graphic.id).cells.y, 25);
-assert.equal(byId.get(graphic.id).cells.rotation, null);
-
-assert.equal(byId.get(image.id).kind, "image");
-assert.equal(byId.get(image.id).cells.kind, "Image");
-assert.equal(byId.get(image.id).cells.x, 12);
-assert.equal(byId.get(image.id).cells.y, 18);
-assert.equal(byId.get(image.id).cells.rotation, null, "inline-data image is not rotatable");
-assert.equal(byId.get(assetImage.id).kind, "image");
-assert.equal(byId.get(assetImage.id).cells.rotation, 90, "asset-backed image reports rotation");
-
-assert.equal(byId.get(imageMarkup.id).kind, "imageMarkup");
-assert.equal(byId.get(imageMarkup.id).cells.kind, "Image Annotation");
-
-assert.equal(byId.get(penStroke.id).kind, "note");
-assert.equal(byId.get(penStroke.id).cells.name, "Pen stroke");
-assert.equal(byId.get(highlightStroke.id).kind, "note");
-assert.equal(byId.get(highlightStroke.id).cells.name, "Highlight");
-
-// 3. Kind filtering and ID selection filtering.
-assert.deepEqual(L.rows(sch, defs, {kinds: ["label"]}).map(r => r.id), [textStr.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["textframe"]}).map(r => r.id), [textFrame.id, orgFrame.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["note"]}).map(r => r.id), [note.id, richNote.id, penStroke.id, highlightStroke.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["busentry"]}).map(r => r.id), [busEntry.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["noerc"]}).map(r => r.id), [noErc.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["graphic"]}).map(r => r.id), [graphic.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["image"]}).map(r => r.id), [image.id, assetImage.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["imageMarkup"]}).map(r => r.id), [imageMarkup.id]);
-assert.deepEqual(
-  L.rows(sch, defs, {ids: [textStr.id, note.id, noErc.id]}).map(r => r.id),
-  [textStr.id, note.id, noErc.id]
-);
-assert.deepEqual(
-  L.rows(sch, defs, {kinds: ["note", "busentry"]}).map(r => r.id),
-  [note.id, richNote.id, busEntry.id, penStroke.id, highlightStroke.id]
-);
-
-// 4. Editability checks (including ink strokes, graphic/image/imageMarkup, and pcb:true gating).
-assert.equal(L.editable("name", textStr, sch), true);
-assert.equal(L.editable("x", textStr, sch), true);
-assert.equal(L.editable("y", textStr, sch), true);
-assert.equal(L.editable("rotation", textStr, sch), true);
-assert.equal(L.editable("value", textStr, sch), false);
-assert.equal(L.editable("layer", textStr, sch), false, "PCB-only layer field is not editable on schematic labels");
-assert.equal(L.editable("size", textStr, sch), false, "PCB-only size field is not editable on schematic labels");
-
-assert.equal(L.editable("name", textFrame), true);
-assert.equal(L.editable("x", textFrame), true);
-assert.equal(L.editable("y", textFrame), true);
-assert.equal(L.editable("rotation", textFrame), false);
-
-assert.equal(L.editable("name", note), true);
-assert.equal(L.editable("x", note), true);
-assert.equal(L.editable("y", note), true);
-assert.equal(L.editable("rotation", note), false);
-
-assert.equal(L.editable("name", richNote), false, "rich-text notes do not inline-edit plain text");
-assert.equal(L.editable("x", richNote), true);
-assert.equal(L.editable("name", penStroke, sch), false, "ink pen strokes cannot have Pen stroke overwritten via name");
-assert.equal(L.editable("name", highlightStroke, sch), false, "ink highlight strokes cannot have Highlight overwritten via name");
-assert.equal(L.editable("name", {kind: "textframe", math: true, text: "x=1"}), false);
-assert.equal(L.editable("name", {kind: "textframe", widget: {type: "todo"}, text: "todo"}), false);
-assert.equal(L.editable("name", {kind: "textframe", calculation: {languageVersion: 1}, text: "a=1"}), false);
-assert.equal(L.editable("name", {kind: "textframe", sticky: {colour: "amber"}, text: "sticky"}), false);
-assert.equal(L.editable("name", {kind: "textframe", callout: {colour: "blue"}, text: "callout"}), false);
-assert.equal(L.editable("name", {kind: "textframe", sketch: true, text: "sketch"}), false);
-
-assert.equal(L.editable("x", busEntry), true);
-assert.equal(L.editable("y", busEntry), true);
-assert.equal(L.editable("rotation", busEntry, sch), true);
-assert.equal(L.editable("name", busEntry), false);
-
-assert.equal(L.editable("x", noErc), true);
-assert.equal(L.editable("y", noErc), true);
-assert.equal(L.editable("name", noErc), false);
-assert.equal(L.editable("rotation", noErc), false);
-
-assert.equal(L.editable("name", graphic, sch), false);
-assert.equal(L.editable("x", graphic, sch), false);
-assert.equal(L.editable("rotation", graphic, sch), false);
-assert.equal(L.editable("layer", graphic, sch), false);
-
-assert.equal(L.editable("x", image, sch), true);
-assert.equal(L.editable("y", image, sch), true);
-assert.equal(L.editable("rotation", image, sch), false, "inline-data image is not rotatable");
-assert.equal(L.editable("rotation", assetImage, sch), true, "asset-backed image is rotatable");
-assert.equal(L.editable("name", image, sch), false);
-
-assert.equal(L.editable("name", imageMarkup, sch), false);
-assert.equal(L.editable("x", imageMarkup, sch), false);
-assert.equal(L.editable("rotation", imageMarkup, sch), false);
+// 4. Editability checks (incl. rich textframes, ink strokes, graphics, images, pcb:true gating).
+const checkEdit = (item, doc, cases) => { for (const [f, ok] of cases) assert.equal(L.editable(f, item, doc), ok, `${item.kind}.${f}`); };
+checkEdit(textStr, sch, [["name", true], ["x", true], ["y", true], ["rotation", true], ["value", false], ["layer", false], ["size", false]]);
+checkEdit(textFrame, undefined, [["name", true], ["x", true], ["y", true], ["rotation", false]]);
+checkEdit(note, undefined, [["name", true], ["x", true], ["y", true], ["rotation", false]]);
+checkEdit(richNote, undefined, [["name", false], ["x", true]]);
+checkEdit(busEntry, sch, [["x", true], ["y", true], ["rotation", true], ["name", false]]);
+checkEdit(noErc, undefined, [["x", true], ["y", true], ["name", false], ["rotation", false]]);
+checkEdit(graphic, sch, [["name", false], ["x", false], ["rotation", false], ["layer", false]]);
+checkEdit(image, sch, [["x", true], ["y", true], ["rotation", false], ["name", false]]);
+checkEdit(assetImage, sch, [["rotation", true]]);
+checkEdit(imageMarkup, sch, [["name", false], ["x", false], ["rotation", false]]);
+for (const special of [
+  penStroke, highlightStroke,
+  {kind: "textframe", math: true, text: "x=1"}, {kind: "textframe", widget: {type: "todo"}, text: "todo"},
+  {kind: "textframe", calculation: {languageVersion: 1}, text: "a=1"}, {kind: "textframe", sticky: {colour: "amber"}, text: "sticky"},
+  {kind: "textframe", callout: {colour: "blue"}, text: "callout"}, {kind: "textframe", sketch: true, text: "sketch"}
+]) assert.equal(L.editable("name", special, sch), false);
 
 // 5. Inline / bulk edits via apply().
 const touched = new Set();
-let res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, richNote.id, penStroke.id, highlightStroke.id, busEntry.id, noErc.id, graphic.id, image.id, imageMarkup.id], "name", "Updated", {touched});
-assert.deepEqual({changed: res.changed, skipped: res.skipped, errors: res.errors}, {changed: 3, skipped: 8, errors: []});
-assert.equal(textStr.text, "Updated");
-assert.equal(textFrame.text, "Updated");
-assert.equal(note.text, "Updated");
-assert.equal(richNote.text, "Rich note");
-assert.equal(penStroke.text, "Pen stroke");
-assert.equal(highlightStroke.text, "Highlight");
+let res = L.apply(sch, defs, [textStr, textFrame, note, richNote, penStroke, highlightStroke, busEntry, noErc, graphic, image, imageMarkup].map(x => x.id), "name", "Updated", {touched});
+assert.deepEqual(res, {changed: 3, skipped: 8, errors: []});
+assert.deepEqual([textStr.text, textFrame.text, note.text, richNote.text, penStroke.text, highlightStroke.text], ["Updated", "Updated", "Updated", "Rich note", "Pen stroke", "Highlight"]);
 assert.ok(touched.has(textStr) && touched.has(textFrame) && touched.has(note) && !touched.has(richNote) && !touched.has(penStroke) && !touched.has(highlightStroke));
 
-// PCB-only fields cannot be applied on schematic docs even via headless apply().
-res = L.apply(sch, defs, [textStr.id], "layer", "Top");
-assert.equal(res.changed, 0);
-assert.equal(res.errors.length, 1);
-assert.equal(textStr.layer, undefined);
-res = L.apply(sch, defs, [textStr.id], "size", "2mm");
-assert.equal(res.changed, 0);
-assert.equal(res.errors.length, 1);
-assert.equal(textStr.size, undefined);
-
-// Frame titles are capped at 300 chars by model validation.
+for (const [f, val, prop] of [["layer", "Top", "layer"], ["size", "2mm", "size"]]) {
+  res = L.apply(sch, defs, [textStr.id], f, val);
+  assert.ok(res.changed === 0 && res.errors.length === 1 && textStr[prop] === undefined);
+}
 res = L.apply(sch, defs, [orgFrame.id], "name", "x".repeat(301));
-assert.equal(res.changed, 0);
-assert.equal(res.skipped, 1);
-assert.equal(orgFrame.text, "Power Supply");
-
-// Empty name is rejected.
+assert.deepEqual([res.changed, res.skipped, orgFrame.text], [0, 1, "Power Supply"]);
 res = L.apply(sch, defs, [textStr.id], "name", "   ");
-assert.equal(res.changed, 0);
-assert.match(res.errors[0], /Enter a designator or text/);
+assert.ok(res.changed === 0 && /Enter a designator or text/.test(res.errors[0]));
 
-// Coordinate edits in mil and mm across placed schematic kinds (including image; graphic/imageMarkup skipped).
-res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, busEntry.id, noErc.id, image.id, graphic.id, imageMarkup.id], "x", "100mil", {unit: "mm"});
-assert.deepEqual({changed: res.changed, skipped: res.skipped, errors: res.errors}, {changed: 6, skipped: 2, errors: []});
-for (const item of [textStr, textFrame, note, busEntry, noErc, image]) assert.equal(item.x, 2.54);
-assert.equal(graphic.x, undefined);
-assert.equal(imageMarkup.x, undefined);
+const movable = [textStr, textFrame, note, busEntry, noErc, image];
+res = L.apply(sch, defs, [...movable, graphic, imageMarkup].map(x => x.id), "x", "100mil", {unit: "mm"});
+assert.deepEqual(res, {changed: 6, skipped: 2, errors: []});
+assert.ok(movable.every(i => i.x === 2.54) && graphic.x === undefined && imageMarkup.x === undefined);
+assert.equal(L.apply(sch, defs, movable.map(x => x.id), "y", "12.5", {unit: "mm"}).changed, 6);
+assert.ok(movable.every(i => i.y === 12.5));
 
-res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, busEntry.id, noErc.id, image.id], "y", "12.5", {unit: "mm"});
-assert.equal(res.changed, 6);
-for (const item of [textStr, textFrame, note, busEntry, noErc, image]) assert.equal(item.y, 12.5);
-
-// Rotation edits on schematics require 90° steps and only affect canvas-rotatable objects (text strings, bus entries, asset images).
 res = L.apply(sch, defs, [busEntry.id, assetImage.id], "rotation", "30");
-assert.equal(res.changed, 0);
-assert.match(res.errors[0], /90°/);
-assert.equal(busEntry.angle, 180);
-assert.equal(assetImage.angle, 90);
-
-res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, busEntry.id, noErc.id, image.id, assetImage.id, graphic.id, imageMarkup.id], "rotation", "-90°");
-assert.deepEqual({changed: res.changed, skipped: res.skipped, errors: res.errors}, {changed: 3, skipped: 6, errors: []});
-assert.equal(textStr.angle, 270);
-assert.equal(busEntry.angle, 270);
-assert.equal(assetImage.angle, 270);
-assert.equal(image.angle, 90, "inline-data image rotation is untouched");
-
-// Updated schematic still passes full model validation.
+assert.ok(res.changed === 0 && /90°/.test(res.errors[0]) && busEntry.angle === 180 && assetImage.angle === 90);
+res = L.apply(sch, defs, [textStr, textFrame, note, busEntry, noErc, image, assetImage, graphic, imageMarkup].map(x => x.id), "rotation", "-90°");
+assert.deepEqual(res, {changed: 3, skipped: 6, errors: []});
+assert.deepEqual([textStr.angle, busEntry.angle, assetImage.angle, image.angle], [270, 270, 270, 90]);
 A.validate(project);
 
 // 6. PCB List behavior for label items remains intact.
 const pcbLabel = {id: A.id(), kind: "label", x: 1, y: 2, text: "PCB", layer: "Silk", size: 1.5, angle: 0};
 pcb.items.push(pcbLabel);
 const pcbRows = L.rows(pcb, defs, {ids: [pcbLabel.id]});
-assert.equal(pcbRows.length, 1);
-assert.equal(pcbRows[0].cells.kind, "Text");
-assert.equal(pcbRows[0].cells.layer, "Silk");
-assert.equal(pcbRows[0].cells.size, 1.5);
-assert.equal(L.editable("layer", pcbLabel, pcb), true);
-assert.equal(L.editable("size", pcbLabel, pcb), true);
+assert.deepEqual([pcbRows.length, pcbRows[0].cells.kind, pcbRows[0].cells.layer, pcbRows[0].cells.size], [1, "Text", "Silk", 1.5]);
+assert.ok(L.editable("layer", pcbLabel, pcb) && L.editable("size", pcbLabel, pcb));
 assert.equal(L.apply(pcb, defs, [pcbLabel.id], "size", "2mm").changed, 1);
-assert.equal(pcbLabel.size, 2);
-assert.equal(L.apply(pcb, defs, [pcbLabel.id], "rotation", "45").changed, 1, "PCB text allows arbitrary rotation");
-assert.equal(pcbLabel.angle, 45);
+assert.equal(L.apply(pcb, defs, [pcbLabel.id], "rotation", "45").changed, 1);
+assert.deepEqual([pcbLabel.size, pcbLabel.angle], [2, 45]);
 
 // 7. FIELDS_FOR and columns() hide pcb:true columns on schematic sheets.
-assert.ok(L.FIELDS_FOR("image").includes("rotation"));
-assert.ok(!L.FIELDS_FOR("graphic").includes("rotation"));
-assert.ok(!L.FIELDS_FOR("imageMarkup").includes("rotation"));
+assert.ok(L.FIELDS_FOR("image").includes("rotation") && !L.FIELDS_FOR("graphic").includes("rotation") && !L.FIELDS_FOR("imageMarkup").includes("rotation"));
 L.attach({doc: () => sch, registerAction() {}, on() {}});
 const schCols = L.columns().map(f => f.key);
-assert.ok(!schCols.some(k => L.FIELDS.find(f => f.key === k)?.pcb), "SCH host hides board-only columns");
+assert.ok(!schCols.some(k => L.FIELDS.find(f => f.key === k)?.pcb));
 for (const k of ["kind", "name", "value", "schNet", "libRef", "footprint", "io", "style", "x", "y", "w", "h", "lineWidth", "schSize", "rotation", "mirrored", "componentKind", "netClass", "locked"])
-  assert.ok(schCols.includes(k), "SCH List exposes column " + k);
-assert.ok(L.columns("image").some(f => f.key === "rotation"));
-assert.ok(!L.columns("graphic").some(f => f.key === "rotation"));
-assert.ok(!L.columns("imageMarkup").some(f => f.key === "rotation"));
+  assert.ok(schCols.includes(k), "SCH List exposes " + k);
+assert.ok(L.columns("image").some(f => f.key === "rotation") && !L.columns("graphic").some(f => f.key === "rotation") && !L.columns("imageMarkup").some(f => f.key === "rotation"));
 L.attach({doc: () => pcb, registerAction() {}, on() {}});
-assert.ok(L.columns().some(f => f.pcb), "PCB host shows board-only columns");
-assert.ok(!L.columns().some(f => f.sch), "PCB host hides schematic-only columns");
+assert.ok(L.columns().some(f => f.pcb) && !L.columns().some(f => f.sch));
 
 // 8. Selection inspector byKind bucketing and IsText / fromItem rich-textframe exclusion.
 {
@@ -289,17 +141,83 @@ assert.ok(!L.columns().some(f => f.sch), "PCB host hides schematic-only columns"
   assert.deepEqual(sf.byKind.get("note").map(i => i.id).sort(), [note.id, penStroke.id].sort());
   const isTextIds = new Set(WaffleQuery.run(project, sch, "IsText").ids);
   assert.ok(isTextIds.has(textStr.id) && isTextIds.has(textFrame.id) && isTextIds.has(note.id));
-  assert.ok(!isTextIds.has(richNote.id) && !isTextIds.has(penStroke.id) && !isTextIds.has(highlightStroke.id), "IsText excludes rich textframes");
-  assert.equal(WaffleQuery.fromItem(sch, textFrame, {project}), "IsText");
-  assert.equal(WaffleQuery.fromItem(sch, richNote, {project}), "All");
+  assert.ok(!isTextIds.has(richNote.id) && !isTextIds.has(penStroke.id) && !isTextIds.has(highlightStroke.id));
+  assert.deepEqual([WaffleQuery.fromItem(sch, textFrame, {project}), WaffleQuery.fromItem(sch, richNote, {project})], ["IsText", "All"]);
   const rmIsText = WaffleQuery.ruleMatcher("IsText"), rmTf = WaffleQuery.ruleMatcher("Kind = 'textframe'"), rmNote = WaffleQuery.ruleMatcher("Kind = 'note'");
-  assert.equal(rmIsText(textFrame), true);
-  assert.equal(rmIsText(note), true);
-  assert.equal(rmIsText(richNote), false, "ruleMatcher(IsText) excludes rich textframes");
-  assert.equal(rmIsText(penStroke), false, "ruleMatcher(IsText) excludes ink textframes");
-  assert.equal(rmTf(richNote), false, "ruleMatcher(Kind = 'textframe') excludes rich textframes");
-  assert.equal(rmNote(richNote), true, "ruleMatcher(Kind = 'note') matches rich notes");
+  assert.deepEqual([rmIsText(textFrame), rmIsText(note), rmIsText(richNote), rmIsText(penStroke), rmTf(richNote), rmNote(richNote)], [true, true, false, false, false, true]);
   assert.deepEqual(WaffleQuery.run(project, sch, "Kind = 'imagemarkup'").ids, [imageMarkup.id]);
+}
+
+// 9. Regression: polygon blanket X/Y apply uses points[0] (matching read) even if item.x/y differ.
+{
+  const poly = {id: A.id(), kind: "blanket", points: [[10, 20], [30, 20], [30, 35], [10, 35]], text: "P"};
+  sch.items.push(poly);
+  const row = L.rows(sch, defs, {ids: [poly.id]})[0];
+  assert.deepEqual([row.cells.x, row.cells.y], [10, 20]);
+  assert.equal(L.apply(sch, defs, [poly.id], "x", "10").changed, 1);
+  assert.deepEqual(poly.points[0], [10, 20], "setting X to displayed points[0][0] is a no-op");
+  assert.equal(L.apply(sch, defs, [poly.id], "x", "15").changed, 1);
+  assert.equal(L.apply(sch, defs, [poly.id], "y", "25").changed, 1);
+  assert.deepEqual(poly.points[0], [15, 25]);
+  assert.deepEqual(poly.points[2], [35, 40]);
+}
+
+// 10. Regression: read-only message names row.item kind ("Note") and Shift+Tab never drops activeC below 0.
+{
+  const prev = {doc: globalThis.document, ui: globalThis.WaffleUI, sc: globalThis.WaffleShortcut, wt: globalThis.WaffleWindowedTable, opt: globalThis.Option};
+  const mkNode = tag => Object.assign(miniNode(tag), {
+    closest(sel) {
+      const m = sel === "tr[data-r]" ? x => x.tag === "tr" && x.dataset.r != null : sel === "td[data-c]" ? x => x.tag === "td" && x.dataset.c != null : () => false;
+      for (let cur = this; cur; cur = cur.parentNode) if (m(cur)) return cur;
+      return null;
+    },
+    querySelector(sel) {
+      const m = /tr\[data-r="(\d+)"\] td\[data-c="(\d+)"\]/.exec(sel);
+      return m ? this.children.find(c => c.dataset?.r === m[1])?.children.find(c => c.dataset?.c === m[2]) || null : null;
+    }
+  });
+  let tbody = null, infos = [];
+  globalThis.Option = function(t, v) { return {text: t, value: v ?? t}; };
+  globalThis.document = {createElement: mkNode, body: mkNode("body"), querySelector: () => null, querySelectorAll: () => []};
+  globalThis.WaffleUI = {searchField: i => i, nativeButton: () => mkNode("button")};
+  globalThis.WaffleShortcut = {render: t => t};
+  globalThis.WaffleWindowedTable = (_sc, tb, _cc, p) => {
+    tbody = tb;
+    return {
+      refresh(rows) {
+        if (!Array.isArray(rows)) return;
+        tb.replaceChildren();
+        rows.forEach((r, i) => { const tr = mkNode("tr"); tr.dataset.r = String(i); p(tr, r, i); tb.append(tr); });
+      }, scrollTo() {}
+    };
+  };
+  try {
+    L.attach({
+      project: () => project, doc: () => sch, defs: () => defs, units: () => "mm", revision: () => 1,
+      selection: () => new Set([note.id]), select() {}, canvas: () => ({focus() {}}),
+      registerAction() {}, on() {}, info: m => infos.push(m), edit: fn => fn()
+    });
+    L.open({scope: "all", kind: "note"});
+    // Double-click col 0 ("kind", read-only) on a Note row -> reports "Note", not "Text Frame"
+    const td0 = tbody.querySelector('tr[data-r="0"] td[data-c="0"]');
+    tbody.emit("dblclick", {target: td0});
+    assert.ok(infos.at(-1).includes("read-only for Note."), "got: " + infos.at(-1));
+    // Double-click col 1 ("name"), commit with Shift+Tab -> moves to col 0 (clamped >= 0), second dblclick works cleanly
+    const td1 = tbody.querySelector('tr[data-r="0"] td[data-c="1"]');
+    tbody.emit("dblclick", {target: td1});
+    const inp = td1.children[0];
+    inp.value = "Updated Note";
+    inp.emit("keydown", {key: "Tab", shiftKey: true, preventDefault() {}, stopPropagation() {}});
+    assert.equal(note.text, "Updated Note");
+    assert.equal(tbody.children[0].children[0].id, "pl-active-cell", "Shift+Tab lands on col 0");
+    // Re-entering edit on col 0 reports "Note" (row.item) cleanly
+    tbody.emit("dblclick", {target: tbody.querySelector('tr[data-r="0"] td[data-c="0"]')});
+    assert.ok(infos.at(-1).includes("read-only for Note."));
+    L.toggle(false);
+  } finally {
+    globalThis.document = prev.doc; globalThis.WaffleUI = prev.ui; globalThis.WaffleShortcut = prev.sc;
+    globalThis.WaffleWindowedTable = prev.wt; globalThis.Option = prev.opt;
+  }
 }
 
 console.log("PASS sch-list: schematic text strings, text frames, notes, bus entries and No-ERC markers");

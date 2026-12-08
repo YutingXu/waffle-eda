@@ -698,21 +698,22 @@ globalThis.WaffleLibraryStore = (() => {
     return {file, component, model, text, pinMap};
   }
 
+  function findModelEntry(def, type) {
+    const list = Array.isArray(def.models) ? def.models : [];
+    const match = m => obj(m) && String(m.type || "").toLowerCase() === type;
+    return list.find(m => match(m) && m.current) || list.find(match) || null;
+  }
+
   function readSpiceModel(def) {
     if (!obj(def)) return null;
     if (def.spiceModel != null) return normalizeSpiceModel(def.spiceModel);
-    const list = Array.isArray(def.models) ? def.models : [];
-    const sim = list.find(m => obj(m) && /^sim$/i.test(m.type || "") && m.current) || list.find(m => obj(m) && /^sim$/i.test(m.type || ""));
+    const sim = findModelEntry(def, "sim");
     if (!sim) return null;
-    const p = obj(sim.parameters) ? sim.parameters : {};
-    const file = p.file || sim.dataFiles?.[0]?.entity || "";
+    const p = obj(sim.parameters) ? sim.parameters : {}, file = p.file || sim.dataFiles?.[0]?.entity || "";
     return normalizeSpiceModel({
       name: sim.name || p.name || p.subckt || "",
       kind: p.kind || (p.subckt || /\.ckt$/i.test(file) || /\.subckt\b/i.test(sim.text || "") ? "subckt" : /\.mdl$/i.test(file) || /\.model\b/i.test(sim.text || "") ? "model" : ""),
-      subckt: p.subckt || "",
-      modelText: p.modelText || p.text || sim.text || "",
-      file,
-      pinMap: sim.pinMap || {},
+      subckt: p.subckt || "", modelText: p.modelText || p.text || sim.text || "", file, pinMap: sim.pinMap || {},
       pinTies: p.pinTies, dialect: p.dialect, sha256: p.sha256, modelRef: p.modelRef, units: p.units
     });
   }
@@ -720,17 +721,13 @@ globalThis.WaffleLibraryStore = (() => {
   function readIbisModel(def) {
     if (!obj(def)) return null;
     if (def.ibisModel != null) return normalizeIbisModel(def.ibisModel);
-    const list = Array.isArray(def.models) ? def.models : [];
-    const si = list.find(m => obj(m) && /^si$/i.test(m.type || "") && m.current) || list.find(m => obj(m) && /^si$/i.test(m.type || ""));
+    const si = findModelEntry(def, "si");
     if (!si) return null;
-    const p = obj(si.parameters) ? si.parameters : {};
-    const file = p.file || si.dataFiles?.[0]?.entity || "";
+    const p = obj(si.parameters) ? si.parameters : {}, file = p.file || si.dataFiles?.[0]?.entity || "";
     return normalizeIbisModel({
-      file,
-      component: p.component || "",
+      file, component: p.component || "",
       model: p.model || (!p.component && si.name && si.name !== file ? si.name : ""),
-      text: p.text || si.text || "",
-      pinMap: si.pinMap || {}
+      text: p.text || si.text || "", pinMap: si.pinMap || {}
     });
   }
 
@@ -780,31 +777,15 @@ globalThis.WaffleLibraryStore = (() => {
     if (rest.length) def.models = rest; else delete def.models;
   }
 
-  function setSpiceModel(def, spec) {
+  function setModel(def, prop, type, spec, normalize, buildEntry) {
     if (!obj(def)) return def;
-    const norm = normalizeSpiceModel(spec);
-    if (norm) {
-      def.spiceModel = norm;
-      upsertModelEntry(def, "SIM", buildSimModelEntry(norm));
-    } else {
-      delete def.spiceModel;
-      upsertModelEntry(def, "SIM", null);
-    }
+    const norm = normalize(spec);
+    if (norm) { def[prop] = norm; upsertModelEntry(def, type, buildEntry(norm)); }
+    else { delete def[prop]; upsertModelEntry(def, type, null); }
     return def;
   }
-
-  function setIbisModel(def, spec) {
-    if (!obj(def)) return def;
-    const norm = normalizeIbisModel(spec);
-    if (norm) {
-      def.ibisModel = norm;
-      upsertModelEntry(def, "SI", buildSiModelEntry(norm));
-    } else {
-      delete def.ibisModel;
-      upsertModelEntry(def, "SI", null);
-    }
-    return def;
-  }
+  const setSpiceModel = (def, spec) => setModel(def, "spiceModel", "SIM", spec, normalizeSpiceModel, buildSimModelEntry);
+  const setIbisModel = (def, spec) => setModel(def, "ibisModel", "SI", spec, normalizeIbisModel, buildSiModelEntry);
 
   function syncDefModels(def) {
     if (!obj(def)) return def;
@@ -890,19 +871,17 @@ globalThis.WaffleLibraryStore = (() => {
   }
 
   function validateModelPinMap(def, kind = "spice") {
-    const pins = uniqueSymbolPins(def?.symbol?.pins);
-    const pinSet = new Set(pins.map(p => String(p.number)));
+    const pins = uniqueSymbolPins(def?.symbol?.pins), pinSet = new Set(pins.map(p => String(p.number)));
     const errors = [], warnings = [], unknownPins = [], duplicatePorts = [], unmappedPorts = [], unmappedPins = [];
+    const model = kind === "spice" ? readSpiceModel(def) : readIbisModel(def);
+    if (!model) return {ok: true, mapped: 0, total: pins.length, unmappedPins: pins.map(p => String(p.number)), unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
+    const pm = model.pinMap || {};
+    let mapped = 0;
     if (kind === "spice") {
-      const sp = readSpiceModel(def);
-      if (!sp) return {ok: true, mapped: 0, total: pins.length, unmappedPins: pins.map(p => String(p.number)), unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
-      const pm = sp.pinMap || {};
-      const parsed = sp.modelText ? parseSpiceText(sp.modelText) : {subckts: [], models: []};
-      const subName = (sp.subckt || sp.name || "").toUpperCase();
-      const sub = sp.kind === "subckt" ? parsed.subckts.find(s => s.name.toUpperCase() === subName) || parsed.firstSubckt : null;
-      const ports = sub ? sub.ports : [];
-      const portUse = new Map();
-      let mapped = 0;
+      const parsed = model.modelText ? parseSpiceText(model.modelText) : {subckts: [], models: []};
+      const subName = (model.subckt || model.name || "").toUpperCase();
+      const sub = model.kind === "subckt" ? parsed.subckts.find(s => s.name.toUpperCase() === subName) || parsed.firstSubckt : null;
+      const ports = sub ? sub.ports : [], portUse = new Map();
       for (const [pinNum, node] of Object.entries(pm)) {
         if (!pinSet.has(pinNum)) { unknownPins.push(pinNum); errors.push("SPICE pin map references unknown symbol pin " + pinNum + "."); continue; }
         mapped++;
@@ -911,8 +890,7 @@ globalThis.WaffleLibraryStore = (() => {
         else portUse.set(nk, pinNum);
       }
       if (ports.length) {
-        const mappedNorms = new Set(Object.values(pm).map(normTok));
-        const tiedNorms = new Set(Object.keys(sp.pinTies || {}).map(normTok));
+        const mappedNorms = new Set(Object.values(pm).map(normTok)), tiedNorms = new Set(Object.keys(model.pinTies || {}).map(normTok));
         ports.forEach((port, idx) => {
           const pn = normTok(port), pos = String(idx + 1);
           if (!mappedNorms.has(pn) && !mappedNorms.has(pos) && !tiedNorms.has(pn) && !tiedNorms.has(pos)) {
@@ -928,34 +906,30 @@ globalThis.WaffleLibraryStore = (() => {
           if (ports.length || Object.keys(pm).length) warnings.push("Symbol pin " + num + (p.name ? " (" + p.name + ")" : "") + " is not mapped in the SPICE model.");
         }
       }
-      return {ok: !errors.length, mapped, total: pins.length, unmappedPins, unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
-    }
-    const ib = readIbisModel(def);
-    if (!ib) return {ok: true, mapped: 0, total: pins.length, unmappedPins: pins.map(p => String(p.number)), unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
-    const pm = ib.pinMap || {};
-    const parsed = ib.text ? parseIbisText(ib.text) : null;
-    const comp = parsed ? (parsed.components.find(c => ib.component && c.name.toLowerCase() === ib.component.toLowerCase()) || parsed.components[0]) : null;
-    if (parsed && ib.component && !parsed.components.some(c => c.name.toLowerCase() === ib.component.toLowerCase())) {
-      errors.push("IBIS component " + ib.component + " was not found in the IBIS text.");
-    }
-    const validTargets = new Set([
-      ...(comp ? comp.pins.map(p => normTok(p.pin)) : []),
-      ...(parsed ? parsed.models.map(normTok) : []),
-      ...(parsed ? parsed.selectors.map(normTok) : [])
-    ]);
-    let mapped = 0;
-    for (const [pinNum, target] of Object.entries(pm)) {
-      if (!pinSet.has(pinNum)) { unknownPins.push(pinNum); errors.push("IBIS pin map references unknown symbol pin " + pinNum + "."); continue; }
-      mapped++;
-      if (parsed && validTargets.size && !validTargets.has(normTok(target))) {
-        warnings.push("IBIS mapping for pin " + pinNum + " (" + target + ") does not match a pin or model in the IBIS text.");
+    } else {
+      const parsed = model.text ? parseIbisText(model.text) : null;
+      const comp = parsed ? (parsed.components.find(c => model.component && c.name.toLowerCase() === model.component.toLowerCase()) || parsed.components[0]) : null;
+      if (parsed && model.component && !parsed.components.some(c => c.name.toLowerCase() === model.component.toLowerCase())) {
+        errors.push("IBIS component " + model.component + " was not found in the IBIS text.");
       }
-    }
-    for (const p of pins) {
-      const num = String(p.number);
-      if (!Object.hasOwn(pm, num) && !p.noConnect && p.electrical !== 7) {
-        unmappedPins.push(num);
-        if (Object.keys(pm).length) warnings.push("Signal pin " + num + (p.name ? " (" + p.name + ")" : "") + " has no IBIS pin mapping.");
+      const validTargets = new Set([
+        ...(comp ? comp.pins.map(p => normTok(p.pin)) : []),
+        ...(parsed ? parsed.models.map(normTok) : []),
+        ...(parsed ? parsed.selectors.map(normTok) : [])
+      ]);
+      for (const [pinNum, target] of Object.entries(pm)) {
+        if (!pinSet.has(pinNum)) { unknownPins.push(pinNum); errors.push("IBIS pin map references unknown symbol pin " + pinNum + "."); continue; }
+        mapped++;
+        if (parsed && validTargets.size && !validTargets.has(normTok(target))) {
+          warnings.push("IBIS mapping for pin " + pinNum + " (" + target + ") does not match a pin or model in the IBIS text.");
+        }
+      }
+      for (const p of pins) {
+        const num = String(p.number);
+        if (!Object.hasOwn(pm, num) && !p.noConnect && p.electrical !== 7) {
+          unmappedPins.push(num);
+          if (Object.keys(pm).length) warnings.push("Signal pin " + num + (p.name ? " (" + p.name + ")" : "") + " has no IBIS pin mapping.");
+        }
       }
     }
     return {ok: !errors.length, mapped, total: pins.length, unmappedPins, unmappedPorts, duplicatePorts, unknownPins, errors, warnings};

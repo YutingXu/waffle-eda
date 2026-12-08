@@ -3,13 +3,15 @@
 // schplace integration patches (model.js world() honours part.mirror; sch-objects.js keeps
 // the tool armed without a dialog and exposes the floating object).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {load, defsOf: defsFor} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, P = WaffleSchPlace;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r"), C = WaffleParts.catalogue.find(d => d.id === "std-c");
-const defsFor = p => new Map(p.library.map(d => [d.id, d]));
 function blank() {const p = A.project("SCH", WaffleParts.catalogue); return {p, sch:p.documents[0]};}
 const pinAt = (part, def, n) => A.pins(part, def, "schematic").find(q => q.number === String(n)).at.map(v => +v.toFixed(4));
 const near = (a, b, msg) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, msg + ": " + JSON.stringify(a) + " vs " + JSON.stringify(b));
+const putPart = (p, sch, def, pt, angle) => { const part = P.decorate(A.instantiate(p, def, pt, angle), def, p, sch); sch.items.push(part); return part; };
+const mkPart = (def, ref, x, y, extra) => ({id: A.id(), kind: "part", def: def.id || def, ref, value: def.value || "", link: A.id(), x, y, angle: 0, pinNets: {}, ...extra});
 
 // 1. Names step on their trailing number; buses and plain names stay.
 {
@@ -352,95 +354,78 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   P.setPrefs({autoIncrement:true, step:1});
 
   // 10a. Sequential clicks complete U1A -> U1B -> U2A, sharing link and value within each package.
+  const ghostTuple = (def, proj, doc) => { const g = P.ghostPart(def, proj, doc); return [g.ref, g.unit, A.gateLabel({...g, def: def.id}, def).ref]; };
   P.beginPart(dual);
-  const g1 = P.ghostPart(dual, p, sch);
-  assert.deepEqual([g1.ref, g1.unit, A.gateLabel({...g1, def:dual.id}, dual).ref], ["U1", 1, "U1A"]);
-  const u1a = P.decorate(A.instantiate(p, dual, [10, 10]), dual, p, sch); sch.items.push(u1a);
-  const g2 = P.ghostPart(dual, p, sch);
-  assert.deepEqual([g2.ref, g2.unit, A.gateLabel({...g2, def:dual.id}, dual).ref], ["U1", 2, "U1B"]);
-  const u1b = P.decorate(A.instantiate(p, dual, [30, 10]), dual, p, sch); sch.items.push(u1b);
+  assert.deepEqual(ghostTuple(dual, p, sch), ["U1", 1, "U1A"]);
+  const u1a = putPart(p, sch, dual, [10, 10]);
+  assert.deepEqual(ghostTuple(dual, p, sch), ["U1", 2, "U1B"]);
+  const u1b = putPart(p, sch, dual, [30, 10]);
   assert.equal(u1b.link, u1a.link, "completed gate shares package link");
   assert.equal(u1b.value, u1a.value, "completed gate keeps package comment");
-  const g3 = P.ghostPart(dual, p, sch);
-  assert.deepEqual([g3.ref, g3.unit, A.gateLabel({...g3, def:dual.id}, dual).ref], ["U2", 1, "U2A"], "full U1 is skipped");
-  const u2a = P.decorate(A.instantiate(p, dual, [50, 10]), dual, p, sch); sch.items.push(u2a);
+  assert.deepEqual(ghostTuple(dual, p, sch), ["U2", 1, "U2A"], "full U1 is skipped");
+  const u2a = putPart(p, sch, dual, [50, 10]);
   assert.notEqual(u2a.link, u1a.link, "new package gets a new component link");
 
   // 10b. Single-part components still increment normally without setting unit.
   P.beginPart(R);
-  const r1 = P.decorate(A.instantiate(p, R, [0, 30]), R, p, sch); sch.items.push(r1);
-  const r2 = P.decorate(A.instantiate(p, R, [10, 30]), R, p, sch); sch.items.push(r2);
+  const r1 = putPart(p, sch, R, [0, 30]), r2 = putPart(p, sch, R, [10, 30]);
   assert.deepEqual([r1.ref, r1.unit, r2.ref, r2.unit], ["R1", undefined, "R2", undefined]);
 
   // 10c. Does NOT auto-join pre-existing incomplete packages on the same or other sheets;
   // skips incompatible / colliding / PCB-only refs and starts a fresh package for the current run.
-  const {p:p2, sch:s2} = blank();
+  const {p: p2, sch: s2} = blank();
   const s3 = A.sheet("schematic", "Sheet2"), pcb = A.sheet("pcb", "Board");
   p2.documents.push(s3, pcb);
   p2.library.push(dual, quad, otherU);
   // U1 is another definition; U2 has a duplicate-unit collision; U3 is PCB-only;
   // U4 has units 1 and 3 on Sheet1; U5 has unit 1 on Sheet2.
   s2.items.push(
-    {id:A.id(), kind:"part", def:otherU.id, ref:"U1", value:"STM32", link:"l-u1", x:0, y:0, angle:0, pinNets:{}},
-    {id:A.id(), kind:"part", def:quad.id, ref:"U2", unit:1, value:"74HC00", link:"l-u2", x:10, y:0, angle:0, pinNets:{}},
-    {id:A.id(), kind:"part", def:quad.id, ref:"U2", unit:1, value:"74HC00", link:"l-u2", x:20, y:0, angle:0, pinNets:{}},
-    {id:A.id(), kind:"part", def:quad.id, ref:"U4", unit:1, value:"74HC00-custom", link:"l-u4", x:30, y:0, angle:0, pinNets:{}},
-    {id:A.id(), kind:"part", def:quad.id, ref:"U4", unit:3, value:"74HC00-custom", link:"l-u4", x:40, y:0, angle:0, pinNets:{}}
+    mkPart(otherU, "U1", 0, 0, {link: "l-u1"}),
+    mkPart(quad, "U2", 10, 0, {unit: 1, link: "l-u2"}),
+    mkPart(quad, "U2", 20, 0, {unit: 1, link: "l-u2"}),
+    mkPart(quad, "U4", 30, 0, {unit: 1, value: "74HC00-custom", link: "l-u4"}),
+    mkPart(quad, "U4", 40, 0, {unit: 3, value: "74HC00-custom", link: "l-u4"})
   );
-  s3.items.push({id:A.id(), kind:"part", def:quad.id, ref:"U5", unit:1, value:"74HC00-s2", link:"l-u5", x:0, y:0, angle:0, pinNets:{}});
+  s3.items.push(mkPart(quad, "U5", 0, 0, {unit: 1, value: "74HC00-s2", link: "l-u5"}));
   pcb.items.push(
-    {id:A.id(), kind:"part", def:otherU.id, ref:"U3", value:"STM32", link:"l-u3", x:0, y:0, angle:0, pinNets:{}},
-    {id:A.id(), kind:"part", def:quad.id, ref:"U4", value:"74HC00-custom", link:"l-u4", x:10, y:0, angle:0, pinNets:{}}
+    mkPart(otherU, "U3", 0, 0, {link: "l-u3"}),
+    mkPart(quad, "U4", 10, 0, {value: "74HC00-custom", link: "l-u4"})
   );
   P.beginPart(quad);
   // New placement run starts a fresh package (U6A -> U6B -> U6C -> U6D -> U7A) without stealing U4 or U5.
-  const q6a = P.decorate(A.instantiate(p2, quad, [50, 0]), quad, p2, s2); s2.items.push(q6a);
-  const q6b = P.decorate(A.instantiate(p2, quad, [60, 0]), quad, p2, s2); s2.items.push(q6b);
+  const q6a = putPart(p2, s2, quad, [50, 0]), q6b = putPart(p2, s2, quad, [60, 0]);
   assert.deepEqual([q6a.ref, q6a.unit, q6b.ref, q6b.unit, q6b.link], ["U6", 1, "U6", 2, q6a.link]);
   // Explicitly naming a gate designator ("U5B" or "U4B") joins that existing package and copies link/value.
-  P.beginPart(quad); P.setTemplate({ref:"U4B"});
-  const q4b = P.decorate(A.instantiate(p2, quad, [70, 0]), quad, p2, s2); s2.items.push(q4b);
+  P.beginPart(quad); P.setTemplate({ref: "U4B"});
+  const q4b = putPart(p2, s2, quad, [70, 0]), q4d = putPart(p2, s2, quad, [80, 0]);
   assert.deepEqual([q4b.ref, q4b.unit, q4b.link, q4b.value], ["U4", 2, "l-u4", "74HC00-custom"]);
-  const q4d = P.decorate(A.instantiate(p2, quad, [80, 0]), quad, p2, s2); s2.items.push(q4d);
   assert.deepEqual([q4d.ref, q4d.unit, q4d.link], ["U4", 4, "l-u4"]);
   // Explicitly naming U5B joins U5 on Sheet2, then continues U5C -> U5D -> U7A (skipping U6).
-  P.beginPart(quad); P.setTemplate({ref:"U5B"});
-  const q5b = P.decorate(A.instantiate(p2, quad, [90, 0]), quad, p2, s2); s2.items.push(q5b);
+  P.beginPart(quad); P.setTemplate({ref: "U5B"});
+  const q5b = putPart(p2, s2, quad, [90, 0]);
   assert.deepEqual([q5b.ref, q5b.unit, q5b.link, q5b.value], ["U5", 2, "l-u5", "74HC00-s2"]);
 
   // 10d. Typed template designators: numbered (U10, U20B) and prefix-only (IC, U).
-  P.beginPart(dual); P.setTemplate({ref:"U10"});
-  const t1 = P.decorate(A.instantiate(p2, dual, [0, 40]), dual, p2, s2); s2.items.push(t1);
-  const t2 = P.decorate(A.instantiate(p2, dual, [20, 40]), dual, p2, s2); s2.items.push(t2);
-  const t3 = P.decorate(A.instantiate(p2, dual, [40, 40]), dual, p2, s2); s2.items.push(t3);
-  assert.deepEqual([[t1.ref, t1.unit], [t2.ref, t2.unit], [t3.ref, t3.unit]], [["U10", 1], ["U10", 2], ["U11", 1]]);
-  P.beginPart(dual); P.setTemplate({ref:"U20B"});
-  const e1 = P.decorate(A.instantiate(p2, dual, [0, 60]), dual, p2, s2); s2.items.push(e1);
-  const e2 = P.decorate(A.instantiate(p2, dual, [20, 60]), dual, p2, s2); s2.items.push(e2);
-  assert.deepEqual([[e1.ref, e1.unit], [e2.ref, e2.unit]], [["U20", 2], ["U20", 1]]);
+  const runSeq = (def, ref, xs, y) => { P.beginPart(def); P.setTemplate({ref}); return xs.map(x => putPart(p2, s2, def, [x, y])); };
+  assert.deepEqual(runSeq(dual, "U10", [0, 20, 40], 40).map(x => [x.ref, x.unit]), [["U10", 1], ["U10", 2], ["U11", 1]]);
+  assert.deepEqual(runSeq(dual, "U20B", [0, 20], 60).map(x => [x.ref, x.unit]), [["U20", 2], ["U20", 1]]);
   // Prefix-only template ("IC", "U") appends "1" rather than leaving a bare unnumbered prefix.
-  P.beginPart(quad); P.setTemplate({ref:"IC"});
-  const ic1a = P.decorate(A.instantiate(p2, quad, [0, 80]), quad, p2, s2); s2.items.push(ic1a);
-  const ic1b = P.decorate(A.instantiate(p2, quad, [10, 80]), quad, p2, s2); s2.items.push(ic1b);
-  assert.deepEqual([[ic1a.ref, ic1a.unit], [ic1b.ref, ic1b.unit]], [["IC1", 1], ["IC1", 2]]);
-  P.beginPart(dual); P.setTemplate({ref:"U"});
-  const uNew = P.decorate(A.instantiate(p2, dual, [20, 80]), dual, p2, s2); s2.items.push(uNew);
+  assert.deepEqual(runSeq(quad, "IC", [0, 10], 80).map(x => [x.ref, x.unit]), [["IC1", 1], ["IC1", 2]]);
+  const [uNew] = runSeq(dual, "U", [20], 80);
   assert.ok(/^U\d+$/.test(uNew.ref), "prefix-only 'U' is numbered: " + uNew.ref);
 
   // 10e. Auto-increment off leaves ref as U? and unit unset for later annotation,
   // and keeps an explicit template like "U10B" unchanged across placements.
-  P.setPrefs({autoIncrement:false});
+  P.setPrefs({autoIncrement: false});
   P.beginPart(dual);
-  const offG = P.ghostPart(dual, p2, s2);
-  assert.equal(offG.ref, "U?"); assert.equal(offG.unit, undefined);
-  const offP = P.decorate(A.instantiate(p2, dual, [60, 60]), dual, p2, s2);
-  assert.equal(offP.ref, "U?"); assert.equal(offP.unit, undefined);
-  P.beginPart(dual); P.setTemplate({ref:"U10B"});
+  const offG = P.ghostPart(dual, p2, s2), offP = P.decorate(A.instantiate(p2, dual, [60, 60]), dual, p2, s2);
+  assert.deepEqual([offG.ref, offG.unit, offP.ref, offP.unit], ["U?", undefined, "U?", undefined]);
+  P.beginPart(dual); P.setTemplate({ref: "U10B"});
   const k1 = P.decorate(A.instantiate(p2, dual, [70, 60]), dual, p2, s2);
   const gAfter = P.ghostPart(dual, p2, s2);
   const k2 = P.decorate(A.instantiate(p2, dual, [80, 60]), dual, p2, s2);
   assert.deepEqual([[k1.ref, k1.unit], [gAfter.ref, gAfter.unit], [k2.ref, k2.unit]], [["U10", 2], ["U10", 2], ["U10", 2]]);
-  P.setPrefs({autoIncrement:true});
+  P.setPrefs({autoIncrement: true});
   A.validate(A.clone(p2));
 
   // 10f. Drop placement preserves nextRef numbering (even with auto-increment off) and

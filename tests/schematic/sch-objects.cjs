@@ -4,10 +4,10 @@
 // KiCad export and the placement tool state machine. Needs the sch-integration patches
 // (model.js connectivity and validation hooks).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {load, defsOf: defsFor} = require("./support/helpers.cjs");
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic"]);
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
-const defsFor = p => new Map(p.library.map(d => [d.id, d]));
 function blank(name = "SCH") {const p = A.project(name, WaffleParts.catalogue); return {p, sch:p.documents[0], pcb:p.documents[1]};}
 function place(doc, ref, x, y) {const part = {id:A.id(), kind:"part", def:R.id, ref, value:"10k", link:A.id(), x, y, angle:0, pinNets:{}}; doc.items.push(part); return part;}
 const pin = (part, n) => A.pins(part, R, "schematic").find(p => p.number === String(n)).at;
@@ -252,51 +252,36 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   // Properties · Entry side select reflows the entry and keeps attached wires & net connected.
   t = wired("left", 5.08);
   require(require("../support/app-source-paths.cjs").appFile("sch-object-inspector.js"));
-  const mkEl = (tag, text) => {
-    const node = {tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
-      append(...xs) { this.children.push(...xs); },
-      add(o) { this.options.push(o); },
-      setAttribute(k, v) { this.attrs[k] = v; }};
-    return node;
-  };
-  const oldOption = globalThis.Option;
-  globalThis.Option = function (text, value) { return {text, value}; };
-  const panel = mkEl("div"), edits = [];
-  try {
-    WaffleSchObjectInspector.inspector(panel, t.symbol,
-      {project: () => ({documents: [t.sch]}), doc: () => t.sch, defs: () => t.defs, unit: () => "mm", info() {},
-        edit: (fn, _label, touched) => { fn(); edits.push(typeof touched === "function" ? touched() : touched); }},
-      {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
-        field: () => mkEl("input"), descend() {}, grid: 2.54});
-  } finally { globalThis.Option = oldOption; }
-  const walk = n => [n, ...(n.children || []).flatMap(walk)];
-  const sideSel = walk(panel).find(n => n.attrs?.["aria-label"] === "Entry side");
+  const edits = [];
+  const {walk: walkNodes} = inspectSheet({documents: [t.sch]}, t.sch, t.defs, t.symbol, {
+    edit: (fn, _label, touched) => { fn(); edits.push(typeof touched === "function" ? touched() : touched); }
+  });
+  const sideSel = walkNodes.find(n => n.attrs?.["aria-label"] === "Entry side");
   assert.ok(sideSel);
   sideSel.value = "right"; sideSel.onchange();
   assert.ok(t.onEntry(), "changing Entry side moves attached wire to the new entry point");
   assert.equal(t.net(), "EN_PARENT", "changing Entry side preserves the hierarchical net");
   assert.ok(edits[0]?.includes(t.symbol) && edits[0]?.includes(t.wire), "Entry side edit reports moved wires in touched items");
 }
+function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
+  const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
+    append(...xs) { this.children.push(...xs); }, add(o) { this.options.push(o); }, setAttribute(k, v) { this.attrs[k] = v; }});
+  const oldOption = globalThis.Option;
+  globalThis.Option = function (text, value) { return {text, value}; };
+  const panel = mkEl("div");
+  try {
+    WaffleSchObjectInspector.inspector(panel, sym,
+      {project: () => proj, doc: () => sch, defs: () => defs, unit: () => "mm", info() {}, edit: fn => fn(), ...hostOverrides},
+      {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
+        field: () => mkEl("input"), descend() {}, grid: 2.54});
+  } finally { globalThis.Option = oldOption; }
+  const walk = (n => { const out = []; const go = x => { out.push(x); (x.children || []).forEach(go); }; go(n); return out; })(panel);
+  return {panel, walk, buttons: walk.filter(n => n.tag === "button" && n.text !== "×")};
+}
 // Sheet symbol inspector: "Create child sheet" depends on child existence, not entries.
 {
   const {p, sch} = blank("Inspector child actions");
-  const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
-    append(...xs) { this.children.push(...xs); },
-    add(o) { this.options.push(o); },
-    setAttribute(k, v) { this.attrs[k] = v; }});
-  const walk = n => [n, ...(n.children || []).flatMap(walk)];
-  const inspectButtons = sym => {
-    const oldOption = globalThis.Option;
-    globalThis.Option = function (text, value) { return {text, value}; };
-    const panel = mkEl("div");
-    try {
-      WaffleSchObjectInspector.inspector(panel, sym,
-        {project: () => p, doc: () => sch, defs: () => defsFor(p), unit: () => "mm", info() {}, edit: fn => fn()},
-        {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
-          field: () => mkEl("input"), descend() {}, grid: 2.54});
-    } finally { globalThis.Option = oldOption; }
-    return walk(panel).filter(n => n.tag === "button" && n.text !== "×");
-  };
+  const inspectButtons = sym => inspectSheet(p, sch, defsFor(p), sym).buttons;
   const labels = btns => btns.map(b => b.text);
 
   // 1. Entries present, no child sheet -> Create child sheet + Fit to entries; clicking creates and links child.
@@ -358,21 +343,9 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.equal(A.childSheet(p, sch, null), null);
 
   // Repeat(SIG) entries create SIG ports on Create child sheet.
-  const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
-    append(...xs) { this.children.push(...xs); }, add(o) { this.options.push(o); }, setAttribute(k, v) { this.attrs[k] = v; }});
-  const walk = n => [n, ...(n.children || []).flatMap(walk)];
   const repSym = add(sch, S.make("sheetsymbol", [90, 0], {name:"Repeat(CH,1,2)", sheet:"",
     entries:[{id:"r1", name:"Repeat(SIG)", side:"left", offset:2.54, io:"input"}, {id:"r2", name:"CLK", side:"top", offset:2.54, io:"input"}]}));
-  const oldOption = globalThis.Option;
-  globalThis.Option = function (text, value) { return {text, value}; };
-  const panel = mkEl("div");
-  try {
-    WaffleSchObjectInspector.inspector(panel, repSym,
-      {project: () => p, doc: () => sch, defs: () => defsFor(p), unit: () => "mm", info() {}, edit: fn => fn()},
-      {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
-        field: () => mkEl("input"), descend() {}, grid: 2.54});
-  } finally { globalThis.Option = oldOption; }
-  walk(panel).find(b => b.tag === "button" && b.text === "Create child sheet").onclick();
+  inspectSheet(p, sch, defsFor(p), repSym).buttons.find(b => b.text === "Create child sheet").onclick();
   const repChild = A.childSheet(p, sch, repSym);
   assert.ok(repChild);
   assert.deepEqual(repChild.items.map(i => [i.kind, i.text]), [["port", "SIG"], ["port", "CLK"]]);

@@ -463,32 +463,13 @@ async function run() {
 
   // 6. UI integration: badges, notices, selectors, and obsolete placement blocking
   {
-    let hasLinkedom = false;
-    if (typeof process?.versions?.node === "string") {
-      try { require.resolve("linkedom"); hasLinkedom = true; } catch { /* run with lightweight DOM shim */ }
-    }
-    if (hasLinkedom) {
-      const {setup} = require("../integration/integration.cjs");
-      const {document} = await setup();
-      const H = WaffleNavHost;
-      const p = H.project();
-      const obs = makeGoodDef({id: "ui-obs", name: "UI Obsolete Part", state: "obsolete"});
-      const dep = makeGoodDef({id: "ui-dep", name: "UI Deprecated Part", state: "deprecated"});
-      const drf = makeGoodDef({id: "ui-drf", name: "UI Draft Part", state: "draft"});
-      H.edit(() => { p.library.push(obs, dep, drf); });
-
-      assert.equal(H.placeDef(obs, "schematic"), false, "editor placeDef rejects obsolete part");
-      assert.equal(WaffleLibraryRows.place(H, obs, "schematic"), false, "WaffleLibraryRows.place rejects obsolete part");
-      assert.equal(H.placeDef(dep, "schematic"), true, "deprecated part remains placeable");
-      H.act("select");
-
+    const {withMiniDOM} = require("./support/mini-dom.cjs");
+    const verifyInspectorUI = (doc, p, obs, PI, runEdit, extraCtx = {}) => {
       const rowObs = WaffleLibraryRows.componentRow({def: obs, facts: L.facts(obs)});
       const badgeObs = rowObs.querySelector(".ui-badge");
-      assert.ok(badgeObs, "row renders lifecycle badge");
-      assert.equal(badgeObs.textContent.trim(), "Obsolete");
-      assert.equal(badgeObs.dataset.tone, "danger");
+      assert.ok(badgeObs && badgeObs.textContent.trim() === "Obsolete" && badgeObs.dataset.tone === "danger", "row renders lifecycle badge");
 
-      const inspHost = document.createElement("div");
+      const inspHost = doc.createElement("div");
       let changedTo = null;
       WaffleLibraryInspector.render(inspHost, {
         def: obs, project: p, facts: L.facts(obs), used: [], validation: L.validateDef(obs),
@@ -498,32 +479,28 @@ async function run() {
       });
       const placeBtn = [...inspHost.querySelectorAll("button")].find(b => b.textContent.trim() === "Place");
       assert.equal(placeBtn.disabled, true, "Place button disabled for obsolete part");
-      assert.ok(inspHost.querySelector('.ui-notice[data-tone="danger"]'), "Obsolete danger notice shown");
+      const notice = inspHost.querySelector('.ui-notice[data-tone="danger"]');
+      assert.ok(notice && /Obsolete/i.test(notice.textContent), "Obsolete danger notice shown");
       const lifeSelect = inspHost.querySelector('select[aria-label="Lifecycle state"]');
       assert.ok(lifeSelect && lifeSelect.value === "obsolete", "Lifecycle select rendered in library inspector");
       lifeSelect.value = "deprecated";
-      lifeSelect.dispatchEvent(new Event("change"));
+      lifeSelect.dispatchEvent(typeof Event === "function" ? new Event("change") : {type: "change"});
       assert.equal(changedTo, "deprecated");
 
       const sch = p.documents.find(d => d.kind === "schematic");
       const placed = {...A.instantiate(p, obs, [50.8, 50.8]), ref: "R55"};
-      H.edit(() => { sch.items.push(placed); });
-      const PI = await WaffleLazy.need("WafflePartInspector");
-      const sec = document.createElement("div");
-      const msgs = [];
-      const editMeta = [];
+      runEdit(() => { sch.items.push(placed); });
+      const sec = doc.createElement("div"), msgs = [], editMeta = [];
       PI.extend(sec, placed, obs, {
-        pcb: false,
-        ui: {
-          row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
-          disclosure: () => {}
-        },
-        edit: (fn, label, touched) => { editMeta.push({label, touched}); H.edit(fn, label, touched); },
+        pcb: false, ...extraCtx,
+        ui: {row: (parent, caption, val) => { const d = doc.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; }, disclosure: () => {}},
+        edit: (fn, label, touched) => { editMeta.push({label, touched}); runEdit(fn, label, touched); },
         info: m => msgs.push(m)
       });
       const piBadge = sec.querySelector('.ui-badge[data-tone="danger"]');
       assert.ok(piBadge && piBadge.textContent.trim() === "Obsolete", "Part Inspector shows Obsolete badge");
-      assert.ok(sec.querySelector('.ui-notice[data-tone="danger"]'), "Part Inspector shows Obsolete warning notice");
+      const piNotice = sec.querySelector('.ui-notice[data-tone="danger"]');
+      assert.ok(piNotice && /Obsolete/i.test(piNotice.textContent), "Part Inspector shows Obsolete warning notice");
       const piSelect = sec.querySelector('select[aria-label="Lifecycle state"]');
       assert.ok(piSelect && piSelect.value === "obsolete", "Part Inspector has lifecycle selector");
       piSelect.value = "released";
@@ -532,89 +509,34 @@ async function run() {
       assert.equal(editMeta.at(-1).label, "Change lifecycle state", "Part Inspector passes lifecycle edit label");
       assert.deepEqual(editMeta.at(-1).touched, [{library: [obs]}], "Part Inspector names the definition it changes for undo & save");
       assert.ok(msgs.some(m => /Released/.test(m)));
+    };
+
+    let hasLinkedom = false;
+    if (typeof process?.versions?.node === "string") {
+      try { require.resolve("linkedom"); hasLinkedom = true; } catch { /* run with lightweight DOM shim */ }
+    }
+    if (hasLinkedom) {
+      const {setup} = require("../integration/integration.cjs");
+      const {document} = await setup();
+      const H = WaffleNavHost, p = H.project();
+      const obs = makeGoodDef({id: "ui-obs", name: "UI Obsolete Part", state: "obsolete"});
+      const dep = makeGoodDef({id: "ui-dep", name: "UI Deprecated Part", state: "deprecated"});
+      const drf = makeGoodDef({id: "ui-drf", name: "UI Draft Part", state: "draft"});
+      H.edit(() => { p.library.push(obs, dep, drf); });
+      assert.equal(H.placeDef(obs, "schematic"), false, "editor placeDef rejects obsolete part");
+      assert.equal(WaffleLibraryRows.place(H, obs, "schematic"), false, "WaffleLibraryRows.place rejects obsolete part");
+      assert.equal(H.placeDef(dep, "schematic"), true, "deprecated part remains placeable");
+      H.act("select");
+      const PI = await WaffleLazy.need("WafflePartInspector");
+      verifyInspectorUI(document, p, obs, PI, (fn, label, touched) => H.edit(fn, label, touched));
       // Verify Undo reverts lifecycle state change via WaffleUndoStore!
       H.act("undo");
       assert.equal(H.project().library.find(d => d.id === obs.id).state, "obsolete", "Undo reverts Part Inspector lifecycle state change");
       H.act("redo");
       assert.equal(H.project().library.find(d => d.id === obs.id).state, "released", "Redo re-applies Part Inspector lifecycle state change");
     } else {
-      // Minimal DOM shim so UI modules (kit, library-ui, part-inspector) verify cleanly with zero npm dependencies.
-      class MiniEl {
-        constructor(tag) {
-          this.tagName = String(tag).toUpperCase();
-          this.nodeType = 1;
-          this.children = [];
-          this.attributes = new Map();
-          this.dataset = {};
-          this.style = {setProperty() {}};
-          this.listeners = new Map();
-          this._className = "";
-          this.classList = {
-            add: (...cs) => { const s = new Set(this._className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this._className = [...s].join(" "); },
-            remove: (...cs) => { const s = new Set(this._className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this._className = [...s].join(" "); },
-            contains: c => this._className.split(/\s+/).includes(c)
-          };
-          this._text = "";
-          this.value = "";
-          this.disabled = false;
-          this.title = "";
-          this.options = [];
-        }
-        get textContent() { return this._text + this.children.map(c => c.textContent || "").join(""); }
-        set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-        get className() { return this._className; }
-        set className(v) { this._className = String(v || ""); }
-        get childElementCount() { return this.children.length; }
-        get firstElementChild() { return this.children[0] || null; }
-        get lastChild() { return this.children[this.children.length - 1] || null; }
-        append(...nodes) { for (const n of nodes) if (n != null && n !== false) { if (typeof n === "string") this._text += n; else { n.parentNode = this; this.children.push(n); } } }
-        replaceChildren(...nodes) { this.children = []; this._text = ""; this.append(...nodes); }
-        add(opt) { this.options.push(opt); this.children.push(opt); }
-        setAttribute(k, v) { this.attributes.set(k, String(v)); if (k === "class") this.className = String(v); }
-        getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
-        hasAttribute(k) { return this.attributes.has(k); }
-        removeAttribute(k) { this.attributes.delete(k); }
-        closest() { return null; }
-        matches() { return false; }
-        addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
-        dispatchEvent(ev) { for (const fn of this.listeners.get(ev.type) || []) fn(ev); if (typeof this["on" + ev.type] === "function") this["on" + ev.type](ev); }
-        findAll(pred, out = []) {
-          for (const c of this.children) { if (pred(c)) out.push(c); if (c.findAll) c.findAll(pred, out); }
-          return out;
-        }
-        querySelectorAll(sel) {
-          return this.findAll(el => {
-            if (sel === "button") return el.tagName === "BUTTON";
-            if (sel === ".ui-badge") return el.classList.contains("ui-badge");
-            if (sel === ".ui-notice") return el.classList.contains("ui-notice");
-            if (sel === "select") return el.tagName === "SELECT";
-            if (sel === ".lib-inspector-body, .lib-single-preview") return el.classList.contains("lib-inspector-body") || el.classList.contains("lib-single-preview");
-            return false;
-          });
-        }
-        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-      }
-      const prevDoc = globalThis.document, prevOpt = globalThis.Option, prevRaf = globalThis.requestAnimationFrame, prevCaf = globalThis.cancelAnimationFrame;
-      globalThis.requestAnimationFrame = () => 1;
-      globalThis.cancelAnimationFrame = () => {};
-      globalThis.Option = function Option(text, value) { const o = new MiniEl("option"); o.textContent = text; o.value = value; return o; };
-      globalThis.document = {
-        createElement: tag => new MiniEl(tag),
-        createElementNS: (_ns, tag) => new MiniEl(tag),
-        createDocumentFragment: () => new MiniEl("fragment"),
-        addEventListener() {},
-        removeEventListener() {},
-        querySelector() { return null; },
-        querySelectorAll() { return []; },
-        getElementById() { return null; },
-        body: new MiniEl("body")
-      };
-      try {
-        require(appFile("nav-common"));
-        require(appFile("dialog"));
-        require(appFile("kit"));
-        require(appFile("library-ui"));
-        require(appFile("part-inspector"));
+      withMiniDOM(({doc}) => {
+        for (const m of ["nav-common", "dialog", "kit", "library-ui", "part-inspector"]) require(appFile(m));
         const p = A.project("ShimUI", []);
         const obs = makeGoodDef({id: "ui-obs", name: "UI Obsolete Part", state: "obsolete"});
         const dep = makeGoodDef({id: "ui-dep", name: "UI Deprecated Part", state: "deprecated"});
@@ -630,116 +552,46 @@ async function run() {
         assert.equal(placedDef, dep);
 
         // Drag-to-place: normal click (<4px) is silent; dragging (>=4px) blocks obsolete with toast and cleans up listeners
-        const dragInfos = [];
-        const winListeners = new Map();
+        const dragInfos = [], winListeners = new Map();
         const prevAdd = globalThis.addEventListener, prevRem = globalThis.removeEventListener;
-        globalThis.addEventListener = (type, fn) => { if (!winListeners.has(type)) winListeners.set(type, new Set()); winListeners.get(type).add(fn); };
+        globalThis.addEventListener = (type, fn) => { (winListeners.get(type) || winListeners.set(type, new Set()).get(type)).add(fn); };
         globalThis.removeEventListener = (type, fn) => { winListeners.get(type)?.delete(fn); };
         try {
-          // 1) Normal click (pointerdown + pointerup without dragging >= 4px): zero error toasts
           WaffleLibraryRows.startDragPlace({button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10}, {def: obs, info: m => dragInfos.push(m)});
           assert.equal(dragInfos.length, 0, "pointerdown on obsolete row must not fire error toast");
           for (const fn of [...(winListeners.get("pointerup") || [])]) fn({pointerId: 1, clientX: 10, clientY: 10});
           assert.equal(dragInfos.length, 0, "normal click on obsolete row stays silent");
-          // 2) Dragging past 4px threshold: fires obsolete toast and detaches listeners
           WaffleLibraryRows.startDragPlace({button: 0, pointerType: "mouse", pointerId: 2, clientX: 10, clientY: 10}, {def: obs, info: m => dragInfos.push(m)});
           for (const fn of [...(winListeners.get("pointermove") || [])]) fn({pointerId: 2, clientX: 20, clientY: 10});
           assert.ok(dragInfos.some(m => /obsolete/i.test(m)), "dragging obsolete row fires obsolete toast");
           assert.equal(winListeners.get("pointermove")?.size || 0, 0, "listeners cleaned up after blocked drag");
         } finally {
-          globalThis.addEventListener = prevAdd;
-          globalThis.removeEventListener = prevRem;
+          globalThis.addEventListener = prevAdd; globalThis.removeEventListener = prevRem;
         }
 
-        // Component row displays lifecycle ui-badge with semantic tone
-        const rowObs = WaffleLibraryRows.componentRow({def: obs, facts: L.facts(obs)});
-        const badgeObs = rowObs.querySelector(".ui-badge");
-        assert.ok(badgeObs && badgeObs.textContent === "Obsolete" && badgeObs.dataset.tone === "danger");
-
-        // Library Inspector disables Place, renders danger notice and lifecycle select
-        const inspHost = document.createElement("div");
-        let changedTo = null;
-        WaffleLibraryInspector.render(inspHost, {
-          def: obs, project: p, facts: L.facts(obs), used: [], validation: L.validateDef(obs),
-          currentKind: "schematic",
-          onChangeLifecycle: next => { changedTo = next; return true; },
-          actions: {place: () => assert.fail("obsolete place should be disabled")}
-        });
-        const placeBtn = inspHost.querySelectorAll("button").find(b => b.textContent.trim() === "Place");
-        assert.equal(placeBtn.disabled, true, "Place button disabled for obsolete part");
-        const notice = inspHost.querySelector(".ui-notice");
-        assert.ok(notice && notice.dataset.tone === "danger" && /Obsolete/i.test(notice.textContent));
-        const lifeSelect = inspHost.querySelectorAll("select").find(s => s.getAttribute("aria-label") === "Lifecycle state");
-        assert.ok(lifeSelect && lifeSelect.value === "obsolete");
-        lifeSelect.value = "deprecated";
-        lifeSelect.dispatchEvent({type: "change"});
-        assert.equal(changedTo, "deprecated");
-
-        // Part Inspector shows Obsolete badge, lifecycle selector, and danger notice on placed obsolete part
-        const sch = p.documents.find(d => d.kind === "schematic");
-        const placed = {...A.instantiate(p, obs, [50.8, 50.8]), ref: "R55"};
-        sch.items.push(placed);
-        const sec = document.createElement("div");
-        const piMsgs = [];
-        const shimEdits = [];
         let seenProjectInCanTransition = null;
         const origCanTransition = S.canTransition;
         WaffleLibraryStore = {...S, canTransition: (d, next, opts) => { seenProjectInCanTransition = opts?.project ?? null; return origCanTransition(d, next, opts); }};
         try {
-          WafflePartInspector.extend(sec, placed, obs, {
-            pcb: false,
-            project: () => p,
-            ui: {
-              row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
-              disclosure: () => {}
-            },
-            edit: (fn, label, touched) => { shimEdits.push({label, touched}); fn(); },
-            info: m => piMsgs.push(m)
-          });
-          const piBadge = sec.querySelectorAll(".ui-badge").find(b => b.dataset.tone === "danger");
-          assert.ok(piBadge && piBadge.textContent === "Obsolete", "Part Inspector shows Obsolete badge");
-          const piNotice = sec.querySelector(".ui-notice");
-          assert.ok(piNotice && piNotice.dataset.tone === "danger" && /Obsolete/i.test(piNotice.textContent), "Part Inspector shows danger notice");
-          const piSelect = sec.querySelectorAll("select").find(s => s.getAttribute("aria-label") === "Lifecycle state");
-          assert.ok(piSelect && piSelect.value === "obsolete", "Part Inspector has lifecycle selector");
-          piSelect.value = "released";
-          piSelect.onchange();
-          assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
+          verifyInspectorUI(doc, p, obs, WafflePartInspector, fn => fn(), {project: () => p});
           assert.equal(seenProjectInCanTransition, p, "Part Inspector passes {project} to canTransition");
-          assert.equal(shimEdits.at(-1).label, "Change lifecycle state");
-          assert.deepEqual(shimEdits.at(-1).touched, [{library: [obs]}], "Part Inspector names the definition it changes");
-          assert.ok(piMsgs.some(m => /Released/.test(m)));
         } finally {
           WaffleLibraryStore = S;
         }
         // Part Inspector: resolves mirrorOf primary def so badge & edits target the primary definition
         const mirObsUi = {...clone(obs), id: "ui-obs-mir", mirrorOf: obs.id};
-        delete mirObsUi.state;
-        obs.state = "obsolete";
-        p.library.push(mirObsUi);
-        const mirSec = document.createElement("div");
-        const mirPlaced = {...A.instantiate(p, mirObsUi, [10, 10]), ref: "R56"};
+        delete mirObsUi.state; obs.state = "obsolete"; p.library.push(mirObsUi);
+        const mirSec = doc.createElement("div"), mirPlaced = {...A.instantiate(p, mirObsUi, [10, 10]), ref: "R56"};
         WafflePartInspector.extend(mirSec, mirPlaced, mirObsUi, {
-          pcb: false,
-          project: () => p,
-          ui: {
-            row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
-            disclosure: () => {}
-          },
-          edit: fn => fn(),
-          info: () => {}
+          pcb: false, project: () => p,
+          ui: {row: (parent, caption, val) => { const d = doc.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; }, disclosure: () => {}},
+          edit: fn => fn(), info: () => {}
         });
         assert.ok(mirSec.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger" && b.textContent === "Obsolete"), "Part Inspector resolves mirrorOf obsolete badge");
-        const mirSelect = mirSec.querySelectorAll("select").find(s => s.getAttribute("aria-label") === "Lifecycle state");
-        mirSelect.value = "deprecated";
-        mirSelect.onchange();
+        const mirSelect = mirSec.querySelector('select[aria-label="Lifecycle state"]');
+        mirSelect.value = "deprecated"; mirSelect.onchange();
         assert.equal(obs.state, "deprecated", "Part Inspector lifecycle edit updates primary def, not mirror");
-      } finally {
-        globalThis.document = prevDoc;
-        globalThis.Option = prevOpt;
-        globalThis.requestAnimationFrame = prevRaf;
-        globalThis.cancelAnimationFrame = prevCaf;
-      }
+      });
     }
   }
   console.log("PASS UI integration: badges, notices, selectors, and obsolete placement blocking");

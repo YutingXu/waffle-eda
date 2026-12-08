@@ -101,37 +101,26 @@ globalThis.WaffleStarterLibrary = (() => {
     return fp;
   }
   // Silk clears every mask opening by the default Silk To Solder Mask rule (0.1 mm) over the default
-  // mask expansion (0.1016 mm): segments are clipped around each pad, rings around round pads grow.
+  // mask expansion (0.1016 mm): segments are clipped around each pad via WaffleFootprintWizard.clipSegment.
   const MASK = .1016, GAP = .1, SAFE = .02;
-  function inside(a, b, r) { // Parameter interval of segment a->b inside rect r = [x0, y0, x1, y1], or null.
-    let t0 = 0, t1 = 1; const dx = b[0] - a[0], dy = b[1] - a[1];
-    for (const [p, q] of [[-dx, a[0] - r[0]], [dx, r[2] - a[0]], [-dy, a[1] - r[1]], [dy, r[3] - a[1]]]) {
-      if (Math.abs(p) < 1e-12) { if (q < 0) return null; continue; }
-      const t = q / p; if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
-      if (t0 > t1) return null;
-    }
-    return [t0, t1];
-  }
   function clearSilk(f) {
     const keep = f.pads.map(p => ({p, m: (Number.isFinite(p.maskExpansion) ? p.maskExpansion : MASK) + GAP + SAFE}));
     const rects = w => keep.map(({p, m}) => [p.x - p.w / 2 - m - w / 2, p.y - p.h / 2 - m - w / 2, p.x + p.w / 2 + m + w / 2, p.y + p.h / 2 + m + w / 2]);
     const out = [];
     for (const s of f.shapes) {
       if (s.style !== "silk") { out.push(s); continue; }
-      const w = s.width || .12;
+      const w = s.width || .12, boxes = rects(w);
       if (s.kind === "circle") {
         const own = keep.find(({p}) => Math.hypot(p.x - s.x, p.y - s.y) < 1e-6);
         if (own) { out.push({...s, r: r6(Math.max(s.r, (Math.max(own.p.w, own.p.h) / 2 + own.m + w / 2) * 1.03))}); continue; }
-        if (!rects(w).some(r => s.x + s.r > r[0] && s.x - s.r < r[2] && s.y + s.r > r[1] && s.y - s.r < r[3])) out.push(s);
+        if (!boxes.some(r => s.x + s.r > r[0] && s.x - s.r < r[2] && s.y + s.r > r[1] && s.y - s.r < r[3])) out.push(s);
         continue;
       }
       const pts = s.closed ? [...s.points, s.points[0]] : s.points;
       for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i], cut = rects(w).map(r => inside(a, b, r)).filter(Boolean).sort((x, y) => x[0] - y[0]);
-        let t = 0; const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const piece = (u, v) => { if ((v - u) * len > .1) out.push({kind: "path", style: "silk", width: w, points: [u, v].map(k => [r6(a[0] + (b[0] - a[0]) * k), r6(a[1] + (b[1] - a[1]) * k)])}); };
-        for (const [u, v] of cut) { if (u > t) piece(t, u); t = Math.max(t, v); }
-        if (t < 1) piece(t, 1);
+        for (const [u, v] of W().clipSegment(pts[i - 1], pts[i], boxes)) {
+          if (Math.hypot(v[0] - u[0], v[1] - u[1]) > .1) out.push({kind: "path", style: "silk", width: w, points: [u.map(r6), v.map(r6)]});
+        }
       }
     }
     f.shapes = out;

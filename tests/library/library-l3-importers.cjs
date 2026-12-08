@@ -6,11 +6,11 @@ const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of [
   "base64", "uuid-v7", "model", "parts", "sch-objects", "hierarchy",
-  "board-shape", "board-shape-sources", "net-intent", "signals", "altium-rules",
+  "board-shape-core", "board-shape", "board-shape-sources", "net-intent", "net-ties", "signals", "altium-rules",
   "pcb-draw", "pcb-appearance", "pcb-text", "pcb-text-rich", "vectorize", "stroke-font",
   "designator-place", "component-classes", "query", "rules", "project-rules",
-  "pcb-pours", "stackup", "pdf-fonts", "altium-typefaces", "altium-ids",
-  "altium-records", "sha256", "source-file", "zip",
+  "pcb-pours", "polygon-pour", "drc-pours", "stackup", "pdf-fonts", "altium-typefaces", "altium-ids",
+  "altium-records", "sha256", "source-file", "zipjs-deflate", "zip",
   "component-families", "library-pairing", "library-store", "library-panel",
   "library-diff", "component-match", "connectivity", "erc", "messages", "eco",
   "pin-swap", "pcb-edit", "sch-import", "pcb-import", "library-import-altium",
@@ -24,28 +24,6 @@ for (const m of [
 ]) {
   try { require(appFile(m + ".js")); }
   catch { try { require(appFile(m)); } catch { /* optional ui-only deps */ } }
-}
-// Fallback explicit loads for directory paths used directly by board_runner
-for (const rel of [
-  "shared/encoding-crypto/vendor/zipjs-deflate.js",
-  "kernel/model/net-ties.js",
-  "packages/drc/drc-pours.js",
-  "packages/pcb-pours/polygon-pour.js",
-  "kernel/geometry/board-shape-core.js",
-  "packages/pcb-editing/board-shape.js",
-  "kernel/geometry/resolved-geometry-curves.js",
-  "kernel/geometry/resolved-geometry.js",
-  "kernel/geometry/geometry-material.js",
-  "kernel/geometry/land-contours.js",
-  "kernel/geometry/mask-openings.js",
-  "packages/pcb-stackup/viastack.js",
-  "packages/fab-outputs/fab-outputs.js",
-  "shell/project-io-staging/translator-registry.js",
-  "packages/translator-worker/translator-provenance.js",
-  "packages/translator-worker/translator-adapters.js",
-  "packages/translator-worker/translators.js"
-]) {
-  try { require("../../app/" + rel); } catch { /* already loaded */ }
 }
 
 const A = globalThis.Waffle;
@@ -104,56 +82,53 @@ function zlib02(bytes) {
 function zipFiles(entries) {
   return globalThis.WaffleZip.create(entries.map(([name, data]) => ({name, data})));
 }
+const schBinLib = entries => altiumBinary([
+  ["FileHeader", recordStream(["|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=" + entries.length + entries.map(([n], i) => "|LIBREF" + i + "=" + n).join("")])],
+  ...entries.map(([n, recs]) => [n + "/Data", recordStream(recs)])
+]);
+const asciiSchLib = (ref, recs) => [
+  "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+  "|RECORD=1|LIBREFERENCE=" + ref + "|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+  ...recs
+].join("\r\n");
+const asciiPcbLib = (pattern, pads, {board = false, size = 30} = {}) => [
+  "|HEADER=Protel for Windows - PCB Library ASCII File Version 1.0",
+  ...(board ? ["|RECORD=Board|LAYER=Multi"] : []),
+  "|RECORD=Component|PATTERN=" + pattern,
+  ...pads.map(([name, x, y = 0]) => `|RECORD=Pad|COMPONENT=0|NAME=${name}|LAYER=Top|SHAPE=Rectangle|X=${x}mil|Y=${y}mil|XSIZE=${size}mil|YSIZE=${size}mil`)
+].join("\r\n");
+const xlsxInlineSheet = rows => '<?xml version="1.0"?><worksheet><sheetData>' + rows.map((cells, r) =>
+  `<row r="${r + 1}">` + cells.map((v, c) => `<c r="${String.fromCharCode(65 + c)}${r + 1}" t="inlineStr"><is><t>${v}</t></is></c>`).join("") + "</row>"
+).join("") + "</sheetData></worksheet>";
+const rectPad = (number, x, y) => ({number, x, y, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"});
 
 async function run() {
   // ------------------------------------------------------------------
   // 1. Altium .IntLib: CFB + zlib (0x02) + Record 45/46/47/48 + .ckt SPICE
   // ------------------------------------------------------------------
   {
-    const schLib = altiumBinary([
-      ["FileHeader", recordStream([
-        "|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=1|LIBREF0=DUAL_PAD_AMP"
-      ])],
-      ["DUAL_PAD_AMP/Data", recordStream([
-        "|RECORD=1|LIBREFERENCE=DUAL_PAD_AMP|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|COMPONENTDESCRIPTION=Mapped AMP",
-        binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "IN", number: "A"}),
-        binaryPinFrame({part: 1, mode: 0, x: 0, y: 0, name: "OUT", number: "1"}),
-        binaryPinFrame({part: 1, mode: 0, x: 30, y: 0, name: "GND", number: "GND"}),
-        "|RECORD=44",
-        "|RECORD=45|OWNERINDEX=4|MODELNAME=AMP_PKG|MODELTYPE=PCBLIB|ISCURRENT=T",
-        "|RECORD=46|OWNERINDEX=5",
-        "|RECORD=47|OWNERINDEX=6|DESINTF=A|DESIMPCOUNT=1|DESIMP0=A",
-        "|RECORD=47|OWNERINDEX=6|DESINTF=1|DESIMPCOUNT=1|DESIMP0=2",
-        "|RECORD=47|OWNERINDEX=6|DESINTF=GND|DESIMPCOUNT=2|DESIMP0=3|DESIMP1=4",
-        "|RECORD=45|OWNERINDEX=4|MODELNAME=AMP_SPICE|MODELTYPE=SIM|DATAFILECOUNT=1|MODELDATAFILEENTITY0=amp.ckt|MODELDATAFILEKIND0=SIMModel|ISCURRENT=T",
-        "|RECORD=48|OWNERINDEX=10",
-        "|RECORD=41|OWNERINDEX=11|NAME=Available Preview Images|TEXT=preview.png",
-        "|RECORD=41|OWNERINDEX=11|NAME=GAIN|TEXT=100"
-      ])]
-    ]);
-    const pcbLib = altiumBinary([
-      ["FileHeader", recordStream(["|HEADER=PCB 6.0 Binary Library File|"])],
-      ["AMP_PKG/Header", new Uint8Array(Buffer.from("00000000", "hex"))],
-      ["AMP_PKG/Data", (() => {
-        const header = Buffer.from([7]); // dummy? Use ASCII PcbLib or valid library
-        return header;
-      })()]
-    ]);
-    void pcbLib;
-    const asciiPcbLib = enc([
-      "|HEADER=Protel for Windows - PCB Library ASCII File Version 1.0",
-      "|RECORD=Board|LAYER=Multi",
-      "|RECORD=Component|PATTERN=AMP_PKG",
-      "|RECORD=Pad|COMPONENT=0|NAME=A|LAYER=Top|SHAPE=Rectangle|X=0mil|Y=0mil|XSIZE=40mil|YSIZE=40mil",
-      "|RECORD=Pad|COMPONENT=0|NAME=2|LAYER=Top|SHAPE=Rectangle|X=50mil|Y=0mil|XSIZE=40mil|YSIZE=40mil",
-      "|RECORD=Pad|COMPONENT=0|NAME=3|LAYER=Top|SHAPE=Rectangle|X=100mil|Y=0mil|XSIZE=40mil|YSIZE=40mil",
-      "|RECORD=Pad|COMPONENT=0|NAME=4|LAYER=Top|SHAPE=Rectangle|X=150mil|Y=0mil|XSIZE=40mil|YSIZE=40mil"
-    ].join("\r\n"));
+    const schLib = schBinLib([["DUAL_PAD_AMP", [
+      "|RECORD=1|LIBREFERENCE=DUAL_PAD_AMP|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|COMPONENTDESCRIPTION=Mapped AMP",
+      binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "IN", number: "A"}),
+      binaryPinFrame({part: 1, mode: 0, x: 0, y: 0, name: "OUT", number: "1"}),
+      binaryPinFrame({part: 1, mode: 0, x: 30, y: 0, name: "GND", number: "GND"}),
+      "|RECORD=44",
+      "|RECORD=45|OWNERINDEX=4|MODELNAME=AMP_PKG|MODELTYPE=PCBLIB|ISCURRENT=T",
+      "|RECORD=46|OWNERINDEX=5",
+      "|RECORD=47|OWNERINDEX=6|DESINTF=A|DESIMPCOUNT=1|DESIMP0=A",
+      "|RECORD=47|OWNERINDEX=6|DESINTF=1|DESIMPCOUNT=1|DESIMP0=2",
+      "|RECORD=47|OWNERINDEX=6|DESINTF=GND|DESIMPCOUNT=2|DESIMP0=3|DESIMP1=4",
+      "|RECORD=45|OWNERINDEX=4|MODELNAME=AMP_SPICE|MODELTYPE=SIM|DATAFILECOUNT=1|MODELDATAFILEENTITY0=amp.ckt|MODELDATAFILEKIND0=SIMModel|ISCURRENT=T",
+      "|RECORD=48|OWNERINDEX=10",
+      "|RECORD=41|OWNERINDEX=11|NAME=Available Preview Images|TEXT=preview.png",
+      "|RECORD=41|OWNERINDEX=11|NAME=GAIN|TEXT=100"
+    ]]]);
+    const pcbLibBytes = enc(asciiPcbLib("AMP_PKG", [["A", 0], ["2", 50], ["3", 100], ["4", 150]], {board: true, size: 40}));
     const ckt = ".SUBCKT AMP_SPICE IN OUT GND\r\nR1 IN OUT 1k\r\n.ENDS\r\n";
     const intlibBytes = altiumBinary([
       ["Version.Txt", enc("\x00\x02\x00\x00\x00")],
       ["SchLib/0.schlib", zlib02(schLib)],
-      ["PCBLib/0.pcblib", zlib02(asciiPcbLib)],
+      ["PCBLib/0.pcblib", zlib02(pcbLibBytes)],
       ["Sim/amp.ckt", zlib02(enc(ckt))]
     ]);
 
@@ -240,18 +215,11 @@ async function run() {
     assert.equal(svnCfg.isSvn, true);
     assert.equal(svnCfg.needsExternalExport, true);
 
-    const schLibText = [
-      "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
-      "|RECORD=1|LIBREFERENCE=RES_BASE|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+    const schLibText = asciiSchLib("RES_BASE", [
       "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=0|LOCATION.Y=0|NAME=1|DESIGNATOR=1",
       "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=40|LOCATION.Y=0|NAME=2|DESIGNATOR=2"
-    ].join("\r\n");
-    const pcbLibText = [
-      "|HEADER=Protel for Windows - PCB Library ASCII File Version 1.0",
-      "|RECORD=Component|PATTERN=R0603",
-      "|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=Top|SHAPE=Rectangle|X=-30mil|Y=0mil|XSIZE=30mil|YSIZE=30mil",
-      "|RECORD=Pad|COMPONENT=0|NAME=2|LAYER=Top|SHAPE=Rectangle|X=30mil|Y=0mil|XSIZE=30mil|YSIZE=30mil"
-    ].join("\r\n");
+    ]);
+    const pcbLibText = asciiPcbLib("R0603", [["1", -30], ["2", 30]]);
     const srcFiles = [
       {name: "Passives.SchLib", bytes: enc(schLibText)},
       {name: "Passives.PcbLib", bytes: enc(pcbLibText)}
@@ -394,23 +362,22 @@ async function run() {
   // 4. Altium De Morgan views (same-pos dedup + dm=1 first + moved pins + DISPLAYMODE=1)
   // ------------------------------------------------------------------
   {
-    const dmLib = altiumBinary([
-      ["FileHeader", recordStream(["|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=2|LIBREF0=GATE_SAME|LIBREF1=GATE_MOVED"])],
-      ["GATE_SAME/Data", recordStream([
+    const dmLib = schBinLib([
+      ["GATE_SAME", [
         "|RECORD=1|LIBREFERENCE=GATE_SAME|PARTCOUNT=2|DISPLAYMODECOUNT=2|OWNERPARTID=-1|CURRENTPARTID=1",
         // Mode 1 pins before Mode 0 pins at identical positions (real IntLib order)
         binaryPinFrame({part: 1, mode: 1, x: -30, y: 0, name: "A", number: "1"}),
         binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "A", number: "1"}),
         "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=-20|LOCATION.Y=-20|CORNER.X=20|CORNER.Y=20",
         "|RECORD=8|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=0|LOCATION.Y=0|RADIUS=20|SECONDARYRADIUS=20"
-      ])],
-      ["GATE_MOVED/Data", recordStream([
+      ]],
+      ["GATE_MOVED", [
         "|RECORD=1|LIBREFERENCE=GATE_MOVED|PARTCOUNT=2|DISPLAYMODECOUNT=2|OWNERPARTID=-1|CURRENTPARTID=1",
         binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "A", number: "1"}),
         binaryPinFrame({part: 1, mode: 1, x: -30, y: 20, name: "A", number: "1"}),
         "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=-20|LOCATION.Y=-20|CORNER.X=20|CORNER.Y=20",
         "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=-20|LOCATION.Y=0|CORNER.X=20|CORNER.Y=40"
-      ])]
+      ]]
     ]);
     const libRes = WaffleAltiumIO.read("DeMorgan.SchLib", dmLib);
     const sameSym = libRes.library.find(d => d.name === "GATE_SAME");
@@ -469,11 +436,7 @@ async function run() {
       },
       footprint: {
         name: "SOD_3PAD",
-        pads: [
-          {number: "1", x: -2, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "2", x: -2, y: 1.5, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "A", x: 2, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"}
-        ],
+        pads: [rectPad("1", -2, 0), rectPad("2", -2, 1.5), rectPad("A", 2, 0)],
         shapes: []
       }
     };
@@ -489,17 +452,8 @@ async function run() {
     assert.equal(WaffleLibraryStore.health([withNc]).issues.filter(i => i.level === "error").length, 0);
     assert.equal(WaffleComponentFamilies.pairing(withNc, withNc).ok, true);
     const altFpDef = {
-      id: "def-alt-fp",
-      name: "SOD_3PAD_ALT",
-      footprint: {
-        name: "SOD_3PAD_ALT",
-        pads: [
-          {number: "1", x: -3, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "2", x: -3, y: 1.5, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "A", x: 3, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"}
-        ],
-        shapes: []
-      }
+      id: "def-alt-fp", name: "SOD_3PAD_ALT",
+      footprint: {name: "SOD_3PAD_ALT", pads: [rectPad("1", -3, 0), rectPad("2", -3, 1.5), rectPad("A", 3, 0)], shapes: []}
     };
     const famProj = A.project("FamProj", [withNc, altFpDef]);
     const pkgVariant = WaffleComponentFamilies.addPackage(famProj, withNc.id, altFpDef.id, {part: "PWR_DIODE"});
@@ -557,14 +511,7 @@ async function run() {
         ],
         shapes: []
       },
-      footprint: {
-        name: "PKG2",
-        pads: [
-          {number: "3", x: 10, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "4", x: 0, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"}
-        ],
-        shapes: []
-      }
+      footprint: {name: "PKG2", pads: [rectPad("3", 10, 0), rectPad("4", 0, 0)], shapes: []}
     };
     const sProj = A.project("SwapProj", [swapDef]);
     const sSch = A.sheet("schematic", "S"), sPcb = A.sheet("pcb", "B");
@@ -600,13 +547,10 @@ async function run() {
     const S = WaffleLibrarySources, D = WaffleLibraryImportDbLib;
 
     // 6a. Browser folder load() lazy-load for .intlib and .lbr stubs
-    const schLibInt = altiumBinary([
-      ["FileHeader", recordStream(["|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=1|LIBREF0=LZ_PART"])],
-      ["LZ_PART/Data", recordStream([
-        "|RECORD=1|LIBREFERENCE=LZ_PART|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
-        binaryPinFrame({part: 1, mode: 0, x: -20, y: 0, name: "A", number: "1"})
-      ])]
-    ]);
+    const schLibInt = schBinLib([["LZ_PART", [
+      "|RECORD=1|LIBREFERENCE=LZ_PART|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+      binaryPinFrame({part: 1, mode: 0, x: -20, y: 0, name: "A", number: "1"})
+    ]]]);
     const intBytes = altiumBinary([["Version.Txt", enc("\x00\x02\x00\x00\x00")], ["SchLib/0.schlib", zlib02(schLibInt)]]);
     const lbrXml = '<?xml version="1.0"?><eagle version="9.6"><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="middle"/></symbol></symbols><devicesets><deviceset name="D1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>';
     const prov = S.providers.memory(new Map([["Lazy.IntLib", {data: intBytes, mtime: 1}], ["Lazy.lbr", {data: enc(lbrXml), mtime: 1}]]));
@@ -647,19 +591,12 @@ async function run() {
     }
 
     // 6b. DbLib folder-stub materialization via WaffleLibrarySources.load()
-    const schText = [
-      "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
-      "|RECORD=1|LIBREFERENCE=STUB_RES|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+    const schText = asciiSchLib("STUB_RES", [
       "|RECORD=14|OWNERPARTID=1|LOCATION.X=-10|LOCATION.Y=-10|CORNER.X=10|CORNER.Y=10",
       "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=-10|LOCATION.Y=0|NAME=1|DESIGNATOR=1",
       "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=10|LOCATION.Y=0|NAME=2|DESIGNATOR=2"
-    ].join("\r\n");
-    const pcbText = [
-      "|HEADER=Protel for Windows - PCB Library ASCII File Version 1.0",
-      "|RECORD=Component|PATTERN=STUB_FP",
-      "|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=Top|SHAPE=Rectangle|X=-30mil|Y=0mil|XSIZE=30mil|YSIZE=30mil",
-      "|RECORD=Pad|COMPONENT=0|NAME=2|LAYER=Top|SHAPE=Rectangle|X=30mil|Y=0mil|XSIZE=30mil|YSIZE=30mil"
-    ].join("\r\n");
+    ]);
+    const pcbText = asciiPcbLib("STUB_FP", [["1", -30], ["2", 30]]);
     const folderProv = S.providers.memory(new Map([
       ["Libs/Passives.SchLib", {data: enc(schText), mtime: 2}],
       ["Libs/Passives.PcbLib", {data: enc(pcbText), mtime: 2}]
@@ -688,9 +625,9 @@ async function run() {
     const xlsxRelBytes = zipFiles([
       ["xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="DotRel" sheetId="1" r:id="rId1"/><sheet name="RootRel" sheetId="2" r:id="rId2"/><sheet name="UpRel" sheetId="3" r:id="rId3"/></sheets></workbook>'],
       ["xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="t" Target="./worksheets/sheet1.xml"/><Relationship Id="rId2" Type="t" Target="/xl/worksheets/sheet2.xml"/><Relationship Id="rId3" Type="t" Target="../worksheets/sheet3.xml"/></Relationships>'],
-      ["xl/worksheets/sheet1.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>DOT_OK</t></is></c></row></sheetData></worksheet>'],
-      ["xl/worksheets/sheet2.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>ROOT_OK</t></is></c></row></sheetData></worksheet>'],
-      ["worksheets/sheet3.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>UP_OK</t></is></c></row></sheetData></worksheet>']
+      ["xl/worksheets/sheet1.xml", xlsxInlineSheet([["Part Number"], ["DOT_OK"]])],
+      ["xl/worksheets/sheet2.xml", xlsxInlineSheet([["Part Number"], ["ROOT_OK"]])],
+      ["worksheets/sheet3.xml", xlsxInlineSheet([["Part Number"], ["UP_OK"]])]
     ]);
     assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "DotRel"}).rows, [{"Part Number": "DOT_OK"}]);
     assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "RootRel"}).rows, [{"Part Number": "ROOT_OK"}]);
@@ -719,7 +656,7 @@ async function run() {
       const xlsxOpen = zipFiles([
         ["xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'],
         ["xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="./worksheets/sheet1.xml"/></Relationships>'],
-        ["xl/worksheets/sheet1.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c><c r="B1" t="inlineStr"><is><t>SymRef</t></is></c><c r="C1" t="inlineStr"><is><t>FpRef</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>R_XLSX</t></is></c><c r="B2" t="inlineStr"><is><t>STUB_RES</t></is></c><c r="C2" t="inlineStr"><is><t>STUB_FP</t></is></c></row></sheetData></worksheet>']
+        ["xl/worksheets/sheet1.xml", xlsxInlineSheet([["Part Number", "SymRef", "FpRef"], ["R_XLSX", "STUB_RES", "STUB_FP"]])]
       ]);
       const xlsxFile = makeFile("Parts.xlsx", xlsxOpen);
 
@@ -737,16 +674,13 @@ async function run() {
     }
 
     // 6e. De Morgan pin.alt filtering in pinText(), canvas objectBox(), and KiCad schematic export
-    const dmMovedLib = altiumBinary([
-      ["FileHeader", recordStream(["|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=1|LIBREF0=DM_MOVED"])],
-      ["DM_MOVED/Data", recordStream([
-        "|RECORD=1|LIBREFERENCE=DM_MOVED|PARTCOUNT=2|DISPLAYMODECOUNT=2|OWNERPARTID=-1|CURRENTPARTID=1",
-        binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "PIN_N", number: "1"}),
-        binaryPinFrame({part: 1, mode: 1, x: -30, y: 200, name: "PIN_ALT", number: "1"}),
-        "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=-20|LOCATION.Y=-20|CORNER.X=20|CORNER.Y=20",
-        "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=-20|LOCATION.Y=180|CORNER.X=20|CORNER.Y=220"
-      ])]
-    ]);
+    const dmMovedLib = schBinLib([["DM_MOVED", [
+      "|RECORD=1|LIBREFERENCE=DM_MOVED|PARTCOUNT=2|DISPLAYMODECOUNT=2|OWNERPARTID=-1|CURRENTPARTID=1",
+      binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "PIN_N", number: "1"}),
+      binaryPinFrame({part: 1, mode: 1, x: -30, y: 200, name: "PIN_ALT", number: "1"}),
+      "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=-20|LOCATION.Y=-20|CORNER.X=20|CORNER.Y=20",
+      "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=-20|LOCATION.Y=180|CORNER.X=20|CORNER.Y=220"
+    ]]]);
     const dmDef = WaffleAltiumIO.read("DM_Moved.SchLib", dmMovedLib).library[0];
     const dmProj = A.project("DMRender", [dmDef]);
     const dmSch = A.sheet("schematic", "Main");
@@ -790,15 +724,7 @@ async function run() {
         ],
         shapes: []
       },
-      footprint: {
-        name: "PKG_MAP",
-        pads: [
-          {number: "1", x: -2, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "2", x: -2, y: 1.5, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
-          {number: "A", x: 2, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"}
-        ],
-        shapes: []
-      }
+      footprint: {name: "PKG_MAP", pads: [rectPad("1", -2, 0), rectPad("2", -2, 1.5), rectPad("A", 2, 0)], shapes: []}
     };
     const netProj = A.project("NetMapProj", [netDef]);
     const netPcb = netProj.documents.find(d => d.kind === "pcb");
@@ -813,15 +739,13 @@ async function run() {
     ]);
 
     // 6g. Safety cap on DESIMPCOUNT / DATAFILECOUNT
-    const cappedSchLib = [
-      "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
-      "|RECORD=1|LIBREFERENCE=CAPPED|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+    const cappedSchLib = asciiSchLib("CAPPED", [
       "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=0|LOCATION.Y=0|NAME=1|DESIGNATOR=1",
       "|RECORD=44",
       "|RECORD=45|OWNERINDEX=3|MODELNAME=CAP_FP|MODELTYPE=PCBLIB|ISCURRENT=T|DATAFILECOUNT=1000000000|MODELDATAFILEENTITY0=m.ckt|MODELDATAFILEKIND0=SIM",
       "|RECORD=46|OWNERINDEX=4",
       "|RECORD=47|OWNERINDEX=5|DESINTF=1|DESIMPCOUNT=1000000000|DESIMP0=2"
-    ].join("\r\n");
+    ]);
     const cappedRes = WaffleAltiumIO.read("Capped.SchLib", enc(cappedSchLib));
     assert.deepEqual(cappedRes.library[0].pinMap, {"1": ["2"]});
 

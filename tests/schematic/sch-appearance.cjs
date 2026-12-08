@@ -1,11 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-const {appFile}=require("../support/app-source-paths.cjs");
-globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for(const file of ["model","parts","sch-import","io","source-file","sch-patch","source-copy","spatial","pcb-appearance","sch-appearance","canvas"])require(appFile(file+".js"));
-const A=Waffle,appearance=WaffleSchAppearance;
-require(appFile("sch-objects.js"));
-function close(a,b){assert.ok(Math.abs(a-b)<1e-6,"expected "+a+" ≈ "+b);}
+const {load,defsOf,close,mockCanvas}=require("./support/helpers.cjs");
+load(["model","parts","sch-import","io","source-file","sch-patch","source-copy","spatial","pcb-appearance","sch-appearance","canvas","sch-objects"],{cfb:true});
+const A=Waffle,appearance=WaffleSchAppearance,graphics=()=>mockCanvas(1100,720);
+const renderWords=(doc,defs,mode="document")=>{const g=graphics();g.view.fit(doc,defs,mode);g.view.render(doc,defs);return g.text.map(v=>v.value);};
 {
   // A rotated component's parameter coordinates are sheet coordinates, including the fractional
   // ticks. A user-visible caption can be a different parameter from the hidden BOM value.
@@ -25,16 +23,6 @@ function close(a,b){assert.ok(Math.abs(a-b)<1e-6,"expected "+a+" ≈ "+b);}
   part.x+=7;part.parameters={Rating:"5 V"};
   WaffleSchObjects.drawParams(ctx,part,{},10,false);close(at[0],116.25*.254+7);assert.equal(record[0],"5 V");
 }
-function graphics(){
-  const text=[],strokes=[],fills=[],stack=[];
-  const ctx=new Proxy({save(){stack.push(Object.fromEntries(Object.entries(this).filter(([key,v])=>typeof v!=="function")));},
-    restore(){Object.assign(this,stack.pop());},fillText(value,x,y){text.push({value,x,y,ink:this.fillStyle,font:this.font});},
-    stroke(){strokes.push(this.strokeStyle);},fill(){fills.push(this.fillStyle);},
-    fillRect(){fills.push(this.fillStyle);},measureText(value){return {width:value.length*1.3};}},
-    {get:(obj,key)=>obj[key]??(()=>{})});
-  const view=WaffleCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:1100,height:720})});
-  return {text,strokes,fills,ctx,view};
-}
 {
   // In Nordic's published four-gate schematic the native designator records all say
   // U1; the printed sheet shows U1A…U1D. The connector and PCB keep the base reference.
@@ -47,19 +35,19 @@ function graphics(){
   }
   const header=Buffer.concat(records.map(line=>{const data=Buffer.from(line+"\0"),len=Buffer.alloc(4);len.writeUInt32LE(data.length);return Buffer.concat([len,data]);}));
   const streams=new Map([["fileheader",header]]);
-  const {documents:[sheet],library}=WaffleSCH.read("MCU.SchDoc",streams),defs=new Map(library.map(d=>[d.id,d]));
+  const {documents:[sheet],library}=WaffleSCH.read("MCU.SchDoc",streams),defs=defsOf({library});
   const parts=sheet.items.filter(i=>i.kind==="part");assert.deepEqual(parts.map(p=>p.ref),Array(4).fill("U1"));
   assert.equal(sheet.schDrawing.textPlacement,2);
   for(const [n,p] of parts.entries()){
     const point=A.world(p.refAt,p);close(point[0],((n+1)*40+2)*.254);close(point[1],-25*.254);
   }
-  const draw=()=>{const g=graphics();g.view.fit(sheet,defs);g.view.render(sheet,defs);return g.text.map(t=>t.value).filter(t=>/^U\d/.test(t));};
+  const draw=()=>renderWords(sheet,defs,undefined).filter(t=>/^U\d/.test(t));
   assert.deepEqual(draw(),["U1A","U1B","U1C","U1D"]);
   parts[1].ref="U23";assert.deepEqual(draw(),["U1A","U23B","U1C","U1D"]);
   const legacy=WaffleSCH.read("MCU.SchDoc",streams,null,{textPlacement:1}).documents[0];
   assert.equal(legacy.schDrawing.textPlacement,1);assert.ok(legacy.items.every(i=>!i.schPaint?.designatorUnit));
 }
-const sample=WaffleParts.example(),draft=sample.documents[0],symbols=new Map(sample.library.map(d=>[d.id,d]));
+const sample=WaffleParts.example(),draft=sample.documents[0],symbols=defsOf(sample);
 {
   const src=["|RECORD=31|FontIdCount=2|SystemFont=2|Size1=10|FontName1=Times New Roman|Size2=10|FontName2=Arial",
     "|RECORD=17|IsCrossSheetConnector=T|Text=SDA|ShowNetName=T|Color=255|FontId=1|Location.X=100|Location.Y=50",
@@ -167,19 +155,17 @@ assert.equal(resolve("=SheetSize"),"B");assert.equal(resolve("=Unknown"),"*");as
 assert.equal(resolve("a=b, x = y"),"a=b, x = y");
 const day=new Date(2026,10,18);assert.equal(resolve("=CurrentDate",{now:day}),day.toLocaleDateString());
 appearance.setProject(sized);
-const ansiSheet=graphics();ansiSheet.view.fit(sheetB,symbols,"document");ansiSheet.view.render(sheetB,symbols);
-const ansiWords=ansiSheet.text.map(v=>v.value);
+const ansiWords=renderWords(sheetB,symbols);
 for(const w of ["APPROVALS","DRAWN","CHECKED","APPROVED","TITLE","SIZE","FSCM NO.","DWG NO.","REV","SCALE","SHEET","OF",
   "Waffle Labs","Sensor interface","B","1ABC2","AFE-001","Y. T.","NONE","1","8","D"])assert.ok(ansiWords.includes(w),w);
 assert.ok(!ansiWords.includes("Drawn By:"));
-sheetB.sheet.size="ANSI E";const large=graphics();large.view.fit(sheetB,symbols,"document");large.view.render(sheetB,symbols);
-const largeWords=large.text.map(v=>v.value);assert.ok(largeWords.includes("J")&&largeWords.includes("16")&&!largeWords.includes("I"),"ASME zones skip I");
+sheetB.sheet.size="ANSI E";const largeWords=renderWords(sheetB,symbols);
+assert.ok(largeWords.includes("J")&&largeWords.includes("16")&&!largeWords.includes("I"),"ASME zones skip I");
 const iso=A.clone(sample);iso.documents[0].sheet={size:"A3",params:{DrawnBy:"Y. T."}};appearance.setProject(iso);
-const isoSheet=graphics();isoSheet.view.fit(iso.documents[0],symbols,"document");isoSheet.view.render(iso.documents[0],symbols);
-const isoWords=isoSheet.text.map(v=>v.value);
+const isoWords=renderWords(iso.documents[0],symbols);
 for(const w of ["Title","Drawn By:","Y. T.","A3","8","F"])assert.ok(isoWords.includes(w),w);assert.ok(!isoWords.includes("G"));
-iso.documents[0].sheet.titleBlock="none";const bare=graphics();bare.view.fit(iso.documents[0],symbols,"document");bare.view.render(iso.documents[0],symbols);
-assert.ok(!bare.text.some(v=>v.value==="Title"));
+iso.documents[0].sheet.titleBlock="none";
+assert.ok(!renderWords(iso.documents[0],symbols).includes("Title"));
 appearance.setProject(null);
 const f=process.argv.indexOf("--fixtures");
 if(f>=0){
@@ -244,25 +230,21 @@ console.log("PASS schematic sheet fit, custom portrait page, port bounds/picking
   const ctx={save(){},restore(){},translate(){},rotate(){},getTransform(){return {a:10,b:0,c:0,d:10,e:0,f:0};},
     measureText(s){return {width:s.length,actualBoundingBoxAscent:1.5};},fillText(t){drawn.push(t);align=this.textAlign;},fillRect(x,y,w,h){bars.push([x,w]);},
     beginPath(){},moveTo(){},lineTo(){},stroke(){},closePath(){},arc(){},fill(){}};
-  appearance.glyph(ctx,"C\\S\\",0,0,{size:2,family:"Arial"},10);
-  assert.deepEqual(drawn,["CS"]);assert.deepEqual(bars,[[0,1],[1,1]]);
-  // Single "\" negation is on by default (Preferences › Schematic › General): \SPI_CS is barred whole, in one bar.
   assert.equal(appearance.singleNegation(),true,"single negation defaults on");
-  drawn.length=bars.length=0;appearance.glyph(ctx,"\\SPI_CS",0,0,{size:2,family:"Arial"},10);
-  assert.deepEqual(drawn,["SPI_CS"]);assert.deepEqual(bars,[[0,6]]);
-  drawn.length=bars.length=0;appearance.glyph(ctx,"\\SPI_CS",0,0,{size:2,family:"Arial",align:"right"},10,null);
-  assert.deepEqual(bars,[[-6,6]],"the bar follows the justification");
-  // Per-character marks work in both modes; \\ at the start writes one literal backslash.
-  drawn.length=bars.length=0;appearance.glyph(ctx,"R\\E\\S\\E\\T\\",0,0,{size:2,family:"Arial"},10);
-  assert.deepEqual(drawn,["RESET"]);assert.equal(bars.length,5);
-  drawn.length=bars.length=0;appearance.glyph(ctx,"\\\\SPI_C\\S\\",0,0,{size:2,family:"Arial"},10);
-  assert.deepEqual(drawn,["\\SPI_CS"]);assert.deepEqual(bars,[[5,1],[6,1]]);
-  // Off (Altium's default): a leading backslash stays literal.
-  appearance.singleNegation(false);
-  drawn.length=bars.length=0;appearance.glyph(ctx,"\\SPI_CS",0,0,{size:2,family:"Arial"},10);
-  assert.deepEqual(drawn,["\\SPI_CS"]);assert.deepEqual(bars,[]);
-  drawn.length=bars.length=0;appearance.glyph(ctx,"R\\E\\S\\E\\T\\",0,0,{size:2,family:"Arial"},10);
-  assert.deepEqual(drawn,["RESET"]);assert.equal(bars.length,5);
+  const runGlyph=(text,opts={})=>{drawn.length=bars.length=0;appearance.glyph(ctx,text,0,0,{size:2,family:"Arial",...opts},10);};
+  for(const [single,text,opts,wantDrawn,wantBars] of [
+    [true,"C\\S\\",{},["CS"],[[0,1],[1,1]]],
+    [true,"\\SPI_CS",{},["SPI_CS"],[[0,6]]],
+    [true,"\\SPI_CS",{align:"right"},["SPI_CS"],[[-6,6]]],
+    [true,"R\\E\\S\\E\\T\\",{},["RESET"],5],
+    [true,"\\\\SPI_C\\S\\",{},["\\SPI_CS"],[[5,1],[6,1]]],
+    [false,"\\SPI_CS",{},["\\SPI_CS"],[]],
+    [false,"R\\E\\S\\E\\T\\",{},["RESET"],5]
+  ]){
+    appearance.singleNegation(single);runGlyph(text,opts);
+    assert.deepEqual(drawn,wantDrawn);
+    if(typeof wantBars==="number")assert.equal(bars.length,wantBars);else assert.deepEqual(bars,wantBars);
+  }
   appearance.singleNegation(true);
   // Every negated object kind draws the bar: net labels, ports and power ports (imported paint and native).
   for(const item of [{kind:"netlabel",x:0,y:0,text:"\\RESET"},{kind:"port",x:0,y:0,text:"\\RESET",schPaint:{type:"port",offset:[0,0],width:10,height:3,style:2,align:"center",size:2,family:"Arial"}},

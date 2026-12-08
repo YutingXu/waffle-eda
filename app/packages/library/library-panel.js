@@ -578,19 +578,19 @@ globalThis.WaffleLibrary = (() => {
       }
     }
     if (sym && fp) {
-      const pads = new Set((fp.pads || []).map(p => String(p.number))), pins = new Set((sym.pins || []).map(p => String(p.number)));
-      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, fp.pinMap || def.pinMap);
-      if (noPad.length) warnings.push("Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
-      if (noPin.length) warnings.push("Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
+      const pins = new Set((sym.pins || []).map(p => String(p.number)));
+      const warnDiff = (target, map, tag = "") => {
+        const pads = new Set((target.pads || []).map(p => String(p.number)));
+        const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, map);
+        if (noPad.length) warnings.push(tag + "Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
+        if (noPin.length) warnings.push(tag + "Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
+      };
+      warnDiff(fp, fp.pinMap || def.pinMap);
       if (Array.isArray(def.footprints) && o.footprintWarnings !== false) {
         const activeKey = String(fp.name || "").trim().toUpperCase();
         for (const alt of def.footprints) {
           if (!isObj(alt) || alt === fp || (activeKey && String(alt.name || "").trim().toUpperCase() === activeKey)) continue;
-          const altPads = new Set((alt.pads || []).map(p => String(p.number)));
-          const diff = globalThis.WaffleLibraryPairing.difference(pins, altPads, alt.pinMap);
-          const tag = alt.name ? alt.name + ": " : "";
-          if (diff.noPad.length) warnings.push(tag + "Pins without a pad: " + diff.noPad.slice(0, 12).join(", ") + (diff.noPad.length > 12 ? "…" : "") + ".");
-          if (diff.noPin.length) warnings.push(tag + "Pads without a pin: " + diff.noPin.slice(0, 12).join(", ") + (diff.noPin.length > 12 ? "…" : "") + ".");
+          warnDiff(alt, alt.pinMap, alt.name ? alt.name + ": " : "");
         }
       }
     }
@@ -1464,6 +1464,18 @@ globalThis.WaffleLibrary = (() => {
       return (e.key === "Enter" || e.key === " ") && !e.altKey && !e.ctrlKey && !e.metaKey &&
         e.target.matches?.("button, summary, a[href]");
     },
+    pickFiles({accept, multiple = true, directory = false} = {}) {
+      return new Promise(resolve => {
+        const input = document.createElement("input");
+        input.type = "file"; input.multiple = !!multiple; input.hidden = true;
+        if (accept) input.accept = accept;
+        if (directory) { input.webkitdirectory = true; input.setAttribute("webkitdirectory", ""); }
+        const finish = files => { input.remove(); resolve(files); };
+        input.onchange = () => finish([...(input.files || [])]);
+        input.addEventListener("cancel", () => finish(null));
+        document.body.append(input); input.click();
+      });
+    },
     label(text, control, cls = "lib-field") { const l = ui.el("label", null, cls); l.append(ui.el("span", text), control); if (!control.getAttribute("aria-label")) control.setAttribute("aria-label", text); return l; },
     rejectField(input, rejected) {
       if (rejected) input.dataset.editRejected = "ink";
@@ -1659,7 +1671,7 @@ globalThis.WaffleLibrary = (() => {
         observer?.disconnect();
         observer = null;
         if (queued) (globalThis.cancelAnimationFrame || clearTimeout)(queued);
-        globalThis.WaffleCamera.stopWheel(view);
+        globalThis.WaffleCamera?.stopWheel?.(view);
         view.dispose();
       }
       owner?.addEventListener("close", dispose, {once: true});
@@ -1687,7 +1699,7 @@ globalThis.WaffleLibrary = (() => {
         schedule() { if (!queued) queued = (globalThis.requestAnimationFrame ? requestAnimationFrame : setTimeout)(() => { queued = 0; s.render(); }); },
         fit(r = bounds()) {
           if (!r) return;
-          globalThis.WaffleCamera.stopWheel(view);
+          globalThis.WaffleCamera?.stopWheel?.(view);
           s.sync();
           const outline = doc.outline;
           doc.outline = [];
@@ -1695,8 +1707,8 @@ globalThis.WaffleLibrary = (() => {
           finally { doc.outline = outline; }
           paint(r);
         },
-        zoom(f, at) { globalThis.WaffleCamera.stopWheel(view); view.zoom(f, at); s.render(); },
-        pan(dx, dy) { globalThis.WaffleCamera.stopWheel(view); view.pan(dx, dy); s.render(); },
+        zoom(f, at) { globalThis.WaffleCamera?.stopWheel?.(view); view.zoom(f, at); s.render(); },
+        pan(dx, dy) { globalThis.WaffleCamera?.stopWheel?.(view); view.pan(dx, dy); s.render(); },
         observe(refit) {
           if (observer) return;
           if (!owner) canvas.closest("dialog")?.addEventListener("close", dispose, {once: true});
@@ -2136,7 +2148,14 @@ globalThis.WaffleLibrary = (() => {
     dlg.append(body, err, foot);
     ui.show(dlg);
   }
+  const finishEditorCommit = (ctx, kind) => (made, place) => {
+    if (!commitDef(ctx, made)) return false;
+    if (panel) panel.selected = made.id;
+    if (place) ctx.placeDef?.(made, kind);
+    return true;
+  };
   function openWizard(ctx, def) {
+    const commit = finishEditorCommit(ctx, "pcb");
     return WaffleFootprintWizard.open({spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
       if (def) {
         made.id = def.id;
@@ -2149,22 +2168,17 @@ globalThis.WaffleLibrary = (() => {
         made.state = "draft";
       }
       // "Open in Footprint Editor" commits nothing yet: the editor's Save does, Cancel leaves the library alone.
-      if (edit) { openFootprintEditor(ctx, made); return true; }
-      if (!commitDef(ctx, made)) return false;
-      if (panel) panel.selected = made.id;
-      if (place) ctx.placeDef?.(made, "pcb");
-      return true;
+      return edit ? (openFootprintEditor(ctx, made), true) : commit(made, place);
     }});
   }
   function openFootprintEditor(ctx, def, opts = {}) {
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project, S = globalThis.WaffleLibraryStore;
     if (def && S?.hoisted(def)) def = S.inflate(project, def); // the editor sees and saves STEP text inline
-    return WaffleFootprintEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: (ctx.currentProject ? ctx.currentProject() : ctx.project).library, reopenWizard: d => openWizard(ctx, d),
-      commit: (made, place) => { if (!commitDef(ctx, made)) return false; if (panel) panel.selected = made.id; if (place) ctx.placeDef?.(made, "pcb"); return true; }});
+    return WaffleFootprintEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: project.library, reopenWizard: d => openWizard(ctx, d), commit: finishEditorCommit(ctx, "pcb")});
   }
   function openSymbolEditor(ctx, def, opts = {}) {
-    return WaffleSymbolEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: (ctx.currentProject ? ctx.currentProject() : ctx.project).library,
-      commit: (made, place) => { if (!commitDef(ctx, made)) return false; if (panel) panel.selected = made.id; if (place) ctx.placeDef?.(made, "schematic"); return true; }});
+    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    return WaffleSymbolEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: project.library, commit: finishEditorCommit(ctx, "schematic")});
   }
   // editor.js workflow() modules: the editor passes its context to open(ctx).
   const workflows = {

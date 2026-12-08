@@ -1,23 +1,5 @@
 /* Compiled schematic channel tab strip at the bottom of #editor-area. */
-.channel-tab-bar {
-  display: flex;
-  align-items: center;
-  background: var(--panel-head);
-  border-top: 1px solid var(--line);
-  min-height: var(--chrome-tab-height);
-}
-.channel-tab-bar[hidden] {
-  display: none;
-}
-.channel-tabs-strip {
-  flex: 1;
-  min-width: 0;
-  border-bottom: 0;
-}
-.channel-tab-meta {
-  flex: none;
-  padding: 0 var(--s-12);
-  font-size: var(--fs-11);
-  color: var(--muted);
-  white-space: nowrap;
-}
+.channel-tab-bar {display:flex;align-items:center;background:var(--panel-head);border-top:1px solid var(--line);min-height:var(--chrome-tab-height)}
+.channel-tab-bar[hidden] {display:none}
+.channel-tabs-strip {flex:1;min-width:0;border-bottom:0}
+.channel-tab-meta {flex:none;padding:0 var(--s-12);font-size:var(--fs-11);color:var(--muted);white-space:nowrap}

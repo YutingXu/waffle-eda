@@ -51,11 +51,11 @@ globalThis.WaffleLibraryView = (() => {
     // stale: a render skipped while the tab was hidden (it renders when shown again, as the dock does).
     let closed = false, intent = 0, checkTimer = 0, stale = false;
 
+    const DOCK = () => G.WaffleLibraryDockUI;
     const project = () => ctx.currentProject();
     const documentKind = () => ctx.documentKind();
     const currentKind = () => documentKind() === "pcb" ? "pcb" : "schematic";
-    const folderLibs = () => G.WaffleLibrarySources?.libraries() || [];
-    const allLibs = () => [...api.sourceStore.sources(), ...folderLibs(), ...(G.WaffleGroupLocal?.libraries() || [])];
+    const allLibs = () => DOCK().allLibraries(api);
 
     // Nested .ui-split layout: sidebar | splitter | (main | splitter | inspector)
     const root = el("div", "ui-split lib-ws");
@@ -219,16 +219,7 @@ globalThis.WaffleLibraryView = (() => {
       if (S.lib?.unopened) api.folderUI(u => u.restore([S.lib.folder]));
     }
 
-    const addMenuCommands = () => [
-      {label: "Open library file…", run: () => api.openLibraryFile(ctx).then(lib => { if (lib) selectSource(lib.id); })},
-      {label: "Add library folder…", run: () => api.folderUI(u => u.addFolder(ctx, {started: selectSource, done: () => render()}))},
-      {label: "Import library files…", run: () => api.folderUI(u => u.importFiles(ctx, {started: selectSource, done: selectSource}))},
-      {label: "Import Altium DbLib…", run: () => globalThis.WaffleLazy?.need?.("WaffleLibraryImportDbLib")?.then(d => d?.openDialog?.(ctx, {done: () => render()})).catch(e => ctx.info?.(e?.message || "Database library importer could not load."))},
-      {label: "Group library…", run: () => api.groupUI(u => u.dialog(ctx, S.lib?.kind === "group" ? S.lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
-      "-",
-      {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(ctx, {started: selectSource, done: () => render()}))},
-      {label: "Library sources…", run: () => api.manageLibraries(ctx, () => render())}
-    ];
+    const addMenuCommands = DOCK().addLibraryMenu(() => ctx, api, {getLib: () => S.lib, selectSource, render: () => render()});
 
     function placementCounts(p) {
       const counts = new Map();
@@ -379,23 +370,7 @@ globalThis.WaffleLibraryView = (() => {
       }
     }
 
-    function renderNotice(p) {
-      const focusStop = noticeSlot.contains(document.activeElement) && document.activeElement?.tagName === "BUTTON";
-      noticeSlot.replaceChildren();
-      noticeSlot.hidden = true;
-      if (S.lib) {
-        if (S.lib.kind === "folder") G.WaffleLibrarySourcesUI?.sourceNotice(noticeSlot, S.lib, focusStop);
-        return;
-      }
-      const due = p.library.filter(d => !d.mirrorOf && ["update", "diverged"].includes(statusOf(d, p)?.state));
-      if (!due.length) return;
-      noticeSlot.hidden = false;
-      noticeSlot.append(k.notice({
-        tone: "warning", live: true,
-        text: due.length + " component" + (due.length === 1 ? " has a library update" : "s have library updates"),
-        actions: [k.button("Review…", {size: "sm", run: () => reviewUpdates(due.map(d => { const s = statusOf(d, p); return {def: d, lib: s.lib, src: s.src}; }))})]
-      }));
-    }
+    const renderNotice = p => DOCK().renderUpdateNotice(noticeSlot, {lib: S.lib, project: p, statusOf: d => statusOf(d, p), reviewUpdates: actions.reviewUpdates});
 
     function render() {
       if (closed || !root.isConnected) return;
@@ -552,145 +527,6 @@ globalThis.WaffleLibraryView = (() => {
       renderInspector();
     }
 
-    function renderInspector() {
-      const p = project(), kind = currentKind();
-      if (S.lib) {
-        const lib = S.lib;
-        const rowDef = S.selected && api.sourceEntry(lib, {id: S.selected});
-        const def = S.detailBody?.row === rowDef && S.detailBody.lib === lib ? S.detailBody.def : rowDef;
-        if (!def) {
-          INSP().render(insp, {
-            def: null,
-            emptyText: "Select a component from the table to inspect or place it.",
-            beforeEmpty: hostNode => {
-              const title = el("div", "lib-detail-title");
-              title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length.toLocaleString("en") + " components"));
-              hostNode.append(title);
-              if (lib.kind === "folder") api.folderUI(u => u.folderDetail(ctx, hostNode, lib, {done: () => render()}));
-            }
-          });
-          return;
-        }
-        if (def.stub) {
-          INSP().render(insp, {def, lib});
-          if (S.detailRead?.row !== rowDef || S.detailRead.lib !== lib) {
-            const token = intent, req = S.detailRead = {row: rowDef, lib};
-            G.WaffleLibrarySources.load(lib, def.id).then(full => {
-              if (closed || token !== intent || S.detailRead !== req) return;
-              S.detailRead = null; S.detailBody = {row: rowDef, lib, def: full}; renderInspector();
-            }, e => {
-              if (closed || token !== intent || S.detailRead !== req) return;
-              S.detailRead = null; insp.replaceChildren(k.notice({tone: "danger", text: e.message}));
-            });
-          }
-          return;
-        }
-        const linked = p.library.filter(d => api.linksEntry(lib, d.libraryRef, def.id));
-        let sourceDiffCount = 0;
-        if (linked[0]) {
-          const changes = api.diffDefs(linked[0], def);
-          if (!changes.length && !api.libraryStatus(linked[0], [lib], p)?.same) changes.push("Component metadata changed");
-          sourceDiffCount = changes.length;
-        }
-        INSP().render(insp, {
-          def, lib, project: p, facts: api.facts(def), linked, sourceDiffCount,
-          tabbed: true, activeTab: S.inspTab, onTab: t => { S.inspTab = t; renderInspector(); },
-          currentKind: kind,
-          actions: {
-            place: knd => placeFromSource(lib, def, knd),
-            addToProject: () => ensureFromSource(lib, def),
-            reviewUpdate: () => reviewUpdates([{def: linked[0], lib, src: def}])
-          }
-        });
-        return;
-      }
-
-      const def = p.library.find(d => d.id === S.selected) || null;
-      if (!def) {
-        INSP().render(insp, {def: null, emptyText: "Select a component from the table to inspect, edit, or place it."});
-        return;
-      }
-      const status = api.libraryStatus(def, S.libraries, p);
-      INSP().render(insp, {
-        def, project: p, facts: api.facts(def), used: api.usage(p, def.id),
-        validation: api.cachedValidate(def),
-        family: G.WaffleComponentFamilies?.memberships(p)?.get(def.id),
-        status, statusText: status ? api.stateText(status.missing ? {state: "missing", ref: def.libraryRef} : status) : null,
-        statusLabel: api.stateLabel(status), statusTone: status ? api.STATE_TONE[status.state] : null,
-        tabbed: true, activeTab: S.inspTab, onTab: t => { S.inspTab = t; renderInspector(); },
-        currentKind: kind,
-        onReviewUpdate: status?.src && !status.same ? () => reviewUpdates([{def, lib: status.lib, src: status.src}]) : null,
-        onChangeLifecycle: next => setLifecycle(def, next),
-        actions: {
-          place: knd => place(def, knd),
-          editSymbol: () => editSelected(def.id, "schematic"),
-          editFootprint: () => editSelected(def.id, "pcb"),
-          openWizard: () => api.openWizard(ctx, def),
-          addFootprint: () => {
-            const live = project().library.find(d => d.id === def.id);
-            if (live) api.addAlternateFootprintDialog?.(ctx, live, () => render());
-          },
-          setActiveFootprint: name => replace(def.id, next => G.WaffleLibraryStore.setActiveFootprint(next, name), def.name + " default footprint set to " + name),
-          removeFootprint: name => replace(def.id, next => G.WaffleLibraryStore.removeFootprint(next, name), "Removed footprint " + name + " from " + def.name),
-          attachPackage: G.WaffleLibraryFamiliesUI ? variant => {
-            const live = project().library.find(d => d.id === def.id);
-            if (live) WaffleLibraryFamiliesUI.attach(ctx, live, {variant, done: id => { S.selected = id; render(); }});
-          } : null,
-          manageFamily: G.WaffleLibraryFamiliesUI ? () => WaffleLibraryFamiliesUI.manage(ctx, {initial: def.id, done: id => { S.selected = id; render(); }}) : null,
-          duplicate: () => duplicate(def),
-          updateParts: () => G.WaffleLibraryDockUI.updatePlaced(ctx, api, def, project, runEdit),
-          reviewUpdate: () => status?.src && reviewUpdates([{def, lib: status.lib, src: status.src}]),
-          saveToLibrary: () => api.saveToLibraryDialog(ctx, def, () => render()),
-          saveToFolder: (G.WaffleHost?.chooseLibraryFolder || G.showDirectoryPicker)
-            ? () => api.folderUI(u => u.saveToFolder(ctx, def, () => render())) : null,
-          remove: () => remove(def)
-        }
-      });
-    }
-
-    // Stores a changed copy of a definition; the edit declares what replaceDef reports it changed.
-    function replace(id, change, message) {
-      const touched = [];
-      runEdit(() => {
-        const live = project().library.find(d => d.id === id);
-        if (!live) return;
-        const next = JSON.parse(JSON.stringify(live));
-        change(next);
-        api.replaceDef(project(), next, {touched});
-      }, message, () => touched.length ? touched : [{fields: []}]);
-    }
-    // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
-    function runEdit(fn, msg, touched) { try { ctx.edit(fn, undefined, touched); if (msg) ctx.info?.(msg); render(); } catch (e) { ctx.info?.(e.message); } }
-    // A definition added, copied or removed: those definitions, and the project fields that follow them (families, a hoisted 3D model).
-    const LIBRARY = defs => () => [{fields: true}, {library: defs()}];
-    function setLifecycle(def, next) {
-      const ST = G.WaffleLibraryStore;
-      try {
-        const live = project().library.find(d => d.id === def.id);
-        if (!live) return false;
-        const check = ST?.canTransition ? ST.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
-        if (!check.ok) { ctx.info?.(check.errors[0]); return false; }
-        ctx.edit(() => { if (ST?.setLifecycle) ST.setLifecycle(live, next); else live.state = next; }, undefined, [{library: [live]}]);
-        const label = (ST?.LIFECYCLE_LABELS?.[next]) || next;
-        ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
-        render();
-        return true;
-      } catch (e) { ctx.info?.(e.message); return false; }
-    }
-    const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
-    function placeEntry(lib, def, kind = kindFor(def)) { if (lib) placeFromSource(lib, def, kind); else place(def, kind); }
-    function place(def, kind) { ROWS().place(ctx, def, kind); }
-    function editSelected(id, kind) {
-      const def = project().library.find(d => d.id === id);
-      if (def && !S.lib) (kind === "pcb" || (!kind && !def.symbol && def.footprint) ? api.openFootprintEditor : api.openSymbolEditor)(ctx, def, {asTab: true});
-    }
-    function duplicate(def) { let copy; runEdit(() => { copy = api.duplicate(project(), def); S.selected = copy.id; }, "Duplicated " + def.name, LIBRARY(() => [copy])); }
-    function remove(def) {
-      let gone = [];
-      try { runEdit(() => { gone = api.remove(project(), def.id); }, def.name + " deleted", LIBRARY(() => gone)); S.selected = null; }
-      catch (e) { ctx.info?.(e.message); }
-    }
-    const listCommands = {edit: editSelected, duplicate, remove};
     // A source read finishes only while the tab still shows what started it (as the dock's guard).
     function guard(lib, placement = false) {
       const token = intent, owner = project(), source = S.source, rev = ctx.revision(), doc = host.doc?.();
@@ -698,33 +534,26 @@ globalThis.WaffleLibraryView = (() => {
         (lib?.kind !== "folder" || G.WaffleLibrarySources?.library(lib.folder) === lib) &&
         (!placement || rev === ctx.revision() && doc === host.doc?.());
     }
-    function ensureFromSource(lib, def) {
-      if (def.stub) {
-        const current = guard(lib, true);
-        G.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) ensureFromSource(lib, full); }, e => { if (current()) ctx.info?.(e.message); });
-        return null;
-      }
-      const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
-      if (linked) return linked;
-      let exact;
-      runEdit(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY(() => [exact]));
-      return exact;
+    const getRowDef = id => S.lib ? api.sourceEntry(S.lib, {id}) : project().library.find(d => d.id === id) || null;
+    const actions = DOCK().createActions({
+      getCtx: () => ctx, api, project, currentKind, getLib: () => S.lib, getLibs: allLibs,
+      getDef: getRowDef, setSelected: id => { S.selected = id; }, guard, render: () => render(), asTab: true
+    });
+    const {placeEntry, place, placeFromSource, listCommands} = actions;
+
+    function renderInspector() {
+      const p = project();
+      const loadGuard = () => { const token = intent; return () => !closed && token === intent; };
+      DOCK().renderDetailPane(insp, {
+        ctx, api, project, kind: currentKind(), lib: S.lib, libraries: S.libraries,
+        selectedId: S.selected, getRowDef, detailState: S, loadGuard,
+        onDetailReady: renderInspector, onRender: () => render(), setSelected: id => { S.selected = id; },
+        actions, family: def => !S.lib ? G.WaffleComponentFamilies?.memberships(p)?.get(def.id) : undefined,
+        emptySourceText: "Select a component from the table to inspect or place it.",
+        emptyProjectText: "Select a component from the table to inspect, edit, or place it.",
+        extra: {tabbed: true, activeTab: S.inspTab, onTab: t => { S.inspTab = t; renderInspector(); }}
+      });
     }
-    function placeFromSource(lib, def, kind) {
-      if (!ROWS().lifecycleInfo(def).placeable) {
-        ctx.info?.(ROWS().obsoleteMsg(def));
-        return;
-      }
-      if (def.stub) {
-        const current = guard(lib, true);
-        G.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) placeFromSource(lib, full, kind); }, e => { if (current()) ctx.info?.(e.message); });
-        return;
-      }
-      if (!Waffle.geometries(def, kind)) return;
-      const exact = ensureFromSource(lib, def);
-      if (exact) place(exact, kind);
-    }
-    function reviewUpdates(entries) { return G.WaffleLibraryDockUI.review(ctx, api, entries, {current: guard(null), libs: allLibs, done: () => render()}); }
 
     // Keyboard navigation on the virtualized table. The component keys are keymap commands with focus "library".
     const listKeys = {focus: "library", kind: "schematic"};

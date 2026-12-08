@@ -215,5 +215,18 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   const odd = W.headless({table: "1\tconstructor\n2\t__proto__\n3\t${alert(1)}"}, ctx);
   assert.equal(odd.pins, 3); assert.equal(({}).polluted, undefined);
   assert.ok(A.validate(JSON.parse(JSON.stringify(project))));
+  // Regression: opening the dialog standalone without WaffleSymbolEditor must not throw.
+  for (const m of ["nav-common", "windowed-table"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  const {withMiniDOM} = require("./support/mini-dom.cjs");
+  const prevSymEd = globalThis.WaffleSymbolEditor;
+  globalThis.WaffleSymbolEditor = undefined;
+  try {
+    withMiniDOM(({doc}) => {
+      W.open({library: [], text: "1 VDD power\n2 GND power"});
+      const dlg = doc.querySelector("dialog.sw-dialog");
+      assert.ok(dlg && dlg.open, "Symbol Wizard dialog opens without WaffleSymbolEditor");
+      dlg.close();
+    }, {stubCanvas: true});
+  } finally { globalThis.WaffleSymbolEditor = prevSymEd; }
   console.log("PASS headless: proposal-ready library edit, footprint link, rebuild by def_id, refusals, untrusted text");
 }

@@ -10,6 +10,11 @@ for (const m of ["model", "parts", "mask-openings", "library-store", "library-pa
 }
 const A = Waffle, L = WaffleLibrary, F = WaffleFootprintEditor, RL = WaffleResolvedLand, MO = WaffleMaskOpenings;
 const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg}: expected ${b}, got ${a}`);
+const assertValid = def => { const v = L.validateDef(def, {footprintWarnings: false}); assert.ok(v.ok, v.errors.join("; ")); };
+const makeMockCtx = (onFill, onStroke) => ({
+  save() {}, restore() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+  createLinearGradient() { return {addColorStop() {}}; }, fill() { onFill?.(); }, stroke() { onStroke?.(); }
+});
 
 // 1. Custom polygon pads
 {
@@ -36,8 +41,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   // Reject degenerate polygons.
   assert.throws(() => F.customPadFromPolygon([[0, 0], [1, 0]]), /at least three/);
   assert.throws(() => F.customPadFromPolygon([[0, 0], [1, 0], [2, 0]]), /collinear/);
-  const def = {id: "cp1", name: "CustomPadFP", prefix: "U", footprint: {name: "CustomPadFP", pads: [pad, drilled], shapes: []}};
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  assertValid({id: "cp1", name: "CustomPadFP", prefix: "U", footprint: {name: "CustomPadFP", pads: [pad, drilled], shapes: []}});
   console.log("PASS custom polygon pads: construction, hit-test, anchor recenter, drill, validation");
 }
 
@@ -76,8 +80,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   assert.deepEqual(F.padStackOffset(p, "Inner 2"), [-0.15, 0.1]);
 
   // Valid against core Waffle model.
-  const def = {id: "ps1", name: "PadStackFP", prefix: "J", footprint: {name: "PadStackFP", pads: [p], shapes: []}};
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  assertValid({id: "ps1", name: "PadStackFP", prefix: "J", footprint: {name: "PadStackFP", pads: [p], shapes: []}});
 
   // Downgrade back to simple clears stackMode & padStack.
   F.normalizePadStack(p, "simple");
@@ -108,8 +111,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   // Invalid slot length < drill throws.
   assert.throws(() => F.setPadSlot({w: 2, h: 2}, {enabled: true, drill: 1.0, slotLength: 0.5}), /at least/);
 
-  const def = {id: "sl1", name: "SlotsFP", prefix: "J", footprint: {name: "SlotsFP", pads: [platedSlot, npthSlot], shapes: []}};
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  assertValid({id: "sl1", name: "SlotsFP", prefix: "J", footprint: {name: "SlotsFP", pads: [platedSlot, npthSlot], shapes: []}});
   // Revert to round hole.
   F.setPadSlot(platedSlot, {enabled: false});
   assert.equal(platedSlot.slotLength, undefined);
@@ -141,8 +143,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   // noPaste toggle disables paste.
   F.setPadMaskControl(rotPad, {noPaste: true});
   assert.equal(MO.paste(rotPad, null, "Top", RL.geometry(rotPad, "Top")).length, 0);
-  const def = {id: "pw1", name: "PasteFP", prefix: "U", footprint: {name: "PasteFP", pads: [ep, rotPad], shapes: []}};
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  assertValid({id: "pw1", name: "PasteFP", prefix: "U", footprint: {name: "PasteFP", pads: [ep, rotPad], shapes: []}});
   console.log("PASS paste windows & mask controls: grid apertures, rotated local window, tenting, MaskOpenings integration");
 }
 
@@ -173,8 +174,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   const polyKo = F.filledPolygonShape([[-1, -1], [1, -1], [1, 1], [-1, 1]], "keepout");
   assert.equal(polyKo.layer, "Keepout"); assert.equal(polyKo.keepout, true); assert.equal(polyKo.fill, true);
 
-  const def = {id: "ap1", name: "ArcPolyFP", prefix: "U", footprint: {name: "ArcPolyFP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}], shapes: [shArc, shArc2, polyCu, polyKo]}};
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  assertValid({id: "ap1", name: "ArcPolyFP", prefix: "U", footprint: {name: "ArcPolyFP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}], shapes: [shArc, shArc2, polyCu, polyKo]}});
   console.log("PASS arcs and filled polygons: 3-point & center arcs, pathArc verification, filled regions & hit test");
 }
 
@@ -234,8 +234,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   assert.equal(F.bgrToHex(legacyFp.bodies3d[1].color), "#228844");
 
   // Full Waffle model validation passes with all 3 bodies + 2 STEP assets!
-  const def = {id: "b3d", name: "MultiBodyFP", prefix: "U", footprint: legacyFp};
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok, L.validateDef(def, {footprintWarnings: false}).errors.join("; "));
+  assertValid({id: "b3d", name: "MultiBodyFP", prefix: "U", footprint: legacyFp});
 
   // Removing a STEP body prunes its unused bodyModel asset.
   F.removeBody3d(legacyFp, 2);
@@ -281,12 +280,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
 
   // Render onto a mock Canvas 2D context cleanly.
   let fills = 0, strokes = 0;
-  const mockCtx = {
-    save() {}, restore() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
-    createLinearGradient() { return {addColorStop() {}}; },
-    fill() { fills++; }, stroke() { strokes++; }
-  };
-  F.render3DPreview(mockCtx, fp, cam, {width: 400, height: 300});
+  F.render3DPreview(makeMockCtx(() => fills++, () => strokes++), fp, cam, {width: 400, height: 300});
   assert.ok(fills >= scene.faces.length, "all 3D faces filled");
   assert.ok(strokes > 0, "edges & silk lines stroked");
   console.log("PASS live 3D preview: scene build, multi-body, custom pads, slots, paste, projection & canvas draw");
@@ -322,7 +316,7 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
     symbol: {pins: [{number: "1", x: -5.08, y: 0}, {number: "2", x: 5.08, y: 0}, {number: "3", x: 0, y: 5.08}], shapes: []},
     footprint: fp
   };
-  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok, L.validateDef(def, {footprintWarnings: false}).errors.join("; "));
+  assertValid(def);
   const proj = A.project("E2E_FP", [def]);
   proj.documents[1].items.push(A.instantiate(proj, def, [20, 20]));
   const reopened = nativeRoundTrip(proj);
@@ -465,12 +459,8 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   F.setPadSlot(smdToSlot, {enabled: true, drill: 0.6, slotLength: 1.6, plated: true});
   assert.equal(smdToSlot.pasteApertures, undefined, "setPadSlot clears pasteApertures");
 
-  const mockCtx = {
-    save() {}, restore() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
-    createLinearGradient() { return {addColorStop() {}}; }, fill() {}, stroke() {}
-  };
   const prebuilt = F.build3DScene({pads: [], shapes: []});
-  const res = F.render3DPreview(mockCtx, {pads: [], shapes: []}, F.defaultCamera3D({pads: [], shapes: []}), {width: 200, height: 150}, {scene: prebuilt});
+  const res = F.render3DPreview(makeMockCtx(), {pads: [], shapes: []}, F.defaultCamera3D({pads: [], shapes: []}), {width: 200, height: 150}, {scene: prebuilt});
   assert.equal(res.scene, prebuilt, "render3DPreview reuses cached scene");
   console.log("PASS reviewer regression tests: Y-axis 3D sign parity with WaffleSTEP, single-axis padStack rotate/mirror, template stack placement, custom pad stack sync, extruded preview parity, arc drift, layered hit-test, slot paste cleanup, 3D scene cache");
 }

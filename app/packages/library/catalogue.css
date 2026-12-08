@@ -29,7 +29,7 @@
 .cat-facets button[hidden] {display:none}
 .cat-facet {border-top:1px solid var(--line)}
 .cat-facet > summary {display:flex;align-items:center;gap:var(--s-6);padding:var(--s-4) var(--s-8);cursor:default;list-style:none;color:var(--head-ink);font-size:var(--fs-12);font-weight:var(--fw-semibold)}
-.cat-facet > summary::-webkit-details-marker {display:none}
+.cat-facet > summary::-webkit-details-marker,.cat-node > summary::-webkit-details-marker {display:none}
 .cat-opts {display:flex;flex-direction:column;padding:0 var(--s-6) var(--s-6) var(--s-8)}
 .cat-opt {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--s-6);padding:0 var(--s-4)}
 .cat-opt span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -40,7 +40,6 @@
 /* ---------------- category tree */
 .cat-node > summary {display:flex;gap:var(--s-6);align-items:center;cursor:default;padding:var(--s-4) var(--s-6);font-weight:var(--fw-semibold);font-size:var(--fs-12);color:var(--ink);list-style:none}
 .cat-node > summary:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
-.cat-node > summary::-webkit-details-marker {display:none}
 .cat-node > summary small {color:var(--muted);font-weight:var(--fw-regular)}
 .cat-node .cat-node > summary {padding-left:var(--s-16);font-weight:var(--fw-medium)}
 .cat-node .cat-node > .cat-rows {padding-left:var(--s-8)}

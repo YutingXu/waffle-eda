@@ -1,8 +1,14 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/schematic-authoring/sch-objects.js");require("../../app/packages/drc/altium-rules.js");require("../../app/packages/insights/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/packages/drc/rules.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-editing/pcb-edit.js");require("../../app/packages/eco-netlist/eco.js");require("../../app/packages/schematic-authoring/sch-author.js");
+const {load,defsOf}=require("./support/helpers.cjs");
+load(["model","parts","sch-objects","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author"]);
 const A=Waffle,E=WaffleECO;
+const dualDef=(extraPins=[],padCount=4,fpName="D")=>{
+  const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
+  return {id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2),...extraPins],shapes:[]},
+    footprint:{name:fpName,shapes:[],pads:Array.from({length:padCount},(_,i)=>({number:String(i+1),x:i+1,y:0,w:.6,h:.6,shape:"rect",angle:0}))}};
+};
 assert.equal(E.serialize({z:["b","a"],a:{k:1,b:3}}),E.serialize({a:{b:3,k:1},z:["b","a"]}));
 assert.deepEqual(JSON.parse(E.serialize({z:["b","a"]})).z,["b","a"]);
 const p=WaffleParts.example(),[s,b]=p.documents;
@@ -79,7 +85,7 @@ function scratch(){
   assert.equal(E.plan(p,{board:pcb.id}).changes.length,0,"in sync afterwards");
   assert.equal(E.preview(p,"*",pcb.id).eco.rows.length,0);
   // Boxes in the placement cluster do not overlap.
-  const defs=new Map(p.library.map(d=>[d.id,d])),box=i=>A.bounds(A.itemPoints(i,defs.get(i.def),"pcb"));
+  const defs=defsOf(p),box=i=>A.bounds(A.itemPoints(i,defs.get(i.def),"pcb"));
   const bs=parts(pcb).map(box);for(let a=0;a<bs.length;a++)for(let b=a+1;b<bs.length;b++)assert.ok(bs[a][2]<=bs[b][0]||bs[b][2]<=bs[a][0]||bs[a][3]<=bs[b][1]||bs[b][3]<=bs[a][1]);
   void j;void c;
 }
@@ -131,9 +137,7 @@ function scratch(){
 // 4. Multi-gate parts: the gates are one footprint; pins take the net of the gate that owns them.
 {
   const p=A.project("Gates",WaffleParts.catalogue),[sch,pcb]=p.documents;
-  const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
-  p.library.push({id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2),{number:"5",name:"V",x:0,y:2.54,part:0}],shapes:[]},
-    footprint:{name:"DUAL",shapes:[],pads:[1,2,3,4,5].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
+  p.library.push(dualDef([{number:"5",name:"V",x:0,y:2.54,part:0}],5,"DUAL"));
   const a=W.placePart(p,{def:"dual",x:0,y:0}),b=W.placePart(p,{def:"dual",x:20.32,y:0,designator:a.ref});
   assert.equal(b.unit,2);assert.equal(b.ref,"U1");assert.equal(b.link,a.link);
   W.addNetLabel(p,{text:"A",at:{designator:"U1",pin:"1"}});W.addNetLabel(p,{text:"A",at:{designator:"U1",pin:"4"}});
@@ -225,8 +229,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 // H1 (gates). Scoped to one sheet, a part whose other gate is on another sheet keeps that gate's nets.
 {
   const p=A.project("Gates2",WaffleParts.catalogue),[s1,pcb]=p.documents,s2=A.sheet("schematic","Two");p.documents.push(s2);
-  const g=k=>[[-2,0],[2,0]].map(([x,y],j)=>({number:String(k*2+j-1),name:"P",x:x*1.27,y,part:k}));
-  p.library.push({id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2)],shapes:[]},footprint:{name:"D",shapes:[],pads:[1,2,3,4].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
+  p.library.push(dualDef());
   W.placePart(p,{sheet:s1.id,def:"dual",x:0,y:0,designator:"U1"});W.placePart(p,{sheet:s2.id,def:"dual",x:0,y:0,designator:"U1B"});
   W.addNetLabel(p,{sheet:s1.id,text:"A",at:{designator:"U1",pin:"1"}});W.addNetLabel(p,{sheet:s2.id,text:"B",at:{designator:"U1",pin:"3"}});
   E.update(p,{board:pcb.id});assert.equal(parts(pcb)[0].pinNets["3"],"B");
@@ -234,12 +237,12 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // H2. add_wire never shorts what its route passes over: the other elbow, else a refusal.
 {
-  const p=A.project("Short",WaffleParts.catalogue),sch=p.documents[0],defs=()=>new Map(p.library.map(d=>[d.id,d]));
+  const p=A.project("Short",WaffleParts.catalogue),sch=p.documents[0];
   const r1=W.placePart(p,{def:"std-r",x:0,y:0}),r3=W.placePart(p,{def:"std-r",x:15.24,y:0}),r2=W.placePart(p,{def:"std-r",x:20.32,y:10.16});
   W.addPowerPort(p,{net:"GND",at:{designator:r3.ref,pin:"1"}});
   const w=W.addWire(p,{from:{designator:r1.ref,pin:"2"},to:{designator:r2.ref,pin:"1"}});
   assert.deepEqual(w.points,[[5.08,0],[5.08,10.16],[15.24,10.16]],"took the vertical-first elbow");
-  const g=A.connectivity(sch,defs());
+  const g=A.connectivity(sch,defsOf(p));
   assert.notEqual(g.byPin.get(r3.id+"/1"),g.byPin.get(r1.id+"/2"));
   // Both elbows blocked: refused, listing what it would hit; allow_join connects on purpose.
   const r4=W.placePart(p,{def:"std-r",x:40.64,y:20.32}),r5=W.placePart(p,{def:"std-r",x:60.96,y:40.64});
@@ -301,8 +304,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 // L1. "U1B" places gate B of U1.
 {
   const p=A.project("Gate",WaffleParts.catalogue);
-  const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P",x:x*1.27,y,part:s}));
-  p.library.push({id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2)],shapes:[]},footprint:{name:"D",shapes:[],pads:[1,2,3,4].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
+  p.library.push(dualDef());
   W.placePart(p,{def:"dual",x:0,y:0,designator:"U1"});
   const b=W.placePart(p,{def:"dual",x:20.32,y:0,designator:"U1B"});
   assert.deepEqual([b.ref,b.unit],["U1",2]);

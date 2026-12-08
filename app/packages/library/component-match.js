@@ -5,10 +5,19 @@
 globalThis.WaffleComponentMatch = (() => {
   const norm = s => String(s ?? "").trim().toUpperCase();
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  const ID_FIELDS = ["links", "ids", "sourceIds", "kicadIds"];
+  const validRef = p => !!p?.ref && !/[?*]/.test(p.ref);
+  const isNearby = (p, q) => !!p?.plane && p.plane === q?.plane && Math.hypot(p.x - q.x, p.y - q.y) <= 2;
+  const reviewConf = score => Math.round(100 * Math.max(.3, Math.min(.79, score / 120))) / 100;
   const group = (map, key, value) => {
     let bucket = map.get(key);
     if (!bucket) map.set(key, bucket = []);
     bucket.push(value);
+  };
+  const addSet = (map, key, value) => {
+    let bucket = map.get(key);
+    if (!bucket) map.set(key, bucket = new Set());
+    bucket.add(value);
   };
   // Parameter names as imported keep their source spelling ("Dielectric", "DIELECTRIC MATERIAL",
   // "Temperature_Characteristic"); this view reads them by one upper-case, single-spaced key.
@@ -145,7 +154,7 @@ globalThis.WaffleComponentMatch = (() => {
       const refs = new Map();
       for (const p of list) {
         if ((++tick & 127) === 0) yield;
-        if (p.functions?.size && p.ref && !/[?*]/.test(p.ref)) group(refs,JSON.stringify([netSpace(p),p.unit,p.ref]),p);
+        if (p.functions?.size && validRef(p)) group(refs, JSON.stringify([netSpace(p), p.unit, p.ref]), p);
       }
       return refs;
     }
@@ -165,11 +174,7 @@ globalThis.WaffleComponentMatch = (() => {
       const space = netSpace(a);
       if (!graphs.has(space)) graphs.set(space, {from:new Map(),to:new Map()});
       const graph = graphs.get(space);
-      for (const [n,m] of ports) {
-        if (!graph.from.has(n)) graph.from.set(n,new Set());
-        if (!graph.to.has(m)) graph.to.set(m,new Set());
-        graph.from.get(n).add(m); graph.to.get(m).add(n);
-      }
+      for (const [n, m] of ports) { addSet(graph.from, n, m); addSet(graph.to, m, n); }
     }
     if (!graphs.size) return roles;
     for (const [parts, side] of [[left,"from"],[right,"to"]]) for (const p of parts) {
@@ -212,15 +217,10 @@ globalThis.WaffleComponentMatch = (() => {
       const {from, to, observations} = spaces.get(k);
       for (const [pin, n] of ap) {
         if (!bp.has(pin)) continue;
-        if (!from.has(n)) from.set(n, new Set());
-        from.get(n).add(bp.get(pin));
+        addSet(from, n, bp.get(pin));
         observations.set(n, (observations.get(n) || 0) + 1);
       }
-      for (const [pin, n] of bp) {
-        if (!ap.has(pin)) continue;
-        if (!to.has(n)) to.set(n, new Set());
-        to.get(n).add(ap.get(pin));
-      }
+      for (const [pin, n] of bp) if (ap.has(pin)) addSet(to, n, ap.get(pin));
     }
     if (!spaces.size && !roles.size && (!oldPeers.size || !newPeers.size)) return;
     // Uniqueness includes the entire revisions, even components already assigned by ID.
@@ -322,8 +322,7 @@ globalThis.WaffleComponentMatch = (() => {
       const peerTarget = held?.by === "id" ? targets.get(held.target) : null;
       const linked = peerTarget && !collisions.has(peer) && !collisions.has(peerTarget) ? newPeers.get(peerTarget) : null;
       const linkedProfile = after.byPart.get(linked);
-      const linkedRole = linkedProfile?.circuit === old.circuit && opts.designator !== false &&
-        a.ref && !/[?*]/.test(a.ref) && a.ref === linked.ref;
+      const linkedRole = linkedProfile?.circuit === old.circuit && opts.designator !== false && validRef(a) && a.ref === linked.ref;
       const rated = old.rated && !before.unknownRating.has(old.circuit) && !after.unknownRating.has(old.circuit) &&
         before.byRating.get(old.rated)?.length === 1 && after.byRating.get(old.rated);
       const unique = before.byCircuit.get(old.circuit).length === 1 && candidates.length === 1 || rated?.length === 1;
@@ -338,8 +337,8 @@ globalThis.WaffleComponentMatch = (() => {
         if (useA <= 8 && useB <= 8) local++;
         if (useA <= 2 && useB <= 2) dedicated = true;
       }
-      const sameRef = opts.designator !== false && a.ref && !/[?*]/.test(a.ref) && a.ref === b.ref;
-      const nearby = (p,q) => opts.geometry !== false && !!p?.plane && p.plane === q?.plane && Math.hypot(p.x-q.x,p.y-q.y) <= 2;
+      const sameRef = opts.designator !== false && validRef(a) && a.ref === b.ref;
+      const nearby = (p, q) => opts.geometry !== false && isNearby(p, q);
       if (linkedRole && reversed && !unique && !local) continue;
       // At least one non-bus terminal must reach a retained device on both revisions. A
       // second observation distinguishes it from a remote copy of the same drawn circuit.
@@ -426,10 +425,7 @@ globalThis.WaffleComponentMatch = (() => {
       const ap = pins(a), bp = pins(b);
       for (const [pin, n] of ap) {
         const v = bp.get(pin);
-        if (!v) continue;
-        if (!r.from.has(n)) r.from.set(n, new Set());
-        if (!r.to.has(v)) r.to.set(v, new Set());
-        r.from.get(n).add(v); r.to.get(v).add(n);
+        if (v) { addSet(r.from, n, v); addSet(r.to, v, n); }
       }
       if ((++tick & 127) === 0) yield;
     }
@@ -461,14 +457,11 @@ globalThis.WaffleComponentMatch = (() => {
     // captured source identity, or nearby placement. Sample only ambiguous, crowded
     // posting lists; a rare named terminal or footprint still has its own independent list.
     const pools = new Map(), crossNames = new Map(), cell = Math.max(2,opts.tolerance || 0);
-    for (const map of rename.values()) for (const [name, other] of map) {
-      if (!crossNames.has(name)) crossNames.set(name,new Set());
-      crossNames.get(name).add(other);
-    }
+    for (const map of rename.values()) for (const [name, other] of map) addSet(crossNames, name, other);
     function keysFor(p, old) {
-      const keys = new Set(), put = (...bits) => keys.add(JSON.stringify([p.unit,...bits]));
-      if (p.ref && !/[?*]/.test(p.ref)) put("ref",p.ref);
-      for (const field of ["links","ids","sourceIds","kicadIds"]) for (const id of p[field] || []) put(field,id);
+      const keys = new Set(), put = (...bits) => keys.add(JSON.stringify([p.unit, ...bits]));
+      if (validRef(p)) put("ref", p.ref);
+      for (const field of ID_FIELDS) for (const id of p[field] || []) put(field, id);
       if (p.footprint && p.value) for (const lib of [p.library,p.libraryName]) if (lib) put("material",lib,p.footprint,p.value);
       for (const [pin,n] of pins(p)) {
         put("terminal",pin,n);
@@ -534,16 +527,16 @@ globalThis.WaffleComponentMatch = (() => {
         if (!compatible(a, b) || a.sheet && b.sheet && a.sheet !== b.sheet && opts.strictSheet) continue;
         work.scored++;
         const alias = rename.size ? rename.get(region(a, b)) : null;
-        const shared = collisions.has(a) && collisions.has(b) && ["links","ids","sourceIds","kicadIds"].some(f=>(a[f]||[]).some(id=>(b[f]||[]).includes(id)));
+        const shared = collisions.has(a) && collisions.has(b) && ID_FIELDS.some(f => (a[f] || []).some(id => (b[f] || []).includes(id)));
         const next = old && circuits.after.get(b);
         const peerTarget = circuits?.newPeers.get(b), otherPeer = peer && circuits.after.get(peerTarget);
         const peerCircuit = otherPeer && peer.circuit === otherPeer.circuit;
         const sameRole = role && role === (circuits.roles.get(b) || circuits.roles.get(peerTarget));
         const circuit = next && old.circuit === next.circuit;
-        if (opts.designator !== false && opts.geometry !== false && circuits?.direct.has(a.key) && a.ref &&
-            !/[?*]/.test(a.ref) && a.ref === b.ref && peerTarget && peerPart.scope !== peerTarget.scope &&
+        if (opts.designator !== false && opts.geometry !== false && circuits?.direct.has(a.key) && validRef(a) &&
+            a.ref === b.ref && peerTarget && peerPart.scope !== peerTarget.scope &&
             a.libraryName !== b.libraryName && a.footprint !== b.footprint && a.value !== b.value &&
-            Math.hypot(a.x-b.x,a.y-b.y) > 2 && !shared && !circuit && !peerCircuit && !sameRole) {
+            Math.hypot(a.x - b.x, a.y - b.y) > 2 && !shared && !circuit && !peerCircuit && !sameRole) {
           reused.add(a.key); continue;
         }
         const edge = evidence(a, b, pins(a), pins(b), alias, opts, shared || circuit || peerCircuit || sameRole, oldUse, circuits?.newUse.get(b));
@@ -589,7 +582,7 @@ globalThis.WaffleComponentMatch = (() => {
             !shared && !circuit && !peerCircuit && !sameRole && !edge.near &&
             !(edge.ref && a.libraryName && a.libraryName === b.libraryName && a.footprint && a.footprint === b.footprint && a.value && a.value === b.value) &&
             !(edge.ref && circuits.direct.has(a.key) && peerPart && peerTarget && peerPart.scope === peerTarget.scope) &&
-            !(peerPart && peerTarget && peerPart.plane === peerTarget.plane && Math.hypot(peerPart.x-peerTarget.x,peerPart.y-peerTarget.y) <= 2) &&
+            !(peerPart && peerTarget && isNearby(peerPart, peerTarget)) &&
             ![...pins(a).values()].some(n => [...pins(b).values()].some(m => (m === n || alias?.get(n) === m) &&
               (oldUse.get(n) <= 8 || newUse.get(m) <= 8)))) {
           edge.alternativeOnly = true;
@@ -646,18 +639,18 @@ globalThis.WaffleComponentMatch = (() => {
         const review = winner.uncertain || !winner.strong || margin < 12 || indistinct;
         const reasons = [...winner.reasons];
         if (margin < 12 || indistinct) reasons.push("Another component has similar evidence");
-        const confidence = review ? Math.max(.3, Math.min(.79, winner.score / 120)) : Math.min(.99, .80 + winner.score / 650);
-        pairs.set(a.key, {target: b.key, by: winner.by, confidence: Math.round(confidence * 100) / 100, reasons, review});
-        taken.add(b.key);if (review) reviewOwners.add(b.key);
+        const confidence = review ? reviewConf(winner.score) : Math.round(Math.min(.99, .80 + winner.score / 650) * 100) / 100;
+        pairs.set(a.key, {target: b.key, by: winner.by, confidence, reasons, review});
+        taken.add(b.key); if (review) reviewOwners.add(b.key);
       }
       for (const a of as) {
         const pair = pairs.get(a.key);
         if (pair && !pair.review) continue;
         const candidates = forward.get(a).filter(e => !taken.has(e.b.key) || reviewOwners.has(e.b.key));
         if (!candidates.length) continue;
-        if (!pair && candidates.every(e => e.alternativeOnly)) unpairedReasons.set(a.key,"No independent position or local circuit connection supports this pairing");
+        if (!pair && candidates.every(e => e.alternativeOnly)) unpairedReasons.set(a.key, "No independent position or local circuit connection supports this pairing");
         choices.set(a.key, candidates.sort((x, y) => y.score - x.score || order(x.b.key, y.b.key)).map(e =>
-          e.b.key===pair?.target ? pair : {target:e.b.key, confidence:Math.round(100*Math.max(.3, Math.min(.79, e.score / 120)))/100, reasons:e.reasons}));
+          e.b.key === pair?.target ? pair : {target: e.b.key, confidence: reviewConf(e.score), reasons: e.reasons}));
         reviewSources.add(a.key);
         for (const e of candidates) reviewTargets.add(e.b.key);
       }
@@ -688,7 +681,7 @@ globalThis.WaffleComponentMatch = (() => {
   }
   const REF_WEIGHT = 23, KEEP = 8, CHUNK = 128;
   function evidence(a, b, ap, bp, alias, opts, shared, oldUse, newUse) {
-    const ref = !!a.ref && !/[?*]/.test(a.ref) && a.ref === b.ref && opts.designator !== false;
+    const ref = validRef(a) && a.ref === b.ref && opts.designator !== false;
     const lib = !!a.library && a.library === b.library || !!a.libraryName && a.libraryName === b.libraryName;
     const fp = !!a.footprint && a.footprint === b.footprint, val = !!a.value && a.value === b.value;
     const related = lib || fp || !!a.prefix && a.prefix === b.prefix;

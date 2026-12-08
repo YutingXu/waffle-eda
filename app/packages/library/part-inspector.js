@@ -184,7 +184,7 @@ globalThis.WafflePartInspector = (() => {
         });
         sel.dataset.partGate = "1";
       }
-      const modes = A?.displayModesOf ? A.displayModesOf(def.symbol) : (Array.isArray(def.symbol.displayModes) && def.symbol.displayModes.length ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+      const modes = A?.displayModesOf ? A.displayModesOf(def.symbol) : globalThis.WaffleLibraryInspector?.displayModesOf ? WaffleLibraryInspector.displayModesOf(def.symbol) : (Array.isArray(def.symbol.displayModes) && def.symbol.displayModes.length ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
       if (modes.length > 1) {
         const curMode = A?.partDisplayMode ? A.partDisplayMode(part) : (Number.isInteger(part.displayMode) && part.displayMode >= 0 ? part.displayMode : (part.alt ? 1 : 0));
         selectRow(section, "Display mode", "Display mode", modes.map((m, i) => [m, String(i)]), String(Math.min(curMode, modes.length - 1)), v => {
