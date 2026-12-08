@@ -39,7 +39,7 @@ globalThis.WafflePrefs = (() => {
     "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false,
-    "adaptive.enabled":true,"adaptive.timing":true,"adaptive.prewarm":true,"adaptive.suppression":true,"adaptive.namingPrior":true,"adaptive.contextualSearch":true
+    "adaptive.enabled": true, "adaptive.timing": true, "adaptive.prewarm": true, "adaptive.suppression": true, "adaptive.namingPrior": true, "adaptive.contextualSearch": true
   });
   // Butter features ("butter.<feature>") start off; GRADUATED entries default to true (mirrored by GRADUATED_BUTTER in mcp/server.py).
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);

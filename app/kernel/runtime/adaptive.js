@@ -35,6 +35,9 @@ globalThis.WaffleAdaptive = (() => {
   const MAX_CONTROLLERS = 32;
   const MAX_SUPP_CHANNELS = 16;
   const MAX_GLOBAL_SPECULATE = 2;
+  const MAX_FOREIGN_KEYS = 16;
+  const KNOWN_TIMING_KEYS = new Set(["version", "histograms", "controllers", "suppression", "transitions"]);
+  const KNOWN_HABITS_KEYS = new Set(["format", "version", "naming", "frecency"]);
 
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -64,7 +67,7 @@ globalThis.WaffleAdaptive = (() => {
     if (!readPref("adaptive.enabled")) return false;
     if (typeof domain === "string" && domain.length > 0) {
       const key = domain.startsWith("adaptive.") ? domain : "adaptive." + domain;
-      if (Object.prototype.hasOwnProperty.call(PREF_DEFAULTS, key) && !readPref(key)) return false;
+      if (!readPref(key)) return false;
     }
     return true;
   }
@@ -128,6 +131,23 @@ globalThis.WaffleAdaptive = (() => {
   // ------------------------------------------------------------------ lazy stores
   let timingStore = null;
   let habitsStore = null;
+  let timingReadOnly = false;
+  let habitsReadOnly = false;
+  let foreignTiming = Object.create(null);
+  let foreignHabits = Object.create(null);
+
+  function extractForeignKeys(parsed, knownSet) {
+    const out = Object.create(null);
+    let count = 0;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (count >= MAX_FOREIGN_KEYS) break;
+      if (!k || k.length > 64 || FORBIDDEN_KEYS.has(k) || knownSet.has(k)) continue;
+      if (v === undefined) continue;
+      out[k] = v;
+      count++;
+    }
+    return out;
+  }
 
   function emptyTimingStore() {
     return {
@@ -166,11 +186,15 @@ globalThis.WaffleAdaptive = (() => {
   function ensureTiming() {
     if (timingStore) return timingStore;
     const store = emptyTimingStore();
+    timingReadOnly = false;
+    foreignTiming = Object.create(null);
     try {
       const rawStr = getStorage()?.getItem(TIMING_KEY);
       if (rawStr) {
         const parsed = JSON.parse(rawStr);
-        if (plain(parsed) && parsed.version === VERSION) {
+        if (plain(parsed) && finite(parsed.version) && parsed.version > VERSION) {
+          timingReadOnly = true;
+        } else if (plain(parsed) && parsed.version === VERSION) {
           if (plain(parsed.histograms)) {
             for (const [k, v] of Object.entries(parsed.histograms)) {
               if (store.histograms.size >= MAX_HISTOGRAMS) break;
@@ -197,6 +221,7 @@ globalThis.WaffleAdaptive = (() => {
           if (plain(parsed.transitions)) {
             store.transitions = Stats.createMarkov(parsed.transitions);
           }
+          foreignTiming = extractForeignKeys(parsed, KNOWN_TIMING_KEYS);
         }
       }
     } catch { /* corrupt or unavailable storage: start fresh */ }
@@ -207,13 +232,18 @@ globalThis.WaffleAdaptive = (() => {
   function ensureHabits() {
     if (habitsStore) return habitsStore;
     const store = emptyHabitsStore();
+    habitsReadOnly = false;
+    foreignHabits = Object.create(null);
     try {
       const rawStr = getStorage()?.getItem(HABITS_KEY);
       if (rawStr) {
         const parsed = JSON.parse(rawStr);
-        if (plain(parsed) && parsed.version === VERSION) {
+        if (plain(parsed) && finite(parsed.version) && parsed.version > VERSION) {
+          habitsReadOnly = true;
+        } else if (plain(parsed) && parsed.version === VERSION) {
           if (plain(parsed.naming)) store.naming = Stats.createNamingPrior(parsed.naming);
           if (Array.isArray(parsed.frecency)) store.frecency = Stats.createFrecency(parsed.frecency, clock());
+          foreignHabits = extractForeignKeys(parsed, KNOWN_HABITS_KEYS);
         }
       }
     } catch { /* corrupt or unavailable storage: start fresh */ }
@@ -222,8 +252,15 @@ globalThis.WaffleAdaptive = (() => {
   }
 
   function markDirty(which) {
-    if (which === "timing") dirtyTiming = true;
-    else if (which === "habits") dirtyHabits = true;
+    if (which === "timing") {
+      if (timingReadOnly) return;
+      dirtyTiming = true;
+    } else if (which === "habits") {
+      if (habitsReadOnly) return;
+      dirtyHabits = true;
+    } else {
+      return;
+    }
     if (flushTimer == null) {
       flushTimer = scheduleTimer(() => {
         flushTimer = null;
@@ -245,16 +282,25 @@ globalThis.WaffleAdaptive = (() => {
     for (const [k, s] of store.suppression) {
       if (!FORBIDDEN_KEYS.has(k)) suppression[k] = s.serialize();
     }
-    return {
+    const out = {
       version: VERSION,
       histograms,
       controllers,
       suppression,
       transitions: store.transitions.serialize()
     };
+    for (const [k, v] of Object.entries(foreignTiming)) {
+      if (!KNOWN_TIMING_KEYS.has(k) && !FORBIDDEN_KEYS.has(k)) out[k] = v;
+    }
+    return out;
   }
 
   function shrinkTiming(store) {
+    const fKeys = Object.keys(foreignTiming);
+    if (fKeys.length > 0) {
+      delete foreignTiming[fKeys[fKeys.length - 1]];
+      return true;
+    }
     if (store.histograms.size > 4) {
       const oldest = store.histograms.keys().next().value;
       if (oldest !== undefined) { store.histograms.delete(oldest); return true; }
@@ -278,15 +324,24 @@ globalThis.WaffleAdaptive = (() => {
   }
 
   function serializeHabits(store) {
-    return {
+    const out = {
       format: HABITS_FORMAT,
       version: VERSION,
       naming: store.naming.serialize(),
       frecency: store.frecency.serialize()
     };
+    for (const [k, v] of Object.entries(foreignHabits)) {
+      if (!KNOWN_HABITS_KEYS.has(k) && !FORBIDDEN_KEYS.has(k)) out[k] = v;
+    }
+    return out;
   }
 
   function shrinkHabits(store) {
+    const fKeys = Object.keys(foreignHabits);
+    if (fKeys.length > 0) {
+      delete foreignHabits[fKeys[fKeys.length - 1]];
+      return true;
+    }
     const arr = store.frecency.serialize();
     if (arr.length > 8) {
       const drop = Math.max(1, Math.ceil(arr.length * 0.15));
@@ -309,7 +364,7 @@ globalThis.WaffleAdaptive = (() => {
     const storage = getStorage();
     if (dirtyTiming) {
       dirtyTiming = false;
-      if (timingStore && storage) {
+      if (timingStore && storage && !timingReadOnly) {
         try {
           const payload = boundedStringify(() => serializeTiming(timingStore), () => shrinkTiming(timingStore));
           storage.setItem(TIMING_KEY, payload);
@@ -318,7 +373,7 @@ globalThis.WaffleAdaptive = (() => {
     }
     if (dirtyHabits) {
       dirtyHabits = false;
-      if (habitsStore && storage) {
+      if (habitsStore && storage && !habitsReadOnly) {
         try {
           const payload = boundedStringify(() => serializeHabits(habitsStore), () => shrinkHabits(habitsStore));
           storage.setItem(HABITS_KEY, payload);
@@ -327,13 +382,19 @@ globalThis.WaffleAdaptive = (() => {
     }
   }
 
-  // Flush on pagehide / hidden so zero pending timers survive backgrounding.
+  // Cancel speculation & flush on pagehide / hidden so zero pending work or timers survive backgrounding.
   if (typeof G.addEventListener === "function") {
-    G.addEventListener("pagehide", () => flush());
+    G.addEventListener("pagehide", () => {
+      cancelAllJobs("pagehide");
+      flush();
+    });
   }
   if (G.document && typeof G.document.addEventListener === "function") {
     G.document.addEventListener("visibilitychange", () => {
-      if (G.document.visibilityState === "hidden") flush();
+      if (G.document?.hidden || G.document?.visibilityState === "hidden") {
+        cancelBackgroundJobs("hidden");
+        flush();
+      }
     });
   }
 
@@ -435,7 +496,7 @@ globalThis.WaffleAdaptive = (() => {
       const fallbackMs = finite(o.fallbackMs) ? o.fallbackMs : 150;
       const minSamples = finite(o.minSamples) && o.minSamples > 0 ? o.minSamples : 8;
       if (!enabled("timing")) return fallbackMs;
-      let q = 0.45;
+      let q = Stats.ThresholdController.INIT_Q;
       if (finite(o.quantile)) {
         q = Math.max(0, Math.min(1, o.quantile));
       } else if (typeof o.consumer === "string" && o.consumer.trim()) {
@@ -464,7 +525,7 @@ globalThis.WaffleAdaptive = (() => {
       if (!h) return null;
       const threshold = finite(o.thresholdMs)
         ? o.thresholdMs
-        : h.quantile(finite(o.quantile) ? o.quantile : 0.45);
+        : h.quantile(finite(o.quantile) ? o.quantile : Stats.ThresholdController.INIT_Q);
       return finite(threshold) ? h.simulateHitRate(threshold) : null;
     },
 
@@ -572,6 +633,10 @@ globalThis.WaffleAdaptive = (() => {
     bonus(context, key, nowMs) {
       if (!enabled("contextualSearch")) return 0;
       return ensureHabits().frecency.bonus(context, key, finite(nowMs) ? nowMs : clock());
+    },
+
+    isPortableKey(key) {
+      return Stats.ContextFrecency.isPortableKey(key);
     }
   });
 
@@ -602,8 +667,19 @@ globalThis.WaffleAdaptive = (() => {
   // Insertion-ordered Map<jobId, jobRec> so oldest job is always first.
   const activeJobs = new Map();
   const channelJobs = new Map();
+  const channelSeq = new Map();
   let nextJobId = 0;
   let powerUnsub = null;
+  let clearingJobs = false;
+  let cancellingBg = false;
+  let speculateDepth = 0;
+  let clearEpoch = 0;
+
+  function bumpChannelSeq(channel) {
+    const next = (channelSeq.get(channel) || 0) + 1;
+    channelSeq.set(channel, next);
+    return next;
+  }
 
   function syncPowerListener() {
     let hasBg = false;
@@ -612,7 +688,7 @@ globalThis.WaffleAdaptive = (() => {
     }
     if (hasBg && !powerUnsub && typeof G.WafflePower?.onChange === "function") {
       powerUnsub = G.WafflePower.onChange(() => {
-        if (G.WafflePower?.idle?.()) cancelBackgroundJobs();
+        if (G.WafflePower?.idle?.()) cancelBackgroundJobs("power-idle");
       });
     } else if (!hasBg && powerUnsub) {
       try { powerUnsub(); } catch { /* ignore */ }
@@ -620,30 +696,62 @@ globalThis.WaffleAdaptive = (() => {
     }
   }
 
-  function cancelBackgroundJobs() {
-    for (const j of [...activeJobs.values()]) {
-      if (j.priority !== "immediate") j.cancel();
+  function cancelBackgroundJobs(reason = "power-idle") {
+    const prev = cancellingBg;
+    cancellingBg = true;
+    try {
+      for (const j of [...activeJobs.values()]) {
+        if (j.priority !== "immediate") j.cancel(reason);
+      }
+    } finally {
+      cancellingBg = prev;
     }
   }
 
-  function cancelAllJobs() {
-    for (const j of [...activeJobs.values()]) j.cancel();
+  function cancelAllJobs(reason = "clear") {
+    const prev = clearingJobs;
+    clearingJobs = true;
+    try {
+      let guard = MAX_GLOBAL_SPECULATE * 4 + 4;
+      while (activeJobs.size > 0 && guard-- > 0) {
+        for (const j of [...activeJobs.values()]) j.cancel(reason);
+      }
+    } finally {
+      clearingJobs = prev;
+    }
+  }
+
+  function cancelSpeculation(channel, reason = "user") {
+    const ch = cleanStr(channel, 64);
+    if (!ch) return false;
+    const job = channelJobs.get(ch);
+    if (!job) return false;
+    const why = typeof reason === "string" && reason ? reason : "user";
+    job.cancel(why);
+    return true;
   }
 
   function skippedHandle(reason) {
+    const startedAt = clock();
     return {
       skipped: true,
       reason,
+      startedAt,
       cancel() {},
       promise: Promise.resolve(null),
-      active: () => false
+      active: () => false,
+      status: () => "cancelled",
+      elapsedMs: () => 0,
+      peek: () => undefined
     };
   }
 
   function speculate(opts) {
     const o = plain(opts) ? opts : {};
     if (!enabled("timing")) return skippedHandle("disabled");
+    if (clearingJobs) return skippedHandle("clearing");
     const priority = o.priority || "normal";
+    if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
     if (priority !== "immediate" && G.WafflePower?.idle?.()) {
       return skippedHandle("power-idle");
     }
@@ -652,83 +760,176 @@ globalThis.WaffleAdaptive = (() => {
     const channel = cleanStr(o.channel, 64) || "default";
     const signature = o.signature !== undefined ? o.signature : null;
 
-    // Max 1 active job per channel: replace any existing job on this channel.
-    const prevOnChannel = channelJobs.get(channel);
-    if (prevOnChannel) prevOnChannel.cancel();
-
-    // Max 2 active global jobs: evict oldest active job(s).
-    while (activeJobs.size >= MAX_GLOBAL_SPECULATE) {
-      const oldest = activeJobs.values().next().value;
-      if (!oldest) break;
-      oldest.cancel();
+    // Deduplicate identical in-flight work on the same channel.
+    const existing = channelJobs.get(channel);
+    if (signature != null && existing && existing.isActive() && existing.signature === signature) {
+      return existing.handle;
     }
 
-    const id = ++nextJobId;
-    const ac = typeof G.AbortController === "function" ? new G.AbortController() : null;
-    const signal = ac ? ac.signal : { aborted: false };
-    let isActive = true;
-
-    function detach() {
-      if (!isActive) return false;
-      isActive = false;
-      activeJobs.delete(id);
-      if (channelJobs.get(channel)?.id === id) channelJobs.delete(channel);
-      syncPowerListener();
-      return true;
-    }
-
-    function cancel() {
-      if (!detach()) return;
-      if (ac) {
-        try { ac.abort(); } catch { /* ignore */ }
-      } else {
-        signal.aborted = true;
-      }
-      if (typeof o.onCancel === "function") {
-        try { o.onCancel(); } catch { /* ignore */ }
-      }
-    }
-
-    const rec = { id, channel, signature, priority, cancel };
-    activeJobs.set(id, rec);
-    channelJobs.set(channel, rec);
-    syncPowerListener();
-
-    let rawPromise;
+    speculateDepth++;
     try {
-      rawPromise = Promise.resolve(o.run(signal));
-    } catch (err) {
-      detach();
-      rawPromise = Promise.reject(err);
+      const mySeq = bumpChannelSeq(channel);
+
+      // Max 1 active job per channel: replace any existing job on this channel.
+      const prevOnChannel = channelJobs.get(channel);
+      if (prevOnChannel) prevOnChannel.cancel("replaced");
+      if (clearingJobs) return skippedHandle("clearing");
+      if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
+      if (channelSeq.get(channel) !== mySeq) {
+        const newer = channelJobs.get(channel);
+        return newer ? newer.handle : skippedHandle("replaced");
+      }
+
+      // Max 2 active global jobs: evict oldest active job(s) with bounded loop guard.
+      let guard = MAX_GLOBAL_SPECULATE + 2;
+      while (activeJobs.size >= MAX_GLOBAL_SPECULATE && guard-- > 0) {
+        const oldest = activeJobs.values().next().value;
+        if (!oldest) break;
+        oldest.cancel("evicted");
+        if (clearingJobs) return skippedHandle("clearing");
+        if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
+      }
+      if (channelSeq.get(channel) !== mySeq) {
+        const newer = channelJobs.get(channel);
+        return newer ? newer.handle : skippedHandle("replaced");
+      }
+      if (activeJobs.size >= MAX_GLOBAL_SPECULATE) {
+        return skippedHandle("capacity");
+      }
+
+      const id = ++nextJobId;
+      const startedAt = clock();
+      const myEpoch = clearEpoch;
+      const ac = typeof G.AbortController === "function" ? new G.AbortController() : null;
+      const signal = ac ? ac.signal : { aborted: false, reason: undefined };
+      let state = "pending";
+      let finishedAt = null;
+      let resolvedValue = undefined;
+      let hasResolvedValue = false;
+
+      function detach() {
+        const removed = activeJobs.delete(id);
+        if (channelJobs.get(channel)?.id === id) channelJobs.delete(channel);
+        if (removed) syncPowerListener();
+        return removed;
+      }
+
+      function cancel(reason = "user") {
+        resolvedValue = undefined;
+        hasResolvedValue = false;
+        if (state !== "pending") return;
+        const why = typeof reason === "string" && reason ? reason : "user";
+        state = "cancelled";
+        finishedAt = clock();
+        detach();
+        if (ac) {
+          try { ac.abort(why); } catch { try { ac.abort(); } catch { /* ignore */ } }
+        } else {
+          signal.aborted = true;
+          signal.reason = why;
+        }
+        if (typeof o.onCancel === "function") {
+          try { o.onCancel(why); } catch { /* ignore */ }
+        }
+      }
+
+      let promise;
+      const handle = {
+        channel,
+        signature,
+        startedAt,
+        cancel,
+        get promise() { return promise; },
+        active: () => state === "pending",
+        status: () => state,
+        elapsedMs: () => Math.max(0, (finishedAt !== null ? finishedAt : clock()) - startedAt),
+        peek() {
+          if (!hasResolvedValue || clearEpoch !== myEpoch) {
+            resolvedValue = undefined;
+            hasResolvedValue = false;
+            return undefined;
+          }
+          return resolvedValue;
+        }
+      };
+
+      const rec = {
+        id,
+        channel,
+        signature,
+        priority,
+        cancel,
+        isActive: () => state === "pending",
+        handle
+      };
+      activeJobs.set(id, rec);
+      channelJobs.set(channel, rec);
+      syncPowerListener();
+
+      let hasSyncErr = false;
+      let syncErr = null;
+      let rawPromise;
+      try {
+        rawPromise = Promise.resolve(o.run(signal));
+      } catch (err) {
+        hasSyncErr = true;
+        syncErr = err;
+        if (state === "pending") {
+          state = "rejected";
+          finishedAt = clock();
+          detach();
+        }
+        rawPromise = Promise.reject(err);
+      }
+
+      promise = rawPromise.then(
+        val => {
+          if (state === "pending") {
+            state = "resolved";
+            finishedAt = clock();
+            resolvedValue = val;
+            hasResolvedValue = true;
+            detach();
+            return val;
+          }
+          return null;
+        },
+        err => {
+          if (state === "pending") {
+            state = "rejected";
+            finishedAt = clock();
+            detach();
+            throw err;
+          }
+          if (hasSyncErr && state === "rejected") throw syncErr;
+          return null;
+        }
+      );
+
+      return handle;
+    } finally {
+      speculateDepth--;
+      if (speculateDepth === 0 && channelSeq.size > 64) channelSeq.clear();
     }
-
-    const promise = rawPromise.then(
-      val => { detach(); return val; },
-      err => { detach(); throw err; }
-    );
-
-    return {
-      channel,
-      signature,
-      cancel,
-      promise,
-      active: () => isActive
-    };
   }
 
   // ------------------------------------------------------------------ domains, describe, clear, export/import
   function registerDomain(id, spec) {
     const key = cleanStr(id, 48);
     if (!key || !plain(spec)) return () => {};
-    domains.set(key, {
+    const entry = {
       id: key,
       title: cleanStr(spec.title, 64) || key,
       describe: typeof spec.describe === "function" ? spec.describe : () => [],
       reset: typeof spec.reset === "function" ? spec.reset : () => {}
-    });
-    notify("domains");
+    };
+    domains.set(key, entry);
+    notify({ type: "domains", id: key });
     return () => {
-      if (domains.delete(key)) notify("domains");
+      if (domains.get(key) === entry) {
+        domains.delete(key);
+        notify({ type: "domains", id: key });
+      }
     };
   }
 
@@ -768,7 +969,7 @@ globalThis.WaffleAdaptive = (() => {
     const frecencyLines = frecSize > 0 ? [`${frecSize} contextual search item${frecSize === 1 ? "" : "s"} remembered`] : [];
 
     const domainSummaries = [];
-    for (const d of domains.values()) {
+    for (const d of [...domains.values()]) {
       let lines = [];
       try {
         const res = d.describe();
@@ -792,20 +993,25 @@ globalThis.WaffleAdaptive = (() => {
     const storage = getStorage();
 
     if (sc === "all" || sc === "timing") {
-      cancelAllJobs();
+      clearEpoch++;
+      cancelAllJobs("clear");
       timingStore = emptyTimingStore();
+      timingReadOnly = false;
+      foreignTiming = Object.create(null);
       dirtyTiming = false;
       try { storage?.removeItem(TIMING_KEY); } catch { /* ignore */ }
     }
     if (sc === "all" || sc === "habits") {
       habitsStore = emptyHabitsStore();
+      habitsReadOnly = false;
+      foreignHabits = Object.create(null);
       dirtyHabits = false;
       try { storage?.removeItem(HABITS_KEY); } catch { /* ignore */ }
     }
     if (!dirtyTiming && !dirtyHabits) cancelFlushTimer();
 
     if (sc === "all" && plain(opts) && opts.includeDomains === true) {
-      for (const d of domains.values()) {
+      for (const d of [...domains.values()]) {
         try { d.reset(); } catch { /* ignore */ }
       }
       if (storage && !domains.has("routing-habits")) {
@@ -823,6 +1029,13 @@ globalThis.WaffleAdaptive = (() => {
           }
         } catch { /* ignore */ }
       }
+      if (!domains.has("palette-search")) {
+        if (storage) {
+          try { storage.removeItem("atrium-palette-recent"); } catch { /* ignore */ }
+          try { storage.removeItem("search.usage"); } catch { /* ignore */ }
+        }
+        try { (G.WafflePrefs || G.WafflePref)?.reset?.(["search.usage"]); } catch { /* ignore */ }
+      }
     }
     notify({ type: "clear", scope: sc });
   }
@@ -839,14 +1052,27 @@ globalThis.WaffleAdaptive = (() => {
     if (text.length > MAX_IMPORT_CHARS) {
       throw new Error("Adaptive habits payload exceeds maximum size.");
     }
-    const data = JSON.parse(text);
-    if (!plain(data) || data.format !== HABITS_FORMAT || data.version !== VERSION) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("This file is not valid JSON.");
+    }
+    if (!plain(data) || data.format !== HABITS_FORMAT) {
+      throw new Error("Unsupported adaptive habits format.");
+    }
+    if (finite(data.version) && data.version > VERSION) {
+      throw new Error("These adaptive habits were exported by a newer version of Waffle.");
+    }
+    if (data.version !== VERSION) {
       throw new Error("Unsupported adaptive habits format.");
     }
     habitsStore = {
       naming: Stats.createNamingPrior(data.naming),
       frecency: Stats.createFrecency(data.frecency, clock())
     };
+    habitsReadOnly = false;
+    foreignHabits = extractForeignKeys(data, KNOWN_HABITS_KEYS);
     dirtyHabits = true;
     flush();
     notify({ type: "import" });
@@ -865,9 +1091,14 @@ globalThis.WaffleAdaptive = (() => {
 
   function _resetMemory() {
     cancelFlushTimer();
-    cancelAllJobs();
+    clearEpoch++;
+    cancelAllJobs("clear");
     timingStore = null;
     habitsStore = null;
+    timingReadOnly = false;
+    habitsReadOnly = false;
+    foreignTiming = Object.create(null);
+    foreignHabits = Object.create(null);
     dirtyTiming = false;
     dirtyHabits = false;
   }
@@ -885,6 +1116,7 @@ globalThis.WaffleAdaptive = (() => {
     frecency,
     naming,
     speculate,
+    cancelSpeculation,
     registerDomain,
     describe,
     clear,

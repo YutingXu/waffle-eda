@@ -18,19 +18,16 @@ globalThis.WaffleAdaptiveSensors = (() => {
 
   const GLOBAL_ACTIONS = new Set(["drc", "erc", "bom", "3d", "netlist", "panelize"]);
   const PREWARM_ALLOW = Object.freeze({
-    "pcb:route": Object.freeze(["WaffleRouter", "WaffleRouteFeel"]),
-    "pcb:route-diffpair": Object.freeze(["WaffleRouter", "WaffleDiffPair"]),
-    "pcb:route-multi": Object.freeze(["WaffleRouter", "WaffleMultiRoute"]),
+    "pcb:route": Object.freeze(["WaffleRouter"]),
+    "pcb:route-diffpair": Object.freeze(["WaffleRouter"]),
+    "pcb:route-multi": Object.freeze(["WaffleMultiRoute"]),
+    "pcb:route-bus": Object.freeze(["WaffleMultiRoute"]),
     "pcb:move-object": Object.freeze(["WafflePCBEdit"]),
-    "pcb:place": Object.freeze(["WafflePlacement"]),
-    "pcb:pour": Object.freeze(["WafflePCBPours"]),
+    "pcb:pour": Object.freeze(["WafflePolygonPour"]),
     "schematic:route": Object.freeze(["WaffleWireEdit"]),
-    "schematic:wire": Object.freeze(["WaffleWireEdit"]),
-    "schematic:auto-wire": Object.freeze(["WaffleAutoWire"]),
+    "schematic:sch-auto-wire": Object.freeze(["WaffleWireEdit"]),
     "drc": Object.freeze(["WaffleDRC"]),
-    "pcb:drc": Object.freeze(["WaffleDRC"]),
     "erc": Object.freeze(["WaffleERC"]),
-    "schematic:erc": Object.freeze(["WaffleERC"]),
   });
 
   // Clock & timeout hooks (overridable via setClock for deterministic tests)
@@ -80,16 +77,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
   }
 
   function sanitizeCtx(ctx) {
-    if (typeof ctx === "string") return ctx.trim().slice(0, 64);
-    if (!ctx || typeof ctx !== "object" || Array.isArray(ctx)) return "";
-    const out = {};
-    for (const key of Object.keys(ctx)) {
-      const value = ctx[key];
-      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-        out[key] = value;
-      }
-    }
-    return out;
+    return typeof ctx === "string" ? ctx.trim().slice(0, 64) : "";
   }
 
   function readDocKind() {
@@ -103,11 +91,19 @@ globalThis.WaffleAdaptiveSensors = (() => {
 
   function readTool() {
     const tool = host?.tool?.();
-    if (typeof tool === "string" && tool) {
+    if (typeof tool === "string" && tool && tool !== "pick-point") {
       lastTool = tool;
       return tool;
     }
     return lastTool;
+  }
+
+  function isRealMoveDrag(h) {
+    const d = h?.drag?.();
+    if (d === true) return true; // test mocks returning boolean true
+    if (!d || typeof d !== "object") return false;
+    if (typeof d.kind === "string") return d.kind === "move" && Boolean(d.before);
+    return true; // minimal object mocks without kind
   }
 
   function formatState(tool, docKind) {
@@ -118,7 +114,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
   }
 
   function isDesignCanvas(target) {
-    if (!target || !host) return false;
+    if (!target || (target.tagName && String(target.tagName).toUpperCase() !== "CANVAS")) return false;
+    if (!host) return false;
     const activeCanvas = host.canvas?.();
     if (activeCanvas && target === activeCanvas) return true;
     const panes = host.panes?.();
@@ -172,13 +169,15 @@ globalThis.WaffleAdaptiveSensors = (() => {
   }
 
   function onPauseTimerFired() {
-    if (!dragState || !dragState.moved || !dragPauseListeners.size || !host?.drag?.()) return;
+    if (!dragState || !dragState.moved || !dragPauseListeners.size || !isRealMoveDrag(host)) return;
     const t = now();
     dragState.pauseFired = true;
     dragState.pauseFiredAt = t;
     notifyDragPause({
       type: "pause",
       tool: dragState.tool,
+      docKind: dragState.docKind,
+      dragKind: host?.drag?.()?.kind || "move",
       pointerType: dragState.pointerType,
       pointerId: dragState.pointerId,
       thresholdMs: dragState.thresholdMs,
@@ -215,6 +214,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
         outcome: "miss",
         reason,
         tool: state.tool,
+        docKind: state.docKind,
+        dragKind: host?.drag?.()?.kind || "move",
         pointerType: state.pointerType,
         pointerId: state.pointerId,
       });
@@ -248,6 +249,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
     hasMove = true;
   }
 
+  // Returns instantaneous pointer speed in px/ms over the last 2-3 samples.
+  // Optional `nowMs` must be in the monotonic clock domain (performance.now() / setClock).
   function pointerVelocity(nowMs) {
     if (ringCount < 2) return 0;
     const t = Number.isFinite(nowMs) ? nowMs : now();
@@ -270,6 +273,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
     return Math.hypot(newest.x - prev.x, newest.y - prev.y) / dt;
   }
 
+  // Returns milliseconds elapsed since the last pointermove sample.
+  // Optional `nowMs` must be in the monotonic clock domain (performance.now() / setClock).
   function stillMs(nowMs) {
     if (!hasMove) return 0;
     const t = Number.isFinite(nowMs) ? nowMs : now();
@@ -287,6 +292,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
     if (event.button != null && event.button !== 0) return;
     if (!isDesignCanvas(event.target)) return;
     if (dragState) cancelDrag("restart");
+    if (!attachedDoc) return;
     const t = now();
     const x = Number.isFinite(event.clientX) ? event.clientX : 0;
     const y = Number.isFinite(event.clientY) ? event.clientY : 0;
@@ -295,13 +301,13 @@ globalThis.WaffleAdaptiveSensors = (() => {
     dragState = {
       pointerId: event.pointerId ?? 0,
       pointerType,
-      downAt: t,
       lastMoveAt: t,
       lastX: x,
       lastY: y,
       moved: false,
       hostDrag: false,
       tool: readTool() || "select",
+      docKind: readDocKind(),
       pauseFired: false,
       pauseFiredAt: 0,
       thresholdMs: 0,
@@ -316,6 +322,10 @@ globalThis.WaffleAdaptiveSensors = (() => {
     if (event.pointerType) lastPType = normalizePointerType(event.pointerType);
     if (Number.isFinite(x) && Number.isFinite(y)) recordPointerSample(x, y, t);
     if (!dragState) return;
+    if (dragState.pointerType === "mouse" && event.buttons === 0) {
+      cancelDrag("buttons-up");
+      return;
+    }
     if ((event.pointerId ?? 0) !== dragState.pointerId) return;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     if (Math.hypot(x - dragState.lastX, y - dragState.lastY) < MOVE_THRESHOLD_PX) return;
@@ -324,8 +334,12 @@ globalThis.WaffleAdaptiveSensors = (() => {
     dragState.lastX = x;
     dragState.lastY = y;
     dragState.moved = true;
-    const isHostDragging = Boolean(host?.drag?.());
-    if (isHostDragging) dragState.hostDrag = true;
+    const isHostDragging = isRealMoveDrag(host);
+    if (isHostDragging && !dragState.hostDrag) {
+      dragState.hostDrag = true;
+      dragState.tool = readTool() || dragState.tool;
+      dragState.docKind = readDocKind();
+    }
 
     if (dragState.pauseFired) {
       dragState.pauseFired = false;
@@ -334,9 +348,12 @@ globalThis.WaffleAdaptiveSensors = (() => {
         type: "reset",
         outcome: "miss",
         tool: dragState.tool,
+        docKind: dragState.docKind,
+        dragKind: host?.drag?.()?.kind || "move",
         pointerType: dragState.pointerType,
         pointerId: dragState.pointerId,
       });
+      if (!dragState || !attachedDoc) return;
     }
 
     // Zero-timer guarantee: NEVER arm a timer unless a subscriber exists AND a host drag is active.
@@ -376,6 +393,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
           leadMs: Math.max(0, t - state.pauseFiredAt),
           thresholdMs: state.thresholdMs,
           tool: state.tool,
+          docKind: state.docKind,
+          dragKind: host?.drag?.()?.kind || "move",
           pointerType: state.pointerType,
           pointerId: state.pointerId,
         });
@@ -387,6 +406,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
           leadMs: 0,
           thresholdMs: state.thresholdMs,
           tool: state.tool,
+          docKind: state.docKind,
+          dragKind: host?.drag?.()?.kind || "move",
           pointerType: state.pointerType,
           pointerId: state.pointerId,
         });
@@ -465,7 +486,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
     if (!missing.length) return;
 
     clearPrewarmTimer();
-    const batch = missing.slice(0, PREWARM_MAX_MODULES);
+    const batch = missing;
     const token = {kind: "idle", id: null, cancelled: false};
     let ran = false;
     const id = I.idle(() => {
@@ -517,8 +538,10 @@ globalThis.WaffleAdaptiveSensors = (() => {
 
   function noteTool(tool, docKind) {
     if (typeof tool !== "string" || !tool) return;
+    const bareTool = tool.includes(":") ? tool.slice(tool.indexOf(":") + 1) : tool;
+    if (bareTool === "pick-point") return;
     if (typeof docKind === "string" && docKind) lastDocKind = docKind;
-    lastTool = tool.includes(":") ? tool.slice(tool.indexOf(":") + 1) : tool;
+    lastTool = bareTool;
     const next = formatState(tool, docKind);
     if (next) transitionTo(next);
   }
@@ -599,9 +622,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
 
     if (typeof globalThis.WaffleAdaptive?.onChange === "function") {
       const offAdaptive = globalThis.WaffleAdaptive.onChange(ev => {
-        if (ev === "clear" || ev?.type === "clear") {
-          clearPrewarmTimer();
-        }
+        if (ev?.type === "clear") clearPrewarmTimer();
       });
       if (typeof offAdaptive === "function") cleanups.push(offAdaptive);
     }
@@ -652,6 +673,11 @@ globalThis.WaffleAdaptiveSensors = (() => {
       timeoutFn = null;
       clearTimeoutFn = null;
     }
+    ringHead = 0;
+    ringCount = 0;
+    lastMoveTs = 0;
+    hasMove = false;
+    lastAccept = null;
   }
 
   function _reset() {

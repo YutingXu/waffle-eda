@@ -344,12 +344,49 @@ globalThis.WaffleRouteHabits = (() => {
     const note = d.createElement("p"); note.className = "prf-note";
     note.textContent = "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.";
     box.append(list, bar, note); container.append(box);
-    let stop = () => {};
-    const onUpdate = () => { if (!box.isConnected) { stop(); return; } fill(); };
-    stop = onChange(onUpdate);
-    const dlg = container.closest?.("dialog");
-    if (dlg) dlg.addEventListener("close", stop, {once: true});
-    return stop;
+    let disposed = false;
+    let unsub = null;
+    let boundDlg = null;
+    const activeDialog = () => box.closest?.("dialog") || container.closest?.("dialog") || null;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      if (boundDlg?.removeEventListener) {
+        try { boundDlg.removeEventListener("close", dispose); } catch {}
+      }
+      boundDlg = null;
+      try { unsub?.(); } catch {}
+      unsub = null;
+    };
+    const isAlive = () => {
+      if (disposed || !box.isConnected) return false;
+      const dlg = activeDialog();
+      if (dlg && dlg.open === false) return false;
+      return true;
+    };
+    const bindDialogClose = () => {
+      if (disposed || boundDlg) return;
+      const dlg = activeDialog();
+      if (dlg?.addEventListener) {
+        boundDlg = dlg;
+        dlg.addEventListener("close", dispose, {once: true});
+      }
+    };
+    const onUpdate = () => {
+      if (!isAlive()) { dispose(); return; }
+      bindDialogClose();
+      fill();
+    };
+    unsub = onChange(onUpdate);
+    bindDialogClose();
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(() => {
+        if (disposed) return;
+        if (!isAlive()) { dispose(); return; }
+        bindDialogClose();
+      });
+    }
+    return dispose;
   }
   function registerPage() {
     const P = globalThis.WafflePrefs; if (!P?.registerPage || !globalThis.document) return null;
@@ -360,7 +397,10 @@ globalThis.WaffleRouteHabits = (() => {
     if (!A?.registerDomain) return false;
     A.registerDomain("routing-habits", {
       title: "Routing habits",
-      describe: () => describe(load(globalThis.WaffleNavHost?.project?.())),
+      describe: () => {
+        const p = load(globalThis.WaffleNavHost?.project?.());
+        return p.routes ? describe(p) : [];
+      },
       reset: resetAll
     });
     return true;

@@ -25,6 +25,9 @@ globalThis.WaffleRouteSuggest = (() => {
     return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
   };
   const DEBOUNCE = 12, HOVER_PX = 7, IDLE_STOP = 300000;
+  const suppressionGate = () => globalThis.WaffleAdaptiveStats?.SuppressionGate;
+  const maxDwellMs = () => { const v = suppressionGate()?.MAX_DWELL_MS; return finite(v) && v > 0 ? v : 360; };
+  const velocityThreshold = () => { const v = suppressionGate()?.VELOCITY_THRESHOLD; return finite(v) && v > 0 ? v : 0.45; };
   // State: the current query key, the result (alternatives), the chosen one, the remaining part
   // after partial accepts, and the accept flash.
   const S = {key: "", dismissed: "", query: null, result: null, index: 0, pinned: false, seq: 0, wantSeq: 0, timer: 0, trigger: 0,
@@ -246,6 +249,7 @@ globalThis.WaffleRouteSuggest = (() => {
         if (A?.enabled?.("suppression")) {
           adaptiveSuppression = true;
           const sensors = globalThis.WaffleAdaptiveSensors;
+          const maxDwell = maxDwellMs();
           const evalResult = A.suppression?.evaluate?.("route-suggest", "pcb:hover", {
             velocityPxPerMs: sensors?.pointerVelocity?.() ?? 0,
             settledMs: sensors?.stillMs?.() ?? 0,
@@ -254,14 +258,13 @@ globalThis.WaffleRouteSuggest = (() => {
           if (evalResult && typeof evalResult === "object") {
             const reason = evalResult.reason;
             if (reason === "quiet" || reason === "moving") {
-              const raw = finite(evalResult.dwellMs) && evalResult.dwellMs > 0 ? evalResult.dwellMs : 80;
-              delay = Math.max(80, Math.min(360, Math.round(raw)));
+              delay = Math.max(80, Math.min(maxDwell, Math.round(evalResult.dwellMs || 80)));
             } else if (evalResult.suppressed || evalResult.show === false) {
               finishTrace("cancelled");
               return;
             } else {
               const raw = finite(evalResult.dwellMs) && evalResult.dwellMs > 0 ? evalResult.dwellMs : DEBOUNCE;
-              delay = Math.max(DEBOUNCE, Math.min(360, Math.round(raw)));
+              delay = Math.max(DEBOUNCE, Math.min(maxDwell, Math.round(raw)));
             }
           }
         }
@@ -275,7 +278,7 @@ globalThis.WaffleRouteSuggest = (() => {
       if (hover && adaptiveSuppression && !S.query.session && !S.pinned && deferrals < 2) {
         let vel = 0;
         try { vel = globalThis.WaffleAdaptiveSensors?.pointerVelocity?.() ?? 0; } catch { vel = 0; }
-        if (finite(vel) && vel > 0.45) {
+        if (finite(vel) && vel > velocityThreshold()) {
           deferrals++;
           S.timer = setTimeout(fire, delay);
           return;
@@ -574,13 +577,10 @@ globalThis.WaffleRouteSuggest = (() => {
     try { HB()?.observe?.(plan, H.doc(), defs, {source: "accepted", project: H.project?.()}); } catch { /* learning optional */ }
     if (wasHover) {
       try {
-        const A = globalThis.WaffleAdaptive;
-        if (A?.enabled?.("suppression")) {
-          A.suppression?.record?.("route-suggest", "pcb:hover", "accept");
-          globalThis.WaffleAdaptiveSensors?.noteAccept?.("route-suggest", "pcb:hover");
-        } else if (!A) {
-          globalThis.WaffleAdaptiveSensors?.noteAccept?.("route-suggest", "pcb:hover");
+        if (globalThis.WaffleAdaptive?.enabled?.("suppression")) {
+          globalThis.WaffleAdaptive.suppression?.record?.("route-suggest", "pcb:hover", "accept");
         }
+        globalThis.WaffleAdaptiveSensors?.noteAccept?.("route-suggest", "pcb:hover");
       } catch { /* adaptive optional */ }
     }
     const accLen = part.legs.reduce((a, l) => a + Eg.pathLength(l.points), 0);

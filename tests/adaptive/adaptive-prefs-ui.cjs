@@ -628,11 +628,134 @@ async function testUI() {
     assert.equal(masterRow.querySelector(".prf-reset").hidden, true, "External reset hides api.row per-row Reset");
     disposeRow();
   }
+
+  // ---- 11. Post-await disposal guards (Export / Import / Clear All dialog) ----
+  {
+    const defer = () => {
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return {promise, resolve, reject};
+    };
+
+    const staleDlg = doc.createElement("dialog");
+    staleDlg.open = true;
+    const staleStatus = doc.createElement("p");
+    staleStatus.className = "ui-status-line prf-status";
+    staleStatus.textContent = "initial status";
+    const staleContainer = doc.createElement("div");
+    staleDlg.append(staleContainer, staleStatus);
+    doc.body.append(staleDlg);
+
+    let clearAfterDispose = 0;
+    let importAfterDispose = 0;
+    const prevAdaptive = globalThis.WaffleAdaptive;
+    globalThis.WaffleAdaptive = {
+      describe: () => ({
+        timing: ["drag.pause (select, mouse): p50 150 ms (10 samples)"],
+        transitions: [],
+        suppression: [],
+        naming: [],
+        frecency: [],
+        domains: [
+          {id: "routing-habits", title: "Routing habits", lines: ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."]},
+          {id: "palette-search", title: "Quick Search ranking", lines: ["No Quick Search history learned yet."]}
+        ]
+      }),
+      clear: () => { clearAfterDispose++; },
+      exportHabits: () => JSON.stringify({format: "waffle-adaptive-habits", version: 1}),
+      importHabits: () => { importAfterDispose++; },
+      onChange: () => () => {}
+    };
+
+    // 11a. Export resolving after dispose() does NOT mutate status
+    {
+      const dExport = defer();
+      globalThis.WaffleIO = {exportFile: () => dExport.promise};
+      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      // Also verify empty-domain placeholders are filtered out cleanly
+      assert.deepEqual(
+        staleContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent),
+        ["drag.pause (select, mouse): p50 150 ms (10 samples)"],
+        "Empty domain placeholder lines are omitted when other summary items exist"
+      );
+      const exportBtn = staleContainer.querySelectorAll("button")[2];
+      const pending = exportBtn.onclick();
+      disp();
+      dExport.resolve(true);
+      await pending;
+      assert.equal(staleStatus.textContent, "initial status", "Disposed dialog ignores resolved exportFile");
+      assert.equal(staleStatus.dataset.tone, undefined);
+    }
+
+    // 11b. Export rejecting after dispose() does NOT mutate status or tone
+    {
+      const dExportErr = defer();
+      globalThis.WaffleIO = {exportFile: () => dExportErr.promise};
+      staleContainer.replaceChildren();
+      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      const exportBtn = staleContainer.querySelectorAll("button")[2];
+      const pending = exportBtn.onclick();
+      disp();
+      dExportErr.reject(new Error("late failure"));
+      await pending;
+      assert.equal(staleStatus.textContent, "initial status", "Disposed dialog ignores rejected exportFile");
+      assert.equal(staleStatus.dataset.tone, undefined);
+    }
+
+    // 11c. Import resolving pickFile after dispose() does NOT call importHabits or mutate DOM/status
+    {
+      const dPick = defer();
+      globalThis.WaffleIO = {pickFile: () => dPick.promise};
+      staleContainer.replaceChildren();
+      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      const importBtn = staleContainer.querySelectorAll("button")[3];
+      const pending = importBtn.onclick();
+      disp();
+      dPick.resolve({text: async () => JSON.stringify({format: "waffle-adaptive-habits", version: 1})});
+      await pending;
+      assert.equal(importAfterDispose, 0, "Disposed dialog does not call importHabits after pickFile resolves");
+      assert.equal(staleStatus.textContent, "initial status");
+    }
+
+    // 11d. Import disposing between pickFile and file.text() does NOT call importHabits or mutate DOM/status
+    {
+      const dText = defer();
+      globalThis.WaffleIO = {pickFile: async () => ({text: () => dText.promise})};
+      staleContainer.replaceChildren();
+      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      const importBtn = staleContainer.querySelectorAll("button")[3];
+      const pending = importBtn.onclick();
+      await Promise.resolve(); // allow pickFile to resolve and enter await file.text()
+      disp();
+      dText.resolve(JSON.stringify({format: "waffle-adaptive-habits", version: 1}));
+      await pending;
+      assert.equal(importAfterDispose, 0, "Disposed dialog does not call importHabits after file.text() resolves");
+      assert.equal(staleStatus.textContent, "initial status");
+    }
+
+    // 11e. Clear All confirmation dialog resolving after dispose() does NOT clear or mutate DOM/status
+    {
+      const dConfirm = defer();
+      globalThis.WaffleShell = {dialog: () => ({done: dConfirm.promise})};
+      staleContainer.replaceChildren();
+      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      const clearAllBtn = staleContainer.querySelectorAll("button")[1];
+      const pending = clearAllBtn.onclick();
+      disp();
+      dConfirm.resolve("Clear All Learned Data");
+      await pending;
+      assert.equal(clearAfterDispose, 0, "Disposed dialog does not clear data after confirmation resolves");
+      assert.equal(staleStatus.textContent, "initial status");
+      delete globalThis.WaffleShell;
+    }
+
+    delete globalThis.WaffleIO;
+    globalThis.WaffleAdaptive = prevAdaptive;
+  }
 }
 
-testUI().then(() => {
-  console.log("SHIM-OK adaptive-prefs-ui");
-}).catch(err => {
+globalThis.__testDone = testUI().then(() => console.log("Adaptive preferences UI passed"));
+globalThis.__testDone.catch(err => {
   console.error(err);
-  process.exitCode = 1;
+  if (typeof process !== "undefined") process.exitCode = 1;
 });

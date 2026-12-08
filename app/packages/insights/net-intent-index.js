@@ -282,15 +282,16 @@ globalThis.WaffleNetIntentIndex = (() => {
     return s.stem + (neg ? s.sign === "P" || s.sign === "PP" ? "N" : "-" : s.sign) + body;
   }
   const railId = s => renderRail(3.3, s) + " · " + renderRail(5, s);
+  const RAIL_PRIOR_STEM_RE = /^(?:[A-Z][A-Z0-9]{0,31}[_\-.])?$/;
   function parseRailPrior(v) {
-    if (plain(v) && typeof v.stem === "string" && /^(?:[A-Z][A-Z0-9]{0,31}[_\-.])?$/.test(v.stem) &&
+    if (plain(v) && typeof v.stem === "string" && RAIL_PRIOR_STEM_RE.test(v.stem) &&
         ["", "+", "P", "PP"].includes(v.sign) && (v.mark === "V" || v.mark === ".")) {
       return {stem: v.stem, sign: v.sign, mark: v.mark, zero: !!v.zero};
     }
     if (typeof v === "string") {
       const parts = v.split("·").map(x => x.trim()).filter(Boolean);
       const a = parts[0] && railStyleOf(parts[0]);
-      if (!a || !["", "+", "P", "PP"].includes(a.sign)) return null;
+      if (!a || !RAIL_PRIOR_STEM_RE.test(a.stem) || !["", "+", "P", "PP"].includes(a.sign)) return null;
       const b = parts[1] && railStyleOf(parts[1]);
       return {stem: a.stem, sign: a.sign, mark: a.mark || "V", zero: !!(b ? b.zero : a.zero)};
     }

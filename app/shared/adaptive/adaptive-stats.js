@@ -22,6 +22,7 @@ globalThis.WaffleAdaptiveStats = (() => {
   const HIST_DECAY = 0.995;
   const HIST_DECAY_AFTER = 200;
   const HIST_OUTLIER_MAX = 30000;
+  const HIST_MAX_BIN_WEIGHT = 1e6;
   const LOG_MIN = Math.log(HIST_MIN);
   const LOG_MAX = Math.log(HIST_MAX);
   const LOG_SPAN = LOG_MAX - LOG_MIN;
@@ -41,13 +42,14 @@ globalThis.WaffleAdaptiveStats = (() => {
         for (let i = 0; i < HIST_BINS; i++) {
           const v = src[i];
           if (finite(v) && v > 0) {
-            bins[i] = v;
-            weight += v;
+            const w = clamp(v, 0, HIST_MAX_BIN_WEIGHT);
+            bins[i] = w;
+            weight += w;
           }
         }
       }
       const n = finite(raw.n) ? raw.n : finite(raw.count) ? raw.count : 0;
-      samples = Math.max(0, Math.floor(n));
+      samples = clamp(Math.floor(n), 0, Number.MAX_SAFE_INTEGER);
       if (samples === 0 && weight > 0) samples = Math.ceil(weight);
     }
 
@@ -351,7 +353,7 @@ globalThis.WaffleAdaptiveStats = (() => {
       if (velocity > SUPP_VEL_THRESHOLD) {
         return {
           show: false,
-          dwellMs: Math.max(baseDwellMs, 80),
+          dwellMs: Math.round(Math.max(baseDwellMs, 80)),
           suppressed: true,
           reason: "moving"
         };
@@ -441,8 +443,27 @@ globalThis.WaffleAdaptiveStats = (() => {
   const FREC_MAX_SCORE = 1000;
   const FREC_FUTURE_SKEW_MS = 60000;
   const FREC_PORTABLE_KEY_RE = /^(?:cmd|menu|set|pref|help|insert|action|view|tool|panel):/;
+  const isPortableKey = key => typeof key === "string" && FREC_PORTABLE_KEY_RE.test(key.trim());
 
-  function createFrecency(raw, nowMs) {
+  function createFrecency(raw, nowMs, opts) {
+    const o = plain(opts) ? opts : {};
+    const keyPattern = o.keyPattern === null
+      ? null
+      : (o.keyPattern instanceof RegExp ? o.keyPattern : FREC_PORTABLE_KEY_RE);
+    const maxEntries = finite(o.maxEntries) && o.maxEntries >= 1
+      ? Math.floor(o.maxEntries)
+      : FREC_MAX_ENTRIES;
+    const halfLifeMs = finite(o.halfLifeMs) && o.halfLifeMs > 0
+      ? o.halfLifeMs
+      : FREC_HALF_LIFE_MS;
+
+    const keyAllowed = k => {
+      if (!k) return false;
+      if (keyPattern === null) return true;
+      if (keyPattern.global || keyPattern.sticky) keyPattern.lastIndex = 0;
+      return keyPattern.test(k);
+    };
+
     // Map<compositeKey, { ctx, key, score, ts }> ordered LRU (oldest first)
     const entries = new Map();
     // Secondary index Map<key, Set<compositeKey>> for O(contexts-per-key) global fallback
@@ -466,19 +487,19 @@ globalThis.WaffleAdaptiveStats = (() => {
     function decayed(entry, now) {
       const dt = Math.max(0, now - entry.ts);
       if (dt === 0) return entry.score;
-      return entry.score * Math.pow(0.5, dt / FREC_HALF_LIFE_MS);
+      return entry.score * Math.pow(0.5, dt / halfLifeMs);
     }
 
     if (Array.isArray(raw)) {
       const maxTs = (finite(nowMs) ? nowMs : Date.now()) + FREC_FUTURE_SKEW_MS;
       for (const row of raw) {
-        if (entries.size >= FREC_MAX_ENTRIES) break;
+        if (entries.size >= maxEntries) break;
         if (!Array.isArray(row) || row.length < 4) continue;
         const ctx = cleanKey(row[0], 48);
         const key = cleanKey(row[1], 96);
         const rawScore = row[2];
         const rawTs = row[3];
-        if (!key || !FREC_PORTABLE_KEY_RE.test(key) || !finite(rawScore) || rawScore <= 0 || !finite(rawTs)) continue;
+        if (!keyAllowed(key) || !finite(rawScore) || rawScore <= 0 || !finite(rawTs)) continue;
         const score = clamp(rawScore, 0, FREC_MAX_SCORE);
         const ts = Math.min(rawTs, maxTs);
         const id = makeId(ctx, key);
@@ -491,7 +512,7 @@ globalThis.WaffleAdaptiveStats = (() => {
     function record(context, key, nowMs) {
       const ctx = cleanKey(context, 48);
       const k = cleanKey(key, 96);
-      if (!k || !FREC_PORTABLE_KEY_RE.test(k)) return false;
+      if (!keyAllowed(k)) return false;
       const now = finite(nowMs) ? nowMs : Date.now();
       const id = makeId(ctx, k);
       const existing = entries.get(id);
@@ -500,7 +521,7 @@ globalThis.WaffleAdaptiveStats = (() => {
         nextScore = clamp(decayed(existing, now) + 1, 0, FREC_MAX_SCORE);
         entries.delete(id);
       } else {
-        if (entries.size >= FREC_MAX_ENTRIES) {
+        if (entries.size >= maxEntries) {
           const oldestId = entries.keys().next().value;
           if (oldestId !== undefined) {
             const old = entries.get(oldestId);
@@ -517,7 +538,7 @@ globalThis.WaffleAdaptiveStats = (() => {
     function bonus(context, key, nowMs) {
       const ctx = cleanKey(context, 48);
       const k = cleanKey(key, 96);
-      if (!k || !FREC_PORTABLE_KEY_RE.test(k)) return 0;
+      if (!keyAllowed(k)) return 0;
       const set = byKey.get(k);
       if (!set || set.size === 0) return 0;
       const now = finite(nowMs) ? nowMs : Date.now();
@@ -559,6 +580,7 @@ globalThis.WaffleAdaptiveStats = (() => {
     GLOBAL_WEIGHT: FREC_GLOBAL_WEIGHT,
     MAX_SCORE: FREC_MAX_SCORE,
     PORTABLE_KEY_RE: FREC_PORTABLE_KEY_RE,
+    isPortableKey,
     create: createFrecency,
     createFrecency
   });
@@ -698,30 +720,27 @@ globalThis.WaffleAdaptiveStats = (() => {
   });
 
   // ------------------------------------------------------------------ NamingPrior
-  // Stores ONLY style tokens, NEVER arbitrary raw net names.
+  // Stores ONLY style tokens aligned with NetIntentIndex STYLES, NEVER arbitrary raw net names.
   const NAMING_MAX_VALUES = 16;
-  const MAX_SLOT_VALUES = 16;
-  const MAX_RAIL_ENTRIES = 16;
   const MAX_NAMING_COUNT = 1000;
-  const RAIL_STEMS = "VDDCORE|VCCINT|VCCAUX|VDDIO|VCCIO|IOVDD|VBATT|VMAIN|VCORE|VDDA|VDDD|VCCA|VCCD|VDDQ|VCCQ|VBUS|VUSB|VSYS|VBAT|VOUT|VREG|VAUX|VREF|AVDD|DVDD|PVDD|AVCC|DVCC|PVCC|VLED|VMOT|VDD|VCC|VEE|VIN|VIO|VTT|VPP|PWR|V";
-  const RAIL_STEM_RE = new RegExp("^(?:(?:" + RAIL_STEMS + ")[_\\-.]?)?$");
+  const RAIL_STEMS = "VDDCORE|VCCINT|VCCAUX|VDDIO|VCCIO|IOVDD|VBATT|VMAIN|VCORE|VDDA|VDDD|VCCA|VCCD|VDDQ|VCCQ|VBUS|VUSB|VSYS|VBAT|BATT|VOUT|VREG|VAUX|VREF|AVDD|DVDD|PVDD|AVCC|DVCC|PVCC|VLED|VMOT|VDD|VCC|VEE|VIN|VIO|VTT|VPP|PWR|V";
+  const RAIL_STEM_RE = new RegExp("^(?:(?:" + RAIL_STEMS + ")[_\\-.])?$");
   const RAIL_SIGN_SET = new Set(["", "+", "P", "PP"]);
   const RAIL_MARK_SET = new Set(["V", "."]);
-  const RAIL_SINGLE_RE = new RegExp("^(?:(?:" + RAIL_STEMS + ")[_\\-.]?)?(?:\\+|PP|P)?\\d+(?:V\\d*|\\.\\d+V)$");
+  const RAIL_SINGLE_RE = new RegExp("^(?:(?:" + RAIL_STEMS + ")[_\\-.])?(?:\\+|PP|P)?\\d+(?:V\\d*|\\.\\d+V)$");
   const ACTIVE_LOW_TOKENS = new Set([
-    "\\", "~{}", "/", "!", "#", "~", "*",
-    "n", "n_", "N_", "_N", "_n", "-N", "-n", "n suffix",
-    "_B", "_b", "-B", "-b", "_L", "_l", "-L", "-l", "X", "_BAR", "BAR"
+    "\\", "~{}", "/", "!", "#", "n", "_N", "n suffix", "_B", "_L", "X"
   ]);
-  const PAIR_SIDE_TOKENS = new Set([
-    "P", "N", "M", "+", "-", "DP", "DM", "DN", "D+", "D-",
-    "POS", "NEG", "PLUS", "MINUS", "H", "L", "HI", "LO", "T", "C", "A", "B",
-    "_P", "_N", "_M", "-P", "-N", "_POS", "_NEG"
+  const PAIR_TOKENS = new Set([
+    "P/N", "P/M", "+/-", "A/B", "t/c", "T/C", "H/L", "DP/DM", "DP/DN", "POS/NEG", "PLUS/MINUS"
   ]);
-  const BUS_TOKENS = new Set([
-    "n", "_", "-", ".", "[n]", "<n>", "(n)", "{n}", "_n", "-n", ".n", "0..n"
-  ]);
-  const CASE_TOKENS = new Set(["upper", "lower", "mixed"]);
+  const PAIR_CANONICAL_UPPER = new Map();
+  for (const tok of PAIR_TOKENS) {
+    const u = tok.toUpperCase();
+    if (!PAIR_CANONICAL_UPPER.has(u) || tok === u) PAIR_CANONICAL_UPPER.set(u, tok);
+  }
+  const BUS_TOKENS = new Set(["n", "_", "-", ".", "[n]"]);
+  const CASE_TOKENS = new Set(["upper", "mixed"]);
   const LONE_N_TOKENS = new Set(["activeLow", "pair"]);
 
   function renderRailSample(v, s) {
@@ -740,7 +759,8 @@ globalThis.WaffleAdaptiveStats = (() => {
       for (const p of parts) {
         if (!RAIL_SINGLE_RE.test(p)) return null;
       }
-      return { key: s, value: s };
+      const norm = parts.join(" · ");
+      return { key: norm, value: norm };
     }
     if (plain(val)) {
       const stem = typeof val.stem === "string" ? val.stem.trim().toUpperCase() : "";
@@ -750,9 +770,7 @@ globalThis.WaffleAdaptiveStats = (() => {
       const mark = val.mark == null || val.mark === "" ? "V" : String(val.mark).trim();
       if (!RAIL_MARK_SET.has(mark)) return null;
       const zero = Boolean(val.zero);
-      const id = typeof val.id === "string" && sanitizeRail(val.id)
-        ? val.id.trim()
-        : renderRailSample(3.3, { stem, sign, mark, zero }) + " · " + renderRailSample(5, { stem, sign, mark, zero });
+      const id = renderRailSample(3.3, { stem, sign, mark, zero }) + " · " + renderRailSample(5, { stem, sign, mark, zero });
       const clean = { id, sign, mark, zero, stem };
       return { key: id, value: clean };
     }
@@ -770,13 +788,12 @@ globalThis.WaffleAdaptiveStats = (() => {
     if (typeof val !== "string") return null;
     const s = val.trim();
     if (!s || s.length > 16) return null;
+    if (PAIR_TOKENS.has(s)) return s;
     const parts = s.split("/");
     if (parts.length !== 2) return null;
-    const a = parts[0].trim().toUpperCase();
-    const b = parts[1].trim().toUpperCase();
-    if (!a || !b || a === b) return null;
-    if (!PAIR_SIDE_TOKENS.has(a) || !PAIR_SIDE_TOKENS.has(b)) return null;
-    return s;
+    const norm = parts[0].trim() + "/" + parts[1].trim();
+    if (PAIR_TOKENS.has(norm)) return norm;
+    return PAIR_CANONICAL_UPPER.get(norm.toUpperCase()) || null;
   }
 
   function sanitizeBus(val) {
@@ -831,7 +848,7 @@ globalThis.WaffleAdaptiveStats = (() => {
       if (Array.isArray(raw.rail)) {
         let seen = 0;
         for (const item of raw.rail) {
-          if (seen >= MAX_RAIL_ENTRIES) break;
+          if (seen >= NAMING_MAX_VALUES) break;
           seen++;
           if (!plain(item) || !finite(item.count) || item.count < 1) continue;
           const sr = sanitizeRail(item.value);
@@ -851,7 +868,7 @@ globalThis.WaffleAdaptiveStats = (() => {
         if (!plain(src)) continue;
         let seen = 0;
         for (const [tok, count] of Object.entries(src)) {
-          if (seen >= MAX_SLOT_VALUES) break;
+          if (seen >= NAMING_MAX_VALUES) break;
           seen++;
           if (FORBIDDEN_KEYS.has(tok) || !finite(count) || count < 1) continue;
           const clean = sanitizer(tok);

@@ -62,7 +62,7 @@ function withGlobals(overrides, fn) {
   }
 }
 
-(async () => {
+async function main() {
   console.log("WaffleAdaptiveStats tests:");
 
   await test("LogHistogram: empty behavior, outlier rejection, clamping, quantile interpolation, mean, simulateHitRate", () => {
@@ -826,14 +826,20 @@ function withGlobals(overrides, fn) {
     assert.equal(np.observe({ rail: "-3.3V · -5V" }), false);
     assert.equal(np.prior().rail, null);
 
-    // Aligned separator rules & standard stems round-trip cleanly (both with & without separator)
+    // Aligned separator rules: non-empty stem requires trailing [_\-.], including BATT_
+    assert.equal(np.observe({ rail: { stem: "VDD", sign: "", mark: "V", zero: false } }), false);
+    assert.equal(np.observe({ rail: { stem: "BATT", sign: "", mark: "V", zero: false } }), false);
+    assert.equal(np.observe({ rail: { stem: "V", sign: "", mark: "V", zero: false } }), false);
+    assert.equal(np.observe({ rail: "VDD3V3" }), false);
+
     const railSamples = [
-      { stem: "VDD", sign: "", mark: "V", zero: false },
+      { stem: "VDD_", sign: "", mark: "V", zero: false },
       { stem: "VDDCORE_", sign: "", mark: "V", zero: false },
       { stem: "VOUT-", sign: "", mark: ".", zero: false },
-      { stem: "VREG", sign: "+", mark: "V", zero: false },
-      { stem: "PVCC", sign: "", mark: "V", zero: true },
-      { stem: "V", sign: "", mark: "V", zero: false }
+      { stem: "VREG.", sign: "+", mark: "V", zero: false },
+      { stem: "PVCC_", sign: "", mark: "V", zero: true },
+      { stem: "BATT_", sign: "", mark: "V", zero: false },
+      { stem: "V_", sign: "", mark: "V", zero: false }
     ];
     for (const sample of railSamples) {
       const one = Stats.createNamingPrior();
@@ -844,6 +850,34 @@ function withGlobals(overrides, fn) {
       // Also check rendered id string itself passes sanitizeRail
       assert.ok(Stats.NamingPrior.sanitizeRail(one.prior().rail.id) !== null, `id failed sanitizeRail: ${one.prior().rail.id}`);
     }
+
+    // Spoofed rail.id on object is always ignored and derived from fields
+    const spoof = Stats.NamingPrior.sanitizeRail({
+      id: "+3.3V · +5V",
+      stem: "BATT_",
+      sign: "",
+      mark: "V",
+      zero: false
+    });
+    assert.ok(spoof !== null);
+    assert.equal(spoof.value.id, "BATT_3V3 · BATT_5V");
+    assert.equal(spoof.key, "BATT_3V3 · BATT_5V");
+
+    // Aligned STYLES tokens from net-intent-index.js
+    assert.equal(Stats.NamingPrior.sanitizeActiveLow("~"), null);
+    assert.equal(Stats.NamingPrior.sanitizeActiveLow("_BAR"), null);
+    assert.equal(Stats.NamingPrior.sanitizeActiveLow("~{}"), "~{}");
+    assert.equal(Stats.NamingPrior.sanitizeActiveLow("n suffix"), "n suffix");
+    assert.equal(Stats.NamingPrior.sanitizePair("t/c"), "t/c");
+    assert.equal(Stats.NamingPrior.sanitizePair("T/C"), "T/C");
+    assert.equal(Stats.NamingPrior.sanitizePair("p/n"), "P/N");
+    assert.equal(Stats.NamingPrior.sanitizePair(" dp / dm "), "DP/DM");
+    assert.equal(Stats.NamingPrior.sanitizePair("D+/D-"), null);
+    assert.equal(Stats.NamingPrior.sanitizeBus("<n>"), null);
+    assert.equal(Stats.NamingPrior.sanitizeBus("[n]"), "[n]");
+    assert.equal(Stats.NamingPrior.sanitizeCase("lower"), null);
+    assert.equal(Stats.NamingPrior.sanitizeCase("upper"), "upper");
+    assert.equal(Stats.NamingPrior.sanitizeCase("mixed"), "mixed");
 
     // Deserialization caps: >16 entries capped, fractional counts (<1) dropped, counts clamped to [1, 1000]
     const bigRail = [];
@@ -963,15 +997,21 @@ function withGlobals(overrides, fn) {
       assert.ok(desc.suppression.some(l => l.includes("100% dismissed")), `got ${desc.suppression}`);
       assert.ok(!desc.suppression.some(l => /(?:10[1-9]|1[1-9]\d|[2-9]\d{2})%/.test(l)));
 
-      // 2. registerDomain and unregister both notify("domains")
+      // 2. registerDomain and unregister both notify({ type: "domains", id }) & stale unreg is safe
       const events = [];
       const stop = Adaptive.onChange(ev => events.push(ev));
-      const unreg = Adaptive.registerDomain("test-dom", { title: "Test", describe: () => [], reset: () => {} });
-      assert.equal(events.filter(e => e === "domains").length, 1);
-      unreg();
-      assert.equal(events.filter(e => e === "domains").length, 2);
-      unreg(); // idempotent: second unreg does not notify again
-      assert.equal(events.filter(e => e === "domains").length, 2);
+      const unreg1 = Adaptive.registerDomain("test-dom", { title: "Test 1", describe: () => ["v1"], reset: () => {} });
+      assert.equal(events.filter(e => e && e.type === "domains" && e.id === "test-dom").length, 1);
+      // Re-registering same id: old unreg1 must NOT delete the newer registration
+      const unreg2 = Adaptive.registerDomain("test-dom", { title: "Test 2", describe: () => ["v2"], reset: () => {} });
+      assert.equal(events.filter(e => e && e.type === "domains" && e.id === "test-dom").length, 2);
+      unreg1();
+      assert.equal(events.filter(e => e && e.type === "domains" && e.id === "test-dom").length, 2);
+      assert.equal(Adaptive.describe().domains.find(d => d.id === "test-dom")?.title, "Test 2");
+      unreg2();
+      assert.equal(events.filter(e => e && e.type === "domains" && e.id === "test-dom").length, 3);
+      unreg2(); // idempotent: second unreg does not notify again
+      assert.equal(events.filter(e => e && e.type === "domains" && e.id === "test-dom").length, 3);
       stop();
 
       // 3. clear("all", {includeDomains: true}) removes atrium.routing.habits & @* when routing-habits unregistered
@@ -999,8 +1039,486 @@ function withGlobals(overrides, fn) {
     });
   });
 
+  console.log("Wave-2 polish & future-proofing tests:");
+
+  await test("Wave-2: speculate() re-entrancy (same-channel, global-cap, clear())", async () => {
+    const storage = makeStorage();
+    await withGlobals({ localStorage: storage, WafflePrefs: undefined, navigator: { webdriver: false } }, async () => {
+      Adaptive._resetMemory();
+      Adaptive.setTestEnabled(null);
+
+      // 1. Same-channel re-entry inside onCancel("replaced") leaves 1 active job & does not invoke stale outer run
+      let outerRunCalls = 0;
+      let innerHandle = null;
+      let innerCancelReason = null;
+      let resolveInner = null;
+      const first = Adaptive.speculate({
+        channel: "route",
+        signature: "v1",
+        run: () => new Promise(() => {}),
+        onCancel: reason => {
+          assert.equal(reason, "replaced");
+          innerHandle = Adaptive.speculate({
+            channel: "route",
+            signature: "v3",
+            run: () => new Promise(r => { resolveInner = r; }),
+            onCancel: r => { innerCancelReason = r; }
+          });
+        }
+      });
+      const outerRet = Adaptive.speculate({
+        channel: "route",
+        signature: "v2",
+        run: () => { outerRunCalls++; return new Promise(() => {}); }
+      });
+      assert.equal(first.status(), "cancelled");
+      assert.equal(outerRunCalls, 0, "stale outer run must not execute when replaced re-entrantly");
+      assert.equal(outerRet, innerHandle, "outer call returns the newer active handle");
+      assert.equal(innerHandle.active(), true);
+      assert.equal(innerHandle.signature, "v3");
+      assert.equal(innerCancelReason, null);
+      resolveInner("inner-ok");
+      assert.equal(await innerHandle.promise, "inner-ok");
+      assert.equal(innerHandle.active(), false);
+
+      // 2. Global-cap re-entry: onCancel("evicted") repeatedly spawning replacement jobs terminates cleanly
+      let spawnCount = 0;
+      function spawnSelfReplacing(idx) {
+        return Adaptive.speculate({
+          channel: "evict-" + idx,
+          run: () => new Promise(() => {}),
+          onCancel: reason => {
+            if (reason === "evicted" && spawnCount < 20) {
+              spawnCount++;
+              spawnSelfReplacing("re-" + spawnCount);
+            }
+          }
+        });
+      }
+      const g1 = spawnSelfReplacing(1);
+      const g2 = spawnSelfReplacing(2);
+      const g3 = Adaptive.speculate({ channel: "evict-3", run: () => new Promise(() => {}) });
+      assert.ok(spawnCount <= 6, `eviction loop must terminate bounded, spawnCount=${spawnCount}`);
+      assert.equal(g3.skipped, true);
+      assert.equal(g3.reason, "capacity");
+      assert.equal(g1.active(), false);
+      assert.equal(g2.active(), false);
+      Adaptive.clear("timing");
+
+      // 3. clear() re-entry: onCancel("clear") attempting to resurrect a job leaves 0 active jobs
+      let resurrected = null;
+      const doom = Adaptive.speculate({
+        channel: "doom",
+        run: () => new Promise(() => {}),
+        onCancel: reason => {
+          assert.equal(reason, "clear");
+          resurrected = Adaptive.speculate({
+            channel: "zombie",
+            run: () => new Promise(() => {})
+          });
+        }
+      });
+      assert.equal(doom.active(), true);
+      Adaptive.clear("all");
+      assert.equal(doom.active(), false);
+      assert.equal(doom.status(), "cancelled");
+      assert.ok(resurrected && resurrected.skipped === true && resurrected.reason === "clearing");
+      assert.equal(Adaptive.cancelSpeculation("zombie"), false);
+      assert.equal(Adaptive.cancelSpeculation("doom"), false);
+    });
+  });
+
+  await test("Wave-2: speculate() dedup, status/peek/elapsedMs, reasons, cancelSpeculation, no unhandled rejection", async () => {
+    const storage = makeStorage();
+    let now = 10000;
+    await withGlobals({ localStorage: storage, WafflePrefs: undefined, navigator: { webdriver: false } }, async () => {
+      Adaptive._resetMemory();
+      Adaptive.setTestEnabled(null);
+      Adaptive.setClock(() => now);
+
+      // Signature dedup returns exact same handle without restarting
+      let runCount = 0;
+      let resolveJob = null;
+      const h1 = Adaptive.speculate({
+        channel: "pour",
+        signature: "sig-42",
+        run: () => { runCount++; return new Promise(r => { resolveJob = r; }); }
+      });
+      assert.equal(h1.startedAt, 10000);
+      assert.equal(h1.status(), "pending");
+      assert.equal(h1.peek(), undefined);
+      assert.equal(h1.elapsedMs(), 0);
+
+      now = 10050;
+      assert.equal(h1.elapsedMs(), 50);
+      const h2 = Adaptive.speculate({
+        channel: "pour",
+        signature: "sig-42",
+        run: () => { runCount++; return "should-not-run"; }
+      });
+      assert.equal(h2, h1, "same active channel + signature returns existing handle");
+      assert.equal(runCount, 1);
+
+      // Resolve and verify status, peek (including falsy 0), elapsedMs freeze, and peek cleared on cancel / clear
+      now = 10120;
+      resolveJob(0);
+      assert.equal(await h1.promise, 0);
+      assert.equal(h1.status(), "resolved");
+      assert.equal(h1.peek(), 0);
+      now = 10500;
+      assert.equal(h1.elapsedMs(), 120, "elapsedMs freezes at completion");
+      h1.cancel();
+      assert.equal(h1.peek(), undefined, "peek cleared on cancel()");
+
+      // Verify peek() also cleared on Adaptive.clear()
+      const h3 = Adaptive.speculate({ channel: "peek-clear", signature: "pc", run: () => "cached-val" });
+      assert.equal(await h3.promise, "cached-val");
+      assert.equal(h3.peek(), "cached-val");
+      Adaptive.clear("timing");
+      assert.equal(h3.peek(), undefined, "peek cleared on Adaptive.clear()");
+
+      // Non-cancelled rejection sets status() === "rejected" and rejects promise cleanly
+      const hErr = Adaptive.speculate({
+        channel: "err-ch",
+        run: () => Promise.reject(new Error("expected-fail"))
+      });
+      await assert.rejects(hErr.promise, /expected-fail/);
+      assert.equal(hErr.status(), "rejected");
+      assert.equal(hErr.peek(), undefined);
+
+      // Cancelled job whose run() rejects (via abort OR delayed rejection) NEVER causes UnhandledPromiseRejection
+      let cancelReason = null;
+      let rejectCancelled = null;
+      const unawaitedAbort = Adaptive.speculate({
+        channel: "abort-ch",
+        run: signal => new Promise((_, rej) => {
+          rejectCancelled = rej;
+          signal.addEventListener?.("abort", () => rej(new Error("aborted-job")));
+        }),
+        onCancel: r => { cancelReason = r; }
+      });
+      assert.equal(Adaptive.cancelSpeculation("abort-ch", "user"), true);
+      assert.equal(cancelReason, "user");
+      assert.equal(unawaitedAbort.status(), "cancelled");
+      assert.equal(Adaptive.cancelSpeculation("abort-ch"), false);
+      // Also trigger a second un-awaited job that rejects later after cancel without an abort listener
+      let rejLater = null;
+      Adaptive.speculate({
+        channel: "late-rej",
+        run: () => new Promise((_, rej) => { rejLater = rej; })
+      });
+      assert.equal(Adaptive.cancelSpeculation("late-rej", "user"), true);
+      rejLater(new Error("late-after-cancel"));
+      // And an awaited cancelled handle resolves cleanly to null
+      const awaitedCancel = Adaptive.speculate({
+        channel: "awaited-cancel",
+        run: () => new Promise((_, rej) => { rejectCancelled = rej; })
+      });
+      awaitedCancel.cancel("user");
+      rejectCancelled(new Error("cancelled-reject"));
+      assert.equal(await awaitedCancel.promise, null);
+      assert.equal(awaitedCancel.status(), "cancelled");
+
+      // Let microtasks drain to confirm zero unhandled rejections
+      await Promise.resolve();
+      await Promise.resolve();
+      Adaptive.setClock(null);
+    });
+  });
+
+  await test("Wave-2: lifecycle pagehide & visibilitychange (hidden) cancel jobs and flush", async () => {
+    const storage = makeStorage();
+    const winListeners = new Map();
+    const docListeners = new Map();
+    const mockDoc = {
+      hidden: false,
+      visibilityState: "visible",
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      }
+    };
+    const mockAddEvent = (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    };
+
+    const adaptivePath = require.resolve("../../app/kernel/runtime/adaptive.js");
+    const savedCache = require.cache[adaptivePath];
+    const savedGlobal = globalThis.WaffleAdaptive;
+
+    try {
+      await withGlobals({
+        localStorage: storage,
+        addEventListener: mockAddEvent,
+        document: mockDoc,
+        WafflePrefs: undefined,
+        navigator: { webdriver: false }
+      }, async () => {
+        delete require.cache[adaptivePath];
+        const FreshAdaptive = require(adaptivePath);
+        FreshAdaptive.setTestEnabled(true);
+
+        // visibilitychange -> hidden cancels background job ("hidden") & flushes, preserves immediate job
+        let bgReason = null, immReason = null;
+        const bgJob = FreshAdaptive.speculate({
+          channel: "bg-vis",
+          priority: "normal",
+          run: () => new Promise(() => {}),
+          onCancel: r => { bgReason = r; }
+        });
+        const immJob = FreshAdaptive.speculate({
+          channel: "imm-vis",
+          priority: "immediate",
+          run: () => new Promise(() => {}),
+          onCancel: r => { immReason = r; }
+        });
+        FreshAdaptive.timing.record("vis.test", 100);
+        assert.equal(FreshAdaptive.activeTimerCount(), 1);
+
+        mockDoc.hidden = true;
+        mockDoc.visibilityState = "hidden";
+        for (const fn of docListeners.get("visibilitychange") || []) fn();
+
+        assert.equal(bgReason, "hidden");
+        assert.equal(bgJob.status(), "cancelled");
+        assert.equal(immReason, null, "hidden only cancels background jobs");
+        assert.equal(immJob.active(), true);
+        assert.equal(FreshAdaptive.activeTimerCount(), 0, "hidden flushes and clears timer");
+        assert.ok(storage.getItem(FreshAdaptive.TIMING_KEY) !== null);
+
+        // pagehide cancels ALL jobs (including immediate) with "pagehide" & flushes
+        FreshAdaptive.timing.record("ph.test", 120);
+        assert.equal(FreshAdaptive.activeTimerCount(), 1);
+        for (const fn of winListeners.get("pagehide") || []) fn();
+
+        assert.equal(immReason, "pagehide");
+        assert.equal(immJob.status(), "cancelled");
+        assert.equal(FreshAdaptive.activeTimerCount(), 0, "pagehide flushes and clears timer");
+        FreshAdaptive.clear("all");
+      });
+    } finally {
+      require.cache[adaptivePath] = savedCache;
+      globalThis.WaffleAdaptive = savedGlobal;
+    }
+  });
+
+  await test("Wave-2: schema forward-compatibility (version > VERSION read-only, v1.x foreign keys, importHabits errors)", () => {
+    const storage = makeStorage();
+    withGlobals({ localStorage: storage, WafflePrefs: undefined, navigator: { webdriver: false } }, () => {
+      Adaptive._resetMemory();
+      Adaptive.setTestEnabled(null);
+
+      // 1. version > VERSION read-only guard: never clobbers storage on record/flush, cleared by clear()
+      const futureTiming = JSON.stringify({ version: 2, futureField: { ok: true }, histograms: {} });
+      const futureHabits = JSON.stringify({ format: Adaptive.HABITS_FORMAT, version: 2, futurePref: 123 });
+      storage.setItem(Adaptive.TIMING_KEY, futureTiming);
+      storage.setItem(Adaptive.HABITS_KEY, futureHabits);
+
+      Adaptive.timing.record("pause", 120);
+      Adaptive.naming.observe({ activeLow: "_N" });
+      assert.equal(Adaptive.activeTimerCount(), 0, "read-only stores must not arm flush timers");
+      Adaptive.flush();
+      assert.equal(storage.getItem(Adaptive.TIMING_KEY), futureTiming, "v2 timing preserved untouched");
+      assert.equal(storage.getItem(Adaptive.HABITS_KEY), futureHabits, "v2 habits preserved untouched");
+
+      // clear() clears read-only guard so new v1 writes persist again
+      Adaptive.clear("all");
+      assert.equal(storage.getItem(Adaptive.TIMING_KEY), null);
+      assert.equal(storage.getItem(Adaptive.HABITS_KEY), null);
+      Adaptive.timing.record("pause", 120);
+      Adaptive.flush();
+      assert.equal(JSON.parse(storage.getItem(Adaptive.TIMING_KEY)).version, 1);
+
+      // 2. v1.x unknown top-level keys preserved on round-trip (up to 16 keys) and dropped first if > 16 KB
+      Adaptive._resetMemory();
+      const v1Timing = {
+        version: 1,
+        histograms: {},
+        controllers: {},
+        suppression: {},
+        transitions: {},
+        v1ExtA: { hello: "world" },
+        v1ExtB: [1, 2, 3]
+      };
+      const v1Habits = {
+        format: Adaptive.HABITS_FORMAT,
+        version: 1,
+        naming: { activeLow: { "_N": 2 } },
+        frecency: [],
+        v1HabitExt: { preserved: true }
+      };
+      storage.setItem(Adaptive.TIMING_KEY, JSON.stringify(v1Timing));
+      storage.setItem(Adaptive.HABITS_KEY, JSON.stringify(v1Habits));
+
+      Adaptive.timing.record("pause", 150);
+      Adaptive.frecency.record("pcb", "cmd:route", 1_700_000_000_000);
+      Adaptive.flush();
+
+      const savedT = JSON.parse(storage.getItem(Adaptive.TIMING_KEY));
+      const savedH = JSON.parse(storage.getItem(Adaptive.HABITS_KEY));
+      assert.deepEqual(savedT.v1ExtA, { hello: "world" });
+      assert.deepEqual(savedT.v1ExtB, [1, 2, 3]);
+      assert.deepEqual(savedH.v1HabitExt, { preserved: true });
+
+      // Oversized foreign key is dropped first by shrinkHabits to keep payload <= 16 KB
+      Adaptive._resetMemory();
+      storage.setItem(Adaptive.HABITS_KEY, JSON.stringify({
+        format: Adaptive.HABITS_FORMAT,
+        version: 1,
+        naming: { activeLow: { "_N": 3 } },
+        frecency: [],
+        hugeForeign: "x".repeat(20000)
+      }));
+      Adaptive.frecency.record("pcb", "cmd:keep", 1_700_000_000_000);
+      Adaptive.flush();
+      const shrunkH = storage.getItem(Adaptive.HABITS_KEY);
+      assert.ok(utf8Bytes(shrunkH) <= 16384);
+      const parsedShrunkH = JSON.parse(shrunkH);
+      assert.equal("hugeForeign" in parsedShrunkH, false, "oversized foreign key dropped first");
+      assert.equal(parsedShrunkH.naming.activeLow._N, 3, "known habits preserved");
+
+      // 3. importHabits error messages & non-destructive behavior on failure
+      Adaptive.clear("all");
+      Adaptive.naming.observe({ activeLow: "_B", pair: "P/N" });
+      Adaptive.frecency.record("pcb", "cmd:stay", 1_700_000_000_000);
+      Adaptive.flush();
+
+      assert.throws(() => Adaptive.importHabits("{bad json"), /This file is not valid JSON\./);
+      assert.throws(() => Adaptive.importHabits("[1, 2, 3]"), /Unsupported adaptive habits format\./);
+      assert.throws(() => Adaptive.importHabits("null"), /Unsupported adaptive habits format\./);
+      assert.throws(
+        () => Adaptive.importHabits(JSON.stringify({ format: Adaptive.HABITS_FORMAT, version: 2 })),
+        /These adaptive habits were exported by a newer version of Waffle\./
+      );
+      // Existing habits remain completely intact after all failed imports
+      assert.equal(Adaptive.naming.prior().activeLow, "_B");
+      assert.equal(Adaptive.naming.prior().pair, "P/N");
+      assert.ok(Adaptive.frecency.bonus("pcb", "cmd:stay", 1_700_000_000_000) > 0);
+      Adaptive.clear("all");
+    });
+  });
+
+  await test("Wave-2: localStorage SecurityError & QuotaExceededError resilience, zero leaked timers", () => {
+    // 1. Throwing localStorage getter (SecurityError)
+    const savedDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    try {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get() {
+          const e = new Error("Access denied");
+          e.name = "SecurityError";
+          throw e;
+        }
+      });
+      withGlobals({ WafflePrefs: undefined, navigator: { webdriver: false } }, () => {
+        Adaptive._resetMemory();
+        Adaptive.setTestEnabled(null);
+        assert.equal(Adaptive.timing.record("sec.test", 100), true);
+        assert.equal(Adaptive.naming.observe({ activeLow: "_N" }), true);
+        assert.doesNotThrow(() => Adaptive.flush());
+        assert.equal(Adaptive.activeTimerCount(), 0);
+        assert.doesNotThrow(() => Adaptive.clear("all", { includeDomains: true }));
+        assert.equal(Adaptive.activeTimerCount(), 0);
+      });
+    } finally {
+      if (savedDesc) Object.defineProperty(globalThis, "localStorage", savedDesc);
+      else delete globalThis.localStorage;
+    }
+
+    // 2. Throwing setItem (QuotaExceededError)
+    const quotaStorage = makeStorage();
+    quotaStorage.setItem = () => {
+      const e = new Error("Quota exceeded");
+      e.name = "QuotaExceededError";
+      throw e;
+    };
+    withGlobals({ localStorage: quotaStorage, WafflePrefs: undefined, navigator: { webdriver: false } }, () => {
+      Adaptive._resetMemory();
+      Adaptive.setTestEnabled(null);
+      assert.equal(Adaptive.timing.record("quota.test", 120), true);
+      assert.equal(Adaptive.frecency.record("pcb", "cmd:route", 1_700_000_000_000), true);
+      assert.doesNotThrow(() => Adaptive.flush());
+      assert.equal(Adaptive.activeTimerCount(), 0);
+      Adaptive.clear("all");
+    });
+  });
+
+  await test("Wave-2: LogHistogram 1e308 clamp, SuppressionGate rounding, Frecency opts/isPortableKey, futureDomain pref, palette-search cleanup", () => {
+    // 1. LogHistogram 1e308 bin weight clamp
+    const hugeBins = new Array(Stats.LogHistogram.BINS).fill(1e308);
+    const h = Stats.createHistogram({ b: hugeBins, n: 1e308 });
+    assert.ok(Number.isFinite(h.totalWeight()), `totalWeight must be finite, got ${h.totalWeight()}`);
+    assert.ok(h.totalWeight() <= Stats.LogHistogram.BINS * 1e6);
+    assert.ok(Number.isFinite(h.quantile(0.5)));
+    assert.ok(Number.isFinite(h.mean()));
+    assert.ok(Number.isFinite(h.simulateHitRate(100)));
+    assert.ok(h.serialize().b.every(v => Number.isFinite(v) && v <= 1e6));
+
+    // 2. SuppressionGate rounds dwellMs in moving path
+    const sg = Stats.createSuppression();
+    const mv = sg.evaluate("pad", { velocityPxPerMs: 0.9, baseDwellMs: 95.6 });
+    assert.equal(mv.reason, "moving");
+    assert.equal(mv.dwellMs, 96);
+
+    // 3. ContextFrecency isPortableKey + custom opts
+    assert.equal(Stats.ContextFrecency.isPortableKey("cmd:route"), true);
+    assert.equal(Stats.ContextFrecency.isPortableKey("  action:drc  "), true);
+    assert.equal(Stats.ContextFrecency.isPortableKey("net:VCC"), false);
+    assert.equal(Stats.ContextFrecency.isPortableKey(null), false);
+    assert.equal(Adaptive.frecency.isPortableKey("tool:via"), true);
+    assert.equal(Adaptive.frecency.isPortableKey("file:/tmp/a"), false);
+
+    const t0 = 1_700_000_000_000;
+    const custom = Stats.createFrecency(null, t0, {
+      keyPattern: null,
+      maxEntries: 2,
+      halfLifeMs: 1000
+    });
+    assert.equal(custom.record("ctx", "arbitrary-key-1", t0), true);
+    assert.equal(custom.record("ctx", "__proto__", t0), false, "forbidden keys still rejected when keyPattern is null");
+    assert.equal(custom.record("ctx", "arbitrary-key-2", t0), true);
+    assert.equal(custom.record("ctx", "arbitrary-key-3", t0), true);
+    assert.equal(custom.size(), 2, "custom maxEntries=2 enforced");
+    assert.equal(custom.bonus("ctx", "arbitrary-key-1", t0), 0, "oldest evicted");
+    const b0 = custom.bonus("ctx", "arbitrary-key-3", t0);
+    const bLater = custom.bonus("ctx", "arbitrary-key-3", t0 + 5000);
+    assert.ok(b0 > bLater && bLater > 0, `custom halfLifeMs=1000 decays quickly: ${b0} -> ${bLater}`);
+
+    // 4. enabled("futureDomain") respects WafflePrefs without PREF_DEFAULTS listing
+    const storage = makeStorage();
+    const prefsMap = new Map();
+    const resetCalls = [];
+    const mockPrefs = {
+      get: k => prefsMap.get(k),
+      reset: keys => { resetCalls.push(keys); }
+    };
+    withGlobals({ localStorage: storage, WafflePrefs: mockPrefs, navigator: { webdriver: false } }, () => {
+      Adaptive._resetMemory();
+      Adaptive.setTestEnabled(null);
+      assert.equal(Adaptive.enabled("futureDomain"), true);
+      prefsMap.set("adaptive.futureDomain", false);
+      assert.equal(Adaptive.enabled("futureDomain"), false);
+      prefsMap.set("adaptive.futureDomain", true);
+      assert.equal(Adaptive.enabled("futureDomain"), true);
+
+      // 5. Unloaded palette-search cleanup on clear("all", { includeDomains: true })
+      storage.setItem("atrium-palette-recent", '["cmd:route"]');
+      storage.setItem("search.usage", '{"cmd:route":3}');
+      storage.setItem("unrelated.keep", "yes");
+      Adaptive.clear("all", { includeDomains: true });
+      assert.equal(storage.getItem("atrium-palette-recent"), null);
+      assert.equal(storage.getItem("search.usage"), null);
+      assert.equal(storage.getItem("unrelated.keep"), "yes");
+      assert.deepEqual(resetCalls, [["search.usage"]]);
+    });
+  });
+
   console.log(`\nAll ${passed} adaptive-core tests passed.`);
-})().catch(err => {
+}
+
+globalThis.__testDone = main();
+globalThis.__testDone.catch(err => {
   console.error(err);
-  process.exit(1);
+  if (typeof process !== "undefined") process.exitCode = 1;
 });

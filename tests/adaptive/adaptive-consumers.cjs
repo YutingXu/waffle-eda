@@ -27,11 +27,36 @@ const P = globalThis.WafflePalette;
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function until(check, limitMs = 1500) {
-  const end = Date.now() + limitMs;
-  while (!check() && Date.now() < end) await sleep(8);
-  assert.ok(check(), "timed out waiting for expected state");
+function withFakeTimers() {
+  const origSet = globalThis.setTimeout, origClear = globalThis.clearTimeout;
+  let nowMs = 1000, seq = 0;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, ms = 0, ...args) => {
+    const id = ++seq;
+    const delay = Math.max(0, Number(ms) || 0);
+    timers.set(id, {fn: () => fn(...args), at: nowMs + delay, delay, id});
+    return id;
+  };
+  globalThis.clearTimeout = id => { timers.delete(id); };
+  const advance = dt => {
+    const target = nowMs + dt;
+    while (true) {
+      let next = null;
+      for (const rec of timers.values()) {
+        if (rec.at <= target && (!next || rec.at < next.at || (rec.at === next.at && rec.id < next.id))) {
+          next = rec;
+        }
+      }
+      if (!next) break;
+      timers.delete(next.id);
+      nowMs = next.at;
+      next.fn();
+    }
+    nowMs = target;
+  };
+  const pending = () => [...timers.values()].sort((a, b) => a.at - b.at || a.id - b.id);
+  const restore = () => { globalThis.setTimeout = origSet; globalThis.clearTimeout = origClear; };
+  return {advance, pending, restore, now: () => nowMs};
 }
 
 function makeMockAdaptive(opts = {}) {
@@ -167,7 +192,8 @@ test("route-habits: defaults ON when pref unset, respects explicit opt-out, regi
     assert.ok(domain.describe().join("\n").includes("Learned from 1 route"));
     domain.reset();
     assert.equal(HB.load(project).routes, 0);
-    assert.ok(domain.describe().join("\n").includes("Nothing learned yet"));
+    assert.deepEqual(domain.describe(), [], "empty routing-habits domain returns [] so Preferences > Adaptive stays clean");
+    assert.ok(HB.describe(HB.empty()).join("\n").includes("Nothing learned yet"), "Route Suggestions page describe() keeps its empty-state prompt");
   } finally {
     HB.reset(project);
     if (prevPref !== undefined) globalThis.WafflePref = prevPref; else delete globalThis.WafflePref;
@@ -296,14 +322,110 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
   }
 });
 
+test("route-habits: renderProfile disposes detached search probes after microtask and lazily binds dialog close", async () => {
+  const {d, defs} = makeBoard();
+  const prevHost = globalThis.WaffleNavHost, prevPref = globalThis.WafflePref, prevPrefs = globalThis.WafflePrefs;
+  const project = {name: "DetachedProbeTest"};
+  delete globalThis.WafflePref;
+  delete globalThis.WafflePrefs;
+  globalThis.WaffleNavHost = {project: () => project};
+  try {
+    HB.resetAll();
+
+    // Case A: detached search probe (isConnected remains false after renderProfile)
+    let probeLiCreated = 0;
+    const makeNode = (tag, opts = {}) => {
+      const node = {
+        tag, className: "", dataset: {}, children: [], textContent: "",
+        isConnected: opts.connected ?? false,
+        closest: opts.closest || (() => null),
+        setAttribute() {},
+        append(...items) { this.children.push(...items); }
+      };
+      return node;
+    };
+    const probeDoc = {
+      createElement: tag => {
+        if (tag === "li") probeLiCreated++;
+        return makeNode(tag, {connected: false});
+      }
+    };
+    const detachedContainer = {ownerDocument: probeDoc, children: [], closest: () => null, append(...n) { this.children.push(...n); }};
+    HB.renderProfile(detachedContainer);
+    const initialLi = probeLiCreated;
+    assert.ok(initialLi >= 1, "initial render populates list");
+
+    // Flush microtask -> detached search probe must dispose its listener immediately
+    await Promise.resolve();
+    HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net: "N1", points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    assert.equal(probeLiCreated, initialLi, "detached search probe listener disposed after microtask; never updates detached DOM");
+
+    // Case B: initially detached during renderProfile, then attached to an open <dialog> synchronously (as prefs.js does)
+    let attachedLiCreated = 0;
+    const closeListeners = [];
+    const fakeDialog = {
+      open: true,
+      addEventListener(type, fn, opts) { if (type === "close") closeListeners.push({fn, opts}); },
+      removeEventListener(type, fn) {
+        if (type !== "close") return;
+        const idx = closeListeners.findIndex(x => x.fn === fn);
+        if (idx >= 0) closeListeners.splice(idx, 1);
+      }
+    };
+    let isAttached = false;
+    const liveDoc = {
+      createElement: tag => {
+        if (tag === "li") attachedLiCreated++;
+        const node = makeNode(tag);
+        Object.defineProperty(node, "isConnected", {get: () => isAttached});
+        node.closest = sel => (isAttached && sel === "dialog") ? fakeDialog : null;
+        return node;
+      }
+    };
+    const liveContainer = {
+      ownerDocument: liveDoc, children: [],
+      closest: sel => (isAttached && sel === "dialog") ? fakeDialog : null,
+      append(...n) { this.children.push(...n); }
+    };
+    HB.renderProfile(liveContainer);
+    assert.equal(closeListeners.length, 0, "dialog not bound yet while detached");
+    // Mount synchronously before microtask (mirrors prefs.js pageBody -> main.replaceChildren)
+    isAttached = true;
+    await Promise.resolve();
+    assert.equal(closeListeners.length, 1, "microtask lazily binds dialog close listener once attached");
+    assert.equal(closeListeners[0].opts?.once, true, "dialog close listener uses {once: true}");
+
+    // While dialog is open, profile updates re-render the list
+    const beforeSave = attachedLiCreated;
+    HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net: "N2", points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    assert.ok(attachedLiCreated > beforeSave, "attached profile updates while dialog is open");
+
+    // Closing dialog disposes listener so subsequent updates stop touching it
+    fakeDialog.open = false;
+    const cb = closeListeners[0].fn;
+    closeListeners.length = 0;
+    cb();
+    const afterClose = attachedLiCreated;
+    HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net: "N3", points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    assert.equal(attachedLiCreated, afterClose, "dialog close disposes onChange listener");
+  } finally {
+    HB.resetAll();
+    if (prevHost !== undefined) globalThis.WaffleNavHost = prevHost; else delete globalThis.WaffleNavHost;
+    if (prevPref !== undefined) globalThis.WafflePref = prevPref; else delete globalThis.WafflePref;
+    if (prevPrefs !== undefined) globalThis.WafflePrefs = prevPrefs; else delete globalThis.WafflePrefs;
+  }
+});
+
 // ------------------------------------------------------------------ 2. route-suggest.js
-test("route-suggest: respects adaptive dwell, cancels cleanly without leaked timers, records shown/accept/dismiss", async () => {
+test("route-suggest: respects adaptive dwell, cancels cleanly without leaked timers, records shown/accept/dismiss", () => {
   const {d, defs} = makeBoard({wall: true});
   const host = makeRouteHost(d, defs);
   const mock = makeMockAdaptive();
   const acceptedNotes = [];
   let vel = 1.8, still = 10;
-  const prevHost = globalThis.WaffleNavHost, prevAdaptive = globalThis.WaffleAdaptive, prevSensors = globalThis.WaffleAdaptiveSensors;
+  const prevHost = globalThis.WaffleNavHost, prevAdaptive = globalThis.WaffleAdaptive;
+  const prevSensors = globalThis.WaffleAdaptiveSensors, prevStats = globalThis.WaffleAdaptiveStats;
+  const timers = withFakeTimers();
   globalThis.WaffleNavHost = host;
   globalThis.WaffleAdaptive = mock;
   globalThis.WaffleAdaptiveSensors = {
@@ -314,7 +436,6 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
   try {
     // 2a. Moving suppression delays by bounded dwellMs (110ms) and forwards sensors
     mock._setEvaluate(() => ({show: false, dwellMs: 110, suppressed: true, reason: "moving"}));
-    const t0 = Date.now();
     RS.probe([12, 15]);
     assert.equal(mock._evalLog.length, 1);
     assert.equal(mock._evalLog[0].channel, "route-suggest");
@@ -322,28 +443,37 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     assert.equal(mock._evalLog[0].info.velocityPxPerMs, 1.8);
     assert.equal(mock._evalLog[0].info.settledMs, 10);
     assert.equal(mock._evalLog[0].info.baseDwellMs, 12);
+    assert.equal(timers.pending().length, 1, "one dwell timer armed");
+    assert.equal(timers.pending()[0].delay, 110, "moving dwell scheduled for 110ms");
 
-    // Should NOT be visible yet after 40ms (still waiting for 110ms dwell)
-    await sleep(40);
+    // Should NOT be visible before 110ms elapses
+    timers.advance(109);
     assert.equal(RS.visible(), false, "ghost waits during adaptive moving dwell");
 
     // Cancelling hover before dwell expires clears S.timer with zero leaked fire
     RS.probe(null);
-    await sleep(120);
+    assert.equal(timers.pending().length, 0, "leaving airwire clears pending dwell timer");
+    timers.advance(500);
     assert.equal(RS.visible(), false, "cancelled hover timer never fires after leaving airwire");
     assert.equal(mock._suppressionLog.length, 0, "no shown recorded when cancelled before fire");
 
     // 2b. Cooldown suppression skips scheduling entirely
     mock._setEvaluate(() => ({show: false, dwellMs: 360, suppressed: true, reason: "cooldown"}));
     RS.probe([12, 15]);
-    await sleep(60);
+    assert.equal(timers.pending().length, 0, "cooldown does not arm any timer");
+    timers.advance(500);
     assert.equal(RS.visible(), false, "cooldown suppresses unsolicited hover ghost");
     RS.probe(null);
 
     // 2c. Normal adaptive dwell shows ghost -> records "shown" once, then dismiss -> records "dismiss"
+    vel = 0; still = 200;
     mock._setEvaluate(() => ({show: true, dwellMs: 25, suppressed: false, reason: "ok"}));
     RS.probe([12, 15]);
-    await until(() => RS.visible());
+    assert.equal(timers.pending()[0].delay, 25);
+    timers.advance(24);
+    assert.equal(RS.visible(), false, "not visible before 25ms dwell");
+    timers.advance(1);
+    assert.equal(RS.visible(), true, "ghost visible once 25ms dwell + fallback completes");
     assert.deepEqual(mock._suppressionLog, [{channel: "route-suggest", ctxKey: "pcb:hover", outcome: "shown"}]);
 
     RS.dismiss();
@@ -357,13 +487,15 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     RS._state.dismissed = "";
     mock._suppressionLog.length = 0;
     RS.probe([12, 15]);
-    await until(() => RS.visible());
+    timers.advance(25);
+    assert.equal(RS.visible(), true);
     assert.equal(RS.accept("all"), true);
     assert.deepEqual(mock._suppressionLog, [
       {channel: "route-suggest", ctxKey: "pcb:hover", outcome: "shown"},
       {channel: "route-suggest", ctxKey: "pcb:hover", outcome: "accept"}
     ]);
     assert.deepEqual(acceptedNotes, [{ch: "route-suggest", ctx: "pcb:hover"}]);
+    RS.probe(null);
 
     // 2e. Mid-live-route (sessionAnchor active) bypasses unsolicited-hover suppression AND does NOT record pcb:hover stats
     const d2 = makeBoard({wall: true}).d;
@@ -375,21 +507,23 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     acceptedNotes.length = 0;
     mock._setEvaluate(() => ({show: false, dwellMs: 360, suppressed: true, reason: "cooldown"}));
     RS.probe(null);
-    await until(() => RS.visible());
+    timers.advance(12);
+    assert.equal(RS.visible(), true);
     assert.equal(mock._evalLog.length, 0, "live route session does not trigger unsolicited hover suppression");
     assert.equal(mock._suppressionLog.length, 0, "live route session does NOT record shown under pcb:hover");
     RS.dismiss();
     assert.equal(mock._suppressionLog.length, 0, "live route session dismiss does NOT record under pcb:hover");
     RS._state.dismissed = "";
     RS.probe(null);
-    await until(() => RS.visible());
+    timers.advance(12);
+    assert.equal(RS.visible(), true);
     assert.equal(RS.accept("all"), true);
     assert.equal(mock._suppressionLog.length, 0, "live route session accept does NOT record under pcb:hover");
     assert.equal(acceptedNotes.length, 0, "live route session accept does NOT call noteAccept(pcb:hover)");
     host2.routeSessionNow = null;
     RS.probe(null);
 
-    // 2f. Quiet mode arms S.timer with dwell >= 80ms (never permanently deadlocks on same airwire)
+    // 2f. Quiet mode arms S.timer with dwell clamped cleanly to [80, MAX_DWELL_MS] (never deadlocks)
     const {d: d3, defs: defs3} = makeBoard({wall: true});
     const host3 = makeRouteHost(d3, defs3);
     globalThis.WaffleNavHost = host3;
@@ -397,26 +531,42 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     mock._suppressionLog.length = 0;
     vel = 0; still = 200;
     mock._setEvaluate(() => ({show: false, dwellMs: 0, suppressed: true, reason: "quiet"}));
-    const tQuiet = Date.now();
     RS.probe([12, 15]);
     assert.ok(RS._state.timer, "quiet mode still arms S.timer instead of locking out airwire");
-    await sleep(40);
-    assert.equal(RS.visible(), false, "quiet mode waits at least 80ms dwell");
-    await until(() => RS.visible());
-    assert.ok(Date.now() - tQuiet >= 70, "quiet mode enforced >= 80ms dwell");
+    assert.equal(timers.pending()[0].delay, 80, "quiet mode floors dwellMs at 80ms");
+    timers.advance(79);
+    assert.equal(RS.visible(), false, "quiet mode waits full 80ms dwell");
+    timers.advance(1);
+    assert.equal(RS.visible(), true, "quiet mode resolves cleanly at 80ms");
     assert.deepEqual(mock._suppressionLog, [{channel: "route-suggest", ctxKey: "pcb:hover", outcome: "shown"}]);
 
-    // 2f-bis. Moving velocity deferral re-arms S.timer (capped at 2 deferrals so it never loops forever)
+    // 2f-bis. Moving velocity deferral re-arms S.timer (capped at 2 deferrals) and reads SuppressionGate constants
     RS._state.dismissed = "";
     RS.probe(null);
     vel = 1.5; still = 0;
     mock._setEvaluate(() => ({show: false, dwellMs: 80, suppressed: true, reason: "moving"}));
-    const tDef = Date.now();
     RS.probe([12, 15]);
-    await sleep(100);
-    assert.equal(RS.visible(), false, "high velocity defers beyond initial 80ms dwell");
-    await until(() => RS.visible(), 1500);
-    assert.ok(Date.now() - tDef >= 180, "velocity deferral waited through capped deferrals and still resolved");
+    assert.equal(timers.pending()[0].delay, 80);
+    timers.advance(80);
+    assert.equal(RS.visible(), false, "high velocity defers #1 beyond initial 80ms dwell");
+    assert.equal(timers.pending()[0].delay, 80);
+    timers.advance(80);
+    assert.equal(RS.visible(), false, "high velocity defers #2 beyond 160ms");
+    assert.equal(timers.pending()[0].delay, 80);
+    timers.advance(80);
+    assert.equal(RS.visible(), true, "velocity deferral caps at 2 deferrals and resolves at 240ms");
+
+    // Reads VELOCITY_THRESHOLD and MAX_DWELL_MS from WaffleAdaptiveStats.SuppressionGate
+    RS._state.dismissed = "";
+    RS.probe(null);
+    globalThis.WaffleAdaptiveStats = {SuppressionGate: {VELOCITY_THRESHOLD: 2.0, MAX_DWELL_MS: 240}};
+    vel = 1.5; still = 0;
+    mock._setEvaluate(() => ({show: false, dwellMs: 500, suppressed: true, reason: "quiet"}));
+    RS.probe([12, 15]);
+    assert.equal(timers.pending()[0].delay, 240, "quiet dwell clamps to SuppressionGate.MAX_DWELL_MS (240ms)");
+    timers.advance(240);
+    assert.equal(RS.visible(), true, "velocity 1.5 <= SuppressionGate.VELOCITY_THRESHOLD (2.0) fires without deferral");
+    if (prevStats !== undefined) globalThis.WaffleAdaptiveStats = prevStats; else delete globalThis.WaffleAdaptiveStats;
     vel = 0;
     RS.probe(null);
 
@@ -443,7 +593,8 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     for (let i = 0; i < 405; i++) RS._state.mainMs.push(["probe", 1]);
     mock._setEvaluate(() => ({show: true, dwellMs: 12, suppressed: false, reason: "ok"}));
     RS.probe([12, 15]);
-    await until(() => RS.visible());
+    timers.advance(12);
+    assert.equal(RS.visible(), true);
     assert.ok(RS._state.aw, "S.aw populated after probe");
     assert.ok(RS._state.mainMs.length <= 405, "S.mainMs bounded");
     RS._state.mainMs.length = 400;
@@ -451,7 +602,8 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     RS.probe(null);
     RS._state.dismissed = "";
     RS.probe([12, 15]);
-    await until(() => RS.visible());
+    timers.advance(12);
+    assert.equal(RS.visible(), true);
     assert.equal(RS._state.mainMs.length, 400, "S.mainMs stays capped at 400 entries");
     for (const fn of evListeners.replace || []) fn();
     assert.equal(RS._state.aw, null, "replace clears S.aw");
@@ -462,15 +614,15 @@ test("route-suggest: respects adaptive dwell, cancels cleanly without leaked tim
     for (const fn of evListeners.document || []) fn();
     assert.equal(RS._state.aw, null, "document event clears S.aw");
     RS._state.installed = prevInstalled;
-
-    assert.ok(Date.now() - t0 >= 100);
   } finally {
     RS.probe(null);
     RS._state.dismissed = "";
     RS.stopWorker();
+    timers.restore();
     if (prevHost !== undefined) globalThis.WaffleNavHost = prevHost; else delete globalThis.WaffleNavHost;
     if (prevAdaptive !== undefined) globalThis.WaffleAdaptive = prevAdaptive; else delete globalThis.WaffleAdaptive;
     if (prevSensors !== undefined) globalThis.WaffleAdaptiveSensors = prevSensors; else delete globalThis.WaffleAdaptiveSensors;
+    if (prevStats !== undefined) globalThis.WaffleAdaptiveStats = prevStats; else delete globalThis.WaffleAdaptiveStats;
   }
 });
 
@@ -754,13 +906,27 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
     // Domain reset clears recent, localStorage, and resets search.usage pref
     assert.ok(P.recent().length > 0);
     assert.ok(storeMap.has("atrium-palette-recent"));
-    assert.ok(domain.describe().join("\n").includes("remembers"));
+    const populatedDesc = domain.describe();
+    assert.equal(populatedDesc.length, 1);
+    assert.ok(populatedDesc[0].endsWith("remembered locally."), "clean populated summary: " + populatedDesc[0]);
+    assert.ok(!/quick search/i.test(populatedDesc[0]), "domain describe does not stutter Quick Search: " + populatedDesc[0]);
+
+    // Delegation: WaffleAdaptive.frecency.isPortableKey takes precedence over fallback regex
+    const checkedKeys = [];
+    mock.frecency.isPortableKey = k => { checkedKeys.push(k); return k === "custom:allowed"; };
+    P.remember("custom:allowed");
+    P.remember("cmd:blocked-by-delegate");
+    assert.ok(checkedKeys.includes("custom:allowed") && checkedKeys.includes("cmd:blocked-by-delegate"));
+    assert.equal(mock._frecencyStore.get("pcb:empty")?.get("custom:allowed")?.count, 1, "delegated isPortableKey allowed custom key");
+    assert.equal(mock._frecencyStore.get("pcb:empty")?.has("cmd:blocked-by-delegate"), false, "delegated isPortableKey blocked key");
+    delete mock.frecency.isPortableKey;
+
     prefsResetCalls.length = 0;
     domain.reset();
     assert.deepEqual(P.recent(), [], "domain reset clears palette recents");
     assert.equal(storeMap.has("atrium-palette-recent"), false, "domain reset removes RECENT_KEY from localStorage");
     assert.deepEqual(prefsResetCalls, [["search.usage"]], "domain reset resets search.usage pref");
-    assert.ok(domain.describe().join("\n").includes("No Quick Search history"));
+    assert.deepEqual(domain.describe(), [], "empty palette-search domain returns [] so Preferences > Adaptive stays clean");
 
     // Imported contextual frecency works even when search.usage is completely empty (both headless and active session)
     mock._frecencyStore.clear();
@@ -835,7 +1001,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
   }
 });
 
-(async () => {
+async function main() {
   let passed = 0;
   for (const [name, fn] of tests) {
     try {
@@ -848,4 +1014,9 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
     }
   }
   console.log("adaptive-consumers: " + passed + " tests passed");
-})();
+}
+globalThis.__testDone = main();
+globalThis.__testDone.catch(err => {
+  console.error(err);
+  if (typeof process !== "undefined") process.exitCode = 1;
+});

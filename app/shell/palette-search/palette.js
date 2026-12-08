@@ -235,8 +235,13 @@ globalThis.WafflePalette = (() => {
   let nextChord = null;
   let recent = [];
   try {recent = JSON.parse(globalThis.localStorage?.getItem(RECENT_KEY) || "[]").filter(k => typeof k === "string").slice(0, RECENT_MAX);} catch {}
-  const PORTABLE_FRECENCY_KEY = /^(?:cmd|menu|set|pref|help|insert|action|view|tool|panel):/;
-  const isPortableFrecencyKey = key => typeof key === "string" && PORTABLE_FRECENCY_KEY.test(key);
+  const FALLBACK_PORTABLE_KEY_RE = /^(?:cmd|menu|set|pref|help|insert|action|view|tool|panel):/;
+  function isPortableFrecencyKey(key) {
+    if (typeof key !== "string") return false;
+    return globalThis.WaffleAdaptive?.frecency?.isPortableKey?.(key)
+      ?? globalThis.WaffleAdaptiveStats?.ContextFrecency?.isPortableKey?.(key)
+      ?? (globalThis.WaffleAdaptiveStats?.ContextFrecency?.PORTABLE_KEY_RE || FALLBACK_PORTABLE_KEY_RE).test(key);
+  }
   function searchContext(ctx = session) {
     const docKind = ctx?.kind || host?.doc?.()?.kind || globalThis.document?.body?.dataset.kind || "none";
     const sel = ctx?.selection ?? host?.selection?.();
@@ -248,7 +253,7 @@ globalThis.WafflePalette = (() => {
     try {
       if (globalThis.WaffleAdaptive?.enabled?.("contextualSearch")) {
         const b = globalThis.WaffleAdaptive.frecency?.bonus?.(searchContext(ctx), key, at);
-        if (typeof b === "number" && Number.isFinite(b) && b > 0) return Math.min(40, b);
+        if (typeof b === "number" && Number.isFinite(b) && b > 0) return b;
       }
     } catch {}
     return 0;
@@ -1662,11 +1667,11 @@ globalThis.WafflePalette = (() => {
   let warmCountFn = () => 0;
   function describeAdaptive() {
     const uCount = Object.keys(usageMap()).length, rCount = recent.length;
-    if (!uCount && !rCount) return ["No Quick Search history learned yet."];
+    if (!uCount && !rCount) return [];
     const parts = [];
     if (uCount) parts.push(uCount + " ranked " + (uCount === 1 ? "item" : "items"));
     if (rCount) parts.push(rCount + " recent " + (rCount === 1 ? "pick" : "picks"));
-    return ["Quick Search remembers " + parts.join(" and ") + " locally."];
+    return [parts.join(" and ") + " remembered locally."];
   }
   function resetAdaptive() {
     recent = [];

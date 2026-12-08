@@ -111,9 +111,11 @@ function makeEnv(opts = {}) {
     panes: [{canvas, active: true}, {canvas: secondaryCanvas, active: false}],
   };
 
+  let panesCalls = 0;
+  let canvasCalls = 0;
   const host = {
-    canvas: () => canvas,
-    panes: () => state.panes,
+    canvas: () => { canvasCalls++; return canvas; },
+    panes: () => { panesCalls++; return state.panes; },
     tool: () => state.tool,
     doc: () => (state.docKind ? {kind: state.docKind} : null),
     ...(opts.omitHostDrag ? {} : {drag: () => state.drag}),
@@ -233,6 +235,9 @@ function makeEnv(opts = {}) {
     setEstimateMs: ms => { estimateMs = ms; },
     estimateCalls: () => estimateCalls,
     resetEstimateCalls: () => { estimateCalls = 0; },
+    panesCalls: () => panesCalls,
+    canvasCalls: () => canvasCalls,
+    resetHostProbeCalls: () => { panesCalls = 0; canvasCalls = 0; },
     emitAdaptiveChange: ev => { for (const fn of [...adaptiveListeners]) fn(ev); },
     adaptiveListenerCount: () => adaptiveListeners.size,
     setPrewarmEnabled: v => { prewarmEnabled = v; },
@@ -265,7 +270,7 @@ function test(name, fn) {
 // ---------------------------------------------------------------------------
 test("1. drag pause-before-release measures now - lastMoveAt and filters jitter/clicks/cancels", () => {
   const env = makeEnv({tool: "select", startMs: 1000});
-  env.state.drag = {kind: "move"};
+  env.state.drag = {kind: "move", before: {items: []}};
 
   // Normal drag: move to (140, 100) at t=1050, jitter < 2px at t=1150, release at t=1230 -> pauseMs = 180
   env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100});
@@ -346,7 +351,7 @@ test("1. drag pause-before-release measures now - lastMoveAt and filters jitter/
 // ---------------------------------------------------------------------------
 test("2. zero timers ever armed during drag when no onDragPause subscriber is registered", () => {
   const env = makeEnv({tool: "move-object", startMs: 1000});
-  env.state.drag = {kind: "move"};
+  env.state.drag = {kind: "move", before: {items: []}};
 
   env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0});
   for (let i = 1; i <= 10; i++) {
@@ -369,7 +374,7 @@ test("2. zero timers ever armed during drag when no onDragPause subscriber is re
 // ---------------------------------------------------------------------------
 test("3. onDragPause fires once at threshold, resets on move, cancels on up/cancel/blur/hidden", () => {
   const env = makeEnv({tool: "select", estimateMs: 120, startMs: 1000});
-  env.state.drag = {kind: "move"};
+  env.state.drag = {kind: "move", before: {items: []}};
   const events = [];
   const off = Sensors.onDragPause(ev => events.push(ev));
 
@@ -580,9 +585,9 @@ test("5. transitions record Markov steps, trigger one-shot prewarm, respect Waff
   assert.equal(Sensors.activeTimerCount(), 1, "one-shot idle prewarm pending");
   assert.equal(env.idleStats().scheduled, 1);
 
-  // Fire idle callback -> prefetches max 2 missing modules, leaves activeTimerCount === 0
+  // Fire idle callback -> prefetches max 2 missing modules across two distinct predicted tools, leaves activeTimerCount === 0
   env.flushIdle();
-  assert.deepEqual(env.prefetched, [["WaffleRouter", "WaffleDiffPair"]]);
+  assert.deepEqual(env.prefetched, [["WaffleRouter", "WaffleDRC"]]);
   assert.equal(Sensors.activeTimerCount(), 0);
   assert.equal(env.idleStats().pending, 0);
 
@@ -593,10 +598,15 @@ test("5. transitions record Markov steps, trigger one-shot prewarm, respect Waff
 
   // Skip already-loaded / pending modules
   env.loaded.add("WaffleRouter");
-  env.pending.add("WaffleDiffPair");
+  env.pending.add("WaffleDRC");
   Sensors.noteAction("drc");
   assert.deepEqual(env.transitionRecords[1], {prev: "pcb:route", next: "drc"});
-  // Transition back to pcb:route -> WaffleRouter loaded, WaffleDiffPair pending -> falls through to WaffleDRC
+  // Transition back to pcb:route -> both WaffleRouter (loaded) and WaffleDRC (pending) skipped -> 0 timers
+  Sensors.noteTool("route", "pcb");
+  assert.equal(Sensors.activeTimerCount(), 0);
+  // Make WaffleDRC un-pending -> falls through WaffleRouter to WaffleDRC
+  env.pending.delete("WaffleDRC");
+  Sensors.noteAction("drc");
   Sensors.noteTool("route", "pcb");
   assert.equal(Sensors.activeTimerCount(), 1);
   env.flushIdle();
@@ -608,7 +618,7 @@ test("5. transitions record Markov steps, trigger one-shot prewarm, respect Waff
   env.state.docKind = "schematic";
   env.state.tool = "select";
   env.host.emit("document");
-  assert.deepEqual(env.transitionRecords[3], {prev: "pcb:route", next: "schematic:select"});
+  assert.deepEqual(env.transitionRecords[5], {prev: "pcb:route", next: "schematic:select"});
   assert.equal(Sensors.activeTimerCount(), 0);
   assert.equal(env.idleStats().scheduled, 2, "must not schedule idle when WafflePower.idle() is true");
 
@@ -664,14 +674,14 @@ test("5b. prewarm respects WaffleAdaptive.enabled('prewarm') === false and repla
 test("6. quick-undo within 2000ms of noteAccept records quickUndo; undo after 2500ms does not", () => {
   const env = makeEnv({startMs: 10000});
 
-  // Accept at t=10000, undo at t=11200 (1200ms <= 2000ms) -> records quickUndo
-  Sensors.noteAccept("route-suggest", {tool: "route", pointerType: "mouse", bogusObj: {ref: "dropped"}});
+  // Accept at t=10000 with string ctx, undo at t=11200 (1200ms <= 2000ms) -> records quickUndo
+  Sensors.noteAccept("route-suggest", "pcb:route");
   env.clock.advance(1200);
   Sensors.noteAction("undo");
   assert.equal(env.suppressionRecords.length, 1);
   assert.deepEqual(env.suppressionRecords[0], {
     channel: "route-suggest",
-    ctx: {tool: "route", pointerType: "mouse"},
+    ctx: "pcb:route",
     signal: "quickUndo",
   });
 
@@ -679,14 +689,19 @@ test("6. quick-undo within 2000ms of noteAccept records quickUndo; undo after 25
   Sensors.noteAction("undo");
   assert.equal(env.suppressionRecords.length, 1);
 
-  // Accept at t=11200, undo at t=13200 (exact boundary 2000ms) -> records quickUndo via host change event too
-  Sensors.noteAccept("route-suggest", {tool: "route"});
+  // Non-string object ctx is sanitized to "" (never retains objects)
+  Sensors.noteAccept("route-suggest", {tool: "route", bogusObj: {ref: "dropped"}});
   env.clock.advance(2000);
   env.host.emit("change", {source: "undo"});
   assert.equal(env.suppressionRecords.length, 2);
+  assert.deepEqual(env.suppressionRecords[1], {
+    channel: "route-suggest",
+    ctx: "",
+    signal: "quickUndo",
+  });
 
   // Accept at t=13200, undo at t=15700 (2500ms > 2000ms) -> does NOT record
-  Sensors.noteAccept("route-suggest", {tool: "route"});
+  Sensors.noteAccept("route-suggest", "pcb:route");
   env.clock.advance(2500);
   Sensors.noteAction("undo");
   assert.equal(env.suppressionRecords.length, 2);
@@ -763,7 +778,7 @@ test("9. pointer drag with host.drag() === null neither records drag.pause nor e
 // ---------------------------------------------------------------------------
 test("10. timing.estimate is called at most once across 20 moves during a single drag", () => {
   const env = makeEnv({tool: "move-object", estimateMs: 135, startMs: 1000});
-  env.state.drag = {kind: "move"};
+  env.state.drag = {kind: "move", before: {items: []}};
   const events = [];
   const off = Sensors.onDragPause(ev => events.push(ev));
 
@@ -802,7 +817,7 @@ test("10. timing.estimate is called at most once across 20 moves during a single
 // ---------------------------------------------------------------------------
 test("11. pagehide cancels active drag pause & pending prewarm; WaffleAdaptive clear cancels pending prewarm", () => {
   const env = makeEnv({tool: "select", docKind: "pcb", estimateMs: 120, startMs: 1000});
-  env.state.drag = {kind: "move"};
+  env.state.drag = {kind: "move", before: {items: []}};
   env.setPredictions([{state: "pcb:route", prob: 0.75, samples: 10}]);
   const events = [];
   const off = Sensors.onDragPause(ev => events.push(ev));
@@ -846,6 +861,307 @@ test("11. pagehide cancels active drag pause & pending prewarm; WaffleAdaptive c
   assert.equal(env.win.listenerCount(), 0);
   assert.equal(env.adaptiveListenerCount(), 0);
   off();
+});
+
+// ---------------------------------------------------------------------------
+// 12. Regression: Re-entrant detach() inside onDragPause({type:"reset"}) and onPointerDown restart
+// ---------------------------------------------------------------------------
+test("12. re-entrant detach() inside onDragPause reset and pointerdown restart leaves no TypeError or zombie timers", () => {
+  // Case A: detach() inside onDragPause({type: "reset"}) during onPointerMove
+  {
+    const env = makeEnv({tool: "select", docKind: "pcb", estimateMs: 100, startMs: 1000});
+    env.state.drag = {kind: "move", before: {items: []}};
+    const seen = [];
+    const off = Sensors.onDragPause(ev => {
+      seen.push(ev.type);
+      if (ev.type === "reset") Sensors.detach();
+    });
+
+    env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0});
+    env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 0});
+    env.clock.advance(100);
+    assert.deepEqual(seen, ["pause"]);
+
+    // Subsequent pointermove triggers reset -> subscriber calls detach() -> must NOT throw or arm zombie timer
+    assert.doesNotThrow(() => {
+      env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 1, pointerType: "mouse", clientX: 50, clientY: 0});
+    });
+    assert.deepEqual(seen, ["pause", "reset"]);
+    assert.equal(Sensors.activeTimerCount(), 0);
+    assert.equal(env.clock.pendingCount(), 0);
+    assert.equal(env.doc.listenerCount(), 0);
+    off();
+  }
+
+  // Case B: detach() inside cancelDrag("restart") triggered by a second onPointerDown
+  {
+    const env = makeEnv({tool: "select", docKind: "pcb", estimateMs: 100, startMs: 2000});
+    env.state.drag = {kind: "move", before: {items: []}};
+    const seen = [];
+    const off = Sensors.onDragPause(ev => {
+      seen.push({type: ev.type, reason: ev.reason});
+      if (ev.type === "cancel" && ev.reason === "restart") Sensors.detach();
+    });
+
+    env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0});
+    env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 1, pointerType: "mouse", clientX: 25, clientY: 0});
+    env.clock.advance(100);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].type, "pause");
+
+    // Second pointerdown while dragState is active -> cancelDrag("restart") -> subscriber calls detach()
+    // Must NOT create a zombie dragState after detach!
+    assert.doesNotThrow(() => {
+      env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 2, pointerType: "mouse", clientX: 10, clientY: 10});
+    });
+    assert.equal(seen.length, 2);
+    assert.deepEqual(seen[1], {type: "cancel", reason: "restart"});
+    assert.equal(Sensors.activeTimerCount(), 0);
+    assert.equal(env.clock.pendingCount(), 0);
+
+    // Re-attach and verify no stale dragState survived from the aborted pointerdown
+    Sensors.attach(env.host, {doc: env.doc, win: env.win});
+    env.doc.dispatch("pointerup", {target: env.canvas, pointerId: 2, pointerType: "mouse", clientX: 40, clientY: 10});
+    assert.equal(env.timingRecords.length, 0);
+    assert.equal(Sensors.activeTimerCount(), 0);
+    off();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 13. Regression: Real move-drag filtering (exclude box, pan, resize, text, pre-threshold move)
+// ---------------------------------------------------------------------------
+test("13. box, pan, resize, text, and pre-threshold move (before:null) do NOT record/fire; real move with before DOES", () => {
+  const env = makeEnv({tool: "select", docKind: "pcb", estimateMs: 100, startMs: 1000});
+  const events = [];
+  const off = Sensors.onDragPause(ev => events.push(ev));
+
+  const nonMoveDrags = [
+    {kind: "box"},
+    {kind: "pan"},
+    {kind: "resize"},
+    {kind: "text"},
+    {kind: "move", before: null},
+  ];
+  for (let i = 0; i < nonMoveDrags.length; i++) {
+    env.state.drag = nonMoveDrags[i];
+    const pid = i + 1;
+    env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: pid, pointerType: "mouse", clientX: 0, clientY: 0});
+    env.clock.advance(20);
+    env.doc.dispatch("pointermove", {target: env.canvas, pointerId: pid, pointerType: "mouse", clientX: 40, clientY: 0});
+    assert.equal(Sensors.activeTimerCount(), 0, `no timer for ${JSON.stringify(nonMoveDrags[i])}`);
+    env.clock.advance(150);
+    env.doc.dispatch("pointerup", {target: env.canvas, pointerId: pid, pointerType: "mouse", clientX: 40, clientY: 0});
+  }
+  assert.equal(env.timingRecords.length, 0, "non-move drags must not record drag.pause");
+  assert.equal(events.length, 0, "non-move drags must not emit onDragPause events");
+  assert.equal(env.estimateCalls(), 0, "non-move drags must not call timing.estimate");
+
+  // Real move drag: starts pre-threshold (before: null), then crosses threshold (before: {items: []})
+  env.state.drag = {kind: "move", before: null};
+  env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 10, pointerType: "mouse", clientX: 0, clientY: 0});
+  env.clock.advance(10);
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 10, pointerType: "mouse", clientX: 3, clientY: 0});
+  assert.equal(Sensors.activeTimerCount(), 0, "still pre-threshold");
+
+  // Editor promotes drag to real move with before snapshot
+  env.state.drag = {kind: "move", before: {items: [{id: "U1"}]}};
+  env.clock.advance(10);
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 10, pointerType: "mouse", clientX: 25, clientY: 0});
+  assert.equal(Sensors.activeTimerCount(), 1, "real move drag arms pause timer");
+  env.clock.advance(100);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "pause");
+  assert.equal(events[0].docKind, "pcb");
+  assert.equal(events[0].dragKind, "move");
+  env.clock.advance(30);
+  env.doc.dispatch("pointerup", {target: env.canvas, pointerId: 10, pointerType: "mouse", clientX: 25, clientY: 0});
+
+  assert.equal(env.timingRecords.length, 1);
+  assert.equal(env.timingRecords[0].ms, 130);
+  assert.equal(events.length, 2);
+  assert.equal(events[1].type, "commit");
+  assert.equal(events[1].outcome, "hit");
+  assert.equal(events[1].docKind, "pcb");
+  assert.equal(events[1].dragKind, "move");
+
+  // Minimal mocks without kind ({} or boolean true) remain compatible
+  env.state.drag = true;
+  env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 11, pointerType: "mouse", clientX: 0, clientY: 0});
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 11, pointerType: "mouse", clientX: 30, clientY: 0});
+  assert.equal(Sensors.activeTimerCount(), 1);
+  env.clock.advance(60);
+  env.doc.dispatch("pointerup", {target: env.canvas, pointerId: 11, pointerType: "mouse", clientX: 30, clientY: 0});
+  assert.equal(env.timingRecords.length, 2);
+  assert.equal(Sensors.activeTimerCount(), 0);
+  off();
+});
+
+// ---------------------------------------------------------------------------
+// 14. Regression: Inactive split-pane tool & docKind refresh on move start
+// ---------------------------------------------------------------------------
+test("14. inactive split-pane refreshes tool and docKind when real move drag starts", () => {
+  const env = makeEnv({tool: "select", docKind: "pcb", estimateMs: 110, startMs: 1000});
+  env.state.drag = null;
+  const events = [];
+  const off = Sensors.onDragPause(ev => events.push(ev));
+
+  // Capture-phase pointerdown fires on secondaryCanvas while active pane is still pcb/select
+  env.doc.dispatch("pointerdown", {target: env.secondaryCanvas, button: 0, pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0});
+
+  // Editor activates the split pane (schematic / move-object) and starts a real move drag
+  env.state.docKind = "schematic";
+  env.state.tool = "move-object";
+  env.state.drag = {kind: "move", before: {items: [{id: "R1"}]}};
+
+  env.clock.advance(15);
+  env.doc.dispatch("pointermove", {target: env.secondaryCanvas, pointerId: 1, pointerType: "mouse", clientX: 35, clientY: 0});
+  env.clock.advance(110);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "pause");
+  assert.equal(events[0].tool, "move-object");
+  assert.equal(events[0].docKind, "schematic");
+  assert.equal(events[0].dragKind, "move");
+
+  env.clock.advance(40);
+  env.doc.dispatch("pointerup", {target: env.secondaryCanvas, pointerId: 1, pointerType: "mouse", clientX: 35, clientY: 0});
+  assert.equal(env.timingRecords.length, 1);
+  assert.deepEqual(env.timingRecords[0].ctx, {tool: "move-object", pointerType: "mouse"});
+  assert.equal(events[1].type, "commit");
+  assert.equal(events[1].tool, "move-object");
+  assert.equal(events[1].docKind, "schematic");
+  assert.equal(events[1].dragKind, "move");
+  off();
+});
+
+// ---------------------------------------------------------------------------
+// 15. Regression: isDesignCanvas fast-rejects non-CANVAS elements without calling host.panes()
+// ---------------------------------------------------------------------------
+test("15. isDesignCanvas fast-rejects <button> and <div> without calling host.panes()", () => {
+  const env = makeEnv({tool: "select", docKind: "pcb", startMs: 1000});
+  env.resetHostProbeCalls();
+
+  env.doc.dispatch("pointerdown", {target: {tagName: "BUTTON"}, button: 0, pointerId: 1, clientX: 10, clientY: 10});
+  env.doc.dispatch("pointerdown", {target: {tagName: "DIV"}, button: 0, pointerId: 2, clientX: 10, clientY: 10});
+  env.doc.dispatch("pointerdown", {target: {tagName: "span"}, button: 0, pointerId: 3, clientX: 10, clientY: 10});
+  env.doc.dispatch("pointerdown", {target: null, button: 0, pointerId: 4, clientX: 10, clientY: 10});
+
+  assert.equal(env.panesCalls(), 0, "must never call host.panes() for non-canvas targets");
+  assert.equal(env.canvasCalls(), 0, "must never call host.canvas() for non-canvas targets");
+
+  // Unrelated canvas still probes host.canvas() and host.panes() and returns false
+  env.doc.dispatch("pointerdown", {target: {tagName: "CANVAS", id: "other"}, button: 0, pointerId: 5, clientX: 10, clientY: 10});
+  assert.equal(env.canvasCalls(), 1);
+  assert.equal(env.panesCalls(), 1);
+});
+
+// ---------------------------------------------------------------------------
+// 16. Regression: WebKit stuck-drag recovery when mouse pointermove reports buttons === 0
+// ---------------------------------------------------------------------------
+test("16. WebKit buttons === 0 cancels stuck mouse drag cleanly with activeTimerCount === 0", () => {
+  const env = makeEnv({tool: "select", docKind: "pcb", estimateMs: 100, startMs: 1000});
+  env.state.drag = {kind: "move", before: {items: []}};
+  const events = [];
+  const off = Sensors.onDragPause(ev => events.push(ev));
+
+  // Case A: mouse drag with armed pause timer receives pointermove with buttons === 0 -> cancels timer cleanly
+  env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0});
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 1, pointerType: "mouse", buttons: 1, clientX: 30, clientY: 0});
+  assert.equal(Sensors.activeTimerCount(), 1);
+
+  env.clock.advance(40);
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 1, pointerType: "mouse", buttons: 0, clientX: 35, clientY: 0});
+  assert.equal(Sensors.activeTimerCount(), 0);
+  assert.equal(env.clock.pendingCount(), 0);
+  env.clock.advance(300);
+  assert.equal(events.length, 0);
+  // Subsequent stray pointerup must not record drag.pause
+  env.doc.dispatch("pointerup", {target: env.canvas, pointerId: 1, pointerType: "mouse", clientX: 35, clientY: 0});
+  assert.equal(env.timingRecords.length, 0);
+
+  // Case B: after pause has already fired, buttons === 0 emits cancel with reason "buttons-up"
+  env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 2, pointerType: "mouse", clientX: 0, clientY: 0});
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 2, pointerType: "mouse", buttons: 1, clientX: 30, clientY: 0});
+  env.clock.advance(100);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "pause");
+
+  env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 2, pointerType: "mouse", buttons: 0, clientX: 31, clientY: 0});
+  assert.equal(Sensors.activeTimerCount(), 0);
+  assert.equal(events.length, 2);
+  assert.equal(events[1].type, "cancel");
+  assert.equal(events[1].outcome, "miss");
+  assert.equal(events[1].reason, "buttons-up");
+  assert.equal(events[1].docKind, "pcb");
+  assert.equal(events[1].dragKind, "move");
+  off();
+});
+
+// ---------------------------------------------------------------------------
+// 17. Regression: pick-point ignored by noteTool; canonical PREWARM_ALLOW & setClock epoch reset
+// ---------------------------------------------------------------------------
+test("17. pick-point is ignored by noteTool; canonical PREWARM_ALLOW prewarms two distinct tools; setClock resets ring/accept", () => {
+  const env = makeEnv({tool: "select", docKind: "pcb", startMs: 1000});
+  env.setPredictions(state => {
+    if (state === "pcb:route") {
+      return [
+        {state: "pcb:route-diffpair", prob: 0.55, samples: 10},
+        {state: "drc", prob: 0.40, samples: 8},
+      ];
+    }
+    if (state === "pcb:move-object") {
+      return [
+        {state: "pcb:route-bus", prob: 0.50, samples: 6},
+        {state: "pcb:pour", prob: 0.45, samples: 6},
+      ];
+    }
+    if (state === "schematic:select") {
+      return [
+        {state: "schematic:sch-auto-wire", prob: 0.60, samples: 6},
+        {state: "erc", prob: 0.35, samples: 5},
+      ];
+    }
+    return [];
+  });
+
+  // pick-point (bare or prefixed) must NOT pollute Markov transitions or trigger prewarm
+  Sensors.noteTool("pick-point", "pcb");
+  Sensors.noteTool("pcb:pick-point", "pcb");
+  assert.equal(env.transitionRecords.length, 0);
+  assert.equal(Sensors.activeTimerCount(), 0);
+
+  // Transition pcb:select -> pcb:route prewarms both WaffleRouter and WaffleDRC
+  Sensors.noteTool("route", "pcb");
+  assert.deepEqual(env.transitionRecords, [{prev: "pcb:select", next: "pcb:route"}]);
+  env.flushIdle();
+  assert.deepEqual(env.prefetched[0], ["WaffleRouter", "WaffleDRC"]);
+
+  // pick-point in between must not break pcb:route -> pcb:move-object direct transition
+  Sensors.noteTool("pick-point", "pcb");
+  Sensors.noteTool("move-object", "pcb");
+  assert.deepEqual(env.transitionRecords[1], {prev: "pcb:route", next: "pcb:move-object"});
+  env.flushIdle();
+  assert.deepEqual(env.prefetched[1], ["WaffleMultiRoute", "WafflePolygonPour"]);
+
+  // schematic canonical entries
+  Sensors.noteTool("select", "schematic");
+  env.flushIdle();
+  assert.deepEqual(env.prefetched[2], ["WaffleWireEdit", "WaffleERC"]);
+  assert.equal(Sensors.activeTimerCount(), 0);
+
+  // setClock clears velocity ring buffer and lastAccept so clock epoch switches never yield garbage deltas
+  env.doc.dispatch("pointermove", {clientX: 0, clientY: 0});
+  env.clock.advance(10);
+  env.doc.dispatch("pointermove", {clientX: 20, clientY: 0});
+  assert.ok(Sensors.pointerVelocity() > 0);
+  Sensors.noteAccept("route-suggest", "pcb:route");
+
+  const newClock = makeClock(50);
+  Sensors.setClock(newClock);
+  assert.equal(Sensors.pointerVelocity(), 0);
+  assert.equal(Sensors.stillMs(), 0);
+  Sensors.noteAction("undo");
+  assert.equal(env.suppressionRecords.length, 0, "setClock must clear prior lastAccept");
 });
 
 // ---------------------------------------------------------------------------

@@ -5,15 +5,6 @@
 // (.prf-* / .ui-*) controls with zero custom CSS and zero idle CPU.
 globalThis.WaffleAdaptivePrefs = (() => {
   const MASTER_KEY = "adaptive.enabled";
-  const DEFAULTS = Object.freeze({
-    "adaptive.enabled": true,
-    "adaptive.timing": true,
-    "adaptive.prewarm": true,
-    "adaptive.suppression": true,
-    "adaptive.namingPrior": true,
-    "adaptive.contextualSearch": true
-  });
-  const PREF_KEYS = Object.freeze(Object.keys(DEFAULTS));
   const ROWS = Object.freeze([
     Object.freeze({
       key: "adaptive.enabled",
@@ -53,7 +44,15 @@ globalThis.WaffleAdaptivePrefs = (() => {
       keywords: "quick search palette ranking contextual"
     })
   ]);
+  const DEFAULTS = Object.freeze(
+    globalThis.WaffleAdaptive?.PREF_DEFAULTS
+      ? {...globalThis.WaffleAdaptive.PREF_DEFAULTS}
+      : Object.fromEntries(ROWS.map(spec => [spec.key, true]))
+  );
+  const PREF_KEYS = Object.freeze(Object.keys(DEFAULTS));
 
+  const SUMMARY_SECTIONS = Object.freeze(["timing", "transitions", "suppression", "naming", "frecency"]);
+  const EMPTY_DOMAIN_LINE = /^(?:nothing learned yet\b|no .+ learned yet\b)/i;
   const PAGE_KEYWORDS = "adaptive personalisation preemptive speculative timing dwell hover habits naming search privacy reset clear";
   const PRIVACY_NOTE = "Local timing stays strictly on this device and is never exported. Design rules and project or group conventions always take precedence, and zero work runs while Waffle is idle.";
   const containerDisposers = new WeakMap();
@@ -66,50 +65,47 @@ globalThis.WaffleAdaptivePrefs = (() => {
     let raw;
     try { raw = adaptive.describe(); } catch { raw = null; }
     const out = [];
-    const textOf = item => {
-      if (typeof item === "string") return item.trim();
-      if (item && typeof item === "object") return String(item.text || item.summary || item.label || "").trim();
-      return "";
-    };
+    const textOf = item => typeof item === "string"
+      ? item.trim()
+      : item && typeof item === "object" ? String(item.text || item.summary || item.label || "").trim() : "";
     const pushDomain = dom => {
       if (!dom || typeof dom !== "object") return;
       const title = String(dom.title || "").trim();
-      const lines = Array.isArray(dom.lines) ? dom.lines : [];
-      for (const rawLine of lines) {
+      for (const rawLine of Array.isArray(dom.lines) ? dom.lines : []) {
         const line = textOf(rawLine);
-        if (!line) continue;
+        if (!line || EMPTY_DOMAIN_LINE.test(line)) continue;
         const prefixed = title && line.toLowerCase().startsWith(title.toLowerCase() + ":");
         out.push(title && !prefixed ? title + ": " + line : line);
       }
     };
     const pushItem = item => {
-      if (item && typeof item === "object" && Array.isArray(item.lines)) {
-        pushDomain(item);
-        return;
-      }
-      const s = textOf(item);
-      if (s) out.push(s);
+      if (item && typeof item === "object" && Array.isArray(item.lines)) pushDomain(item);
+      else { const s = textOf(item); if (s) out.push(s); }
     };
-    if (Array.isArray(raw)) {
-      for (const item of raw) pushItem(item);
-    } else if (typeof raw === "string") {
-      pushItem(raw);
-    } else if (raw && typeof raw === "object") {
-      const list = Array.isArray(raw.lines) ? raw.lines : Array.isArray(raw.summary) ? raw.summary : null;
-      if (list) {
-        for (const item of list) pushItem(item);
+
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      if (SUMMARY_SECTIONS.some(k => Array.isArray(raw[k]))) {
+        for (const key of SUMMARY_SECTIONS) {
+          if (Array.isArray(raw[key])) for (const item of raw[key]) pushItem(item);
+        }
         if (Array.isArray(raw.domains)) for (const dom of raw.domains) pushDomain(dom);
       } else {
-        for (const [key, v] of Object.entries(raw)) {
-          if (key === "domains" && Array.isArray(v)) {
-            for (const dom of v) pushDomain(dom);
-          } else if (Array.isArray(v)) {
-            for (const item of v) pushItem(item);
-          } else {
-            pushItem(v);
+        const list = Array.isArray(raw.lines) ? raw.lines : Array.isArray(raw.summary) ? raw.summary : null;
+        if (list) {
+          for (const item of list) pushItem(item);
+          if (Array.isArray(raw.domains)) for (const dom of raw.domains) pushDomain(dom);
+        } else {
+          for (const [key, v] of Object.entries(raw)) {
+            if (key === "domains" && Array.isArray(v)) for (const dom of v) pushDomain(dom);
+            else if (Array.isArray(v)) for (const item of v) pushItem(item);
+            else pushItem(v);
           }
         }
       }
+    } else if (Array.isArray(raw)) {
+      for (const item of raw) pushItem(item);
+    } else if (typeof raw === "string") {
+      pushItem(raw);
     }
     return out.length ? out : ["Nothing learned yet. Local timing and workflow habits appear here as you work."];
   }
@@ -159,9 +155,11 @@ globalThis.WaffleAdaptivePrefs = (() => {
       } catch {}
       return dlg.querySelector(".prf-status") || null;
     };
+    let disposed = false;
     let fallbackStatus = null;
     let actionsRow = null;
     const status = (msg, bad) => {
+      if (disposed) return;
       let target = dialogStatus();
       if (!target) {
         if (findDialog()) return;
@@ -258,6 +256,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
     learnedGroup.append(summaryRow);
 
     const refresh = () => {
+      if (disposed) return;
       const lines = summaryLines(globalThis.WaffleAdaptive);
       if (typeof list.replaceChildren === "function") {
         list.replaceChildren(...lines.map(line => el("li", null, line)));
@@ -293,23 +292,26 @@ globalThis.WaffleAdaptivePrefs = (() => {
           status("Adaptive processing is not active yet.", true);
           return;
         }
-        if (globalThis.WaffleShell?.dialog) {
-          const accept = "Clear All Learned Data";
-          const warning = globalThis.WaffleShell.dialog({
-            title: "Clear all learned data?",
-            body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
-            actions: [
-              {label: "Cancel", default: false},
-              {label: accept, variant: "danger", default: false}
-            ]
-          });
-          if (await warning.done !== accept) return;
-        }
         try {
+          if (globalThis.WaffleShell?.dialog) {
+            const accept = "Clear All Learned Data";
+            const warning = globalThis.WaffleShell.dialog({
+              title: "Clear all learned data?",
+              body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
+              actions: [
+                {label: "Cancel", default: false},
+                {label: accept, variant: "danger", default: false}
+              ]
+            });
+            const choice = await warning.done;
+            if (disposed) return;
+            if (choice !== accept) return;
+          }
           A.clear("all", {includeDomains: true});
           refresh();
           status("All locally learned adaptive data cleared.");
         } catch (e) {
+          if (disposed) return;
           status(e.message, true);
         }
       }, "Clear all locally learned timing, workflow habits, and registered adaptive domains."),
@@ -328,9 +330,11 @@ globalThis.WaffleAdaptivePrefs = (() => {
             return;
           }
           const saved = await exportFile("waffle-adaptive-habits.json", text);
+          if (disposed) return;
           if (saved === false) return;
           status("Adaptive habits exported.");
         } catch (e) {
+          if (disposed) return;
           status(e.message, true);
         }
       }, "Save learned workflow habits as JSON. Device-local timing is never exported."),
@@ -342,12 +346,15 @@ globalThis.WaffleAdaptivePrefs = (() => {
         }
         try {
           const file = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d});
+          if (disposed) return;
           const text = file?.text ? await file.text() : typeof file === "string" ? file : null;
+          if (disposed) return;
           if (!text) return;
           A.importHabits(text);
           refresh();
           status("Adaptive habits imported.");
         } catch (e) {
+          if (disposed) return;
           status(e.message, true);
         }
       }, "Load a previously exported adaptive habits JSON file.")
@@ -358,7 +365,6 @@ globalThis.WaffleAdaptivePrefs = (() => {
     learnedGroup.append(actionsRow);
 
     // Zero-leak reactive subscriptions: unsubscribe on disconnect, dialog close, or discarded search probe.
-    let disposed = false;
     let stopAdaptive = null;
     let stopPrefs = null;
     let boundDlg = null;
