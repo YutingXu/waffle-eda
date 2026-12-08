@@ -269,10 +269,10 @@ globalThis.WaffleMessages = (() => {
     const fc = state.failedCheck;
     if (!fc || !state.detail) {state.failedCheck = null; return false;}
     const h = globalThis.WaffleNavHost;
-    const stale = !h || h !== fc.host || h.project?.() !== fc.project || h.doc?.() !== fc.doc ||
+    const stale = !h || h !== fc.host || (h.project?.() || null) !== fc.project || (h.doc?.() || null) !== fc.doc ||
       (h.authoredRevision?.() ?? h.revision?.() ?? null) !== fc.rev;
     const recovered = fromCheckEvent && fc.wasUnavailable && state.detail === "DRC" &&
-      globalThis.WaffleDRCView?.status?.() !== "DRC unavailable";
+      globalThis.WaffleDRCView?.status?.() === null && !globalThis.WaffleStartPage?.isOpen?.();
     if (!stale && !recovered) return false;
     state.failedCheck = null;
     state.status = state.detail === "DRC" ? STALE_DRC_STATUS : null;

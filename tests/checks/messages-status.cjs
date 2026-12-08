@@ -2,85 +2,21 @@
 // Regression tests for #263 (Messages panel): a failed check's status clears when the
 // board revision, document or project changes, or when Online DRC recovers cleanly.
 const assert = require("node:assert/strict");
+const {createMiniDOM} = require("../library/support/mini-dom.cjs");
 
-// Minimal DOM stub for WaffleMessages panel rendering in Node.
-function makeElement(tag) {
-  const attrs = new Map(), classes = new Set(), children = [], listeners = new Map();
-  let text = "";
-  const el = {
-    tagName: tag.toUpperCase(),
-    dataset: {},
-    style: {},
-    hidden: false,
-    disabled: false,
-    value: "",
-    tabIndex: 0,
-    clientWidth: 320,
-    clientHeight: 240,
-    scrollWidth: 320,
-    scrollTop: 0,
-    offsetWidth: 0,
-    offsetHeight: 0,
-    offsetParent: {},
-    isConnected: true,
-    children,
-    get firstChild() { return children[0] || null; },
-    get lastChild() { return children[children.length - 1] || null; },
-    get textContent() { return children.length ? children.map(c => c.textContent).join("") : text; },
-    set textContent(v) { text = String(v ?? ""); children.length = 0; },
-    classList: {
-      add(...xs) { for (const x of xs) if (x) classes.add(x); },
-      remove(...xs) { for (const x of xs) classes.delete(x); },
-      contains(x) { return classes.has(x); },
-      toggle(x, on) { const next = on === undefined ? !classes.has(x) : !!on; if (next) classes.add(x); else classes.delete(x); return next; }
-    },
-    set className(v) { classes.clear(); for (const x of String(v || "").split(/\s+/)) if (x) classes.add(x); },
-    get className() { return [...classes].join(" "); },
-    setAttribute(k, v) { attrs.set(k, String(v)); },
-    getAttribute(k) { return attrs.get(k) ?? null; },
-    removeAttribute(k) { attrs.delete(k); },
-    append(...nodes) { for (const n of nodes) if (n != null) children.push(typeof n === "string" ? {textContent: n} : n); },
-    replaceChildren(...nodes) { children.length = 0; text = ""; this.append(...nodes); },
-    addEventListener(type, fn) { (listeners.get(type) || listeners.set(type, []).get(type)).push(fn); },
-    querySelector(sel) {
-      for (const c of children) {
-        if (!c.tagName) continue;
-        if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) return c;
-        const hit = c.querySelector?.(sel);
-        if (hit) return hit;
-      }
-      return null;
-    },
-    querySelectorAll(sel) {
-      const out = [];
-      for (const c of children) {
-        if (!c.tagName) continue;
-        if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) out.push(c);
-        if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
-      }
-      return out;
-    },
-    contains() { return false; },
-    focus() {},
-    blur() {},
-    getBoundingClientRect() { return {left: 0, top: 0, bottom: 20, right: 320, width: 320, height: 20}; },
-    cloneNode() { return makeElement(tag); }
-  };
-  return el;
-}
-
-const body = makeElement("body");
-globalThis.document = {
-  body,
-  documentElement: {clientWidth: 1280, clientHeight: 720},
-  activeElement: null,
-  createElement: tag => makeElement(tag),
-  createElementNS: (_ns, tag) => makeElement(tag),
-  createDocumentFragment: () => makeElement("fragment"),
-  dispatchEvent() {}
+const dom = createMiniDOM({syncRaf: true});
+const {doc: document, Node} = dom;
+Node.prototype.contains = function (n) {
+  for (let cur = n; cur; cur = cur.parentElement) if (cur === this) return true;
+  return false;
 };
+Node.prototype.cloneNode = function () { return document.createElement(this.tagName); };
+document.documentElement.clientWidth = 1280;
+document.documentElement.clientHeight = 720;
+document.dispatchEvent = () => {};
+globalThis.document = document;
 globalThis.requestAnimationFrame = fn => { fn(); return 0; };
-globalThis.cancelAnimationFrame = () => {};
+globalThis.cancelAnimationFrame = dom.cancelAnimationFrame;
 globalThis.WaffleNavCommon = {
   el(tag, text, cls) {
     const n = document.createElement(tag);
@@ -88,26 +24,28 @@ globalThis.WaffleNavCommon = {
     if (text != null) n.textContent = text;
     return n;
   },
-  icon: () => makeElement("svg")
+  icon: () => document.createElement("svg")
 };
 
-// Mock check store + DRC view status + host events.
+// Mock check store + DRC view status + Start Page + host events.
 const checkListeners = new Set();
 let drcStatus = null;
+let startPageOpen = false;
 globalThis.WaffleChecks = {
   on(fn) { checkListeners.add(fn); return () => checkListeners.delete(fn); },
   problemReport() { return {revision: 1, stamp: 1, active: [], waived: [], stale: []}; },
   title: k => k
 };
 globalThis.WaffleDRCView = {status: () => drcStatus};
+globalThis.WaffleStartPage = {isOpen: () => startPageOpen};
 
 const hostListeners = new Map();
 let project = {id: "p1", name: "Demo", documents: [{id: "b1", kind: "pcb", name: "Board 1", items: []}, {id: "b2", kind: "pcb", name: "Board 2", items: []}]};
-let doc = project.documents[0];
+let currentDoc = project.documents[0];
 let rev = 1;
 const host = {
   project: () => project,
-  doc: () => doc,
+  doc: () => currentDoc,
   authoredRevision: () => rev,
   revision: () => rev,
   on(ev, fn) {
@@ -121,24 +59,38 @@ globalThis.WaffleNavHost = host;
 
 require("../../app/shell/problems-diagnostics/messages.js");
 
-const emptyText = () => body.querySelector(".ui-empty")?.textContent || "";
-const footText = () => body.querySelector(".msg-foot")?.textContent || "";
+const emptyText = () => document.querySelector(".ui-empty")?.textContent || "";
+const footText = () => document.querySelector(".msg-foot")?.textContent || "";
+const showFailedDrc = (status = "Could not run Design Rule Check. The board worker could not start.") =>
+  WaffleMessages.show({project}, {title: "Design Rule Check · Board 1", group: "DRC", detail: true, messages: [], status});
 
 // 1. Failed Manual DRC shows the failure message while the revision is unchanged.
 drcStatus = "DRC unavailable";
-WaffleMessages.show({project}, {
-  title: "Design Rule Check · Board 1",
-  group: "DRC",
-  detail: true,
-  messages: [],
-  status: "Could not run Design Rule Check. The board worker could not start."
-});
+showFailedDrc();
 assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
 assert.match(footText(), /Could not run Design Rule Check\. The board worker could not start\./);
 
 // Another failed check-store publish while still unavailable keeps the failure message.
 emitChecks();
 assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
+
+// 1b. Transient "Checking…" on the same revision must NOT prematurely clear the failed DRC status.
+drcStatus = "Checking…";
+emitChecks();
+assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.",
+  "transient Checking… does not clear failed DRC status");
+drcStatus = "DRC unavailable";
+emitChecks();
+assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
+
+// 1c. Start Page open (which makes WaffleDRCView.status() return null) must NOT clear failed DRC status.
+startPageOpen = true;
+drcStatus = null;
+emitChecks();
+assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.",
+  "Start Page open does not prematurely clear failed DRC status");
+startPageOpen = false;
+drcStatus = "DRC unavailable";
 
 // 2. Editing the board after workers recover clears the failed status to "Run DRC to check this revision."
 rev = 2;
@@ -152,13 +104,7 @@ assert.match(footText(), /Run DRC to check this revision\./);
 
 // 3. Recovery via Online DRC on the same revision (without an edit) also clears the failed status.
 drcStatus = "DRC unavailable";
-WaffleMessages.show({project}, {
-  title: "Design Rule Check · Board 1",
-  group: "DRC",
-  detail: true,
-  messages: [],
-  status: "Could not run Design Rule Check. The board worker could not start."
-});
+showFailedDrc();
 assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
 drcStatus = null;
 emitChecks();
@@ -166,42 +112,70 @@ assert.equal(emptyText(), "Run DRC to check this revision.", "Online DRC recover
 
 // 4. Switching documents also clears a failed status for the prior board.
 drcStatus = "DRC unavailable";
-WaffleMessages.show({project}, {
-  title: "Design Rule Check · Board 1",
-  group: "DRC",
-  detail: true,
-  messages: [],
-  status: "Could not run Design Rule Check. The board worker could not start."
-});
-doc = project.documents[1];
+showFailedDrc();
+currentDoc = project.documents[1];
 drcStatus = null;
 emitHost("document");
 assert.equal(emptyText(), "Run DRC to check this revision.");
 
-// 5. A load-failure status when DRC was not unavailable stays until an edit or doc change.
+// 5. Replacing the project clears a failed status.
+drcStatus = "DRC unavailable";
+showFailedDrc();
+project = {id: "p2", name: "Other", documents: [{id: "b3", kind: "pcb", name: "Board 3", items: []}]};
+currentDoc = project.documents[0];
 drcStatus = null;
+emitHost("replace");
+assert.equal(emptyText(), "Run DRC to check this revision.", "project replace clears stale failed DRC status");
+
+// 6. Hidden panel edit / recovery clears the failed status before the panel reopens.
+drcStatus = "DRC unavailable";
+showFailedDrc();
+WaffleMessages.close();
+assert.equal(WaffleMessages.isOpen(), false);
+drcStatus = null;
+emitChecks();
+WaffleMessages.open();
+assert.equal(emptyText(), "Run DRC to check this revision.", "recovery while panel is hidden is reflected on reopen");
+
+// 7. Non-DRC detail failure clears to null ("No messages.") on edit rather than DRC copy.
 WaffleMessages.show({project}, {
-  title: "Design Rule Check",
-  group: "DRC",
+  title: "Compile · Sheet 1",
+  group: "Compiler",
   detail: true,
   messages: [],
-  status: "Could not run Design Rule Check. Injected DRC load failure"
+  status: "Could not compile the schematic."
 });
+assert.equal(emptyText(), "Could not compile the schematic.");
+rev = 3;
+emitHost("change");
+assert.equal(emptyText(), "No messages.", "non-DRC detail failure clears to null status on edit");
+
+// 8. A host whose doc()/project() returns undefined does not falsely mark the status stale on show().
+const savedDoc = currentDoc, savedProject = project;
+currentDoc = undefined;
+project = undefined;
+drcStatus = "DRC unavailable";
+showFailedDrc();
+assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.",
+  "undefined doc()/project() normalizes to null without premature stale reset");
+currentDoc = savedDoc;
+project = savedProject;
+rev = 4;
+emitHost("change");
+assert.equal(emptyText(), "Run DRC to check this revision.");
+
+// 9. A load-failure status when DRC was not unavailable stays until an edit or doc change.
+drcStatus = null;
+showFailedDrc("Could not run Design Rule Check. Injected DRC load failure");
 emitChecks();
 assert.equal(emptyText(), "Could not run Design Rule Check. Injected DRC load failure", "load failure stays before any edit");
-rev = 3;
+rev = 5;
 emitHost("change");
 assert.equal(emptyText(), "Run DRC to check this revision.", "load failure clears after a subsequent edit");
 
-// 6. Without WaffleNavHost (headless/no-board message), status is preserved.
+// 10. Without WaffleNavHost (headless/no-board message), status is preserved.
 globalThis.WaffleNavHost = null;
-WaffleMessages.show({project}, {
-  title: "Design Rule Check",
-  group: "DRC",
-  detail: true,
-  messages: [],
-  status: "Open a board in the editor to run Design Rule Check."
-});
+showFailedDrc("Open a board in the editor to run Design Rule Check.");
 assert.equal(emptyText(), "Open a board in the editor to run Design Rule Check.");
 
-console.log("PASS messages-status: failed DRC status clears on edit, document switch, and Online DRC recovery");
+console.log("PASS messages-status: failed DRC status clears on edit, document/project change, reopen, and clean Online DRC recovery");

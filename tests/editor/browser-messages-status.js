@@ -4,7 +4,7 @@
 //    instead of clipping mid-word at the panel edge.
 // 2. After workers recover and the board is edited (so Online DRC succeeds), the stale failed
 //    Manual DRC status is replaced by "Run DRC to check this revision.".
-// Run: node tests/editor/browser-messages-status.cjs
+// Run: node tests/editor/browser-messages-status.js
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -84,14 +84,9 @@ async function run(browser) {
 
 module.exports = run;
 if (require.main === module) {
-  (async () => {
-    let playwright;
-    try { playwright = require("../support/playwright.cjs"); }
-    catch { console.log("SKIP browser-messages-status: Playwright Core unavailable."); return; }
-    const browser = await playwright.chromium.launch({
-      ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}),
-      args: ["--allow-file-access-from-files"]
-    });
-    try { await run(browser); } finally { await browser.close(); }
-  })().catch(e => { console.error(e); process.exitCode = 1; });
+  require("../support/standalone-chromium.cjs")(
+    () => ({...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}), args: ["--allow-file-access-from-files"]}),
+    run,
+    e => { console.error(e); process.exitCode = 1; }
+  );
 }

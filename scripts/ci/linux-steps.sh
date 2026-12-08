@@ -184,6 +184,7 @@ case $step in
     run "Dialog, menu and popover motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-surface-motion.cjs
     run "Document tabs and workbench motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-workbench-spatial.cjs
     run "Docks, Messages columns, pane resizing and tab drop zones in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dock-beta.cjs
+    run "Messages panel status wrapping and recovery in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-messages-status.js
     run "Tool surfaces: dock, float, reuse and lifecycle in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-surface.cjs
     run "Tool windows: tear-off, dock-back and move events in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-window.cjs
     run "The eight CAD tools follow the live design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-live-design.cjs
