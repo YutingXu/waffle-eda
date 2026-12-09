@@ -34,7 +34,7 @@ globalThis.WaffleDRCView = (() => {
   const extrasSelected = d => nativeExtras.some(type => R()?.checkSelected(d, type, onlineMode));
   const extrasFor = d => extrasSelected(d) ? globalThis.WaffleDRCFixes : undefined;
   const homeOpen = () => globalThis.WaffleStartPage?.isOpen?.() === true;
-  const {create:online,signature,reachOf,pick,spliceNetWide,dragItems,isPourFinding} = globalThis.WaffleDRCOnline;
+  const {create:online,signature,reachOf,pick,spliceNetWide,dragItems,toIdSet,isPourFinding} = globalThis.WaffleDRCOnline;
   const netWideSet = () => R()?.NET_WIDE || globalThis.WaffleDRCOnline.NET_WIDE;
   const NET_SKIP = new Set(["silkToSilk","silkToMask","componentHeight","componentClearance","dfaSpacing","modifiedPolygon","solderMaskSliver","fabricationTestpoint","assemblyTestpoint"]);
   const rulesOf = (doc, project) => R().stored(doc, project) || R().defaults();
@@ -89,15 +89,25 @@ globalThis.WaffleDRCView = (() => {
     return true;
   }
   const unwaived = (doc, list) => waivers(doc) ? WaffleDRCWaivers.split(doc, list).active : list;
-  function applyMarkerLists(d, list, pubActive = () => current(d)) {
-    const split = waivers(d) ? WaffleDRCWaivers.split(d, list) : null;
+  const splitBoard = (d, list) => {
+    if (!list?.length || !waivers(d)) return {active: list || EMPTY, waived: EMPTY};
+    const s = WaffleDRCWaivers.split(d, list);
+    return {active: s.active, waived: s.waived.length ? s.waived.map(x => ({...x.violation, waived: x.waiver})) : EMPTY};
+  };
+  function writeMarkers(d, active, waived, pubOrFn, direct = false) {
     const id = d.id;
-    shown.set(id, split ? split.active : list);
-    if (split?.waived.length) waivedShown.set(id, split.waived.map(x => ({...x.violation, waived:x.waiver}))); else waivedShown.delete(id);
-    const publication = () => markerPublications.get(id) === publication && pubActive();
-    if (shown.get(id).some(v => v.type !== "unrouted" && (v.at || v.otherAt)) || waivedShown.has(id))
-      markerPublications.set(id, publication);
-    else markerPublications.delete(id);
+    if (active != null) shown.set(id, active); else shown.delete(id);
+    if (waived?.length) waivedShown.set(id, waived); else waivedShown.delete(id);
+    if (direct) {
+      if (pubOrFn != null) markerPublications.set(id, pubOrFn); else markerPublications.delete(id);
+    } else if ((active || EMPTY).some(v => v.type !== "unrouted" && (v.at || v.otherAt)) || waivedShown.has(id)) {
+      const pub = () => markerPublications.get(id) === pub && pubOrFn();
+      markerPublications.set(id, pub);
+    } else markerPublications.delete(id);
+  }
+  function applyMarkerLists(d, list, pubActive = () => current(d)) {
+    const {active, waived} = splitBoard(d, list);
+    writeMarkers(d, list ? active : null, waived, pubActive);
   }
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
   // online: the list is the board worker's online reply, which holds no shorts (its requests leave them out).
@@ -214,15 +224,14 @@ globalThis.WaffleDRCView = (() => {
     const K = globalThis.WaffleChecks;
     if (!K || !a) return;
     // Net-wide results come from batch DRC when current, else incrementally updated net-wide findings (batch: false keeps batch-only waivers non-stale).
-    const key = !pending && batchCurrent(d) ? last.result : null, held = netWide.get(d);
-    if (key) {
-      if (!held || held.key !== key || held.waivers !== d.drcWaivers) netWide.set(d, {key, waivers:d.drcWaivers, list:netWideOf(d)});
-      K.publish(d.id, "drc-net", netWide.get(d).list, a, {batch:true});
-    } else {
-      netWide.delete(d);
-      const inc = !pending && checks.get(d)?.netWide?.length ? unwaived(d, checks.get(d).netWide) : EMPTY;
-      K.publish(d.id, "drc-net", inc, a, {batch:false});
+    const batch = !pending && batchCurrent(d), raw = batch ? last.result : (!pending ? checks.get(d)?.netWide : null);
+    const key = batch ? raw : raw?.length ? raw : null;
+    if (!key) { netWide.delete(d); K.publish(d.id, "drc-net", EMPTY, a, {batch}); return; }
+    let held = netWide.get(d);
+    if (!held || held.key !== key || held.waivers !== d.drcWaivers || held.batch !== batch) {
+      netWide.set(d, held = {key, waivers: d.drcWaivers, batch, list: batch ? netWideOf(d) : unwaived(d, raw)});
     }
+    K.publish(d.id, "drc-net", held.list, a, {batch});
   }
   function publish(d, pending = false, unavailable = null) {
     const K = globalThis.WaffleChecks;
@@ -301,22 +310,23 @@ globalThis.WaffleDRCView = (() => {
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
+  function clearAllMarkers(resetProject) {
+    if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
+    restoreDrag();
+    manual?.cancel?.();
+    clearPublished(null);
+    checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = focused = hover = null;
+  }
   function bindProject() {
     const project = host.project();
-    if (project !== checkedProject) {
-      closeSessions();
-      cancelDragPreview();
-      fixesLoad?.clear(); clearPublished(null);
-      manual?.cancel?.();
-      checkedProject = project; checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = null; focused = hover = null; adapters.clear();
-    }
+    if (project !== checkedProject) { checkedProject = project; clearAllMarkers(true); }
   }
   function stateFor(d) {
     bindProject();
     let state = checks.get(d);
     if (!state) {
-      state = {engine:hosted() ? null : online({budget}), extra:null, version:null};
-      checks.set(d, state); shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id); clearPublished(d.id);
+      checks.set(d, state = {engine: hosted() ? null : online({budget}), extra: null, version: null});
+      writeMarkers(d, null, null, null, true); clearPublished(d.id);
     }
     return state;
   }
@@ -334,23 +344,12 @@ globalThis.WaffleDRCView = (() => {
   // A publication after an edit that brings back the findings the board shows (the check keeps the objects of the
   // findings it did not replace: adopt) leaves its image as it is: the markers are drawn from those objects, and
   // the frame after the edit drew them already. Only a change of what is drawn asks for another frame.
-  const sameList = (a, b) => {
-    if (a === b) return true;
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  };
-  function restoreMarkerSnapshot(board, saved) {
-    if (!saved) return;
-    const id = board.id;
-    if (saved.shown != null) shown.set(id, saved.shown); else shown.delete(id);
-    if (saved.waived != null) waivedShown.set(id, saved.waived); else waivedShown.delete(id);
-    if (saved.pub != null) markerPublications.set(id, saved.pub); else markerPublications.delete(id);
-  }
+  const sameList = (a, b) => a === b || !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+  const restoreMarkerSnapshot = (board, saved) => saved && writeMarkers(board, saved.shown, saved.waived, saved.pub, true);
   function updateWhileDragging(d, fn) {
     if (!(dragState?.doc === d && (dragState.active || dragState.saved))) { fn(); return false; }
     const transient = snapshotMarkers(d);
-    if (dragState.saved) restoreMarkerSnapshot(d, dragState.saved);
+    restoreMarkerSnapshot(d, dragState.saved);
     fn();
     dragState.saved = snapshotMarkers(d);
     restoreMarkerSnapshot(d, transient);
@@ -415,7 +414,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function withdraw(d) {
     const had = release(d);
-    shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
+    writeMarkers(d, null, null, null, true);
     if (had) redrawBoard(d);
   }
   // Findings kept for a check that will no longer come (the board left the view, or a superseded
@@ -454,6 +453,13 @@ globalThis.WaffleDRCView = (() => {
   function save() {try {globalThis.localStorage?.setItem("atrium-online-drc", JSON.stringify({enabled, budget}));} catch {}}
 
   const checkingText = "Checking…";
+  function adoptNetState(state, netWideVal, version) {
+    if (netWideVal !== undefined) state.netWide = netWideVal;
+    if (version !== undefined) state.version = version;
+    state.waivers = globalThis.WaffleDRCWaivers; state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
+  }
+  const netIndexFor = (board, state, key = stamp(board)) =>
+    state.netIndexAt === key && state.netIndex ? state.netIndex : (state.netIndexAt = key, state.netIndex = R().itemNetIndex?.(board) ?? null);
   // A manual run can wait for scope data and derived copper. Only the latest
   // run for this authored board revision can seed the live engine or Messages.
   function run(ctx = {}) {
@@ -546,10 +552,7 @@ globalThis.WaffleDRCView = (() => {
         if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); state.shortsAt = versionAtStart; list = list.filter(v => v.type !== "short").concat(state.shorts);}
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
-        state.netWide = (result.violations || []).filter(x => netWideSet().has(x.type));
-        state.netIndex = R().itemNetIndex?.(d) ?? state.netIndex;
-        state.version = v; state.waivers = globalThis.WaffleDRCWaivers;
-        state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
+        adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type)), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
         if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
@@ -784,7 +787,6 @@ globalThis.WaffleDRCView = (() => {
         const [violations, pours] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
         state.onlineAt = key; state.wantsStore = checked.wantsStore;
         if (checked.netWide !== undefined) state.netWide = checked.netWide;
-        if (R()?.itemNetIndex) state.netIndex = R().itemNetIndex(d);
         if (pours) state.pours = pours;
         state.poursAt = key;
         if (checked.complete || !holdsBatch(state,key)) republish(d,violations,true);
@@ -799,50 +801,24 @@ globalThis.WaffleDRCView = (() => {
         return null;
       });
     }
-    if (!R()) {
-      if (!rulesLoad && globalThis.WaffleLazy?.need) {
-        rulesLoad = WaffleLazy.need("WaffleRules").then(() => { rulesLoad = null; if (R()) schedule(); }, e => {rulesLoad = null; reportFailure(e);});
-      }
-      return null;
-    }
-    // A waiver that no longer holds is never removed here: it turns stale and the violation shows again
-    // (DRC Waivers… and Problems list it for review).
+    const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
+    if (!R()) return L?.need ? loadRules(L.need("WaffleRules"), () => { if (R()) schedule(); }) : null;
     const pruned = false;
     let r;
-    // The journal position of this check. The engine reads the edits since its last pass from the journal
-    // itself (shared.journal, through the change summary); the items named here go to the extra checks.
     const U = globalThis.WaffleUndoStore, from = engine.at();
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
-    const version = boardVersion(d);
-    const outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined);
-    const rules = rulesOf(d, host.project());
-    const L=globalThis.WaffleLazy;
-    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules,"pcb")) {
-      if (!rulesLoad) rulesLoad=L.need("WaffleDesignQuery").then(()=>{rulesLoad=null;schedule();},e=>{rulesLoad=null;reportFailure(e);});
-      return null;
-    }
-    // The optional modules these rules are checked with (the board worker has them all).
+    const version = boardVersion(d), outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined), rules = rulesOf(d, host.project());
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"));
     if (rulesLoad) return null;
     const ruleModules = globalThis.WaffleDRC?.prepare?.(rules);
-    if (ruleModules) {
-      rulesLoad = ruleModules.then(() => {rulesLoad = null; resetCheckDependencies(); schedule();}, e => {rulesLoad = null; reportFailure(e);});
-      return null;
-    }
-    // An empty board still validates its rules and clears previously published findings.
+    if (ruleModules) return loadRules(ruleModules, () => { resetCheckDependencies(); schedule(); });
     const readsGeometry = host.hasBoardArtwork?.(d) !== false;
-    const wantsLegend = readsGeometry && (!rules.list || rules.list.some(r => r.enabled !== false &&
-      (r.type === "silkToMask" || r.type === "boardOutlineClearance" && r.includeOverlay)));
-    if (wantsLegend && L?.need) {
-      const modules = ["WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"].filter(n => !globalThis[n]);
-      if (modules.length) {
-        if (!rulesLoad) rulesLoad = L.need(modules).then(() => {rulesLoad = null; resetCheckDependencies(); schedule();},
-          e => {rulesLoad = null; reportFailure(e);});
-        return null;
-      }
-    }
+    const wantsLegend = readsGeometry && (!rules.list || rules.list.some(r => r.enabled !== false && (r.type === "silkToMask" || r.type === "boardOutlineClearance" && r.includeOverlay)));
+    const legendMods = wantsLegend && L?.need ? ["WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"].filter(n => !globalThis[n]) : EMPTY;
+    if (legendMods.length) return loadRules(L.need(legendMods), () => { resetCheckDependencies(); schedule(); });
     if (d.drcWaivers?.length && !globalThis.WaffleDRCWaivers && L?.modules?.().includes("WaffleDRCWaivers")) {
-      if (!waiverLoad) waiverLoad = L.need("WaffleDRCWaivers").then(() => {waiverLoad = null; schedule();},
-        error => {waiverLoad = null; reportFailure(error);});
+      waiverLoad ??= L.need("WaffleDRCWaivers").then(() => { waiverLoad = null; schedule(); }, e => { waiverLoad = null; reportFailure(e); });
       return null;
     }
     if (waitForNativeExtras(d, L)) return null;
@@ -903,10 +879,7 @@ globalThis.WaffleDRCView = (() => {
     if (reuse) list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
     else list = extraChecks(d, r.violations, U && {store:U, project:host.project(), settle:false});
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
-    if (r.netWide !== undefined) state.netWide = r.netWide;
-    if (R()?.itemNetIndex) state.netIndex = R().itemNetIndex(d);
-    state.version = version; state.waivers = globalThis.WaffleDRCWaivers;
-    state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
+    adoptNetState(state, r.netWide, version);
     if (r.complete !== false || !holdsBatch(state, key)) show(d, list);
     if (r.complete === false) unavailable(d, Error("Online Design Rule Check is incomplete."));
     if (r.mode !== "none" || !reuse) {redrawBoard(d); refreshMessages(d);}
@@ -1030,15 +1003,10 @@ globalThis.WaffleDRCView = (() => {
   function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => netWideSet().has(x.type))) : [];}
   function setEnabled(on) {
     enabled = !!on; save(); C.setChecked("drc-online", enabled);
-    if (enabled) {cancelChecks(); checks = new WeakMap(); invalidateResults(); schedule();}
+    if (enabled) { cancelChecks(); checks = new WeakMap(); invalidateResults(); schedule(); }
     else {
-      cancelDragPreview();
-      cancelChecks(); closeSessions(d => manual?.doc === d);
-      for (const d of visibleBoards()) {
-        if (batchCurrent(d)) continue;
-        shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
-        publish(d);
-      }
+      restoreDrag(); cancelChecks(); closeSessions(d => manual?.doc === d);
+      for (const d of visibleBoards()) if (!batchCurrent(d)) { writeMarkers(d, null, null, null, true); publish(d); }
       host?.invalidate();
     }
     host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run Design Rule Check still runs the batch checks.");
@@ -1046,58 +1014,46 @@ globalThis.WaffleDRCView = (() => {
   // ------------------------------------------------------------------ pre-commit drag preview
   const PREVIEW_SETTLE_MS = 120;
   let dragState = null, sensorUnsub = null;
-  const previewDragItems = (d, board) => dragItems(d, board, host?.selection?.());
-  function clearPreviewTimer() {
-    if (dragState?.timer) { clearTimeout(dragState.timer); dragState.timer = 0; }
+  const clearPreviewTimer = () => { if (dragState?.timer) { clearTimeout(dragState.timer); dragState.timer = 0; } };
+  const snapshotMarkers = doc => ({shown: shown.get(doc.id) ?? null, waived: waivedShown.get(doc.id) ?? null, pub: markerPublications.get(doc.id) ?? null});
+  function currentAllViolations(d, state, saved = null) {
+    if (saved) return [...(saved.shown || EMPTY), ...(saved.waived || EMPTY)];
+    if (shown.has(d.id) || waivedShown.has(d.id)) return [...(shown.get(d.id) || EMPTY), ...(waivedShown.get(d.id) || EMPTY)];
+    if (!state.published) return EMPTY;
+    return state.pours?.length && R().checkSelected(d, "clearance", onlineMode) ? state.published.concat(state.pours) : state.published;
   }
-  function snapshotMarkers(doc) {
-    const id = doc.id;
-    return {
-      shown: shown.has(id) ? shown.get(id) : null,
-      waived: waivedShown.has(id) ? waivedShown.get(id) : null,
-      pub: markerPublications.has(id) ? markerPublications.get(id) : null
-    };
+  function dragBase(board, state) {
+    if (dragState?.saved) return {active: dragState.saved.shown || EMPTY, waived: dragState.saved.waived || EMPTY};
+    if (shown.has(board.id) || waivedShown.has(board.id)) return {active: shown.get(board.id) || EMPTY, waived: waivedShown.get(board.id) || EMPTY};
+    const raw = currentAllViolations(board, state), c = dragState?.base;
+    if (c && c.raw === raw && c.waivers === board.drcWaivers) return c;
+    const res = {raw, waivers: board.drcWaivers, ...splitBoard(board, raw)};
+    return dragState ? (dragState.base = res) : res;
   }
   function syncDragItems(ds, d, board) {
     if (!ds || !d) return;
-    const items = previewDragItems(d, board), defs = host.defs(), state = stateFor(board);
-    const engineBoxes = state.engine?.extents?.();
-    const dx = d.lastDelta && !d.slide && Array.isArray(d.lastDelta) ? d.lastDelta[0] : 0;
-    const dy = d.lastDelta && !d.slide && Array.isArray(d.lastDelta) ? d.lastDelta[1] : 0;
-    for (const i of items) {
+    const defs = host.defs(), engineBoxes = stateFor(board).engine?.extents?.();
+    const [dx, dy] = !d.slide && Array.isArray(d.lastDelta) ? d.lastDelta : [0, 0];
+    for (const i of dragItems(d, board, host?.selection?.())) {
       if (!i?.id || ds.baseDragIds.has(i.id)) continue;
-      ds.baseDragIds.add(i.id);
-      ds.dragIds.add(i.id);
-      if (!ds.oldBoxes.has(i.id)) {
-        let b = engineBoxes?.get?.(i.id);
-        if (!b) {
-          b = WaffleDRCOnline.extent(i, board, defs);
-          if (b && (dx || dy) && d.before && d.translation) b = [b[0] - dx, b[1] - dy, b[2] - dx, b[3] - dy];
-        }
-        if (b) ds.oldBoxes.set(i.id, b);
-      }
+      ds.baseDragIds.add(i.id); ds.dragIds.add(i.id);
+      if (ds.oldBoxes.has(i.id)) continue;
+      let b = engineBoxes?.get?.(i.id) || WaffleDRCOnline.extent(i, board, defs);
+      if (b && !engineBoxes?.get?.(i.id) && (dx || dy) && d.before && d.translation) b = [b[0] - dx, b[1] - dy, b[2] - dx, b[3] - dy];
+      if (b) ds.oldBoxes.set(i.id, b);
     }
-  }
-  function applyTransientMarkers(board, violations) {
-    if (!dragState || dragState.doc !== board) return;
-    dragState.saved ??= snapshotMarkers(board);
-    dragState.active = true;
-    applyMarkerLists(board, violations, () => dragState?.doc === board);
-    redrawBoard(board);
   }
   function clearTransientViolations() {
     if (!dragState?.active || !dragState.saved) return;
     dragState.active = false;
-    const {doc: board, saved, baseDragIds} = dragState, id = board.id;
+    const {doc: board, saved, baseDragIds} = dragState;
     dragState.dragIds = new Set(baseDragIds);
     if (saved.shown && baseDragIds?.size) {
-      const rest = saved.shown.filter(v => isPourFinding(v) || (!baseDragIds.has(v.id) && !baseDragIds.has(v.otherId)));
-      shown.set(id, rest);
-      if (saved.waived) waivedShown.set(id, saved.waived); else waivedShown.delete(id);
-      const pub = () => markerPublications.get(id) === pub && dragState?.doc === board;
-      if (rest.some(v => v.type !== "unrouted" && (v.at || v.otherAt)) || waivedShown.has(id)) markerPublications.set(id, pub);
-      else markerPublications.delete(id);
-    } else if (saved.shown) shown.set(id, saved.shown);
+      const c = dragState.cleared;
+      const rest = c && c.src === saved.shown && c.size === baseDragIds.size ? c.list
+        : (dragState.cleared = {src: saved.shown, size: baseDragIds.size, list: saved.shown.filter(v => isPourFinding(v) || (!baseDragIds.has(v.id) && !baseDragIds.has(v.otherId)))}).list;
+      writeMarkers(board, rest, saved.waived, () => dragState?.doc === board);
+    } else if (saved.shown) shown.set(board.id, saved.shown);
     redrawBoard(board);
   }
   function restoreDrag() {
@@ -1108,17 +1064,13 @@ globalThis.WaffleDRCView = (() => {
     restoreMarkerSnapshot(ds.doc, ds.saved);
     redrawBoard(ds.doc);
   }
-  function cancelDragPreview() { restoreDrag(); }
   function ensureSensors() {
     const S = globalThis.WaffleAdaptiveSensors;
     if (!S?.onDragPause || sensorUnsub) return;
     sensorUnsub = S.onDragPause(evt => {
       if (!dragState) return;
       const phase = evt?.type ?? evt?.phase;
-      if (phase === "cancel") {
-        if (dragState.drag?.sticky) return;
-        restoreDrag(); return;
-      }
+      if (phase === "cancel") { if (!dragState.drag?.sticky) restoreDrag(); return; }
       dragState.usedSensor = true;
       if (phase === "reset") { clearPreviewTimer(); clearTransientViolations(); }
       else if (phase === "pause") { clearPreviewTimer(); previewDrag(); }
@@ -1128,34 +1080,26 @@ globalThis.WaffleDRCView = (() => {
   function onDragIntent(d) {
     if (!enabled || !host) return;
     const board = host.doc();
-    if (!board || board.kind !== "pcb" || !d || !["move", "resize", "text"].includes(d.kind)) return;
+    if (board?.kind !== "pcb" || !d || !["move", "resize", "text"].includes(d.kind)) return;
     ensureSensors();
-    if (dragState && dragState.doc === board && dragState.drag === d) { syncDragItems(dragState, d, board); return; }
+    if (dragState?.doc === board && dragState.drag === d) { syncDragItems(dragState, d, board); return; }
     restoreDrag();
-    dragState = {
-      doc: board, drag: d, oldBoxes: new Map(), baseDragIds: new Set(), dragIds: new Set(), startStamp: stamp(board),
-      saved: null, active: false, usedSensor: false, timer: 0, boxIndex: null
-    };
+    dragState = {doc: board, drag: d, oldBoxes: new Map(), baseDragIds: new Set(), dragIds: new Set(), startStamp: stamp(board), saved: null, active: false, usedSensor: false, timer: 0};
     syncDragItems(dragState, d, board);
   }
   function onDragMove(d) {
     if (!enabled || !host) return;
     const board = host.doc();
-    if (!board || board.kind !== "pcb") return;
+    if (board?.kind !== "pcb") return;
     ensureSensors();
     const curDrag = d || host.drag?.();
     if (!dragState || dragState.doc !== board || curDrag && dragState.drag !== curDrag) onDragIntent(curDrag);
     else syncDragItems(dragState, curDrag || dragState.drag, board);
     if (!dragState) return;
-    clearTransientViolations();
-    clearPreviewTimer();
-    const adaptiveActive = globalThis.WaffleAdaptiveSensors?.onDragPause && !d?.sticky &&
-      globalThis.WaffleAdaptive?.enabled?.("timing") !== false && dragState.usedSensor;
-    if (!adaptiveActive) {
+    clearTransientViolations(); clearPreviewTimer();
+    if (!(globalThis.WaffleAdaptiveSensors?.onDragPause && !d?.sticky && globalThis.WaffleAdaptive?.enabled?.("timing") !== false && dragState.usedSensor)) {
       const ds = dragState;
-      ds.timer = setTimeout(() => {
-        if (dragState === ds) previewDrag();
-      }, PREVIEW_SETTLE_MS);
+      ds.timer = setTimeout(() => { if (dragState === ds) previewDrag(); }, PREVIEW_SETTLE_MS);
     }
   }
   function onDragEnd() {
@@ -1170,136 +1114,101 @@ globalThis.WaffleDRCView = (() => {
   }
   function previewDrag(opts = {}) {
     if (!enabled || !host) return null;
-    const board = opts.doc || dragState?.doc || host.doc();
-    const d = opts.drag || dragState?.drag || host.drag?.();
-    if (!board || board.kind !== "pcb" || !d) return null;
+    const board = opts.doc || dragState?.doc || host.doc(), d = opts.drag || dragState?.drag || host.drag?.();
+    if (board?.kind !== "pcb" || !d) return null;
     if (!R()) {
-      if (!rulesLoad && globalThis.WaffleLazy?.need) {
-        rulesLoad = WaffleLazy.need("WaffleRules").then(() => { rulesLoad = null; if (dragState) previewDrag(); }, () => { rulesLoad = null; });
-      }
+      rulesLoad ??= globalThis.WaffleLazy?.need?.("WaffleRules").then(() => { rulesLoad = null; if (dragState) previewDrag(); }, () => { rulesLoad = null; });
       return null;
     }
-    if (dragState && dragState.doc === board && dragState.drag === d) syncDragItems(dragState, d, board);
-    const defs = opts.defs || host.defs(), project = host.project(), state = stateFor(board);
-    const rules = opts.rules || rulesOf(board, project);
-    const items = opts.items || previewDragItems(d, board);
-    const dp = opts.dragPreview || d.preview || host.dragPreview?.();
-    const oldBoxes = opts.oldBoxes || dragState?.oldBoxes;
-    const baseViolations = opts.baseViolations || (dragState?.saved
-      ? [...(dragState.saved.shown || EMPTY), ...(dragState.saved.waived || EMPTY)]
-      : shown.has(board.id)
-        ? [...(shown.get(board.id) || EMPTY), ...(waivedShown.get(board.id) || EMPTY)]
-        : state.published
-          ? (state.pours?.length && R().checkSelected(board, "clearance", onlineMode) ? state.published.concat(state.pours) : state.published)
-          : EMPTY);
-    const dragInfo = {
-      items, preview: dp?.preview || null, pushed: dp?.pushed || null, hidden: dp?.hidden || null,
-      oldBoxes, project, boxIndex: dragState?.boxIndex || null
-    };
-    const sink = dragState ? idx => { dragState.boxIndex = idx; } : null;
-    const pvOpts = {baseViolations, project, ...(sink ? {boxIndexSink: sink} : null)};
-    const res = state.engine?.preview
-      ? state.engine.preview(board, defs, rules, dragInfo, pvOpts)
-      : WaffleDRCOnline.preview(board, defs, rules, dragInfo, pvOpts);
+    if (dragState?.doc === board && dragState.drag === d) syncDragItems(dragState, d, board);
+    const defs = opts.defs || host.defs(), project = host.project(), state = stateFor(board), key = stamp(board);
+    const rules = opts.rules || rulesOf(board, project), items = opts.items || dragItems(d, board, host?.selection?.());
+    const dp = opts.dragPreview || d.preview || host.dragPreview?.(), oldBoxes = opts.oldBoxes || dragState?.oldBoxes;
+    const paneView = board === host.doc?.() ? host.view?.() : host.panes?.().find(p => p.docId === board.id && p.view?.query)?.view;
+    const query = typeof paneView?.query === "function" ? box => paneView.query(board, defs, box) : null;
+    const pc = state.previewCache?.doc === board && state.previewCache.stamp === key && state.previewCache.defs === defs && state.previewCache.project === project
+      ? state.previewCache : (state.previewCache = {doc: board, stamp: key, defs, project, rulesSig: null, compiled: null, boxIndex: null});
+    const rulesSig = state.engine ? null : JSON.stringify(rules);
+    if (rulesSig && (pc.rulesSig !== rulesSig || !pc.compiled || pc.compiled.diagnostics?.length)) {
+      pc.rulesSig = rulesSig;
+      pc.compiled = R().compiled(board, {...(rules !== R().stored?.(board, project) ? {rules} : null), defs, project});
+    }
+    const dragInfo = {items, preview: dp?.preview || null, pushed: dp?.pushed || null, hidden: dp?.hidden || null, oldBoxes, project, ...(query ? null : {boxIndex: pc.boxIndex})};
+    const pvOpts = {project, ...(query ? {query} : {boxIndexSink: idx => { pc.boxIndex = idx; }}),
+      ...(!state.engine && pc.compiled ? {compiled: pc.compiled} : null), getNetIndex: () => netIndexFor(board, state, key)};
+    const given = opts.baseViolations, base = given ? null : dragBase(board, state);
+    const res = (state.engine?.preview || WaffleDRCOnline.preview)(board, defs, rules, dragInfo, {...pvOpts, baseViolations: given || base.active});
     if (dragState) {
       dragState.dragIds = new Set([...dragState.baseDragIds, ...(res.touchedIds || [])]);
-      if (opts.render !== false) applyTransientMarkers(board, res.violations);
+      if (opts.render !== false) {
+        let nextShown = res.violations, nextWaived = null;
+        if (given) { const s = splitBoard(board, res.violations); nextShown = s.active; nextWaived = s.waived; }
+        else if (waivers(board) && (res.local?.length || base.waived.length)) {
+          const s = splitBoard(board, res.local);
+          nextShown = res.local?.length ? res.kept.concat(s.active) : res.violations;
+          nextWaived = base.waived.filter(v => !res.touches(v)).concat(s.waived);
+        }
+        dragState.saved ??= snapshotMarkers(board); dragState.active = true;
+        writeMarkers(board, nextShown, nextWaived, () => dragState?.doc === board);
+        redrawBoard(board);
+      }
     }
     return res;
   }
   // ------------------------------------------------------------------ on-demand per-net DRC
   function selectedNets(board) {
-    const nets = new Set(), sel = host?.selection?.(), netsOf = globalThis.WaffleEditSummary?.netsOf;
-    if (sel?.size && board) {
-      for (const i of board.items) {
-        if (!sel.has(i.id)) continue;
-        for (const n of netsOf ? netsOf(i) : [i.net, ...Object.values(i.pinNets || {})]) if (n) nets.add(n);
-      }
-    }
+    const nets = new Set(), ids = toIdSet(host?.selection?.()), netsOf = globalThis.WaffleEditSummary?.netsOf;
+    if (ids && board) for (const i of board.items) if (ids.has(i.id)) for (const n of netsOf ? netsOf(i) : [i.net, ...Object.values(i.pinNets || {})]) if (n) nets.add(n);
     if (!nets.size && host?.highlight?.()) nets.add(host.highlight());
     return [...nets];
   }
   function mergeLocalForNet(d, state, checkedNets, freshViolations, {netWideOnly = false, types = null, compiled = null, prevIdx = null, resultNetWide = undefined, complete = true, project = host.project()} = {}) {
-    const nwAll = netWideSet(), nwScoped = R().NET_SCOPED_TYPES || [...nwAll];
-    const netSet = new Set(checkedNets), currIdx = R().itemNetIndex?.(d);
-    const xs = globalThis.WaffleXSignals?.list?.(d, undefined, project);
-    const sameNet = v => (R().violationNets?.(v, currIdx, compiled, xs) || []).some(n => netSet.has(n)) ||
-      (prevIdx && prevIdx !== currIdx && (R().violationNets?.(v, prevIdx, compiled, xs) || []).some(n => netSet.has(n)));
-    const updatedNwTypes = types ? new Set(types.filter(t => nwAll.has(t))) : new Set(nwScoped);
-    if (updatedNwTypes.size) {
-      state.netWide = resultNetWide !== undefined
-        ? resultNetWide
-        : spliceNetWide(d, state.netWide, freshViolations, netSet, updatedNwTypes, prevIdx ?? currIdx, compiled, project);
-    }
-    state.netIndex = currIdx ?? state.netIndex;
-    const key = stamp(d), isPending = state.pendingAt === key || (!current(d) && checkComing(d));
-    if (netWideOnly) {
-      publishNetWide(d, isPending);
-      return;
-    }
+    const nwAll = netWideSet(), nwScoped = R().NET_SCOPED_TYPES || [...nwAll], key = stamp(d), netSet = new Set(checkedNets), currIdx = netIndexFor(d, state, key);
+    let xs;
+    const hits = (v, idx) => (R().violationNets?.(v, idx, compiled, v.xSignal ? (xs ??= globalThis.WaffleXSignals?.list?.(d, undefined, project) || []) : null) || []).some(n => netSet.has(n));
+    const sameNet = v => hits(v, currIdx) || (prevIdx && prevIdx !== currIdx && hits(v, prevIdx));
+    const updatedNwTypes = new Set((types || nwScoped).filter(t => nwAll.has(t)));
+    if (updatedNwTypes.size) state.netWide = resultNetWide !== undefined ? resultNetWide : spliceNetWide(d, state.netWide, freshViolations, netSet, updatedNwTypes, prevIdx ?? currIdx, compiled, project);
+    const isPending = state.pendingAt === key || (!current(d) && checkComing(d));
+    if (netWideOnly) { publishNetWide(d, isPending); return; }
     const checkedLocal = types ? new Set(types.filter(t => !nwAll.has(t))) : null;
     const checkPours = (!checkedLocal || checkedLocal.has("clearance")) && complete && (hosted() || !!globalThis.WaffleDRCPours);
-    const checkShorts = !checkedLocal || checkedLocal.has("short");
-    const freshLocal = freshViolations.filter(v => !nwAll.has(v.type));
-    const freshPours = freshLocal.filter(v => v.type === "pourClearance");
-    if (checkPours) {
-      if (state.pours?.length) state.pours = state.pours.filter(v => !sameNet(v)).concat(freshPours);
-      else if (freshPours.length) state.pours = freshPours;
-    }
-    if (checkShorts && state.shorts) {
-      const freshShorts = freshLocal.filter(v => v.type === "short");
-      state.shorts = state.shorts.filter(v => !sameNet(v)).concat(freshShorts);
-    }
-    const priorAll = shown.has(d.id) || waivedShown.has(d.id)
-      ? [...(shown.get(d.id) || EMPTY), ...(waivedShown.get(d.id) || EMPTY)]
-      : state.published ? [...state.published, ...(state.pours || EMPTY)] : EMPTY;
-    const replaced = v => sameNet(v) && (
-      v.type === "pourClearance"
-        ? checkPours
-        : checkedLocal ? checkedLocal.has(v.type) : !nwAll.has(v.type) && !NET_SKIP.has(v.type)
-    );
+    const freshLocal = freshViolations.filter(v => !nwAll.has(v.type)), freshPours = freshLocal.filter(v => v.type === "pourClearance");
+    if (checkPours && (state.pours?.length || freshPours.length)) state.pours = (state.pours || []).filter(v => !sameNet(v)).concat(freshPours);
+    if ((!checkedLocal || checkedLocal.has("short")) && state.shorts) state.shorts = state.shorts.filter(v => !sameNet(v)).concat(freshLocal.filter(v => v.type === "short"));
+    const priorAll = currentAllViolations(d, state);
+    const replaced = v => sameNet(v) && (v.type === "pourClearance" ? checkPours : checkedLocal ? checkedLocal.has(v.type) : !nwAll.has(v.type) && !NET_SKIP.has(v.type));
     const nextAll = priorAll.filter(v => !replaced(v)).concat(checkPours ? freshLocal : freshLocal.filter(v => v.type !== "pourClearance"));
-    if (state.published != null) {
-      state.published = nextAll.filter(v => v.type !== "pourClearance");
-      state.publishedRest = null;
-    }
+    if (state.published != null) { state.published = nextAll.filter(v => v.type !== "pourClearance"); state.publishedRest = null; }
     if (!current(d) && (nextAll.length || shown.has(d.id) || waivedShown.has(d.id))) state.netMarkersAt = key;
-    updateWhileDragging(d, () => {
-      applyMarkerLists(d, nextAll, () => showing(d));
-      publish(d, isPending);
-      offerFixes(shown.get(d.id));
-    });
+    updateWhileDragging(d, () => { applyMarkerLists(d, nextAll, () => showing(d)); publish(d, isPending); offerFixes(shown.get(d.id)); });
   }
   async function checkNet(target, opts = {}) {
     if (!host) throw Error("DRC view is not attached.");
     const d = opts.doc || host.doc();
-    if (!d || d.kind !== "pcb") { host.info?.("Open a PCB layout to run DRC on a net."); return null; }
+    if (d?.kind !== "pcb") { host.info?.("Open a PCB layout to run DRC on a net."); return null; }
     const nets = [...new Set((typeof target === "string" ? [target] : Array.isArray(target) || target instanceof Set ? [...target] : selectedNets(d)).filter(Boolean))];
     if (!nets.length) { host.info?.("Select an object on a net or highlight a net to run DRC."); return null; }
-    const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex;
+    const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex, key = stamp(d);
     let result, checkedNets, compiled = opts.compiled || null;
     if (hosted()) {
       const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly});
-      result = checked.result;
-      checkedNets = result?.checkedNets || checked.checkedNets || nets;
+      result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
       if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
     } else {
       if (!R() && globalThis.WaffleLazy?.need) await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
-      const rules = opts.rules || rulesOf(d, project), api = globalThis.WaffleDRC;
-      const prepared = api?.prepare?.(rules, d);
+      const rules = opts.rules || rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api?.prepare?.(rules, d);
       if (prepared) await prepared;
       compiled ||= R().compiled(d, {rules, defs, project});
-      const nwOpts = {project, types: opts.types, netWideOnly: opts.netWideOnly, compiled};
-      result = state.engine?.checkNets ? state.engine.checkNets(d, defs, rules, nets, nwOpts) : api.checkNets(d, defs, rules, nets, nwOpts);
+      const nwOpts = {project, types: opts.types, netWideOnly: opts.netWideOnly, compiled, ...(state.netIndexAt === key && state.netIndex ? {netIndex: state.netIndex} : null)};
+      result = (state.engine?.checkNets || api.checkNets)(d, defs, rules, nets, nwOpts);
       checkedNets = result.checkedNets || nets;
     }
     mergeLocalForNet(d, state, checkedNets, result?.violations || [], {
-      netWideOnly: opts.netWideOnly, types: opts.types, compiled, prevIdx,
-      resultNetWide: result?.netWide, complete: result?.complete !== false, project
+      netWideOnly: opts.netWideOnly, types: opts.types, compiled, prevIdx, resultNetWide: result?.netWide, complete: result?.complete !== false, project
     });
     if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
-    const total = result?.total ?? result?.violations?.length ?? 0;
-    const label = nets.length === 1 ? "Net " + nets[0] : nets.length + " nets";
+    const total = result?.total ?? result?.violations?.length ?? 0, label = nets.length === 1 ? "Net " + nets[0] : nets.length + " nets";
     host.info?.(label + ": " + (total ? total + " DRC violation" + (total === 1 ? "" : "s") : "no DRC violations"));
     if (typeof document !== "undefined") C.toast?.(total ? label + " DRC: " + total + " violation" + (total === 1 ? "" : "s") : label + " DRC passed · 0 violations", {kind: total ? "warn" : "ok"});
     return {...result, nets, checkedNets, netWide: state.netWide || []};
@@ -1332,82 +1241,57 @@ globalThis.WaffleDRCView = (() => {
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.v || null;
 
   function attach(h) {
-    sensorUnsub?.(); sensorUnsub = null;
-    cancelDragPreview();
-    host = h;
-    host.on?.("change", invalidateResults, {frame: true});
-    host.on?.("document", () => { cancelDragPreview(); invalidateResults(); });
-    host.on?.("replace", bindProject);
-    host.on?.("move-intent", onDragIntent);
-    host.on?.("move-preview", onDragMove);
-    host.on?.("move-end", onDragEnd);
+    sensorUnsub?.(); sensorUnsub = null; restoreDrag(); host = h;
+    for (const [ev, fn, opts] of [["change", invalidateResults, {frame: true}], ["document", () => { restoreDrag(); invalidateResults(); }],
+      ["replace", bindProject], ["move-intent", onDragIntent], ["move-preview", onDragMove], ["move-end", onDragEnd]]) host.on?.(ev, fn, opts);
     ensureSensors();
     host.registerAction("drc-online", () => setEnabled(!enabled));
     host.registerAction("drc-check-net", net => checkNet(net));
-    host.registerAction("drc-clear", () => {
-      cancelDragPreview();
-      manual?.cancel?.();
-      cancelChecks(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = focused = hover = null;
-      checks = new WeakMap(); host.invalidate(); clearPublished(null); globalThis.WaffleMessages?.clear?.("DRC");
-    });
+    host.registerAction("drc-clear", () => { clearAllMarkers(false); host.invalidate(); globalThis.WaffleMessages?.clear?.("DRC"); });
     host.registerAction("drc-waivers", async () => {
-      if (!globalThis.WaffleDRCWaivers) {try {await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers");} catch (e) {host.info(e.message); return;}}
+      if (!globalThis.WaffleDRCWaivers) { try { await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers"); } catch (e) { host.info(e.message); return; } }
       globalThis.WaffleDRCWaivers?.manage(host, refresh);
     });
     host.addRenderer(d => {
       if (d.kind !== "pcb") return null;
       bindProject();
-      const publication = markerPublications.get(d.id);
-      const preview = !!(dragState?.active && dragState.doc === d);
+      const publication = markerPublications.get(d.id), preview = !!(dragState?.active && dragState.doc === d);
       if (!publication || (!preview && !showing(d)) || homeOpen()) return null;
-      return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived:waivedShown.get(d.id), publication, preview}) || null;
+      return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived: waivedShown.get(d.id), publication, preview}) || null;
     });
-    client(host);
-    schedule();
+    client(host); schedule();
     if (typeof document === "undefined") return;
-    C.menuItem("tools", "drc-online", "Online DRC", {after:"drc", checkable:true, scope:"pcb"});
-    C.menuItem("tools", "drc-check-net", "Run DRC on Net", {after:"drc-online", scope:"pcb"});
-    C.menuItem("tools", "drc-clear", "Clear DRC Markers", {after:"drc-check-net", scope:"pcb"});
-    C.menuItem("tools", "drc-waivers", "DRC Waivers…", {after:"drc-clear", scope:"pcb"});
-    C.menuItem("tools", "drc-next", "Next Violation", {after:"drc-waivers", scope:"pcb"});
-    C.menuItem("tools", "drc-prev", "Previous Violation", {after:"drc-next", scope:"pcb"});
+    let after = "drc";
+    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on Net"],
+      ["drc-clear", "Clear DRC Markers"], ["drc-waivers", "DRC Waivers…"], ["drc-next", "Next Violation"], ["drc-prev", "Previous Violation"]]) {
+      C.menuItem("tools", id, label, {after, ...(checkable ? {checkable} : null), scope: "pcb"}); after = id;
+    }
     C.setChecked("drc-online", enabled);
     // Hover and click on markers in any pane: drc-markers.js writes the status-bar line and opens
     // the Violation inspector on a click (or, with the Altium-style preference, the popover).
     const paneOf = c => host.panes().find(p => p.canvas === c), M = () => globalThis.WaffleDRCMarkers;
     document.addEventListener("pointermove", e => {
       const p = e.target?.tagName === "CANVAS" && !e.buttons ? paneOf(e.target) : null, v = p ? markerAt(p, e.clientX, e.clientY) : null;
-      if (v !== hover) {hover = v; host.invalidate();}
+      if (v !== hover) { hover = v; host.invalidate(); }
       M()?.hovered?.(host, v, e);
-    }, {passive:true});
+    }, {passive: true});
     document.addEventListener("pointerleave", () => M()?.hovered?.(host, null), true);
     document.addEventListener("pointerdown", e => {
       if (e.defaultPrevented || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey) return;
       const p = paneOf(e.target), v = p && markerAt(p, e.clientX, e.clientY);
-      if (!v || host.tool() !== "select") {if (host.tool() === "select") M()?.clickedEmpty?.(host); return;}
+      if (!v || host.tool() !== "select") { if (host.tool() === "select") M()?.clickedEmpty?.(host); return; }
       if (p.active === false && !host.activatePane?.(p)) return;
       focused = v; M()?.lightShort?.(host, v); host.invalidate();
-      if (M()?.clicked?.(host, v)) {e.preventDefault(); e.stopPropagation();}
+      if (M()?.clicked?.(host, v)) { e.preventDefault(); e.stopPropagation(); }
     }, true);
   }
   C?.ready(attach);
-
-  return {toMessages, online, signature, reachOf, pick, run, check, checkNet, previewDrag, cancelDragPreview, refresh, setEnabled, enabled:() => enabled, budget:() => budget,
-    setBudget(ms) {budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) {checks = new WeakMap(); schedule();}},
-    // The checks selected changed outside the board (Preferences › Design Checks): check again, and
-    // the last batch result no longer answers for the board.
-    retype,
-    violations:docId => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? shown.get(docId) || EMPTY : EMPTY,
-    netWide:docId => {
-      const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId);
-      if (!d) return EMPTY;
-      return batchCurrent(d) ? netWideOf(d) : unwaived(d, checks.get(d)?.netWide || EMPTY);
-    },
-    // The last published findings, current or not (the PCB HUD): nothing is checked for them.
-    published(docId) {
-      const d = host?.docById?.(docId) || visibleBoards().find(x => x.id === docId);
-      return shown.get(docId) || (d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY);
-    },
-    waived:docId => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? waivedShown.get(docId) || EMPTY : EMPTY, focused:() => focused,
-    focus(v) {focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate();}, markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
+  const liveMap = (map, docId) => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? map.get(docId) || EMPTY : EMPTY;
+  return {toMessages, online, signature, reachOf, pick, run, check, checkNet, previewDrag, cancelDragPreview: restoreDrag, refresh, setEnabled, enabled: () => enabled, budget: () => budget,
+    setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) { checks = new WeakMap(); schedule(); } },
+    retype, violations: docId => liveMap(shown, docId), waived: docId => liveMap(waivedShown, docId),
+    netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); return !d ? EMPTY : batchCurrent(d) ? netWideOf(d) : unwaived(d, checks.get(d)?.netWide || EMPTY); },
+    published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),
+    focused: () => focused, focus(v) { focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate(); },
+    markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
 })();

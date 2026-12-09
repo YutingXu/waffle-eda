@@ -241,32 +241,17 @@ globalThis.WaffleTiming = (() => {
     for (const i of board?.items || []) { if (i.net) s.add(i.net); if (i.pinNets) for (const k in i.pinNets) if (i.pinNets[k]) s.add(i.pinNets[k]); }
     return [...s].sort();
   }
-  function pairList(board) { try { return Rl()?.diffPairs?.(board) || []; } catch { return []; } }
-
   // ------------------------------------------------------------------ delay groups
   // Matched Delays rules as length-tuning groups (length-tuning.js groups() hook).
   function extraGroups(board, out, memberOf, options = {}) {
-    if (!Rl()?.types?.matchedDelays) return out;
-    const pairs = pairList(board), pairOf = new Map();
-    for (const p of pairs) { pairOf.set(p.positive, p); pairOf.set(p.negative, p); }
-    const byRule = new Map(), rules = Rl().compiled(board,{project:options.project});
+    if (!Rl()?.matchedGroups) return out;
+    const rules = Rl().compiled(board, {project: options.project});
     if (!rules.byType.matchedDelays?.length) return out;
-    const resolve = Rl().resolver(board,{project:options.project,compiled:rules});
-    // hs-xsignals: rules scoped to xSignals are grouped per xSignal by xsignals.js (length-tuning.js groups()).
-    const xsIds = new Set(rules.byType.matchedDelays.filter(r => Rl().isXsScope?.(r)).map(r => r.id));
     const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(board);
-    for (const net of nets) {
-      const r = resolve("matchedDelays", {net, pairName: pairOf.get(net)?.name});
-      if (!r || xsIds.has(r.ruleId)) continue;
-      const k = r.ruleId || r.ruleName || "Matched delays";
-      if (!byRule.has(k)) byRule.set(k, {rule: r, nets: []});
-      byRule.get(k).nets.push(net);
-    }
-    for (const [k, {rule, nets}] of byRule) {
-      const inGroup = new Set(nets);
-      out.push({key: "delay:" + k, kind: "delay", name: rule.ruleName || "Matched delays", basis: "delay", delayTolerance: rule.tolerance ?? 5,
-        withinPair: !!rule.withinPair, pairDelayTolerance: rule.pairTolerance ?? 1, tolerance: 0.254, pairTolerance: 0.127,
-        members: nets.map(memberOf), pairs: pairs.filter(p => inGroup.has(p.positive) && inGroup.has(p.negative)), explicit: null, rule: true});
+    for (const g of Rl().matchedGroups(board, {compiled: rules, type: "matchedDelays", nets, project: options.project})) {
+      out.push({key: "delay:" + (g.ruleId || g.ruleName || "Matched delays"), kind: "delay", name: g.ruleName || "Matched delays",
+        basis: "delay", delayTolerance: g.tolerance ?? 5, withinPair: !!g.withinPair, pairDelayTolerance: g.pairTolerance ?? 1,
+        tolerance: 0.254, pairTolerance: 0.127, members: g.nets.map(memberOf), pairs: g.pairs, explicit: null, rule: true});
     }
     return out;
   }
@@ -337,75 +322,52 @@ globalThis.WaffleTiming = (() => {
     if (!rules?.length) return [];
     const E = L(), X = globalThis.WaffleXSignals;
     const {proj, idx, opts} = relContext(board, defs, o);
-    const nets = idx ? [...idx.groups.keys()].sort() : boardNets(board);
-    const pairOf = n => R?.pairOfNet?.get(n)?.name;
-    const netCache = o.timingMap || new Map();
-    const getNet = n => { if (!netCache.has(n)) netCache.set(n, netTiming(board, defs, n, opts)); return netCache.get(n); };
-    let xsAll = null;
+    let netsList = null, xsAll = o.xSignals || null;
+    const getNets = () => (netsList ??= idx ? [...idx.groups.keys()].sort() : boardNets(board));
     const getXsAll = () => (xsAll ??= X?.list ? X.list(board, idx?.parts, proj) : []);
-    const xsCache = o.xsTimingMap || new Map();
+    const pairOf = n => R?.pairOfNet?.get(n)?.name;
+    const netCache = o.timingMap || new Map(), xsCache = o.xsTimingMap || new Map();
+    const getNet = n => (netCache.has(n) || netCache.set(n, netTiming(board, defs, n, opts)), netCache.get(n));
     const getXs = x => {
       if (!xsCache.has(x.name)) {
         let r;
-        if (E?.xSignalLength) {
-          try { r = E.xSignalLength(board, defs, x, opts); } catch (e) { r = {unrouted: true, reason: e.message}; }
-        } else r = {unrouted: true, reason: "Length engine unavailable"};
+        if (E?.xSignalLength) { try { r = E.xSignalLength(board, defs, x, opts); } catch (e) { r = {unrouted: true, reason: e.message}; } }
+        else r = {unrouted: true, reason: "Length engine unavailable"};
         xsCache.set(x.name, r);
       }
       return xsCache.get(x.name);
     };
+    const scanSide = (isXs, fn) => {
+      if (isXs) for (const x of getXsAll()) fn(x, x.name, {kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name}, x.nets || []);
+      else for (const n of getNets()) fn(n, n, {kind: "net", name: n, net: n, pair: pairOf(n)}, [n]);
+    };
     const claimedNets = o.claimedNets || new Set(), claimedXs = o.claimedXs || new Set(), filterNets = o.filterNets || null, results = [];
     for (const r of rules) {
       const xs1 = isXsDep(r.scopePlan), xs2 = isXsDep(r.scope2Plan);
-      const side1Xs = xs1 || (xs2 && isAllScope(r.scope));
-      const side2Xs = xs2 || (xs1 && isAllScope(r.scope2));
-      const hits = [];
-      if (side1Xs) {
-        for (const x of getXsAll()) {
-          if (claimedXs.has(x.name)) continue;
-          if (!r.m1({kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name})) continue;
-          claimedXs.add(x.name);
-          if (!filterNets || (x.nets || []).some(n => filterNets.has(n))) hits.push(x);
-        }
-      } else {
-        for (const n of nets) {
-          if (claimedNets.has(n)) continue;
-          if (!r.m1({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
-          claimedNets.add(n);
-          if (!filterNets || filterNets.has(n)) hits.push(n);
-        }
-      }
+      const side1Xs = xs1 || (xs2 && isAllScope(r.scope)), side2Xs = xs2 || (xs1 && isAllScope(r.scope2));
+      const hits = [], claimed = side1Xs ? claimedXs : claimedNets;
+      scanSide(side1Xs, (item, key, subj, itemNets) => {
+        if (claimed.has(key) || !r.m1(subj)) return;
+        claimed.add(key);
+        if (!filterNets || itemNets.some(n => filterNets.has(n))) hits.push(item);
+      });
       if (!hits.length) continue;
       const refDelays = [];
-      if (side2Xs) {
-        for (const x of getXsAll()) {
-          if (!r.m2({kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name})) continue;
-          const m = getXs(x);
-          if (!m.unrouted) refDelays.push(m.delay);
-        }
-      } else {
-        for (const n of nets) {
-          if (!r.m2({kind: "net", name: n, net: n, pair: pairOf(n)})) continue;
-          const m = getNet(n);
-          if (m.length > EPS) refDelays.push(m.delay);
-        }
-      }
+      scanSide(side2Xs, (item, _key, subj) => {
+        if (!r.m2(subj)) return;
+        const m = side2Xs ? getXs(item) : getNet(item);
+        if (side2Xs ? !m.unrouted : m.length > EPS) refDelays.push(m.delay);
+      });
       const refDelay = aggregateRefDelay(refDelays, r.reference);
       if (refDelay == null) continue;
       const minOff = num(r.minOffset) ? r.minOffset : 0, maxOff = num(r.maxOffset) ? r.maxOffset : 0;
-      const lo = refDelay + minOff, hi = refDelay + maxOff;
-      const mid = (lo + hi) / 2, tol = Math.max(0, (hi - lo) / 2);
-      if (side1Xs) {
-        for (const x of hits) {
-          const m = getXs(x), xNets = m.nets?.length ? m.nets : x.nets || [];
-          if (filterNets && !xNets.some(n => filterNets.has(n))) continue;
-          results.push({kind: "xsignal", rule: r, x, nets: xNets, refDelay, minOff, maxOff, min: lo, max: hi, target: mid, tolerance: tol, timing: m});
-        }
-      } else {
-        for (const n of hits) {
-          const m = getNet(n);
-          results.push({kind: "net", rule: r, net: n, nets: [n], refDelay, minOff, maxOff, min: lo, max: hi, target: mid, tolerance: tol, timing: m});
-        }
+      const lo = refDelay + minOff, hi = refDelay + maxOff, mid = (lo + hi) / 2, tol = Math.max(0, (hi - lo) / 2);
+      for (const item of hits) {
+        const m = side1Xs ? getXs(item) : getNet(item);
+        const xNets = side1Xs ? (m.nets?.length ? m.nets : item.nets || []) : [item];
+        if (side1Xs && filterNets && !xNets.some(n => filterNets.has(n))) continue;
+        results.push({kind: side1Xs ? "xsignal" : "net", rule: r, ...(side1Xs ? {x: item} : {net: item}), nets: xNets,
+          refDelay, minOff, maxOff, min: lo, max: hi, target: mid, tolerance: tol, timing: m});
       }
     }
     return results;
@@ -563,12 +525,11 @@ globalThis.WaffleTiming = (() => {
   function drc(doc, defs, {R, active, flag, notes, routingIndex, project, filterNets}) {
     const proj = project || null;
     const options = {routingIndex: routingIndex ?? L()?.routingIndex?.(doc, defs, {project: proj}) ?? null, project: proj};
-    const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc);
-    const timing = new Map(), t = n => {if (!timing.has(n)) timing.set(n, netTiming(doc, defs, n, options)); return timing.get(n);};
-    const fmt = v => v.toFixed(1) + " ps";
-    const pairOf = n => R.pairOfNet?.get(n)?.name;
-    if (active("delay")) for (const net of nets) {
-      if (filterNets && !filterNets.has(net)) continue;
+    let netsList = null;
+    const getNets = () => (netsList ??= options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc));
+    const timing = new Map(), t = n => (timing.has(n) || timing.set(n, netTiming(doc, defs, n, options)), timing.get(n));
+    const fmt = v => v.toFixed(1) + " ps", pairOf = n => R.pairOfNet?.get(n)?.name;
+    if (active("delay")) for (const net of (filterNets || getNets())) {
       const r = R.first("delay", {kind:"net",name:net,net, pair: pairOf(net)});
       if (!r) continue;
       const x = t(net);
@@ -578,35 +539,24 @@ globalThis.WaffleTiming = (() => {
         delay: {actual: x.delay, required: low ? r.min : r.max, limit: low ? "min" : "max"}, unit: "ps", at: x.at});
     }
     if (active("matchedDelays")) {
-      const groups = new Map();
-      for (const net of nets) {
-        const pair = pairOf(net), i = R.byType.matchedDelays.findIndex(r => r.m1({kind:"net",name:net,net,pair}));
-        if (i < 0) continue;
-        const r = R.byType.matchedDelays[i];
-        if (!groups.has(r.id)) groups.set(r.id, {r, nets: []});
-        groups.get(r.id).nets.push(net);
-      }
-      for (const {r, nets: list} of groups.values()) {
+      for (const g of Rl().matchedGroups(doc, {compiled: R, type: "matchedDelays", nets: getNets(), project: proj})) {
+        const list = g.nets;
         if (filterNets && !list.some(n => filterNets.has(n))) continue;
         const routed = list.filter(n => t(n).length > EPS);
         if (!routed.length) continue;
-        const target = Math.max(...routed.map(n => t(n).delay));
+        const r = R.byType.matchedDelays.find(x => x.id === g.ruleId), target = Math.max(...routed.map(n => t(n).delay));
         for (const n of routed) {
           if (filterNets && !filterNets.has(n)) continue;
           const x = t(n);
           if (target - x.delay > r.tolerance + EPS) flag(r, {id: x.id, net: n, title: "Net " + n + " against slowest " + fmt(target), what: "Delay",
             detail: "Delay " + fmt(x.delay) + " < " + fmt(target - r.tolerance) + " (target " + fmt(target) + ")", delay: {actual: x.delay, required: target - r.tolerance, target, limit: "min"}, unit: "ps", at: x.at});
         }
-        if (r.withinPair) {
-          const inGroup = new Set(list);
-          for (const p of R.pairs?.values?.() || []) {
-            if (!inGroup.has(p.positive) || !inGroup.has(p.negative)) continue;
-            if (filterNets && !filterNets.has(p.positive) && !filterNets.has(p.negative)) continue;
-            const a = t(p.positive), b = t(p.negative), skew = Math.abs(a.delay - b.delay);
-            if (a.length > EPS && b.length > EPS && skew > r.pairTolerance + EPS) flag(r, {id: a.id || b.id, title: "Differential pair " + p.name + " (" + p.positive + " / " + p.negative + ")",
-              what: "Phase skew", detail: "Intra-pair skew " + skew.toFixed(2) + " ps > " + fmt(r.pairTolerance), delay: {actual: skew, required: r.pairTolerance, limit: "max"}, unit: "ps", at: a.at || b.at,
-              subject: {nets: [p.positive, p.negative].filter(Boolean)}});
-          }
+        if (r.withinPair) for (const p of g.pairs) {
+          if (filterNets && !filterNets.has(p.positive) && !filterNets.has(p.negative)) continue;
+          const a = t(p.positive), b = t(p.negative), skew = Math.abs(a.delay - b.delay);
+          if (a.length > EPS && b.length > EPS && skew > r.pairTolerance + EPS) flag(r, {id: a.id || b.id, title: "Differential pair " + p.name + " (" + p.positive + " / " + p.negative + ")",
+            what: "Phase skew", detail: "Intra-pair skew " + skew.toFixed(2) + " ps > " + fmt(r.pairTolerance), delay: {actual: skew, required: r.pairTolerance, limit: "max"}, unit: "ps", at: a.at || b.at,
+            subject: {nets: [p.positive, p.negative].filter(Boolean)}});
         }
       }
     }
@@ -710,27 +660,22 @@ globalThis.WaffleTiming = (() => {
   }
   function overlay(d, map, liveNow) {
     return (ctx, {scale}) => {
-      const px = 1 / scale;
+      const px = 1 / scale, hidden = host.hiddenLayers?.();
+      const strokeCased = (w, color, draw) => {
+        ctx.globalAlpha = .55; ctx.strokeStyle = "#000"; ctx.lineWidth = Math.max(w, 3.5 * px); draw();
+        ctx.globalAlpha = .92; ctx.strokeStyle = color; ctx.lineWidth = Math.max(w - 2 * px, 2 * px); draw();
+      };
       ctx.save();
       ctx.lineCap = "round"; ctx.lineJoin = "round";
-      const hidden = host.hiddenLayers?.();
-      if (map && map.size) {
-        // A dark casing keeps the colour readable over any layer colour.
-        for (const g of paths(d, map).values()) {
-          if (hidden?.has?.(g.layer)) continue;
-          ctx.globalAlpha = .55; ctx.strokeStyle = "#000"; ctx.lineWidth = Math.max(g.width, 3.5 * px); strokeLines(ctx, g);
-          ctx.globalAlpha = .92; ctx.strokeStyle = COLORS[g.state] || COLORS.ok; ctx.lineWidth = Math.max(g.width - 2 * px, 2 * px); strokeLines(ctx, g);
-        }
+      if (map?.size) for (const g of paths(d, map).values()) {
+        if (!hidden?.has?.(g.layer)) strokeCased(g.width, COLORS[g.state] || COLORS.ok, () => strokeLines(ctx, g));
       }
       // The track being routed or tuned, in the colour it would have now.
-      if (liveNow?.state && liveNow.preview?.length) {
-        for (const p of liveNow.preview) {
-          if (!p.points || p.points.length < 2) continue;
-          ctx.beginPath(); ctx.moveTo(p.points[0][0], p.points[0][1]);
-          for (let n = 1; n < p.points.length; n++) ctx.lineTo(p.points[n][0], p.points[n][1]);
-          ctx.globalAlpha = .55; ctx.strokeStyle = "#000"; ctx.lineWidth = Math.max(p.width || .15, 3.5 * px); ctx.stroke();
-          ctx.globalAlpha = .92; ctx.strokeStyle = COLORS[liveNow.state]; ctx.lineWidth = Math.max((p.width || .15) - 2 * px, 2 * px); ctx.stroke();
-        }
+      if (liveNow?.state && liveNow.preview?.length) for (const p of liveNow.preview) {
+        if (!p.points || p.points.length < 2) continue;
+        ctx.beginPath(); ctx.moveTo(p.points[0][0], p.points[0][1]);
+        for (let n = 1; n < p.points.length; n++) ctx.lineTo(p.points[n][0], p.points[n][1]);
+        strokeCased(p.width || .15, COLORS[liveNow.state], () => ctx.stroke());
       }
       ctx.restore();
     };

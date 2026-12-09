@@ -1295,18 +1295,23 @@ globalThis.WaffleRules = (() => {
   const XS_SCOPE=r=>hasXsDep(r?.scopePlan)||hasXsDep(r?.scope2Plan);
   function matchedGroups(board,options={}){
     const R=options.compiled??(options.rules!=null?compile(migrate(options.rules),{doc:board,project:options.project,explicit:true}):compiledRules(board,{project:options.project}));
-    if(!R.byType.matchedLengths.length)return [];
+    const type=options.type||"matchedLengths",rulesList=R.byType[type]||[];
+    if(!rulesList.length)return [];
     const nets=options.nets?[...options.nets]:boardNets(board,R.set,options.boardNames);
-    const groups=R.byType.matchedLengths.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
+    const cache=R._matchedCache??=new Map(),cKey=type+"|"+(options.nets?"N":"B"),hit=cache.get(cKey);
+    if(hit&&hit.nets.length===nets.length&&hit.nets.every((n,i)=>n===nets[i]))return hit.groups;
+    const groups=rulesList.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
     for(const net of nets){
-      const o={...netSubject(net),pair:R.pairOfNet.get(net)?.name},i=R.byType.matchedLengths.findIndex(r=>!XS_SCOPE(r)&&r.m1(o));/* hs-xsignals: xSignal-scoped rules match xSignals (xsignals.js) */
+      const o={...netSubject(net),pair:R.pairOfNet.get(net)?.name},i=rulesList.findIndex(r=>!XS_SCOPE(r)&&r.m1(o));/* hs-xsignals: xSignal-scoped rules match xSignals (xsignals.js) */
       if(i>=0)groups[i].nets.push(net);
     }
     for(const g of groups){
       g.nets.sort(cmp);const inGroup=new Set(g.nets);
       g.pairs=[...R.pairs.values()].filter(p=>inGroup.has(p.positive)&&inGroup.has(p.negative)).map(p=>({...p}));
     }
-    return groups.filter(g=>g.nets.length);
+    const out=groups.filter(g=>g.nets.length);
+    cache.set(cKey,{nets,groups:out});
+    return out;
   }
   function boardNets(board,set,indexed){
     const names=new Set(indexed);
@@ -2062,29 +2067,47 @@ globalThis.WaffleRules = (() => {
     return out;
   }
   // Which net(s) a board's items and DRC violations belong to: shared by net-scoped DRC and incremental cache updates.
+  function updateNetIndex(idx,objects){if(idx&&objects?.size)for(const [id,o] of objects)idx.file(id,o.now?o.live:null);return idx;}
   function itemNetIndex(doc){
-    const byId=new Map(),partPinNet=new Map(),netsOf=globalThis.WaffleEditSummary?.netsOf;
-    for(const i of doc?.items||[]){
-      if(!i?.id)continue;
-      if(i.kind==="part"){
-        byId.set(i.id,null);
-        const ref=i.ref||i.id;
-        for(const [pin,net] of Object.entries(i.pinNets||{}))if(net)partPinNet.set(ref+"."+pin,net);
-      }else{
-        const net=netsOf?netsOf(i)[0]:i.net;
-        if(net)byId.set(i.id,net);
+    const byId=new Map(),partPinNet=new Map(),itemsByNet=new Map(),unassigned=new Set(),parts=new Set(),meta=new Map(),rank=new Map(),netsOf=globalThis.WaffleEditSummary?.netsOf;
+    let nextRank=0;
+    const touch=(n,i,add)=>{if(add)(itemsByNet.get(n)||itemsByNet.set(n,new Set()).get(n)).add(i);else{const s=itemsByNet.get(n);if(s){s.delete(i);if(!s.size)itemsByNet.delete(n);}}};
+    const file=(id,item)=>{
+      const old=meta.get(id),r=old?old.rank:nextRank++;
+      if(old){
+        byId.delete(id);rank.delete(id);meta.delete(id);
+        if(old.part){parts.delete(old.item);for(const [p,n] of old.pins){if(partPinNet.get(old.ref+"."+p)===n)partPinNet.delete(old.ref+"."+p);touch(n,old.item,0);}}
+        else if(old.net)touch(old.net,old.item,0);else unassigned.delete(old.item);
       }
-    }
-    return {byId,partPinNet};
+      if(!item)return;
+      rank.set(id,r);
+      if(item.kind==="part"){
+        byId.set(id,null);parts.add(item);
+        const ref=item.ref||id,pins=[];
+        for(const [p,n] of Object.entries(item.pinNets||{}))if(n){pins.push([p,n]);partPinNet.set(ref+"."+p,n);touch(n,item,1);}
+        meta.set(id,{item,part:1,ref,pins,rank:r});
+      }else{
+        const net=netsOf?netsOf(item)[0]:item.net;
+        if(net){byId.set(id,net);touch(net,item,1);}else unassigned.add(item);
+        meta.set(id,{item,part:0,net:net||"",rank:r});
+      }
+    };
+    for(const i of doc?.items||[])if(i?.id)file(i.id,i);
+    const idx={byId,partPinNet,itemsByNet,unassigned,parts,rank,file,update:o=>updateNetIndex(idx,o)};
+    return idx;
   }
   function violationNets(v,index,compiled,xsignals){
-    const out=[];
-    if(!v)return out;
-    const add=n=>{if(n&&!out.includes(n))out.push(n);};
+    if(!v)return [];
+    if(v.net&&!v.xSignal&&!v.otherId&&!v.subject?.nets&&v.what!=="Intra-pair skew"&&v.what!=="Phase skew"){
+      const idNet=v.id&&index?.byId?.get?.(v.id);
+      if(!idNet||idNet===v.net)return [v.net];
+    }
+    const out=[],add=n=>{if(n&&!out.includes(n))out.push(n);};
     add(v.net);
     if(Array.isArray(v.subject?.nets))for(const n of v.subject.nets)add(n);
     if(v.xSignal){
-      const x=xsignals?.find?.(s=>s.name===v.xSignal);
+      const xs=typeof xsignals==="function"?xsignals():xsignals;
+      const x=xs?.find?.(s=>s.name===v.xSignal);
       if(x?.nets)for(const n of x.nets)add(n);
       const xm=/\((.+?)\)$/.exec(v.title||"");
       if(xm)for(const part of xm[1].split(" → "))add(part.trim());
@@ -2108,76 +2131,65 @@ globalThis.WaffleRules = (() => {
   function expandNetClosure(doc,defs,compiled,rawNets,options={}){
     const expanded=new Set();
     for(const n of rawNets||[])if(n)expanded.add(n);
-    if(!expanded.size)return expanded;
-    const R=compiled,T=globalThis.WaffleTiming,X=globalThis.WaffleXSignals,L=globalThis.WaffleLength;
-    const hasMatch=R.byType.matchedLengths.length||R.byType.matchedDelays.length||R.byType.relativeDelay.length||R.pairs.size;
+    const wrap=evalNets=>options.withRefs?{checkedNets:expanded,evalNets}:expanded;
+    const R=compiled,hasML=R.byType.matchedLengths.length>0,hasMD=R.byType.matchedDelays.length>0,hasRD=R.byType.relativeDelay.length>0;
     const hasXs=[...NET_TIMING_RULES].some(t=>R.byType[t].some(XS_SCOPE));
-    if(!hasMatch&&!hasXs)return expanded;
-    const names=options.boardNames??boardNets(doc,R.set);
-    const pairOf=n=>R.pairOfNet?.get?.(n)?.name;
-    let routingIndex,xsList,xsGroups;
-    const getXs=()=>{if(!xsList&&X?.list){routingIndex??=L?.routingIndex?.(doc,defs,{project:options.project});xsList=X.list(doc,routingIndex?.parts,options.project)||[];}return xsList||[];};
-    const getXsGroups=()=>{if(!xsGroups&&X?.ruleGroups){routingIndex??=L?.routingIndex?.(doc,defs,{project:options.project});xsGroups=X.ruleGroups(doc,R,routingIndex?.parts,options.project)||[];}return xsGroups||[];};
-    const mlGroups=R.byType.matchedLengths.some(r=>!XS_SCOPE(r))?matchedGroups(doc,{compiled:R,boardNames:names}):[];
-    const mdGroups=[];
-    if(R.byType.matchedDelays.some(r=>!XS_SCOPE(r))){
-      const byRule=new Map();
-      for(const net of names){
-        const i=R.byType.matchedDelays.findIndex(r=>!XS_SCOPE(r)&&r.m1({kind:"net",name:net,net,pair:pairOf(net)}));
-        if(i<0)continue;
-        const r=R.byType.matchedDelays[i];
-        let g=byRule.get(r.id);if(!g)byRule.set(r.id,g=[]);
-        g.push(net);
-      }
-      mdGroups.push(...byRule.values());
-    }
+    if(!expanded.size||(!hasML&&!hasMD&&!hasRD&&!R.pairs.size&&!hasXs))return wrap(expanded);
+    const X=globalThis.WaffleXSignals,L=globalThis.WaffleLength,xsView=globalThis.WaffleSignals?.xsView?.(doc,options.project),mayHaveXs=!xsView||xsView.xSignals.length>0;
+    let namesList=options.boardNames?[...options.boardNames]:null,routingIndex,xsList,xsGroups;
+    const getNames=()=>namesList??=boardNets(doc,R.set,options.netIndex?.itemsByNet?.keys());
+    const getParts=()=>options.netIndex?.parts?(routingIndex??={parts:new Map([...options.netIndex.parts].filter(p=>p.ref).map(p=>[p.ref,p]))}).parts:(routingIndex??=L?.routingIndex?.(doc,defs,{project:options.project}))?.parts;
+    const getXs=()=>xsList??=(mayHaveXs&&X?.list?.(doc,getParts(),options.project)||[]);
+    const getXsGroups=()=>xsGroups??=(mayHaveXs&&X?.ruleGroups?.(doc,R,getParts(),options.project)||[]);
+    const groupNets=["matchedLengths","matchedDelays"].flatMap(type=>R.byType[type].some(r=>!XS_SCOPE(r))?matchedGroups(doc,{compiled:R,type,boardNames:getNames()}):[]);
+    const matchSide=(isXs,m,xsAll,set)=>{
+      const all=[];let hit=false;
+      if(isXs){for(const x of xsAll)if(m({kind:"signal",name:x.name,net:x.nets?.[0]||"",xSignal:x.name})){all.push(...(x.nets||[]));hit||=(x.nets||[]).some(n=>set.has(n));}}
+      else for(const n of getNames())if(m({kind:"net",name:n,net:n,pair:R.pairOfNet?.get?.(n)?.name})){all.push(n);hit||=set.has(n);}
+      return {hit,all};
+    };
+    const relMeta=hasRD?R.byType.relativeDelay.map(r=>{const xs1=hasXsDep(r.scopePlan),xs2=hasXsDep(r.scope2Plan);return {r,side1Xs:xs1||(xs2&&allScope(r.scope)),side2Xs:xs2||(xs1&&allScope(r.scope2))};}):[];
+    const xsAll=relMeta.some(m=>m.side1Xs||m.side2Xs)?getXs():null;
     let changed=true;
     for(let pass=0;pass<4&&changed;pass++){
       changed=false;
       const add=n=>{if(n&&!expanded.has(n)){expanded.add(n);changed=true;}};
       for(const p of R.pairs.values())if(expanded.has(p.positive)||expanded.has(p.negative)){add(p.positive);add(p.negative);}
-      for(const g of mlGroups)if(g.nets.some(n=>expanded.has(n)))for(const n of g.nets)add(n);
-      for(const g of mdGroups)if(g.some(n=>expanded.has(n)))for(const n of g)add(n);
-      for(const r of R.byType.relativeDelay){
-        const xs2=T?.isXsDep?isXsDep(r.scope2Plan):hasXsDep(r.scope2Plan),xs1=hasXsDep(r.scopePlan);
-        const side2Xs=xs2||(xs1&&allScope(r.scope2)),side1Xs=xs1||(xs2&&allScope(r.scope));
-        const matchSide=(isXs,m,xsList)=>{
-          const hit=[],all=[];
-          if(isXs){for(const x of xsList)if(m({kind:"signal",name:x.name,net:x.nets?.[0]||"",xSignal:x.name})){all.push(...(x.nets||[]));if((x.nets||[]).some(n=>expanded.has(n)))hit.push(x);}}
-          else{for(const n of names)if(m({kind:"net",name:n,net:n,pair:pairOf(n)})){all.push(n);if(expanded.has(n))hit.push(n);}}
-          return {hit:hit.length>0,all};
-        };
-        const xsAll=side1Xs||side2Xs?getXs():null;
-        const s2=matchSide(side2Xs,r.m2,xsAll);
-        let s1=options.refs?matchSide(side1Xs,r.m1,xsAll):null;
-        if(s2.hit){if(!s1)s1=matchSide(side1Xs,r.m1,xsAll);for(const n of s1.all)add(n);for(const n of s2.all)add(n);}
-        else if(options.refs&&s1?.hit){for(const n of s2.all)add(n);}
+      for(const g of groupNets)if(g.nets.some(n=>expanded.has(n)))for(const n of g.nets)add(n);
+      for(const {r,side1Xs,side2Xs} of relMeta){
+        const s2=matchSide(side2Xs,r.m2,xsAll,expanded),s1=options.refs?matchSide(side1Xs,r.m1,xsAll,expanded):null;
+        if(s2.hit){for(const n of (s1??matchSide(side1Xs,r.m1,xsAll,expanded)).all)add(n);for(const n of s2.all)add(n);}
+        else if(options.refs&&s1?.hit)for(const n of s2.all)add(n);
       }
-      if(hasXs||R.byType.matchedLengths.length){
+      if(mayHaveXs&&(hasXs||hasML)){
         for(const x of getXs())if((x.nets||[]).some(n=>expanded.has(n)))for(const n of x.nets||[])add(n);
-        for(const g of getXsGroups()){
-          if(g.members?.some(m=>(m.xs?.nets||m.nets||[]).some(n=>expanded.has(n))))
-            for(const m of g.members)for(const n of (m.xs?.nets||m.nets||[]))add(n);
-        }
+        for(const g of getXsGroups())if(g.members?.some(m=>(m.xs?.nets||m.nets||[]).some(n=>expanded.has(n))))
+          for(const m of g.members)for(const n of (m.xs?.nets||m.nets||[]))add(n);
       }
     }
-    return expanded;
+    if(!options.withRefs)return expanded;
+    const refNets=new Set(expanded);
+    for(const {r,side1Xs,side2Xs} of relMeta)if(matchSide(side1Xs,r.m1,xsAll,expanded).hit)for(const n of matchSide(side2Xs,r.m2,xsAll,expanded).all)if(n)refNets.add(n);
+    return {checkedNets:expanded,evalNets:refNets.size>expanded.size?refNets:expanded};
   }
-  function netSubDocument(doc,defs,netSet,{keepUnassigned=false}={}){
-    const items=[],readDef=globalThis.WafflePCBAppearance?.readDefinition;
-    for(const i of doc?.items||[]){
-      if(!i)continue;
-      if(i.kind==="part"){
-        const kept={},pn=i.pinNets;
-        let hit=false;
-        if(pn)for(const [k,v] of Object.entries(pn))if(v&&netSet.has(v)){kept[k]=v;hit=true;}
-        const def=readDef?.(defs,i.def,doc,i)??defs?.get?.(i.def);
-        const pads=(A.resolveFootprint?A.resolveFootprint(def,i):def?.footprint)?.pads||[];
-        if(!hit)hit=pads.some(p=>p.net&&netSet.has(p.net));
-        if(keepUnassigned&&!hit)hit=pads.some(p=>!p.net&&!(pn&&pn[p.number]));
-        if(hit)items.push(pn&&!keepUnassigned?{...i,pinNets:kept}:i);
-      }else if((i.net&&netSet.has(i.net))||(keepUnassigned&&!i.net))items.push(i);
-    }
+  function netSubDocument(doc,defs,netSet,{keepUnassigned=false,netIndex=null}={}){
+    const readDef=globalThis.WafflePCBAppearance?.readDefinition,seen=netIndex?.itemsByNet?new Set():null,items=[];
+    const filterPart=i=>{
+      const kept={},pn=i.pinNets;let hit=false;
+      if(pn)for(const [k,v] of Object.entries(pn))if(v&&netSet.has(v)){kept[k]=v;hit=true;}
+      if(!hit){
+        const def=readDef?.(defs,i.def,doc,i)??defs?.get?.(i.def),pads=(A.resolveFootprint?A.resolveFootprint(def,i):def?.footprint)?.pads||[];
+        hit=pads.some(p=>p.net&&netSet.has(p.net))||(keepUnassigned&&pads.some(p=>!p.net&&!(pn&&pn[p.number])));
+      }
+      return hit?(pn&&!keepUnassigned?{...i,pinNets:kept}:i):null;
+    };
+    const push=i=>{if(!i||seen?.has(i))return;seen?.add(i);const out=i.kind==="part"?filterPart(i):i;if(out)items.push(out);};
+    if(seen){
+      for(const net of netSet)for(const i of netIndex.itemsByNet.get(net)||[])push(i);
+      if(keepUnassigned){for(const i of netIndex.unassigned||[])push(i);for(const i of netIndex.parts||[])push(i);}
+      else if(defs?.size)for(const d of defs.values())if(d?.footprint?.pads?.some(p=>p.net&&netSet.has(p.net))){for(const i of netIndex.parts||[])push(i);break;}
+      if(netIndex.rank&&items.length>1)items.sort((a,b)=>(netIndex.rank.get(a.id)??Infinity)-(netIndex.rank.get(b.id)??Infinity));
+    }else for(const i of doc?.items||[])if(i&&(i.kind==="part"||(i.net&&netSet.has(i.net))||(keepUnassigned&&!i.net)))push(i);
     return {...doc,items};
   }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
@@ -2199,8 +2211,9 @@ globalThis.WaffleRules = (() => {
     const active=t=>(!only||only.has(t))&&R.byType[t].length>0;
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],stats={candidates:0};
     if(excluded?.length&&mode==="batch")notes.push("Using the board's batch check selection (Design › Rules › Check Selection).");
-    let netIdx=null,xsAll=null;
-    const hasFilterHit=v=>!netSet||violationNets(v,netIdx??=itemNetIndex(scopeDoc),R,xsAll??=globalThis.WaffleXSignals?.list?.(scopeDoc,undefined,options.project)).some(n=>netSet.has(n));
+    let netIdx=options.netIndex??null,xsAll=null;
+    const getXsAll=()=>xsAll??=globalThis.WaffleXSignals?.list?.(scopeDoc,undefined,options.project)||[];
+    const hasFilterHit=v=>!netSet||violationNets(v,v.net&&!v.xSignal&&!v.otherId&&!v.subject?.nets?null:(netIdx??=itemNetIndex(scopeDoc)),R,v.xSignal?getXsAll:null).some(n=>netSet.has(n));
     function flag(r,v){
       if(netSet&&!hasFilterHit(v))return;
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
@@ -2208,7 +2221,7 @@ globalThis.WaffleRules = (() => {
     }
     R.measurementIssues.clear();
     let netDoc=null;
-    const getNetDoc=()=>netDoc??=netSubDocument(doc,defs,netSet,{keepUnassigned:active("unrouted")});
+    const getNetDoc=()=>netDoc??=netSubDocument(doc,defs,netSet,{keepUnassigned:active("unrouted"),netIndex:options.netIndex});
     const pureNetWide=!!netSet&&ORDER.every(t=>!active(t)||NET_SCOPED_SET.has(t));
     const extractDoc=pureNetWide&&!options.geo?getNetDoc():doc;
     const geo=options.geo??extract(extractDoc,defs,(options.padSlots||active("sameNetClearance")) ? {padSlots:true} : undefined);
@@ -4621,7 +4634,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit}};

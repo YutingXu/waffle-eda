@@ -49,11 +49,10 @@ globalThis.WaffleDRC = (() => {
       return result;
     }
     const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
-    const netIdx = netSet ? R().itemNetIndex(doc) : null;
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
-    let byId, count = 0;
+    let netIdx = options.netIndex ?? null, byId, count = 0;
     const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, onViolation(v) {
-      if (netSet && !R().violationNets(v, netIdx).some(n => netSet.has(n))) return;
+      if (netSet && !R().violationNets(v, netIdx ??= R().itemNetIndex(doc)).some(n => netSet.has(n))) return;
       byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
       const rule = byId.get(v.ruleId);
       if (!rule) return;
