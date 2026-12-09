@@ -329,7 +329,7 @@ globalThis.WafflePartInspector = (() => {
       // grid read-only, so BOM fields are visible while placing, and Edit on Sheet cross-probes.
       const slot = document.createDocumentFragment(), titled = () => "Parameters (" + paramNames(part, def).length + ")";
       ui.disclosure(slot, titled(), body => paramGrid(body, part, def, ctx));
-      const params = slot.firstElementChild;
+      const params = /** @type {HTMLElement & {_retitle?: (title: string) => void}} */ (slot.firstElementChild);
       params.classList.add("part-params");
       if (group("Parameters", params) !== params) section.append(params);
       next.push(() => {

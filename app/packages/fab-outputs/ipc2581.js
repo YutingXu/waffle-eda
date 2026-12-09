@@ -558,7 +558,7 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- rigid-flex zones and bend areas (Rev C)
     const zoneXML = [], bendXML = [];
     if (revC && rf && (rf.split || rf.bends.length > 0)) {
-      const stackupNameById = new Map([["main", "PRIMARY"], ...subStackups.map(s => [s.id, s.name])]);
+      const stackupNameById = new Map([["main", "PRIMARY"], ...subStackups.map(s => /** @type {[string, string]} */ ([s.id, s.name]))]);
       const hasPrimary = stackRows.length > 0;
       const usedZoneNames = new Set(), usedBendNames = new Set();
       const uniqueLabel = (set, raw, fallback) => {

@@ -8,7 +8,7 @@ globalThis.WaffleSCH = (() => {
     return R.dxpTicks(numeric(r[key]), numeric(r[key + "_FRAC"]));
   }
   const at = (r,stem="LOCATION") => [mm(r,stem+".X"),-mm(r,stem+".Y")];
-  const xy = ([x,y]) => ({x,y});
+  const xy = (/** @type {readonly number[]} */ [x,y]) => ({x,y});
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
   const KINDS = R.COMPONENT_KIND_FROM_CODE;

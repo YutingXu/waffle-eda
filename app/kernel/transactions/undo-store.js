@@ -177,7 +177,7 @@ globalThis.WaffleUndoStore = (() => {
   // every record of the log, the Redo states and the alternate branches; drop(recs) takes records of the
   // Redo states or branches that are no longer retained out (the log's own leave through logReleases).
   // The log's part is kept (logHeld); the Redo states and branches, usually none, are counted here.
-  const coppersIn = recs => { let l = NO_COPPER; for (const r of recs) { const c = coppersOf(r); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
+  const coppersIn = recs => { let l = /** @type {any[]} */ (NO_COPPER); for (const r of recs) { const c = coppersOf(r); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
   function copperHeld() {
     const E = P();
     if (!E?.copperRunSizes) return {bytes: 0, drop() {}};

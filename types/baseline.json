@@ -378,9 +378,6 @@
       "TS2339": 1,
       "TS2556": 1
     },
-    "app/packages/drawings/drawing.js": {
-      "TS2339": 2
-    },
     "app/packages/import-export-eagle-easyeda/import-eagle.js": {
       "TS2345": 5,
       "TS2554": 1,
@@ -405,10 +402,6 @@
     "app/packages/import-export-altium/pcb-import.js": {
       "TS2345": 2,
       "why": "Items built as plain objects (kind widens to string) and a {} record filled later."
-    },
-    "app/packages/import-export-altium/sch-import.js": {
-      "TS2345": 8,
-      "why": "Point helpers destructure [x, y] (inferred as a 2-tuple, callers pass number[]) and parts extended after creation (refAt, schPaint...)."
     },
     "app/packages/import-export-altium/sch-patch.js": {
       "TS2345": 1
@@ -480,9 +473,6 @@
       "TS2345": 2,
       "TS2739": 1,
       "why": "Items built as plain objects (kind widens to string) and Waffle.instantiate's widened result."
-    },
-    "app/packages/schematic-authoring/sch-appearance.js": {
-      "TS2345": 1
     },
     "app/packages/schematic-authoring/sch-author.js": {
       "TS2339": 1,

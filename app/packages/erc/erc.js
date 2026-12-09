@@ -77,13 +77,13 @@ globalThis.WaffleERC = (() => {
   const entryMatrixType = io => ENTRY_IN + (IO_OFFSET[A.offsheetIO(io)] ?? 3);
   const portMatrixType = io => PORT_IN + (IO_OFFSET[A.offsheetIO(io)] ?? 3);
   // Altium-style connection matrix across pins, sheet entries and ports. Unlisted pairs are not reported.
-  const MATRIX = {
+  const MATRIX = /** @type {Record<string, string>} */ ({
     [pairKey(OUT, OUT)]:"Error", [pairKey(OUT, OC)]:"Error", [pairKey(OUT, OE)]:"Error", [pairKey(OUT, PWR)]:"Error",
     [pairKey(OC, OE)]:"Error", [pairKey(OC, PWR)]:"Warning", [pairKey(OE, PWR)]:"Warning",
     [pairKey(IO, OC)]:"Warning", [pairKey(IO, OE)]:"Warning", [pairKey(HIZ, OUT)]:"Warning",
     ...Object.fromEntries([ENTRY_OUT, PORT_IN].flatMap(d => [[OUT,"Error"],[OC,"Error"],[OE,"Error"],[PWR,"Error"],[HIZ,"Warning"],[d,"Error"]].map(([o,lvl]) => [pairKey(o,d),lvl]))),
     [pairKey(ENTRY_OUT, PORT_IN)]:"Error", [pairKey(PORT_OUT, PORT_OUT)]:"Error"
-  };
+  });
   const typeNames = {input:IN, in:IN, io:IO, "i/o":IO, bidirectional:IO, bidi:IO, output:OUT, out:OUT,
     "open collector":OC, opencollector:OC, "open-collector":OC, passive:PASSIVE, hiz:HIZ, tristate:HIZ, "tri-state":HIZ,
     "open emitter":OE, openemitter:OE, "open-emitter":OE, power:PWR};

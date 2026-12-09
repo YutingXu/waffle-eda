@@ -2230,7 +2230,8 @@ globalThis.WaffleRules = (() => {
       compiled=options.compiled??compile(set,{doc:scopeDoc,defs,project:options.project,explicit:rules!==source,...(options.store&&{store:options.store})});
     let R=compiled;
     const rawNetFilter=options.netFilter?new Set([...options.netFilter].filter(Boolean)):null;
-    const netSet=rawNetFilter?(options.expandNets===false?rawNetFilter:expandNetClosure(scopeDoc,defs,compiled,rawNetFilter,options)):null;
+    // check() is never asked withRefs, so the closure is the set itself.
+    const netSet=/** @type {Set<string>} */ (rawNetFilter?(options.expandNets===false?rawNetFilter:expandNetClosure(scopeDoc,defs,compiled,rawNetFilter,options)):null);
     const NET_SKIP=new Set(["silkToSilk","silkToMask","componentHeight","componentClearance","dfaSpacing","modifiedPolygon","solderMaskSliver","fabricationTestpoint","assemblyTestpoint"]);
     const baseTypes=options.types??(netSet?ORDER.filter(t=>!NET_SKIP.has(t)):ORDER);
     const mode=checkMode(options),excluded=scopeDoc.ruleCheckSelection?.[mode],

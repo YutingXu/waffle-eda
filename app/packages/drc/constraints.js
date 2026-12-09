@@ -989,7 +989,7 @@ globalThis.WaffleConstraints = (() => {
       const f = String(a.filter || "").toLowerCase();
       let rows = M.rows(tab).filter(r => !f || String(r.name).toLowerCase().includes(f));
       const cols = COLUMNS[tab];
-      let items = rows.map(r => { const m = M.metrics(tab, r); m.heavy?.(); const o = {name: r.name, ...(r.key !== r.name ? {key: r.key} : {}), status: m.status}; for (const c of cols) if (c.key !== "name" && c.key !== "status") { const v = m.cells[c.key] ?? r[c.key]; if (v != null && v !== "") o[c.key] = typeof v === "number" ? r4(v) : v; } if (m.fails.size) o.failing = [...m.fails]; return o; });
+      let items = rows.map(r => { const m = M.metrics(tab, r); m.heavy?.(); const o = /** @type {Record<string, any>} */ ({name: r.name, ...(r.key !== r.name ? {key: r.key} : {}), status: m.status}); for (const c of cols) if (c.key !== "name" && c.key !== "status") { const v = m.cells[c.key] ?? r[c.key]; if (v != null && v !== "") o[c.key] = typeof v === "number" ? r4(v) : v; } if (m.fails.size) o.failing = [...m.fails]; return o; });
       if (a.failing_only) items = items.filter(x => x.status === "fail");
       return {document_id: docId, tab, units: "mm", ...(M.schematicOnly ? {schematic_only: true} : {}), columns: cols.map(c => ({key: c.key, label: c.label, editable: !!c.edit, ...(c.edit ? {rule_type: c.edit[0], field: c.edit[1]} : {})})), ...H.page(items, a)};
     }
@@ -1750,7 +1750,7 @@ globalThis.WaffleConstraints = (() => {
       for (const v of res.violations.slice(0, 300)) {
         const tr = el("tr"); tr.tabIndex = 0;
         tr.append(el("td", v.refs.join(" ↔ ")), el("td", v.types.map(D.label).join(" ↔ ")), el("td", String(R().units.value(v.actual, unit())), "num bad"), el("td", String(R().units.value(v.required, unit())), "num"));
-        tr.onclick = () => { if (host) { if (host.currentId?.() !== b.id) host.selectDocument?.(b.id); host.select?.([v.id, v.otherId], v.id); host.centerOn?.(v.at); } };
+        tr.onclick = () => { if (host) { if (host.currentId?.() !== doc.id) host.selectDocument?.(doc.id); host.select?.([v.id, v.otherId], v.id); host.centerOn?.(v.at); } };
         vt.append(tr);
       }
       const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + res.parts + " components (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + res.parts + " components.", "cm-hint" + (res.violations.length ? " bad" : ""));
