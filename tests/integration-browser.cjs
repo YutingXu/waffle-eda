@@ -697,7 +697,8 @@ async function main(){
     assert.equal(await silk.inputValue(),pcbText.text);
     await silk.fill("Assembly\nA");await silk.press("Tab");
     assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).text,pcbText.id),"Assembly\nA");
-    await action("undo");assert.equal(await silk.inputValue(),pcbText.text);
+    // (Properties follows an undo or redo in its frame.)
+    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await silk.inputValue(),pcbText.text);
     const tracks=await page.evaluate(async()=>{
       const host=WaffleNavHost,ids=host.doc().items.filter(i=>i.kind==="track").slice(0,2).map(i=>i.id);
       await WaffleLazy.need("WaffleRules");
@@ -710,7 +711,7 @@ async function main(){
     const lock=page.locator('#inspector [aria-label="Locked"]');
     await lock.check();
     assert.ok(await page.evaluate(ids=>ids.every(id=>WaffleNavHost.doc().items.find(i=>i.id===id).locked),tracks));
-    await action("undo");assert.equal(await lock.isChecked(),false);
+    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await lock.isChecked(),false);
     await page.evaluate(()=>WaffleNavHost.select([]));
     const priorDrc=await page.evaluate(()=>WaffleDiagnostics.performanceSnapshot().rows.find(
       row=>row.component==="drc" && row.operation==="publish")?.counts.completed ?? 0);
@@ -781,8 +782,8 @@ async function main(){
     const orig=await value.inputValue(), updatedComment="47 kΩ";
     await value.fill(updatedComment);await value.press("Tab");
     await waitForFunction(page,expected=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value===expected,updatedComment);
-    await action("undo");assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
-    await action("redo");assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
+    await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
+    await action("redo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
     await action("eco");
     await page.getByRole("button",{name:/^Execute \d+ Changes?$/}).click();
     const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
