@@ -269,24 +269,20 @@ globalThis.WaffleAdaptive = (() => {
     }
   }
 
+  function serializeMap(map) {
+    const out = Object.create(null);
+    for (const [k, v] of map) {
+      if (!FORBIDDEN_KEYS.has(k)) out[k] = v.serialize();
+    }
+    return out;
+  }
+
   function serializeTiming(store) {
-    const histograms = Object.create(null);
-    for (const [k, h] of store.histograms) {
-      if (!FORBIDDEN_KEYS.has(k)) histograms[k] = h.serialize();
-    }
-    const controllers = Object.create(null);
-    for (const [k, c] of store.controllers) {
-      if (!FORBIDDEN_KEYS.has(k)) controllers[k] = c.serialize();
-    }
-    const suppression = Object.create(null);
-    for (const [k, s] of store.suppression) {
-      if (!FORBIDDEN_KEYS.has(k)) suppression[k] = s.serialize();
-    }
     const out = {
       version: VERSION,
-      histograms,
-      controllers,
-      suppression,
+      histograms: serializeMap(store.histograms),
+      controllers: serializeMap(store.controllers),
+      suppression: serializeMap(store.suppression),
       transitions: store.transitions.serialize()
     };
     for (const [k, v] of Object.entries(foreignTiming)) {
@@ -749,10 +745,10 @@ globalThis.WaffleAdaptive = (() => {
   function speculate(opts) {
     const o = plain(opts) ? opts : {};
     if (!enabled("timing")) return skippedHandle("disabled");
-    if (clearingJobs) return skippedHandle("clearing");
     const priority = o.priority || "normal";
-    if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
-    if (priority !== "immediate" && G.WafflePower?.idle?.()) {
+    const isClearing = () => clearingJobs || (priority !== "immediate" && cancellingBg);
+    if (isClearing()) return skippedHandle("clearing");
+    if (priority !== "immediate" && (G.WafflePower?.idle?.() || (!G.WafflePower && (G.document?.hidden || G.document?.visibilityState === "hidden")))) {
       return skippedHandle("power-idle");
     }
     if (typeof o.run !== "function") return skippedHandle("invalid");
@@ -769,16 +765,13 @@ globalThis.WaffleAdaptive = (() => {
     speculateDepth++;
     try {
       const mySeq = bumpChannelSeq(channel);
+      const ifReplaced = () => (channelSeq.get(channel) !== mySeq ? (channelJobs.get(channel)?.handle || skippedHandle("replaced")) : null);
 
       // Max 1 active job per channel: replace any existing job on this channel.
-      const prevOnChannel = channelJobs.get(channel);
-      if (prevOnChannel) prevOnChannel.cancel("replaced");
-      if (clearingJobs) return skippedHandle("clearing");
-      if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
-      if (channelSeq.get(channel) !== mySeq) {
-        const newer = channelJobs.get(channel);
-        return newer ? newer.handle : skippedHandle("replaced");
-      }
+      channelJobs.get(channel)?.cancel("replaced");
+      if (isClearing()) return skippedHandle("clearing");
+      let replaced = ifReplaced();
+      if (replaced) return replaced;
 
       // Max 2 active global jobs: evict oldest active job(s) with bounded loop guard.
       let guard = MAX_GLOBAL_SPECULATE + 2;
@@ -786,13 +779,10 @@ globalThis.WaffleAdaptive = (() => {
         const oldest = activeJobs.values().next().value;
         if (!oldest) break;
         oldest.cancel("evicted");
-        if (clearingJobs) return skippedHandle("clearing");
-        if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
+        if (isClearing()) return skippedHandle("clearing");
       }
-      if (channelSeq.get(channel) !== mySeq) {
-        const newer = channelJobs.get(channel);
-        return newer ? newer.handle : skippedHandle("replaced");
-      }
+      replaced = ifReplaced();
+      if (replaced) return replaced;
       if (activeJobs.size >= MAX_GLOBAL_SPECULATE) {
         return skippedHandle("capacity");
       }
@@ -913,6 +903,110 @@ globalThis.WaffleAdaptive = (() => {
     }
   }
 
+  // ------------------------------------------------------------------ session cache ranker (in-memory only)
+  const CACHE_RANKER_MAX_ENTRIES = 64;
+  const CACHE_RANKER_HALF_LIFE_MS = 3600000;
+  const sharedRankers = new Map();
+  let cacheRankerEpoch = 0;
+
+  function cacheRanker(scope, opts = {}) {
+    const o = plain(opts) ? opts : {};
+    const scopeKey = cleanStr(scope, 48) || "cache";
+    const maxEntries = finite(o.maxEntries)
+      ? Math.min(256, Math.max(1, Math.floor(o.maxEntries)))
+      : CACHE_RANKER_MAX_ENTRIES;
+    const halfLifeMs = finite(o.halfLifeMs) && o.halfLifeMs > 0 ? o.halfLifeMs : CACHE_RANKER_HALF_LIFE_MS;
+    const frecOpts = { keyPattern: null, maxEntries, halfLifeMs };
+    let myEpoch = cacheRankerEpoch;
+    let frec = Stats.createFrecency(null, clock(), frecOpts);
+
+    function syncEpoch() {
+      if (myEpoch !== cacheRankerEpoch) {
+        myEpoch = cacheRankerEpoch;
+        frec = Stats.createFrecency(null, clock(), frecOpts);
+      }
+    }
+
+    function scoreKey(k, t) {
+      return typeof k === "string" ? frec.bonus(scopeKey, k, t) : 0;
+    }
+
+    function touch(id, nowMs) {
+      syncEpoch();
+      if (!enabled("prewarm") || typeof id !== "string") return false;
+      return frec.record(scopeKey, id, finite(nowMs) ? nowMs : clock());
+    }
+
+    function score(id, nowMs) {
+      syncEpoch();
+      if (!enabled("prewarm") || typeof id !== "string") return 0;
+      return frec.bonus(scopeKey, id, finite(nowMs) ? nowMs : clock());
+    }
+
+    function seed(id, nowMs) {
+      const t = finite(nowMs) ? nowMs : clock();
+      if (score(id, t) !== 0) return false;
+      return touch(id, t);
+    }
+
+    function pickVictim(entries, keyOf, nowMs) {
+      syncEpoch();
+      if (!entries || typeof entries === "string" || typeof entries[Symbol.iterator] !== "function") return null;
+      const getKey = typeof keyOf === "function" ? keyOf : (x => x);
+      const useScore = enabled("prewarm");
+      const t = useScore ? (finite(nowMs) ? nowMs : clock()) : 0;
+      let hasBest = false;
+      let best = undefined;
+      let bestScore = Infinity;
+      for (const candidate of entries) {
+        if (!hasBest) {
+          hasBest = true;
+          best = candidate;
+          if (!useScore) return best;
+          bestScore = scoreKey(getKey(candidate), t);
+        } else {
+          const s = scoreKey(getKey(candidate), t);
+          if (s < bestScore) {
+            best = candidate;
+            bestScore = s;
+          }
+        }
+      }
+      return best;
+    }
+
+    function forget(id) {
+      syncEpoch();
+      return frec.delete(scopeKey, id);
+    }
+
+    function clearRanker() {
+      myEpoch = cacheRankerEpoch;
+      frec = Stats.createFrecency(null, clock(), frecOpts);
+    }
+
+    return Object.freeze({
+      scope: scopeKey,
+      touch,
+      seed,
+      score,
+      pickVictim,
+      forget,
+      clear: clearRanker,
+      size: () => { syncEpoch(); return frec.size(); }
+    });
+  }
+
+  function sharedRanker(scope, opts = {}) {
+    const scopeKey = cleanStr(scope, 48) || "cache";
+    let ranker = sharedRankers.get(scopeKey);
+    if (!ranker) {
+      ranker = cacheRanker(scopeKey, opts);
+      sharedRankers.set(scopeKey, ranker);
+    }
+    return ranker;
+  }
+
   // ------------------------------------------------------------------ domains, describe, clear, export/import
   function registerDomain(id, spec) {
     const key = cleanStr(id, 48);
@@ -992,6 +1086,10 @@ globalThis.WaffleAdaptive = (() => {
     const sc = scope === "timing" || scope === "habits" ? scope : "all";
     const storage = getStorage();
 
+    if (sc === "all") {
+      cacheRankerEpoch++;
+      sharedRankers.clear();
+    }
     if (sc === "all" || sc === "timing") {
       clearEpoch++;
       cancelAllJobs("clear");
@@ -1092,6 +1190,8 @@ globalThis.WaffleAdaptive = (() => {
   function _resetMemory() {
     cancelFlushTimer();
     clearEpoch++;
+    cacheRankerEpoch++;
+    sharedRankers.clear();
     cancelAllJobs("clear");
     timingStore = null;
     habitsStore = null;
@@ -1117,6 +1217,8 @@ globalThis.WaffleAdaptive = (() => {
     naming,
     speculate,
     cancelSpeculation,
+    cacheRanker,
+    sharedRanker,
     registerDomain,
     describe,
     clear,

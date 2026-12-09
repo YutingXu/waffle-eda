@@ -3,7 +3,7 @@
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
-  let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
+  let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, specPending = null, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
   // Fix extras: each row changed since then as it was there (undefined: not on the board then).
@@ -77,7 +77,7 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    board = message.board; defs = new Map(); positions = null; order++; pending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
+    board = message.board; defs = new Map(); positions = null; order++; pending = specPending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
@@ -150,7 +150,7 @@
   // revision: the next refill solves and signs in full.
   const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
   // Something other than listed item edits reached the mirror: nothing signed or logged is vouched for.
-  const unlist = () => { area?.basis?.clear(); if (area) area.unlisted = true; };
+  const unlist = () => { specPending = null; area?.basis?.clear(); if (area) area.unlisted = true; };
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
   // solves, the long part, go to SOLVERS workers, each solve key homed on one that keeps its solved
   // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
@@ -243,8 +243,59 @@
     } catch { solvers = false; }
     return solvers || null;
   }
-  async function refill(message) {
-    const {id, known, failed, incremental, variant, length} = message;
+  function streamDrawing(id, doc, drawing, result, extra) {
+    const previous = new Map((doc.pcbDrawing?.pours || []).map((region, k) => [region, k]));
+    const {pours} = drawing, rows = [], P = G.WafflePCBPours;
+    let weight = 0, runs = [];
+    result.drawing = {};
+    for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"])
+      if (Object.hasOwn(drawing, key)) result.drawing[key] = drawing[key];
+    result.hasPours = !!pours;
+    // A new region held as runs (WafflePCBPours) goes as its fields and run keys: only the runs the
+    // editor does not hold travel (those of the regions it has now, which this mirror shares, do not).
+    const known = P.runIds([...previous.keys()]);
+    const LIMIT = 131072;
+    const post = msg => G.postMessage(extra ? {...msg, ...extra} : msg);
+    const flush = () => { post({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0; };
+    // A new run travels with the rows before it, a message at most LIMIT bytes of copper. A run larger
+    // than that goes alone: its tables first, then its arcs and bytes in parts the editor joins (a
+    // record with more: true is continued by the next one of its id). slice, not subarray: a view
+    // would carry its whole buffer in every message.
+    const send = record => {
+      const n = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
+      if ((rows.length || runs.length) && weight + n > LIMIT) flush();
+      if (n <= LIMIT) {runs.push(record); weight += n; return;}
+      const chunks = [];
+      if (record.arcs) for (let k = 0; k < record.arcs.length; k += LIMIT / 8) chunks.push(["arcs", record.arcs.slice(k, k + LIMIT / 8)]);
+      for (let k = 0; k < record.bytes.byteLength; k += LIMIT) chunks.push(["bytes", record.bytes.slice(k, k + LIMIT)]);
+      runs.push({...record, bytes:new Uint8Array(0), arcs:record.arcs ? new Float64Array(0) : null, more:true}); flush();
+      chunks.forEach(([field, value], i) => { runs.push({id:record.id, [field]:value, more:i < chunks.length - 1}); flush(); });
+    };
+    for (const region of pours || []) {
+      const retained = previous.get(region), copper = retained == null ? P.copperOf(region) : null;
+      let row = retained ?? region, size = 16;
+      if (copper) {
+        row = {fields:P.fieldsOf(region), runs:copper.runs.map(run => run.id)};
+        size = 64 + (region.links?.length || 0) * 32 + row.runs.reduce((n, key) => n + key.length + 8, 0);
+        for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); send(P.runRecord(run));}
+      } else if (retained == null) size = P.dataLength(region) + (region.links?.length || 0) * 32 + (region.arcs?.length || 0) * 8;
+      if (rows.length && (rows.length >= 64 || weight + size > 131072)) {
+        // Runs go with any message: the editor builds the regions once every message has come.
+        post({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0;
+      }
+      if (copper || size <= 131072) {rows.push(row);weight += size;continue;}
+      const {data, links, arcs, ...small} = region;
+      post({type:"regions", id, rows:[small], runs:runs.splice(0)});
+      for (const [field, value, step] of [["data",data,131072], ["links",links,4096], ["arcs",arcs,4096]]) {
+        if (value == null) continue;
+        if (!value.length) post({type:"regionField",id,field,value});
+        else for (let k = 0; k < value.length; k += step)
+          post({type:"regionField",id,field,value:value.slice(k,k+step)});
+      }
+    }
+    if (rows.length || runs.length) post({type:"regions", id, rows, runs});
+  }
+  function ensureServices(variant, length) {
     // Mirror the optional measurement services available to Repour All in the
     // editor. Opened rule libraries already load the shared query compiler.
     if (length && !G.WaffleLength) importScripts("../pcb-routing/length-tuning.js");
@@ -255,6 +306,93 @@
         G.WaffleEngine.activate(variant);
       } catch { /* the JS core has identical geometry */ }
     }
+  }
+  async function driveSteps(id, doc, P, g, pool, compMap, windowed, onCancel) {
+    const prevSolverStats = solverStats;
+    solverStats = windowed;
+    try {
+      let r = g.next();
+      while (!r.done) {
+        const t = performance.now();
+        do {
+          if (r.value?.repour) {
+            // Every stale pour at once: prepared and finished here, solved by the solve workers.
+            const result = await P._internal.repourParallel(doc, defs, {...r.value.repour, active:() => !cancelled.has(id)}, pool);
+            if (!result || cancelled.has(id)) {onCancel?.(); return null;}
+            r = g.next(result);
+          } else if (r.value?.task) {
+            let solved;
+            // A pour's independent components keep their solved boundaries between refills, by content:
+            // a full solve then solves only the components an edit changed (PourCore componentBatch).
+            try { solved = P._internal.core.keptSolve(r.value.task, compMap, keyOf(r.value), windowed); }
+            catch (error) {r = g.throw(error); continue;}
+            r = g.next(solved);
+          } else r = g.next();
+        } while (!r.done && performance.now() - t < 8);
+        // Yield for cancellations without a nested timer's delay.
+        if (!r.done) await P._internal.yieldTurn();
+        if (cancelled.has(id)) {onCancel?.(); return null;}
+      }
+      await P._internal.yieldTurn();
+      if (cancelled.has(id)) {onCancel?.(); return null;}
+      return r.value;
+    } finally {
+      solverStats = prevSolverStats;
+    }
+  }
+  function commitDrawing(d, drawing, stamp) {
+    d.pcbDrawing = drawing;
+    if (stamp) d.sourcePourSignature = stamp;
+    else delete d.sourcePourSignature;
+  }
+  async function speculateRefill(message) {
+    const {id, overlay, known, failed, variant, length} = message;
+    specPending = null;
+    if (!project || !project.documents?.[board]) {
+      G.postMessage({type:"result", id, speculative:true, skipped:true});
+      return;
+    }
+    ensureServices(variant, length);
+    const doc = project.documents[board], P = G.WafflePolygonPour;
+    const savedItems = doc.items, byId = index(savedItems), rows = [];
+    doc.items = savedItems.slice();
+    try {
+      for (const entry of overlay || []) {
+        if (!entry || !entry.item) continue;
+        const pos = byId.get(entry.id);
+        if (pos == null) continue;
+        const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
+        doc.items[pos] = row;
+        rows.push(row);
+      }
+      if (!rows.length) {
+        G.postMessage({type:"result", id, speculative:true, skipped:true});
+        return;
+      }
+      const scratchProject = {...project, documents:project.documents.slice()};
+      G.WaffleSignals?.attach?.(scratchProject);
+      const {ruleSet} = P._internal.heldRules(doc, {project:scratchProject});
+      const scratchArea = {sessions:new Map(), basis:new Map()};
+      const g = P._internal.liveWorkerSteps(doc, defs, {
+        project: scratchProject, known: known || [], failed: failed || {}, area: scratchArea, ruleSet,
+        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false
+      });
+      const windowed = {};
+      const value = await driveSteps(id, doc, P, g, null, new Map(), windowed);
+      if (!value) return;
+      const {drawing, ...result} = value;
+      if (result.stats) result.stats.components = windowed;
+      specPending = {id, rows, drawing:drawing || null, stamp:result.stamp || null};
+      if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
+      G.postMessage({type:"result", id, speculative:true, result});
+    } finally {
+      doc.items = savedItems;
+      G.WaffleSignals?.attach?.(project);
+    }
+  }
+  async function refill(message) {
+    const {id, known, failed, incremental, variant, length} = message;
+    ensureServices(variant, length);
     if (message.rescope) {
       // Item deltas on a board whose rules read other objects: the rows and the board are the
       // mirror's, and the project and the item array are new objects, so every index of rule scopes
@@ -301,37 +439,14 @@
     }
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
-    area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
+    area.dirtyBoxes = []; area.changedItems = new Set(); pending = specPending = null;
     const pool = solverPool(P);
     const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
     const windowed = {};
-    solverStats = windowed;
-    let r = g.next();
-    while (!r.done) {
-      const t = performance.now();
-      do {
-        if (r.value?.repour) {
-          // Every stale pour at once: prepared and finished here, solved by the solve workers.
-          const result = await P._internal.repourParallel(doc, defs, {...r.value.repour, active:() => !cancelled.has(id)}, pool);
-          if (!result || cancelled.has(id)) {forget();return;}
-          r = g.next(result);
-        } else if (r.value?.task) {
-          let solved;
-          // A pour's independent components keep their solved boundaries between refills, by content:
-          // a full solve then solves only the components an edit changed (PourCore componentBatch).
-          try { solved = P._internal.core.keptSolve(r.value.task, components, keyOf(r.value), windowed); }
-          catch (error) {r = g.throw(error);continue;}
-          r = g.next(solved);
-        } else r = g.next();
-      } while (!r.done && performance.now()-t < 8);
-      // Yield for cancellations without a nested timer's delay.
-      if (!r.done) await P._internal.yieldTurn();
-      if (cancelled.has(id)) {forget();return;}
-    }
-    await P._internal.yieldTurn();
-    if (cancelled.has(id)) {forget();return;}
+    const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
+    if (!value) return;
     if (components.size || solvers) {
       // Components of pours the board no longer has.
       const pours = new Set();
@@ -339,58 +454,11 @@
       for (const key of components.keys()) if (!pours.has(key.slice(0, key.lastIndexOf(":")))) components.delete(key);
       if (solvers) solvers.keep([...pours]);
     }
-    const {drawing, ...result} = r.value;
+    const {drawing, ...result} = value;
     if (result.stats) result.stats.components = windowed;
     if (drawing) {
-      const previous = new Map((doc.pcbDrawing?.pours || []).map((region, k) => [region, k]));
-      const {pours} = drawing, rows = [], P = G.WafflePCBPours;
-      let weight = 0, runs = [];
       pending = {id, drawing, stamp:result.stamp};
-      result.drawing = {};
-      for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"])
-        if (Object.hasOwn(drawing, key)) result.drawing[key] = drawing[key];
-      result.hasPours = !!pours;
-      // A new region held as runs (WafflePCBPours) goes as its fields and run keys: only the runs the
-      // editor does not hold travel (those of the regions it has now, which this mirror shares, do not).
-      const known = P.runIds([...previous.keys()]);
-      const LIMIT = 131072, flush = () => { G.postMessage({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0; };
-      // A new run travels with the rows before it, a message at most LIMIT bytes of copper. A run larger
-      // than that goes alone: its tables first, then its arcs and bytes in parts the editor joins (a
-      // record with more: true is continued by the next one of its id). slice, not subarray: a view
-      // would carry its whole buffer in every message.
-      const send = record => {
-        const n = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
-        if ((rows.length || runs.length) && weight + n > LIMIT) flush();
-        if (n <= LIMIT) {runs.push(record); weight += n; return;}
-        const chunks = [];
-        if (record.arcs) for (let k = 0; k < record.arcs.length; k += LIMIT / 8) chunks.push(["arcs", record.arcs.slice(k, k + LIMIT / 8)]);
-        for (let k = 0; k < record.bytes.byteLength; k += LIMIT) chunks.push(["bytes", record.bytes.slice(k, k + LIMIT)]);
-        runs.push({...record, bytes:new Uint8Array(0), arcs:record.arcs ? new Float64Array(0) : null, more:true}); flush();
-        chunks.forEach(([field, value], i) => { runs.push({id:record.id, [field]:value, more:i < chunks.length - 1}); flush(); });
-      };
-      for (const region of pours || []) {
-        const retained = previous.get(region), copper = retained == null ? P.copperOf(region) : null;
-        let row = retained ?? region, size = 16;
-        if (copper) {
-          row = {fields:P.fieldsOf(region), runs:copper.runs.map(run => run.id)};
-          size = 64 + (region.links?.length || 0) * 32 + row.runs.reduce((n, key) => n + key.length + 8, 0);
-          for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); send(P.runRecord(run));}
-        } else if (retained == null) size = P.dataLength(region) + (region.links?.length || 0) * 32 + (region.arcs?.length || 0) * 8;
-        if (rows.length && (rows.length >= 64 || weight + size > 131072)) {
-          // Runs go with any message: the editor builds the regions once every message has come.
-          G.postMessage({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0;
-        }
-        if (copper || size <= 131072) {rows.push(row);weight += size;continue;}
-        const {data, links, arcs, ...small} = region;
-        G.postMessage({type:"regions", id, rows:[small], runs:runs.splice(0)});
-        for (const [field, value, step] of [["data",data,131072], ["links",links,4096], ["arcs",arcs,4096]]) {
-          if (value == null) continue;
-          if (!value.length) G.postMessage({type:"regionField",id,field,value});
-          else for (let k = 0; k < value.length; k += step)
-            G.postMessage({type:"regionField",id,field,value:value.slice(k,k+step)});
-        }
-      }
-      if (rows.length || runs.length) G.postMessage({type:"regions", id, rows, runs});
+      streamDrawing(id, doc, drawing, result, null);
     }
     G.postMessage({type:"result", id, result});
   }
@@ -405,13 +473,13 @@
         if (m.type === "reset") reset(m);
         else if (m.type === "document") {
           const {fields, drawing} = m;
-          incoming = null;
+          incoming = specPending = null;
           project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
           positions = null; order++;
           if (area) area.unlisted = true;
         } else if (m.type === "drawing") {
           const d = project.documents[m.index];
-          previousCopper = d.pcbDrawing?.pours; incoming = null;
+          previousCopper = d.pcbDrawing?.pours; incoming = specPending = null;
           if (m.drawing) d.pcbDrawing = {...m.drawing,...(m.hasPours && {pours:[]})};
           else delete d.pcbDrawing;
           if (m.stamp == null) delete d.sourcePourSignature;
@@ -453,7 +521,7 @@
           else if (Array.isArray(p)) p.push(...m.value);
           else lastRow[m.field] += m.value;
           if (area?.changedItems?.size) area.dirtyBoxes = null; // Split rows finish after the delta is applied.
-        } else if (m.type === "append" || m.type === "remove" || m.type === "replace" || m.type === "insert") patch(m);
+        } else if (m.type === "append" || m.type === "remove" || m.type === "replace" || m.type === "insert") { specPending = null; patch(m); }
         else if (m.type === "count") {
           if (project.documents[board].items.length !== m.length) throw Error("The live pour mirror lost its item order.");
         } else if (m.type === "project") {
@@ -496,31 +564,45 @@
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
-          else {forget();area.dirtyBoxes = null;carried = null;}
+          else {forget();area.dirtyBoxes = null;carried = specPending = null;}
+          running = 0;
+          cancelled.delete(m.id);
+        } else if (m.type === "speculateRefill") {
+          running = m.id;
+          if (!cancelled.has(m.id)) await speculateRefill(m);
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "accept" && pending?.id === m.id) {
-          const d = project.documents[board];
-          d.pcbDrawing = pending.drawing;
-          if (pending.stamp) d.sourcePourSignature = pending.stamp;
-          else delete d.sourcePourSignature;
+          commitDrawing(project.documents[board], pending.drawing, pending.stamp);
           pending = null;
+        } else if (m.type === "acceptSpeculate" && specPending?.id === m.id && project?.documents?.[board]) {
+          const {rows, drawing, stamp} = specPending, d = project.documents[board];
+          specPending = null;
+          if (rows.length) { patch({type:"replace", rows}); d.items = d.items.slice(); order++; }
+          if (drawing) commitDrawing(d, drawing, stamp);
+          if (m.version !== undefined) versions = m.version ?? null;
+          if (m.from != null) changesFrom ??= m.from;
+          forget(); unlist();
+          if (area) area.dirtyBoxes = null;
+          carried = previousCopper = incoming = pending = mirrorSignatures = boardText = null;
         }
       } catch (error) {
         // A malformed setup message fails the worker itself. A failure while solving is
         // associated with this request, so the editor can recover with its fallback.
         if (!m.id) {setTimeout(() => {throw error;}, 0);break;}
-        forget(); cancelled.delete(m.id); running = 0;
+        const isSpec = m.type === "speculateRefill";
+        if (!isSpec) forget();
+        cancelled.delete(m.id); running = 0;
         // A failed rule pass may have stopped part way: the next check starts again from the mirror.
         if (m.type === "drc") G.WaffleDRCWorker.forget(project.documents[board]);
-        G.postMessage({type:"result", id:m.id, error:String(error?.message || error)});
+        G.postMessage({type:"result", id:m.id, ...(isSpec ? {speculative:true} : null), error:String(error?.message || error)});
       }
     }
     busy = false;
   }
   G.onmessage = ({data}) => {
     if (data.type === "cancel") {
-      if (running === data.id || queue.some(m => m.id === data.id && (m.type === "refill" || m.type === "drc"))) cancelled.add(data.id);
+      if (running === data.id || queue.some(m => m.id === data.id && (m.type === "refill" || m.type === "drc" || m.type === "speculateRefill"))) cancelled.add(data.id);
     } else {queue.push(data);run();}
   };
 })();

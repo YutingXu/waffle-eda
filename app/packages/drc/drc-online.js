@@ -15,6 +15,22 @@ globalThis.WaffleDRCOnline = (() => {
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
   // shows its marker without another edit.
   const COPPER_TYPES = new Set(["polygonConnect", "returnPath", "creepage"]);
+  const PAIRS = "diffPairsRouting", pairWideFinding = v => v.type === PAIRS && !v.check;
+  const now = () => globalThis.performance?.now?.() ?? Date.now();
+  function localTypes(doc, shorts = true, includeCopper = true) {
+    const rules = R(), netWide = rules?.NET_WIDE || NET_WIDE;
+    return (rules.checkedTypes || Object.keys(rules.types)).filter(
+      t => !netWide.has(t) && (shorts || t !== "short") && (includeCopper || !COPPER_TYPES.has(t)) && rules.checkSelected(doc, t, onlineMode)
+    );
+  }
+  function filterTypesByKinds(ruleTypes, items, extraIds, extraMap) {
+    const fn = R()?.rulesReadingKinds;
+    if (!fn || !items.length) return ruleTypes;
+    const kinds = new Set();
+    for (const it of items) if (it?.kind) kinds.add(it.kind);
+    if (extraIds && extraMap) for (const id of extraIds) { const it = extraMap.get?.(id); if (it?.kind) kinds.add(it.kind); }
+    return kinds.size ? fn(ruleTypes, kinds) : ruleTypes;
+  }
   // ------------------------------------------------------------------ online engine
   // Standalone object signature includes every authored field read by rule scopes.
   function signature(i) {return JSON.stringify(i) ?? "";}
@@ -97,7 +113,10 @@ globalThis.WaffleDRCOnline = (() => {
     let gap = 0, maskExpansion = 0;
     const maskReach = rules?.list?.some(r => (r.type === "silkToMask" || r.type === "solderMaskSliver") && r.enabled !== false);
     for (const r of rules?.list || []) if (r.enabled !== false) {
-      for (const k of ["gap", "clearance", "distance"]) if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
+      for (const k of ["gap", "clearance", "distance", "defaultGap", "keepout", "bendKeepout", "minStagger"])
+        if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
+      if (r.type === "dfaSpacing" && Array.isArray(r.matrix))
+        for (const row of r.matrix) if (Number.isFinite(row?.gap)) gap = Math.max(gap, row.gap);
       if (r.type === "solderMaskSliver" && Number.isFinite(r.min)) gap = Math.max(gap, r.min);
       if (maskReach && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion * 2);
       // Clearance object-kind matrix cells (rules.js) can exceed the rule's own gap.
@@ -301,7 +320,7 @@ globalThis.WaffleDRCOnline = (() => {
   // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island.
   function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true} = {}) {
     let state = null, partMs = 8;
-    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && (shorts || t !== "short") && R().checkSelected(doc,t,onlineMode));
+    const types = (doc = state?.doc) => localTypes(doc, shorts);
     const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     // The board scan's resolver reads the board's own fields, its stack, the library and the mask and
@@ -421,7 +440,6 @@ globalThis.WaffleDRCOnline = (() => {
     // diffPairCheck), so those findings are made from every track of the pair's two nets together, never
     // from the objects near an edit. Its impedance findings (impedance-checks.js, with a `check`) are
     // made near an edit, as the other types'.
-    const PAIRS = "diffPairsRouting", pairWideFinding = v => v.type === PAIRS && !v.check;
     // The tracks of each pair (by its name) and the pair of each such track, read with a full check and
     // kept: an edit moves the tracks it changed (pairWide).
     const pairOf = (compiled, item) => item?.kind === "track" ? compiled.pairOfNet.get(item.net)?.name : undefined;
@@ -489,7 +507,6 @@ globalThis.WaffleDRCOnline = (() => {
       if (compiled.diagnostics.some(d=>d.type==="clearance")) state.certs = null;
       return {types:[...changed], store:!!fromStore};
     }
-    const now = () => globalThis.performance?.now?.() ?? Date.now();
     // hint (optional): {from, to, outer, reader | journal, ids, items}. reader (else journal) is the
     // journal the engine reads the edits since its last pass from; without one the board is compared
     // with what the engine last saw of it: the objects in ids when from is where the last check left
@@ -705,12 +722,7 @@ globalThis.WaffleDRCOnline = (() => {
         // Skip rules declaring explicit `reads` kinds when no deleted items are involved and
         // neither the edited objects nor their local neighbourhood contain any kind those rules read.
         const hasDeletion = [...part].some(id => !changedItems?.get?.(id));
-        if (R().rulesReadingKinds && items.length && !hasDeletion) {
-          const kinds = new Set();
-          for (const it of items) if (it?.kind) kinds.add(it.kind);
-          for (const id of part) { const it = changedItems?.get?.(id); if (it?.kind) kinds.add(it.kind); }
-          if (kinds.size) runTypes = R().rulesReadingKinds(runTypes, kinds);
-        }
+        if (!hasDeletion) runTypes = filterTypesByKinds(runTypes, items, part, changedItems);
         const runSet = new Set(runTypes);
         const r = runTypes.length ? R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:runTypes,checkMode:"online", limit:LIMIT}) : {violations:[]};
         // A scope that lacked a measurement here leaves the check incomplete.
@@ -804,6 +816,166 @@ globalThis.WaffleDRCOnline = (() => {
       extents:() => state?.boxes || null};
   }
 
+  // Non-mutating, budget-bounded incremental preview for tentatively moved PCB items during a drag.
+  // Never mutates any committed online engine state, journal cursor, spatial index, or `doc`.
+  const PREVIEW_MAX_ITEMS = 64;
+  const PREVIEW_DEFAULT_BUDGET_MS = 20;
+  function addLandBox(b, g, frame) {
+    if (!g) return b;
+    const A = globalThis.Waffle;
+    const fx = (Number.isFinite(g.x) ? g.x : frame.x) + (Array.isArray(g.offset) ? (+g.offset[0] || 0) : (+g.offset?.x || 0));
+    const fy = (Number.isFinite(g.y) ? g.y : frame.y) + (Array.isArray(g.offset) ? (+g.offset[1] || 0) : (+g.offset?.y || 0));
+    const f = {x: fx, y: fy, angle: Number.isFinite(g.angle) ? g.angle : (frame.angle || 0)};
+    if (Array.isArray(g.poly) && g.poly.length) {
+      return C.union(b, polyBounds(A?.world ? g.poly.map(q => A.world(q, f)) : g.poly.map(q => [fx + q[0], fy + q[1]])));
+    }
+    const w = +g.w || +g.diameter || 0, h = +g.h || +g.diameter || 0;
+    if (!(w > 0 || h > 0)) return b;
+    const hw = (w || h) / 2, hh = (h || w) / 2;
+    return C.union(b, A?.world && f.angle
+      ? polyBounds([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(q => A.world(q, f)))
+      : [fx - hw, fy - hh, fx + hw, fy + hh]);
+  }
+  function tentativeItemBox(doc, defs, item) {
+    if (!item) return null;
+    if (item.kind === "label" && globalThis.WafflePCBText?.hitBox) {
+      try { const hb = globalThis.WafflePCBText.hitBox(item); if (hb?.length === 4 && hb.every(Number.isFinite)) return hb; } catch {}
+    }
+    let b = C?.itemBox?.(doc, defs, item) ?? null;
+    if (Number.isFinite(item.x) && Number.isFinite(item.y)) {
+      const addDisc = r => { if (r > 0) b = C.union(b, [item.x - r, item.y - r, item.x + r, item.y + r]); };
+      if (!b) addDisc(Math.max(item.w || 0, item.h || 0, item.diameter || 0, item.drill || 0) / 2);
+      if (item.kind === "pad" || item.kind === "via") {
+        const A = globalThis.Waffle, L = globalThis.WaffleResolvedLand;
+        if (item.drill > 0 && item.slotLength > item.drill) {
+          const core = A?.drillCore ? polyBounds(A.drillCore(item, [item.x, item.y], item.angle || 0)) : null;
+          if (core) b = C.union(b, C.grow(core, item.drill / 2)); else addDisc(item.slotLength / 2);
+        } else addDisc(Math.max(item.drill || 0, item.slotLength || 0) / 2);
+        if (item.backdrill) {
+          let bd = item.drill > 0 ? item.drill + 0.2 : 0;
+          if (Array.isArray(item.backdrill)) for (const e of item.backdrill) bd = Math.max(bd, +e?.diameter || 0);
+          else if (typeof item.backdrill === "object") bd = Math.max(bd, +item.backdrill.diameter || 0, +item.backdrill.top?.diameter || 0, +item.backdrill.bottom?.diameter || 0);
+          addDisc(bd / 2);
+        }
+        if (item.poly) { const nom = L?.geometry?.(item); b = addLandBox(b, nom?.poly ? nom : item, item); }
+        if (item.padStack && typeof item.padStack === "object") {
+          for (const [layer, row] of Object.entries(item.padStack)) {
+            if (!row || typeof row !== "object") continue;
+            const g = L?.geometry?.(item, layer);
+            b = addLandBox(g ? addLandBox(b, g, item) : b, row, item);
+          }
+        }
+      }
+    }
+    if (!b) return null;
+    const pad = (item.kind === "track" || Array.isArray(item.points)) && Number.isFinite(item.width) && item.width > 0 ? item.width / 2 : 0;
+    return pad > 0 ? C.grow(b, pad) : b;
+  }
+  function previewTentative(doc, defs, rules, changedIds, opts = {}) {
+    const t0 = now();
+    const skip = reason => ({violations: [], skipped: true, reason, ms: now() - t0, checkedIds: [], partial: false});
+    const empty = (checkedIds, partial = false) => ({violations: [], ms: now() - t0, checkedIds, partial});
+    const maxItems = Number.isFinite(opts?.maxItems) && opts.maxItems > 0 ? opts.maxItems : PREVIEW_MAX_ITEMS;
+    const budgetMs = Number.isFinite(opts?.budgetMs) && opts.budgetMs >= 0 ? opts.budgetMs : PREVIEW_DEFAULT_BUDGET_MS;
+    if (!doc || doc.kind !== "pcb" || !Array.isArray(doc.items)) return skip("not-pcb");
+    const rulesApi = R();
+    if (!rulesApi?.drc) return skip("no-rules");
+    const changedSet = new Set();
+    if (changedIds?.[Symbol.iterator]) for (const id of changedIds) {
+      if (id == null) continue;
+      changedSet.add(id);
+      if (changedSet.size > maxItems) return skip("too-many");
+    }
+    if (!changedSet.size) return skip("empty");
+    if (budgetMs <= 0) return empty([...changedSet], true);
+    const project = opts?.project, sourceRules = rulesApi.stored?.(doc, project);
+    const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
+    let candidateTypes = localTypes(doc, true, false);
+    if (!candidateTypes.length) return empty([...changedSet]);
+    const reach = reachOf(rawRules);
+
+    // Locate changed items and build their expanded spatial search boxes without mutating `doc`.
+    const changedBoxes = [], foundChangedIds = [];
+    for (let i = 0; i < doc.items.length; i++) {
+      const it = doc.items[i];
+      if (!it || !changedSet.has(it.id)) continue;
+      foundChangedIds.push(it.id);
+      const b = tentativeItemBox(doc, defs, it);
+      if (b) changedBoxes.push(b);
+      if (foundChangedIds.length === changedSet.size) break;
+    }
+    if (!foundChangedIds.length) return empty([]);
+    const mergedBoxes = changedBoxes.length > 16 ? [changedBoxes.reduce((u, b) => C.union(u, b), null)] : changedBoxes;
+    const searchBoxes = mergedBoxes.map(b => C.grow(b, reach));
+    const unionSearch = searchBoxes.reduce((u, b) => C.union(u, b), null);
+    const [ux0, uy0, ux1, uy1] = unionSearch || [0, 0, 0, 0];
+
+    // Collect only changed items + nearby spatial neighbors in document order.
+    const subItems = [], itemById = new Map();
+    for (let i = 0; i < doc.items.length; i++) {
+      if ((i & 255) === 255 && now() - t0 > budgetMs) return empty(foundChangedIds, true);
+      const it = doc.items[i];
+      if (!it) continue;
+      if (changedSet.has(it.id)) { subItems.push(it); itemById.set(it.id, it); continue; }
+      if (!unionSearch) continue;
+      // Fast conservative quick-reject for simple pads/vias/2-point tracks before full itemBox.
+      if ((it.kind === "via" || it.kind === "pad") && !it.offset && !it.holeOffset && !it.padStack && !it.poly && !it.slotLength && !it.backdrill && Number.isFinite(it.x) && Number.isFinite(it.y)) {
+        const r = Math.max(((it.w || it.diameter || 0) + (it.h || it.diameter || 0)) * 0.5, (it.drill || 0) * 0.5);
+        if (it.x + r < ux0 || it.x - r > ux1 || it.y + r < uy0 || it.y - r > uy1) continue;
+      } else if (it.kind === "track" && !it.dimension && !it.arc && Array.isArray(it.points) && it.points.length === 2) {
+        const [p0, p1] = it.points, hw = Number.isFinite(it.width) && it.width > 0 ? it.width * 0.5 : 0;
+        if (p0 && p1 && Number.isFinite(p0[0]) && Number.isFinite(p0[1]) && Number.isFinite(p1[0]) && Number.isFinite(p1[1]) &&
+            (Math.max(p0[0], p1[0]) + hw < ux0 || Math.min(p0[0], p1[0]) - hw > ux1 || Math.max(p0[1], p1[1]) + hw < uy0 || Math.min(p0[1], p1[1]) - hw > uy1)) continue;
+      }
+      const b = tentativeItemBox(doc, defs, it);
+      if (!b || !C.overlaps(b, unionSearch)) continue;
+      if (searchBoxes.length === 1 || searchBoxes.some(q => C.overlaps(b, q))) { subItems.push(it); itemById.set(it.id, it); }
+    }
+    if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
+    candidateTypes = filterTypesByKinds(candidateTypes, subItems);
+    if (!candidateTypes.length) return empty(foundChangedIds);
+
+    // Prioritize clearance & short first so tight budgets still report the most urgent conflicts.
+    const priorityRank = t => t === "clearance" ? 0 : t === "short" ? 1 : 2;
+    const orderedTypes = candidateTypes.slice().sort((a, b) => priorityRank(a) - priorityRank(b));
+
+    // Compile rules fresh via kit.compile so we NEVER share or mutate the committed compiledAt cache.
+    const compiled = rulesApi.kit?.compile
+      ? rulesApi.kit.compile((rulesApi.migrate || rulesApi.kit.migrate)(rawRules), {doc, defs, project, explicit: rawRules !== sourceRules})
+      : rulesApi.compiled(doc, {rules: rawRules, defs, project});
+    if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
+    const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, orderedTypes.includes("sameNetClearance") ? {padSlots: true} : undefined) : undefined;
+    const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
+    const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
+
+    const violations = [];
+    let partial = false;
+    for (const type of orderedTypes) {
+      if (now() - t0 > budgetMs) { partial = true; break; }
+      if (compiled.byType && !compiled.byType[type]?.length) continue;
+      const r = rulesApi.drc(sub, defs, rawRules, {
+        compiled, scopeDoc: doc, project, types: [type], checkMode: "online", limit, ...(geo ? {geo} : null)
+      });
+      for (const v of r.violations || []) {
+        if (!v || pairWideFinding(v)) continue;
+        if (!changedSet.has(v.id) && !changedSet.has(v.otherId) &&
+            !(v.id == null && v.otherId == null && (inSearch(v.at) || inSearch(v.otherAt)))) continue;
+        const at = v.at || v.otherAt || null;
+        const items = v.id != null ? (v.otherId != null && v.otherId !== v.id ? [v.id, v.otherId] : [v.id]) : (v.otherId != null ? [v.otherId] : []);
+        let message;
+        try { message = globalThis.WaffleDRC?.message ? globalThis.WaffleDRC.message(v, unit) : (v.title || v.detail || v.type); }
+        catch { message = v.title || v.detail || v.type; }
+        violations.push({
+          ...v, message, x: at ? at[0] : null, y: at ? at[1] : null,
+          layer: v.layer ?? itemById.get(v.id)?.layer ?? itemById.get(v.otherId)?.layer ?? null,
+          items, severity: v.warning || v.type === "unrouted" ? "warning" : "error", tentative: true
+        });
+      }
+    }
+    return {violations, ms: now() - t0, checkedIds: foundChangedIds, partial};
+  }
+
   // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
   // other requests can advance the board in between two clearance checks.
   function pourSteps(session, doc, defs, rules, project, version, journal) {
@@ -811,5 +983,6 @@ globalThis.WaffleDRCOnline = (() => {
     return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
-  return {create:online,signature,snapshots,reachOf,pick,pourSteps,NET_WIDE,planeState,planeKeeper,boardOrder};
+  return {create:online,signature,snapshots,reachOf,pick,pourSteps,previewTentative,PREVIEW_MAX_ITEMS,NET_WIDE,planeState,planeKeeper,boardOrder};
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCOnline;

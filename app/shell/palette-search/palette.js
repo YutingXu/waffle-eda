@@ -1613,30 +1613,56 @@ globalThis.WafflePalette = (() => {
     const WARM_INDEX_MAX = 3;
     const warmIndexes = new Map();
     const disposeWatched = new WeakSet();
+    const projectKey = (p, sess) => p ? String((sess || h.session?.(p))?.id || p.id || p.name || "") : "";
+    const warmRanker = () => globalThis.WaffleAdaptive?.sharedRanker?.("palette-warm-index") || null;
     let indexedProject = h.project?.() || null;
+    if (indexedProject) {
+      const k = projectKey(indexedProject);
+      if (k) warmRanker()?.touch(k);
+    }
     const pruneWarm = () => {
       if (!warmIndexes.size) return;
       const open = new Set((h.sessions?.() || []).map(s => s.project));
       if (h.project?.()) open.add(h.project());
-      for (const p of [...warmIndexes.keys()]) if (!open.has(p)) warmIndexes.delete(p);
+      for (const [p, entry] of warmIndexes) {
+        if (!open.has(p)) {
+          warmIndexes.delete(p);
+          const k = entry?.key || projectKey(p);
+          if (k) warmRanker()?.forget(k);
+        }
+      }
     };
     const stashWarm = p => {
       if (!p || !IX) return;
       const sess = h.session?.(p);
       if (!sess || sess.disposed) return;
+      const pk = projectKey(p, sess);
+      const r = warmRanker();
+      if (pk) r?.seed?.(pk);
       warmIndexes.delete(p);
-      warmIndexes.set(p, {ix: IX, indexedAt, indexChanges, stats: indexStats, libEpoch: globalLibraryEpoch});
+      warmIndexes.set(p, {ix: IX, indexedAt, indexChanges, stats: indexStats, libEpoch: globalLibraryEpoch, key: pk});
       if (!disposeWatched.has(sess)) {
         disposeWatched.add(sess);
-        sess.onDispose?.(() => { warmIndexes.delete(sess.project); pruneWarm(); });
+        sess.onDispose?.(() => {
+          warmIndexes.delete(sess.project);
+          const k = pk || projectKey(sess.project, sess);
+          if (k) warmRanker()?.forget(k);
+          pruneWarm();
+        });
       }
-      while (warmIndexes.size > WARM_INDEX_MAX) warmIndexes.delete(warmIndexes.keys().next().value);
+      while (warmIndexes.size > WARM_INDEX_MAX) {
+        const picked = r?.pickVictim(warmIndexes.keys(), p => warmIndexes.get(p)?.key || projectKey(p));
+        const victim = warmIndexes.has(picked) ? picked : warmIndexes.keys().next().value;
+        warmIndexes.delete(victim);
+      }
     };
     const resetIndex = detail => {
       commandCache = null; legacyDirty = true; stopIndex();
       if (dialog?.open) close(false);
       const nextProject = h.project?.() || null;
       if (detail && !detail.sameProject) {
+        const k = projectKey(nextProject);
+        if (k) warmRanker()?.touch(k);
         const hit = nextProject && warmIndexes.get(nextProject);
         if (hit) warmIndexes.delete(nextProject);
         if (indexedProject && indexedProject !== nextProject) stashWarm(indexedProject);

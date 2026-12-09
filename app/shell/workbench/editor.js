@@ -184,6 +184,7 @@
     for(const pane of panes){
       if(!pane.view)continue;
       for(const d of docs)pane.view.invalidate?.(d);
+      globalThis.WaffleCanvasFast?.evictDocuments?.(pane.view.internals(),docs);
       globalThis.WaffleCanvasGPU?.evictDocuments?.(pane.view.internals(),docs);
     }
   }

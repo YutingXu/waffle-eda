@@ -19,10 +19,25 @@ globalThis.WaffleLivePourClient = (() => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
     else setTimeout(resolve, 0);
   });
+  function stableVersions(a, b, doc, check) {
+    if (!a || !b || a.length !== b.length) return false;
+    return a.every(([d, v], k) => {
+      const [next, x] = b[k];
+      return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
+        (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
+        v.parameters === x.parameters && (d === doc || v.items === x.items);
+    });
+  }
+  function versionsFor(project, journal) {
+    if (!project?.documents) return null;
+    const versions = journal?.projectDocumentVersions?.(project, true);
+    return project.documents.map((d, i) => [d, versions?.[i] ?? journal?.documentVersions?.(d, project, true) ?? journal?.verifiedDocumentVersions?.(d, project)]);
+  }
+  const sameVersions = (previous, current, board) => stableVersions(previous, current, board, false);
 
   // keep (optional): while it returns true, an idle worker and its mirror are not retired.
   function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep) {
-    let worker, mirror, active, retire = 0, sequence = 0, generation = 0;
+    let worker, mirror, active, specActive, retire = 0, sequence = 0, generation = 0;
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
@@ -31,6 +46,7 @@ globalThis.WaffleLivePourClient = (() => {
         const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
         const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
+        if (specActive) cancelSpeculate();
         const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
         const hung = () => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true}));
         // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit
@@ -59,16 +75,24 @@ globalThis.WaffleLivePourClient = (() => {
       if (error) request.reject(error);
       else request.resolve(result);
     }
+    function finishSpec(request, error, result) {
+      if (specActive !== request) return;
+      specActive = null; clearTimeout(request.timer);
+      if (!active) idle();
+      if (error) request.reject(error);
+      else request.resolve(result);
+    }
     // An owner that still needs the mirror keeps it warm; otherwise it is retired after IDLE_MS.
     function idle() {
-      if (!worker || active || retire) return;
+      if (!worker || active || specActive || retire) return;
       // A kept worker is asked again later: its owner may stop needing it without telling the client.
-      retire = setTimeout(() => {retire = 0; if (!active) {if (keep?.()) idle(); else close();}}, IDLE_MS);
+      retire = setTimeout(() => {retire = 0; if (!active && !specActive) {if (keep?.()) idle(); else close();}}, IDLE_MS);
     }
     function close(error = moved()) {
       clearTimeout(retire); retire = 0;
       worker?.terminate();
       worker = null; mirror = null;
+      if (specActive) finishSpec(specActive, null, null);
       if (active) finish(active, error);
     }
     function cancel() {
@@ -79,6 +103,88 @@ globalThis.WaffleLivePourClient = (() => {
       try {worker?.postMessage({type:"cancel", id:request.id});}
       catch {mirror = null;}
       finish(request, moved());
+    }
+    function cancelSpeculate() {
+      if (!specActive) return false;
+      const request = specActive;
+      try {worker?.postMessage({type:"cancel", id:request.id});}
+      catch { /* never touch mirror */ }
+      finishSpec(request, null, null);
+      return true;
+    }
+    function canSpeculate(board, defs, project, journal) {
+      if (!worker || active || !board || mirror?.doc !== board) return null;
+      if (defs == null || mirror.defs !== defs || project == null || mirror.project !== project) return null;
+      const drawing = board.pcbDrawing;
+      if (mirror.pours !== drawing?.pours || mirror.signatures !== drawing?.pourSignatures ||
+        mirror.stamp !== board.sourcePourSignature || mirror.unverified !== globalThis.WafflePourMarker?.read?.(drawing)) return null;
+      if (!journal || typeof journal.recordedChanges !== "function") return null;
+      const versions = versionsFor(project, journal), v = versions?.find(([d]) => d === board)?.[1];
+      if (!v || v.seq == null || v.seq !== mirror.seq || v.pours !== mirror.pourVersion) return null;
+      if (!stableVersions(mirror.versions, versions, board, false)) return null;
+      const ch = journal.recordedChanges(board, mirror.seq);
+      if (!ch?.ids || ch.seq !== mirror.seq || ch.ids.size !== 0) return null;
+      return {seq:v.seq, versions};
+    }
+    function speculate(board, payload, still = () => true) {
+      const overlay = Array.isArray(payload?.overlay) ? payload.overlay : [];
+      if (!overlay.length || !canSpeculate(board, payload?.defs, payload?.project, payload?.journal) || !still()) return Promise.resolve(null);
+      if (specActive) cancelSpeculate();
+      clearTimeout(retire); retire = 0;
+      const known = payload?.known ? [...payload.known] : [];
+      const failed = payload?.failed || {};
+      return new Promise((resolve, reject) => {
+        const request = {id:++sequence, resolve, reject, still, overlayCount:overlay.length, rows:[], runs:new Map(), bytes:0, receive:0, speculative:true, timer:0};
+        specActive = request;
+        request.timer = setTimeout(() => { if (specActive === request) cancelSpeculate(); }, TIMEOUT_MS);
+        try {
+          post({
+            type: "speculateRefill",
+            id: request.id,
+            overlay,
+            known,
+            failed,
+            variant: payload?.variant ?? globalThis.WaffleEngine?.variant,
+            length: payload?.length != null ? !!payload.length : !!globalThis.WaffleLength
+          });
+        } catch (error) {
+          finishSpec(request, error);
+        }
+      });
+    }
+    // Bytes received for new copper (its data, links and arcs as cloned, and the run tables).
+    const weigh = value => typeof value === "string" ? value.length : ArrayBuffer.isView(value) ? value.byteLength :
+      Array.isArray(value) ? value.reduce((n, x) => n + (typeof x === "number" ? 8 : weigh(x)), 8) :
+      value && typeof value === "object" ? Object.values(value).reduce((n, x) => n + weigh(x), 8) : 8;
+    function applyChunk(request, data) {
+      if (data.type === "regions") {
+        // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
+        request.rows.push(...data.rows);
+        // A run larger than a message comes in parts (more: true until the last): its arcs and bytes are joined.
+        for (const run of data.runs || []) {
+          const had = request.runs.get(run.id);
+          let next = run;
+          if (had?.more) {
+            next = {...had, more: !!run.more};
+            for (const field of ["bytes", "arcs"]) if (run[field]) {
+              const a = had[field], joined = new a.constructor(a.length + run[field].length);
+              joined.set(a); joined.set(run[field], a.length); next[field] = joined;
+            }
+          }
+          request.runs.set(run.id, next); request.bytes += weigh(run);
+        }
+        for (const row of data.rows) if (typeof row !== "number") request.bytes += weigh(row);
+        return true;
+      }
+      if (data.type === "regionField") {
+        const row = request.rows.at(-1), field = row[data.field];
+        if (field == null) row[data.field] = data.value;
+        else if (Array.isArray(field)) field.push(...data.value);
+        else row[data.field] += data.value;
+        request.bytes += weigh(data.value);
+        return true;
+      }
+      return false;
     }
     function open() {
       if (worker) return;
@@ -94,37 +200,22 @@ globalThis.WaffleLivePourClient = (() => {
       opened.onerror = crashed;
       opened.onmessageerror = crashed;
       opened.onmessage = ({data}) => {
-        const request = active;
-        if (worker !== opened || !request || data.id !== request.id) return;
+        if (worker !== opened || !data) return;
+        const isSpec = !!data.speculative;
+        const request = isSpec ? specActive : active;
+        if (!request || data.id !== request.id) return;
         const t = performance.now();
-        // Bytes received for new copper (its data, links and arcs as cloned, and the run tables).
-        const weigh = value => typeof value === "string" ? value.length : ArrayBuffer.isView(value) ? value.byteLength :
-          Array.isArray(value) ? value.reduce((n, x) => n + (typeof x === "number" ? 8 : weigh(x)), 8) :
-          value && typeof value === "object" ? Object.values(value).reduce((n, x) => n + weigh(x), 8) : 8;
         if (data.type === "started") request.started?.();
-        else if (data.type === "regions") {
-          // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
-          request.rows.push(...data.rows);
-          // A run larger than a message comes in parts (more: true until the last): its arcs and bytes are joined.
-          for (const run of data.runs || []) {
-            const had = request.runs.get(run.id);
-            let next = run;
-            if (had?.more) {
-              next = {...had, more: !!run.more};
-              for (const field of ["bytes", "arcs"]) if (run[field]) {
-                const a = had[field], joined = new a.constructor(a.length + run[field].length);
-                joined.set(a); joined.set(run[field], a.length); next[field] = joined;
-              }
-            }
-            request.runs.set(run.id, next); request.bytes += weigh(run);
+        else if (applyChunk(request, data)) { /* assembled */ }
+        else if (isSpec) {
+          if (data.skipped || (request.still && !request.still())) finishSpec(request, null, null);
+          else if (data.error) finishSpec(request, Error(data.error));
+          else {
+            const receive = Math.max(request.receive, performance.now() - t);
+            finishSpec(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive, bytes:request.bytes, worker:generation,
+              transport:{mode:"speculative", rows:request.overlayCount, messages:1, ms:0, longest:0, clone:0, receive}});
           }
-          for (const row of data.rows) if (typeof row !== "number") request.bytes += weigh(row);
-        } else if (data.type === "regionField") {
-          const row = request.rows.at(-1), field = row[data.field];
-          if (field == null) row[data.field] = data.value;
-          else if (Array.isArray(field)) field.push(...data.value);
-          else row[data.field] += data.value;
-          request.bytes += weigh(data.value);
+          return;
         } else if (data.error) {
           mirror = null; finish(request, Error(data.error));
         } else {
@@ -203,15 +294,6 @@ globalThis.WaffleLivePourClient = (() => {
         yield* documentRows(documents[index], index, stats, index === board ? ids : null, index === board ? sent : null);
       yield* batches("definitions", defs.values(), null, stats);
     }
-    function stableVersions(a, b, doc, check) {
-      if (!a || !b || a.length !== b.length) return false;
-      return a.every(([d, v], k) => {
-        const [next, x] = b[k];
-        return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
-          (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
-          v.parameters === x.parameters && (d === doc || v.items === x.items);
-      });
-    }
     // The board's journal edits since the mirror's cursor. In-place changes and appends keep their
     // positions; otherwise (undo of a delete, an insert, a reorder) the changed rows are removed and
     // reinserted at their current positions. Unchanged rows keep their relative order in both.
@@ -241,11 +323,6 @@ globalThis.WaffleLivePourClient = (() => {
       const items = boardEdits(doc, journal, previous);
       return items && Object.assign(items, plan);
     }
-    function versionsFor(project, journal) {
-      const versions = journal?.projectDocumentVersions?.(project,true);
-      return project.documents.map((d,i) => [d,versions?.[i] ?? journal?.documentVersions?.(d,project,true) ?? journal?.verifiedDocumentVersions?.(d,project)]);
-    }
-
     async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
       // A newer request supersedes the active one. The worker keeps every delta it received.
@@ -359,19 +436,19 @@ globalThis.WaffleLivePourClient = (() => {
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }
-    function accept({request}, doc, defs, project, journal) {
-      if (!mirror || mirror.doc !== doc || !worker) return;
-      worker.postMessage({type:"accept", id:request});
+    function accept(r, doc, defs, project, journal) {
+      if (!r || !mirror || mirror.doc !== doc || !worker) return;
+      worker.postMessage({type:r.transport?.mode === "speculative" ? "acceptSpeculate" : "accept", id:r.request});
       const versions = versionsFor(project, journal);
-      const version = versions.find(([d]) => d === doc)?.[1];
+      const version = versions?.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
-        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker?.read?.(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",...options});
-    return {refill, check, accept, cancel, close, idle};
+    return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
     if (!globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
@@ -384,5 +461,6 @@ globalThis.WaffleLivePourClient = (() => {
     try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
     finally {if (!session) client.close();}
   }
-  return Object.freeze({create,check});
+  return Object.freeze({create,check,versionsFor,sameVersions});
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleLivePourClient;
