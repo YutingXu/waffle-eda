@@ -517,11 +517,14 @@ async function schProbe(options) {
       t = performance.now(); SC.state(p); metrics.saveStateUnchanged = +(performance.now() - t).toFixed(1);
       const part = partAt(11); H().edit(() => {part.x += 2.54;}, "probe"); await settle(300);
       t = performance.now(); const b = SC.state(p); metrics.saveStateOneEdit = +(performance.now() - t).toFixed(1);
-      // The autosave pass (sliced, journal-certified sheets) after another one-part edit; the pass
-      // before it certifies the sheets (autosave runs one after every quiet period).
-      {const j = SC.job(p, {journal: true}); while (!j.step(Infinity));}
+      // The autosave pass after another one-part edit, run the way autosave.js runs it: a draft that
+      // rewrites only the chunks the edit reaches, given the previous draft (the #295 stack moved autosave
+      // from job() to draft()). The pass before it certifies the sheets, as autosave runs one after every
+      // quiet period. Builds without draft() still time job().
+      const pass = prev => {const j = SC.draft ? SC.draft(p, prev, {journal: true}) : SC.job(p, {journal: true}); while (!j.step(Infinity)); return SC.draft ? j.result() : null;};
+      const prevDraft = pass(null);
       H().edit(() => {part.x += 2.54;}, "probe"); await settle(700);
-      t = performance.now(); {const j = SC.job(p, {journal: true}); while (!j.step(Infinity));} metrics.autosavePassOneEdit = +(performance.now() - t).toFixed(1);
+      t = performance.now(); pass(prevDraft); metrics.autosavePassOneEdit = +(performance.now() - t).toFixed(1);
       checks.autosaveCertified = SC.stats().certified;
       act("undo"); await settle(300);
       t = performance.now(); const d = SC.diff(a, b); metrics.saveDiff = +(performance.now() - t).toFixed(1);
