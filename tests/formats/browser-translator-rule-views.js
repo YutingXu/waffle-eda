@@ -26,6 +26,8 @@ async function messageAction(page,label){
 }
 async function stepHistory(page,redo=false){
   const primary=await page.evaluate(()=>WaffleKeymap.mac?"Meta":"Control");
+  // A closed Rules editor keeps its view over the canvas until its exit fade ends (browser-motion-contract.js).
+  await page.waitForFunction(()=>!WaffleNavHost.canvas().inert);
   await page.locator("#canvas").focus();
   await page.keyboard.press(primary+(redo?"+Shift+Z":"+Z"));
 }
