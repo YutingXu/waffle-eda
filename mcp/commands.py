@@ -52,7 +52,8 @@ for _name, _spec in {
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
-    "generic-parts": _mod("packages/library/generic-parts", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
+    "generic-definitions": _mod("packages/library/generic-definitions"),  # hashing and digests generic-parts.js reads
+    "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
