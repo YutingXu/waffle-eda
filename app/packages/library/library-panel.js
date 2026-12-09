@@ -937,6 +937,59 @@ globalThis.WaffleLibrary = (() => {
       def = WaffleFootprintWizard.generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), symbol: a.add_symbol !== false});
     } else if (isObj(a.footprint)) {
       const fp = JSON.parse(JSON.stringify(a.footprint));
+      const finite = n => typeof n === "number" && Number.isFinite(n);
+      const LAYER_HINTS = {
+        "crtyd": "Mechanical 15", "f.crtyd": "Mechanical 15", "b.crtyd": "Mechanical 16", "courtyard": "Mechanical 15",
+        "fab": "Mechanical 13", "f.fab": "Mechanical 13", "b.fab": "Mechanical 14",
+        "f.silks": "Silk", "b.silks": "Bottom silk", "f.cu": "Top", "b.cu": "Bottom",
+        "edge.cuts": "Keepout",
+      };
+      const PAD_SHAPES = new Set(["rect", "roundrect", "round", "oval", "circle", "obround", "ellipse", "octagon", "custom"]);
+      const SHAPE_KINDS = new Set(["path", "circle", "text"]);
+      if (fp.pads != null && !Array.isArray(fp.pads)) throw Error("footprint.pads must be an array of pad objects.");
+      if (fp.shapes != null && !Array.isArray(fp.shapes)) throw Error("footprint.shapes must be an array of shape objects (kind: path, circle, or text).");
+      for (let i = 0; i < (fp.pads || []).length; i++) {
+        const p = fp.pads[i], at = "footprint.pads[" + i + "]";
+        if (!isObj(p)) throw Error(at + " must be an object.");
+        if ("hole" in p && !("drill" in p)) throw Error(at + ".hole: unknown pad field \"hole\" — use \"drill\" (mm) with layer \"Multi\" for a through-hole pad.");
+        if (!finite(p.x) || !finite(p.y)) throw Error(at + ": numeric x and y coordinates (mm) are required.");
+        if (!finite(p.w) || p.w <= 0 || !finite(p.h) || p.h <= 0) throw Error(at + ": positive numeric w and h dimensions (mm) are required.");
+        if (p.shape != null && !PAD_SHAPES.has(p.shape)) {
+          const hint = p.shape === "polygon" ? " (use \"custom\" with poly: [[x, y], ...])" : "";
+          throw Error(at + ".shape: unsupported pad shape " + JSON.stringify(p.shape) + hint + " (allowed: " + [...PAD_SHAPES].join(", ") + ").");
+        }
+        if (p.shape === "custom" && (!Array.isArray(p.poly) || p.poly.length < 3 || p.poly.some(pt => !Array.isArray(pt) || pt.length !== 2 || !finite(pt[0]) || !finite(pt[1])))) {
+          throw Error(at + ".poly: custom pad shape requires poly: [[x, y], ...] with at least 3 finite vertices in mm.");
+        }
+        if (p.drill != null && (!finite(p.drill) || p.drill < 0)) throw Error(at + ".drill must be a non-negative number in mm.");
+        if (p.slotLength != null && (!finite(p.slotLength) || !(p.drill > 0) || p.slotLength < p.drill)) throw Error(at + ".slotLength must be >= drill > 0.");
+        if (p.roundrectRadiusRatio != null && (!finite(p.roundrectRadiusRatio) || p.roundrectRadiusRatio < 0 || p.roundrectRadiusRatio > 0.5)) throw Error(at + ".roundrectRadiusRatio must be between 0 and 0.5.");
+        if (p.layer != null && typeof p.layer === "string") {
+          const hint = LAYER_HINTS[p.layer.toLowerCase()];
+          if (hint) throw Error(at + ".layer: unsupported layer " + JSON.stringify(p.layer) + " (use " + JSON.stringify(hint) + " or \"Multi\" for through-hole pads).");
+        }
+      }
+      for (let i = 0; i < (fp.shapes || []).length; i++) {
+        const s = fp.shapes[i], at = "footprint.shapes[" + i + "]";
+        if (!isObj(s)) throw Error(at + " must be an object.");
+        if (!SHAPE_KINDS.has(s.kind)) {
+          throw Error(at + ".kind: unsupported shape kind " + JSON.stringify(s.kind) + " (allowed: \"path\", \"circle\", \"text\"; represent lines/rects as kind \"path\" with points: [[x, y], ...]).");
+        }
+        if (s.kind === "path" && (!Array.isArray(s.points) || !s.points.length || s.points.some(pt => !Array.isArray(pt) || pt.length !== 2 || !finite(pt[0]) || !finite(pt[1])))) {
+          throw Error(at + ".points: path shape requires a non-empty array of [x, y] coordinate pairs in mm.");
+        }
+        if (s.kind === "circle" && (!finite(s.x) || !finite(s.y) || !finite(s.r) || s.r <= 0)) {
+          throw Error(at + ": circle shape requires numeric x, y and positive r in mm.");
+        }
+        if (s.kind === "text" && (!finite(s.x) || !finite(s.y) || typeof s.text !== "string")) {
+          throw Error(at + ": text shape requires numeric x, y and string text.");
+        }
+        if (s.width != null && (!finite(s.width) || s.width < 0)) throw Error(at + ".width must be a non-negative number in mm.");
+        if (s.layer != null && typeof s.layer === "string") {
+          const hint = LAYER_HINTS[s.layer.toLowerCase()];
+          if (hint) throw Error(at + ".layer: unsupported layer " + JSON.stringify(s.layer) + " (use " + JSON.stringify(hint) + "; canonical layers: Silk, Bottom silk, Top, Bottom, Mechanical 13, Mechanical 15, Keepout).");
+        }
+      }
       fp.pads = (fp.pads || []).map(p => ({drill: 0, angle: 0, shape: "roundrect", ...p, number: String(p.number ?? "")}));
       fp.shapes = fp.shapes || [];
       def = {id: A.id(), name: a.name || fp.name || "Footprint", prefix: a.prefix || "U", value: "", category: "Footprints", footprint: fp};

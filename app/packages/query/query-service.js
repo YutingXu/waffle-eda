@@ -351,8 +351,19 @@ globalThis.WaffleQueryService = (() => {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) return failure("limit","Choose a preview limit from 1 to 200.");
     const docs = project.documents || [], defs = new Map((project.library || []).map(d => [d.id,d]));
     let doc = documentId != null ? docs.find(d => d.id === documentId) : null, DRC = null;
+    const findRule = list => {
+      const exact = (list || []).find(r => r.id === id);
+      if (exact) return {rule: exact};
+      const low = String(id).toLowerCase();
+      const byName = (list || []).filter(r => typeof r.name === "string" && r.name.toLowerCase() === low);
+      if (byName.length === 1) return {rule: byName[0]};
+      if (byName.length > 1) return {ambiguous: byName};
+      return {};
+    };
+    const matchRule = list => findRule(list).rule;
     if (documentId == null) {
-      const ercRule = (project.rules?.list || []).find(r => r.id === id && P?.isErc(r.type));
+      const ercMatch = findRule((project.rules?.list || []).filter(r => P?.isErc(r.type)));
+      const ercRule = ercMatch.rule;
       if (ercRule) {
         const sheets = docs.filter(d => d.kind === "schematic");
         doc = (ercRule.sheets?.length && sheets.find(d => ercRule.sheets.includes(d.id))) ||
@@ -362,7 +373,7 @@ globalThis.WaffleQueryService = (() => {
       } else {
         for (const candidate of docs) if (candidate.kind === "pcb" && Array.isArray(candidate.items)) {
           const compiled = Rules?.compiled(candidate,{project,defs});
-          if (compiled?.set.list.some(r => r.id === id)) { doc = candidate; DRC = compiled; break; }
+          if (compiled && (matchRule(compiled.set.list) || findRule(compiled.set.list).ambiguous)) { doc = candidate; DRC = compiled; break; }
           if (!doc) { doc = candidate; DRC = compiled; }
         }
         doc ??= docs.find(d => d.kind === "pcb" || d.kind === "schematic");
@@ -370,8 +381,13 @@ globalThis.WaffleQueryService = (() => {
     }
     if (!doc || !Array.isArray(doc.items)) return failure("document","Choose an available design document.");
     if (!DRC && doc.kind === "pcb") DRC = Rules?.compiled(doc,{project,defs});
-    const stored = DRC?.set.list.find(r => r.id === id) ?? (project.rules?.list || []).find(r => r.id === id && P?.isErc(r.type));
+    const drcFound = DRC ? findRule(DRC.set.list) : {};
+    if (drcFound.ambiguous) return failure("ambiguous",`Multiple rules share the name "${id}" (${drcFound.ambiguous.map(r => r.id).join(", ")}); pass the rule ID.`);
+    const ercFound = !drcFound.rule ? findRule((project.rules?.list || []).filter(r => P?.isErc(r.type))) : {};
+    if (ercFound.ambiguous) return failure("ambiguous",`Multiple rules share the name "${id}" (${ercFound.ambiguous.map(r => r.id).join(", ")}); pass the rule ID.`);
+    const stored = drcFound.rule ?? ercFound.rule;
     if (!stored) return failure("missing","The requested rule is unavailable.");
+    const ruleId = stored.id;
     const erc = P?.isErc(stored.type), domain = erc ? "erc" : "drc";
     if (!erc && !DRC || erc && doc.kind !== "schematic" && stored.type !== "ercBoardMismatch")
       return failure("document","Choose a document in the rule's check domain.");
@@ -418,7 +434,7 @@ globalThis.WaffleQueryService = (() => {
     }
     let violations = [], diagnostics = [], enabled, coverage;
     if (!erc) {
-      const sameType = DRC.byType[stored.type] || [], focus = sameType.find(r => r.id === id);
+      const sameType = DRC.byType[stored.type] || [], focus = sameType.find(r => r.id === ruleId);
       enabled = Rules.ruleActive(DRC.set,stored);
       diagnostics = DRC.diagnostics.filter(d => d.type === stored.type);
       if (focus) {
@@ -430,12 +446,12 @@ globalThis.WaffleQueryService = (() => {
         const traced = {...DRC,
           first(type,subject) {
             const rule = DRC.first(type,subject);
-            if (type === stored.type && type !== "zClearance" && rule?.id === id) remember(winners,subject);
+            if (type === stored.type && type !== "zClearance" && rule?.id === ruleId) remember(winners,subject);
             return rule;
           },
           either(type,a,b) {
             const rule = DRC.either(type,a,b);
-            if (type === stored.type && rule?.id === id) {
+            if (type === stored.type && rule?.id === ruleId) {
               if (focus.m1(a)) remember(winners,a);
               if (focus.m1(b)) remember(winners,b);
               rememberPair(a,b);
@@ -444,12 +460,12 @@ globalThis.WaffleQueryService = (() => {
           },
           pair(type,a,b) {
             const rule = DRC.pair(type,a,b);
-            if (type === stored.type && rule?.id === id) winningPair(a,b);
+            if (type === stored.type && rule?.id === ruleId) winningPair(a,b);
             return rule;
           },
           ...(DRC.clearanceRule && {clearanceRule(a,b) {
             const rule = DRC.clearanceRule(a,b);
-            if (stored.type === "clearance" && rule?.id === id) winningPair(a,b);
+            if (stored.type === "clearance" && rule?.id === ruleId) winningPair(a,b);
             return rule;
           }})
         };
@@ -458,8 +474,8 @@ globalThis.WaffleQueryService = (() => {
         const scopeIssues = [...DRC.measurementIssues.values()];
         if (checkable) {
           const checked = Rules.drc(doc,defs,Rules.stored(doc,project),{compiled:traced,project,types:[stored.type],limit,scopes:false,geo,
-            onRulePair(rule,a,b) { if (rule.id === id) winningPair(a,b); }});
-          violations = checked.violations.filter(issue => issue.ruleId === id && !issue.scopeDiagnostic).map(issue => ({
+            onRulePair(rule,a,b) { if (rule.id === ruleId) winningPair(a,b); }});
+          violations = checked.violations.filter(issue => issue.ruleId === ruleId && !issue.scopeDiagnostic).map(issue => ({
             id:issue.id,otherId:issue.otherId,type:issue.type,actual:issue.actual,required:issue.required}));
           diagnostics = checked.diagnostics;
           for (const note of checked.notes) if (/\b(?:needs?|unavailable|skipped|out of date|unsupported shapes)\b/i.test(note))
@@ -481,12 +497,12 @@ globalThis.WaffleQueryService = (() => {
         diagnostics.push({code:"domain",message:"This rule's kernel does not expose a check-subject preview."});
       } else if (enabled) {
         const scoped = ERC.scopedRules(project);
-        const focus = scoped?.byType.get(stored.type)?.find(r => r.id === id)?.sheets.get(doc);
+        const focus = scoped?.byType.get(stored.type)?.find(r => r.id === ruleId)?.sheets.get(doc);
         const fallbackScope = !stored.sheets && R.isAll(stored.scope), selected = new Set();
         const checked = ERC.run(project,{scoped,calculationSnapshot:null,onCheck(check,owner,subject,rule,issue) {
           if (owner !== doc || P.ercType(check) !== stored.type) return;
           if (fallbackScope || focus?.matches(subject)) remember(sides.scope,subject);
-          if (rule?.id !== id) return;
+          if (rule?.id !== ruleId) return;
           remember(winners,subject);
           if (issue) selected.add(issue);
         }});
@@ -499,7 +515,7 @@ globalThis.WaffleQueryService = (() => {
     if (stopped) return stopped;
     const items = map => [...map].sort(([a],[b]) => I.order(a,b)).slice(0,limit).map(([,value]) => value);
     const result = {status:diagnostics.length ? "partial" : "complete",complete:!diagnostics.length,domain,coverage:coverage ?? "none",
-      ruleId:id,documentId:doc.id,enabled,snapshotId:options.revision,scope:{rows:items(sides.scope),count:sides.scope.size},
+      ruleId,documentId:doc.id,enabled,snapshotId:options.revision,scope:{rows:items(sides.scope),count:sides.scope.size},
       scope2:{rows:items(sides.scope2),count:sides.scope2.size},winners:{rows:items(winners),count:winners.size},
       pairs:{rows:items(pairs),count:pairs.size},violations,diagnostics};
     return result;

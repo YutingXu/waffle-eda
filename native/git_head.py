@@ -490,26 +490,12 @@ class ProjectHistory:
                 entries.append(tree[key])
 
             if suffix == ".prjpcb":
-                raw = read(blob, 8*1024*1024)
-                try:
-                    text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
-                except UnicodeError:
-                    text = raw.decode("cp1252", errors="replace")
-                section = True
-                for line in text.splitlines():
-                    line = line.strip()
-                    if line.startswith("["):
-                        section = bool(re.fullmatch(r"\[Document[0-9]+\]", line, re.I))
-                    k, _, value = line.partition("=")
-                    ref = value.strip().strip('"')
-                    if section and k.strip().lower() == "documentpath":
-                        extension = Path(ref).suffix.lower()
-                        if extension in (".schdoc", ".pcbdoc", ".schlib", ".pcblib"):
-                            add(ref)
-                        elif extension in (".step", ".stp"):
-                            # Historical models are optional, as they are when opening a live project.
-                            add(ref, required=False)
+                from source_manifests import decode_manifest_text, parse_prjpcb_refs
+                text = decode_manifest_text(read(blob, 8*1024*1024))
+                for ref, required in parse_prjpcb_refs(text, include_step=True):
+                    add(ref, required=required)
             else:
+                from source_manifests import parse_kicad_sch_children
                 stem = posixpath.splitext(name)[0]
                 add(stem + ".kicad_pcb", False)
                 add(stem + ".kicad_sch", False)
@@ -518,8 +504,7 @@ class ProjectHistory:
                     if path.lower().endswith(".kicad_sch"):
                         raw = read(oid, sheet_budget)
                         sheet_budget -= len(raw)
-                        text = raw.decode("utf-8-sig")
-                        for child in re.findall(r'\(property\s+"Sheet ?file"\s+"([^"\r\n]+\.kicad_sch)"', text, re.I):
+                        for child in parse_kicad_sch_children(raw):
                             add(posixpath.join(posixpath.dirname(path), child))
                 if len(entries) == 1:
                     missing.append("Matching KiCad board or schematic")

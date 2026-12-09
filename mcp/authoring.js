@@ -222,7 +222,19 @@ globalThis.WaffleAuthorV2 = (() => {
     const starts = (a.starts || []).map((s, i) => ctx.endpoint(doc, defs, s, "start " + (i + 1)));
     const nets = a.nets || [];
     starts.forEach((s, i) => { if (nets[i] != null) s.net = nets[i]; });
-    const r = M.plan(doc, defs, {starts, to: a.to, ends: a.ends, layer: a.layer, width: a.width, gap: a.gap, budgetMs: a.time_limit_ms, project: p});
+    const routeLayer = a.layer || starts.find(s => s.layer && s.layer !== "Multi")?.layer || "Top";
+    const ends = Array.isArray(a.ends) ? a.ends.map((e, i) => {
+      if (Array.isArray(e)) return e;
+      const ep = ctx.endpoint(doc, defs, e, "end " + (i + 1));
+      const start = starts[i];
+      if (start && e.component != null) {
+        if (start.net && ep.net && start.net !== ep.net) fail("End " + (i + 1) + " pad is on net " + ep.net + ", but start " + (i + 1) + " is on net " + start.net + ".");
+        if (start.net && !ep.net) fail("End " + (i + 1) + " pad is unconnected, but start " + (i + 1) + " is on net " + start.net + ".");
+        if (ep.layer && ep.layer !== "Multi" && ep.layer !== routeLayer) fail("End " + (i + 1) + " pad is on layer " + ep.layer + ", not routed layer " + routeLayer + ".");
+      }
+      return ep.at;
+    }) : a.ends;
+    const r = M.plan(doc, defs, {starts, to: a.to, ends, layer: a.layer, width: a.width, gap: a.gap, budgetMs: a.time_limit_ms, project: p});
     if (!r.routed) fail("No member of the bus could be routed (" + (r.members[0]?.status || "blocked") + ").");
     if (!r.ok && a.require_all) fail("Only " + r.routed + " of " + r.members.length + " members could be routed; nothing was changed (require_all).");
     const counts = ctx.applyPlan(doc, r.plan);

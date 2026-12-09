@@ -48,7 +48,7 @@ def main():
         for flags in ((), ("--read-only",)):
             with Session(path, *flags) as mcp:
                 listed = {tool["name"]: tool for tool in mcp.request("tools/list", {})["result"]["tools"]}
-                assert "query" in listed and listed["query"]["annotations"]["readOnlyHint"], sorted(listed)
+                assert "query" in listed and listed["query"]["annotations"]["readOnlyHint"] is bool(flags), sorted(listed)
 
                 # The tool is the Design Query search under the argument names the other tools use.
                 direct = mcp.call("run_command", dict(command="butter.query.search", mode="read",
@@ -77,17 +77,18 @@ def main():
                 prose = mcp.call("query", dict(query="tracks narrower than 0.3"))
                 assert prose["status"] == "error" and not prose["complete"] and prose["diagnostic"]["span"] == [0, 6], prose
                 assert "no document nope" in mcp.tool("query", dict(query="track", document_id="nope"), error=True, timeout=30)
-                assert "requires query" in mcp.tool("query", dict(expression="track"), error=True, timeout=30)
-                # Errors use the tool's own argument names, and the tool has no mode to refuse.
-                assert "leave out fields, limit and cursor" in mcp.tool("query", dict(query="track", count_only=True, fields=["width"]), error=True, timeout=30)
+                assert "unknown field expression" in mcp.tool("query", dict(expression="track"), error=True, timeout=30)
+                # Errors use the tool's own argument names, and read-only / non-write connections enforce mode access.
+                assert "count does not accept fields, limit, cursor or suggestions" in mcp.tool("query", dict(query="track", count_only=True, fields=["width"]), error=True, timeout=30)
                 assert "arguments.cursor requires key" in mcp.tool("query", dict(query="track", cursor=dict(bogus=1)), error=True, timeout=30)
-                assert "unknown field mode" in mcp.tool("query", dict(query="track", mode="write"), error=True, timeout=30)
+                mode_err = mcp.tool("query", dict(query="track", mode="write"), error=True, timeout=30)
+                assert ("read-only" if flags else "--allow-write") in mode_err, mode_err
 
                 # An unknown argument names the ones the command takes.
                 wrong = mcp.tool("run_command", dict(command="butter.query.search", mode="read", args=dict(query=THIN)), error=True, timeout=30)
                 assert "unknown field query. It takes " in wrong and "source" in wrong and "documentId" in wrong, wrong
                 wrong = mcp.tool("query", dict(query="track", document="analog"), error=True, timeout=30)
-                assert "unknown field document. It takes count_only, cursor, document_id, fields, limit, query." in wrong, wrong
+                assert "unknown field document. It takes " in wrong and "action" in wrong and "document_id" in wrong and "query" in wrong, wrong
 
                 # The command list is small enough to load; one command's schema is a second call.
                 listing = mcp.tool("list_commands", {}, timeout=30)

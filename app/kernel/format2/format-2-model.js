@@ -983,7 +983,12 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function createBlock(block, id, {state, blobs} = {}) {
     const allocate = idPool([id, ...block.items.map(item => item.id)]), order = initialOrder(block.items.length);
-    const metadata = V.encode(fields(block, new Set(["format", "version", "id", "name", "size", "items", "library"])));
+    const extra = fields(block, new Set(["format", "version", "id", "name", "size", "items", "library"]));
+    if (block.format === "waffle-block" || block.version >= 2) {
+      extra.blockFormat = "waffle-block";
+      extra.blockVersion = block.version || 2;
+    }
+    const metadata = V.encode(extra);
     const settings = {kind: "blockSettings", id: allocate(), value: metadata, size: V.encode(block.size, "points")};
     const items = block.items.map((item, index) => itemRecord(item.id ? item : {...item, id: allocate()},
       id, order[index], state));
@@ -999,10 +1004,18 @@ globalThis.WaffleFormat2Model = (() => {
     const entries = Array.from(file.projectedRecords?.() ?? file.records()).filter(row => !file.isOpaque(row.id));
     const settings = entries.find(row => row.kind === "blockSettings");
     if (!settings) fail("Missing layout block settings.");
-    return {...V.decode(settings.value), format: "atrium-block", version: 1, name: file.header.name,
+    const decoded = V.decode(settings.value) || {};
+    const isV2 = decoded.blockFormat === "waffle-block" || decoded.blockVersion === 2;
+    const {blockFormat, blockVersion, ...rest} = decoded;
+    void blockFormat;
+    return {
+      ...rest,
+      ...(isV2 ? {format: "waffle-block", version: blockVersion || 2, id: file.header.id} : {format: "atrium-block", version: 1}),
+      name: file.header.name,
       size: V.decode(settings.size, "points"),
       items: entries.filter(row => ITEM_KINDS.has(row.kind)).sort(ordered).map(row => itemProjection(row, options)),
-      library: entries.filter(row => row.kind === "blockLibrary").map(row => library(F.create(row.header, row.records), options))};
+      library: entries.filter(row => row.kind === "blockLibrary").map(row => library(F.create(row.header, row.records), options)),
+    };
   }
 
   const PROJECT_LISTS = [["variants", "variant"], ["outputJobs", "outputJob"], ["bomViews", "bomView"],

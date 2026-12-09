@@ -6,13 +6,13 @@ Waffle EDA ships an MCP server named `waffle-eda` (`mcp/server.py`) that runs th
 
 - Python 3.9 or later. The server uses only the standard library.
 - A JavaScript engine: the system JavaScriptCore on macOS, JavaScriptCoreGTK on Linux, or Node.js 18+ when neither is available.
-- A **saved** Waffle project. For format 2.0, pass the project folder or its `.waffle` manifest. The server reads the saved snapshot from disk. Use the desktop application's packaged server to get its native folder runtime.
+- A **saved** Waffle project (Format 2.0 folder or `.waffle` manifest), a supported foreign EDA design (`.PrjPcb`, `.PcbDoc`, `.SchDoc`, `.kicad_pro`, `.kicad_pcb`, `.brd`, `.epro`), or a `--workspace-root` folder containing projects to browse and open on demand. The server reads the saved snapshot from disk. Use the desktop application's packaged server to get its native folder runtime.
 
 ## Connect an AI client
 
 In the editor, open **Project → AI integration…**. It shows ready-to-copy configuration and steps for Claude Desktop, Claude Code, Cursor, VS Code and Codex, with the paths to the server and your project filled in. Waffle only shows the configuration; it never writes another application's config files.
 
-**Saved project access** starts at **Read only** for a new configuration. Choose **Propose changes for review** to generate proposal files, or **Allow writes to this saved project** to let that client request an explicit write with a backup. Copy the resulting configuration into the named client and restart its server. Existing configurations without a flag keep their proposal access. Each server binds one project path. The console and extensions use their own editor permissions.
+**Saved project access** starts at **Read only** (`--read-only` / `--trust read-only`) for a new configuration. Choose **Propose changes for review** (default / `--trust proposal`) to generate proposal files, **Allow writes to this saved project** (`--allow-write` / `--trust write`) to let that client request an explicit write with a backup, or **Full trust** (`--trust full`) when an autonomous agent or harness should have workspace-wide read, output, and write access across native projects without extra flags. Copy the resulting configuration into the named client and restart its server. Existing configurations without a flag keep their proposal access. You can pass one or more `--workspace-root DIR` folders (with or without `--project`), and MCP clients that advertise `roots` automatically populate the workspace roots via `roots/list` and `notifications/roots/list_changed`. Note that binding a foreign design directly with `--project` requires read-only or proposal access (for writing to native targets while reading foreign eval kits, bind a native `--project` or omit `--project` and pass `--workspace-root`). The console and extensions use their own editor permissions.
 
 
 The generic form is:
@@ -22,7 +22,20 @@ The generic form is:
   "mcpServers": {
     "waffle-eda": {
       "command": "python3",
-      "args": ["/absolute/path/to/Waffle/mcp/server.py", "--project", "/absolute/path/to/Board.waffle", "--read-only"]
+      "args": ["/absolute/path/to/Waffle/mcp/server.py", "--project", "/absolute/path/to/Board.waffle", "--trust", "read-only"]
+    }
+  }
+}
+```
+
+For multi-project workspaces (for example, opening an Altium/KiCad eval kit alongside your own board), add `--workspace-root` or omit `--project` and let the client call `list_workspace_projects` and `open_project`:
+
+```json
+{
+  "mcpServers": {
+    "waffle-eda": {
+      "command": "python3",
+      "args": ["/absolute/path/to/Waffle/mcp/server.py", "--workspace-root", "/absolute/path/to/hardware", "--trust", "full"]
     }
   }
 }
@@ -32,30 +45,31 @@ The Debian package also installs a `waffle-mcp` launcher. Existing client config
 
 ## What the assistant can do
 
-- **Inspect:** `project_summary`, `list_components`, `list_nets`, `list_library`, `board_connectivity`, `compare_git_head`, `project_history`.
+- **Inspect & workspace:** `list_workspace_projects`, `open_project`, `project_summary`, `list_documents`, `list_sheets`, `query`, `inspect_board`, `list_items`, `inspect_item`, `inspect_library_def`, `list_components`, `list_nets`, `list_library`, `board_connectivity`, `compare_git_head`, `project_history`.
 - **Check:** `check` (ERC, DRC, DFM and insights in one list, with stable keys), `waive` and `waivers`, `run_erc`, `run_drc`, `list_rules`, `get_rule`, `net_lengths`, `matched_length_report`, `stackup_get`, `impedance_plan` (can the stack-up reach 90 Ω diff or 50 Ω, layer by layer, with suggestions; read-only), `via_stub_report`, `calculate`.
 - **Generate:** `generate_fabrication`, `generate_bom`, `export_kicad`, `export_pdf`, `export_step`, `render` (SVG), `export_netlist` (KiCad, Protel, CSV), `run_output_job`, `panelize`, `export_drawing` (drawing documents as vector PDF with an embedded Unicode font; `paper` tiles at 1:1).
 - **Release:** `release` (File › Release… headless: pre-flight checks, then a versioned `<project>-<revision>-<variant>-<date>` package with `release.json` and `RELEASE.md`; `mode` plan by default, `write` needs `--allow-write` and writes into `<project>-outputs/releases/`), `list_releases` (records in the project and packages on disk).
 - **Fab presets** (fab-presets): `list_fab_presets` (the JLCPCB 2/4/6-layer presets with their sources), `apply_fab_preset` (rules, layer stack and the preset record in one step; a proposal by default, `mode: "plan"` for the diff; re-applying changes nothing) and `dfm_check` (manufacturability against the preset's limits, with fixes).
 - **Drawings:** `edit_drawing` creates a fabrication/assembly drawing or edits one (sheets, views, linear/radial/ordinate dimensions anchored to board features, notes, callouts, revisions, title block parameters); plan by default.
-- **Edit:** `annotate`, `propose_rule_change`, `stackup_propose`, `pour_polygons`, `route_connection`, `autoroute`, `fanout`, `replicate_layout`, `update_pcb`, the authoring tools (`find_parts`, `place_part`, `connect`, `add_wire`, `add_net_label`, `add_power_port`, `set_board_outline`, `move_component`, `delete_items`), `import_netlist`, `multi_route`, `route_bus`, `run_script` and `pipeline` (steps can pass results on with `{"$ref": "step1.result.id"}`).
+- **Edit:** `annotate`, `propose_rule_change`, `stackup_propose`, `pour_polygons`, `route_connection`, `autoroute`, `fanout`, `replicate_layout`, `extract_layout_block`, `transplant_layout_block`, `update_pcb`, the authoring tools (`find_parts`, `place_part`, `connect`, `add_wire`, `add_net_label`, `add_power_port`, `set_board_outline`, `move_component`, `delete_items`), `import_netlist`, `multi_route`, `route_bus`, `run_script` and `pipeline` (steps can pass results on with `{"$ref": "step1.result.id"}`).
   `autoroute` and `fanout` take `engine: "v1" | "v2"` (default v1); both engines return a proposal unless `mode` is `write`. See [autorouter.md](autorouter.md).
 - **Analysis:** `check_board_rules`, `list_source_rules`, `list_rule_sets`, `constraints`, `drc_waivers`, `si_analysis`, `si_simulate`, `signals` (signals and tags: list, declare, flip, tag, split, merge; see [high-speed.md](high-speed.md)), `xsignals`, `topology`, `field_solve`, `pdn_analyze`, `thermal_map`, `current_capacity_check` (IPC-2152), `stress_check`, `optimise_bom`. See [si-simulation.md](si-simulation.md) and [thermal.md](thermal.md).
-- **Proposals:** `inspect_component`, `propose_component_edits`, `suggest_route`, `propose_routing`, `propose_placement`, `place_support_components`, `propose_planes`.
+- **Proposals:** `inspect_component`, `propose_component_edits`, `suggest_route`, `propose_routing`, `propose_placement`, `place_support_components`, `propose_planes` (including optional `region` polygon and `keepouts` cutout zones).
 - **Libraries and parts:** `create_footprint`, `create_symbol`, `create_symbol_from_table`, `validate_library_def`, `update_parts_from_library`, `library_sources` (the project library and library folders: indexed incrementally, searchable; folders inside the project or in `ATRIUM_LIBRARY_FOLDERS`), `library_import` (KiCad and Altium library files into draft components, paired inside the given files), `place_generic_part`, `edit_generic_part`, `list_generic_parts`.
   `footprint_wizard` is read-only: `action` `list` (50 package families and their presets, by group), `describe` (a family's default spec and fields), `generate` (IPC name, Z/G/X lands, pads, courtyard, height, sources, flagged assumptions and checks, without touching the project) or `batch` (check CSV specs). `create_footprint` takes any of those families, or `batch` (CSV/TSV: a header row with `family`, `preset`, `density`, `name` and dimension columns) and adds every good row in one proposal. Both take `round_off` (0.05 default, 0.025, 0.01, or `kicad` for KiCad's generator convention). See [footprint-wizard.md](footprint-wizard.md).
-- **Review and exchange:** `diff_designs`, `list_comments`, `add_comment`, `resolve_comment`, `list_translators`, `import_design`, `export_design`, `export_altium`, and ECAD-MCAD `mcad_status`, `import_mcad_changes`, `export_idx`. [ECAD-MCAD exchange](mcad.md)
+- **Review and exchange:** `diff_designs` (works on both Waffle and foreign Altium/KiCad/Eagle/EasyEDA files within workspace roots), `round_trip_report`, `list_comments`, `add_comment`, `resolve_comment`, `list_translators`, `import_design`, `export_design`, `export_altium`, and ECAD-MCAD `mcad_status`, `import_mcad_changes`, `export_idx`. [ECAD-MCAD exchange](mcad.md)
+- **Guided MCP prompts:** `prompts/list` and `prompts/get` expose three built-in workflows: `audit-foreign-board`, `check-round-trip-safety`, and `transplant-eval-kit-block`.
 - **Any menu command:** `run_command` with `list_commands`. Every menu action is mapped in [headless-parity.md](headless-parity.md), and a test fails if a new action has no headless path.
 - **Links:** `run_command` also lists the `butter.links.*` commands, which resolve [`waffle://` links](links.md), list references and backlinks (`includeGit` searches commit messages) and create, rebind or remove stored links. They are on in every workspace; a read-only connection offers only their inspection modes.
-- **Design queries:** `run_command` lists the `butter.query.*` commands ([Design Query language v1](query-language.md)): the six read commands (`plan`, `search`, `count`, `list-saved`, `get-saved`, `rule-applicability`) and, in edit mode, `save-query` and `delete-saved`. They are on by default in every workspace (`--enable-butter query` is a no-op; `"butter.query": false` opts out in profile settings); `--read-only` exposes the six read commands and refuses `save-query` and `delete-saved`.
+- **Design queries:** `query` is the first-class [Design Query language v1](query-language.md) MCP tool, supporting `action`: `search` (default), `count` (or `count_only: true`), `plan`, `rule_applicability`, `list_saved`, `get_saved`, `save_query`, and `delete_saved` (also callable inside `pipeline`). Under `--read-only` or on foreign sources, `query` exposes the six read actions and refuses `save_query` / `delete_saved`. Legacy substring `query` parameters have been removed from `list_components`, `list_items`, `list_library`, `list_rules`, `list_source_rules`, `net_lengths`, and `select` in favor of `query`. The underlying `butter.query.*` commands remain available via `run_command` for scripts and macros.
 
 When an Altium import adopts the source rules, `run_drc` follows the saved batch selection for represented checks on that board. Use `all_checks: true` to run every enabled native check, or pass `rules` to request specific checks. Release checks run every enabled native rule.
 
 Run `python3 mcp/server.py --project X.waffle --cli list` for the exact tool list of your build.
 
 A failed call always returns `isError: true` with `structuredContent.error = {code, message, retryable}`
-(`unknown_tool`, `invalid_arguments`, `not_found`, `write_not_allowed`, `stale_source`, `read_only_revision`,
-`limit`, `engine_stopped`, `io_error`, `tool_failed`), so an assistant can tell a typo from a stale read
+(`unknown_tool`, `invalid_arguments`, `not_found`, `write_not_allowed`, `read_only`, `no_active_project`,
+`stale_source`, `stale_proposal`, `read_only_revision`, `cancelled`, `limit`, `engine_stopped`, `io_error`, `tool_failed`), so an assistant can tell a typo from a stale read
 from a refused edit. `tests/integration/eco-e2e.py` runs the whole AI workflow end to end: create, place, wire,
 declare a signal, ECO, plan impedance, route one net, autoroute the rest, check, waive and generate outputs.
 
@@ -79,11 +93,17 @@ Folder writes use the same recovery protocol as desktop saves. The receipt inclu
 
 Generated files are written under `<name>-outputs/` next to the project (for `board.waffle`, `board-outputs/`). `output_dir` only chooses subfolders inside it. A manifest guards against overwriting files that Waffle did not write, and symbolic links and dot-folders are refused.
 
-## Design translators
+## Design translators and foreign-source bridge
 
 `list_translators` shows the formats and supported directions in this build. Set `direction` to `"import"` or `"export"` to list the formats available for that operation.
 
-`import_design` opens Altium, KiCad, Eagle and EasyEDA sources. Bind the original file with `--project`. Grant each companion sheet, board or library with `--source-file` and its path relative to the bound file. From a native project, pass the selected files as project-relative `paths`. The importer detects their format and preserves links between explicitly selected members.
+You can bind an Altium (`.PrjPcb`, `.PcbDoc`, `.SchDoc`), KiCad (`.kicad_pro`, `.kicad_pcb`, `.kicad_sch`), Eagle (`.brd`), or EasyEDA (`.epro`) design directly with `--project` or open it inside a `--workspace-root` via `open_project`:
+
+- **Direct read-only analysis without Save As:** Foreign-source sessions translate the design in memory and immediately expose `project_summary`, `list_documents`, `list_sheets`, `query`, `inspect_board`, `list_items`, `inspect_item`, `inspect_library_def`, `list_components`, `inspect_component`, `list_nets`, `list_library`, `board_connectivity`, `list_source_rules`, `check_board_rules`, `check`, `run_drc`, `run_erc`, `dfm_check`, `list_insights`, `list_rules`, `get_rule`, `net_lengths`, `matched_length_report`, `stackup_get`, `impedance_plan`, `via_stub_report`, `si_analysis`, `pdn_analyze`, `thermal_map`, `current_capacity_check`, `stress_check`, `diff_designs`, `round_trip_report`, `extract_layout_block`, `render`, and fabrication/BOM/netlist outputs (when outputs are allowed). Direct in-place edits remain disabled on foreign sources so native vendor files are never silently overwritten; convert to a native Format 2.0 folder with `import_design` (`target_format: "2.0"`) or review `round_trip_report` before exporting back.
+- **Automatic companion discovery:** Binding a `.PrjPcb` or `.kicad_pro` automatically discovers the project's companion schematics, boards, and libraries within the project directory (while still refusing paths that escape the directory). You can still pass explicit `--source-file` arguments when needed.
+- **Round-trip safety boundaries:** Call `round_trip_report` on any bound foreign design (or native project targeting a foreign writer) to see `boundary.safe_operations` vs `boundary.edit_and_export_back` and `warnings`, including per-feature kept/converted/lost counts from `WaffleImportExport.summary` and whether source-copy patching (`altium-source-copy`) is available.
+
+`import_design` opens Altium, KiCad, Eagle and EasyEDA sources. From a native project, pass the selected files as project-relative `paths`. The importer detects their format and preserves links between explicitly selected members.
 
 - `"mode":"preview"` returns the import report, source digests and document counts. It also works with `--read-only`.
 - `"mode":"save-as"` or `"target_format":"2.0"` creates a native folder beside the source and retains an exact copy of each selected foreign source. Save and recovery use local project files independently of Git. If the default name exists, Waffle adds a numeric suffix. An explicit `destination` must be fresh.
@@ -112,6 +132,14 @@ An initialized MCP client can request an Excellon export with this call.
 ```json
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"export_design","arguments":{"translator":"excellon","options":{"date":"2026-01-01T00:00:00Z"}}}}
 ```
+
+## Critical layout block transplant (eval-kit copy)
+
+To copy a critical section (such as a buck switching loop, RF front end with coplanar via fence, or USB/SerDes block) from a vendor eval kit or another project onto your board:
+
+1. **Extract** with `extract_layout_block` — select by exactly one of `components`, `sheet` (all footprints linked to a schematic sheet), `query` (a native [Design Query Language](query-language.md) expression), `room`, or `region`, either from the bound project or from another project inside `--workspace-root` via `source_project`. The extracted `waffle-block` v2 captures footprints, relative placements/rotations, tracks/arcs, vias, local copper pours and cutouts, keepouts, local rules, net classes, diff pairs, stack-up snapshot, 3D STEP blobs, and optional schematic sub-circuit (`include_schematic: true`).
+2. **Transplant** with `transplant_layout_block` — place the block onto the target board at `at`, `rotation`, and `side` (`Top` or `Bottom`), mapping components (`component_map`), nets (`net_map`), and layers (`layer_map` or `auto_map_layers`). Control ECO binding vs. new creation with `bind_existing` (binds to existing target footprints and checks footprint pinout, mount, and pad geometry compatibility) and `create_missing` (adds new footprints and optional schematic sub-sheet via `instantiate_schematic: true` with collision-free IDs/designators and `net_prefix`).
+3. **Protect, adapt, and verify** — set `lock: true` and `create_room: true` to wrap the transplanted copper and footprints in a locked room that `propose_placement` and `autoroute` preserve intact. Opt in to `adapt_impedance_widths: true` to rescale controlled-impedance tracks for the target stack-up. Every transplant runs automatic repour plus verification covering stack-up deltas, `impedance_plan` checks, real-copper `si_analysis`, IPC-2152 `current_capacity_check`, and waiver-aware DRC. Set `save_to_project_blocks: true` to append the block to `project.layoutBlocks` (saved natively as a Format 2.0 `.wblock` when written or applied, reusable via `saved_block`). Proposals include a verification banner when opened in **Review proposal**.
 
 ## Command line
 

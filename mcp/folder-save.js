@@ -111,8 +111,8 @@ globalThis.WaffleMCPFolderSave = (() => {
     checkWritable(root);
     if (!saved.version) throw readOnly();
     const additive = root.newer;
-    if (ops.some(op => op.target === "project" && ["id", "format", "formatVersion", "layoutBlocks", "revisions", "revisionStore"].includes(op.path[0]))) {
-      throw Error("This command needs a native layout-block, frozen-revision or format editor.");
+    if (ops.some(op => op.target === "project" && ["id", "format", "formatVersion", "revisions", "revisionStore"].includes(op.path[0]))) {
+      throw Error("This command needs a native frozen-revision or format editor.");
     }
     const originalRefs = new Map(saved.manifest.members.map(ref => [ref.id, root.get(ref.id)]));
     const refs = new Map(originalRefs), plan = [], touched = new Map();
@@ -120,10 +120,14 @@ globalThis.WaffleMCPFolderSave = (() => {
     const oldDocs = owners(before.documents), oldLibrary = owners(before.library);
     const docs = owners(after.documents), library = owners(after.library);
     const metadataFields = new Set();
-    let membershipChanged = false, tableTransition = false;
+    let membershipChanged = false, tableTransition = false, layoutBlocksChanged = false;
     for (const op of ops) {
       if (op.target === "project") {
         const field = op.path[0];
+        if (field === "layoutBlocks") {
+          layoutBlocksChanged = true;
+          continue;
+        }
         if (additive && (root.header.formatVersion !== "2.1" || !M.optionalProjectField(field))) throw readOnly();
         metadataFields.add(field);
         continue;
@@ -167,7 +171,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       let delta, file;
       if (old) {
         if (isDoc) delta = deltaDocument(old, prior, next, changes, itemPositions);
-        else if (changes.some(op => op.path?.includes("model3d"))) {
+        else if (changes.some(op => op.path?.includes("model3d") || op.path?.includes("bodyModels"))) {
           const edits = M.libraryEdits(old,next,{state:encoded,blobs:after.blobs});
           delta = F.applyDelta(old,edits);
         } else {
@@ -176,7 +180,7 @@ globalThis.WaffleMCPFolderSave = (() => {
             header: {...old.header, name: desired.header.name}});
         }
         file = delta.file;
-      } else file = isDoc ? M.createDocument(next) : M.createLibrary(next);
+      } else file = isDoc ? M.createDocument(next) : M.createLibrary(next, {state: encoded, blobs: after.blobs});
       if (isDoc && F.tableFeature) {
         const reference = refs.get(id), nextReference = F.tableReference(reference,file);
         if (nextReference !== reference) {
@@ -197,6 +201,47 @@ globalThis.WaffleMCPFolderSave = (() => {
         if (old && !caseOnly) plan.push({path: ref.path, remove: true});
       } else if (delta.changedRows || delta.headerChanged) plan.push(changed(path, delta));
     }
+    const blockOrderItems = [];
+    if (layoutBlocksChanged) {
+      if (additive) throw readOnly();
+      const oldBlockRefs = [...originalRefs.values()].filter(r => r?.kind === "layoutBlock");
+      const oldBlockById = new Map(oldBlockRefs.map(r => [r.id, r]));
+      const oldBlockByName = new Map();
+      for (const r of oldBlockRefs) {
+        const f = saved.files.get(r.path);
+        const nm = f?.header?.name;
+        if (nm && !oldBlockByName.has(nm)) oldBlockByName.set(nm, r);
+      }
+      const claimed = new Set();
+      for (const blk of after.layoutBlocks || []) {
+        let ref = (blk.id && oldBlockById.get(blk.id)) || null;
+        if (!ref && blk.name && oldBlockByName.has(blk.name) && !claimed.has(oldBlockByName.get(blk.name).id)) {
+          ref = oldBlockByName.get(blk.name);
+        }
+        const id = ref ? ref.id : (blk.id || globalThis.Waffle.id());
+        claimed.add(id);
+        blockOrderItems.push({id});
+        const old = ref && saved.files.get(ref.path);
+        checkWritable(old);
+        const path = ref ? ref.path : pathFor("libraries/", blk.name || "block", ".wblock");
+        if (!ref) {
+          if (root.get(id)) throw Error("A new record would replace an existing ID: " + id + ".");
+          refs.set(id, {kind: "layoutBlock", id, path});
+          membershipChanged = true;
+        }
+        const file = M.createBlock(blk, id, {state: encoded, blobs: after.blobs});
+        if (!old || F.serialize(old) !== F.serialize(file)) {
+          plan.push(own(file, path));
+        }
+      }
+      for (const r of oldBlockRefs) {
+        if (!claimed.has(r.id)) {
+          plan.push({path: r.path, remove: true});
+          refs.delete(r.id);
+          membershipChanged = true;
+        }
+      }
+    }
     if (metadataFields.size || membershipChanged) {
       let edits = {put:[],remove:[]};
       if (metadataFields.size) {
@@ -211,7 +256,7 @@ globalThis.WaffleMCPFolderSave = (() => {
             edits.remove.some(id => !F.isOptionalManifestKind(root.get(id)?.kind))) throw readOnly();
       }
       if (membershipChanged) {
-        for (const collection of [after.documents, after.library]) {
+        for (const collection of [after.documents, after.library, ...(blockOrderItems.length ? [blockOrderItems] : [])]) {
           if (!collection.some(item => !originalRefs.has(item.id))) continue;
           const keys = orderKeys(collection, id => originalRefs.get(id)?.order);
           for (const item of collection) refs.set(item.id, {...refs.get(item.id), order: keys.get(item.id)});

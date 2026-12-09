@@ -61,6 +61,7 @@ HEADLESS_TOOLS |= {"footprint_wizard"}  # footprint wizard: list / describe / ge
 HEADLESS_TOOLS |= {"library_sources", "library_import"}  # folder libraries and KiCad/Altium library import (mcp/library_sources.py)
 HEADLESS_TOOLS |= {"check", "waive", "waivers"}  # unified checks (app/shell/problems-diagnostics/checks.js); run_drc ... drc_waivers stay as aliases
 HEADLESS_TOOLS |= {"notebook_widgets", "list_extensions", "run_extension_command"}  # notebook widgets & sandboxed extensions
+HEADLESS_TOOLS |= {"round_trip_report", "extract_layout_block", "transplant_layout_block"}  # foreign bridge & eval-kit layout transplant
 
 class MCPTests(Client, unittest.TestCase):
     def setUp(self):
@@ -101,7 +102,8 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(self.request("tools/list", {})["error"]["code"], -32002)
         self.initialize()
         tools = {tool["name"]: tool for tool in self.request("tools/list", {})["result"]["tools"]}
-        self.assertEqual(set(tools), {"list_documents", "project_summary", "inspect_board", "list_items", "inspect_item",
+        self.assertEqual(set(tools), {"list_documents", "list_sheets", "list_workspace_projects", "open_project",
+                                     "project_summary", "inspect_board", "list_items", "inspect_item",
                                      "inspect_library_def", "list_components", "list_library", "list_nets",
                                      "inspect_component", "propose_component_edits", "board_connectivity", "check_board_rules",
                                      "list_source_rules", "compare_git_head", "project_history", "list_notebook", "git_commit_plan"} | HEADLESS_TOOLS)
@@ -130,9 +132,10 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual([i["id"] for i in first["items"] + second["items"]], ["c1", "c2", "c3", "c4"])
         self.assertIsNone(second["next_offset"])
         self.assertEqual(self.tool("list_components", dict(args, offset=99))["items"], [])
-        self.assertEqual(self.tool("list_components", dict(args, query="r2"))["items"][0]["id"], "c2")
+        self.tool("list_components", dict(args, query="r2"), error=True)
         self.assertEqual(self.tool("inspect_component", {"component_id": "c1"})["definition"]["id"], "r")
-        self.assertEqual(self.tool("list_library", {"query": "CAP", "limit": 1})["items"][0]["id"], "cap")
+        self.assertEqual(len(self.tool("list_library", {"limit": 1})["items"]), 1)
+        self.tool("list_library", {"query": "CAP"}, error=True)
         nets = self.tool("list_nets", {"document_id": "board", "limit": 1})
         self.assertEqual(nets["items"], [{"name": "GND", "objects": 1, "pad_assignments": 4}])
         self.assertEqual(self.tool("list_nets", {"document_id": "board", "offset": nets["next_offset"]})["items"][0]["name"], "SIG")
@@ -164,11 +167,11 @@ class MCPTests(Client, unittest.TestCase):
             return self.request(method, {"action": action, **options})["result"]
 
         secret = "PERFORMANCE_PRIVATE_COMPONENT_FILTER"
-        args = {"document_id": pcb, "query": secret}
-        self.assertEqual(self.tool("list_components", args)["total"], 0)
+        args = {"document_id": pcb, "net": secret}
+        self.assertEqual(self.tool("list_items", args)["total"], 0)
         self.assertEqual(capture("snapshot"), {"version": 1, "recording": False, "rows": []})
         self.assertEqual(capture("start"), {"version": 1, "recording": True, "rows": []})
-        self.assertEqual(self.tool("list_components", args)["total"], 0)
+        self.assertEqual(self.tool("list_items", args)["total"], 0)
         self.assertEqual(self.tool("run_drc", {"rules": ["width"]}, timeout=30)["total"], 1)
         command = "butter.motion.policy"
         self.assertEqual(self.tool("run_command", {"command": command, "args": {"requested": "full", "osReduced": True}})
@@ -197,11 +200,11 @@ class MCPTests(Client, unittest.TestCase):
         self.assertIsInstance(exact_rows["automation", "request"]["runP95"], (int, float))
         for projection in (snapshot, exact):
             encoded = json.dumps(projection)
-            for value in (secret, "list_components", "run_drc", command, project["id"], pcb, str(self.path), revision(self.path)):
+            for value in (secret, "list_items", "run_drc", command, project["id"], pcb, str(self.path), revision(self.path)):
                 self.assertNotIn(value, encoded)
         stopped = capture("stop", projection="exact")
         self.assertEqual(stopped, {**exact, "recording": False})
-        self.tool("list_components", args)
+        self.tool("list_items", args)
         self.assertEqual(capture("snapshot"), {**snapshot, "recording": False})
         self.assertEqual(capture("start")["rows"], [])
         self.assertEqual(capture("stop")["rows"], [])
@@ -357,7 +360,7 @@ class MCPTests(Client, unittest.TestCase):
         summary=next(d for d in self.tool("project_summary")["documents"] if d["kind"] == "pcb")
         self.assertEqual(summary["source_rule_count"],3)
         self.assertEqual(summary["rules_source"],"defaults")
-        args={"document_id":summary["id"],"query":"usb","priority":3,"limit":1}
+        args={"document_id":summary["id"],"priority":3,"limit":1}
         report=self.tool("list_source_rules",args);self.assertEqual(report["source_rule_count"],3)
         self.assertEqual(report["total"],2);self.assertEqual(report["minimum_units"],"mm")
         first=report["items"][0];self.assertEqual(first["source_index"],0);self.assertEqual(first["fields"]["VENDOR_FLAG"],"yes")
@@ -365,11 +368,11 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(first["priority"],"3");self.assertTrue(first["enabled"])
         other=self.tool("list_source_rules",dict(args,offset=report["next_offset"]))["items"][0]
         self.assertIsNone(other["candidate"]);self.assertEqual(other["first"],"InNetClass('USB bus')")
-        row=self.tool("list_source_rules",dict(document_id=summary["id"],query="routingvias",priority="2"))["items"][0]
+        row=self.tool("list_source_rules",dict(document_id=summary["id"],priority="2"))["items"][0]
         self.assertFalse(row["enabled"]);self.assertIsNone(row["candidate"])
-        self.assertEqual(self.tool("list_source_rules",dict(args,query="irrelevant"))["items"],[])
+        self.assertEqual(self.tool("list_source_rules",dict(document_id=summary["id"],priority="99"))["items"],[])
         self.tool("list_source_rules",dict(args,priority=False),error=True)
-        self.tool("list_source_rules",dict(args,query=None),error=True)
+        self.tool("list_source_rules",dict(args,query="usb"),error=True)
         self.assertEqual(authored_files(self.path.parent),snapshot)
         editable = read_design(self.path)
         editable["rules"] = rules_book(0.15)
@@ -3001,9 +3004,10 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             "mode": "write",
         })
         self.assertEqual(rc["changes"], 1)
-        rules = self.tool("list_rules", {"type": "width", "query": "PowerWidth"})["items"]
+        rules = [r for r in self.tool("list_rules", {"type": "width"})["items"] if r["name"] == "PowerWidth"]
         self.assertEqual(len(rules), 1)
         self.assertEqual(rules[0]["scope"]["source"], 'object in class "Power"')
+        self.tool("list_rules", {"type": "width", "query": "PowerWidth"}, error=True)
         bad_scope = self.tool("propose_rule_change", {
             "changes": [{"action": "add", "type": "width", "set": {"scope": {"kind": "bogusKind", "value": "X"}}}],
         }, error=True)

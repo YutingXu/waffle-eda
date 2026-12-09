@@ -75,6 +75,7 @@ STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
 STEP_TOOLS = STEP_TOOLS + ("dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
+STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
@@ -222,7 +223,7 @@ class Automation:
     def __init__(self, server, allow_write=False, output_root=None):
         self.server = server
         self.allow_write = allow_write
-        self.output_root = Path(output_root).resolve() if output_root else server.path.parent
+        self.output_root = Path(output_root).resolve() if output_root else (server.path.parent if server.path is not None else None)
         self.has_output_root = output_root is not None
         self.loaded_size = 0
         self.loaded = None  # (digest, worker generation) held by the engine
@@ -258,27 +259,41 @@ class Automation:
 
         def tool(name, description, props, required=(), kind="read"):
             T.append((name, description, props, list(required), kind))
-        search = self.butter_catalog().get("butter.query.search")
+        catalog = self.butter_catalog()
+        search = catalog.get("butter.query.search")
         if search:
-            # The Design Query read commands (butter.query.search and count) under their own tool name, with the
-            # argument names the other tools use. Agents choose tools by name; a sub-command of run_command is not found.
-            search = search[1]["properties"]  # the descriptor owns the limits
-            tool("query", "Find and read design objects with one query instead of listing everything and filtering it yourself. "
+            # First-class Design Query Language tool promoting all query operations (search, count, plan,
+            # rule_applicability, and saved queries) under one top-level tool backed by query.json descriptors.
+            search_props = search[1]["properties"]
+            save_props = (catalog.get("butter.query.save-query") or (None, {"properties": {}}))[1]["properties"]
+            rule_props = (catalog.get("butter.query.rule-applicability") or (None, {"properties": {}}))[1]["properties"]
+            query_actions = ["search", "count", "plan", "rule_applicability", "list_saved", "get_saved", "save_query", "delete_saved"]
+            tool("query", "First-class Design Query Language tool: search, count, plan, inspect rule applicability, and manage saved queries across the design. "
                  "Examples: track where width < 0.2 mm; part where value = \"10k\"; resistor where value < 1k; via in net GND; "
                  "pad on layer Top near U3 within 2 mm; net where name = \"CLK\"; part where designator like \"C*\". "
                  "Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, polygon, …), then "
                  "where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field's unit. "
-                 "Each match has its document, id and kind, plus the fields you name (designator, value, width, length, net.name, "
-                 "layer.name, …; a quantity comes as magnitude and unit). count_only returns only the count. "
-                 "Edit commands (run_command, delete_items) take the same expression as where, with a document_id. "
-                 "(The run_command command also named query is the editor's Filter: it takes expression and returns ids only.)" + UNTRUSTED_NOTE,
-                 dict(query=dict(search["source"], description="The query, for example track where width < 0.2 mm."),
+                 "action defaults to search (or count when count_only is true). plan compiles and diagnoses a query without executing; "
+                 "rule_applicability previews what a design rule (rule_id) targets; list_saved / get_saved / save_query / delete_saved manage saved smart groups. "
+                 "Each search match has its document, id and kind, plus the fields you name (a quantity comes as magnitude and unit). "
+                 "Edit commands (run_command, delete_items) take the same expression as where, with a document_id." + UNTRUSTED_NOTE,
+                 dict(action={"enum": query_actions, "description": "Operation to run (default: search, or count when count_only is true)."},
+                      query=dict(search_props["source"], description="Design Query Language expression, e.g. track where width < 0.2 mm."),
+                      saved_query_id=dict(search_props["savedQueryId"], description="UUID of a saved query to run (alternative to query for search/count/plan)."),
                       document_id={"type": "string", "minLength": 1, "maxLength": 256,
-                                   "description": "Document ID or name to search in (see project_summary). Defaults to every document."},
-                      fields=dict(search["fields"], description="Fields to return for each match, for example [\"designator\", \"value\"] or [\"name\", \"length\"]."),
-                      limit=dict(search["limit"], description="Matches per page (default 25)."),
-                      cursor=dict(search["cursor"], description="The cursor of the previous page, to continue it."),
-                      count_only={"type": "boolean", "description": "Return only how many objects match. Not with fields, limit or cursor."}), ["query"])
+                                   "description": "Document ID or name to scope to (see project_summary / list_sheets). Defaults to every document."},
+                      instance_id=dict(search_props["instanceId"], description="Optional schematic hierarchy instance ID."),
+                      fields=dict(search_props["fields"], description="Fields to return for each match, e.g. [\"designator\", \"value\"] or [\"name\", \"length\"]."),
+                      limit=dict(search_props["limit"], minimum=1, description="Matches per page (default 25; max 200)."),
+                      cursor=dict(search_props["cursor"], description="Pagination cursor from the previous page."),
+                      suggestions=dict(search_props["suggestions"], description="Include field/value suggestions when search returns diagnostics."),
+                      count_only={"type": "boolean", "description": "Shorthand for action: \"count\". Not with fields, limit, cursor or suggestions."},
+                      rule_id=dict(rule_props.get("id", STRING), description="Rule ID or name for action: \"rule_applicability\"."),
+                      id=dict(save_props.get("id", STRING), description="Saved query UUID (for get_saved, delete_saved, or updating in save_query)."),
+                      name=dict(save_props.get("name", STRING), description="Display name for action: \"save_query\"."),
+                      columns=dict(save_props.get("columns", search_props["fields"]), description="Default projection columns for action: \"save_query\"."),
+                      mode=plan_mode,
+                      source_sha256=SHA), (), "edit")
         tool("list_notebook", "Read notebook notes, resolved design fields and broken references for this project. Each row identifies its document and object.",
              dict(document_id={"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional document ID (schematic or PCB) to filter by. Defaults to all documents in the project."}, item_id=STRING, **page))
         tool("apply_proposal", "Inspect the exact edits in a saved .waffle-ai file beside this project. Plan returns one page and both SHA-256 digests. "
@@ -512,8 +527,8 @@ class Automation:
                   changes={"type": "array", "maxItems": 200, "items": {"type": "object", "additionalProperties": False, "properties": {"tab": {"enum": CM_TABS}, **CM_EDIT_PROPS}}},
                   template={"type": "string", "maxLength": 128}, members={"type": "array", "items": STRING, "maxItems": 100000, "uniqueItems": True},
                   create_from={"type": "object", "additionalProperties": False, "properties": {"net": STRING, "pair": STRING}}, **edit, **page), ["action"], "edit")
-        tool("list_rules", "List the effective design rules of a PCB (board rules, else project rules, else defaults) with scope, priority and a description in mm.",
-             dict(document_id=DOC, type={"type": "string", "maxLength": 64}, query=STRING, **page))
+        tool("list_rules", "List the effective design rules of a PCB (board rules, else project rules, else defaults) with scope, priority and a description in mm. Use query (action: rule_applicability) to inspect which objects a rule targets.",
+             dict(document_id=DOC, type={"type": "string", "maxLength": 64}, **page))
         tool("get_rule", "Read one rule with its type's editable fields, or omit rule_id to read net classes and differential pairs.",
              {"document_id": DOC, "rule_id": {"type": "string", "maxLength": 256}})
         tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine.",
@@ -574,8 +589,8 @@ class Automation:
                                "properties": {"from": {"type": "string", "maxLength": 32}, "to": {"type": "string", "maxLength": 32}}}},
                   mode=plan_mode, source_sha256=SHA), (), "edit")
         tool("net_lengths", "Routed length per net in mm, as Length DRC and the Length Manager measure it: pad to pad for two-pad nets, else the total copper; "
-             "via barrels between the copper layers they connect; die (pin package) length.",
-             dict(document_id=DOC, nets=NAMES, query=STRING, via_heights=BOOL, **page))
+             "via barrels between the copper layers they connect; die (pin package) length. Use the query tool (e.g. net where name like \"CLK*\") for filtered net queries.",
+             dict(document_id=DOC, nets=NAMES, via_heights=BOOL, **page))
         tool("matched_length_report", "Check Matched Lengths rules: each group's longest net, per-net shortfall against the tolerance and intra-pair skew.",
              dict(document_id=DOC, via_heights=BOOL, **page))
         tool("pour_polygons", "Repour polygon pours (all, or the given IDs) and propose the new copper regions; the Pours panel's actions and "
@@ -762,11 +777,20 @@ class Automation:
         tool("propose_planes", "Suggest a plane or pour per copper layer for the ground and supply nets from the layer stack and each net's current "
              "(currents, else the rules' net currents, else an estimate; IPC-2152 track width through the calculators), and propose the polygon pours, poured. "
              "Two layers: ground on Bottom, ground flood and local supply pours on Top. Four or more: ground next to Top, the main supply next, other supplies as "
-             "split pours. stackup overrides a layer {LAYER: NET or \"signal\"}; assignments picks which ones to create." + UNTRUSTED_NOTE,
+             "split pours. stackup overrides a layer {LAYER: NET or \"signal\"}; assignments picks which ones to create; optional region constrains the pour outline "
+             "and keepouts adds copper cutout zones (e.g. isolation moats)." + UNTRUSTED_NOTE,
              dict(document_id=DOC, stackup={"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string", "maxLength": 512}},
                   nets=NAMES, currents={"type": "object", "maxProperties": 5000, "additionalProperties": {"type": "number", "minimum": 0, "maximum": 500}},
                   rise={"type": "number", "minimum": 1, "maximum": 100, "description": "Allowed temperature rise in degC (default 10)."},
                   outer_ground={"type": "boolean", "description": "Ground flood on the outer layers (default: on for two-layer boards only)."},
+                  region={"type": "array", "items": XY, "minItems": 3, "maxItems": 1000,
+                          "description": "Optional polygon outline [[x, y], ...] in mm constraining board-level plane/pour extents instead of the full board outline."},
+                  keepouts={"type": "array", "maxItems": 128,
+                            "description": "Optional copper keep-out / cutout zones (e.g. high-voltage isolation moats) poured around on the target copper layers.",
+                            "items": {"type": "object", "additionalProperties": False, "required": ["points"],
+                                      "properties": {"points": {"type": "array", "items": XY, "minItems": 3, "maxItems": 1000},
+                                                     "layer": {"type": "string", "maxLength": 32},
+                                                     "layers": {"type": "array", "items": {"type": "string", "maxLength": 32}, "minItems": 1, "maxItems": 32, "uniqueItems": True}}}},
                   assignments={"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 100000}, "minItems": 1, "maxItems": 1000, "uniqueItems": True,
                                "description": "Indexes from a plan to create (default every new one)."},
                   mode=ai_mode, source_sha256=SHA), (), "edit")
@@ -800,6 +824,7 @@ class Automation:
               "source_rules": {"type": "string", "enum": ["keep", "use"], "description": "Boards imported with their own design rules (Altium): \"keep\" (default) "
                                "stores them as source records and keeps Waffle's default rules, as the editor's Keep Waffle defaults; \"use\" converts the "
                                "supported ones (Rules › Altium Source Rules › Replace with supported rules) and repours the pours they make out of date."},
+              "discover_companions": {"type": "boolean", "description": "Automatically discover companion schematics, boards, rules and libraries referenced by a .PrjPcb or .kicad_pro manifest in the same directory."},
               "output_dir": OUTPUT}, [] if self.server.foreign_source else ["paths"], "output")
         if self.server.foreign_source:
             tool("export_design", "Export the selected source to a new destination. Uses the source vendor unless translator explicitly selects another design writer. "
@@ -1110,9 +1135,18 @@ class Automation:
         T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
+        T.extend(__import__("round_trip").tools())  # Altium/KiCad round-trip safety boundary
+        T.extend(__import__("layout_transplant").tools(edit, plan_mode, OUTPUT))  # cross-project eval-kit layout block extract & transplant
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
 
     READ_ONLY_ACTIONS = {
+        "query": (
+            ("search", "count", "plan", "rule_applicability", "list_saved", "get_saved"),
+            {"name", "columns", "mode", "source_sha256"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k not in ("name", "columns", "mode", "source_sha256")},
+                                 "action": {"enum": ["search", "count", "plan", "rule_applicability", "list_saved", "get_saved"],
+                                            "description": props["action"]["description"]}}, []),
+        ),
         "pour_polygons": (
             ("list",),
             {"mode", "source_sha256", "settings"},
@@ -1175,15 +1209,20 @@ class Automation:
         if spec is None:
             return False
         actions, forbidden, _ = spec
-        action = args.get("action", "list" if name == "waivers" else None)
+        default_action = "list" if name == "waivers" else ("search" if name == "query" else None)
+        action = args.get("action", default_action)
         return action in actions and not forbidden.intersection(args)
 
     def schema(self, name):
         description, props, required, kind = self.tools[name]
         if name == "run_command":
-            if self.server.read_only:
+            if self.server.read_only or self.server.foreign_source:
                 from commands import read_commands
-                names = [*read_commands(self), *(self.butter_read_commands() if self.butter_enabled else [])]
+                butter_cmds = (
+                    [n for n, (_, spec) in self.butter_catalog().items() if spec["kind"] == "read"]
+                    if self.server.foreign_source else self.butter_read_commands()
+                ) if self.butter_enabled else []
+                names = [*read_commands(self), *butter_cmds]
                 props = {k: v for k, v in props.items() if k != "source_sha256"}
                 props["command"] = {"enum": names}
                 props["mode"] = {"enum": ["read", "plan"]}
@@ -1191,7 +1230,7 @@ class Automation:
                 props = dict(props, command={"enum": [*props["command"]["enum"], *self.butter_catalog()]})
         elif self.butter_enabled and name == "list_commands":
             props = dict(props, command={"enum": [*props["command"]["enum"], *self.butter_catalog()]})
-        elif self.server.read_only and name in self.READ_ONLY_ACTIONS:
+        elif (self.server.read_only or (self.server.foreign_source and name == "query")) and name in self.READ_ONLY_ACTIONS:
             props, required = self.READ_ONLY_ACTIONS[name][2](props, required)
         elif self.server.read_only and name == "import_design":
             props = dict(props, mode={"enum": ["preview"]})
@@ -1203,18 +1242,40 @@ class Automation:
             schema["oneOf"] = [{"required": [key]} for key in ("calculator", "expression", "block_id")]
         return schema
 
+    WORKSPACE_AUTOMATION_TOOLS = frozenset({"list_translators", "list_commands", "extract_layout_block"})
+
+    def reconfigure_for_project(self, allow_write, output_root=None):
+        self.allow_write = bool(allow_write) and not self.server.foreign_source
+        self.output_root = Path(output_root).resolve() if output_root else (self.server.path.parent if self.server.path is not None else None)
+        self.loaded = None
+        self.loaded_size = 0
+        self.loaded_models = False
+        self.source_revision = None
+        self.calculation_documents = set()
+        self.tools = self.build_tools()
+
     def listing(self):
         out = []
         for name, (description, props, required, kind) in self.tools.items():
-            if self.server.foreign_source and name not in ("import_design", "export_design", "list_translators"):
+            if self.server.path is None and name not in self.WORKSPACE_AUTOMATION_TOOLS:
                 continue
-            read_only_exposed = self.server.read_only and name in ("import_design", "run_command", *self.READ_ONLY_ACTIONS)
+            if self.server.foreign_source and kind == "edit" and name != "query":
+                continue
+            read_only_exposed = (
+                (self.server.read_only and name in ("import_design", "run_command", *self.READ_ONLY_ACTIONS))
+                or (self.server.foreign_source and name == "query")
+            )
             if self.server.read_only and kind != "read" and not read_only_exposed:
                 continue
             schema = self.schema(name)
             readonly = kind == "read" or read_only_exposed
             if self.server.read_only and name == "import_design":
                 description = "Preview selected inputs and return the import fidelity report. Use mode preview."
+            elif read_only_exposed and name == "query":
+                description = (
+                    "First-class Design Query Language tool (read-only): search, count, plan, inspect rule_applicability, "
+                    "and read saved queries (list_saved / get_saved) across the design." + UNTRUSTED_NOTE
+                )
             out.append({"name": name, "description": description, "inputSchema": schema,
                         "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write and not readonly,
                                         "idempotentHint": kind != "edit" and name != "import_design" or readonly, "openWorldHint": False}})
@@ -1289,14 +1350,29 @@ class Automation:
             raise ToolError("Unknown tool or invalid arguments.", "unknown_tool")
         if not isinstance(args, dict):
             raise ToolError("Unknown tool or invalid arguments.", "invalid_arguments")
+        if self.server.path is None and name not in self.WORKSPACE_AUTOMATION_TOOLS:
+            raise ToolError("No active project is open yet. Call list_workspace_projects and open_project first.", "no_active_project")
         if name == "query":
+            action = args.get("action")
+            is_write_action = action in ("save_query", "delete_saved")
+            if is_write_action or {"name", "columns", "mode", "source_sha256"} & set(args):
+                if self.server.foreign_source:
+                    raise ToolError("Source designs are read-only. Use import_design with mode \"save-as\" (or target_format \"2.0\") to create an editable native Waffle project.", "read_only")
+                if self.server.read_only:
+                    raise ToolError("This connection has read-only access to the saved project.", "read_only")
+                if args.get("mode") == "write" and not self.allow_write:
+                    raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
             validate(self.schema(name), args)
             command = self.query_command(args)
             return self.query_result(self.call("run_command", command), command["args"].get("documentId"))
+        if self.server.foreign_source and self.tools[name][3] == "edit" and not (name == "run_command" and self.read_only_allows(name, args)):
+            raise ToolError("Source designs are read-only. Use import_design with mode \"save-as\" (or target_format \"2.0\") to create an editable native Waffle project.", "read_only")
         if args.get("mode") == "write" and not self.allow_write:
             raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
         butter = name == "run_command" and isinstance(args.get("command"), str) and args["command"].startswith("butter.")
         butter_binding = __import__("butter_commands").preflight(self, args) if butter else None
+        if self.server.foreign_source and butter_binding is not None and butter_binding[1]["kind"] != "read":
+            raise ToolError("Source designs are read-only. Use import_design with mode \"save-as\" (or target_format \"2.0\") to create an editable native Waffle project.", "read_only")
         if self.server.read_only and butter_binding is not None and butter_binding[1]["kind"] not in ("read", "state"):
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         if self.server.read_only and self.tools[name][3] != "read" and not self.read_only_allows(name, args):
@@ -1306,6 +1382,8 @@ class Automation:
             return self.tool_list_commands(args)
         if name == "list_translators":
             return self.tool_list_translators(args)
+        if name == "extract_layout_block" and args.get("source_project"):
+            return self.tool_extract_layout_block(args)
         if name == "import_design":
             return self.tool_import_design(args)
         if name == "export_design" and self.server.foreign_source:
@@ -1327,23 +1405,119 @@ class Automation:
                 runner.headless("reset")
                 self.settle()
 
+    def _resolve_query_doc(self, document_id):
+        doc_source = self.server.folder or self.server.foreign_project
+        if doc_source:
+            try:
+                return self.server._pick_doc(doc_source.list_documents()["documents"], document_id)["id"]
+            except KeyError:
+                if self.pipeline is not None:
+                    return document_id
+                raise ToolError("The project has no document " + document_id + ".", "not_found") from None
+        return document_id
+
     def query_command(self, a):
-        """The query tool's arguments as the Design Query read command they stand for."""
-        args = {"source": a["query"]}
-        if a.get("count_only") and any(k in a for k in ("fields", "limit", "cursor")):
-            raise ToolError("count_only returns only the count: leave out fields, limit and cursor.", "invalid_arguments")
-        if "document_id" in a:
-            folder = self.server.folder
-            if folder:
-                try:
-                    args["documentId"] = self.server._pick_doc(folder.list_documents()["documents"], a["document_id"])["id"]
-                except KeyError:
-                    raise ToolError("The project has no document " + a["document_id"] + ".", "not_found") from None
-            else:
-                args["documentId"] = a["document_id"]
+        """Translate first-class query tool arguments into the underlying Design Query command."""
+        action = "count" if a.get("count_only") and "action" not in a else a.get("action", "search")
+        if a.get("count_only") and action not in ("search", "count"):
+            raise ToolError("count_only is only valid with search or count.", "invalid_arguments")
         if a.get("count_only"):
-            return {"command": "butter.query.count", "args": args, "mode": "read"}
-        return {"command": "butter.query.search", "mode": "read", "args": dict(args, **{k: a[k] for k in ("fields", "limit", "cursor") if k in a})}
+            action = "count"
+        if action in ("search", "count", "plan"):
+            has_source, has_saved = "query" in a, "saved_query_id" in a
+            if has_source == has_saved:
+                raise ToolError("Provide either query or saved_query_id for action " + action + ".", "invalid_arguments")
+            if action != "search" and any(k in a for k in ("fields", "limit", "cursor", "suggestions")):
+                raise ToolError(action + " does not accept fields, limit, cursor or suggestions.", "invalid_arguments")
+            forbidden = {"rule_id", "id", "name", "columns", "mode", "source_sha256"} & set(a)
+            if action == "plan" and "count_only" in a:
+                forbidden.add("count_only")
+            if forbidden:
+                raise ToolError("Unexpected arguments for query " + action + ": " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
+            args = {"source": a["query"]} if has_source else {"savedQueryId": a["saved_query_id"]}
+            if "document_id" in a:
+                args["documentId"] = self._resolve_query_doc(a["document_id"])
+            if "instance_id" in a:
+                args["instanceId"] = a["instance_id"]
+            if action == "search":
+                for k in ("fields", "limit", "cursor", "suggestions"):
+                    if k in a:
+                        args[k] = a[k]
+            return {"command": "butter.query." + action, "args": args, "mode": "read"}
+        if action == "rule_applicability":
+            rule_id = a.get("rule_id")
+            if not rule_id:
+                raise ToolError("rule_applicability requires rule_id.", "invalid_arguments")
+            forbidden = {"id", "query", "saved_query_id", "instance_id", "fields", "cursor", "suggestions", "count_only", "name", "columns", "mode", "source_sha256"} & set(a)
+            if forbidden:
+                raise ToolError("Unexpected arguments for rule_applicability: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
+            args = {"id": rule_id}
+            if "document_id" in a:
+                args["documentId"] = self._resolve_query_doc(a["document_id"])
+            if "limit" in a:
+                if a["limit"] < 1:
+                    raise ToolError("rule_applicability limit must be at least 1.", "invalid_arguments")
+                args["limit"] = a["limit"]
+            return {"command": "butter.query.rule-applicability", "args": args, "mode": "read"}
+        if action == "list_saved":
+            forbidden = (set(a) - {"action"})
+            if forbidden:
+                raise ToolError("list_saved takes no extra arguments.", "invalid_arguments")
+            return {"command": "butter.query.list-saved", "args": {}, "mode": "read"}
+        if action == "get_saved":
+            if "id" not in a:
+                raise ToolError("get_saved requires id.", "invalid_arguments")
+            forbidden = (set(a) - {"action", "id"})
+            if forbidden:
+                raise ToolError("Unexpected arguments for get_saved: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
+            return {"command": "butter.query.get-saved", "args": {"id": a["id"]}, "mode": "read"}
+        if action == "save_query":
+            forbidden = {"saved_query_id", "fields", "limit", "cursor", "suggestions", "count_only", "rule_id"} & set(a)
+            if forbidden:
+                raise ToolError("Unexpected arguments for save_query: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
+            if "instance_id" in a and "document_id" not in a:
+                raise ToolError("save_query with instance_id also requires document_id.", "invalid_arguments")
+            args = {}
+            if "id" in a:
+                args["id"] = a["id"]
+            if "name" in a:
+                args["name"] = a["name"]
+            if "query" in a:
+                args["source"] = a["query"]
+            if "document_id" in a or "instance_id" in a:
+                scope = {}
+                if "document_id" in a:
+                    scope["documentId"] = self._resolve_query_doc(a["document_id"])
+                if "instance_id" in a:
+                    scope["instanceId"] = a["instance_id"]
+                args["scope"] = scope
+            if "columns" in a:
+                args["columns"] = a["columns"]
+            if not (set(args) - {"id"}):
+                raise ToolError("save_query requires name/query (or at least one field to update when id is given).", "invalid_arguments")
+            cmd = {"command": "butter.query.save-query", "args": args}
+            if "mode" in a:
+                cmd["mode"] = a["mode"]
+            if "source_sha256" in a:
+                cmd["source_sha256"] = a["source_sha256"]
+            return cmd
+        if action == "delete_saved":
+            if "id" not in a:
+                raise ToolError("delete_saved requires id.", "invalid_arguments")
+            forbidden = (set(a) - {"action", "id", "mode", "source_sha256"})
+            if forbidden:
+                raise ToolError("Unexpected arguments for delete_saved: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
+            cmd = {"command": "butter.query.delete-saved", "args": {"id": a["id"]}}
+            if "mode" in a:
+                cmd["mode"] = a["mode"]
+            if "source_sha256" in a:
+                cmd["source_sha256"] = a["source_sha256"]
+            return cmd
+        raise ToolError("Unknown query action: " + str(action) + ".", "invalid_arguments")
+
+    def tool_query(self, a):
+        command = self.query_command(a)
+        return self.query_result(self.tool_run_command(command), command["args"].get("documentId"))
 
     @staticmethod
     def query_result(result, document_id=None):
@@ -1792,7 +1966,12 @@ class Automation:
 
     # fab-presets: list_fab_presets, apply_fab_preset (a proposal unless mode plan or write), dfm_check
     def tool_list_fab_presets(self, a):
-        return dict(self.js("fab_presets_list", a, modules=("fab-presets-jlcpcb",))[0], file_revision=self.server.digest)
+        result = dict(self.js("fab_presets_list", a, modules=("fab-presets-jlcpcb",))[0], file_revision=self.server.digest)
+        if not result.get("presets"):
+            from board_runner import APP
+            if not (APP / "packages/fab-outputs/presets/jlcpcb.js").is_file():
+                result["warning"] = "Generated fab preset assets are missing in this source checkout. Run `python3 scripts/prepare-assets.py` to build them."
+        return result
 
     def tool_apply_fab_preset(self, a):
         mode = a.get("mode", "proposal")
@@ -2121,6 +2300,11 @@ class Automation:
             if selected not in paths or len(set(paths)) != len(paths) or set(paths) - set(self.server.source_inputs):
                 raise ToolError("Use the selected source and only companions granted at startup with --source-file.", "invalid_arguments")
             paths = [selected, *(path for path in paths if path != selected)]
+        elif a.get("discover_companions") and len(paths) == 1:
+            from foreign_design import discover_companions
+            primary = (self.server.path.parent / paths[0]).resolve()
+            if primary.is_file() and primary.parent == self.server.path.parent.resolve():
+                paths, _disc, _miss = discover_companions(primary)
         files, size = [], 0
         altium_sheet = any(path.lower().endswith(".schdoc") for path in paths)
         for path in paths:
@@ -2624,6 +2808,15 @@ class Automation:
     # Design diff (diff_designs.py): two revisions through WaffleDiff; design text under untrusted_design_text.
     def tool_diff_designs(self, a):
         return __import__("diff_designs").diff_designs(self, a)
+
+    def tool_round_trip_report(self, a):
+        return __import__("round_trip").round_trip_report(self, a)
+
+    def tool_extract_layout_block(self, a):
+        return __import__("layout_transplant").extract_layout_block(self, a)
+
+    def tool_transplant_layout_block(self, a):
+        return __import__("layout_transplant").transplant_layout_block(self, a)
 
     def tool_apply_proposal(self, a):
         write = a.get("mode") == "write"

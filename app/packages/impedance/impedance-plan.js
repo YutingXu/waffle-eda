@@ -38,6 +38,13 @@ globalThis.WaffleImpedancePlan = (() => {
   const RANK = ["avoidLayer", "gap", "coplanar", "reference", "dielectric", "target"];
 
   // ---- spec ----
+  // Parse either a text spec ("90 diff ±10%", "50 cpw", "50") or a spec object.
+  function parseSpec(v) {
+    if (plain(v)) return v;
+    const m = /^\s*(\d+(?:\.\d+)?)\s*(?:Ω|ohms?)?\s*(se|single|diff|d)?\s*(cpw)?\s*(?:(?:±|\+\/-)\s*(\d+(?:\.\d+)?)\s*%)?\s*(?:;.*)?$/i.exec(String(v ?? ""));
+    if (!m) fail("Read the impedance spec as: number [ohm] [se|diff] [cpw] [±N%], for example \"90 diff ±10%\".");
+    return {target: Number(m[1]), kind: /^d/i.test(m[2] || "") ? "diff" : "se", structure: m[3] ? "cpw" : "auto", tolerance: m[4] == null ? 10 : Number(m[4])};
+  }
   // A clean copy of a spec, or a readable Error.
   function cleanSpec(raw) {
     if (!plain(raw)) fail("The impedance spec must be an object {target, kind, ...}.");
@@ -259,5 +266,5 @@ globalThis.WaffleImpedancePlan = (() => {
     return {document_id: doc.id, read_only: true, units: {length: "mm", z: "ohm", delay: "ps/mm"}, derived_stack: !!stack.derived, ...out};
   }
 
-  return Object.freeze({plan, cleanSpec, headless});
+  return Object.freeze({plan, parseSpec, cleanSpec, headless});
 })();

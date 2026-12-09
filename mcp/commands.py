@@ -102,10 +102,10 @@ def cmd(description, kind, modules, props, required=(), actions=(), *, allows_lo
 
 COMMANDS = {
     # selection and search
-    "select": cmd("Select objects by filter (Altium selection filter / Select All). Returns the matching IDs for other commands.", "read", ("pcb-edit",),
+    "select": cmd("Select objects by structured filter (Altium selection filter / Select All). Returns the matching IDs for other commands. For predicate filtering, use the query tool.", "read", ("pcb-edit",),
                   dict(document_id=DOC, kinds={"type": "array", "items": S(32), "maxItems": 40, "uniqueItems": True,
                                                "description": "Item kinds (track, via, part, ...) or filter groups (parts, tracks, vias, pads, polygons, regions, keepouts, text, wires, labels, ...)."},
-                       layer=S(64), net=S(), query=S(200, description="Text in the designator, value, text, name or net."), locked=BOOL,
+                       layer=S(64), net=S(), locked=BOOL,
                        within={"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] mm: wholly inside."},
                        **PAGE)),
     # The Filter prepares nearby measurements on demand in the editor. The synchronous

@@ -16,7 +16,16 @@ sys.dont_write_bytecode = True  # Keep signed app resources untouched.
 from board_runner import BoardRunner, WorkerStopped, translator_table
 from folder_files import FolderFiles, is_folder_selection
 from folder_design import FolderProject
+from foreign_design import (
+    ForeignProject,
+    discover_companions,
+    is_foreign_design,
+    list_workspace_projects,
+    resolve_workspace_path,
+)
 from automation import Automation, ToolError, publish_proposal
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native"))
 from git_head import ProjectHistory, query as git_query
 from project_history import project_history, repository_info, SOURCE_EXTENSIONS
@@ -27,14 +36,20 @@ INSTRUCTIONS = (
     "Units & coordinates: millimetres (mm), +X right, +Y down, PCB rotation CCW in degrees; canonical layer names are "
     "\"Top\", \"Bottom\", \"Inner 1\", \"Silk\" (top silkscreen), \"Bottom silk\" (bottom silkscreen), \"Keepout\", \"Multi\"; "
     "PCB label uses size for height and width for stroke width. "
-    "Inspection tools: query, project_summary, list_documents, inspect_board, list_items, inspect_item, inspect_library_def, "
+    "Inspection tools: query, project_summary, list_documents, list_sheets, inspect_board, list_items, inspect_item, inspect_library_def, "
     "list_components, inspect_component, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
     "read_netlist, list_rules, get_rule, stackup_get, pour_polygons(action=\"list\"), "
-    "constraints(action=\"list\"), signals(action=\"list\"), and run_command read commands with mode \"read\". "
-    "Design queries: the query tool finds and reads objects with one expression, such as track where width < 0.2 mm, "
-    "part where value = \"10k\" or via in net GND, and returns the fields you name; run_command edits and delete_items take the same "
-    "expression as where. butter.query.* via run_command adds plans, saved queries and rule applicability. "
-    "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write), "
+    "constraints(action=\"list\"), signals(action=\"list\"), round_trip_report, and run_command read commands with mode \"read\". "
+    "Multi-project & Altium/KiCad bridge: list_workspace_projects and open_project switch between native Waffle folders and foreign "
+    "Altium/KiCad/Eagle/EasyEDA files (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro) inside allowed workspace roots or "
+    "client-declared MCP roots without restarting the server. Bound foreign sources run all inspection, query, DRC/ERC, SI/PDN, "
+    "diff_designs, render and manufacturing outputs directly in memory (read-only); call round_trip_report before editing and exporting back. "
+    "Eval-kit layout transplant: extract_layout_block (by components, sheet, query, room, or region from the active or another workspace project) "
+    "and transplant_layout_block (ECO bind or instantiate + optional schematic sheet, layer mapping, locked room, impedance/SI/IPC-2152/DRC verification). "
+    "Design queries: query is the first-class Design Query Language tool — search, count, plan, inspect rule_applicability, and manage saved queries "
+    "(e.g. track where width < 0.2 mm, part where value = \"10k\", via in net GND); run_command edits, delete_items and extract_layout_block take the same "
+    "expression as where / query. "
+    "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write or --trust write/full), "
     "mode \"plan\" (dry-run), pipeline to batch edits atomically using $ref, run_command edit_components for multi-field component edits, "
     "and run_extension_command for built-in, --extension, or --trust-extension pinned commands. "
     "Outputs: output_dir is a relative subdirectory inside <project>-outputs/, never an absolute path or '..'."
@@ -60,11 +75,21 @@ TOOLS = [
         "paths": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": True, "items": STRING},
     }, ["mode", "plan", "message", "paths"]),
     ("project_summary", "Inspect the saved project, document IDs, object counts, configured rules and library size." + UNTRUSTED_TEXT_NOTE, {}, []),
-    ("list_documents", "List saved document IDs, kinds and names. Folder projects only need the manifest for this query.", {}, []),
+    ("list_documents", "List saved document IDs, kinds and names. Folder projects only need the manifest for this query." + UNTRUSTED_TEXT_NOTE, {}, []),
+    ("list_sheets", "List schematic sheets (with hierarchy children and component counts) and PCB rooms so you can target queries or extract_layout_block by sheet or room." + UNTRUSTED_TEXT_NOTE, {}, []),
+    ("list_workspace_projects", "Discover native Waffle projects and supported Altium, KiCad, Eagle and EasyEDA designs inside the allowed workspace roots (CLI --workspace-root and client MCP roots), and list currently active/open projects in this session." + UNTRUSTED_TEXT_NOTE, {
+        "max_depth": {"type": "integer", "minimum": 1, "maximum": 6},
+        "query": STRING,
+    }, []),
+    ("open_project", "Switch or bind the active project in this MCP session to a native Waffle folder or foreign EDA design (.PrjPcb, .PcbDoc, .SchDoc, .kicad_pro, .kicad_pcb, .brd, .epro, ...) inside the allowed workspace roots without restarting the server. Automatically discovers companions for .PrjPcb and .kicad_pro projects. Foreign sources always open read-only for safe inspection, query, analysis, checks and outputs." + UNTRUSTED_TEXT_NOTE, {
+        "path": STRING,
+        "source_files": {"type": "array", "items": STRING, "maxItems": 199, "uniqueItems": True},
+        "source_rules": {"enum": ["keep", "use"]},
+    }, ["path"]),
     ("inspect_board", "Inspect a PCB layout's board outline, exact boardShape (with flattened cutout_polygons in mm), bounds, grid, origin, rooms, component classes and counts. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING), []),
-    ("list_items", "Page full primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, junctions, net labels, power ports, ports, etc.) on a document. Strips heavy polygon pour geometry unless include_pour_geometry is true. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
+    ("list_items", "Page full primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, junctions, net labels, power ports, ports, etc.) on a document. Strips heavy polygon pour geometry unless include_pour_geometry is true. For filtered search, use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
      dict(document_id=STRING, kinds={"type": "array", "items": STRING, "maxItems": 40, "uniqueItems": True},
-          layer=STRING, net=STRING, query=STRING, include_pour_geometry=BOOL, **PAGES), []),
+          layer=STRING, net=STRING, include_pour_geometry=BOOL, **PAGES), []),
     ("inspect_item", "Inspect one primitive item by ID, returning its full model fields. Strips heavy polygon pour geometry unless include_pour_geometry is true." + UNTRUSTED_TEXT_NOTE,
      dict(item_id=STRING, document_id=STRING, include_pour_geometry=BOOL), ["item_id"]),
     ("inspect_library_def", "Inspect one library definition by ID or exact case-insensitive name, including symbol pins/shapes, footprint pads/shapes/courtyard/height, pinMap and parameters (with 3D STEP/zlib payloads replaced by compact metadata)." + UNTRUSTED_TEXT_NOTE,
@@ -77,16 +102,130 @@ TOOLS = [
     ("compare_git_head", "Compare the bound saved design to its committed Git HEAD. Page changes or per-area categories, search field values, or inspect before/after fields using a change key." + UNTRUSTED_TEXT_NOTE,
      dict(section={"enum":["changes","categories","fields"]}, area={"enum":REVIEW_AREAS},
           status={"enum":REVIEW_STATUSES}, query=STRING, key=STRING, **PAGES), []),
-    ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, query=STRING, **PAGES), []),
+    ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. For filtered search (by designator, value, footprint, sheet, or proximity), use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
     ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. document_id accepts ID or name." + UNTRUSTED_TEXT_NOTE, dict(component_id=STRING, document_id=STRING), ["component_id"]),
     ("list_nets", "Read PCB pad and route net assignments, or schematic labels and wire annotations. Schematic net compilation is available in the editor. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
     ("board_connectivity", "Inspect copper connectivity on a saved PCB. Page net islands, ratsnest airwires, shorted islands or source-geometry notes. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, section={"enum":["nets","airwires","shorts","source_notes"]}, **PAGES), []),
-    ("list_source_rules", "Inspect imported Altium rules, original fields, scope, priority and transferable minimums in mm. Search names, kinds and both scope expressions. A null candidate requires source-tool interpretation. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, query=STRING, priority={"type":["string","integer"]}, **PAGES), []),
+    ("list_source_rules", "Inspect imported Altium rules, original fields, scope, priority and transferable minimums in mm. A null candidate requires source-tool interpretation. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, priority={"type":["string","integer"]}, **PAGES), []),
     ("check_board_rules", "Page clearance, track-width and via-drill findings from the editor's PCB checker. Board-specific rules override project defaults. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
-    ("list_library", "Search symbol and footprint definitions in the saved project.", dict(query=STRING, **PAGES), []),
+    ("list_library", "Page symbol and footprint definitions in the saved project. Use find_parts for structured part search or query for placed parts." + UNTRUSTED_TEXT_NOTE, dict(**PAGES), []),
     ("propose_component_edits", "Write a separate .waffle-ai proposal beside the project for review in Waffle. The project file is never changed by this tool.", {
         "changes": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "properties": {"component_id": STRING, "field": {"enum": sorted(EDIT_FIELDS)}, "value": {"type": ["string", "number"]}}, "required": ["component_id", "field", "value"], "additionalProperties": False}}}, ["changes"])
 ]
+
+# Declarative scope for every server-level tool (TOOLS keeps its 4-tuple shape):
+#   "workspace": always available, even before open_project
+#   "design":    read-only inspection on native or foreign projects
+#   "history":   Git history on native or source_history foreign projects
+#   "native":    native Format 2.0 projects only
+TOOL_SCOPE = {
+    "list_workspace_projects": "workspace",
+    "open_project": "workspace",
+    "project_summary": "design",
+    "list_documents": "design",
+    "list_sheets": "design",
+    "inspect_board": "design",
+    "list_items": "design",
+    "inspect_item": "design",
+    "inspect_library_def": "design",
+    "list_components": "design",
+    "inspect_component": "design",
+    "list_nets": "design",
+    "board_connectivity": "design",
+    "list_source_rules": "design",
+    "check_board_rules": "design",
+    "list_library": "design",
+    "project_history": "history",
+    "git_commit_plan": "native",
+    "git_commit": "native",
+    "compare_git_head": "native",
+    "propose_component_edits": "native",
+}
+assert set(TOOL_SCOPE) == {entry[0] for entry in TOOLS}, "TOOL_SCOPE must cover every tool in TOOLS"
+
+TRUST_LEVELS = ("read-only", "proposal", "write", "full")
+
+PROMPTS = [
+    {
+        "name": "audit-foreign-board",
+        "description": "Inspect an Altium, KiCad, Eagle, or EasyEDA board directly in memory (DRC, SI, stack-up, round-trip safety) without converting or modifying the source file.",
+        "arguments": [
+            {"name": "path", "description": "Optional workspace-relative path to a .PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, or .epro file.", "required": False},
+        ],
+    },
+    {
+        "name": "check-round-trip-safety",
+        "description": "Assess whether editing the active design and exporting back to Altium, KiCad, Eagle, or EasyEDA would drop or approximate native features.",
+        "arguments": [
+            {"name": "target_format", "description": "Optional target format: altium, altium-source-copy, kicad, eagle, or easyeda.", "required": False},
+        ],
+    },
+    {
+        "name": "transplant-eval-kit-block",
+        "description": "Extract a critical circuit block (power stage, RF front-end, USB/SerDes) from an eval kit and transplant it onto the target board with layer mapping, locking, and verification.",
+        "arguments": [
+            {"name": "source_project", "description": "Workspace path to the source eval kit (.PrjPcb, .kicad_pro, .kicad_pcb, or .waffle).", "required": True},
+            {"name": "selector", "description": "Optional components list, sheet name, room name, or Waffle query identifying the block.", "required": False},
+        ],
+    },
+]
+
+
+def get_prompt_messages(name, arguments=None):
+    prompt = next((p for p in PROMPTS if p["name"] == name), None)
+    if prompt is None:
+        raise KeyError(name)
+    if arguments is None:
+        args = {}
+    elif isinstance(arguments, dict):
+        args = arguments
+    else:
+        raise ValueError("Prompt arguments must be an object.")
+    declared = {arg["name"]: arg for arg in prompt.get("arguments", ())}
+    unknown = set(args) - set(declared)
+    if unknown:
+        raise ValueError("Unknown prompt arguments: " + ", ".join(sorted(unknown)))
+    for k, v in args.items():
+        if not isinstance(v, str):
+            raise ValueError(f"Prompt argument {k!r} must be a string.")
+    for req_name, meta in declared.items():
+        if meta.get("required") and not (isinstance(args.get(req_name), str) and args[req_name].strip()):
+            raise ValueError(f"Prompt argument {req_name!r} is required.")
+    if name == "audit-foreign-board":
+        path = args.get("path")
+        step0 = f"1. Call open_project with path={json.dumps(path)} (or inspect the currently bound project).\n" if path else "1. Inspect the active project (or call list_workspace_projects and open_project first).\n"
+        text = (
+            "Perform a read-only engineering audit of this EDA design without modifying the source files:\n"
+            + step0
+            + "2. Call project_summary and list_sheets to map the schematic hierarchy, PCB rooms, and document counts.\n"
+            + "3. Call stackup_get, run_drc, run_erc, and si_analysis to identify layout, electrical, and integrity findings.\n"
+            + "4. Call round_trip_report to document the read-only vs. edit-and-export-back safety boundary.\n"
+            + "5. Present a concise report with concrete metrics and recommendations."
+        )
+        return {"description": "Read-only foreign board audit workflow", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    if name == "check-round-trip-safety":
+        target = args.get("target_format")
+        call_hint = f"round_trip_report(target_format={json.dumps(target)})" if target else "round_trip_report()"
+        text = (
+            f"Call {call_hint} on the active project. Summarize:\n"
+            "1. Which inspect/check/analyze/render/manufacturing operations are completely safe without exporting back.\n"
+            "2. The edit-and-export-back risk level, kept/converted/lost counts, and structural warnings (binary Altium vs ASCII, rooms, unions, pours, custom rules).\n"
+            "3. Recommended safe workflow (e.g. altium-source-copy for binary Altium, or import_design mode='save-as' into Format 2.0)."
+        )
+        return {"description": "Round-trip safety assessment workflow", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    if name == "transplant-eval-kit-block":
+        src = args["source_project"]
+        sel = args.get("selector") or "the target critical subcircuit (by components, sheet, room, or query)"
+        text = (
+            f"Transplant {sel} from {src} onto the active native target board:\n"
+            f"1. Inspect the target board (stackup_get, list_components) and source eval kit ({src}) to plan component_map, net_map, and source->target layer_map.\n"
+            "2. Call extract_layout_block(source_project=..., ...) with components, sheet, room, or a Waffle query (and include_schematic=true if instantiating new parts).\n"
+            "3. Call transplant_layout_block with mode='plan' first to verify placement, footprint pinout/geometry match, stack-up shift, impedance, real-copper SI, IPC-2152 current capacity, and scoped DRC.\n"
+            "4. If impedance traces need resizing for the target stack-up, re-run with adapt_impedance_widths=true (or adjust widths) and verify DRC passes.\n"
+            "5. Commit with mode='proposal' (or mode='write' if authorized), keeping lock=true and create_room=true so propose_placement and autoroute never disturb the critical copper."
+        )
+        return {"description": "Cross-project eval-kit layout block transplant workflow", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    raise KeyError(name)
 
 # Every failed tools/call has the same shape: isError true, the message as text, and
 # structuredContent {"error": {"code", "message", "retryable"}}. Codes: unknown_tool, invalid_arguments,
@@ -219,36 +358,28 @@ GRADUATED_BUTTER = frozenset({"links", "query", "tables", "slides", "datasheets"
 
 
 class Server:
-    def __init__(self, path, allow_write=False, output_root=None, read_only=False, source_files=(), butter_enabled=(), datasheet_inputs=(),
-                 extension_dirs=(), trusted_extensions=()):
-        if read_only and allow_write:
-            raise ValueError("Choose either read-only or write access.")
+    def __init__(self, path=None, allow_write=False, output_root=None, read_only=False, source_files=(), butter_enabled=(), datasheet_inputs=(),
+                 extension_dirs=(), trusted_extensions=(), workspace_roots=(), trust=None):
+        if trust is not None:
+            if trust not in TRUST_LEVELS:
+                raise ValueError("Choose --trust from: " + ", ".join(TRUST_LEVELS) + ".")
+            if read_only and trust != "read-only":
+                raise ValueError("Choose either --read-only or --trust " + trust + ".")
+            if allow_write and trust in ("read-only", "proposal"):
+                raise ValueError("Choose either --allow-write or --trust " + trust + ".")
+            read_only = trust == "read-only"
+            allow_write = trust in ("write", "full")
+        else:
+            if read_only and allow_write:
+                raise ValueError("Choose either read-only or write access.")
+            trust = "read-only" if read_only else "write" if allow_write else "proposal"
+        if path is None and source_files:
+            raise ValueError("--source-file requires --project.")
+        self.trust_level = trust
         self.read_only = read_only
+        self.allow_write_flag = bool(allow_write)
+        self.output_root_arg = output_root
         self.butter_enabled = frozenset(butter_enabled) | GRADUATED_BUTTER
-        self.path = path.resolve()
-        self.folder_files = FolderFiles(self.path) if is_folder_selection(self.path) else None
-        self.path = self.folder_files.path if self.folder_files else self.path.resolve(strict=True)
-        self.foreign_source = not self.folder_files and self.path.is_file() and any(
-            t.get("group") == "design" and self.path.suffix.lower() in t["extensions"] for t in translator_table())
-        self.source_history = self.foreign_source and self.path.suffix.lower() in SOURCE_EXTENSIONS
-        if not self.folder_files and not self.foreign_source:
-            raise ValueError("Choose a native Waffle folder, its .waffle manifest, or a supported EDA source.")
-        if self.foreign_source and allow_write:
-            raise ValueError("Source design history is read-only. Open the source without --allow-write to preview, save as or export a separate copy.")
-        self.source_inputs = []
-        if self.foreign_source:
-            if path.is_symlink():
-                raise ValueError("Choose the original source file without links.")
-            self.source_inputs.append(self.path.name)
-        if source_files and not self.foreign_source:
-            raise ValueError("--source-file accompanies a selected foreign design.")
-        if len(source_files) > 199:
-            raise ValueError("Select at most 199 companions with the source.")
-        for source in source_files:
-            choice = Path(source)
-            if not choice.parts or len(str(choice)) > 1024 or choice.is_absolute() or ".." in choice.parts or choice.as_posix() in self.source_inputs:
-                raise ValueError("Choose distinct --source-file companions relative to the selected source.")
-            self.source_inputs.append(choice.as_posix())
         self.datasheet_inputs = {}
         if datasheet_inputs:
             from butter_datasheets import configure_inputs
@@ -261,7 +392,9 @@ class Server:
             self.trusted_extensions = [EXT.parse_trust_pin(pin) for pin in trusted_extensions]
         self.import_cancellation = None
         self.initialized = False
+        self._tools_changed = False
         self.project = None
+        self.documents = self.defs = self.parts = None
         self.digest = None
         self.board_runner = None
         self._performance_generation = None
@@ -269,19 +402,281 @@ class Server:
         self.board_reports = {}
         self.history_cache = OrderedDict()
         self.git_baseline = None
-        self.automation = Automation(self, allow_write, output_root)
-        self.folder = FolderProject(self.folder_files, self.automation.runner) if self.folder_files else None
+        self.folder_files = None
+        self.folder = None
+        self.foreign_source = False
+        self.foreign_project = None
+        self.source_history = False
+        self.source_inputs = []
+        self.discovered_companions = []
+        self.missing_companions = []
         self.scoped_paths = None
         self.scoped_members = {}
         self.scoped_rules = []
+        self.open_projects = OrderedDict()
+        self.block_cache = OrderedDict()
+        self.client_workspace_roots = []
+
+        roots = []
+        for raw_root in workspace_roots:
+            root_path = Path(raw_root)
+            if root_path.is_symlink() or not root_path.is_dir():
+                raise ValueError("Choose an existing directory without symbolic links for --workspace-root.")
+            resolved = root_path.resolve(strict=True)
+            if resolved not in roots:
+                roots.append(resolved)
+        self.workspace_roots = roots
+
+        self.path = Path(path).resolve() if path is not None else None
+        self.automation = Automation(self, allow_write, output_root)
+        if path is not None:
+            try:
+                self._bind_project(Path(path), source_files=source_files, initial=True)
+            except Exception:
+                self.close()
+                raise
+            default_root = self.path.parent.resolve()
+            if not any(default_root == r or r in default_root.parents for r in self.workspace_roots):
+                self.workspace_roots.append(default_root)
+
+    def effective_workspace_roots(self):
+        merged = list(self.workspace_roots)
+        for r in self.client_workspace_roots:
+            if r not in merged:
+                merged.append(r)
+        return merged
+
+    def apply_client_roots(self, entries):
+        """Accept validated file:// directory roots advertised by an MCP harness via roots/list."""
+        accepted = []
+        for item in entries or ():
+            if not isinstance(item, dict):
+                continue
+            uri = item.get("uri")
+            if not isinstance(uri, str) or not uri.startswith("file://") or "\x00" in uri:
+                continue
+            parsed = urlparse(uri)
+            if (parsed.scheme != "file" or parsed.netloc not in ("", "localhost")
+                    or not parsed.path or parsed.query or parsed.fragment or parsed.path.startswith("//")):
+                continue
+            try:
+                local = url2pathname(parsed.path)
+                if not local or "\x00" in local or local.startswith(("\\\\", "//")):
+                    continue
+                raw_path = Path(local)
+                if not raw_path.is_absolute() or ".." in raw_path.parts:
+                    continue
+                check_path = raw_path
+                raw_str = str(raw_path)
+                if raw_str == "/var" or raw_str.startswith("/var/"):
+                    check_path = Path("/private" + raw_str)
+                elif raw_str == "/tmp" or raw_str.startswith("/tmp/"):
+                    check_path = Path("/private" + raw_str)
+                if any(p.is_symlink() for p in (check_path, *check_path.parents)):
+                    continue
+                if not check_path.is_dir():
+                    continue
+                resolved = check_path.resolve(strict=True)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            if resolved not in accepted:
+                accepted.append(resolved)
+        self.client_workspace_roots = accepted
+        return accepted
+
+    def _bind_project(self, target_path, *, source_files=(), source_rules="keep", initial=False):
+        raw_path = Path(target_path)
+        resolved = raw_path.resolve()
+        is_folder = is_folder_selection(resolved)
+        if not is_folder:
+            resolved = raw_path.resolve(strict=True)
+        foreign = not is_folder and is_foreign_design(resolved)
+        if not is_folder and not foreign:
+            raise ValueError("Choose a native Waffle folder, its .waffle manifest, or a supported EDA source.")
+        if initial and foreign and self.allow_write_flag:
+            raise ValueError("Source design history is read-only. Open the source without --allow-write to preview, save as or export a separate copy.")
+        if foreign and raw_path.is_symlink():
+            raise ValueError("Choose the original source file without links.")
+        if source_files and not foreign:
+            raise ValueError("--source-file accompanies a selected foreign design.")
+        if len(source_files) > 199:
+            raise ValueError("Select at most 199 companions with the source.")
+
+        validated_explicit = []
+        if foreign:
+            seen_explicit = {resolved.name}
+            for source in source_files:
+                choice = Path(source)
+                if not choice.parts or len(str(choice)) > 1024 or choice.is_absolute() or ".." in choice.parts or choice.as_posix() in seen_explicit:
+                    raise ValueError("Choose distinct --source-file companions relative to the selected source.")
+                seen_explicit.add(choice.as_posix())
+                validated_explicit.append(choice.as_posix())
+            source_inputs, discovered, missing = discover_companions(resolved, validated_explicit)
+            new_folder_files = None
+            new_path = resolved
+        else:
+            new_folder_files = FolderFiles(resolved)
+            new_path = new_folder_files.path
+            source_inputs, discovered, missing = [], [], []
+
+        old_folder_files = self.folder_files
+        self.folder_files = new_folder_files
+        self.path = new_path
+        self.foreign_source = foreign
+        self.source_history = foreign and self.path.suffix.lower() in SOURCE_EXTENSIONS
+        self.source_inputs = source_inputs
+        self.discovered_companions = discovered
+        self.missing_companions = missing
+        if foreign:
+            self.folder = None
+            self.foreign_project = ForeignProject(
+                self.path, self.source_inputs, self.automation.runner,
+                discovered=discovered, missing=missing, source_rules=source_rules,
+            )
+        else:
+            self.foreign_project = None
+            self.folder = FolderProject(self.folder_files, self.automation.runner)
+
+        if old_folder_files is not None and old_folder_files is not self.folder_files:
+            old_folder_files.close()
+
+        self.release_design()
+        self.digest = None
+        self.git_baseline = None
+        self.scoped_paths = None
+        self.scoped_members = {}
+        self.scoped_rules = []
+        if self.board_runner is not None:
+            self.board_runner.clear_comparison()
+        self.automation.reconfigure_for_project(
+            allow_write=self.allow_write_flag and not foreign,
+            output_root=self.output_root_arg,
+        )
+        key = str(self.path)
+        self.open_projects[key] = {
+            "path": key,
+            "name": self.path.name,
+            "kind": "foreign" if foreign else "native",
+            "read_only": self.read_only or foreign,
+            "allow_write": self.automation.allow_write,
+            "trust_level": self.trust_level,
+        }
+        self.open_projects.move_to_end(key)
+        while len(self.open_projects) > 16:
+            self.open_projects.popitem(last=False)
+        if not initial:
+            self._tools_changed = True
+
+    def tool_list_workspace_projects(self, a):
+        roots = self.effective_workspace_roots()
+        projects = list_workspace_projects(roots, max_depth=a.get("max_depth", 4))
+        q = str(a.get("query", "")).casefold()
+        if q:
+            projects = [p for p in projects if q in p["path"].casefold() or q in p["name"].casefold() or q in p["format"].casefold()]
+        return {
+            "trust_level": self.trust_level,
+            "workspace_roots": [str(r) for r in roots],
+            "client_roots": [str(r) for r in self.client_workspace_roots],
+            "active_project": {
+                "path": str(self.path),
+                "kind": "foreign" if self.foreign_source else "native",
+                "read_only": self.read_only or self.foreign_source,
+                "allow_write": self.automation.allow_write,
+            } if self.path is not None else None,
+            "open_projects": list(self.open_projects.values()),
+            "projects": projects,
+            "total": len(projects),
+            "untrusted_design_text": True,
+        }
+
+    def tool_open_project(self, a):
+        roots = self.effective_workspace_roots()
+        if not roots:
+            raise ValueError("No workspace roots are configured. Pass --workspace-root DIR or connect from an MCP harness advertising roots.")
+        base_dir = self.path.parent if self.path is not None else roots[0]
+        target = resolve_workspace_path(a["path"], roots, base_dir=base_dir)
+        source_files = a.get("source_files") or []
+        if not isinstance(source_files, list) or any(not isinstance(s, str) for s in source_files):
+            raise ValueError("source_files must be a list of relative file names.")
+        source_rules = a.get("source_rules", "keep")
+        if source_rules not in ("keep", "use"):
+            raise ValueError("source_rules must be keep or use.")
+        self._bind_project(target, source_files=source_files, source_rules=source_rules, initial=False)
+        out = {
+            "path": str(self.path),
+            "name": self.path.name,
+            "kind": "foreign" if self.foreign_source else "native",
+            "read_only": self.read_only or self.foreign_source,
+            "allow_write": self.automation.allow_write,
+            "trust_level": self.trust_level,
+            "untrusted_design_text": True,
+        }
+        if self.foreign_project is not None:
+            info = self.foreign_project.summary_info()
+            out["source_bridge"] = info
+            out["format"] = "foreign:" + (info["translator"] or "unknown")
+        else:
+            out["format"] = "waffle:2.0"
+        return out
+
+    def tool_list_sheets(self, p):
+        sheets = []
+        boards = []
+        for doc in p.get("documents", []):
+            kind = doc.get("kind")
+            if kind == "schematic":
+                items = doc.get("items", [])
+                children = []
+                for it in items:
+                    if it.get("kind") == "sheetsymbol":
+                        children.append({
+                            "id": it.get("id"),
+                            "name": it.get("name") or it.get("sheetName") or "",
+                            "file": it.get("file") or it.get("sheetFile") or "",
+                            **({"sheet_id": it["sheet"]} if it.get("sheet") else {}),
+                        })
+                sheets.append({
+                    "id": doc["id"],
+                    "name": doc.get("name", ""),
+                    "parts": sum(1 for it in items if it.get("kind") == "part"),
+                    "wires": sum(1 for it in items if it.get("kind") == "wire"),
+                    "net_labels": sum(1 for it in items if it.get("kind") == "netlabel"),
+                    "child_sheets": children,
+                })
+            elif kind == "pcb":
+                rooms = [
+                    {
+                        "id": r.get("id"),
+                        "name": r.get("name", ""),
+                        "locked": bool(r.get("locked")),
+                        "members": len(r.get("members") or []),
+                    }
+                    for r in (doc.get("rooms") or [])
+                ]
+                boards.append({
+                    "id": doc["id"],
+                    "name": doc.get("name", ""),
+                    "parts": sum(1 for it in doc.get("items", []) if it.get("kind") == "part"),
+                    "rooms": rooms,
+                })
+        return {
+            "file_revision": self.digest,
+            "sheets": sheets,
+            "boards": boards,
+            "untrusted_design_text": True,
+        }
 
     def release_design(self):
         self.project = self.documents = self.defs = self.parts = None
         self.board_reports.clear()
 
     def saved_bytes(self, require=False, models=False, recover=False, local_sources=False, reuse=False):
+        if self.foreign_project is not None:
+            src, digest = self.foreign_project.full()
+            changed = self.use_saved_digest(digest)
+            return src if changed or require else None
         if self.folder is None:
-            raise ValueError("Open a native Waffle project to use this tool.")
+            raise ValueError("Open a native Waffle project or supported EDA source to use this tool.")
         if reuse and not require and self.folder.unchanged(self.digest, models, writing=recover or local_sources):
             return None
         src, digest = self.folder.full(models=models, recover=recover, local_sources=local_sources)
@@ -302,6 +697,17 @@ class Server:
         return changed
 
     def design(self, document_id=None, libraries=False, source_rules=False):
+        if self.foreign_project is not None:
+            entry = self.foreign_project.ensure_loaded()
+            changed = self.use_saved_digest(entry["digest"])
+            if self.project is None or changed:
+                p = json.loads(entry["bytes"])
+                self.index_design(p)
+            if source_rules and document_id is not None:
+                self.scoped_rules = self.foreign_project.source_rules_for(document_id)
+            else:
+                self.scoped_rules = []
+            return self.project
         if self.folder and (document_id is not None or libraries):
             p, head, paths = self.folder.scoped(document_id, libraries, source_rules)
             self.scoped_rules = head.get("source_rules", [])
@@ -341,6 +747,25 @@ class Server:
         self.project = p
         return p
 
+    def _server_tool_allowed(self, name, scope):
+        if self.path is None:
+            return scope == "workspace"
+        if scope == "workspace":
+            return True
+        if scope == "design":
+            return name != "list_documents" or bool(self.folder or self.foreign_project)
+        if scope == "history":
+            return not self.foreign_source or self.source_history
+        if scope == "native":
+            if self.foreign_source:
+                return False
+            if self.read_only and name == "propose_component_edits":
+                return False
+            if name == "git_commit" and not self.automation.allow_write:
+                return False
+            return True
+        return False
+
     def tool_list(self):
         visible = [
             {"name": name, "description": desc,
@@ -348,10 +773,7 @@ class Server:
              "annotations": {"readOnlyHint": name not in ("propose_component_edits", "git_commit"),
                              "destructiveHint": False, "openWorldHint": False}}
             for name, desc, props, required in TOOLS
-            if not self.foreign_source or self.source_history and name == "project_history"
-            if not self.read_only or name != "propose_component_edits"
-            if name != "list_documents" or self.folder
-            if name != "git_commit" or self.automation.allow_write
+            if self._server_tool_allowed(name, TOOL_SCOPE[name])
         ]
         return visible + self.automation.listing()
 
@@ -411,16 +833,19 @@ class Server:
         return hit
 
     def _call(self, name, a):
-        if self.foreign_source and name not in ("import_design", "export_design", "list_translators") and not (self.source_history and name == "project_history"):
-            raise ToolError("Use import_design to preview this source, save as a native project, or export a separate copy.", "unknown_tool")
         if self.read_only and name == "propose_component_edits":
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         if name in self.automation.tools:
             return self.automation.call(name, a)
         spec = next((t for t in TOOLS if t[0] == name), None)
-        if name == "list_documents" and not self.folder:
-            spec = None
         if spec is None:
+            raise ToolError("Unknown tool: " + str(name), "unknown_tool")
+        scope = TOOL_SCOPE[name]
+        if self.path is None and scope != "workspace":
+            raise ToolError("No active project is open yet. Call list_workspace_projects and open_project first.", "no_active_project")
+        if not self._server_tool_allowed(name, scope):
+            if self.foreign_source:
+                raise ToolError("Source designs are read-only. Use import_design with mode \"save-as\" (or target_format \"2.0\") to create an editable native Waffle project.", "read_only")
             raise ToolError("Unknown tool: " + str(name), "unknown_tool")
         if not isinstance(a, dict):
             raise ToolError("Tool arguments must be a JSON object.", "invalid_arguments")
@@ -429,6 +854,10 @@ class Server:
             validate({"type": "object", "properties": spec[2], "required": spec[3], "additionalProperties": False}, a)
         except ValueError as err:
             raise ToolError(str(err), "invalid_arguments") from None
+        if name == "list_workspace_projects":
+            return self.tool_list_workspace_projects(a)
+        if name == "open_project":
+            return self.tool_open_project(a)
         if name == "project_history":
             return project_history(self, a)
         if name == "compare_git_head":
@@ -440,23 +869,26 @@ class Server:
                 raise ToolError("Committing staged paths needs an explicit write with --allow-write.", "write_not_allowed")
             return git_query(self.path, "commitStaged", {**{key: a[key] for key in ("plan", "message", "paths")}, "confirm": True})
         if name == "list_documents":
-            return self.folder.list_documents()
+            return self.folder.list_documents() if self.folder else self.foreign_project.list_documents()
         doc_tools = ("inspect_board", "list_items", "list_components", "list_nets", "board_connectivity", "check_board_rules", "list_source_rules")
         pcb_only = name in ("inspect_board", "board_connectivity", "check_board_rules", "list_source_rules")
         scoped_doc_id = a.get("document_id")
-        if self.folder and (name in doc_tools or name in ("inspect_item", "inspect_component") and "document_id" in a):
-            manifest_docs = self.folder.list_documents()["documents"]
+        doc_source = self.folder or self.foreign_project
+        if doc_source and (name in doc_tools or name in ("inspect_item", "inspect_component") and "document_id" in a):
+            manifest_docs = doc_source.list_documents()["documents"]
             scoped_doc_id = self._pick_doc(manifest_docs, scoped_doc_id, require_pcb=pcb_only)["id"]
         p = self.design(document_id=scoped_doc_id, libraries=name in ("list_library", "inspect_library_def"), source_rules=name == "list_source_rules")
+        if name == "list_sheets":
+            return self.tool_list_sheets(p)
         if name == "project_summary":
             return {"name": p["name"], "file_revision": self.digest, "library_entries": len(self.defs), "git": repository_info(self.path), "rules": p.get("rules"), "untrusted_design_text": True,
                     "documents": [self.document_summary(d, p) for d in self.documents.values()],
+                    **({"source_bridge": self.foreign_project.summary_info()} if self.foreign_project is not None else {}),
                     **({"opaque_documents":self.folder.last["opaque_documents"]} if self.folder and self.folder.last["opaque_documents"] else {}),
                     **({"format_diagnostics":self.folder.last["format_diagnostics"]}
                        if self.folder and "format_diagnostics" in self.folder.last else {})}
         if name == "list_library":
-            q = str(a.get("query","")).casefold()
-            return page([{"id": d["id"], "name": d["name"], "symbol": bool(d.get("symbol")), "footprint": (d.get("footprint") or {}).get("name")} for d in self.defs.values() if q in d["name"].casefold()], a)
+            return dict(page([{"id": d["id"], "name": d["name"], "symbol": bool(d.get("symbol")), "footprint": (d.get("footprint") or {}).get("name")} for d in self.defs.values()], a), untrusted_design_text=True)
         if name == "inspect_library_def":
             key = a["def_id"]
             defn = self.defs.get(key)
@@ -516,7 +948,6 @@ class Server:
             kinds = set(a["kinds"]) if "kinds" in a else None
             layer = a.get("layer")
             net = a.get("net")
-            q = a.get("query", "").casefold()
             include_pour = bool(a.get("include_pour_geometry"))
             rows = []
             for i in d["items"]:
@@ -528,15 +959,12 @@ class Server:
                     pin_nets = (i.get("pinNets") or {}).values()
                     if i.get("net") != net and net not in pin_nets and not (i["kind"] == "netlabel" and i.get("text") == net):
                         continue
-                if q and not any(q in str(i.get(k, "")).casefold() for k in ("id", "ref", "value", "text", "name", "net")):
-                    continue
                 rows.append(_format_item(i, include_pour))
             return {"document_id": d["id"], "untrusted_design_text": True, **self._provenance(member_id=d["id"], doc=d), **page(rows, a)}
         if name in ("board_connectivity", "check_board_rules", "list_source_rules"):
             return self.board_report(name, d, a)
         if name == "list_components":
-            q = str(a.get("query","")).casefold()
-            return dict(page([i for i in d["items"] if i["kind"] == "part" and q in (i["ref"] + " " + i["value"]).casefold()], a), untrusted_design_text=True)
+            return dict(page([i for i in d["items"] if i["kind"] == "part"], a), untrusted_design_text=True)
         nets = {}
         for i in d["items"]:
             pairs = list((i.get("pinNets") or {}).items())
@@ -553,7 +981,12 @@ class Server:
                    "counts":dict(Counter(i["kind"] for i in document["items"]))}
         if document["kind"] == "pcb":
             summary["rules_source"] = "project" if project.get("rules") is not None else "defaults"
-            summary["source_rule_count"] = self.folder.last["source_rule_counts"].get(document["id"], 0)
+            if self.folder is not None:
+                summary["source_rule_count"] = self.folder.last["source_rule_counts"].get(document["id"], 0)
+            elif self.foreign_project is not None:
+                summary["source_rule_count"] = self.foreign_project.source_rule_counts().get(document["id"], 0)
+            else:
+                summary["source_rule_count"] = len(document.get("sourceRules") or [])
         return summary
 
     def compare_git_head(self, args):
@@ -604,10 +1037,9 @@ class Server:
         sections = {"nets":"nets", "airwires":"airwires", "shorts":"shorts", "source_notes":"sourceNotes"}
         if name == "board_connectivity" and section not in sections:
             raise ValueError("Choose nets, airwires, shorts or source_notes.")
-        query = args.get("query", "")
         priority = args.get("priority")
-        if name == "list_source_rules" and (not isinstance(query, str) or "priority" in args and type(priority) not in (str, int)):
-            raise ValueError("Search with text and an optional rule priority.")
+        if name == "list_source_rules" and ("priority" in args and type(priority) not in (str, int)):
+            raise ValueError("Provide an optional rule priority as string or integer.")
         key = (name, document["id"])
         if key not in self.board_reports:
             if self.board_runner is None:
@@ -625,10 +1057,8 @@ class Server:
             doc_path = next(path for path in self.scoped_paths if path.endswith(".wpcb"))
             common.update(document_sha256=self.scoped_paths[doc_path], version_pending=True)
         if name == "list_source_rules":
-            term = query.casefold()
             rows = [r for r in report["rules"]
-                    if term in " ".join(r[k] for k in ("name","kind","first","second")).casefold()
-                    and (priority is None or r["priority"] == str(priority))]
+                    if priority is None or r["priority"] == str(priority)]
             return dict(common, source_rule_count=len(report["rules"]), minimum_units="mm", **page(rows, args))
         common.update(excluded=report["excluded"], unassigned=report["unassigned"])
         if name == "check_board_rules":
@@ -715,6 +1145,20 @@ def incoming_requests(stream):
 
 
 def serve(server, stream, output):
+    client_supports_roots = False
+    roots_req_seq = 0
+    pending_roots_ids = set()
+
+    def request_client_roots():
+        nonlocal roots_req_seq
+        if not client_supports_roots or not isinstance(server, Server):
+            return
+        roots_req_seq += 1
+        rid = f"waffle-roots-{roots_req_seq}"
+        pending_roots_ids.add(rid)
+        output.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "roots/list", "params": {}}, ensure_ascii=False) + "\n")
+        output.flush()
+
     for parse_error, req, cancellation in incoming_requests(stream):
         request_id = None
         def reply(**kwargs):
@@ -723,16 +1167,38 @@ def serve(server, stream, output):
         try:
             if parse_error:
                 reply(error={"code":-32700,"message":parse_error});continue
-            if not isinstance(req,dict) or req.get("jsonrpc")!="2.0" or not isinstance(req.get("method"),str):
+            if not isinstance(req,dict) or req.get("jsonrpc")!="2.0":
+                reply(error={"code":-32600,"message":"Invalid request"});continue
+            # Handle JSON-RPC responses from the client to server-initiated requests (e.g. roots/list).
+            if "method" not in req and "id" in req and (("result" in req) != ("error" in req)):
+                rid = req.get("id")
+                if rid in pending_roots_ids:
+                    pending_roots_ids.discard(rid)
+                    res = req.get("result")
+                    if isinstance(res, dict) and isinstance(res.get("roots"), list) and isinstance(server, Server):
+                        server.apply_client_roots(res["roots"])
+                continue
+            if not isinstance(req.get("method"),str):
+                request_id = req.get("id")
                 reply(error={"code":-32600,"message":"Invalid request"});continue
             request_id=req.get("id")
-            if "id" not in req: continue
             method=req["method"];params=req.get("params",{})
+            if "id" not in req:
+                if server.initialized and method in ("notifications/initialized", "notifications/roots/list_changed"):
+                    request_client_roots()
+                continue
             if method=="initialize":
                 if not isinstance(params,dict) or not isinstance(params.get("protocolVersion"),str):
                     reply(error={"code":-32602,"message":"protocolVersion is required"});continue
                 requested=params["protocolVersion"]
-                result={"protocolVersion":requested if requested in (VERSION,"2025-06-18","2025-03-26","2024-11-05") else VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"waffle-eda","title":"Waffle EDA","version":Automation.app_version()},"instructions":INSTRUCTIONS}
+                client_caps = params.get("capabilities")
+                client_supports_roots = isinstance(client_caps, dict) and isinstance(client_caps.get("roots"), dict)
+                result={
+                    "protocolVersion":requested if requested in (VERSION,"2025-06-18","2025-03-26","2024-11-05") else VERSION,
+                    "capabilities":{"tools":{"listChanged":True},"prompts":{"listChanged":False}},
+                    "serverInfo":{"name":"waffle-eda","title":"Waffle EDA","version":Automation.app_version()},
+                    "instructions":INSTRUCTIONS,
+                }
                 if isinstance(server, Server):
                     result["capabilities"]["experimental"] = {
                         PERFORMANCE_METHOD: {"actions": PERFORMANCE_ACTIONS, "projections": PERFORMANCE_PROJECTIONS}}
@@ -740,7 +1206,8 @@ def serve(server, stream, output):
             elif method=="ping": result={}
             elif not server.initialized:
                 reply(error={"code":-32002,"message":"Initialize the connection first"});continue
-            elif method=="notifications/initialized": result={}
+            elif method=="notifications/initialized":
+                result={}
             elif method==PERFORMANCE_METHOD and isinstance(server, Server):
                 if not isinstance(params, dict) or set(params) - {"action", "projection"} or params.get("action") not in PERFORMANCE_ACTIONS:
                     reply(error={"code":-32602,"message":"Choose start, snapshot or stop."});continue
@@ -751,6 +1218,17 @@ def serve(server, stream, output):
                 result=server.performance(action, projection)
             elif method=="tools/list":
                 result={"tools":server.tool_list()}
+            elif method=="prompts/list":
+                result={"prompts":PROMPTS}
+            elif method=="prompts/get":
+                if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                    reply(error={"code":-32602,"message":"Prompt name is required"});continue
+                try:
+                    result=get_prompt_messages(params["name"], params.get("arguments"))
+                except KeyError:
+                    reply(error={"code":-32602,"message":"Unknown prompt: " + params["name"]});continue
+                except ValueError as e:
+                    reply(error={"code":-32602,"message":str(e)});continue
             elif method=="tools/call":
                 try:
                     if not isinstance(params,dict): raise ValueError("Invalid tool call")
@@ -764,6 +1242,10 @@ def serve(server, stream, output):
             else:
                 reply(error={"code":-32601,"message":"Method not found"});continue
             reply(result=result)
+            if isinstance(server, Server) and server._tools_changed:
+                server._tools_changed = False
+                output.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}, ensure_ascii=False) + "\n")
+                output.flush()
         except Exception:  # no tool or protocol error may end the stdio loop
             reply(error={"code":-32603,"message":"Unable to read project or complete the request"})
 
@@ -789,13 +1271,17 @@ def cli(server, tool, raw):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project",type=Path,required=True)
+    parser.add_argument("--project",type=Path,help="Path to a native Waffle folder/.waffle manifest or supported EDA source. Optional with --workspace-root, --trust full, or an MCP harness supplying roots.")
     parser.add_argument("--source-file", action="append", default=[], metavar="RELATIVE_PATH",
                         help="Grant one companion of a selected foreign design, relative to its directory. Repeat for multiple sheets or boards.")
     access = parser.add_mutually_exclusive_group()
     access.add_argument("--read-only", action="store_true", help="Offer inspection tools only; no edits, proposal files or outputs.")
     access.add_argument("--allow-write",action="store_true",help="Allow explicit write mode for native folder transactions and selected staged Git commits.")
+    parser.add_argument("--trust", choices=list(TRUST_LEVELS), default=None,
+                        help="Trust level: read-only, proposal (default), write (in-place native writes), or full (writes + harness workspace roots without requiring --project).")
     parser.add_argument("--output-root",type=Path,help="Folder that generated outputs must stay inside. Defaults to the project folder.")
+    parser.add_argument("--workspace-root", action="append", default=[], type=Path, metavar="DIR",
+                        help="Grant a workspace directory for multi-project switching (open_project, list_workspace_projects) and cross-project layout block extraction. Repeat for multiple roots.")
     parser.add_argument("--enable-butter", action="append", default=[], metavar="FEATURE",
                         help="Enable a first-party Butter feature for this workspace process. Repeat for each feature. "
                              "Graduated features (" + ", ".join(sorted(GRADUATED_BUTTER)) + ") are always on.")
@@ -813,6 +1299,8 @@ if __name__=="__main__":
     performance_flags.add_argument("--performance-exact", dest="performance", action="store_const", const="exact",
                                    help="With --cli TOOL, print an exact performance snapshot to stderr for local CI.")
     options=parser.parse_args()
+    if options.project is None and not options.workspace_root and options.trust != "full" and options.cli:
+        parser.error("Pass --project PATH or at least one --workspace-root DIR.")
     if options.performance and (not options.cli or options.cli == "list"):
         parser.error("Performance recording needs a CLI tool.")
     if options.args is not None and options.cli is None:
@@ -823,7 +1311,8 @@ if __name__=="__main__":
         server = Server(options.project, options.allow_write, options.output_root, read_only=options.read_only,
                         source_files=options.source_file, butter_enabled=options.enable_butter,
                         datasheet_inputs=options.datasheet_input, extension_dirs=options.extension,
-                        trusted_extensions=options.trust_extension)
+                        trusted_extensions=options.trust_extension, workspace_roots=options.workspace_root,
+                        trust=options.trust)
     except (ValueError, OSError) as error:
         sys.stderr.write("waffle: " + str(error) + "\n")
         sys.exit(2)
