@@ -8,6 +8,7 @@ globalThis.WaffleGerberDiff = (() => {
   const U = () => P()?.camUI;
   const K = () => G.WaffleUIKit;
   const FAB = () => G.WaffleFabOutputs;
+  const A = () => G.WafflePCBAppearance;
 
   const MODES = [
     ["side", "Side by side"],
