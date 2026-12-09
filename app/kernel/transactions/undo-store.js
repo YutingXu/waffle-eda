@@ -432,7 +432,12 @@ globalThis.WaffleUndoStore = (() => {
     warm = false;
     if (warming || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
-    const I = G.WaffleIdle, step = d => { warming = 0; warmIdle = false; if (root && !warm && !prime(d)) warmLater(); };
+    // A callback that timed out (no idle period came) hashes for 4 ms instead of the deadline's none.
+    const I = G.WaffleIdle, step = d => {
+      warming = 0; warmIdle = false;
+      if (d?.didTimeout) { const clock = () => G.performance?.now?.() ?? Date.now(), end = clock() + 4; d = {timeRemaining: () => end - clock()}; }
+      if (root && !warm && !prime(d)) warmLater();
+    };
     warmIdle = !!I;
     warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
   }

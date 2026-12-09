@@ -1384,7 +1384,8 @@ globalThis.WaffleCanvas = (() => {
           const at=pending.next++,i=c.items[at];
           if(!c.prints.has(i))c.prints.set(i,snapshot(i));
           pending.index.insert(i,c.ranks?c.ranks.get(i):at);
-          if(pending.next%32===0 && (clock()-start>=4 || (deadline.timeRemaining?.()??0)<1))break;
+          // A callback that timed out (no idle period came) has its 4 ms, as an idle one at most.
+          if(pending.next%32===0 && (clock()-start>=4 || !deadline.didTimeout && (deadline.timeRemaining?.()??0)<1))break;
         }
         if(pending.next===c.items.length){c.index=pending.index;c.preparation=null;}
         else prepareGeometry();
