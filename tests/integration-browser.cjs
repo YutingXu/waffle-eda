@@ -687,7 +687,7 @@ async function main(){
       const clipboard=new DataTransfer();
       document.querySelector("#canvas").dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:clipboard}));
       const copied=JSON.parse(clipboard.getData(WaffleSelectionClipboard.mime)).items[0];
-      host.select([second.id]);
+      host.select([second.id]);host.flushChrome(); // the reselection replaces Properties (in its frame, or now)
       await WaffleLazy.need("WafflePCBTextInspector");
       return {id:second.id,text:second.text,requested,staleEmpty:!stale.children.length,copiedFirst:copied.id===first.id};
     });
