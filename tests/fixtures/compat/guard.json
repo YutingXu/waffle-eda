@@ -76,7 +76,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "0d4a28df661b711227113dfcc7a59d5c339fafc5f64db9793852a4600261985b",
+  "schema": "6dba558de550c0c0a8bfd44da4be5ca971370bb4bc047f0c4462c00b5dc8b52b",
   "version": "2.0"
  },
  "folderHistory": [
@@ -179,6 +179,11 @@
    "contract": "561ff30284f56ee3",
    "version": "2.0",
    "why": "merge origin/main + relativeDelay additive rule type"
+  },
+  {
+   "contract": "561ff30284f56ee3",
+   "version": "2.0",
+   "why": "Publish the folder record row shapes for harness connectors, signal harnesses, directives, compile masks and blankets the writer already emits (#334); native bytes, codec contract and fixtures unchanged"
   }
  ],
  "history": [
