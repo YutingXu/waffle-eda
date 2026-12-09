@@ -6001,11 +6001,15 @@
     "next-project"
    ],
    "labels": [
+    "Next Project",
     "Next project"
    ],
-   "menus": [],
+   "menus": [
+    "window"
+   ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
+    "index.html",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6877,11 +6881,15 @@
     "prev-project"
    ],
    "labels": [
+    "Previous Project",
     "Previous project"
    ],
-   "menus": [],
+   "menus": [
+    "window"
+   ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
+    "index.html",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"

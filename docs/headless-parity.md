@@ -448,7 +448,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `nets-panel` | Nets | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets. |
 | `new` | New Project… | file | interactive only: the server binds one saved project (--project); create projects in the editor, or convert with import_design. |
 | `new-from-template` | New from Template… | file | interactive only: the server binds one saved project; templates are applied in the editor. |
-| `next-project` | Next project | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `next-project` | Next Project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `nudge` | Nudge selection left | shell/commands-keymap/keymap.js | `move_component` |
 | `object-history` | Show History of This Object | project | interactive only: semantic blame of the selected object from Git history; headless: git log -p on the project file, one object per line. |
 | `open` | Open… | file, toolbar | interactive only: the server binds one saved project (--project); other formats convert with import_design. |
@@ -495,7 +495,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `preferences` | Preferences… | file | interactive only: per-user editor preference stored in the browser; no design change. |
 | `preferences-page` |  | shell/prefs-theme-i18n/prefs.js registerAction | interactive only: per-user editor preference stored in the browser; no design change. |
 | `prefix-cancel` |  | shell/workbench/editor.js executeKey | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `prev-project` | Previous project | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `prev-project` | Previous Project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `print` | Print… | file | `export_pdf` |
 | `project-history` | Project History | project | `project_history` |
 | `query-clear` | Clear filter and net highlight | packages/onboarding-compat/altium-keys.js button | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches. |
