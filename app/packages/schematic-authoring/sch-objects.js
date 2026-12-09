@@ -112,7 +112,6 @@ globalThis.WaffleSchObjects = (() => {
   const entryPort = name => repeatEntry(name) || name;
 
   // ------------------------------------------------------------------ geometry
-  const rot = (p, a) => A.rotate(p, a || 0);
   function entryPoint(s, e) {
     const o = e.offset;
     return e.side === "right" ? [s.x + s.w, s.y + o] : e.side === "top" ? [s.x + o, s.y] : e.side === "bottom" ? [s.x + o, s.y + s.h] : [s.x, s.y + o];
@@ -172,17 +171,20 @@ globalThis.WaffleSchObjects = (() => {
     globalLabelWidths.set(name, width);
     return width;
   }
+  function chevronPoints(w, t, left, right) {
+    const pts = [[left ? t : 0, -t], [right ? w - t : w, -t]];
+    if (right) pts.push([w, 0]);
+    pts.push([right ? w - t : w, t], [left ? t : 0, t]);
+    if (left) pts.push([0, 0]);
+    return pts;
+  }
   function portShape(i) {
     const h = 2.54, t = h / 2, io = A.offsheetIO(i.io);
     // The wire meets the left end. An input points into the sheet (at the wire), an output away.
     const left = io === "input" || io === "bidirectional", right = io === "output" || io === "bidirectional";
     const globalLabel = i.kind === "offsheet";
     const w = globalLabel ? globalLabelWidth(i.text) + 2 + t * (Number(left) + Number(right)) : i.width || textWidth(i.text) + 2.6;
-    const pts = [[left ? t : 0, -t], [right ? w - t : w, -t]];
-    if (right) pts.push([w, 0]);
-    pts.push([right ? w - t : w, t], [left ? t : 0, t]);
-    if (left) pts.push([0, 0]);
-    return {w, h, points:pts, textX:globalLabel ? (w + (Number(left) - Number(right)) * t) / 2 : w / 2};
+    return {w, h, points:chevronPoints(w, t, left, right), textX:globalLabel ? (w + (Number(left) - Number(right)) * t) / 2 : w / 2};
   }
   const textWidth = (text, size = SIZE) => String(text || "").length * size * .62;
   const RULE_TAGS = {
@@ -370,11 +372,12 @@ globalThis.WaffleSchObjects = (() => {
       return !isFrame(i) || b.some((n, k) => Math.abs(n - rect[k]) > eps);
     });
   }
+  const blanketLabel = i => i.text || [i.netClass && "Class: " + i.netClass, i.diffPair && "Diff: " + i.diffPair, i.signal && "Sig: " + i.signal].filter(Boolean).join(" · ") || "Blanket";
   function hit(i, p, tol) {
     if (isFrame(i) || i.kind === "compilemask" || i.kind === "blanket") {
       if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return ringDist(i.points, p);
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
-      const title = i.text || (i.kind === "compilemask" ? "Compile Mask" : i.kind === "blanket" ? (i.netClass || i.diffPair || i.signal || "Blanket") : "");
+      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile Mask" : ""));
       if (px >= x && px <= r && py >= y && py <= b) {
         if (title && px <= x + Math.min(r - x, textWidth(title, SIZE * .88) + 4.0) && py <= y + Math.min(b - y, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);
@@ -441,13 +444,13 @@ globalThis.WaffleSchObjects = (() => {
     for (const v of [0, .5, 1]) for (const u of [0, .5, 1]) if (u !== .5 || v !== .5) out.push({u, v, at:[i.x + u * i.w, i.y + v * i.h]});
     return out;
   }
+  const r6 = v => Math.round(v * 1e6) / 1e6;
   // Entries on one side keep their order and grid pitch and stay inside the side.
   function reflow(s, grid = GRID) {
     for (const side of SIDES) {
       const list = (s.entries || []).filter(e => e.side === side).sort((a, b) => a.offset - b.offset);
       const span = side === "left" || side === "right" ? s.h : s.w;
       let prev = -Infinity;
-      const r6 = v => Math.round(v * 1e6) / 1e6;
       for (const e of list) {e.offset = r6(Math.max(prev + grid, Math.min(span - grid, Math.max(grid, Math.round(e.offset / grid) * grid)))); prev = e.offset;}
       let next = Infinity;
       for (const e of list.reverse()) {if (e.offset > Math.min(next - grid, span - grid)) e.offset = r6(Math.max(grid, Math.min(next - grid, span - grid))); next = e.offset;}
@@ -473,7 +476,7 @@ globalThis.WaffleSchObjects = (() => {
     let changed = [i];
     return {grip:g, get affected() {return [i, ...wires.affected];}, get changed() {return changed;}, finish:wires.finish, move(q, grid = GRID) {
       // The edges snap to the sheet grid when grid > 0; entries keep Altium's 2.54 mm pitch.
-      const snap = v => Math.round((grid > 0 ? Math.round(v / grid) * grid : v) * 1e6) / 1e6;
+      const snap = v => r6(grid > 0 ? Math.round(v / grid) * grid : v);
       const cardMin = i.kind === "sheetsymbol" ? minSize(was)
         : H ? H.minSize(was)
         : i.calculation ? [Math.min(22, was.w), Math.min(12, was.h)]
@@ -488,7 +491,6 @@ globalThis.WaffleSchObjects = (() => {
         if (g.u===0) x0=x1-w; else if (g.u===1) x1=x0+w;
         if (g.v===0) y0=y1-h; else if (g.v===1) y1=y0+h;
       }
-      const r6 = v => Math.round(v * 1e6) / 1e6;
       Object.assign(i, {x:r6(x0), y:r6(y0), w:r6(x1 - x0), h:r6(y1 - y0)});
       if (i.entries) {
         i.entries.forEach((e, n) => {const a = absolute[n]; e.offset = r6(e.side === "left" || e.side === "right" ? a[1] - y0 : a[0] - x0);});
@@ -593,9 +595,11 @@ globalThis.WaffleSchObjects = (() => {
   }
 
   // ------------------------------------------------------------------ drawing
-  function stroke(ctx, pts, closed, color, width) {
+  function path(ctx, pts, closed) {
     ctx.beginPath(); ctx.moveTo(...pts[0]); for (let n = 1; n < pts.length; n++) ctx.lineTo(...pts[n]); if (closed) ctx.closePath();
-    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  }
+  function stroke(ctx, pts, closed, color, width) {
+    path(ctx, pts, closed); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
   }
   function roundRect(ctx, x, y, w, h, r) {
     const cr = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -623,10 +627,11 @@ globalThis.WaffleSchObjects = (() => {
   }
   const fileLabel = s => s.file || "";
   const images = new Map();
+  const notifyTheme = () => { if (globalThis.dispatchEvent && typeof Event === "function") globalThis.dispatchEvent(new Event("atrium-theme")); };
   function image(src) {
     let img = images.get(src);
     if (!img && typeof Image === "function") {
-      img = new Image(); img.onload = () => globalThis.dispatchEvent?.(new Event("atrium-theme")); img.src = src; images.set(src, img);
+      img = new Image(); img.onload = notifyTheme; img.src = src; images.set(src, img);
       if (images.size > 64) images.delete(images.keys().next().value);
     }
     return img;
@@ -690,7 +695,7 @@ globalThis.WaffleSchObjects = (() => {
         } else {
           const s = portShape(i), isH = !!i.harnessType;
           ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(A.rad(angle));
-          ctx.beginPath(); ctx.moveTo(...s.points[0]); for (const q of s.points.slice(1)) ctx.lineTo(...q); ctx.closePath();
+          path(ctx, s.points, true);
           if (!off) {ctx.fillStyle = isH ? "#d4ebff" : INK.portFill; ctx.fill();}
           ctx.strokeStyle = ink(isH ? "#10589c" : INK.port); ctx.lineWidth = thin; ctx.stroke();
           ctx.restore();
@@ -715,7 +720,7 @@ globalThis.WaffleSchObjects = (() => {
         break;
       }
       case "bus": {
-        ctx.beginPath(); ctx.moveTo(...i.points[0]); for (const q of i.points.slice(1)) ctx.lineTo(...q);
+        path(ctx, i.points, false);
         ctx.strokeStyle = ink(INK.bus); ctx.lineWidth = Math.max(2 / scale, i.width || .6); ctx.lineCap = "round"; ctx.stroke();
         break;
       }
@@ -761,12 +766,11 @@ globalThis.WaffleSchObjects = (() => {
       case "blanket": {
         const ring = blanketEdges(i), [x0, y0, x1, y1] = box(i);
         ctx.save();
-        ctx.beginPath(); ctx.moveTo(...ring[0]); for (let k = 1; k < ring.length; k++) ctx.lineTo(...ring[k]); ctx.closePath();
+        path(ctx, ring, true);
         ctx.fillStyle = "rgba(185,28,28,0.045)"; ctx.fill();
         ctx.strokeStyle = ink("#b91c1c"); ctx.lineWidth = Math.max(.24, 1.2 / scale);
         ctx.setLineDash([5 / scale, 3 / scale]); ctx.stroke(); ctx.setLineDash([]);
-        const label = i.text || [i.netClass && "Class: " + i.netClass, i.diffPair && "Diff: " + i.diffPair, i.signal && "Sig: " + i.signal].filter(Boolean).join(" · ") || "Blanket";
-        if (x1 - x0 > 4 && y1 - y0 > 2.4) text(ctx, label, x0 + 1.2, y0 + 1.2, {size:SIZE * .82, baseline:"top", ink:ink("#991b1b"), bold:true}, scale);
+        if (x1 - x0 > 4 && y1 - y0 > 2.4) text(ctx, blanketLabel(i), x0 + 1.2, y0 + 1.2, {size:SIZE * .82, baseline:"top", ink:ink("#991b1b"), bold:true}, scale);
         ctx.restore();
         break;
       }
@@ -830,7 +834,7 @@ globalThis.WaffleSchObjects = (() => {
         }
         if (i.math === true) {
           if (globalThis.WaffleMath) WaffleMath.drawItem(ctx, i, ink(INK.text));
-          else redrawWhenLoaded("WaffleMath",()=>dispatchEvent(new Event("atrium-theme")));
+          else redrawWhenLoaded("WaffleMath", notifyTheme);
           break;
         }
         const b = box(i), w = b[2] - b[0], h = b[3] - b[1], size = i.size || SIZE, pad = .8;
@@ -876,12 +880,8 @@ globalThis.WaffleSchObjects = (() => {
     // Altium entries are drawn inside the symbol; the point shows the signal direction:
     // an input points into the symbol (away from the border), an output out of it.
     const tipOut = io === "input" || io === "bidirectional", tipIn = io === "output" || io === "bidirectional";
-    const pts = [[tipIn ? t : 0, -t], [tipOut ? w - t : w, -t]];
-    if (tipOut) pts.push([w, 0]);
-    pts.push([tipOut ? w - t : w, t], [tipIn ? t : 0, t]);
-    if (tipIn) pts.push([0, 0]);
     const isH = !!e.harnessType;
-    ctx.beginPath(); pts.map(q => A.world(q, f)).forEach((q, n) => n ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath();
+    path(ctx, chevronPoints(w, t, tipIn, tipOut).map(q => A.world(q, f)), true);
     ctx.fillStyle = isH ? "#d4ebff" : INK.entryFill; ctx.fill(); ctx.strokeStyle = ink(isH ? "#10589c" : INK.entry); ctx.lineWidth = Math.max(.12, .7 / o.scale); ctx.stroke();
     const mid = A.world([w + .6, 0], f), vertical = a === 90 || a === 270;
     text(ctx, e.name, mid[0], mid[1], {size:SIZE * .85, ink:ink(isH ? "#0b3d6e" : INK.entry), align:a === 180 || a === 270 ? "right" : "left", angle:vertical ? -90 : 0, negate:true}, o.scale);
@@ -1147,21 +1147,23 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
   N?.menuItem("tools", "sch-parameter-manager", "Parameter Manager…", opt());
   N?.menuItem("design", "sch-sheet-template", "Sheet Template…", opt());
   try {
-    const K = globalThis.WaffleKeymap, add = c => K?.registerCommand?.({when:"schematic", ...c});
-    add({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place"});
-    add({id:"sch-directive-netclass", title:"Place Net Class directive", category:"Place"});
-    add({id:"sch-directive-diffpair", title:"Place Differential Pair directive", category:"Place"});
-    add({id:"sch-directive-rule", title:"Place PCB Rule directive", category:"Place"});
-    add({id:"sch-compile-mask", title:"Place compile mask", category:"Place"});
-    add({id:"sch-blanket", title:"Place blanket", category:"Place"});
-    add({id:"sch-harness-connector", title:"Place harness connector…", category:"Place"});
-    add({id:"sch-harness-entry", title:"Place harness entry", category:"Place"});
-    add({id:"sch-signal-harness", title:"Place signal harness", category:"Place"});
-    add({id:"sch-auto-wire", title:"Place point-to-point auto-wire", category:"Place"});
-    add({id:"sch-smart-paste", title:"Smart paste between ports, net labels and sheet entries", category:"Edit"});
-    add({id:"sch-move-detach", title:"Move selection without dragging attached wires", category:"Edit"});
-    add({id:"sch-parameter-manager", title:"Parameter Manager (project-wide)", category:"Tools"});
-    add({id:"sch-sheet-template", title:"Sheet templates and title block", category:"Design"});
+    const K = globalThis.WaffleKeymap;
+    for (const [cmd, category, title] of [
+      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)"],
+      ["sch-directive-netclass", "Place", "Place Net Class directive"],
+      ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
+      ["sch-directive-rule", "Place", "Place PCB Rule directive"],
+      ["sch-compile-mask", "Place", "Place compile mask"],
+      ["sch-blanket", "Place", "Place blanket"],
+      ["sch-harness-connector", "Place", "Place harness connector…"],
+      ["sch-harness-entry", "Place", "Place harness entry"],
+      ["sch-signal-harness", "Place", "Place signal harness"],
+      ["sch-auto-wire", "Place", "Place point-to-point auto-wire"],
+      ["sch-smart-paste", "Edit", "Smart paste between ports, net labels and sheet entries"],
+      ["sch-move-detach", "Edit", "Move selection without dragging attached wires"],
+      ["sch-parameter-manager", "Tools", "Parameter Manager (project-wide)"],
+      ["sch-sheet-template", "Design", "Sheet templates and title block"]
+    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category});
   } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

@@ -29,7 +29,6 @@
 .vs-inline {display:flex;align-items:center;gap:var(--s-8);min-width:0}
 .vs-inline > select {flex:1 1 0;min-width:0}
 .vs-arrow {color:var(--muted);flex:none}
-.vs-2col {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-8);min-width:0}
 .vs-row {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6) var(--s-8)}
 .vs-k {color:var(--muted);font-size:var(--fs-12);min-width:60px}
 .vs-check {font-size:var(--fs-12)}

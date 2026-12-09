@@ -508,7 +508,7 @@ globalThis.WaffleThermal = (() => {
   }
 
   // ---------------------------------------------------------------- job (board -> solver input)
-  const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
+  const flat = pts => globalThis.WafflePDN?.flat ? WafflePDN.flat(pts) : Float64Array.from(pts.flatMap(p => [+p[0], +p[1]]));
   function outlineOf(doc) {
     let o = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline : null;
     if (!o) {
@@ -549,11 +549,11 @@ globalThis.WaffleThermal = (() => {
     }
     return [];
   }
-  function addPDNSources(doc, defs, S, pdnList, q, G, index, tempField, ctx, sources) {
+  function addPDNSources(doc, defs, S, pdnList, q, G, index, tempField, ctx, sources, tMap) {
     if (!S.includePDN || !pdnList?.length) return;
     for (const res of pdnList) {
       if (!res) continue;
-      const add = depositPDN(res, q, G, index, doc, defs, tempField, ctx);
+      const add = depositPDN(res, q, G, index, doc, defs, tempField, ctx, tMap);
       if (add.copper > 0) { sources.pdn += add.copper; sources.pdnNets.push(res.meta?.net); }
       if (add.series > 0) sources.pdnSeries += add.series;
     }
@@ -563,6 +563,7 @@ globalThis.WaffleThermal = (() => {
     const S = normalize(setupIn ?? read(doc)), notes = [];
     const ctx = opts._ctx || partContext(doc, defs, opts.project);
     const st = stack(doc, defs, S), L = st.layers, nl = L.length, index = new Map(L.map((l, i) => [l.key, i]));
+    const tMap = new Map(L.map(l => [l.key, l.t]));
     const {outer, holes} = outlineOf(doc);
     let bx = [Infinity, Infinity, -Infinity, -Infinity];
     for (const p of outer) { if (p[0] < bx[0]) bx[0] = p[0]; if (p[1] < bx[1]) bx[1] = p[1]; if (p[0] > bx[2]) bx[2] = p[0]; if (p[1] > bx[3]) bx[3] = p[1]; }
@@ -572,34 +573,36 @@ globalThis.WaffleThermal = (() => {
     const x0 = bx[0] - h, y0 = bx[1] - h, nx = Math.ceil(W / h) + 3, ny = Math.ceil(H / h) + 3, n = nx * ny, G = {x0, y0, nx, ny, h};
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
-    const P = globalThis.WafflePDN, Pours = globalThis.WafflePCBPours;
-    const pours = (doc.pcbDrawing?.pours || []).filter(r => index.has(r.layer));
-    const poured = new Set(pours.map(r => r.polygon).filter(v => v != null)), pourLayer = new Set(pours.filter(r => r.polygon == null).map(r => r.layer));
-    for (const r of pours) { if (!Pours?.contours) break; try { const rings = Pours.contours(r).map(x => Float64Array.from(x)); if (rings.length) L[index.get(r.layer)].shapes.push(rings); } catch { notes.push("A pour region on " + r.layer + " could not be read."); } }
-    if (pours.length && !Pours?.contours) notes.push("Poured copper could not be read; polygons are assumed solid.");
+    const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver;
+    const pourLayer = new Set();
+    const {poured, missingReader} = P?.readPourRings?.(
+      doc,
+      r => index.has(r.layer),
+      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); if (r.polygon == null) pourLayer.add(r.layer); },
+      r => notes.push("A pour region on " + r.layer + " could not be read.")
+    ) || {poured: new Set(), missingReader: Boolean(doc.pcbDrawing?.pours?.length)};
+    if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
     let assumed = 0;
     const vias = [];
-    const padRing = (p, parent) => P?.padRing ? P.padRing(p, parent) : null;
-    const world = (p, parent) => globalThis.Waffle?.world ? Waffle.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
     const span = (a, b) => { const i = index.get(a), j = index.get(b); return i == null || j == null ? [0, nl - 1] : [Math.min(i, j), Math.max(i, j)]; };
     const partPads = new Map();   // part id -> [{layer, box, area}]
     const addPad = (p, parent) => {
-      const L0 = p.layer || (p.kind === "via" || p.drill > 0 ? "Multi" : parent?.layer || "Top"), ring = padRing(p, parent);
+      const L0 = P?.padLayer ? P.padLayer(parent, p) : (p.layer || (p.kind === "via" || p.drill > 0 ? "Multi" : parent?.layer || "Top")), ring = P?.padRing ? P.padRing(p, parent) : null;
       if (!ring) return;
       const ls = L0 === "Multi" ? (p.kind === "via" ? (([a, b]) => L.map((_, k) => k).filter(k => k >= a && k <= b))(span(p.fromLayer, p.toLayer)) : L.map((_, k) => k)) : index.has(L0) ? [index.get(L0)] : [];
       for (const l of ls) L[l].shapes.push([ring]);
-      const c = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
+      const c = parent ? (P?.world ? P.world([+p.x || 0, +p.y || 0], parent) : globalThis.Waffle?.world ? Waffle.world([+p.x || 0, +p.y || 0], parent) : [(+p.x || 0) + parent.x, (+p.y || 0) + parent.y]) : [+p.x || 0, +p.y || 0];
       if (+p.drill > 0 && ls.length > 1 && p.plated !== false) vias.push({x: c[0], y: c[1], from: ls[0], to: ls.at(-1), drill: +p.drill});
-      if (parent) {
-        let b = [Infinity, Infinity, -Infinity, -Infinity];
-        for (let i = 0; i < ring.length; i += 2) { const x = ring[i], y = ring[i + 1]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
+      if (parent && ring.length >= 2) {
+        const b = CS.core.ringBox(ring);
         const side = ctx.sideLayer(parent, nl);
         if (L0 === "Multi" || ls.includes(side)) { if (!partPads.has(parent.id)) partPads.set(parent.id, []); partPads.get(parent.id).push({layer: side, box: b, area: Math.max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))}); }
       }
     };
     for (const i of doc.items || []) {
       if (i.kind === "part") {
-        const fp = defs?.get?.(i.def)?.footprint || ctx.defOf(i)?.footprint;
+        const rawDef = globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def);
+        const fp = (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(rawDef, i) : rawDef?.footprint) || ctx.defOf(i)?.footprint;
         for (const p of fp?.pads || []) if (+(p.w ?? p.diameter) > 0) addPad(p, i);
         continue;
       }
@@ -645,7 +648,7 @@ globalThis.WaffleThermal = (() => {
       }
       if (list.ignored?.length) notes.push("\"Power\" on " + list.ignored.slice(0, 8).join(", ") + (list.ignored.length > 8 ? " …" : "") + " reads as a rating (passive part) and is not counted; enter dissipation in the panel or as \"Power Dissipation\".");
     }
-    addPDNSources(doc, defs, S, opts.pdn, q, G, index, opts.tempField, ctx, sources);
+    addPDNSources(doc, defs, S, opts.pdn, q, G, index, opts.tempField, ctx, sources, tMap);
     const sinks = [];
     for (const s of S.sinks) {
       const ring = s.points ? flat(s.points) : flat([[s.box[0], s.box[1]], [s.box[2], s.box[1]], [s.box[2], s.box[3]], [s.box[0], s.box[3]]]);
@@ -658,15 +661,14 @@ globalThis.WaffleThermal = (() => {
   }
   // PDN result -> I²R per thermal cell (planar copper, 1D tracks, via barrels, and series parts);
   // copper losses scaled to match res.power. Returns {copper, series} in W.
-  function depositPDN(res, q, G, index, doc, defs, tempField, ctx) {
+  function depositPDN(res, q, G, index, doc, defs, tempField, ctx, tMapIn) {
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver, EM = globalThis.WaffleElectricalMaterial;
     const baseRho = res.rho ?? P?.rhoAt?.(res.meta?.temperature ?? 25) ?? EM.RHO20;
     const rhoAtPos = (l, x, y) => {
       const T = tempField ? CS.sampleTempField(tempField, l, x, y) : NaN;
       return fin(T) ? EM.rhoAt(T) : baseRho;
     };
-    const cu = CS.copperStack(doc, defs);
-    const tMap = new Map(cu.map(l => [l.key, l.t]));
+    const tMap = tMapIn || new Map(CS.copperStack(doc, defs).map(l => [l.key, l.t]));
     const tOf = k => tMap.get(k) || .035;
     const tmp = new Map(), {x0, y0, nx, ny, h} = G;
     const at = (l, x, y, w) => {
@@ -762,7 +764,7 @@ globalThis.WaffleThermal = (() => {
     return best;
   }
   // Local maxima per layer with suppression, highest first.
-  function hotspots(res, L, {count = 10, radius = 4, floor = .25} = {}) {
+  function hotspots(res, _L, {count = 10, radius = 4, floor = .25} = {}) {
     const {x0, y0, nx, ny, h} = res.grid, cand = [];
     const thr = Math.max(.5, res.tMax * floor);
     res.layers.forEach((lay, li) => {
@@ -784,7 +786,6 @@ globalThis.WaffleThermal = (() => {
     cand.sort((a, b) => b.rise - a.rise);
     const out = [];
     for (const c of cand) { if (out.some(o => Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]) < radius)) continue; out.push(c); if (out.length >= count) break; }
-    void L;
     return out;
   }
   function sample(res, li, p) {
@@ -918,6 +919,7 @@ globalThis.WaffleThermal = (() => {
     const baseNotes = baseJob.meta.notes;
     const G = {x0: baseJob.x0, y0: baseJob.y0, nx: baseJob.nx, ny: baseJob.ny, h: baseJob.h};
     const index = new Map(baseJob.layers.map((l, i) => [l.key, i]));
+    const tMap = new Map(baseJob.layers.map(l => [l.key, l.t]));
     const history = [];
     let tempField = null, prevRise = null, prevWorstDrop = 0;
     let lastJob = null, lastRes = null, lastPdn = null, lastPdnReports = [], converged = false, runaway = false, lastDeltaT = Infinity;
@@ -925,7 +927,7 @@ globalThis.WaffleThermal = (() => {
     function buildIterJob(pdn, pnotes) {
       const q = qParts.map(a => Float64Array.from(a));
       const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: []};
-      addPDNSources(doc, defs, S, pdn, q, G, index, tempField, ctx, sources);
+      addPDNSources(doc, defs, S, pdn, q, G, index, tempField, ctx, sources, tMap);
       const meta = {...baseJob.meta, notes: [...baseNotes, ...pnotes], sources};
       return {...baseJob, q, meta};
     }

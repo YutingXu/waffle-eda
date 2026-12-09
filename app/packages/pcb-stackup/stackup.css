@@ -23,7 +23,6 @@
 .stk-table th {position:sticky;top:0;z-index:2;background:var(--panel-head);color:var(--muted);font-weight:var(--fw-medium);text-align:left;padding:0 var(--s-8);height:28px;box-sizing:border-box;border-block-end:1px solid var(--line);white-space:nowrap}
 .stk-table td {padding:0 var(--s-8);border-block-end:1px solid var(--soft);vertical-align:middle;white-space:nowrap;height:30px;box-sizing:border-box;line-height:20px}
 .stk-table tbody tr {background:var(--surface)}
-.stk-table tbody tr.stk-dielectric:not([aria-selected="true"]) {background:var(--soft)}
 :where(:root:not([data-pointer=touch])) .stk-table tbody tr:hover:not([aria-selected="true"]) {background:var(--hover)}
 .stk-table tbody tr[aria-selected="true"] {background:var(--selection);color:var(--selection-ink)}
 .stk-table tbody tr[aria-selected="true"] :is(.stk-cell-strong,.stk-cell-val,.stk-ro) {color:var(--selection-ink)}

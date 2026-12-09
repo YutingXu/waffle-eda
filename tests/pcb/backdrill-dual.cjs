@@ -515,6 +515,24 @@ const board8 = () => {
   assert.ok(exp.includes("BACKDRILLPAIRCOUNT=2|"), "overlapping stackup/via top->Inner 2 pair deduplicated to 2 pairs");
   assert.ok(exp.includes("BACKDRILLPAIR0FROM=Top|BACKDRILLPAIR0TOLAYER=MID2"));
   assert.ok(exp.includes("BACKDRILLPAIR1FROM=Bottom|BACKDRILLPAIR1TOLAYER=MID5"));
+
+  // Switchable footprintName in via-stubs.js copperIndex connects via to alternate footprint pad.
+  const fpDoc = board8();
+  const multiDef = {
+    id: "def-sw", name: "SW", prefix: "U",
+    footprint: {name: "DEFAULT", pads: [{number: "1", x: 0, y: 0, w: 1.2, h: 1.2, layer: "Top"}], shapes: []},
+    footprints: [
+      {name: "DEFAULT", pads: [{number: "1", x: 0, y: 0, w: 1.2, h: 1.2, layer: "Top"}], shapes: []},
+      {name: "ALT", pads: [{number: "1", x: 5, y: 0, w: 1.2, h: 1.2, layer: "Top"}], shapes: []}
+    ]
+  };
+  fpDoc.items.push(
+    {id: "u-sw", kind: "part", def: "def-sw", footprintName: "ALT", ref: "U1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "SIG"}},
+    {id: "v-sw", kind: "via", x: 15, y: 10, diameter: 0.6, drill: 0.3, layer: "Multi", net: "SIG"},
+    {id: "t-sw", kind: "track", layer: "Inner 2", width: 0.2, net: "SIG", points: [[15, 10], [25, 10]]}
+  );
+  const swRep = ST.report(fpDoc, new Map([["def-sw", multiDef]]));
+  assert.deepEqual(swRep.rows[0].used, ["Top", "Inner 2"], "via-stubs resolves switchable footprintName pad on Top");
 }
 
 console.log("PASS dual-side backdrilling and Backdrill Pairs table.");

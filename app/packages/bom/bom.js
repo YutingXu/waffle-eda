@@ -965,7 +965,6 @@ globalThis.WaffleBOM = (() => {
     const small = (text, fn) => { const b = button(text, fn); b.dataset.size = "sm"; return b; };
     const count = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
     const prefs = loadPrefs();
-    const boards = project.documents.filter(d => d.kind === "pcb");
     const O = globalThis.WaffleBOMOptimiser;
     const personal = {
       columns: Array.isArray(prefs.columns) ? prefs.columns : gridDefaults(project),
@@ -1024,6 +1023,13 @@ globalThis.WaffleBOM = (() => {
     tabLines.id = "bom-tab-lines"; tabOpt.id = "bom-tab-optimise";
     tabLines.setAttribute("aria-controls", "bom-lines");
     tabs.append(tabLines); if (O) tabs.append(tabOpt);
+    tabs.onkeydown = e => {
+      if (!O || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === "Home" ? "lines" : e.key === "End" ? "optimise" : (state.tab === "lines" ? "optimise" : "lines");
+      showTab(next);
+      (next === "lines" ? tabLines : tabOpt).focus();
+    };
     const top = el("header", null, "bom-head"); top.append(titleBox, tabs);
 
     const sourceSelect = el("select", null, "ui-field"); sourceSelect.setAttribute("aria-label", "BOM source");
@@ -1125,17 +1131,18 @@ globalThis.WaffleBOM = (() => {
         filters: state.filters, query: state.query, showDnp: state.showDnp, solutions: state.solutions, view: undefined, name: state.viewName || undefined,
         variant: state.variant};
     }
+    const baseName = () => { const n = live().name; return state.tab === "optimise" ? n + "-optimised" : n; };
     async function currentReport() {
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
       const matches = await request?.promise;
       if (source !== collected || request && !request.current()) throw Error("The bill of materials changed. Try again.");
-      return report(project,options,source,matches);
+      return report(live(), options, source, matches);
     }
     async function exportNow() {
       status.textContent = "";
       try {
-        const r = await currentReport(), base = state.tab === "optimise" ? project.name + "-optimised" : project.name;
+        const r = await currentReport(), base = baseName();
         let saved;
         if (state.format === "xlsx") {
           const bytes = xlsx(r), name = fileName(base, "xlsx");
@@ -1155,7 +1162,7 @@ globalThis.WaffleBOM = (() => {
         const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
         if (!R) throw Error("Printing is unavailable in this build.");
         if (!d.open) return;
-        const base = state.tab === "optimise" ? project.name + "-optimised" : project.name;
+        const base = baseName();
         R.open(ctx, {mode, title: "Bill of Materials", report: async () => printable(await currentReport(), base)});
       } catch (e) { status.textContent = e.message || String(e); }
     }
@@ -1163,9 +1170,9 @@ globalThis.WaffleBOM = (() => {
     // --------------------------------------------------------------- data
     function sources() {
       sourceSelect.replaceChildren();
-      const sheets = project.documents.filter(x => x.kind === "schematic");
+      const docs = live().documents || [], sheets = docs.filter(x => x.kind === "schematic");
       if (sheets.length) sourceSelect.add(new Option("Schematic · " + count(sheets.length, "sheet"), "schematic"));
-      for (const b of boards) sourceSelect.add(new Option("Board · " + b.name, "pcb:" + b.id));
+      for (const b of docs.filter(x => x.kind === "pcb")) sourceSelect.add(new Option("Board · " + b.name, "pcb:" + b.id));
     }
     // Variants: the active one by default; "" is the base design.
     function paintVariants() {
@@ -1307,7 +1314,7 @@ globalThis.WaffleBOM = (() => {
     dnpLink.title = DNP_HELP;
     function paintSummary() {
       const parts = collected.parts.length, dnp = collected.dnp?.length || 0;
-      const text = [project.name, (collected.source === "pcb" ? "Board · " + collected.board?.name : "All schematic sheets"),
+      const text = [live().name, (collected.source === "pcb" ? "Board · " + collected.board?.name : "All schematic sheets"),
         ...(collected.variant ? ["Variant " + collected.variant.name] : []),
         count(rows.length, "line") + (shown.length !== rows.length ? " (" + shown.length + " shown)" : ""), count(parts, "part")].join(" · ");
       excludedLink.textContent = count(collected.excluded.length, "excluded part");
@@ -1525,7 +1532,8 @@ globalThis.WaffleBOM = (() => {
       if (scrollFrame || covered()) return;
       scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; if (!editor && !covered()) paintRows(); });
     };
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => { syncScrollMode(); if (d.open && !covered()) paintRows(); }).observe(gridWrap);
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => { syncScrollMode(); if (d.open && !covered()) paintRows(); }) : null;
+    resizeObserver?.observe(gridWrap);
     function cellAt(target) {
       const td = target.closest?.("td"), tr = td?.parentElement;
       if (!tr?.dataset.r) return null;
@@ -2211,7 +2219,15 @@ globalThis.WaffleBOM = (() => {
     format.onchange = () => { state.format = format.value; remember(); };
     titleCheck.onchange = () => { state.titleBlock = titleCheck.checked; remember(); };
     const offQueryPrefs = globalThis.WafflePrefs?.on("butter.query", () => { if (d.open) applyFilter(); });
-    d.onclose = () => { searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints(); d.remove(); };
+    d.onclose = () => {
+      searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints();
+      resizeObserver?.disconnect();
+      if (typeof cancelAnimationFrame === "function") {
+        if (measureFrame) { cancelAnimationFrame(measureFrame); measureFrame = 0; }
+        if (scrollFrame) { cancelAnimationFrame(scrollFrame); scrollFrame = 0; }
+      }
+      d.remove();
+    };
     d.oncancel = e => { if (editor) { e.preventDefault(); cancelEdit(); } else if (state.strip) { e.preventDefault(); closeStrip(true); } };
     globalThis.WaffleShell.adoptDialog(d, {title: heading, body, actions: foot, initialFocus: () => state.tab === "lines" ? gridWrap : tabOpt});
     setPanel(state.panelOpen);

@@ -226,3 +226,30 @@ if(integrated){
   declared(q,()=>V.rename(q,v.id,{name:"Lite edition"}),{hint:FIELDS,label:"rename a variant"});
   declared(q,()=>V.remove(q,v.id),{hint:FIELDS,label:"remove a variant"});
 }
+
+// ------------------------------------------------------------ regression: standalone baseDnp item override (#7)
+{
+  const prevBOM = globalThis.WaffleBOM, prevPP = globalThis.Waffle.partParameters;
+  const q = A.clone(base), [qs] = q.documents;
+  const r1 = qs.items.find(i => i.kind === "part" && i.ref === "R1");
+  const r2 = qs.items.find(i => i.kind === "part" && i.ref === "R2");
+  const d1 = {...A.clone(q.library.find(d => d.id === r1.def)), id: "d-dnp", parameters: {DNP: "Yes"}};
+  const d2 = {...A.clone(q.library.find(d => d.id === r2.def)), id: "d-unfit", parameters: {Fitted: "No"}};
+  q.library.push(d1, d2);
+  r1.def = d1.id; r1.parameters = {DNP: "No"};
+  r2.def = d2.id; r2.parameters = {Fitted: "Yes"};
+  try {
+    delete globalThis.WaffleBOM;
+    let res = V.resolve(q, null);
+    assert.equal(res[V.keyOf(r1)].baseFitted, true, "item DNP:No overrides def DNP:Yes without WaffleBOM");
+    assert.equal(res[V.keyOf(r2)].baseFitted, true, "item Fitted:Yes overrides def Fitted:No without WaffleBOM");
+    // Also verify fallback path when Waffle.partParameters is absent.
+    delete globalThis.Waffle.partParameters;
+    res = V.resolve(q, null);
+    assert.equal(res[V.keyOf(r1)].baseFitted, true, "fallback baseDnp honors item DNP:No override");
+    assert.equal(res[V.keyOf(r2)].baseFitted, true, "fallback baseDnp honors item Fitted:Yes override");
+  } finally {
+    if (prevBOM !== undefined) globalThis.WaffleBOM = prevBOM;
+    globalThis.Waffle.partParameters = prevPP;
+  }
+}

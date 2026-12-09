@@ -206,10 +206,12 @@ globalThis.WaffleAnnotate=(()=>{
       options:{order,matching,action,location:options.location||"designator"}};
   }
 
+  const matchesBoard=(boards,id)=>boards==="*"||boards===true||(Array.isArray(boards)?boards.includes(id):id===boards);
+  const plural=(n,one,many=one+"s")=>n+" "+(n===1?one:many);
   // Board footprints renamed to follow the schematic, paired by component link
   // (the pairing import-link.js establishes and eco.js compares).
   function backAnnotation(project,changes,boards="*"){
-    const targets=project.documents.filter(d=>d.kind==="pcb"&&(boards==="*"||(Array.isArray(boards)?boards.includes(d.id):d.id===boards)));
+    const targets=project.documents.filter(d=>d.kind==="pcb"&&matchesBoard(boards,d.id));
     const renamed=new Map(changes.map(c=>[c.id,c.proposed]));
     const relinked=new Map(changes.filter(c=>c.link).map(c=>[c.id,c.link]));
     const finalRef=new Map(),changedLinks=new Set();
@@ -304,7 +306,7 @@ globalThis.WaffleAnnotate=(()=>{
       if(touched){
         for(const d of project.documents){
           // Channel designators that followed rename footprints, rooms and copper nets across the board.
-          const whole=channels&&d.kind==="pcb"&&(options.boards==="*"||options.boards===true||options.boards===d.id||Array.isArray(options.boards)&&options.boards.includes(d.id));
+          const whole=channels&&d.kind==="pcb"&&matchesBoard(options.boards,d.id);
           if(whole)touched.push({doc:d,items:d.items,fields:true});
           else if(changed.has(d))touched.push({doc:d,items:[...changed.get(d)]});
         }
@@ -573,15 +575,15 @@ globalThis.WaffleAnnotate=(()=>{
     const warnIssues=mode==="reset"?[]:[...result.issues,...fresh.issues];
     const parts=[];
     if(mode==="reset"){
-      parts.push("Reset "+counts.schematic+" schematic designator"+(counts.schematic===1?"":"s")+" to ?");
+      parts.push("Reset "+plural(counts.schematic,"schematic designator")+" to ?");
       if(project.documents.some(d=>d.kind==="pcb"))parts.push("board footprints unchanged");
     }else{
       const verb=mode==="force"?"Force-annotated ":"Annotated ";
-      parts.push(verb+counts.schematic+" schematic designator"+(counts.schematic===1?"":"s"));
-      if(counts.board)parts.push("updated "+counts.board+" board footprint"+(counts.board===1?"":"s"));
+      parts.push(verb+plural(counts.schematic,"schematic designator"));
+      if(counts.board)parts.push("updated "+plural(counts.board,"board footprint"));
     }
     let message=parts.join(", ")+".";
-    if(warnIssues.length)message+=" "+warnIssues.length+" note"+(warnIssues.length===1?"":"s")+" ("+warnIssues[0]+")";
+    if(warnIssues.length)message+=" "+plural(warnIssues.length,"note")+" ("+warnIssues[0]+")";
     message+=" Undo reverts.";
     notify(message,warnIssues.length?"warn":"ok");
     emitRan();

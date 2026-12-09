@@ -212,4 +212,12 @@ const gtlPair = pairs.find(p => p.aName === "Board.GTL");
 assert.equal(gm1Pair.b, null, "unmatched outline does not steal copper layer with same basename");
 assert.equal(gtlPair.bName, "Board.GTL", "Top Copper pairs accurately with Top Copper");
 
-console.log("PASS gerber-viewer-mode unit tests: classification, archive sniffing, mirror/flip camera, drop routing, and diff pairing");
+// 6. Standalone load-order safety: viewer/diff/overlay evaluate cleanly before gerber-parse.js
+const sandbox = { console, setTimeout, clearTimeout };
+sandbox.globalThis = sandbox;
+for (const mod of ["gerber-view.js", "gerber-diff.js", "gerber-overlay.js"]) {
+  new Function("globalThis", fs.readFileSync(appFile(mod), "utf8"))(sandbox);
+}
+assert.ok(sandbox.WaffleGerberViewer && sandbox.WaffleGerberDiff && sandbox.WaffleGerberOverlay, "CAM UI modules load cleanly without WaffleGerberParser");
+
+console.log("PASS gerber-viewer-mode unit tests: classification, archive sniffing, mirror/flip camera, drop routing, diff pairing, and load-order safety");

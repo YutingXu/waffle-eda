@@ -104,6 +104,7 @@ globalThis.WaffleThermalView = (() => {
         (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
       },
       onClose() {
+        stamp++;
         job?.cancel(); job = null;
         save();
         isOpen = false;

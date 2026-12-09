@@ -233,4 +233,22 @@ const byCheck = (res, chk) => res.messages.filter(f => f.check === chk);
   assert.equal(byCheck(E.run(makeProject([s], [icDef])), "multipleNames").length, 0);
 }
 
+// ======================================================================
+// 5. Regression (#9): mismatchedPartParams handles Format-2 array, {value, unit} & CI overrides
+// ======================================================================
+{
+  const dualDef = makePinDef("d-dual-p", "DUAL", [
+    {number: "1", name: "A", part: 1}, {number: "2", name: "B", x: 5.08, part: 2}
+  ], {units: 2});
+  dualDef.parameters = {MPN: "BASE-1", Resistance: {value: "10k", unit: "Ω"}};
+  const g1 = part("u1a", "d-dual-p", "U1", 0, 0, {unit: 1, parameters: [{name: "MPN", value: "OVER-1"}, {name: "Resistance", value: "10k"}]});
+  const g2 = part("u1b", "d-dual-p", "U1", 20.32, 0, {unit: 2, parameters: {mpn: "OVER-1", resistance: {value: "10k", unit: "Ω"}}});
+  const proj = makeProject([sheet("s-mp", "MultiParam", [g1, g2])], [dualDef]);
+  assert.equal(byCheck(E.run(proj), "mismatchedPartParams").length, 0, "matching Format-2 array, object values & CI overrides produce no false mismatch");
+  g2.parameters = [{name: "MPN", value: "DIFF-2"}];
+  const mm = byCheck(E.run(proj), "mismatchedPartParams");
+  assert.equal(mm.length, 1);
+  assert.ok(/MPN/.test(mm[0].text) && /OVER-1/.test(mm[0].text) && /DIFF-2/.test(mm[0].text) && !/\[object Object\]/.test(mm[0].text));
+}
+
 console.log("PASS erc-matrix-and-checks: 16x16 matrix (ports & sheet entries), 6 new checks, per-violation No-ERC, cache parity");

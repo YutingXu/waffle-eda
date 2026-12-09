@@ -17,30 +17,34 @@ const RP = globalThis.WaffleReturnPath;
 const St = globalThis.WaffleStackup;
 const defs = new Map();
 
-function make4LayerBoard(items = []) {
-  const doc = {
-    id: "pcb-live-rp", kind: "pcb",
-    outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
-    stackup: St.preset("4"),
-    items
+const rectPts = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const poly = (id, layer, net, x0, y0, x1, y1, extra) => ({id, kind: "polygon", layer, ...(net != null ? {net} : {}), points: rectPts(x0, y0, x1, y1), ...extra});
+const gndPlanes = (extra = []) => [poly("p1", "Inner 1", "GND", 0, 0, 60, 40), poly("p2", "Inner 2", "GND", 0, 0, 60, 40), ...extra];
+const lineBox = (BS, x0, y0, x1, y1) => [BS.line([x0, y0], [x1, y0]), BS.line([x1, y0], [x1, y1]), BS.line([x1, y1], [x0, y1]), BS.line([x0, y1], [x0, y0])];
+const liveSeg = (net, points, layer = "Top", width = 0.2) => ({net, preview: {layer, width, preview: [{points, width, layer, net, head: true}], vias: []}});
+const liveHop = (net, x0 = 10, xm = 25, x1 = 40, o = {}) => {
+  const from = o.from || "Top", to = o.to || "Bottom", w = o.width ?? 0.2, y = o.y ?? 20;
+  return {
+    net,
+    preview: {
+      layer: to, width: w,
+      preview: [
+        {points: [[x0, y], [xm, y]], width: w, layer: from, net, head: false},
+        {points: [[xm, y], [x1, y]], width: w, layer: to, net, head: true}
+      ],
+      vias: [{x: xm, y, diameter: o.diameter ?? 0.6, ...(o.drill !== undefined ? {drill: o.drill} : {drill: 0.3}), net, ...o.viaExtra}]
+    }
   };
-  return doc;
+};
+
+function make4LayerBoard(items = []) {
+  return {id: "pcb-live-rp", kind: "pcb", outline: rectPts(0, 0, 60, 40), stackup: St.preset("4"), items};
 }
 
 // 1. Continuous solid GND plane on Inner 1 -> clean OK status.
 {
-  const doc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
-  const rep = RP.evaluateLive(doc, defs, {
-    net: "CLK",
-    preview: {
-      layer: "Top", width: 0.2,
-      preview: [{points: [[5, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: true}],
-      vias: []
-    }
-  }, {revision: 1});
+  const doc = make4LayerBoard(gndPlanes());
+  const rep = RP.evaluateLive(doc, defs, liveSeg("CLK", [[5, 20], [25, 20]]), {revision: 1});
   assert.strictEqual(rep.status, "ok", "continuous plane should be ok");
   assert.strictEqual(rep.issues.length, 0);
   assert.ok(rep.summary.includes("GND"), "summary should name active reference net: " + rep.summary);
@@ -50,18 +54,11 @@ function make4LayerBoard(items = []) {
 {
   const doc = make4LayerBoard([
     // Inner 1 covers left [0..15] and right [25..60], leaving a 10 mm void from x=15..25.
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [15, 0], [15, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "GND", points: [[25, 0], [60, 0], [60, 40], [25, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
+    poly("p1a", "Inner 1", "GND", 0, 0, 15, 40),
+    poly("p1b", "Inner 1", "GND", 25, 0, 60, 40),
+    poly("p2", "Inner 2", "GND", 0, 0, 60, 40)
   ]);
-  const rep = RP.evaluateLive(doc, defs, {
-    net: "DATA0",
-    preview: {
-      layer: "Top", width: 0.2,
-      preview: [{points: [[10, 20], [30, 20]], width: 0.2, layer: "Top", net: "DATA0", head: true}],
-      vias: []
-    }
-  }, {revision: 2});
+  const rep = RP.evaluateLive(doc, defs, liveSeg("DATA0", [[10, 20], [30, 20]]), {revision: 2});
   assert.strictEqual(rep.status, "fail", "void should fail");
   const v = rep.issues.find(i => i.kind === "void");
   assert.ok(v, "expected void issue");
@@ -74,17 +71,10 @@ function make4LayerBoard(items = []) {
 // 3. Plane split crossing (GND -> 3V3 on Inner 1).
 {
   const doc = make4LayerBoard([
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [20, 0], [20, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "3V3", points: [[20, 0], [60, 0], [60, 40], [20, 40]]}
+    poly("p1a", "Inner 1", "GND", 0, 0, 20, 40),
+    poly("p1b", "Inner 1", "3V3", 20, 0, 60, 40)
   ]);
-  const rep = RP.evaluateLive(doc, defs, {
-    net: "SPI_CLK",
-    preview: {
-      layer: "Top", width: 0.2,
-      preview: [{points: [[10, 20], [30, 20]], width: 0.2, layer: "Top", net: "SPI_CLK", head: true}],
-      vias: []
-    }
-  }, {revision: 3});
+  const rep = RP.evaluateLive(doc, defs, liveSeg("SPI_CLK", [[10, 20], [30, 20]]), {revision: 3});
   assert.strictEqual(rep.status, "fail", "split crossing should fail");
   const sp = rep.issues.find(i => i.kind === "split-crossing");
   assert.ok(sp, "expected split-crossing issue");
@@ -96,21 +86,8 @@ function make4LayerBoard(items = []) {
 // 4. Layer-change via (Top -> Bottom) with same-net GND planes on Inner 1 and Inner 2:
 //    missing return via -> suggests companion stitching via -> apply -> status becomes ok!
 {
-  const doc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
-  const live = {
-    net: "ETH_TX",
-    preview: {
-      layer: "Bottom", width: 0.2,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "ETH_TX", head: false},
-        {points: [[25, 20], [40, 20]], width: 0.2, layer: "Bottom", net: "ETH_TX", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "ETH_TX"}]
-    }
-  };
+  const doc = make4LayerBoard(gndPlanes());
+  const live = liveHop("ETH_TX");
   const rep1 = RP.evaluateLive(doc, defs, live, {revision: 1});
   assert.strictEqual(rep1.status, "fail", "missing return via should fail");
   assert.strictEqual(rep1.vias.length, 1);
@@ -129,21 +106,8 @@ function make4LayerBoard(items = []) {
 // 5. Layer-change via between different reference nets (GND -> 3V3):
 //    fails without stitching capacitor, passes with nearby stitching cap.
 {
-  const doc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "3V3", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
-  const live = {
-    net: "DDR_DQ0",
-    preview: {
-      layer: "Bottom", width: 0.15,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.15, layer: "Top", net: "DDR_DQ0", head: false},
-        {points: [[25, 20], [40, 20]], width: 0.15, layer: "Bottom", net: "DDR_DQ0", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.5, drill: 0.25, net: "DDR_DQ0"}]
-    }
-  };
+  const doc = make4LayerBoard([poly("p1", "Inner 1", "GND", 0, 0, 60, 40), poly("p2", "Inner 2", "3V3", 0, 0, 60, 40)]);
+  const live = liveHop("DDR_DQ0", 10, 25, 40, {width: 0.15, diameter: 0.5, drill: 0.25});
   const rep1 = RP.evaluateLive(doc, defs, live, {revision: 1});
   assert.strictEqual(rep1.status, "fail");
   assert.strictEqual(rep1.vias[0].kind, "net-change");
@@ -157,9 +121,9 @@ function make4LayerBoard(items = []) {
 // 6. Differential pair live preview + performance budget check (< 1 ms/frame cached).
 {
   const doc = make4LayerBoard([
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [18, 0], [18, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "GND", points: [[22, 0], [60, 0], [60, 40], [22, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
+    poly("p1a", "Inner 1", "GND", 0, 0, 18, 40),
+    poly("p1b", "Inner 1", "GND", 22, 0, 60, 40),
+    poly("p2", "Inner 2", "GND", 0, 0, 60, 40)
   ]);
   const live = {
     net: null,
@@ -204,9 +168,7 @@ function make4LayerBoard(items = []) {
   // 7a. Ring around [25, 20]: rotated U1 pad covers N/NW-E (270/315 deg), GND SMD pad covers SE (45 deg),
   //     oversized THT pad centered at [27.5, 20] (cell x=26..28) covers E (0 deg), unplated hole covers S (90 deg),
   //     copper fill covers NW (225 deg), signal tracks cover E/W -> leaving SW (135 deg) [24.434, 20.566] clear!
-  const ringBlockers = [
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+  const ringBlockers = gndPlanes([
     {id: "u1", kind: "part", def: "qfn", ref: "U1", x: 25.4, y: 19.1, angle: 0, pinNets: {"1": "NET_A"}},
     // Ground SMD pad at 25.4, 20.5 MUST NOT count as a via bridge for layer change Top -> Bottom, and blocks 45 deg.
     {id: "gp", kind: "pad", x: 25.4, y: 20.5, w: .5, h: .5, layer: "Top", net: "GND"},
@@ -214,20 +176,10 @@ function make4LayerBoard(items = []) {
     {id: "bigtht", kind: "pad", x: 27.5, y: 20, w: 3.4, h: 3.4, drill: 1.0, plated: true, net: "VCC"},
     // Unplated hole south (90 deg) and copper fill track north-west (225 deg).
     {id: "uh", kind: "pad", x: 25, y: 21.6, w: 0.8, h: 0.8, drill: 0.6, plated: false},
-    {id: "fill", kind: "track", layer: "Top", net: "OTHER", fill: true, points: [[23.8, 18.5], [25.0, 18.5], [25.0, 19.7], [23.8, 19.7]]}
-  ];
+    {id: "fill", kind: "track", layer: "Top", net: "OTHER", fill: true, points: rectPts(23.8, 18.5, 25.0, 19.7)}
+  ]);
   const docObs = make4LayerBoard(ringBlockers);
-  const liveVia = {
-    net: "SIG",
-    preview: {
-      layer: "Bottom", width: 0.2,
-      preview: [
-        {points: [[15, 20], [25, 20]], width: 0.2, layer: "Top", net: "SIG", head: false},
-        {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "SIG", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "SIG"}]
-    }
-  };
+  const liveVia = liveHop("SIG", 15, 25, 35);
   const rep = RP.evaluateLive(docObs, obsDefs, liveVia, {revision: 1});
   assert.strictEqual(rep.vias[0].kind, "missing-via", "GND SMD pad must not satisfy via stitching");
   const sug = rep.suggestedVia;
@@ -237,21 +189,14 @@ function make4LayerBoard(items = []) {
   assert.ok(Math.hypot(sug.at[0] - 27.5, sug.at[1] - 20) >= 1.7 + 0.3 + 0.2 - 1e-6);
 
   // 7b. When ALL candidates around [25, 20] are blocked by a huge keepout polygon, suggest() returns null.
-  const koDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "ko", kind: "polygon", layer: "Top", keepout: true, keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
-  ]);
+  const koDoc = make4LayerBoard(gndPlanes([poly("ko", "Top", null, 20, 15, 30, 25, {keepout: true, keepoutRestrictions: 1})]));
   const repBlocked = RP.evaluateLive(koDoc, obsDefs, liveVia, {revision: 1});
   assert.strictEqual(repBlocked.vias[0].kind, "missing-via");
   assert.strictEqual(repBlocked.suggestedVia, null, "via keepout should block all candidates");
   assert.ok(repBlocked.summary.includes("GND"), "blocked missing-via should still identify GND net in summary: " + repBlocked.summary);
 
   // 7c. Empty doc.outline = [] must not reject all 16 candidates.
-  const emptyOutlineDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
+  const emptyOutlineDoc = make4LayerBoard(gndPlanes());
   emptyOutlineDoc.outline = [];
   const repEmptyOutline = RP.evaluateLive(emptyOutlineDoc, defs, liveVia, {revision: 1});
   assert.ok(repEmptyOutline.suggestedVia, "empty outline=[] should still allow suggesting a stitching via");
@@ -260,20 +205,9 @@ function make4LayerBoard(items = []) {
   require(path.join(APP, "kernel/geometry/resolved-geometry-curves.js"));
   require(path.join(APP, "kernel/geometry/board-shape-core.js"));
   const BS = globalThis.WaffleBoardShape;
-  const cutoutDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
-  cutoutDoc.outline = [[0, 0], [25.5, 0], [25.5, 40], [0, 40]];
-  const holeCut = [
-    BS.line([20, 19.6], [25.2, 19.6]), BS.line([25.2, 19.6], [25.2, 20.4]),
-    BS.line([25.2, 20.4], [20, 20.4]), BS.line([20, 20.4], [20, 19.6])
-  ];
-  const outerContour = [
-    BS.line([0, 0], [25.5, 0]), BS.line([25.5, 0], [25.5, 40]),
-    BS.line([25.5, 40], [0, 40]), BS.line([0, 40], [0, 0])
-  ];
-  cutoutDoc.boardShape = {version: 1, contour: outerContour, cutouts: [holeCut], sig: BS.signature(cutoutDoc.outline)};
+  const cutoutDoc = make4LayerBoard(gndPlanes());
+  cutoutDoc.outline = rectPts(0, 0, 25.5, 40);
+  cutoutDoc.boardShape = {version: 1, contour: lineBox(BS, 0, 0, 25.5, 40), cutouts: [lineBox(BS, 20, 19.6, 25.2, 20.4)], sig: BS.signature(cutoutDoc.outline)};
   const repCutout = RP.evaluateLive(cutoutDoc, defs, liveVia, {revision: 1});
   assert.ok(repCutout.suggestedVia, "expected site inside boardShape outside cutout");
   assert.ok(repCutout.suggestedVia.at[0] <= 25.5, "suggested via must stay inside boardShape outline");
@@ -288,64 +222,53 @@ function make4LayerBoard(items = []) {
       footprint: {
         pads: [{number: "1", x: 0, y: 0, w: 8, h: 8, layer: "Silk"}],
         shapes: [
-          {kind: "path", layer: "Top Silk", fill: true, points: [[-6, -6], [6, -6], [6, 6], [-6, 6]]},
+          {kind: "path", layer: "Top Silk", fill: true, points: rectPts(-6, -6, 6, 6)},
           {kind: "path", layer: "Mechanical 1", width: 2, points: [[-6, 0], [6, 0]]}
         ]
       }
     }]
   ]);
-  const nonCopperDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+  const nonCopperDoc = make4LayerBoard(gndPlanes([
     {id: "nc1", kind: "part", def: "ncPart", ref: "U9", x: 25, y: 20, angle: 0},
-    {id: "ncg", kind: "graphic", layer: "Mechanical 1", fill: true, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+    {id: "ncg", kind: "graphic", layer: "Mechanical 1", fill: true, points: rectPts(20, 15, 30, 25)},
     {id: "nct", kind: "track", layer: "Silk", width: 2, net: "FAKE", points: [[20, 20], [30, 20]]}
-  ]);
+  ]));
   const repNonCopper = RP.evaluateLive(nonCopperDoc, nonCopperDefs, liveVia, {revision: 1});
   assert.ok(repNonCopper.suggestedVia, "Silk/Mechanical shapes must not block suggestedVia");
   assert.strictEqual(RP.liveContext(nonCopperDoc, nonCopperDefs, {revision: 1}).tracksByNet.has("FAKE"), false, "non-copper tracks must be excluded from liveContext");
 
   // 7f. Keepout bitmasks (0, 1, 2) and layer="Keepout" items (without keepout:true) across items & footprints, plus drc().
   const allowKoDefs = new Map([
-    ["koTrackFp", {id: "koTrackFp", footprint: {pads: [], shapes: [{kind: "path", layer: "Top", fill: true, keepout: true, keepoutRestrictions: 2, points: [[-5, -5], [5, -5], [5, 5], [-5, 5]]}]}}],
-    ["koLayerFp", {id: "koLayerFp", footprint: {pads: [], shapes: [{kind: "path", layer: "Keepout", fill: true, points: [[-5, -5], [5, -5], [5, 5], [-5, 5]]}]}}]
+    ["koTrackFp", {id: "koTrackFp", footprint: {pads: [], shapes: [{kind: "path", layer: "Top", fill: true, keepout: true, keepoutRestrictions: 2, points: rectPts(-5, -5, 5, 5)}]}}],
+    ["koLayerFp", {id: "koLayerFp", footprint: {pads: [], shapes: [{kind: "path", layer: "Keepout", fill: true, points: rectPts(-5, -5, 5, 5)}]}}]
   ]);
-  const nonBlockingKoDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "ko0", kind: "polygon", layer: "Top", keepout: true, keepoutRestrictions: 0, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
-    {id: "ko0l", kind: "graphic", layer: "Keepout", fill: true, keepoutRestrictions: 0, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
-    {id: "ko2", kind: "graphic", layer: "Top", keepout: true, fill: true, keepoutRestrictions: 2, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
-    {id: "ko2l", kind: "polygon", layer: "Keepout", keepoutRestrictions: 2, points: [[20, 15], [30, 15], [30, 25], [20, 25]]},
+  const nonBlockingKoDoc = make4LayerBoard(gndPlanes([
+    poly("ko0", "Top", null, 20, 15, 30, 25, {keepout: true, keepoutRestrictions: 0}),
+    {id: "ko0l", kind: "graphic", layer: "Keepout", fill: true, keepoutRestrictions: 0, points: rectPts(20, 15, 30, 25)},
+    {id: "ko2", kind: "graphic", layer: "Top", keepout: true, fill: true, keepoutRestrictions: 2, points: rectPts(20, 15, 30, 25)},
+    poly("ko2l", "Keepout", null, 20, 15, 30, 25, {keepoutRestrictions: 2}),
     {id: "kofp2", kind: "part", def: "koTrackFp", ref: "U10", x: 25, y: 20, angle: 0}
-  ]);
+  ]));
   const repNonBlockKo = RP.evaluateLive(nonBlockingKoDoc, allowKoDefs, liveVia, {revision: 1});
   assert.ok(repNonBlockKo.suggestedVia, "keepoutRestrictions 0 and 2 (track-only) must not block stitching via");
 
   for (const [label, blocker, defsUsed] of [
-    ["graphic layer Keepout (no keepout flag)", {id: "kol1", kind: "graphic", layer: "Keepout", fill: true, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}, defs],
-    ["polygon layer Keepout bit 1", {id: "kol2", kind: "polygon", layer: "Keepout", keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}, defs],
+    ["graphic layer Keepout (no keepout flag)", {id: "kol1", kind: "graphic", layer: "Keepout", fill: true, points: rectPts(20, 15, 30, 25)}, defs],
+    ["polygon layer Keepout bit 1", poly("kol2", "Keepout", null, 20, 15, 30, 25, {keepoutRestrictions: 1}), defs],
     ["footprint shape layer Keepout", {id: "kolfp", kind: "part", def: "koLayerFp", ref: "U11", x: 25, y: 20, angle: 0}, allowKoDefs]
   ]) {
-    const bDoc = make4LayerBoard([
-      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      blocker
-    ]);
-    assert.strictEqual(RP.evaluateLive(bDoc, defsUsed, liveVia, {revision: 1}).suggestedVia, null, label + " must block stitching via");
+    assert.strictEqual(RP.evaluateLive(make4LayerBoard(gndPlanes([blocker])), defsUsed, liveVia, {revision: 1}).suggestedVia, null, label + " must block stitching via");
   }
 
   // DRC with bitmask keepouts must not throw TypeError and must respect via restriction bit.
   {
     const R = globalThis.WaffleRules;
-    const drcDoc = make4LayerBoard([
-      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    const drcDoc = make4LayerBoard(gndPlanes([
       {id: "t1", kind: "track", net: "SIG", layer: "Top", width: 0.2, points: [[10, 20], [25, 20]]},
       {id: "v1", kind: "via", net: "SIG", x: 25, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"},
       {id: "t2", kind: "track", net: "SIG", layer: "Bottom", width: 0.2, points: [[25, 20], [35, 20]]},
-      {id: "ko", kind: "polygon", layer: "Keepout", keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
-    ]);
+      poly("ko", "Keepout", null, 20, 15, 30, 25, {keepoutRestrictions: 1})
+    ]));
     const rpRule = {m1: x => x.net === "SIG", distance: 1, capDistance: 5, minVoid: .05, voids: true, splits: true, layerChange: true};
     const flags = [], notes = [];
     RP.drc(drcDoc, defs, {R, rules: [rpRule], flag: (_r, f) => flags.push(f), notes});
@@ -361,9 +284,9 @@ function make4LayerBoard(items = []) {
   const projectOf = (doc, rules) => { const p = {format: "atrium", version: 1, name: "P", library: [], documents: [doc]}; R.store(doc, p, rules); return p; };
   const doc = make4LayerBoard([
     // 10 mm void x=15..25 on Inner 1; GND via at (25.7, 20) (distance 0.7 mm from (25, 20)); GND -> 3V3 test via + cap.
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [15, 0], [15, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "GND", points: [[25, 0], [60, 0], [60, 40], [25, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    poly("p1a", "Inner 1", "GND", 0, 0, 15, 40),
+    poly("p1b", "Inner 1", "GND", 25, 0, 60, 40),
+    poly("p2", "Inner 2", "GND", 0, 0, 60, 40),
     {id: "gv", kind: "via", net: "GND", x: 25.7, y: 20, diameter: .6, drill: .3, layer: "Multi"}
   ]);
   const rules = R.create();
@@ -385,47 +308,27 @@ function make4LayerBoard(items = []) {
     scope: {kind: "net", value: "CLK"}, voids: true, splits: true, layerChange: true, distance: 2.0, capDistance: 5, minVoid: 0.05
   });
   const project = projectOf(doc, rules);
-  const live = {
-    net: "CLK",
-    preview: {
-      layer: "Bottom", width: 0.2,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
-        {points: [[25, 20], [40, 20]], width: 0.2, layer: "Bottom", net: "CLK", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK"}]
-    }
-  };
+  const live = liveHop("CLK");
   const repRule = RP.evaluateLive(doc, defs, live, {project, revision: 1});
   assert.strictEqual(repRule.issues.filter(i => i.kind === "void").length, 0, "10 mm void suppressed by minVoid=12 rule");
   assert.strictEqual(repRule.vias[0].kind, "missing-via", "0.7 mm via exceeds priority-1 distance=0.4 rule (ignoring disabled & lower-priority rules)");
 
   // Custom capDistance=2 fails net-change stitching capacitor at 3 mm (whereas default 5 mm passes).
   const capRuleDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "3V3", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    poly("p1", "Inner 1", "GND", 0, 0, 60, 40),
+    poly("p2", "Inner 2", "3V3", 0, 0, 60, 40),
     {id: "c1", kind: "part", ref: "C11", x: 28, y: 20, pinNets: {"1": "3V3", "2": "GND"}}
   ]);
-  const capLive = {
-    net: "CLK",
-    preview: {
-      layer: "Bottom", width: 0.2,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
-        {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "CLK", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK"}]
-    }
-  };
+  const capLive = liveHop("CLK", 10, 25, 35);
   assert.strictEqual(RP.evaluateLive(capRuleDoc, defs, capLive, {revision: 1}).vias[0].kind, "capacitor");
   const capProj = projectOf(capRuleDoc, rules);
   assert.strictEqual(RP.evaluateLive(capRuleDoc, defs, capLive, {project: capProj, revision: 1}).vias[0].kind, "net-change", "capDistance=2 rule should fail cap at 3 mm");
 
   // Per-net rules in a differential pair: disable voids/layerChange for USB_DP while keeping defaults for USB_DN.
   const pairDoc = make4LayerBoard([
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [18, 0], [18, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "GND", points: [[22, 0], [60, 0], [60, 40], [22, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
+    poly("p1a", "Inner 1", "GND", 0, 0, 18, 40),
+    poly("p1b", "Inner 1", "GND", 22, 0, 60, 40),
+    poly("p2", "Inner 2", "GND", 0, 0, 60, 40)
   ]);
   const pairRules = R.create();
   pairRules.list = pairRules.list.filter(r => r.type !== "returnPath");
@@ -461,137 +364,78 @@ function make4LayerBoard(items = []) {
 {
   // 9a. Antipad exclusion around signal via suppresses tiny void inside antipad radius.
   const antiDoc = make4LayerBoard([
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [24.2, 0], [24.2, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "GND", points: [[25.8, 0], [60, 0], [60, 40], [25.8, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
+    poly("p1a", "Inner 1", "GND", 0, 0, 24.2, 40),
+    poly("p1b", "Inner 1", "GND", 25.8, 0, 60, 40),
+    poly("p2", "Inner 2", "GND", 0, 0, 60, 40),
     {id: "gv", kind: "via", net: "GND", x: 26, y: 20, diameter: .5, drill: .25, layer: "Multi"}
   ]);
-  const antiRep = RP.evaluateLive(antiDoc, defs, {
-    net: "CLK",
-    preview: {
-      layer: "Bottom", width: 0.2,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
-        {points: [[25, 20], [40, 20]], width: 0.2, layer: "Bottom", net: "CLK", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK"}]
-    }
-  }, {revision: 1});
+  const antiRep = RP.evaluateLive(antiDoc, defs, liveHop("CLK"), {revision: 1});
   assert.strictEqual(antiRep.status, "ok", "void inside pending via antipad should be excused");
   assert.strictEqual(antiRep.issues.length, 0);
 
   // 9b. Partial reference warning.
-  const partialDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 20.05], [0, 20.05]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
-  const partialRep = RP.evaluateLive(partialDoc, defs, {
-    net: "CLK",
-    preview: {layer: "Top", width: 0.3, preview: [{points: [[10, 20], [30, 20]], width: 0.3, layer: "Top", net: "CLK", head: true}], vias: []}
-  }, {revision: 1});
+  const partialDoc = make4LayerBoard([poly("p1", "Inner 1", "GND", 0, 0, 60, 20.05), poly("p2", "Inner 2", "GND", 0, 0, 60, 40)]);
+  const partialRep = RP.evaluateLive(partialDoc, defs, liveSeg("CLK", [[10, 20], [30, 20]], "Top", 0.3), {revision: 1});
   assert.strictEqual(partialRep.status, "warn");
   assert.strictEqual(partialRep.issues[0].kind, "partial");
 
   // 9c. No-reference warning: single-copper-layer flex substack segment AND via with voided side.
   require(path.join(APP, "kernel/geometry/land-contours.js"));
   require(path.join(APP, "packages/pcb-stackup/rigid-flex.js"));
-  const flex1Doc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [30, 0], [30, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [30, 0], [30, 40], [0, 40]]}
-  ]);
+  const flex1Doc = make4LayerBoard([poly("p1", "Inner 1", "GND", 0, 0, 30, 40), poly("p2", "Inner 2", "GND", 0, 0, 30, 40)]);
   const topLayerCopy = {...flex1Doc.stackup.layers.find(l => l.key === "Top")};
   flex1Doc.stackup.substacks = [{id: "flex1", name: "Flex 1L", layers: [topLayerCopy]}];
   flex1Doc.stackup.regions = [
-    {id: "r1", name: "Rigid", stack: "main", points: [[0, 0], [30, 0], [30, 40], [0, 40]]},
-    {id: "r2", name: "FlexTail", stack: "flex1", points: [[30, 0], [60, 0], [60, 40], [30, 40]]}
+    {id: "r1", name: "Rigid", stack: "main", points: rectPts(0, 0, 30, 40)},
+    {id: "r2", name: "FlexTail", stack: "flex1", points: rectPts(30, 0, 60, 40)}
   ];
-  const noRefRep = RP.evaluateLive(flex1Doc, defs, {
-    net: "CLK",
-    preview: {layer: "Top", width: 0.2, preview: [{points: [[35, 20], [50, 20]], width: 0.2, layer: "Top", net: "CLK", head: true}], vias: []}
-  }, {revision: 1});
+  const noRefRep = RP.evaluateLive(flex1Doc, defs, liveSeg("CLK", [[35, 20], [50, 20]]), {revision: 1});
   assert.strictEqual(noRefRep.status, "warn");
   assert.strictEqual(noRefRep.issues[0].kind, "no-reference");
-  const voidSideDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [10, 0], [10, 40], [0, 40]]}
-  ]);
+  const voidSideDoc = make4LayerBoard([poly("p1", "Inner 1", "GND", 0, 0, 60, 40), poly("p2", "Inner 2", "GND", 0, 0, 10, 40)]);
   const viaNoRefRep = RP.evaluateLive(voidSideDoc, defs, {
     net: "CLK",
-    preview: {
-      layer: "Bottom", width: 0.2, end: [25, 20],
-      preview: [{points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false}],
-      vias: [{x: 25, y: 20, diameter: 0.6, net: "CLK"}]
-    }
+    preview: {layer: "Bottom", width: 0.2, end: [25, 20], preview: [{points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false}], vias: [{x: 25, y: 20, diameter: 0.6, net: "CLK"}]}
   }, {revision: 1});
   assert.strictEqual(viaNoRefRep.status, "warn");
   assert.strictEqual(viaNoRefRep.vias[0].kind, "no-reference");
 
   // 9d. Unassigned-plane warning & "(plane)" never leaked into missing-via detail when alongside a blocked shared net.
   const unassDoc = {
-    id: "pcb-unass", kind: "pcb", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+    id: "pcb-unass", kind: "pcb", outline: rectPts(0, 0, 60, 40),
     stackup: St.build(["Signal", "Plane", "Plane", "Signal"]),
-    items: [{id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}]
+    items: [poly("p2", "Inner 2", "GND", 0, 0, 60, 40)]
   };
-  const unassRep = RP.evaluateLive(unassDoc, defs, {
-    net: "SIG",
-    preview: {
-      layer: "Bottom", width: 0.2,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "SIG", head: false},
-        {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "SIG", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, net: "SIG"}]
-    }
-  }, {revision: 1});
+  const unassRep = RP.evaluateLive(unassDoc, defs, liveHop("SIG", 10, 25, 35), {revision: 1});
   assert.strictEqual(unassRep.status, "warn");
   assert.strictEqual(unassRep.vias[0].kind, "unassigned-plane");
 
   const mixedDoc = {
-    id: "pcb-mixed", kind: "pcb", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+    id: "pcb-mixed", kind: "pcb", outline: rectPts(0, 0, 60, 40),
     stackup: St.build(["Signal", "Plane", "Signal", "Plane", "Plane", "Signal", "Plane", "Signal"]),
-    items: [
-      {id: "q3", kind: "polygon", layer: "Inner 3", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "q4", kind: "polygon", layer: "Inner 4", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "ko", kind: "polygon", layer: "Inner 2", keepout: true, keepoutRestrictions: 1, points: [[20, 15], [30, 15], [30, 25], [20, 25]]}
-    ]
+    items: [poly("q3", "Inner 3", "GND", 0, 0, 60, 40), poly("q4", "Inner 4", "GND", 0, 0, 60, 40), poly("ko", "Inner 2", null, 20, 15, 30, 25, {keepout: true, keepoutRestrictions: 1})]
   };
-  const mixedRep = RP.evaluateLive(mixedDoc, defs, {
-    net: "CLK",
-    preview: {
-      layer: "Inner 5", width: 0.15,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.15, layer: "Inner 2", net: "CLK", head: false},
-        {points: [[25, 20], [35, 20]], width: 0.15, layer: "Inner 5", net: "CLK", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.5, net: "CLK"}]
-    }
-  }, {revision: 1});
+  const mixedRep = RP.evaluateLive(mixedDoc, defs, liveHop("CLK", 10, 25, 35, {from: "Inner 2", to: "Inner 5", width: 0.15, diameter: 0.5}), {revision: 1});
   assert.strictEqual(mixedRep.vias[0].kind, "missing-via");
   assert.ok(mixedRep.vias[0].detail.includes("GND"), "detail should name GND ref net: " + mixedRep.vias[0].detail);
   assert.ok(!mixedRep.vias[0].detail.includes("(plane)"), "detail must never mention raw '(plane)': " + mixedRep.vias[0].detail);
 
   // 9e. POWER net filter: skipped by default, checked when includePower: true.
-  const pwrDoc = make4LayerBoard([
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [15, 0], [15, 40], [0, 40]]},
-    {id: "p1b", kind: "polygon", layer: "Inner 1", net: "GND", points: [[25, 0], [60, 0], [60, 40], [25, 40]]}
-  ]);
-  const pwrLive = {net: "+3V3", preview: {layer: "Top", width: 0.3, preview: [{points: [[5, 20], [35, 20]], width: 0.3, layer: "Top", net: "+3V3", head: true}], vias: []}};
+  const pwrDoc = make4LayerBoard([poly("p1a", "Inner 1", "GND", 0, 0, 15, 40), poly("p1b", "Inner 1", "GND", 25, 0, 60, 40)]);
+  const pwrLive = liveSeg("+3V3", [[5, 20], [35, 20]], "Top", 0.3);
   assert.strictEqual(RP.evaluateLive(pwrDoc, defs, pwrLive, {revision: 1}), null);
   const pwrInc = RP.evaluateLive(pwrDoc, defs, pwrLive, {revision: 1, includePower: true});
   assert.ok(pwrInc && pwrInc.status === "fail" && pwrInc.issues[0].kind === "void");
 
   // 9f. CPWG (coplanar ground gap g) & etch + rigid-flex substacks in solveZ.
-  const rfDoc = make4LayerBoard([
-    {id: "p1a", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [35, 0], [35, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
+  const rfDoc = make4LayerBoard([poly("p1a", "Inner 1", "GND", 0, 0, 35, 40), poly("p2", "Inner 2", "GND", 0, 0, 60, 40)]);
   rfDoc.stackup = St.preset("4");
   const mainLayers = rfDoc.stackup.layers;
   const flexLayers = mainLayers.map(l => ({...l})).filter(l => l.key !== "Inner 1");
   rfDoc.stackup.substacks = [{id: "flex", name: "Flex", layers: flexLayers}];
   rfDoc.stackup.regions = [
-    {id: "r1", name: "Rigid", stack: "main", points: [[0, 0], [30, 0], [30, 40], [0, 40]]},
-    {id: "r2", name: "Flex", stack: "flex", points: [[30, 0], [60, 0], [60, 40], [30, 40]]}
+    {id: "r1", name: "Rigid", stack: "main", points: rectPts(0, 0, 30, 40)},
+    {id: "r2", name: "Flex", stack: "flex", points: rectPts(30, 0, 60, 40)}
   ];
   rfDoc.stackup.impedanceProfiles = [
     {id: "cpwg", name: "CPWG50", type: "cpw", target: 50, tolerance: 5, layers: {Top: {width: 0.2, reference: [null, "Inner 1"], etch: 0.02, ground: 0.15, enabled: true}}}
@@ -601,10 +445,7 @@ function make4LayerBoard(items = []) {
   rls.list.push({id: "w_cpwg", type: "width", name: "CPWG", enabled: true, priority: 1, scope: {kind: "net", value: "RF"}, min: .1, preferred: .2, max: 1, impedanceProfile: "CPWG50"});
   const rfProj = {format: "atrium", version: 1, name: "P", library: [], documents: [rfDoc]};
   R.store(rfDoc, rfProj, rls);
-  const rfRep = RP.evaluateLive(rfDoc, defs, {
-    net: "RF",
-    preview: {layer: "Top", width: 0.2, preview: [{points: [[20, 20], [50, 20]], width: 0.2, layer: "Top", net: "RF", head: true}], vias: []}
-  }, {project: rfProj, revision: 1});
+  const rfRep = RP.evaluateLive(rfDoc, defs, liveSeg("RF", [[20, 20], [50, 20]]), {project: rfProj, revision: 1});
   assert.ok(rfRep && rfRep.status === "ok", "flex substack skips Inner 1 and uses Inner 2 without false void over [30..50]: " + JSON.stringify(rfRep));
   const ctxRf = RP.liveContext(rfDoc, defs, {project: rfProj, revision: 1});
   const nomCp = ctxRf.nominalFor("RF", "Top", null);
@@ -634,17 +475,10 @@ function make4LayerBoard(items = []) {
   assert.ok(dpRefRep.refs.some(r => r.layer === "Inner 1" && r.status === "void"), "N head void over Inner 1 must also be recorded");
 
   // 9h. Newly dropped through-via at preview.end BEFORE cursor moves still detects layer change immediately.
-  const dropDoc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
+  const dropDoc = make4LayerBoard(gndPlanes());
   const dropRep = RP.evaluateLive(dropDoc, defs, {
     net: "CLK",
-    preview: {
-      layer: "Bottom", width: 0.2, end: [25, 20],
-      preview: [{points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false}],
-      vias: [{x: 25, y: 20, diameter: 0.6, net: "CLK"}]
-    }
+    preview: {layer: "Bottom", width: 0.2, end: [25, 20], preview: [{points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false}], vias: [{x: 25, y: 20, diameter: 0.6, net: "CLK"}]}
   }, {revision: 1});
   assert.strictEqual(dropRep.vias.length, 1, "unstarted destination leg via at preview.end must still be evaluated");
   assert.strictEqual(dropRep.vias[0].from, "Top");
@@ -653,25 +487,11 @@ function make4LayerBoard(items = []) {
 
   // 9i. 3-layer junction checks all layer pairs; HDI stacked/staggered chain skips internal jog & uses HDI GND refChain.
   const sixDoc = {
-    id: "pcb-6l", kind: "pcb", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+    id: "pcb-6l", kind: "pcb", outline: rectPts(0, 0, 60, 40),
     stackup: St.preset("6"),
-    items: [
-      {id: "g1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "g2", kind: "polygon", layer: "Inner 4", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "t3", kind: "track", layer: "Inner 2", width: 0.15, net: "CLK3", points: [[10, 20], [25, 20]]}
-    ]
+    items: [poly("g1", "Inner 1", "GND", 0, 0, 60, 40), poly("g2", "Inner 4", "GND", 0, 0, 60, 40), {id: "t3", kind: "track", layer: "Inner 2", width: 0.15, net: "CLK3", points: [[10, 20], [25, 20]]}]
   };
-  const threeLayerRep = RP.evaluateLive(sixDoc, defs, {
-    net: "CLK3",
-    preview: {
-      layer: "Bottom", width: 0.15,
-      preview: [
-        {points: [[10, 20], [25, 20]], width: 0.15, layer: "Top", net: "CLK3", head: false},
-        {points: [[25, 20], [40, 20]], width: 0.15, layer: "Bottom", net: "CLK3", head: true}
-      ],
-      vias: [{x: 25, y: 20, diameter: 0.6, net: "CLK3"}]
-    }
-  }, {revision: 1});
+  const threeLayerRep = RP.evaluateLive(sixDoc, defs, liveHop("CLK3", 10, 25, 40, {width: 0.15}), {revision: 1});
   assert.strictEqual(threeLayerRep.vias.length, 3, "3 touched layers (Top, Inner 2, Bottom) should check all 3 layer pairs");
 
   // HDI staggered signal chain Top->Inner2 + Inner2->Bottom joined by jog on Inner2, stitched by blind GND refChain Top/Inner1 -> Inner4.
@@ -730,18 +550,8 @@ function make4LayerBoard(items = []) {
   assert.ok(colorsSeen.includes("#2fb35a"), "drawLive should use canonical retOk green #2fb35a: " + colorsSeen);
 
   // 10b. attach + pref sync + renderer memoization + placeSuggestedVia
-  const doc = make4LayerBoard([
-    {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-    {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-  ]);
-  const sharedPreview = {
-    layer: "Bottom", width: 0.2,
-    preview: [
-      {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
-      {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "CLK", head: true}
-    ],
-    vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK"}]
-  };
+  const doc = make4LayerBoard(gndPlanes());
+  const sharedPreview = liveHop("CLK", 10, 25, 35).preview;
   let rev = 1, allowEdit = true, invalidated = 0, refreshed = 0, lastInfo = "", checked = null;
   let routeState = {preview: sharedPreview, net: "CLK", pair: null};
   const fakeWorld = {scene: {gen: 1}}, actions = new Map(), renderers = [], prefListeners = new Set();
@@ -960,21 +770,8 @@ globalThis.__testDone = (async () => {
     assert.ok(drawnTexts.some(t => t.includes("Plane split GND→3V3")), "paintTip should render return-path summary row: " + drawnTexts);
     // 11d. Split-pane inactive pass after RF.paint (inFrame === false) must not clear RF.returnPath or trigger redraw loop.
     const splitRenderers = [];
-    const splitDoc = make4LayerBoard([
-      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-    ]);
-    const splitRoute = {
-      net: "CLK",
-      preview: {
-        layer: "Bottom", width: 0.2,
-        preview: [
-          {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
-          {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "CLK", head: true}
-        ],
-        vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK"}]
-      }
-    };
+    const splitDoc = make4LayerBoard(gndPlanes());
+    const splitRoute = liveHop("CLK", 10, 25, 35);
     const splitHost = {
       doc: () => splitDoc, defs: () => defs, project: () => null, revision: () => 1, units: () => "mm",
       liveRoute: () => splitRoute, invalidate: () => {}, info: () => {},
@@ -1046,51 +843,32 @@ globalThis.__testDone = (async () => {
   {
     const BS = globalThis.WaffleBoardShape;
     const SI = globalThis.WaffleSI;
-    const gndPlanes = [
-      {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-    ];
-    const viaLive = {
-      net: "SIG",
-      preview: {
-        layer: "Bottom", width: 0.2,
-        preview: [
-          {points: [[15, 20], [25, 20]], width: 0.2, layer: "Top", net: "SIG", head: false},
-          {points: [[25, 20], [35, 20]], width: 0.2, layer: "Bottom", net: "SIG", head: true}
-        ],
-        vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "SIG"}]
-      }
-    };
+    const viaLive = liveHop("SIG", 15, 25, 35);
 
     // 13a. 1-arc circular & 2-arc contours without doc.outline constrain suggestedVia.
-    const smallCircleDoc = make4LayerBoard([...gndPlanes]);
+    const smallCircleDoc = make4LayerBoard(gndPlanes());
     smallCircleDoc.outline = [];
     smallCircleDoc.boardShape = {version: 1, contour: [BS.arc([25, 20], 0.5, 0, 360, true)]};
     assert.strictEqual(RP.evaluateLive(smallCircleDoc, defs, viaLive, {revision: 1}).suggestedVia, null,
       "0.5 mm 1-arc boardShape without doc.outline must reject out-of-board suggestedVia");
 
-    const largeCircleDoc = make4LayerBoard([...gndPlanes]);
+    const largeCircleDoc = make4LayerBoard(gndPlanes());
     delete largeCircleDoc.outline;
     largeCircleDoc.boardShape = {version: 1, contour: [BS.arc([25, 20], 2.0, 0, 360, true)]};
     const largeCircleRep = RP.evaluateLive(largeCircleDoc, defs, viaLive, {revision: 1});
     assert.ok(largeCircleRep.suggestedVia, "2.0 mm 1-arc boardShape without doc.outline should place via inside circle");
     assert.ok(Math.hypot(largeCircleRep.suggestedVia.at[0] - 25, largeCircleRep.suggestedVia.at[1] - 20) <= 2.0 + 1e-6);
 
-    const twoArcDoc = make4LayerBoard([...gndPlanes]);
+    const twoArcDoc = make4LayerBoard(gndPlanes());
     twoArcDoc.outline = [];
     twoArcDoc.boardShape = {version: 1, contour: [BS.arc([25, 20], 0.5, 0, 180, true), BS.arc([25, 20], 0.5, 180, 360, true)]};
     assert.strictEqual(RP.evaluateLive(twoArcDoc, defs, viaLive, {revision: 1}).suggestedVia, null,
       "0.5 mm 2-arc boardShape without doc.outline must reject out-of-board suggestedVia");
 
     // 13b. Fresh boardShape reuses doc.outline + BS.holes() without calling BS.flatten(); stale boardShape keeps doc.outline.
-    const freshDoc = make4LayerBoard([...gndPlanes]);
-    freshDoc.outline = [[0, 0], [25.5, 0], [25.5, 40], [0, 40]];
-    freshDoc.boardShape = {
-      version: 1,
-      contour: [BS.line([0, 0], [25.5, 0]), BS.line([25.5, 0], [25.5, 40]), BS.line([25.5, 40], [0, 40]), BS.line([0, 40], [0, 0])],
-      cutouts: [[BS.line([20, 19.6], [25.2, 19.6]), BS.line([25.2, 19.6], [25.2, 20.4]), BS.line([25.2, 20.4], [20, 20.4]), BS.line([20, 20.4], [20, 19.6])]],
-      sig: BS.signature(freshDoc.outline)
-    };
+    const freshDoc = make4LayerBoard(gndPlanes());
+    freshDoc.outline = rectPts(0, 0, 25.5, 40);
+    freshDoc.boardShape = {version: 1, contour: lineBox(BS, 0, 0, 25.5, 40), cutouts: [lineBox(BS, 20, 19.6, 25.2, 20.4)], sig: BS.signature(freshDoc.outline)};
     const origFlatten = BS.flatten, origHoles = BS.holes;
     let flattenCalls = 0, holesCalls = 0;
     BS.flatten = (...a) => { flattenCalls++; return origFlatten(...a); };
@@ -1104,13 +882,9 @@ globalThis.__testDone = (async () => {
       assert.strictEqual(flattenCalls, 0, "fresh boardShape must not invoke BS.flatten across evaluateLive frames");
       assert.ok(holesCalls >= 3, "fresh boardShape should query cached BS.holes");
 
-      const staleDoc = make4LayerBoard([...gndPlanes]);
-      staleDoc.outline = [[0, 0], [25.5, 0], [25.5, 40], [0, 40]];
-      staleDoc.boardShape = {
-        version: 1,
-        contour: [BS.line([0, 0], [60, 0]), BS.line([60, 0], [60, 40]), BS.line([60, 40], [0, 40]), BS.line([0, 40], [0, 0])],
-        sig: "stale"
-      };
+      const staleDoc = make4LayerBoard(gndPlanes());
+      staleDoc.outline = rectPts(0, 0, 25.5, 40);
+      staleDoc.boardShape = {version: 1, contour: lineBox(BS, 0, 0, 60, 40), sig: "stale"};
       const staleRep = RP.evaluateLive(staleDoc, defs, viaLive, {revision: 1});
       assert.ok(staleRep.suggestedVia && staleRep.suggestedVia.at[0] <= 25.5, "stale boardShape must fall back to current doc.outline");
       assert.strictEqual(flattenCalls, 0, "stale boardShape with valid doc.outline must not call BS.flatten");
@@ -1121,13 +895,9 @@ globalThis.__testDone = (async () => {
 
     // 13c. Shared-plane short-circuit before holesNear (WaffleSI.classifyReturn + RP.evaluateLive) + WaffleSI.segmentSpans.
     const sharedDoc = {
-      id: "pcb-shared-sc", kind: "pcb", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
+      id: "pcb-shared-sc", kind: "pcb", outline: rectPts(0, 0, 60, 40),
       stackup: St.build(["Signal", "Plane", "Signal", "Plane", "Signal"]),
-      items: [
-        {id: "p1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-        {id: "p3", kind: "polygon", layer: "Inner 3", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]},
-        {id: "gv", kind: "via", net: "GND", x: 25.4, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"}
-      ]
+      items: [poly("p1", "Inner 1", "GND", 0, 0, 60, 40), poly("p3", "Inner 3", "GND", 0, 0, 60, 40), {id: "gv", kind: "via", net: "GND", x: 25.4, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"}]
     };
     const sharedCtx = RP.liveContext(sharedDoc, defs, {revision: 1});
     assert.strictEqual("holesByNet" in sharedCtx, false, "liveContext must not expose dead holesByNet");
@@ -1145,17 +915,7 @@ globalThis.__testDone = (async () => {
       assert.strictEqual(cls.shared.layer, "Inner 1");
       assert.strictEqual(holesNearCalls, 0, "classifyReturn must short-circuit shared planes before holesNear");
 
-      const sharedRep = RP.evaluateLive(sharedDoc, defs, {
-        net: "CLK",
-        preview: {
-          layer: "Inner 2", width: 0.2,
-          preview: [
-            {points: [[10, 20], [25, 20]], width: 0.2, layer: "Top", net: "CLK", head: false},
-            {points: [[25, 20], [35, 20]], width: 0.2, layer: "Inner 2", net: "CLK", head: true}
-          ],
-          vias: [{x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "CLK", fromLayer: "Top", toLayer: "Inner 2"}]
-        }
-      }, {revision: 1});
+      const sharedRep = RP.evaluateLive(sharedDoc, defs, liveHop("CLK", 10, 25, 35, {to: "Inner 2", viaExtra: {fromLayer: "Top", toLayer: "Inner 2"}}), {revision: 1});
       assert.strictEqual(sharedRep.status, "ok");
       assert.strictEqual(sharedRep.vias[0].kind, "shared");
       assert.strictEqual(holesNearCalls, 0, "evaluateLive must not query holesNear when layers share a reference plane");
@@ -1164,11 +924,7 @@ globalThis.__testDone = (async () => {
     }
 
     // Verify WaffleSI.segmentSpans produces split.other, partial, void, and ok spans identically for SI & live.
-    const spanDoc = make4LayerBoard([
-      {id: "pl", kind: "polygon", layer: "Inner 1", net: "GND", points: [[0, 0], [15, 0], [15, 20], [0, 20]]},
-      {id: "pr", kind: "polygon", layer: "Inner 1", net: "3V3", points: [[0, 20], [15, 20], [15, 40], [0, 40]]},
-      {id: "p2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[0, 0], [60, 0], [60, 40], [0, 40]]}
-    ]);
+    const spanDoc = make4LayerBoard([poly("pl", "Inner 1", "GND", 0, 0, 15, 20), poly("pr", "Inner 1", "3V3", 0, 20, 15, 40), poly("p2", "Inner 2", "GND", 0, 0, 60, 40)]);
     const spanCtx = RP.liveContext(spanDoc, defs, {revision: 1});
     const spans = SI.segmentSpans(spanCtx, [5, 19.95], [25, 19.95], 0.2, null, "Inner 1");
     assert.strictEqual(spans[0].down.status, "split");

@@ -4,8 +4,8 @@
 globalThis.WaffleGerberOverlay = (() => {
   const G = globalThis;
   const P = () => G.WaffleGerberParser;
+  const U = () => P()?.camUI;
   const K = () => G.WaffleUIKit;
-  const A = () => G.WafflePCBAppearance;
   const FAB = () => G.WaffleFabOutputs;
 
   const state = {
@@ -53,21 +53,9 @@ globalThis.WaffleGerberOverlay = (() => {
     return !!(offACtx && offBCtx && offDiffCtx);
   }
 
-  function tokenColor(prop) {
-    const node = G.document?.getElementById("canvas-stage") || G.document?.documentElement;
-    if (!node || typeof getComputedStyle !== "function") return "";
-    return getComputedStyle(node).getPropertyValue(prop).trim();
-  }
-
-  function layerColor(info, idx = 0) {
-    const ap = A();
-    if (ap?.color && info?.pcbLayer) {
-      const c = ap.color(info.pcbLayer);
-      if (c) return c;
-    }
-    const tokens = ["--accent", "--ok-ink", "--warning", "--danger", "--info"];
-    return tokenColor(tokens[idx % tokens.length]) || "currentColor";
-  }
+  const stageNode = () => G.document?.getElementById("canvas-stage") || G.document?.documentElement;
+  const tokenColor = prop => U().tokenColor(prop, stageNode());
+  const layerColor = (info, idx = 0) => U().layerColor(info, idx, stageNode());
 
   function activeDocAndProject(targetDoc = null) {
     const host = hostRef || G.WaffleNavHost;
@@ -301,21 +289,12 @@ globalThis.WaffleGerberOverlay = (() => {
     const mc = ensureModelCache(false);
     const model = mc?.model;
     if (!model?.extents) return false;
-    const boxOf = layer => layer?.entry?.bbox || layer?.entry?.contentBox || layer?.entry?.parsed?.contentBox || null;
+    const boxOf = layer => U().entryBox(layer?.entry);
     const outline = state.layers.find(l => l.entry?.group === "Profile" || l.entry?.pcbLayer === "Mechanical 1")
       || state.layers.find(l => l.visible && boxOf(l))
       || state.layers.find(l => boxOf(l));
-    let box = boxOf(outline);
-    if (!box) {
-      const boxes = state.layers.map(boxOf).filter(Boolean);
-      if (!boxes.length) return false;
-      box = [
-        Math.min(...boxes.map(b => b[0])),
-        Math.min(...boxes.map(b => b[1])),
-        Math.max(...boxes.map(b => b[2])),
-        Math.max(...boxes.map(b => b[3]))
-      ];
-    }
+    const box = boxOf(outline) || U().unionBoxes(state.layers.map(boxOf).filter(Boolean));
+    if (!box) return false;
     const [ox, oy] = datumFor(model);
     const bx = model.extents;
     const pcbCx = (bx[0] + bx[2]) / 2, pcbCy = (bx[1] + bx[3]) / 2;
@@ -349,31 +328,18 @@ globalThis.WaffleGerberOverlay = (() => {
 
   async function loadRawFiles(items) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
-    const raw = [];
-    for (const item of items || []) {
-      const name = item.name || "layer.gbr";
-      const data = item.data ?? item.content ?? item.text ?? item;
-      if (/\.zip$/i.test(name)) {
-        await G.WaffleLazy?.need?.("WaffleImportFormats");
-        const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-        for (const zf of parser.extractArchive(bytes)) raw.push(zf);
-      } else {
-        raw.push({ name, data });
-      }
-    }
-    const entries = await Promise.all(raw.map(f => parser.parseFileAsync(f.name, f.data)));
-    if (entries.length) setEntries(entries);
-    return entries;
+    if (!parser?.camUI) return [];
+    const out = await parser.camUI.parseCamItems(items);
+    if (out.parsed.length) setEntries(out.parsed);
+    (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
+    return out.parsed;
   }
 
   async function loadFileList(fileList) {
-    const list = [...(fileList || [])];
-    if (!list.length) return [];
-    const loaded = await Promise.all(list.map(async f => ({
-      name: f.name,
-      data: new Uint8Array(await f.arrayBuffer())
-    })));
-    return loadRawFiles(loaded);
+    const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
+    if (!parser?.camUI) return [];
+    const res = await parser.camUI.readFileList(fileList);
+    return res.done ? [] : loadRawFiles(res.loaded);
   }
 
   async function loadFromPCB() {

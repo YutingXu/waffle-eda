@@ -12,7 +12,6 @@
 .si-bar-label {font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
 .si-targets-muted {font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
 .si-targets-actions {display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
-.si-fallback-btn {display:inline-flex;align-items:center;gap:var(--s-4)}
 
 .si-fallback {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-8) var(--s-16);align-items:center;padding-top:var(--s-6);border-top:1px solid var(--line)}
 .si-fallback[hidden] {display:none}

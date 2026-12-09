@@ -185,7 +185,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;}
         else if (obj.kind === "sheetsymbol" || obj.kind === "harnessconnector") {
           const isSym = obj.kind === "sheetsymbol", mod = isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness;
-          const wires = isSym ? entryWires(c.doc(), c.defs?.(), obj) : mod?.connectorWires?.(c.doc(), c.defs?.(), obj);
+          const wires = isSym ? entryWires(c.doc(), c.defs?.(), obj) : globalThis.WaffleSchHarness?.connectorWires?.(c.doc(), c.defs?.(), obj);
           obj[key] = n; mod?.reflow?.(obj); wires?.apply(); wires?.finish(); touched = [obj, ...(wires?.affected || [])];
         } else obj[key]=n;
       }, () => touched || [obj]);
@@ -193,6 +193,25 @@ globalThis.WaffleSchObjectInspector = (() => {
       globalThis.WaffleLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
         locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,c.doc().id),
         target:obj===item?{scope:"item",documentId:c.doc().id,itemId:item.id,path:[key]}:undefined});return input;
+    };
+    const entryList = (title, entries, {label, wireFn, onReflow, withIO = false}) => {
+      if (!entries?.length) return;
+      const list = el("div", null, "sch-entries");
+      for (const e of entries) {
+        const r = el("div", null, "sch-entry-row");
+        const name = el("input"); name.value = e.name; name.setAttribute("aria-label", label + " name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
+        const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", label + " side");
+        side.onchange = () => editWires(wireFn, () => {e.side = side.value; onReflow?.();});
+        const rm = button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove");
+        rm.setAttribute("aria-label", "Remove " + label.toLowerCase() + " " + (e.name || "")); rm.title = "Remove " + label.toLowerCase();
+        if (withIO) {
+          const io = el("select"); for (const v of IO) io.add(new Option(v, v)); io.value = e.io; io.setAttribute("aria-label", label + " I/O type");
+          io.onchange = () => edit(() => {e.io = io.value;});
+          r.append(name, io, side, rm);
+        } else r.append(name, side, rm);
+        list.append(r);
+      }
+      s.append(el("h4", title, "sch-subhead"), list);
     };
     switch (item.kind) {
       case "power":
@@ -229,24 +248,13 @@ globalThis.WaffleSchObjectInspector = (() => {
         }));
         if (item.entries.length) actions.append(button("Fit to entries", () => editWires(entryWires, () => fitSymbol(item, {snug:true}))));
         s.append(actions);
-        const list = el("div", null, "sch-entries");
-        for (const e of item.entries) {
-          const r = el("div", null, "sch-entry-row");
-          const name = el("input"); name.value = e.name; name.setAttribute("aria-label", "Entry name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
-          const io = el("select"); for (const v of IO) io.add(new Option(v, v)); io.value = e.io; io.setAttribute("aria-label", "Entry I/O type"); io.onchange = () => edit(() => {e.io = io.value;});
-          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Entry side"); side.onchange = () => editWires(entryWires, () => { e.side = side.value; reflow(item); });
-          const rmEntry = button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove");
-          rmEntry.setAttribute("aria-label", "Remove entry " + (e.name || "")); rmEntry.title = "Remove entry";
-          r.append(name, io, side, rmEntry);
-          list.append(r);
-        }
-        if (item.entries.length) {s.append(el("h4", "Sheet entries", "sch-subhead")); s.append(list);}
+        entryList("Sheet entries", item.entries, {label:"Entry", wireFn:entryWires, onReflow:() => reflow(item), withIO:true});
         break;
       }
       case "harnessconnector": {
         const H = globalThis.WaffleSchHarness, hcWires = H?.connectorWires;
         field(s, "Harness type", item.harnessType || "", v => v.trim() && edit(() => { item.harnessType = v.trim(); }));
-        field(s, "Pin side", item.side || "right", v => editWires(hcWires, () => { item.side = v; H?.fitConnector(item, {doc: c.doc(), defs: c.defs?.()}); }),
+        field(s, "Pin side", item.side || "right", v => editWires(hcWires, () => { item.side = v; H?.fitConnector(item); }),
           {options: SIDES.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
         len("Width", "w"); len("Height", "h");
         const actions = el("div", null, "inspect-actions");
@@ -256,21 +264,10 @@ globalThis.WaffleSchObjectInspector = (() => {
           const used = (item.entries || []).filter(e => e.side === side).map(e => e.offset);
           let offset = grid; while (used.includes(offset)) offset += grid;
           (item.entries ||= []).push({id: A.id(), name: "SIG" + (item.entries.length + 1), side, offset});
-          H?.fitConnector(item, {doc: c.doc(), defs: c.defs?.()});
+          H?.fitConnector(item);
         })));
         s.append(actions);
-        const list = el("div", null, "sch-entries");
-        for (const e of item.entries || []) {
-          const r = el("div", null, "sch-entry-row");
-          const name = el("input"); name.value = e.name; name.setAttribute("aria-label", "Harness entry name"); name.onchange = () => name.value.trim() && edit(() => { e.name = name.value.trim(); });
-          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Harness entry side");
-          side.onchange = () => editWires(hcWires, () => { e.side = side.value; H?.reflow(item); });
-          const rmH = button("×", () => edit(() => { item.entries = item.entries.filter(x => x !== e); }), "sch-entry-remove");
-          rmH.setAttribute("aria-label", "Remove harness entry " + (e.name || "")); rmH.title = "Remove harness entry";
-          r.append(name, side, rmH);
-          list.append(r);
-        }
-        if (item.entries?.length) { s.append(el("h4", "Harness entries", "sch-subhead")); s.append(list); }
+        entryList("Harness entries", item.entries, {label:"Harness entry", wireFn:hcWires, onReflow:() => H?.reflow(item)});
         break;
       }
       case "textframe":
@@ -322,11 +319,11 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Target net", item.net || "", v => set("net", v.trim()));
         // Structured PCB rules on this directive (flow to PCB via Update PCB / ECO).
         s.append(el("h4", "PCB rules (via ECO)", "sch-subhead"));
-        (Array.isArray(item.rules) ? item.rules : []).forEach((rule, idx) => {
+        (Array.isArray(item.rules) ? item.rules : []).forEach(rule => {
           const spec = DIRECTIVE_RULE_SPECS[rule.type] || {title:rule.type, fields:[]};
           const head = el("div", null, "ui-row");
           const rmRule = button("×", () => edit(() => {
-            item.rules = item.rules.filter((_, k) => k !== idx);
+            item.rules = item.rules.filter(r => r !== rule);
             if (!item.rules.length) delete item.rules;
           }, [item]), "sch-entry-remove");
           rmRule.setAttribute("aria-label", "Remove rule " + (rule.name || spec.title)); rmRule.title = "Remove rule";
@@ -490,8 +487,8 @@ globalThis.WaffleSchObjectInspector = (() => {
         if (part.paramShow) {delete part.paramShow[k]; if (!Object.keys(part.paramShow).length) delete part.paramShow;}
       }, undefined, [part]), "sch-entry-remove");
       remove.title=libRows.has(k)?"Revert to the library value":"Remove parameter";remove.disabled=!ownRows.has(k);
-      const name=el("span",k,"sch-param-name"),decl=ownRows.get(k)?.unit || libRows.get(k)?.unit;
-      const unit=button(decl || "Unit…",async()=>{
+      const name=el("span",k,"sch-param-name");
+      const unit=button(declared || "Unit…",async()=>{
         const ui=await globalThis.WaffleLazy.need("WaffleQueryFieldUI"),project=c.project();
         const field=globalThis.WaffleQueryFields.describe(project,{kind:"part",field:k,item:part,definition:def,documentId:c.doc().id});
         if(field.source==="builtin"){c.info?.(k+" uses "+(field.unit || "the component family’s unit")+".");return;}

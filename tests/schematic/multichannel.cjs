@@ -795,5 +795,21 @@ if (integrated) {
   assert.deepEqual(mcp("replicate_layout", {document_id:board.id, reference:"CH1", targets:["CH2", "CH4"]}).rooms.map(r => r.ambiguous), [true, true]);
 }
 
+// 14. Regression (#11): syncPlan() does not throw when existing channel parts have empty geometry.
+if (integrated) {
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const ch1Parts = parts(board).filter(i => i.ref.endsWith("_CH1"));
+  assert.ok(ch1Parts.length >= 2);
+  const drop = ch1Parts[0], keep = ch1Parts.slice(1);
+  board.items = board.items.filter(i => i !== drop);
+  const emptyDef = {id:"empty-geom-def", name:"EmptyGeom", footprint:{name:"EMPTY", pads:[], shapes:[]}};
+  p.library.push(emptyDef); defs.set(emptyDef.id, emptyDef);
+  for (const kp of keep) kp.def = emptyDef.id;
+  const plan = M.syncPlan(p, board.id, defs);
+  assert.equal(plan.add.length, 1);
+  assert.ok(Number.isFinite(plan.add[0].x) && Number.isFinite(plan.add[0].y), "missing channel part gets finite fallback coordinates");
+}
+
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
   ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation.");

@@ -1192,4 +1192,89 @@ function make4LayerProject() {
   }
 }
 
+// 7. Regressions: switchable footprintName in readFootprint & fallback triangulation without WaffleSTEP
+{
+  const proj = A.project("SwitchableFP3D");
+  const doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  doc.stackup = ST.preset("4");
+  const multiDef = {
+    id: "def-multi-fp", name: "MULTI", prefix: "J",
+    footprint: {name: "FP_DEFAULT", pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", plated: true}], shapes: []},
+    footprints: [
+      {name: "FP_DEFAULT", pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", plated: true}], shapes: []},
+      {name: "FP_ALT", pads: [{number: "1", x: 8, y: 0, w: 2.0, h: 2.0, drill: 1.0, shape: "round", layer: "Multi", plated: true}], shapes: []}
+    ]
+  };
+  proj.library.push(multiDef);
+  doc.items.push(
+    {id: "j-alt", kind: "part", def: "def-multi-fp", footprintName: "FP_ALT", ref: "J1", x: 10, y: 15, angle: 0, layer: "Top", pinNets: {"1": "SIG"}},
+    {id: "poly-in1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[2, 2], [38, 2], [38, 28], [2, 28]]}
+  );
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+
+  // 7a. Switchable footprintName resolves FP_ALT barrel at x = 10 + 8 = 18 (not default x = 10)
+  const pf = ML.collectPlatedFeatures(proj, doc, {defs});
+  assert.equal(pf.barrels.length, 1);
+  near(pf.barrels[0].x, 18, 1e-4, "switchable footprintName resolves alternate PTH barrel X");
+  near(pf.barrels[0].drill, 1.0, 1e-4, "switchable footprintName resolves alternate PTH drill");
+
+  // 7b. Fallback triangulation when WaffleSTEP is absent must emit valid full-area triangles for solids, polygons with holes, and annular vias
+  const savedSTEP = globalThis.WaffleSTEP;
+  try {
+    globalThis.WaffleSTEP = undefined;
+    const topCapMetrics = part => {
+      const {positions: p, normals: n, indices: idx} = part;
+      const vCount = p.length / 3;
+      let topTris = 0, topArea = 0;
+      for (let i = 0; i < idx.length; i += 3) {
+        const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+        assert.ok(a < vCount && b < vCount && c < vCount && a !== b && b !== c && a !== c, "fallback triangle indices must be valid and distinct");
+        if (n[a * 3 + 2] > 0.5 && n[b * 3 + 2] > 0.5 && n[c * 3 + 2] > 0.5) {
+          topTris++;
+          const ax = p[a * 3], ay = p[a * 3 + 1], bx = p[b * 3], by = p[b * 3 + 1], cx = p[c * 3], cy = p[c * 3 + 1];
+          topArea += 0.5 * ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+        }
+      }
+      return {topTris, topArea};
+    };
+    const inner = ML.buildInnerCopperMeshes(proj, doc, {defs});
+    const in1Part = inner.parts.find(p => p.layerKey === "Inner 1");
+    assert.ok(in1Part && in1Part.indices.length >= 6, "fallback triangulation emits inner copper triangles without WaffleSTEP");
+    assert.ok(in1Part.indices.some(idx => idx > 0), "fallback triangulation indices must not collapse to all zeros");
+    topCapMetrics(in1Part);
+
+    // Polygon with centered square cutout + second triangle cutout (plane antipads) and annular through-via pad
+    const holeProj = A.project("FallbackHoles3D");
+    const holeDoc = holeProj.documents.find(d => d.kind === "pcb");
+    holeDoc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+    holeDoc.stackup = ST.preset("4");
+    holeDoc.items.push(
+      {
+        id: "plane-cutouts", kind: "polygon", layer: "Inner 1", net: "GND",
+        points: [[0, 0], [40, 0], [40, 30], [0, 30]],
+        holes: [
+          [[14, 10], [26, 10], [26, 20], [14, 20]],       // centered 12x10 rectangle (120 mm^2)
+          [[4, 4], [10, 4], [7, 10]]                       // 6x6/2 = 18 mm^2 triangle hole
+        ]
+      },
+      {id: "via-annular", kind: "via", x: 20, y: 15, diameter: 1.0, drill: 0.4, fromLayer: "Top", toLayer: "Bottom", net: "SIG"}
+    );
+    const planeOnly = ML.buildInnerCopperMeshes(holeProj, holeDoc, {layerKeys: ["Inner 1"], includeVias: false, includePads: false});
+    const planeStats = topCapMetrics(planeOnly.parts[0]);
+    // 4 outer + 4 rect hole + 3 tri hole + 2*2 bridge verts - 2 = 13 top-cap triangles; area = 1200 - 120 - 18 = 1062 mm^2
+    assert.equal(planeStats.topTris, 13, "polygon with 2 cutouts emits full 13 top-cap triangles without WaffleSTEP");
+    near(planeStats.topArea, 1062, 1e-4, "polygon with 2 cutouts preserves exact net copper area");
+
+    const viaOnly = ML.buildInnerCopperMeshes(holeProj, holeDoc, {layerKeys: ["Inner 2"], includePours: false, includePads: false});
+    const viaStats = topCapMetrics(viaOnly.parts[0]);
+    // 20-gon outer pad + 16-gon drill hole -> 20 + 16 = 36 top-cap triangles
+    const expectedViaArea = 20 * 0.5 * 0.5 * 0.5 * Math.sin(2 * Math.PI / 20) - 16 * 0.5 * 0.2 * 0.2 * Math.sin(2 * Math.PI / 16);
+    assert.equal(viaStats.topTris, 36, "annular through-via emits full 36 top-cap triangles without WaffleSTEP");
+    near(viaStats.topArea, expectedViaArea, 1e-5, "annular through-via preserves exact annular area");
+  } finally {
+    globalThis.WaffleSTEP = savedSTEP;
+  }
+}
+
 console.log("PASS view3d-measure-layers: stackup Z elevations, inner copper layers, plated/blind/buried/backdrilled/slotted barrels, NPTH exclusion, 3D snapping, viewer integration and all PR review regressions.");

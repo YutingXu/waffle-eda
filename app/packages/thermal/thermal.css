@@ -17,8 +17,7 @@
 .thm-powers td {padding:var(--s-4) var(--s-4);vertical-align:middle}
 .thm-powers td:first-child {padding-inline-start:0}
 .thm-powers td:last-child {padding-inline-end:0}
-.thm-bar-row {display:flex;align-items:center;gap:var(--s-6);flex-wrap:wrap}
-.thm-sink-row {display:flex;align-items:center;gap:var(--s-6);flex-wrap:wrap}
+.thm-bar-row,.thm-sink-row {display:flex;align-items:center;gap:var(--s-6);flex-wrap:wrap}
 .thm-sink-row select {inline-size:90px}
 .thm-sink-row .ui-field-measure {flex:1 1 110px}
 .thm-note {margin:0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
@@ -30,7 +29,7 @@
 .thm-res-body {flex:1 1 auto;min-block-size:120px;margin-block-start:calc(-1 * var(--s-8));overflow:auto;overscroll-behavior:contain;background:var(--field)}
 .thm-stage > .ui-empty {margin:auto}
 .thm-res-body .ui-tool-table-wrap {margin:0;border:0;border-radius:0}
-.thm-res-body .ui-tool-table {inline-size:100%;font-variant-numeric:tabular-nums}
+.thm-res-body .ui-tool-table {font-variant-numeric:tabular-nums}
 .thm-res-body .ui-tool-notes {margin:0;padding:var(--s-8) var(--s-12) var(--s-8) var(--s-24);font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
 .thm-readout {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
 .thm-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 
 // IPC-D-356 / IPC-D-356A bare-board electrical test netlist export.
 //
@@ -72,35 +73,10 @@ globalThis.WaffleIPC356 = (() => {
   const NON_IPC356_NOTE = /^(?:Do-not-populate components are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
 
   // ---------------------------------------------------------------- geometry helpers (non-flash mask openings)
-  function pointInRing(x, y, pts) {
-    if (!Array.isArray(pts) || pts.length < 3) return false;
-    let inside = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
-      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-    }
-    return inside;
-  }
-
-  function pointInFlatRing(x, y, ring) {
-    const n = ring ? ring.length : 0;
-    if (n < 6) return false;
-    let inside = false;
-    for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
-      const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
-      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-    }
-    return inside;
-  }
-
-  function distToSegmentSq(px, py, ax, ay, bx, by) {
-    const dx = bx - ax, dy = by - ay;
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq <= 1e-18) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
-    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-    const qx = ax + t * dx, qy = ay + t * dy;
-    return (px - qx) * (px - qx) + (py - qy) * (py - qy);
-  }
+  const G = () => globalThis.WaffleGeometry;
+  const pointInRing = (x, y, pts) => Array.isArray(pts) && pts.length >= 3 && G().inRingAt(x, y, pts);
+  const pointInFlatRing = (x, y, ring) => !!(ring && ring.length >= 6 && G().inFlatRing(x, y, ring));
+  const distToSegmentSq = (px, py, ax, ay, bx, by) => G().pointSegmentDistanceSquared(px, py, ax, ay, bx, by);
 
   function pointInPad(x, y, at, pad) {
     if (!at || !pad || !(pad.w > 0) || !(pad.h > 0)) return false;
@@ -239,7 +215,6 @@ globalThis.WaffleIPC356 = (() => {
       pourCheck: false
     });
     const {model: _m, ...rest} = options;
-    void _m;
     const units = options.units === "in" || options.units === "imperial" ? "in" : "mm";
     let dateOpt = rest.date;
     if (dateOpt != null && !(dateOpt instanceof Date)) {

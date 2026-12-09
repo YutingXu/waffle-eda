@@ -1142,5 +1142,25 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     if (prevShell === undefined) delete globalThis.WaffleShell; else globalThis.WaffleShell = prevShell;
   }
 
+  // 16. Regression: fab-profiles PTH annular-ring check respects switchable footprintName
+  {
+    const fpProj = A.project("FabProfSwitchFP", []), fpDoc = fpProj.documents.find(d => d.kind === "pcb");
+    fpDoc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+    const swDef = {
+      id: "def-pth-sw", name: "HDR", prefix: "J", symbol: {pins: [], shapes: []},
+      footprint: {name: "WIDE", pads: [{number: "1", x: 0, y: 0, w: 2.0, h: 2.0, drill: 1.0, shape: "round", layer: "Multi", plated: true}], shapes: []},
+      footprints: [
+        {name: "WIDE", pads: [{number: "1", x: 0, y: 0, w: 2.0, h: 2.0, drill: 1.0, shape: "round", layer: "Multi", plated: true}], shapes: []},
+        {name: "TIGHT", pads: [{number: "1", x: 0, y: 0, w: 1.1, h: 1.1, drill: 1.0, shape: "round", layer: "Multi", plated: true}], shapes: []}
+      ]
+    };
+    fpProj.library.push(swDef);
+    fpDoc.items.push({id: "j-sw", kind: "part", def: "def-pth-sw", footprintName: "TIGHT", ref: "J1", x: 15, y: 15, angle: 0, layer: "Top", pinNets: {}});
+    const defs = new Map([[swDef.id, swDef]]);
+    const res = WaffleFabProfiles.compare(fpDoc, {...WaffleFabProfiles.list()[0], name: "TestPTH", pthRing: 0.15}, {defs, project: fpProj});
+    assert.ok(res.capability.some(c => /plated component hole.*annular ring below/i.test(c.text)),
+      "fab-profiles PTH ring check must inspect switched footprintName pads");
+  }
+
   console.log("PASS pick-and-place: pad centroids (bbox/mean/area/origin), rotated & mirrored parts, SMD/THT/mechanical filtering, per-assembler offsets, precedence, variants, provenance, output jobs, panel mirror, ReDoS, dialog & worker");
 })().catch(err => { console.error(err); process.exitCode = 1; });

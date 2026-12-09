@@ -48,6 +48,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   }
   function copperIndex(key) {
+    const fn = globalThis.WaffleStackup?.copperIndex;
+    if (fn) return fn(key);
     if (key === "Top") return 0;
     if (key === "Bottom") return 127;
     const m = /^Inner ([1-9]\d?|1[01]\d|12[0-6])$/.exec(key || "");
@@ -109,8 +111,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
   }
   function readFootprint(defs, part, doc) {
     const PCB = globalThis.WafflePCBAppearance;
-    const def = PCB?.readDefinition ? PCB.readDefinition(defs, part.def, doc) : defs?.get?.(part.def);
-    return def?.footprint || null;
+    const def = PCB?.readDefinition ? PCB.readDefinition(defs, part.def, doc, part) : defs?.get?.(part.def);
+    return globalThis.Waffle?.resolveFootprint ? globalThis.Waffle.resolveFootprint(def, part) : (def?.footprint || null);
   }
 
   // ---------------------------------------------------------------------------
@@ -314,6 +316,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const out = [];
     const cross = (a, b, c) => (ring[2 * b] - ring[2 * a]) * (ring[2 * c + 1] - ring[2 * a + 1]) -
       (ring[2 * b + 1] - ring[2 * a + 1]) * (ring[2 * c] - ring[2 * a]);
+    const samePt = (u, v) => Math.abs(ring[2 * u] - ring[2 * v]) < 1e-10 && Math.abs(ring[2 * u + 1] - ring[2 * v + 1]) < 1e-10;
     const inTri = (p, a, b, c) => {
       const c1 = cross(a, b, p), c2 = cross(b, c, p), c3 = cross(c, a, p);
       return c1 >= -1e-10 && c2 >= -1e-10 && c3 >= -1e-10;
@@ -327,7 +330,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         let inside = false;
         for (let j = 0; j < idx.length; j++) {
           const p = idx[j];
-          if (p === a || p === b || p === c) continue;
+          if (p === a || p === b || p === c || samePt(p, a) || samePt(p, b) || samePt(p, c)) continue;
           if (inTri(p, a, b, c)) { inside = true; break; }
         }
         if (inside) continue;
@@ -404,21 +407,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         if (tri?.length) return {rings: clean, indices: tri};
       } catch { /* fall back */ }
     }
-    if (clean.length === 1 && globalThis.Waffle?.triangulateRing) {
-      const pts = [];
-      for (let i = 0; i < clean[0].length; i += 2) pts.push([clean[0][i], clean[0][i + 1]]);
-      const tri = globalThis.Waffle.triangulateRing(pts);
-      if (tri?.length) return {rings: clean, indices: new Uint32Array(tri)};
-    }
     const bridged = bridgeHoles(clean);
-    let raw = null;
-    if (globalThis.Waffle?.triangulateRing) {
-      const pts = [];
-      for (let i = 0; i < bridged.ring.length; i += 2) pts.push([bridged.ring[i], bridged.ring[i + 1]]);
-      const tri = globalThis.Waffle.triangulateRing(pts);
-      if (tri?.length) raw = new Uint32Array(tri);
-    }
-    if (!raw) raw = earClipSimple(bridged.ring);
+    const raw = earClipSimple(bridged.ring);
     if (bridged.map) {
       const remapped = new Uint32Array(raw.length);
       for (let i = 0; i < raw.length; i++) remapped[i] = bridged.map[raw[i]];

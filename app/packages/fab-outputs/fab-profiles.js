@@ -409,7 +409,8 @@ globalThis.WaffleFabProfiles = (() => {
       let thin = 0, least = Infinity;
       for (const i of board.items || []) {
         if (i.kind !== "part") continue;
-        for (const pad of defs.get(i.def)?.footprint?.pads || []) {
+        const def = PCB?.readDefinition ? PCB.readDefinition(defs, i.def, board, i) : defs.get(i.def);
+        for (const pad of (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint)?.pads || []) {
           if (pad.holeOnly || !(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
           const isSlot = pad.slotLength > pad.drill;
           if (pad.drill >= Math.min(pad.w, pad.h) - EPS) continue;

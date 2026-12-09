@@ -264,6 +264,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.ok(edits[0]?.includes(t.symbol) && edits[0]?.includes(t.wire), "Entry side edit reports moved wires in touched items");
 }
 function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
+  const fields = new Map();
   const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
     append(...xs) { this.children.push(...xs); }, add(o) { this.options.push(o); }, setAttribute(k, v) { this.attrs[k] = v; }});
   const oldOption = globalThis.Option;
@@ -273,10 +274,10 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
     WaffleSchObjectInspector.inspector(panel, sym,
       {project: () => proj, doc: () => sch, defs: () => defs, unit: () => "mm", info() {}, edit: fn => fn(), ...hostOverrides},
       {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
-        field: () => mkEl("input"), descend() {}, grid: 2.54});
+        field: (_s, label, _val, cb) => { fields.set(label, cb); return mkEl("input"); }, descend() {}, grid: 2.54});
   } finally { globalThis.Option = oldOption; }
   const walk = (n => { const out = []; const go = x => { out.push(x); (x.children || []).forEach(go); }; go(n); return out; })(panel);
-  return {panel, walk, buttons: walk.filter(n => n.tag === "button" && n.text !== "×")};
+  return {panel, walk, fields, buttons: walk.filter(n => n.tag === "button" && n.text !== "×")};
 }
 // Sheet symbol inspector: "Create child sheet" depends on child existence, not entries.
 {
@@ -382,5 +383,60 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
   const kproj = WaffleKiCad.exportProject(isolated);
   assert.ok(kproj.files.some(f => f.name === "Board layout.kicad_sch"), "root sheet still resolves");
   assert.ok(!kproj.files.some(f => f.name === "Schematic.kicad_sch"), "root sheet exported as project root");
+}
+// Regressions: headless math redraw guard (#1), harnessconnector inspector fitConnector args (#2), directive rule delete by identity (#3).
+{
+  // #1: draw() math fallback without global dispatchEvent/Event must not throw; when present it dispatches atrium-theme.
+  const prevMath = globalThis.WaffleMath, prevLazy = globalThis.WaffleLazy, prevDispatch = globalThis.dispatchEvent, prevEvent = globalThis.Event;
+  try {
+    delete globalThis.WaffleMath;
+    const syncThenable = {then(fn) { fn(); return {catch() {}}; }};
+    globalThis.WaffleLazy = {pending: () => false, need: () => syncThenable};
+    const mathItem = {id:"m1", kind:"textframe", x:0, y:0, w:10, h:10, text:"x^2", math:true};
+    delete globalThis.dispatchEvent;
+    assert.doesNotThrow(() => S.draw({}, mathItem, {scale:1}));
+    const events = [];
+    if (typeof globalThis.Event !== "function") globalThis.Event = function (type) { this.type = type; };
+    globalThis.dispatchEvent = ev => events.push(ev.type);
+    S.draw({}, mathItem, {scale:1});
+    assert.deepEqual(events, ["atrium-theme"]);
+  } finally {
+    if (prevMath === undefined) delete globalThis.WaffleMath; else globalThis.WaffleMath = prevMath;
+    if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;
+    if (prevDispatch === undefined) delete globalThis.dispatchEvent; else globalThis.dispatchEvent = prevDispatch;
+    if (prevEvent === undefined) delete globalThis.Event; else globalThis.Event = prevEvent;
+  }
+
+  // #2: harnessconnector Pin side & Add entry call H.fitConnector(item) without {doc, defs} inside editWires.
+  const {p, sch} = blank("Inspector regressions");
+  const prevHarness = globalThis.WaffleSchHarness;
+  const fitCalls = [];
+  let wireCaptures = 0, wireApplies = 0, wireFinishes = 0;
+  globalThis.WaffleSchHarness = {
+    oppositeSide: s => s === "right" ? "left" : "right",
+    connectorWires() { wireCaptures++; return {affected:[], apply() { wireApplies++; }, finish() { wireFinishes++; }}; },
+    fitConnector(item, opt) { fitCalls.push(opt); },
+    reflow() {}
+  };
+  try {
+    const hc = {id:"hc1", kind:"harnessconnector", x:0, y:0, w:10, h:10, side:"right", harnessType:"SPI", entries:[]};
+    const {fields, buttons} = inspectSheet(p, sch, defsFor(p), hc);
+    fields.get("Pin side")("left");
+    buttons.find(n => n.text === "Add entry").onclick();
+    assert.deepEqual(fitCalls, [undefined, undefined], "fitConnector is called without {doc, defs} inside editWires");
+    assert.deepEqual([wireCaptures, wireApplies, wireFinishes], [2, 2, 2], "wires captured/applied once per edit");
+  } finally {
+    if (prevHarness === undefined) delete globalThis.WaffleSchHarness; else globalThis.WaffleSchHarness = prevHarness;
+  }
+
+  // #3: directive rule delete filters by rule identity rather than stale closure index.
+  const r0 = {type:"width", name:"R0", min:0.2}, r1 = {type:"clearance", name:"R1", gap:0.25}, r2 = {type:"length", name:"R2", max:50};
+  const dir = add(sch, S.make("directive", [0, 0], {directiveKind:"rule", rules:[r0, r1, r2]}));
+  const {walk: dirWalk} = inspectSheet(p, sch, defsFor(p), dir);
+  const rmBtns = dirWalk.filter(n => n.tag === "button" && /^Remove rule /.test(n.attrs?.["aria-label"] || ""));
+  assert.equal(rmBtns.length, 3);
+  rmBtns[0].onclick();
+  rmBtns[2].onclick();
+  assert.deepEqual(dir.rules.map(r => r.name), ["R1"], "deleting first then third rule leaves only the second");
 }
 console.log("sch-objects: all checks passed");

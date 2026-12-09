@@ -229,6 +229,7 @@ globalThis.WaffleIPC2152 = (() => {
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN Analyzer…), so there are no analysed currents."); pdnCache.set(doc, {fp, out}); return out; }
     const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current) map.set(id, v); };
+    const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
     for (const n of setup) {
       let r;
       try { r = P.analyze(doc, defs, n, saved); } catch (e) { out.notes.push("PDN " + n.net + ": " + e.message); continue; }
@@ -243,7 +244,7 @@ globalThis.WaffleIPC2152 = (() => {
           put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net});
         }
         // Wide tracks (on the grid): sample J along the centreline.
-        const job = res.meta, wide = new Set();
+        const wide = new Set();
         for (let k = 0; k < ch.n; k++) wide.add(ch.track[k]);
         (doc.items || []).forEach(it => {
           if (it.kind !== "track" || it.net !== m.net || it.fill || !Array.isArray(it.points)) return;
@@ -251,7 +252,7 @@ globalThis.WaffleIPC2152 = (() => {
           if (k < 0 || wide.has(k)) return;
           const li = res.layers.findIndex(l => l.key === (it.layer || "Top")), g = li >= 0 ? res.layers[li].grid : null;
           if (!g) return;
-          const t = (P.copperStack(doc, defs).find(l => l.key === (it.layer || "Top"))?.t) || .035;
+          const t = tMap.get(it.layer || "Top") || .035;
           let best = 0, at = null;
           for (let s = 1; s < it.points.length; s++) {
             const a = it.points[s - 1], b = it.points[s], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n2 = Math.max(2, Math.ceil(L / g.h));
@@ -263,7 +264,6 @@ globalThis.WaffleIPC2152 = (() => {
             }
           }
           if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true});
-          void job;
         });
         res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net}); });
       }
