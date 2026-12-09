@@ -1,154 +1,163 @@
-# Waffle EDA 0.8.3 · Butter
+# Waffle EDA 0.8.4 · Butter
 
-Butter 0.8.3 makes large boards faster and lighter, adds a Gerber viewer, Quick Search and notes on schematics, brings Design Query, tables, slides and the datasheet reader out of beta, redesigns most of the larger dialogs, and keeps and writes back more of an Altium, KiCad or Eagle project. It opens and saves the same native format 2.0 projects as 0.8.0 to 0.8.2.
+Butter 0.8.4 draws the whole board on the GPU, makes edits, poured copper, DRC and Design Insights on large boards follow the change instead of the board, and opens several projects in one window. It adds the remaining schematic tools of the 0.8.x roadmap, Altium and KiCad library export, fabrication drawings and IPC-D-356A netlists, more DRC rules with a Testpoint Manager and a visual query builder, and new routing and room tools. It opens and saves the same native format 2.0 projects as 0.8.0 to 0.8.3. Releases are forward-only: every 0.8.x project opens in 0.8.4, but a project saved by 0.8.4 is not guaranteed to open in full in 0.8.3 (see Changed behaviour).
 
 ## Install
 
-- **macOS 12 or later, Apple silicon or Intel.** Open `Waffle-0.8.3.dmg`, drag **Waffle** into **Applications**, and follow **Read Me First** for the first launch. The app is signed with the same Waffle certificate as 0.8.2, so macOS recognises it as the same app and keeps the permissions you granted. The certificate is not from Apple and the app is still unnotarized: a downloaded copy asks for **Open Anyway** on its first launch.
-- **Windows (Preview).** On Windows 10 (1903 or later) or 11, x64 or Arm64, extract `Waffle-0.8.3-windows.zip` and run `Waffle.exe` from the extracted folder. Keep its accompanying folders together. The unsigned portable app uses .NET Framework 4.8 and the Microsoft Edge WebView2 Runtime.
-- **Debian or Ubuntu.** In the download folder, run `sudo apt install ./waffle-eda_0.8.3_all.deb`. Open **Waffle EDA** from the app menu or run `waffle`. The package also installs `waffle-mcp`.
+- **macOS 12 or later, Apple silicon or Intel.** Open `Waffle-0.8.4.dmg`, drag **Waffle** into **Applications**, and follow **Read Me First** for the first launch. The app is signed with the same Waffle certificate as 0.8.3, so macOS recognises it as the same app and keeps the permissions you granted. The certificate is not from Apple and the app is still unnotarized: a downloaded copy asks for **Open Anyway** on its first launch.
+- **Windows (Preview).** On Windows 10 (1903 or later) or 11, x64 or Arm64, extract `Waffle-0.8.4-windows.zip` and run `Waffle.exe` from the extracted folder. Keep its accompanying folders together. The unsigned portable app uses .NET Framework 4.8 and the Microsoft Edge WebView2 Runtime.
+- **Debian or Ubuntu.** In the download folder, run `sudo apt install ./waffle-eda_0.8.4_all.deb`. Open **Waffle EDA** from the app menu or run `waffle`. The package also installs `waffle-mcp`.
 
 Compare your download’s SHA-256 with the checksum supplied beside it.
 
 ## Faster large boards
 
-- **Poured copper follows the edit.** Moving a track or part next to a pour repaints only where copper changed, and the exact refill stays local to the edit. On the 25,600-object pours benchmark the longest pause after an edit, Undo or Redo fell from 400–900 ms to under 50 ms. Autosave and Undo store the changed outlines, not the whole island.
-- **Drawing a dense board after an edit** is faster. In our measurements on a 78,000-object board, a trace-width change and its Undo drew in about 100–200 ms instead of 1.1–1.9 s.
-- **Polygon refill.** Refilling the largest ground zone of a 71,760-object board took 70 s and now takes about 3 s on a 20-core machine, and the extra memory at its peak fell from 3.8 GiB to about 330 MiB.
-- **Checks follow the change, not the board.** Online DRC, pour clearance and Design Insights re-check what an edit touched. Insights no longer wakes the processor while nothing changes.
-- **DRC runs in the background.** Manual and Online DRC no longer hold the editor while they run. On the same 71,760-object board a full manual check fell from 174 s to about 9 s, and an Online DRC result arrives about a second after an edit instead of 1.5–9 s. With Online DRC off, a manual check skips the preparation only Online DRC needs.
-- **Routing and typing on large designs.** Committing a four-track shove on a 360,000-object board fell from about 470 ms to 260 ms. Typing in a filter while checks run no longer waits for them (18 ms instead of about 1.1 s at the 95th percentile), and a net rename on a dense design settles in about 0.8 s instead of 2.4 s.
-- **Linux.** The first long pan across a populated board takes about 90 ms instead of 400 ms.
-- **Memory.** Closing a project now releases it: on a 71,760-object board the editor went from about 700 MiB back to about 60 MiB after Close Project, where before it kept almost all of it. The same board uses about 110 MiB less while open.
-- **Search and lists.** The BOM and Navigator filter on each keystroke instead of waiting for a pause, and Git history search in the desktop app answers in about 50 ms instead of 230 ms.
+- **The whole board is drawn on the GPU.** Part lettering, pad numbers and net names, text, keepouts, cutouts, dimensions, translucent layers and pour coverage stay in GPU memory instead of being painted in 2D and uploaded for each view. On a 78,000-object board on a Mac, the editor's share of a long pan fell from 31–32 ms to under 1 ms, and the board's GPU memory from 119 MB to 52 MB. On a 71,760-object board a settled frame at a new view, GPU work included, takes about 6 ms instead of 20–21 ms.
+- **Poured copper follows the edit on real boards too.** On a 71,760-object board with 139 pours, a part move took 22.3 s to reach exact copper and now takes about 0.5 s, a via move 0.5–0.7 s and a track move 0.3–0.5 s. The live preview now works on that board (about 110–120 ms) and stays on under query-scoped copper rules and polygon-connect rules. On the 25,600-object benchmark board the preview arrives in 15 ms instead of 48 ms.
+- **Edits cost what they changed.** Every edit records one summary of what it changed, and online DRC, Insights, Properties, the layer controls, the Projects panel and autosave read it instead of each reading the board. On a 71,760-object board, moving a via, track or part cost the editor 5–7 ms and now costs about 0.1 ms with the views it updates. Undo no longer runs an idle pass over the whole project.
+- **Recovery drafts** after an edit rewrite only the parts that hold the edited objects.
+- **Design Insights stays out of the way.** On a 71,760-object board its first pass took 11.2 s in pieces of up to 342 ms and now takes 5.5 s with no piece over 23 ms. After a via move it re-checks in about 30 ms instead of 7.7 s. Return path and crosstalk are checked again after a refill and when a neighbouring net is edited.
+- **DRC.** Manual DRC is a quarter to nearly half faster on the public boards we measured, with identical findings, and each online reply sends only the findings that changed. With 18,645 open findings, a frame that changes the hovered marker draws in under 1 ms instead of about 8 ms, and a pan frame at 4× zoom costs 2 ms instead of 6 ms.
+- **Length tuning.** Committing an accordion on the 25,600-object board took 749 ms and now takes 66 ms. On 160,000 and 360,000 objects the commit used to crash the renderer and now takes about 0.4 s.
+- **Repour All** on an imported board no longer redraws every object when the new copper arrives: that frame fell from about 2 s to 170–290 ms.
+- **Memory.** Over 12 edits on a 71,760-object board, Design Insights allocated 1.3 GB instead of 7.8 GB, and copper turned into text for other readers fell from 1.4 GB to 28 MB.
+- **Linux.** The desktop host loads its helpers when it needs them: its own startup code takes about 59 ms instead of 94 ms.
 
-## Gerber viewer, overlay and visual diff
+## Several projects in one window
 
-- **Gerber Viewer** opens RS-274X and Excellon files on their own, without a board.
-- **Overlay** draws a Gerber set over the open PCB, so you can see where fabrication files and the board differ.
-- **Visual Diff** compares two Gerber sets in five modes, among them side by side, swipe and XOR, and lists added and removed layers and drill differences.
-- All three draw on the GPU renderer when it is available and fall back to 2D.
+- **Open alongside.** New Project, templates, Try the Demo, Recent projects and File › Open add a project next to the ones already open instead of asking to close them. Only the untouched empty starter is replaced.
+- **Projects panel.** Each open project has its own tree. Click a project or one of its documents to switch, and close a background project from its menu. Quick Open lists the other open projects, and Next project and Previous project switch between them.
+- Each project keeps its own undo history, recovery draft, tabs, split, camera and selection. Switching back is warm: in our test a switch took about 4 ms.
+- **Start Page.** A recent project shows at once that it is opening, and a second click does not open it again. On a 16-file Altium project the Start Page gave way to the import progress after 95 ms instead of 4.5 s, and the desktop apps no longer open a second window for a project that is already opening.
 
-## Quick Search
+## Schematic
 
-- **One search box.** Command Palette, Quick Open and Search Everything are now **View › Quick Search…**. Every existing shortcut still opens it, already scoped: `/`, `⌘⇧P`, `F1`, `⌘F` and `⌘P`.
-- **Scopes** are a tab strip: All, Commands, Project, Documents, Insert and Library. Coordinate jumps with `:` work in All.
-- **It opens on what you were doing:** recent items, suggested commands for the current editor and open documents.
-- **Live previews.** A part, pin, pad or net shows a zoomed crop of the actual design before you jump to it.
+- **Authoring.** Dropping a two-pin part on a wire splits the wire. `M S` moves parts detached from their wires, diagonal wires keep their slope when dragged, and junctions are added after drags, rotations and pastes. **Place › Auto-Wire** draws a wire between two points, and **Smart Paste…** turns ports, sheet entries, net labels, off-sheet connectors and power ports into each other.
+- **Properties** edits every schematic object kind, alone or in a multiple selection. The **Schematic List** can cover all sheets and gains columns such as Sheet, Net, Footprint and I/O Type. The **Parameter Manager…** edits the parameters of components, documents and the project in one table, with a preview of each change before it is applied in one undo step.
+- **New objects.** Compile masks, blankets, placeable directives (net class, differential pair, rule and parameter set, carried to the board by ECO), signal harnesses and No ERC markers for chosen checks. Altium imports bring them in.
+- **Hierarchy and channels.** A dialog lists the differences between sheet symbols and their child sheets in both directions and fixes them. Compiled channels show as tabs above the sheet, ports and off-sheet connectors show live zone references, and boards can be re-annotated by position, with per-channel designator overrides written back to the schematic.
+- **ERC.** The connection matrix covers ports and sheet entries (16 × 16), and six checks are new: off-grid pins, unplaced gates, mismatched part parameters, duplicate pin numbers, unconnected sheet entries and malformed bus slices.
+- **Grids and sheets.** Visible, snap and electrical grids are set separately, and ISO 7200 and custom title blocks are available.
+- **Constraint Manager without a board.** A schematic-only project can set net classes, pairs and spacing before a PCB exists.
+- **Simulation and parts.** The SPICE extension runs `.temp`, `.step`, Monte Carlo, `.noise`, `.four` and `.meas`, imports vendor models with a pin mapper and refuses encrypted models. Parts keep ranked alternative choices that the BOM and its optimiser use, and variants preview alternate values and 3D models on the canvas.
 
-## Notes on schematics
+## PCB layout and routing
 
-- **Out of Experimental.** Rich text, maths, calculations, sheet widgets, review notes and the Widgets button on the schematic Active Bar are on for everyone. The Experimental features page in Preferences is gone.
-- **@mentions.** Type `@` in a note, a review comment or a to-do to mention a part, net, pin, sheet, saved view or person. A mention of a part follows it when it is re-annotated, and a mention in a comment is a button that jumps to the object.
-- **Minimap sections.** On a large schematic sheet the minimap groups the circuit into sections; hover one to see it, click to zoom to it.
+- **Slide a track.** Dragging one track segment slides it: its neighbours stretch to stay connected, and other copper is pushed or walked around by the routing conflict mode. Hold Alt when the drag starts for the old rigid move.
+- **Route › Gloss Selected and Retrace Selected** for single-ended tracks. Retrace pushes neighbours in push and hug modes, and a finished route removes the old path it made redundant, across several pieces and through vias.
+- **Route in Corridor** confines interactive routing to a room or a closed shape. While routing, press `5` to make the track follow the path of the pointer, and `Ctrl+Shift+G` cycles gloss effort.
+- **Rooms** can be placed as rectangles or polygons, reshaped with Edit Room Vertices and deleted, and **Arrange Within Room** places their parts inside them. **Copy Room Formats** turns and mirrors the copy to fit each target room, with a rotation and Mirror choice per room.
+- **Teardrops are rebuilt after an edit** with the settings they were made with, in the same undo step, instead of being deleted.
+- **Internal planes** can be made in Waffle on Plane-type inner layers, with their own reliefs and a pullback from the board edge, and they round-trip Altium's pullback.
+- **Copper and board shape.** A Polygon Pour flyout on the Active Bar, a pour cutout tool (`P Y`), board cutouts in the Board Shape editor, Slice, Combine and Subtract for polygons, plated and non-plated slot controls, and keepout checkboxes for tracks, vias, pours, SMD pads and through-hole pads.
+- **Length tuning.** Tuned sections have resize handles on the canvas, fields in Properties, and Retune, Regenerate and Remove in the context menu.
+- **Tool windows.** Board Shape, Panelize, Via Fencing, Component Classes, Update PCB / ECO, Signal Integrity, PDN Analyzer and Thermal Analysis can be docked, floated or torn off into a window of their own on macOS, Windows and Linux.
 
-## Tables, slides and datasheets
+## Rules, DRC and constraints
 
-- **Out of beta.** Full tables, Slides with Presentation Mode, and the PDF datasheet reader are on for everyone. To turn one off, set `"butter.tables"`, `"butter.slides"` or `"butter.datasheets"` to `false` in your settings.
-- **Tables.** Placing a Table from Quick Search or the Active Bar creates a full table. Existing simple tables keep **Upgrade to full table**.
-- **PowerPoint export.** **File › Export › Slides (PowerPoint)…** and the Slides panel's **Export…** menu write the project's slides as a `.pptx` deck with editable titles, speaker notes and links back to the design.
-- **Datasheet reader.** Page box, zoom and drag to pan, a Pages and Outline rail, Find with a match list, and Snip with Copy, Save PNG and Place on sheet. Open it from **Window › Panels › Datasheet**, a part's datasheet row, or by dropping a PDF on it.
+- **New rules.** Same-net clearance, solder mask sliver, SMT to corner, SMT to plane, SMT neck-down, via count, acute angle, vias under SMD pads, and testpoint rules. Acute angle and vias under SMD share their checks with Design Insights and round-trip Altium rules.
+- **Tools › Testpoint Manager…** shows testpoint coverage per net, assigns and clears testpoints and exports CSV.
+- **DRC while you drag.** When you pause a drag, the markers it would cause show before you let go. **Run DRC on Net** checks one net from the context menu.
+- **Shorts.** A Short-Circuit finding is marked where its two objects meet and names its pair of nets, an island of several nets reports one short per pair in contact, and choosing a short outlines its copper.
+- **Rules Editor.** Each rule type can be switched on for online and batch checks separately, and scope queries have autocomplete and a live preview of what they match. A visual query builder works in the Rules Editor and the Query panel.
+- **Constraint Manager** edits several cells at once, copies and pastes ranges, and gains Mask, Plane, Manufacturing, Return Path and Creepage sheets.
 
-## Customise the Active Bar
+## High-speed, stackup and analysis
 
-- **Toolbars** is a new page in Preferences: reorder, group, add by search and remove the buttons of the Active Bar for schematics and boards, with Restore Defaults. Open it from **View › Customise Active Bar…**, the command palette or the bar's context menu.
-- **Flyouts remember your choice.** Choosing an item from a flyout makes it the button's face.
-- The default bar gains Widgets on schematics, and GND and VDD power ports.
-- Buttons added by extensions and saved macros can be arranged like any other.
+- **Stackup.** A material library with laminates, glass weaves, copper roughness and frequency-dependent dielectrics. The Layer Stack Manager's Impedance tab can use a 2D field solver and apply the solved widths, and a Backdrill Pairs table allows backdrilling from both sides.
+- **Timing.** Via delay by via type, and relative delay rules between two scopes.
+- **Return path while routing.** Voids, plane-split crossings, impedance jumps and missing stitching vias show as you route, with a one-click stitching via.
+- **Signal integrity.** Differential IBIS models, eye diagrams, S-parameters with Touchstone export, TDR, pre-layout topologies and termination advice.
+- **PDN and thermal.** Multi-stage PDN with series elements and current density, junction temperatures from package thermal resistances, and coupled electro-thermal iteration.
+- **SPICE plots** have cursors and drag zoom.
 
-## Links and live sessions
+## Outputs, 3D and Gerber
 
-- **Links to Waffle** is out of beta and on for everyone. Git commit references in Properties › Links and datasheet page links now open.
-- **Design Query** is out of beta and on by default (**Window › Panels › Query**, saved smart groups, rule scope preview, inline unit declarations, and `butter.query.*` commands via MCP/CLI). Set `"butter.query": false` in profile settings to turn it off.
-- **Live sessions** send and apply only what changed, so a shared edit on a large board no longer re-checks the whole project. A stalled connection is noticed within seconds and retried, and a guest keeps its own edits until the host has them. Same-network sessions use one protocol on macOS and Linux; Windows cannot host one yet.
+- **Fabrication.** IPC-D-356A bare-board test netlists, fabrication drawings with drill tables, a stackup cross-section and an impedance table, and a Title Block Editor. Pick-and-place uses true pad centroids and per-assembler rotation offsets.
+- **ODB++** is on for everyone and exports rigid-flex boards. **IPC-2581** writes Revision C by default; Revision B can still be chosen.
+- **PDF.** Exported schematics and boards can cross out parts not fitted in a variant, and Searchable text is a choice in Print and Output Jobs.
+- **Gerber Viewer** opens Gerber and Excellon files and fabrication ZIPs from the Start Page, File › Open… or a drop, with no project open. It mirrors, draws negative films, switches between mm and mil, inspects and measures, and compares two sets.
+- **3D.** Move, rotate and flip parts in the 3D view and snap them to STEP faces. Collision and enclosure checks use the real STEP geometry. Measurements snap to pads, holes, edges and model vertices, and inner copper layers and plated barrels are shown.
 
-## Routing and drawing on the board
+## Libraries, Altium and KiCad
 
-- **Interactive routing pushes less.** Before shoving a track, the router tries the opposite bend and a path along the obstacle's clearance edge, and it pushes only when that costs less than going round.
-- **Routing feel.** 45° routing starts with the straight leg and continues in the direction of the last segment, a route can start or end in the middle of a same-net track, and a wide trace necks down to leave a fine-pitch pad.
-- **Preferences › Interactive routing** gains the conflict mode, how much a finished route is tidied, and whether vias may be pushed.
-- **Non-copper layers.** Clicking a layer tab such as Mechanical 1, Keepout or Silk makes it the current layer, and Place Line, Arc, Fill, Solid Region and String draw on it. Keepout is in the default layer tabs.
-
-## Redesigned dialogs
-
-These were rebuilt on shared layouts, most with a live preview of the open board and a Dock / Float button so the canvas stays usable:
-
-- **Rules and constraints:** Rules Editor (resizable tree with a filter), Design Rule Sets, Component Classes, xSignals Wizard.
-- **Board setup:** Layer Stack Manager (flat grid, via spans, live cross-section), Via Templates, Polygon Pour, Board Shape, Via Fencing, Panelize.
-- **Analysis:** Signal Integrity, PDN Analyzer, Thermal Analysis, Calculators.
-- **Project:** Release / Output Jobs, Variant Management, Update PCB / ECO, Export Design (now a checklist of documents).
-- **Editor:** Keyboard Shortcuts (opens on bound shortcuts, with a category rail), Colour Theme picker, Signals panel.
-
-## Imports, libraries and save-back
-
-- **Locks.** Locked components, primitives and polygons are imported from Altium, and locks are imported from KiCad and Eagle. KiCad save-back writes them.
-- **Altium.** Union membership is kept, and renamed designators keep their layout. Pin swap groups are imported and written back.
-- **KiCad save-back.** Saved zone fills follow pour arcs, arcs are written as arcs and pads in their own records. A board imported from a single `.kicad_pcb` now saves straight back to a `.kicad_pcb`.
-- **Altium variants.** Assembly variants in a `.PrjPcb` are imported and exported, so parts not fitted in a variant are left out of that variant's BOM.
-- **Altium stackup and rules files.** The Layer Stack Manager imports `.stackup` files, and `.RUL` width and differential-pair rules link to the matching impedance profile.
-- **Altium save-back.** Save on a board imported from a binary `.PcbDoc` writes an Altium copy of the original with your edits applied: locks, footprint moves, quarter turns and side flips, added and removed routing, footprint deletion, union membership and pour fills. An edit it cannot write is refused with a message naming the object, and Export Design can export the accepted edits only.
-- **Libraries.** Altium `.IntLib` and `.DbLib` (from CSV or XLSX tables) and Eagle `.lbr` libraries can be imported. Altium De Morgan alternate views are kept.
-- **Length tuning.** Meanders are stored with the board and retuned in place, and Altium accordion sections are imported as meanders.
+- **Several footprints per component**, with a choice per placed part.
+- **Lifecycle states** (draft, review, released, deprecated, obsolete) in every library. Obsolete parts cannot be placed; parts already placed keep working and are flagged.
+- **Footprint editor.** Custom polygon pads, per-layer padstacks, slots, paste and mask windows, arcs, filled polygons, inner layers, several 3D bodies, and a live 2D and 3D preview.
+- **Symbols.** SPICE and IBIS model bindings with pin mapping, alternate display modes, pin and part swap groups, and new drawing tools: polygon, rounded rectangle, ellipse, Bézier and pin arrays.
+- **Export libraries.** **File › Export** writes Altium `.SchLib` and `.PcbLib` and KiCad 8 and 9 `.kicad_sym` and `.kicad_mod`.
+- **Altium `.PcbDoc` export** keeps STEP bodies, custom pads, dimensions, via stacks and backdrills, component classes and internal planes.
+- **Altium save-back** also writes added and deleted footprints and schematic components, rotations at any angle, schematic rotate and mirror, and pad edits.
+- **Part swap groups** (`SWAPIDPART`) are imported and written back.
 
 ## Automation
 
-- **Inspection without writing.** The MCP server gains read-only tools for the board, its items, single items and library definitions, and its connection instructions now describe units, coordinates and layer names.
-- **Authoring.** Placing parts, adding wires and editing components accept more of what the editor stores, `document_id` is optional and accepts a name, and tool arguments are validated with a message naming the property.
-- **Large boards.** Headless translation of a large design runs on Node by default with a memory watchdog.
-- **Extensions.** `list_extensions` shows each command's arguments and examples, the calculators refuse unknown kinds and inputs, and SPICE warns when the first line of a netlist looks like a directive or a part and would be read as the title.
-- **Smaller additions.** `add_wire` takes a width, `list_notebook` shows the live text of trusted extension widgets, an empty project is reported as empty, and datasheet search can resume from the middle of a page.
-- **Features out of beta** (Design Query, tables, slides, datasheets) are always on in the MCP server; a read-only session offers only their read commands.
+- **Edit by query.** Edit commands that take `ids` or `designators` also take `where`, a Design Query, with the `document_id` it runs in. The result lists the objects it resolved to, and a selection that is empty, too large or not what `expect_count` says is refused.
+- **`query` tool.** Design Query search and count under their own name, with the argument names the other tools use.
+- **Clearer errors.** An unknown argument is answered with the names the tool accepts, and `list_commands` returns a compact listing by default.
+- **Read-only sessions** can use the `drc`, `erc` and `via_stubs` aliases, and more inspection results carry `untrusted_design_text: true`.
+- New commands for rooms, track slides, gloss and retrace, corner styles on any board outline, panels that mix V-score and routed gaps, net-wide DRC and the Testpoint Manager.
 
 ## Interface
 
-- **Project Options** and **Preferences** are rebuilt on the shared settings rows, with a standard number stepper.
-- **Library.** The docked Library tab, the Library workspace tab, Quick Place and the symbol and footprint editors are rebuilt on shared components. Library list keys and Views panel keys are now keymap commands, so they can be rebound and menus show the keys you set.
-- **Leaving a project** asks about every piece of unfinished work in one order: an editor tab, a review note, an unapplied table entry, then the project's own save prompt. Cancel at any step keeps everything.
-- **One look for controls.** The remaining panels and dialogs use the shared tables, notices, sliders, colour wells and empty states. Confirmations such as Reset all key bindings and Delete all snapshots are Waffle dialogs instead of browser prompts, and text sits on one centreline in buttons, chips, badges and fields.
-- Scroll thumbs and drags end when their panel hides, keyboard menus hang flush with their button, and a menu opened at the pointer no longer starts under it.
+- **Drag and drop** is on for everyone. It accepts more design and library files, sends a dropped PDF to the datasheet reader, and says which files Waffle can export but not open, such as `.pptx`.
+- **Panels.** Every panel group has a tab strip, startup panels can be closed, a crowded strip shortens its tabs and lists the rest under a counted button, and a tab's × shows on hover.
+- **Widgets menu.** The schematic Widgets menu is grouped into Notes & Canvas and Widgets, with icons and one-line descriptions. Canvas widgets, sticky notes, callouts and calculation cards have a new card look.
+- **Colours.** Badges, counts, avatars and notices meet WCAG AA contrast in all 12 built-in themes, and imported themes are adjusted the same way.
+- **Preferences › Adaptive.** Waffle learns how long you pause in drags and which tools and commands you use next, to time hover suggestions, prepare work before you need it and rank Quick Search. What it learns stays on this device, design rules always win, and it does no work while Waffle is idle. Each part can be switched off or cleared.
+- The Active Bar's VDD button shows VDD above the bar, checkable menu items report their state to screen readers, and the Animations preview in Customise Waffle uses real editor controls.
+
+## Waffle names throughout
+
+The code behind the app now uses the Waffle name everywhere it said Atrium, and the app is laid out in four layers for the extension rework that follows.
+
+- **Nothing you saved moves.** Preferences, layouts, key maps, themes, recent projects, recovery drafts, library folders and installed extensions keep the names they are stored under, so 0.8.4 finds everything 0.8.3 left.
+- **Extensions and scripts** run unchanged. The API they receive is now called WaffleAPI v1, with the same version number and calls, and extension IDs, manifests and MCP tool names are unchanged. Code that reached the editor's internal `Atrium…` globals directly must use their `Waffle…` names.
 
 ## Fixes
 
-- **Properties** keeps what you typed while a background module loads and while a rebuild is held.
-- **Insights.** Fix does what its preview shows, and a hover card survives a check pass.
-- **Overlay scroll bars** no longer keep closed dialogs and panels in memory.
-- **Rule formulas** load the rules module they need.
-- **Slotted holes.** Drill tables, maps and reports list slots apart from round holes with their length, DXF writes a slot as a closed outline, and IDF and IDX exchange keeps a slot's length and angle. The annular ring check now covers slotted pads.
-- **Mirrored and bottom-side parts** keep their orientation and outline in Altium, IDF, IDX and ODB++ exports.
-- **Checks.** Flex DRC and the router respect back-drilled bores, and creepage and pour-gap checks no longer treat the inside of a hole as copper.
-- **Schematic.** Moving a sheet entry to another side keeps its wires attached, and a moved part's wires route around its body instead of across it.
-- **Problem hover cards** update or close when a check pass changes the finding under a still pointer.
-- **Select menus** no longer let Tab, Delete or Backspace through to the design underneath.
-- **Number fields.** A number typed in Properties or the Rules Editor is kept when you leave the field by clicking another object, document or rule.
-- **First drag after import.** Dragging a part on a freshly imported board brings its tracks along, where the first drag could leave them behind.
-- **Keyboard menus.** `Shift+F10` and the Menu key open the context menus of saved views and slides.
-- **Fabrication outputs.** IPC-2581 polygons and cutouts always close, ODB++ accepts outlines with microscopic self-crossings and edge notches, unnumbered thermal pads and footprint vias are written correctly to ODB++ and IPC-2581, Gerber arcs start on the grid, and KiCad export reports a rule bound it cannot store instead of failing.
-- **Macros.** A recorded track-width change applies to the tracks that were selected when it was made.
-- **Online DRC and keep-outs.** Moving a keep-out over poured copper now reports the copper under it, and a refill that clears the copper clears the finding.
-- **Exports to other tools.** Power pins are written as power inputs to KiCad schematics and as power pins to EasyEDA, EasyEDA exports the pins of every unit of a multi-unit part and no longer writes a keep-out as copper, and Eagle exports draw supply symbols the right way up, keep mirrored and bottom-side text readable, and connect a shared power pin once.
-- **Design Query.** `not` covers only the condition that follows it, distance to a region with cutouts is measured to its filled area, and a query can read only the fields it was granted.
+- **Schematic.** Create child sheet is offered whenever the child sheet is missing, and multi-part placement continues only the package you started. The List, Quick Search, Design Query and the selection filter include text strings, text frames, notes, bus entries, No ERC markers and graphics. Hidden power pins imported from KiCad and EAGLE stay on their power net when a part is moved, rotated, mirrored, swapped, copied or deleted.
+- **Cross-probing** works with multi-channel designators, compiled channel nets, power ports, ports and off-sheet connectors.
+- **Routing.** Interactive, differential pair and bus routing check vias against design rules on every layer, keep pair offsets and breakouts clear of other copper, and roll back cleanly when a layer change fails. Staggered HDI microvias are offset and bridged on intermediate layers in every router and in fanout.
+- **Resistor networks** in signals, length tuning, xSignals and Altium export pair only the pins that face each other.
+- **Negative planes.** Return-path stitching, impedance checks and via fencing find the net of a Plane layer, and an unassigned plane no longer asks for stitching vias.
+- **Imports.** Rotated Altium symbols no longer get their own copy, KiCad `power_out` pins survive a round trip, and EAGLE import joins unwired supply pins to their net.
+- **From 0.8.3 testing.** Quick Search keycaps line up and Documents results have a preview, only one menu row is highlighted, field references such as `="Voltage Rating"` show their value, part text can be dragged with one press, and the touch modifier bar hides when idle.
+- **GPU view.** Slotted drills are drawn as slots, and the GPU renderer starts within a few seconds even when the page never goes idle.
+- **Messages.** A failed check's status wraps in a narrow panel and clears when the check recovers.
+- **Units.** A change of units brings every readout up to date.
+- **Chosen footprints.** Thermal analysis, via stubs, the 3D layers and the annular ring check use a part's chosen footprint, and a part's own Fitted or DNP setting overrides its definition's.
+- The footprint wizard refuses a preset that is not in the family asked for, instead of making another package.
 
 ## Changed behaviour
 
-- **Full tables in older builds.** A full table opened in Waffle 0.8.2 or earlier shows a compatibility note instead of its cells unless the `"butter.tables"` beta preference is turned on; opening the sheet in 0.8.3 or later shows the cells.
-- **Recovery drafts.** A recovery draft written by 0.8.3 cannot be read by 0.8.2 or earlier. Saved projects are unaffected.
-- **Locked objects** from an imported design now arrive locked. Unlock them before moving them.
-- **Pour clearance on a board you only open** is checked once in full; its incremental index is built on your first edit, which runs one more full pass in the background.
-- **Quick Search** replaces the three separate View menu items; their shortcuts are unchanged.
-- **Save on an imported Altium or single-file KiCad board** now writes the source format (see Imports, libraries and save-back).
-- **Via Templates** calls the built-in set Standard Library; it was Stock.
-- **Layer tabs.** Clicking a non-copper layer tab makes it the current layer; it used to show or hide the layer. Show and Hide are in the tab's context menu.
-- **45° routing** starts with the straight leg by default.
-- **Slides panel.** **Export PDF…** is now inside the **Export…** menu.
-- **Pre-release project files.** Single-file projects from pre-release builds (native format 1.x, `.atrium`) were already refused; they no longer get their own message, and the file pickers no longer offer `.atrium`.
+- **Files saved by 0.8.4.** Projects stay in native format 2.0, and every 0.8.x project opens in 0.8.4. Releases are forward-only: a project that uses something new in 0.8.4, such as compile masks, blankets, directives, signal harnesses, relative delay rules, several footprints on one component or ranked part choices, needs 0.8.4 to open in full. Open such a project in 0.8.3 only to read it.
+- **Library folders** use a new index version. After 0.8.4 has scanned a folder, 0.8.3 reports that its index was saved by a newer version of Waffle.
+- **Opening a project** adds it beside the open projects instead of replacing them. Close a project from its menu in the Projects panel.
+- **Importing a design** opens only the Import Report; documents open when you choose them. A saved Default layout puts Components back beside Properties.
+- **Dragging a single track** slides it. Hold Alt for the old rigid move. Arc tracks, differential pairs and meanders still move rigidly.
+- **Annotation** follows the Complete Existing Packages choice exactly. With the default, None, an unannotated gate starts a new package (`U1A` and `U?` become `U1A, U2A`, not `U1A, U1B`); Project completes packages across sheets.
+- **EAGLE export** writes repeated pin names as `NAME@n` and writes a power pin that is not on the net of its name as passive.
+- **Teardrops** are no longer added to arc tracks, and the MCP style `"line"` makes straight teardrops.
+- **Rooms.** Move Room picks a room, follows the pointer and places it on a click. Auto Route Room on a bound room routes only its members.
+- **Short-Circuit** reports one finding per pair of nets in contact, so a board can show more shorts than before. A waiver saved for an island's short still covers them.
+- **DRC without its worker.** If the board worker cannot start, Run DRC fails with a message and Online DRC shows DRC unavailable, instead of checking on the editor thread.
+- **IPC-2581** exports Revision C unless Revision B is chosen.
+- **Obsolete parts** cannot be placed from any library, palette or command.
+- **Widgets flyout.** Heading, Checklist, Review checklist, Text, Note, Equation, Calculator and Bode plot left the flyout. They are still in Quick Search and Place, and existing ones are kept.
+- **Theme colours.** Status tints are lighter, and some danger, warning and info colours changed slightly in every theme. Imported and custom themes are adjusted to meet the same contrast.
+- **Adaptive learning** is on by default. Turn it off in Preferences › Adaptive.
+- **MCP.** `list_commands` without a command returns the compact listing; pass `detail: "full"` for every schema. `where` needs `document_id`, and `footprint_wizard` and `create_footprint` refuse an unknown preset.
 
 ## Known issues
 
 - A very large Altium board (tens of megabytes) may still exceed the headless importer's memory limit, and a project imported from one may not reopen in the browser build because its import report exceeds the reader's limit.
-- Meanders have no dedicated editing panel yet; they are retuned through Length Tuning.
+- On a 71,760-object board with live pours, the browser page was ended for memory in about one session in four, and the first edit after loading takes about 8 s to reach exact copper.
+- Changes outside the board's objects, such as the outline or tuning targets, still make Online DRC check the whole board.
 - Large boards still miss the 8 ms per-frame target for dense-board gestures under heavy CPU load.
 - With Online DRC on and thousands of open findings on a board, corrected copper next to an edit can take about 80 ms to appear instead of under 50 ms.
-- On some runs, the GPU view shades lettering and the edges of copper openings slightly differently from the 2D view.
+- The GPU view draws lettering, small pad captions and the edges of copper openings slightly differently from the 2D view.
+- Corner styles on non-rectangular outlines and panels that mix V-score and routed gaps are available through MCP and headless commands only; the Board Shape and Panelize dialogs do not offer them yet.
 - Physical pen input, foreground 120 Hz Mac input and same-network live sessions hosted on Windows remain unverified.
 
-[0.8.2 release notes](../../../releases/tag/v0.8.2)
+[0.8.3 release notes](../../../releases/tag/v0.8.3)
