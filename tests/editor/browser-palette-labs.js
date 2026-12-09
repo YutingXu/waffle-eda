@@ -25,7 +25,9 @@ async function emptyStockBrowse(browser,url) {
     await page.waitForFunction(()=>typeof globalThis.finishPaletteIndex==="function");
     await page.evaluate(()=>finishPaletteIndex());
     await box.fill("@missing");
-    await empty.filter({hasText:/^No matching designator, net or pad\.$/}).waitFor();
+    // The empty state's title; below it, other scopes' matches may be offered (#333's routing preference
+    // mentions missing return vias, so All finds one).
+    await empty.locator(".ui-empty-title").filter({hasText:/^No matching designator, net or pad\.$/}).waitFor();
     await box.fill("@");
     await page.evaluate(()=>{
       const h=WaffleNavHost,doc=h.doc();
