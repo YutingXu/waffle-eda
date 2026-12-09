@@ -488,6 +488,9 @@ const SAFE = {
   // editor-command-host.js whenever a Butter feature is on; it registers WaffleIntelUI for each feature that is on.
   // Lazy scripts run in insertion order, so links-desktop.js cannot run first (browser-links-open.cjs checks it).
   "shell/project-io-staging/links-desktop.js|WaffleIntelUI": "registered by editor-command-host.js, which runs before this file",
+  // Rules Editor's "Inspect in Query" runs only with Query on, and first awaits WaffleButterEditor, whose
+  // editor-command-host.js registers WaffleIntelUI for each Butter feature that is on.
+  "packages/query/query.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
 };
 
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page
