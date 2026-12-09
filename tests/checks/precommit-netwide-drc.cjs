@@ -546,6 +546,15 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   const loose = {id: "w_loose", kind: "wire", points: [[40, 40], [50, 40]]};
   sch.items.push(loose); rec(proj, sch, loose);
   assert.notEqual(V.status(), "Checking…", "a schematic wire that changes no directive leaves the board current (rules.js outsideReads)");
+  // The board worker's mirror gives the versions it is sent to its change summary, which reads others as the
+  // journal writes it ("items,fields", edit-summary.js stampOf): the request carries the journal's versions,
+  // not the view's token for others (drc-view.js othersOf).
+  const win = globalThis.window, client = globalThis.WaffleLivePourClient;
+  let sent;
+  globalThis.window = {document: {}};
+  globalThis.WaffleLivePourClient = {check: (d, defs, project, still, options) => { sent = options.version; return new Promise(() => {}); }};
+  try { V.check(undefined, pcb, false); } finally { globalThis.window = win; globalThis.WaffleLivePourClient = client; }
+  assert.equal(sent?.others, U.documentVersions(pcb, proj, true).others, "the worker request carries the journal's others");
 
   const rulesComp = R.create();
   rulesComp.list.push(makeRule("smt_u2", "smtToPlane", "CompSmt", {scope: Q("component", "U2"), max: 1.0}));
