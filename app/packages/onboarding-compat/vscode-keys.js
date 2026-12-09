@@ -320,11 +320,14 @@ globalThis.WaffleVSKeys = (() => {
     for (const id of ["shortcuts", "cheatsheet"]) on(id, () => cheatsheet({previous: doc.activeElement}));
     for (let n = 1; n <= 9; n++) on("doc-tab-" + n, () => docTab(n));
     h.on?.("document", noteDocument);
+    // The current document's tab shows while the canvas shows it. A view that covers the canvas may keep it
+    // closed: an imported project opens on its report with every tab closed (import-reports.js showImport).
     const syncHiddenTabs = () => {
       const cur = host.currentId?.(), hidden = new Set(tabsState().closed);
+      const covered = doc.body.classList.contains("document-view-active");
       for (const tab of doc.querySelectorAll("#document-tabs [data-tab]")) {
         const id = tab.dataset.tab;
-        tab.hidden = id !== cur && hidden.has(id);
+        tab.hidden = hidden.has(id) && (id !== cur || covered);
       }
     };
     h.on?.("replace", () => {

@@ -1782,6 +1782,10 @@
         }
         showProject(after,newDoc,true);if(!imported)importSessionChanged();
         notifyGitBindingChanged(false);
+        // The views show the adopted project when adopt returns, as replaceProject's do when it settles: the
+        // reader then shows the Import Report and closes the new project's tabs (import-reports.js showImport)
+        // in this task, before a frame could paint them.
+        flushChrome();
         return;
       }
       checkpoint();
