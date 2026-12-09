@@ -1178,6 +1178,12 @@ globalThis.WaffleRules = (() => {
     if(signalsOf(board,project,options)!==(R.signals||null))return false;
     return !read.usesParts||sameMapSets(classesOf(board,project,options),classes);
   }
+  // What a board's rules read from the project's other documents: the signal model (schematic directives:
+  // one identity while its content stands, signals.js) and the component classes (sheet classes and Class
+  // parameters, compared by content). Another document's edit that leaves both as they were (a wire moved, a
+  // sheet renamed that names no class and holds no directive) changes no finding.
+  const outsideReads=(board,project,options)=>({signals:signalsOf(board,project,options),classes:classesOf(board,project,options)});
+  const sameOutsideReads=(a,b)=>!!a&&!!b&&a.signals===b.signals&&sameMapSets(a.classes,b.classes);
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source,store=options.store,storeEnv=store?{store}:undefined;
     const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source,...storeEnv});
@@ -4699,7 +4705,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,DEFAULT_RULE_SET,ruleSetOf,ruleActive,

@@ -543,6 +543,9 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   const rViewSch = checkNow(pcb);
   assert.ok(rViewSch && rViewSch.mode !== "none", "WaffleDRCView re-checks board after schematic-only edit");
   assert.ok(V.netWide(pcb.id).some(v => v.type === "length" && v.net === "SIG2"), "WaffleDRCView updates netWide on schematic-only edit");
+  const loose = {id: "w_loose", kind: "wire", points: [[40, 40], [50, 40]]};
+  sch.items.push(loose); rec(proj, sch, loose);
+  assert.notEqual(V.status(), "Checking…", "a schematic wire that changes no directive leaves the board current (rules.js outsideReads)");
 
   const rulesComp = R.create();
   rulesComp.list.push(makeRule("smt_u2", "smtToPlane", "CompSmt", {scope: Q("component", "U2"), max: 1.0}));

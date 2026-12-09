@@ -591,7 +591,7 @@ globalThis.WaffleDRCOnline = (() => {
         ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
       initState(doc, defs, rules, rulesSig, deps, {
         compiled, reader, issues: compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision: hint?.geometry?.revision, floor: hint?.floor,
-        violations: r.violations, netWide: nw, netIndex: R().itemNetIndex?.(doc) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
+        violations: r.violations, netWide: nw, netIndex: R().itemNetIndex?.(doc) ?? null, reads: R().outsideReads?.(doc, hint?.project) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
         capped: overCap(r.rules, doc), pairs: pairTracks(doc, compiled),
         content: hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null
       });
@@ -695,6 +695,9 @@ globalThis.WaffleDRCOnline = (() => {
       reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
       const S = E().of(doc, reader.cursor, {store:reader.store, defs, project:hint?.project});
       if (!S) return rebuild("change history unavailable");
+      // Another document's edit reaches the board only through what its rules read there (rules.js outsideReads).
+      if ((S.outside?.documents || S.outside?.documentFields) && !R().sameOutsideReads?.(state.reads, R().outsideReads?.(doc, hint?.project)))
+        return rebuild("other document changed");
       scanKey = S.cursor.stamp?.text ?? null;
       // The objects by id and place, and the plane summary, follow the edits.
       state.order.follow(S.objects, reader.store.orderedItemChanges?.(doc, reader.cursor.seq, id => state.order.has(id)) ?? null);
@@ -811,7 +814,7 @@ globalThis.WaffleDRCOnline = (() => {
           if (bound.diagnostics.length) return incomplete();
           state.compiled = bound;
         }
-      } else if (S.outside?.documents || S.outside?.documentFields || (bridge && !rulesRun && S.outside?.keys?.has?.("*"))) {
+      } else if (bridge && !rulesRun && S.outside?.keys?.has?.("*")) {
         return rebuild("other document changed");
       }
       const regions = extentsOf(dirty,changedItems,delta,physical);

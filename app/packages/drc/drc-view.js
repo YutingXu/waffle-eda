@@ -364,8 +364,23 @@ globalThis.WaffleDRCView = (() => {
     // (Waived markers are copies made at each publication: any is drawn again.)
     if (!sameList(active, shown.get(d.id)) || waived || waivedShown.has(d.id) || publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);
   }
-  const boardVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
-    globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
+  // The journal counts the other documents' changes together (others). They move a board's version only
+  // when they change what its rules read from those documents (WaffleRules.outsideReads): a schematic wire
+  // queues no PCB work, a net class directive does.
+  const outsideKept = new WeakMap();
+  function othersOf(d, others) {
+    const kept = outsideKept.get(d);
+    if (kept?.others === others) return kept.token;
+    const reads = R()?.outsideReads?.(d, host.project()) ?? null;
+    const token = kept && R()?.sameOutsideReads?.(kept.reads, reads) ? kept.token : (kept?.token ?? 0) + 1;
+    outsideKept.set(d, {others, reads, token});
+    return token;
+  }
+  const boardVersion = d => {
+    const v = globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
+      globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
+    return v?.others === undefined ? v : {...v, others: othersOf(d, v.others)};
+  };
   // The journal's outer count moves with every change outside a board's items. Where the journal also
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
