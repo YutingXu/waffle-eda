@@ -1514,6 +1514,126 @@ async function main() {
     });
   });
 
+  await test("Wave-2: ContextFrecency.delete O(1) removal & empty index cleanup", () => {
+    const t0 = 1_700_000_000_000;
+    const f = Stats.createFrecency();
+    assert.equal(f.record("pcb", "cmd:route", t0), true);
+    assert.equal(f.record("sch", "cmd:route", t0), true);
+    assert.equal(f.record("pcb", "cmd:via", t0), true);
+    assert.equal(f.size(), 3);
+
+    const beforePcb = f.bonus("pcb", "cmd:route", t0);
+    const beforeSch = f.bonus("sch", "cmd:route", t0);
+    assert.equal(beforePcb, beforeSch);
+
+    // Deleting (pcb, cmd:route) drops pcb context entry while keeping sch global fallback
+    assert.equal(f.delete("pcb", "cmd:route"), true);
+    assert.equal(f.delete("pcb", "cmd:route"), false, "second delete returns false");
+    assert.equal(f.size(), 2);
+    const afterPcb = f.bonus("pcb", "cmd:route", t0);
+    const afterSch = f.bonus("sch", "cmd:route", t0);
+    assert.ok(afterPcb > 0 && afterPcb < afterSch, `expected global fallback only: pcb=${afterPcb}, sch=${afterSch}`);
+
+    // Deleting last context for cmd:route cleans index so bonus is 0 everywhere
+    assert.equal(f.delete("sch", "cmd:route"), true);
+    assert.equal(f.size(), 1);
+    assert.equal(f.bonus("pcb", "cmd:route", t0), 0);
+    assert.equal(f.bonus("sch", "cmd:route", t0), 0);
+    assert.ok(f.bonus("pcb", "cmd:via", t0) > 0, "unrelated entry preserved");
+
+    // Invalid / forbidden / nonexistent keys return false
+    assert.equal(f.delete("pcb", "cmd:missing"), false);
+    assert.equal(f.delete("pcb", "__proto__"), false);
+    assert.equal(f.delete("pcb", ""), false);
+    assert.equal(f.delete("pcb", null), false);
+
+    // Serialized form contains only remaining entry
+    const ser = f.serialize();
+    assert.equal(ser.length, 1);
+    assert.equal(ser[0][1], "cmd:via");
+
+    // Works with keyPattern: null as used by cacheRanker
+    const custom = Stats.createFrecency(null, t0, { keyPattern: null, maxEntries: 8, halfLifeMs: 10000 });
+    assert.equal(custom.record("scope", "doc-1", t0), true);
+    assert.equal(custom.record("scope", "doc-2", t0), true);
+    assert.equal(custom.delete("scope", "doc-1"), true);
+    assert.equal(custom.size(), 1);
+    assert.equal(custom.bonus("scope", "doc-1", t0), 0);
+    assert.ok(custom.bonus("scope", "doc-2", t0) > 0);
+  });
+
+  await test("Wave-2: WaffleAdaptive.sharedRanker caching, seed(), clear('all') & _resetMemory()", () => {
+    const storage = makeStorage();
+    const prefsMap = new Map();
+    const mockPrefs = { get: k => prefsMap.get(k) };
+    let now = 1_700_000_000_000;
+
+    withGlobals({ localStorage: storage, WafflePrefs: mockPrefs, navigator: { webdriver: false } }, () => {
+      Adaptive._resetMemory();
+      Adaptive.setTestEnabled(null);
+      Adaptive.setClock(() => now);
+
+      // sharedRanker caches one frozen instance per sanitized scope; cacheRanker remains isolated
+      const r1 = Adaptive.sharedRanker("palette-warm");
+      const r2 = Adaptive.sharedRanker("  palette-warm  ");
+      const rOther = Adaptive.sharedRanker("other-scope");
+      const isolated = Adaptive.cacheRanker("palette-warm");
+      assert.equal(r1, r2, "same sanitized scope returns identical cached ranker");
+      assert.equal(Object.isFrozen(r1), true);
+      assert.notEqual(r1, rOther);
+      assert.notEqual(r1, isolated);
+
+      // seed(id, nowMs) touches ONLY when score === 0
+      assert.equal(r1.seed("doc-A", now), true);
+      assert.equal(r1.size(), 1);
+      const scoreAfterSeed = r1.score("doc-A", now);
+      assert.ok(scoreAfterSeed > 0);
+      assert.equal(r2.score("doc-A", now), scoreAfterSeed, "shared instance reflects seeded state");
+      assert.equal(isolated.score("doc-A", now), 0, "isolated cacheRanker unaffected");
+
+      // Second seed on already-scored entry is a no-op (returns false, does not bump score)
+      assert.equal(r1.seed("doc-A", now), false);
+      assert.equal(r1.score("doc-A", now), scoreAfterSeed, "seed must not bump existing score");
+
+      // After forget(id), seed() succeeds again
+      assert.equal(r1.forget("doc-A"), true);
+      assert.equal(r1.score("doc-A", now), 0);
+      assert.equal(r1.seed("doc-A", now), true);
+      assert.ok(r1.score("doc-A", now) > 0);
+
+      // Non-string / prewarm-disabled seed returns false
+      assert.equal(r1.seed({ id: "obj" }, now), false);
+      prefsMap.set("adaptive.prewarm", false);
+      assert.equal(r1.seed("doc-B", now), false);
+      prefsMap.set("adaptive.prewarm", true);
+      assert.equal(r1.score("doc-B", now), 0);
+
+      // clear("timing") preserves sharedRanker instance & scores
+      Adaptive.clear("timing");
+      assert.equal(Adaptive.sharedRanker("palette-warm"), r1);
+      assert.ok(r1.score("doc-A", now) > 0);
+
+      // clear("all") clears sharedRankers map AND resets previously held references via epoch
+      Adaptive.clear("all");
+      const r3 = Adaptive.sharedRanker("palette-warm");
+      assert.notEqual(r3, r1, "clear('all') drops cached sharedRanker entry");
+      assert.equal(r1.size(), 0, "previously held sharedRanker resets on clear('all')");
+      assert.equal(r1.score("doc-A", now), 0);
+      assert.equal(r3.size(), 0);
+
+      // _resetMemory() also clears sharedRankers map & resets held references
+      r3.seed("doc-C", now);
+      assert.equal(r3.size(), 1);
+      Adaptive._resetMemory();
+      const r4 = Adaptive.sharedRanker("palette-warm");
+      assert.notEqual(r4, r3);
+      assert.equal(r3.size(), 0);
+      assert.equal(r4.size(), 0);
+      assert.equal(Adaptive.activeTimerCount(), 0);
+      assert.equal(storage.length, 0, "sharedRanker never writes to localStorage");
+    });
+  });
+
   console.log(`\nAll ${passed} adaptive-core tests passed.`);
 }
 

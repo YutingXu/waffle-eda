@@ -123,8 +123,13 @@ function withFakeAdaptive(fn, {enabled = true} = {}) {
   const pauseCallbacks = [];
   globalThis.WaffleAdaptive = {enabled: () => enabled, latency: () => ({p95: 8})};
   globalThis.WaffleAdaptiveSensors = {onDragPause(cb) { pauseCallbacks.push(cb); return () => {}; }};
-  try { return fn({pauseCallbacks, fire: evt => { for (const cb of pauseCallbacks) cb(evt); }}); }
-  finally { globalThis.WaffleAdaptiveSensors = origSens; globalThis.WaffleAdaptive = origAdap; }
+  const restore = () => { globalThis.WaffleAdaptiveSensors = origSens; globalThis.WaffleAdaptive = origAdap; };
+  try {
+    const out = fn({pauseCallbacks, fire: evt => { for (const cb of pauseCallbacks) cb(evt); }});
+    if (out && typeof out.then === "function") return out.finally(restore);
+    restore();
+    return out;
+  } catch (e) { restore(); throw e; }
 }
 
 function withFakeTimers(fn) {
@@ -275,6 +280,7 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
     const armed = previewTimers();
     assert.equal(armed.length, 1, "fallback settle timer armed when adaptive is off / sticky");
     for (const [id, t] of armed) { fakeTimers.delete(id); t.fn(); }
+    for (const [id, t] of [...fakeTimers]) if (t.ms === 0) { fakeTimers.delete(id); t.fn(); }
     assert.equal(hasClr(), true, "fallback timer evaluates transient preview DRC");
     host.state.drag = null; doc.items[0].points = [[0, 0], [5, 0]]; host.emit("move-end");
     assert.equal(hasClr(), false, "fallback drag cancel clears preview");
