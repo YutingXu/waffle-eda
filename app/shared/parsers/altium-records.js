@@ -80,7 +80,7 @@ globalThis.WaffleAltiumRecords = (() => {
     if (at + head > bytes.length) throw Error(messages[0]);
     const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const word = data.getUint32(at + (head === 6 ? 2 : 0), true);
-    const size = head === 6 ? word : word & 0xffffff, end = at + head + size;
+    const size = word & 0xffffff, end = at + head + size;
     if ((head === 6 && !size) || end > bytes.length) throw Error(messages[1]);
     return {
       flag: head === 4 ? word >>> 24 : 0,
@@ -129,14 +129,15 @@ globalThis.WaffleAltiumRecords = (() => {
       return field.slice(0, at + 1) + decodeUtf8Field(field.slice(at + 1));
     }).join("|");
   }
-  function textLine(bytes) {
+  function textLine(bytes, trimKey) {
     let line = cp1252.decode(bytes).replace(/\0+$/, "").replace(/^\|/, "");
     if (/%utf8%/i.test(line)) {
       const encoded = properties(utf8.decode(bytes), true, true);
       line = line.split("|").map(field => {
         const at = field.indexOf("=");
         if (at <= 0) return field;
-        const key = field.slice(0, at).trim().toUpperCase();
+        // Rules6 keys are exact: " %UTF8%NAME" is not the %UTF8% form of NAME.
+        const key = (trimKey ? field.slice(0, at).trim() : field.slice(0, at)).toUpperCase();
         return key.startsWith("%UTF8%") && Object.hasOwn(encoded, key) ? field.slice(0, at + 1) + encoded[key] : field;
       }).join("|");
     }
