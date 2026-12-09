@@ -84,10 +84,11 @@ const run = async () => {
   // ---- No ERC on unused pins: a fresh MCU sheet goes from dozens of messages to none.
   const lib = [...WaffleParts.catalogue, ...WaffleStarterLibrary.defs()], p = A.project("MCU", lib), sch = p.documents[0], defs = defsOf(p);
   const place = (def, ref, x, y) => { const i = {id: A.id(), kind: "part", def, ref, value: "", link: "l-" + ref, x, y, angle: 0, pinNets: {}}; sch.items.push(i); return i; };
-  const u1 = place("starter-mcu-qfp48", "U1", 100, 100), c1 = place("starter-c-0402", "C1", 40, 40);
+  // On the sheet's 1.27 mm grid, so the off-grid check (#334) has nothing to say.
+  const u1 = place("starter-mcu-qfp48", "U1", 101.6, 101.6), c1 = place("starter-c-0402", "C1", 40.64, 40.64);
   // C1 pin 1 wired to U1's first VDD: those two pins are used and keep no marker.
   const vdd = A.pins(u1, defs.get(u1.def), "schematic").find(q => q.name === "VDD"), c1p1 = A.pins(c1, defs.get(c1.def), "schematic")[0];
-  sch.items.push({id: A.id(), kind: "wire", points: [c1p1.at, [c1p1.at[0], 30], [vdd.at[0], 30], vdd.at]});
+  sch.items.push({id: A.id(), kind: "wire", points: [c1p1.at, [c1p1.at[0], 30.48], [vdd.at[0], 30.48], vdd.at]});
   const noisy = problems(p).length;
   assert.ok(noisy >= 45, "a fresh MCU sheet is noisy (" + noisy + ")");
   assert.equal(SP.unusedPins(sch, defs, [c1.id]).length, 1, "C1 pin 2 only");
