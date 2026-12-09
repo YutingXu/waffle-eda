@@ -51,6 +51,7 @@ for _name, _spec in {
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
+    "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
     "generic-definitions": _mod("packages/library/generic-definitions"),  # hashing and digests generic-parts.js reads
     "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
@@ -87,7 +88,8 @@ MM = lambda lo=0, hi=1000, **k: dict({"type": "number", "minimum": lo, "maximum"
 LOCKED = {"type": "boolean", "description": "Also move locked objects (refused by default, as the editor asks first)."}
 PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
 ITEM_KINDS = ["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad", "polygon", "power", "port", "offsheet",
-              "sheetsymbol", "bus", "busentry", "noerc", "textframe", "image"]  # model.js allowedItems
+              "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
+              "compilemask", "blanket"]  # model.js allowedItems
 FENCE_SOURCE = {"type": "object", "additionalProperties": False, "maxProperties": 8, "properties": {
     "trackIds": IDS, "net": S(), "netClass": S(), "pair": S(), "nets": {"type": "array", "items": S(), "maxItems": 1000},
     "polygonId": S(), "regionId": S(), "poured": BOOL, "outline": BOOL, "cutouts": BOOL}}
@@ -162,11 +164,18 @@ COMMANDS = {
                      "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?, link?, refAt?, valueAt?, boardLabels?, model3d?}; "
                      "wire {kind:'wire', points:[[x,y],...]}; junction {kind:'junction', x, y}; "
                      "netlabel {kind:'netlabel', x, y, text, angle?, size?}; power {kind:'power', x, y, text, style?, direction?}; "
-                     "port {kind:'port', x, y, text, io?, angle?}. Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
+                     "port {kind:'port', x, y, text, io?, angle?}; "
+                     "directive {kind:'directive', x, y, directiveKind:'netClass'|'diffPair'|'rule', netClass?, diffPair?, rules?}; "
+                     "compilemask and blanket {kind, x, y, w, h}; signalharness {kind:'signalharness', points:[[x,y],...]}; "
+                     "harnessconnector {kind:'harnessconnector', x, y, w, h, harnessType?, side?, offset?, entries?:[{id, name, side, offset}]}. "
+                     "Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
                      "edit", ("polygon-pour",),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
                          "type": "object", "required": ["kind"], "maxProperties": 64, "properties": {"kind": {"enum": sorted(set(ITEM_KINDS))}, "id": S()}}}),
                      ["items"]),
+    "sheet_cross_refs": cmd("Update or clear the generated sheet cross-references (the [sheet zone] text beside ports and off-sheet connectors). "
+                            "Hand-written cross-references are kept.", "edit", ("channel-tabs",),
+                            dict(action={"enum": ["update", "clear"]}), ["action"]),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"]),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
@@ -614,10 +623,27 @@ COVERAGE.update({
     "slides-present": I("presents full screen in the editor window from the focused slide; headless, with --enable-butter slides, run_command "
                         "butter.slides.start takes the starting index and butter.slides.export-pdf renders the deck."),
 })
+# Section 6 schematic tools (#334): cross-references, authoring dialogs and positional board annotation.
+COVERAGE.update({
+    "sch-update-cross-refs": (C, "sheet_cross_refs"), "sch-clear-cross-refs": (C, "sheet_cross_refs"),
+    "sch-cross-refs": I(PREF + " Shows live port and off-sheet cross-references; headless sheet_cross_refs writes them into the design."),
+    "sch-move-detach": I("drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y."),
+    "sch-auto-wire": I("a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points."),
+    "sch-smart-paste": I("pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries."),
+    "sch-parameter-manager": I("a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters."),
+    "sch-sheet-template": I("chooses a schematic sheet template and edits its title block in a dialog. No headless tool applies a sheet template; render draws the sheet with its title block."),
+    "pcb-annotate": I("renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; "
+                      "edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints."),
+    "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
+    "import-spice-model": I("imports a vendor SPICE model file and maps its pins to a library part in a visual dialog. No headless tool imports SPICE models."),
+    "testpoint-manager": I("reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint."),
+    "simulate-noise": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+})
 # Schematic drawing and placement tools.
 COVERAGE["sch-noerc-unused"] = I("Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates.")
 for _a in ("sch-port", "sch-offsheet", "sch-sheet-symbol", "sch-sheet-entry", "sch-bus", "sch-bus-entry", "sch-noerc", "sch-text", "sch-textframe", "sch-frame",
-           "sch-note", "sch-line", "sch-rect", "sch-arc", "sch-polygon", "sch-image"):
+           "sch-note", "sch-line", "sch-rect", "sch-arc", "sch-polygon", "sch-image", "sch-harness-connector", "sch-harness-entry", "sch-signal-harness",
+           "sch-directive-netclass", "sch-directive-diffpair", "sch-directive-rule", "sch-compile-mask", "sch-blanket"):
     COVERAGE[_a] = (C, "add_items")
 for _a in ("pcb-pad", "pcb-fill", "pcb-region", "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-keepout-track", "pcb-keepout-arc",
            "pcb-keepout-fill", "pcb-keepout-region", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular"):
