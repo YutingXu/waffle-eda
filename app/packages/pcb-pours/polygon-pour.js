@@ -11141,7 +11141,9 @@ globalThis.WafflePolygonPour=(()=>{
     return out;
   }
   function tileDamage(from,to){
-    if(from===to)return [];
+    // Damage always carries its layers: tileViewDamage adds the patches' layers to it when only the
+    // preview's visibility changed (same version, so no boxes from the marks).
+    if(from===to){const none=[];/** @type {any} */(none).layers=new Set();return none;}
     if(!(to>from)||!tiles.marks.length||tiles.marks[0].v>from+1)return null;
     /** @type {any[] & {layers?: Set<string>}} */
     const out=[];out.layers=new Set();
