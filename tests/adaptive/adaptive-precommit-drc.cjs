@@ -992,6 +992,282 @@ test("16. drill-only mounting hole (holeOnly: true, drill: 3) is included in ten
     "reachOf must include hdiVias.minStagger");
 });
 
+test("17. previewTentative expands bounds and skips quick-reject for padStack, custom poly, slotLength, and backdrill", () => {
+  require(appFile("viastack.js"));
+  const {doc, defs, rules, project} = makePcbFixture();
+  const trkB = doc.items.find(i => i.id === "trk-b"); // right edge x=0.2, y in [-5, 5], NET_B
+
+  // Subcase A: Via with larger padStack Top land (nominal diameter 0.6 -> edge 1.6 outside reach 0.9; Top padStack 3.2 -> edge 0.3, gap 0.1 < 0.2)
+  const viaStack = {
+    kind: "via", id: "via-stack", net: "NET_A", x: 1.9, y: 0, diameter: 0.6, drill: 0.3,
+    stackMode: "tmb", padStack: {Top: {diameter: 3.2}, Mid: {diameter: 0.6}, Bottom: {diameter: 0.6}}
+  };
+  doc.items.push(viaStack);
+  const resStackDragged = Online.previewTentative(doc, defs, rules, [viaStack.id], {project, budgetMs: 20});
+  assert.ok(resStackDragged.violations.some(v => v.type === "clearance" && v.items.includes("via-stack") && v.items.includes("trk-b")),
+    "dragged via with larger padStack land must detect clearance violation");
+  const resStackNeighbor = Online.previewTentative(doc, defs, rules, [trkB.id], {project, budgetMs: 20});
+  assert.ok(resStackNeighbor.violations.some(v => v.type === "clearance" && v.items.includes("via-stack") && v.items.includes("trk-b")),
+    "stationary via with larger padStack land must not be dropped by quick-reject");
+  doc.items.pop();
+
+  // Subcase B: Custom poly pad extending far past nominal w/h (w=0.4 -> edge 2.1 outside reach 0.9; poly extends -2.0 -> edge 0.3, gap 0.1 < 0.2)
+  const padPoly = {
+    kind: "pad", id: "pad-poly", net: "NET_A", layer: "Top", x: 2.3, y: 0, w: 0.4, h: 0.4,
+    shape: "custom", poly: [[-2.0, -0.5], [0.2, -0.5], [0.2, 0.5], [-2.0, 0.5]]
+  };
+  doc.items.push(padPoly);
+  const resPolyDragged = Online.previewTentative(doc, defs, rules, [padPoly.id], {project, budgetMs: 20});
+  assert.ok(resPolyDragged.violations.some(v => v.type === "clearance" && v.items.includes("pad-poly") && v.items.includes("trk-b")),
+    "dragged custom poly pad must detect clearance violation");
+  const resPolyNeighbor = Online.previewTentative(doc, defs, rules, [trkB.id], {project, budgetMs: 20});
+  assert.ok(resPolyNeighbor.violations.some(v => v.type === "clearance" && v.items.includes("pad-poly") && v.items.includes("trk-b")),
+    "stationary custom poly pad must not be dropped by quick-reject");
+  doc.items.pop();
+
+  // Subcase C: Slotted pad (w=0.8 -> edge 2.1 outside reach; slotLength=4.0 -> left edge 0.5, next to via hole edge 0.4 -> gap 0.1 < 0.254)
+  const padSlot = {kind: "pad", id: "pad-slot", net: "NET_A", layer: "Multi", x: 2.5, y: 0, w: 0.8, h: 0.8, drill: 0.6, slotLength: 4.0, slotAngle: 0};
+  const viaHole = {kind: "via", id: "via-hole", net: "NET_A", x: 0.2, y: 0, diameter: 0.8, drill: 0.4};
+  doc.items.push(padSlot, viaHole);
+  const resSlotDragged = Online.previewTentative(doc, defs, rules, [padSlot.id], {project, budgetMs: 20});
+  assert.ok(resSlotDragged.violations.some(v => v.type === "holeToHole" && v.items.includes("pad-slot") && v.items.includes("via-hole")),
+    "dragged slotted pad must expand bounds by slotLength to detect holeToHole violation");
+  const resSlotNeighbor = Online.previewTentative(doc, defs, rules, [viaHole.id], {project, budgetMs: 20});
+  assert.ok(resSlotNeighbor.violations.some(v => v.type === "holeToHole" && v.items.includes("pad-slot") && v.items.includes("via-hole")),
+    "stationary slotted pad must not be dropped by quick-reject");
+  doc.items.splice(doc.items.length - 2, 2);
+
+  // Subcase D: Backdrill via (nominal diameter 0.6 -> edge 1.6 outside reach 0.9; backdrill diameter 3.2 -> edge 0.3 overlaps trk-b search)
+  const viaBd = {
+    kind: "via", id: "via-bd", net: "NET_A", x: 1.9, y: 0, diameter: 0.6, drill: 0.3,
+    backdrill: {from: "bottom", toLayer: "Top", diameter: 3.2}
+  };
+  doc.items.push(viaBd);
+  const origDrc = Rules.drc;
+  const subItemIds = [];
+  Rules.drc = (subDoc, dDefs, dRules, dOpts) => {
+    subItemIds.push(new Set((subDoc.items || []).map(i => i.id)));
+    return origDrc(subDoc, dDefs, dRules, dOpts);
+  };
+  try {
+    Online.previewTentative(doc, defs, rules, [viaBd.id], {project, budgetMs: 20});
+    assert.ok(subItemIds.some(s => s.has("via-bd") && s.has("trk-b")),
+      "dragged backdrill via must expand tentativeItemBox by backdrill diameter to include trk-b");
+    subItemIds.length = 0;
+    Online.previewTentative(doc, defs, rules, [trkB.id], {project, budgetMs: 20});
+    assert.ok(subItemIds.some(s => s.has("via-bd") && s.has("trk-b")),
+      "stationary backdrill via must not be dropped by quick-reject");
+  } finally {
+    Rules.drc = origDrc;
+    doc.items.pop();
+  }
+});
+
+test("18. partial: true with empty violations treats preview as null (no marker hiding, no 'hit'); partial: true with findings keeps committed markers", async () => {
+  await withIntegrationEnv(async ({fixture, host, clock, domDoc, outcomes}) => {
+    const via = fixture.doc.items.find(i => i.id === "via-a");
+    const renderer = host._renderers[host._renderers.length - 1];
+
+    // Establish committed violations for both via-a/trk-b and far-1/far-2
+    via.x = 0.65;
+    View.check(null, fixture.doc);
+    assert.ok(View.violations(fixture.doc.id).some(v => v.id === "via-a" || v.otherId === "via-a"));
+
+    let lastRenderedList = null, lastOpts = null;
+    globalThis.WaffleDRCMarkers = {
+      ...Markers,
+      renderFor(h, d, list, opts) {
+        lastRenderedList = list ? list.slice() : null;
+        lastOpts = opts;
+        return Markers.renderFor(h, d, list, opts);
+      }
+    };
+    const origPreview = Online.previewTentative;
+    try {
+      // Subcase A: partial: true with violations: [] -> must be treated as null
+      Online.previewTentative = () => ({violations: [], ms: 21, checkedIds: ["via-a"], partial: true});
+      domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 40, pointerType: "mouse", clientX: 10, clientY: 10});
+      via.x = 5;
+      host._setDrag({kind: "move", before: {x: 0.65, y: 0}, item: via, translation: {affected: [via]}});
+      domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 40, pointerType: "mouse", clientX: 40, clientY: 10});
+      clock.advance(150);
+
+      assert.equal(View.precommitPreview(), null, "partial: true with [] violations must produce null preview");
+      lastRenderedList = null; lastOpts = null;
+      renderer(fixture.doc);
+      assert.ok(lastRenderedList?.some(v => !v.tentative && (v.id === "via-a" || v.otherId === "via-a")),
+        "partial: true with [] must NOT hide committed markers for dragged item");
+      assert.equal(typeof lastOpts?.publication, "function", "committed fast path must keep publication intact");
+
+      await Promise.resolve();
+      domDoc.dispatch("pointerup", {target: host._canvas, pointerId: 40, pointerType: "mouse"});
+      host._setDrag(null);
+      assert.deepEqual(outcomes, [], "commit after partial-empty timeout must NOT record 'hit'");
+
+      // Subcase B: partial: true with findings -> must keep committed markers (checkedIds === null)
+      const partialFinding = {
+        type: "clearance", id: "via-a", otherId: "trk-b", at: [0.4, 0],
+        message: "Partial clearance", x: 0.4, y: 0, layer: "Top",
+        items: ["via-a", "trk-b"], severity: "error", tentative: true
+      };
+      Online.previewTentative = () => ({violations: [partialFinding], ms: 21, checkedIds: ["via-a"], partial: true});
+      domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 41, pointerType: "mouse", clientX: 10, clientY: 10});
+      via.x = 0.70;
+      host._setDrag({kind: "move", before: {x: 0.65, y: 0}, item: via, translation: {affected: [via]}});
+      domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 41, pointerType: "mouse", clientX: 45, clientY: 10});
+      clock.advance(150);
+
+      assert.equal(View.precommitPreview()?.length, 1, "partial: true with findings should publish those findings");
+      lastRenderedList = null;
+      renderer(fixture.doc);
+      assert.ok(lastRenderedList?.some(v => v.tentative === true && v.id === "via-a"),
+        "partial preview finding must be rendered");
+      assert.ok(lastRenderedList?.some(v => !v.tentative && (v.id === "via-a" || v.otherId === "via-a")),
+        "partial: true with findings must set checkedIds = null so committed markers for unchecked rules stay visible");
+      assert.ok(lastRenderedList?.some(v => !v.tentative && (v.id === "far-1" || v.otherId === "far-1")),
+        "stationary committed markers must stay visible");
+
+      domDoc.dispatch("pointercancel", {pointerId: 41});
+      host._setDrag(null);
+    } finally {
+      Online.previewTentative = origPreview;
+      globalThis.WaffleDRCMarkers = Markers;
+    }
+  });
+});
+
+test("19. move-end firing BEFORE adaptive-sensors (Escape cancel order) records exactly one 'miss' for pending & resolved previews, and none after commit", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevPower = globalThis.WafflePower;
+  const prevChecks = globalThis.WaffleChecks;
+  globalThis.localStorage = makeMockStorage();
+  Adaptive._resetMemory();
+  Adaptive.setTestEnabled(true);
+  Sensors._reset();
+
+  const clock = makeFakeClock(3000);
+  Adaptive.setClock(clock.now);
+  Sensors.setClock(clock);
+  globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
+  globalThis.WaffleChecks = {
+    attach() {}, publish() {}, clear() {}, fromDRC: (v, d) => ({...v, docId: d}),
+    scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
+  };
+
+  const fixture = makePcbFixture();
+  const host = makeMockHost(fixture);
+  const domDoc = makeEmitter();
+  const domWin = makeEmitter();
+  const outcomes = [];
+  const offAdaptive = Adaptive.onChange(ev => {
+    if (ev?.type === "outcome" && ev.consumer === "precommit-drc") outcomes.push(ev.outcome);
+  });
+
+  // Attach View BEFORE Sensors so host.emit("move-end") invokes drc-view FIRST!
+  View.setEnabled(true);
+  View.attach(host);
+  Sensors.attach(host, {doc: domDoc, win: domWin});
+
+  try {
+    const via = fixture.doc.items.find(i => i.id === "via-a");
+
+    // Case A: Resolved preview + move-end (Escape) -> exactly one 'miss'
+    domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 50, pointerType: "mouse", clientX: 10, clientY: 10});
+    via.x = 0.65;
+    host._setDrag({kind: "move", before: {x: 5, y: 0}, item: via, translation: {affected: [via]}});
+    domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 50, pointerType: "mouse", clientX: 35, clientY: 10});
+    clock.advance(150);
+    await Promise.resolve(); // handle is now resolved
+    assert.ok(View.precommitPreview()?.length > 0);
+
+    host.emit("move-end");
+    host._setDrag(null);
+    assert.equal(View.precommitPreview(), null);
+    assert.deepEqual(outcomes, ["miss"], "resolved preview cancelled by move-end before sensors must record exactly one 'miss'");
+
+    // Case B: Pending (in-flight) preview + move-end (Escape) -> exactly one 'miss'
+    domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 51, pointerType: "mouse", clientX: 10, clientY: 10});
+    via.x = 0.62;
+    host._setDrag({kind: "move", before: {x: 5, y: 0}, item: via, translation: {affected: [via]}});
+    domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 51, pointerType: "mouse", clientX: 40, clientY: 10});
+    clock.advance(150);
+    // Do NOT await microtask -> speculate handle is still pending!
+    assert.ok(View.precommitPreview()?.length > 0);
+
+    host.emit("move-end");
+    host._setDrag(null);
+    assert.equal(View.precommitPreview(), null);
+    assert.deepEqual(outcomes, ["miss", "miss"], "pending preview cancelled by move-end before sensors must record exactly one 'miss'");
+
+    // Case C: Normal pointerup commit followed by move-end -> 'hit' ONLY, no extra 'miss'
+    domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 52, pointerType: "mouse", clientX: 10, clientY: 10});
+    via.x = 0.65;
+    host._setDrag({kind: "move", before: {x: 5, y: 0}, item: via, translation: {affected: [via]}});
+    domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 52, pointerType: "mouse", clientX: 45, clientY: 10});
+    clock.advance(150);
+    await Promise.resolve();
+    domDoc.dispatch("pointerup", {target: host._canvas, pointerId: 52, pointerType: "mouse"});
+    host.emit("move-end");
+    host._setDrag(null);
+    assert.deepEqual(outcomes, ["miss", "miss", "hit"], "normal pointerup commit followed by move-end must record 'hit' only");
+    assert.equal(Sensors.activeTimerCount(), 0);
+  } finally {
+    offAdaptive();
+    View.setEnabled(false);
+    Sensors._reset();
+    Adaptive.flush();
+    Adaptive._resetMemory();
+    Adaptive.setClock(null);
+    Adaptive.setTestEnabled(null);
+    if (prevStorage !== undefined) globalThis.localStorage = prevStorage; else delete globalThis.localStorage;
+    if (prevPower !== undefined) globalThis.WafflePower = prevPower; else delete globalThis.WafflePower;
+    if (prevChecks !== undefined) globalThis.WaffleChecks = prevChecks; else delete globalThis.WaffleChecks;
+  }
+});
+
+test("20. unrelated dragged item (filtered.length === rawBase.length) keeps publication non-null when preview is empty", async () => {
+  await withIntegrationEnv(async ({fixture, host, clock, domDoc}) => {
+    const via = fixture.doc.items.find(i => i.id === "via-a");
+    const renderer = host._renderers[host._renderers.length - 1];
+
+    // via-a is at clear x=5, so only far-1/far-2 has a committed violation
+    View.check(null, fixture.doc);
+    const committed = View.violations(fixture.doc.id);
+    assert.ok(committed.some(v => v.id === "far-1" || v.otherId === "far-1"), "expected stationary committed violation");
+    assert.equal(committed.some(v => v.id === "via-a" || v.otherId === "via-a"), false, "via-a should have no committed violation");
+
+    let capturedList = null, capturedOpts = null;
+    globalThis.WaffleDRCMarkers = {
+      ...Markers,
+      renderFor(h, d, list, opts) {
+        capturedList = list;
+        capturedOpts = opts;
+        return Markers.renderFor(h, d, list, opts);
+      }
+    };
+    try {
+      domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 60, pointerType: "mouse", clientX: 10, clientY: 10});
+      via.x = 6; // still clear
+      host._setDrag({kind: "move", before: {x: 5, y: 0}, item: via, translation: {affected: [via]}});
+      domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 60, pointerType: "mouse", clientX: 35, clientY: 10});
+      clock.advance(150);
+
+      assert.deepEqual(View.precommitPreview(), [], "expected empty active preview for clear dragged item");
+      capturedList = null; capturedOpts = null;
+      renderer(fixture.doc);
+      assert.ok(Array.isArray(capturedList) && capturedList.some(v => v.id === "far-1" || v.otherId === "far-1"),
+        "stationary committed violation must render");
+      assert.equal(typeof capturedOpts?.publication, "function",
+        "publication must stay non-null when preview is empty and 0 committed violations were filtered");
+
+      domDoc.dispatch("pointerup", {target: host._canvas, pointerId: 60, pointerType: "mouse"});
+      host._setDrag(null);
+    } finally {
+      globalThis.WaffleDRCMarkers = Markers;
+    }
+  });
+});
+
 async function main() {
   let passed = 0;
   for (const [name, fn] of tests) {

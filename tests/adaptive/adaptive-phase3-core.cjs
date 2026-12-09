@@ -1329,6 +1329,273 @@ async function main() {
     });
   });
 
+  // -------------------------------------------------------------------------
+  // 13. Power-idle & hidden-doc timer gate in onPointerMove and mid-drag onDragPause
+  // -------------------------------------------------------------------------
+  await test("13. power-idle & hidden-doc moves and mid-drag onDragPause arm 0 timers", () => {
+    const env = makeSensorEnv({ thresholds: { "precommit-drc": 80, "pour-refill": 120 } });
+    let powerIdle = true;
+    const mockPower = {
+      idle: () => powerIdle,
+      onChange: () => () => {},
+    };
+
+    withGlobals({ WaffleAdaptive: env.fakeAdaptive, WafflePower: mockPower }, () => {
+      Sensors.setClock(env.clock);
+      Sensors.attach(env.host, { doc: env.doc, win: env.win });
+
+      const drcEvents = [];
+      const off1 = Sensors.onDragPause(ev => drcEvents.push(ev), { consumer: "precommit-drc", fallbackMs: 80 });
+
+      // While WafflePower.idle() === true: pointermove arms 0 timers
+      env.doc.dispatch("pointerdown", { target: env.canvas, button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 1, clientX: 30, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 0, "power-idle move must arm 0 timers");
+      assert.equal(env.clock.pendingCount(), 0);
+
+      // Mid-drag subscribe while power-idle must also arm 0 timers
+      const pourEvents = [];
+      const off2 = Sensors.onDragPause(ev => pourEvents.push(ev), { consumer: "pour-refill", fallbackMs: 120 });
+      assert.equal(Sensors.activeTimerCount(), 0, "mid-drag onDragPause while power-idle must arm 0 timers");
+      assert.equal(env.clock.pendingCount(), 0);
+      env.doc.dispatch("pointerup", { target: env.canvas, pointerId: 1, clientX: 30, clientY: 0 });
+      off2();
+
+      // While doc.hidden === true (power active): pointermove & mid-drag onDragPause arm 0 timers
+      powerIdle = false;
+      env.doc.hidden = true;
+      env.doc.visibilityState = "hidden";
+      env.doc.dispatch("pointerdown", { target: env.canvas, button: 0, pointerId: 2, clientX: 0, clientY: 0 });
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 2, clientX: 35, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 0, "hidden-doc move must arm 0 timers");
+      assert.equal(env.clock.pendingCount(), 0);
+
+      const off3 = Sensors.onDragPause(ev => pourEvents.push(ev), { consumer: "pour-refill", fallbackMs: 120 });
+      assert.equal(Sensors.activeTimerCount(), 0, "mid-drag onDragPause on hidden doc must arm 0 timers");
+      env.doc.dispatch("pointerup", { target: env.canvas, pointerId: 2, clientX: 35, clientY: 0 });
+      off3();
+
+      // visibilityState === "hidden" alone (hidden === false) also gates timer arming
+      env.doc.hidden = false;
+      env.doc.visibilityState = "hidden";
+      env.doc.dispatch("pointerdown", { target: env.canvas, button: 0, pointerId: 3, clientX: 0, clientY: 0 });
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 3, clientX: 40, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 0, "visibilityState==='hidden' must arm 0 timers");
+      env.doc.dispatch("pointerup", { target: env.canvas, pointerId: 3, clientX: 40, clientY: 0 });
+
+      // Restoring visible + active power resumes normal timer arming
+      env.doc.visibilityState = "visible";
+      env.doc.dispatch("pointerdown", { target: env.canvas, button: 0, pointerId: 4, clientX: 0, clientY: 0 });
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 4, clientX: 40, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 1);
+      env.clock.advance(80);
+      assert.equal(drcEvents.length, 1);
+      assert.equal(drcEvents[0].type, "pause");
+      env.doc.dispatch("pointerup", { target: env.canvas, pointerId: 4, clientX: 40, clientY: 0 });
+      off1();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 14. Ref-counted multi-window blur/pagehide surviving docA detach + cross-window scoping
+  // -------------------------------------------------------------------------
+  await test("14. ref-counted shared-window blur/pagehide survives docA detach; cross-window blur does not cancel win2 drag", () => {
+    const env = makeSensorEnv({ thresholds: { "precommit-drc": 80 } });
+    // docA (env.doc) and docB share win1 (env.win); doc2 lives in separate torn-off win2
+    const docB = Object.assign(makeEventTarget(), {
+      nodeType: 9,
+      hidden: false,
+      visibilityState: "visible",
+      defaultView: env.win,
+    });
+    const win2 = makeEventTarget();
+    const doc2 = Object.assign(makeEventTarget(), {
+      nodeType: 9,
+      hidden: false,
+      visibilityState: "visible",
+      defaultView: win2,
+    });
+    const canvasB = { tagName: "CANVAS", id: "docB-canvas" };
+    env.state.panes = [
+      { canvas: env.canvas, active: true },
+      { canvas: canvasB, active: false },
+      { canvas: env.childCanvas, active: false },
+    ];
+
+    const hostDocs = new Set([env.doc]);
+    const hostDocListeners = new Set();
+    const mockHostDocuments = {
+      onDocument(fn) {
+        hostDocListeners.add(fn);
+        for (const d of hostDocs) fn({ type: "attach", doc: d, win: d.defaultView });
+        return () => hostDocListeners.delete(fn);
+      },
+      attach(d) {
+        hostDocs.add(d);
+        for (const fn of [...hostDocListeners]) fn({ type: "attach", doc: d, win: d.defaultView });
+      },
+      detach(d) {
+        hostDocs.delete(d);
+        for (const fn of [...hostDocListeners]) fn({ type: "detach", doc: d, win: d.defaultView });
+      },
+    };
+
+    let idleSeq = 0;
+    const idleQueue = new Map();
+    const mockIdle = {
+      idle(fn) { const id = ++idleSeq; idleQueue.set(id, fn); return id; },
+      cancel(id) { idleQueue.delete(id); },
+    };
+    const mockLazy = { has: () => false, pending: () => false, prefetch() {} };
+    const mockAdaptive = {
+      enabled: () => true,
+      onChange: () => () => {},
+      timing: env.fakeAdaptive.timing,
+      transitions: {
+        record() {},
+        predict: () => [{ to: "pcb:route", prob: 0.8, count: 10 }],
+      },
+    };
+
+    withGlobals({
+      document: env.doc,
+      WaffleHostDocuments: mockHostDocuments,
+      WaffleAdaptive: mockAdaptive,
+      WaffleIdle: mockIdle,
+      WaffleLazy: mockLazy,
+    }, () => {
+      Sensors.setClock(env.clock);
+      Sensors.attach(env.host);
+      assert.equal(env.win.listenerCount(), 2, "win1 attaches blur + pagehide once (0 -> 1)");
+
+      // Attach docB sharing win1 (ref count 1 -> 2, still only 2 listeners on win1)
+      mockHostDocuments.attach(docB);
+      assert.equal(env.win.listenerCount(), 2, "sharing win1 must not duplicate blur/pagehide listeners");
+
+      // Attach torn-off doc2 on win2 (0 -> 1)
+      mockHostDocuments.attach(doc2);
+      assert.equal(win2.listenerCount(), 2);
+
+      // Detach docA (win1 ref count 2 -> 1): win1 MUST keep blur + pagehide for docB!
+      mockHostDocuments.detach(env.doc);
+      assert.equal(env.doc.listenerCount(), 0);
+      assert.equal(env.win.listenerCount(), 2, "detaching docA must NOT strip blur/pagehide from docB sharing win1");
+
+      const events = [];
+      const off = Sensors.onDragPause(ev => events.push(ev), { consumer: "precommit-drc", fallbackMs: 80 });
+
+      // Blur on win1 still cancels drag in docB after docA was detached
+      docB.dispatch("pointerdown", { target: canvasB, button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+      docB.dispatch("pointermove", { target: canvasB, pointerId: 1, clientX: 30, clientY: 0 });
+      env.clock.advance(80);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].type, "pause");
+      env.win.dispatch("blur");
+      assert.equal(events.length, 2);
+      assert.equal(events[1].type, "cancel");
+      assert.equal(events[1].reason, "blur");
+
+      // Pagehide on win1 still cancels prewarm & drag in docB
+      events.length = 0;
+      Sensors.noteTool("select", "pcb");
+      assert.equal(idleQueue.size, 1);
+      docB.dispatch("pointerdown", { target: canvasB, button: 0, pointerId: 2, clientX: 0, clientY: 0 });
+      docB.dispatch("pointermove", { target: canvasB, pointerId: 2, clientX: 30, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 2);
+      env.win.dispatch("pagehide");
+      assert.equal(Sensors.activeTimerCount(), 0);
+      assert.equal(idleQueue.size, 0);
+
+      // Cross-window isolation: win1 blur MUST NOT cancel active drag in win2 (doc2),
+      // while win1 blur DOES clear primary win1's prewarm timer!
+      events.length = 0;
+      Sensors.noteTool("place", "pcb");
+      assert.equal(idleQueue.size, 1);
+      doc2.dispatch("pointerdown", { target: env.childCanvas, button: 0, pointerId: 3, clientX: 0, clientY: 0 });
+      doc2.dispatch("pointermove", { target: env.childCanvas, pointerId: 3, clientX: 30, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 2);
+
+      env.win.dispatch("blur");
+      assert.equal(idleQueue.size, 0, "primary win1 blur clears primary prewarm timer");
+      assert.equal(Sensors.activeTimerCount(), 1, "win1 blur must NOT cancel drag in win2");
+
+      env.clock.advance(80);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].type, "pause");
+      env.clock.advance(20);
+      doc2.dispatch("pointerup", { target: env.childCanvas, pointerId: 3, clientX: 30, clientY: 0 });
+      assert.equal(events.length, 2);
+      assert.equal(events[1].type, "commit");
+      assert.equal(events[1].outcome, "hit");
+
+      // Conversely, win2 blur cancels drag in win2 WITHOUT clearing primary win1's prewarm timer
+      events.length = 0;
+      Sensors.noteTool("route", "pcb");
+      assert.equal(idleQueue.size, 1);
+      doc2.dispatch("pointerdown", { target: env.childCanvas, button: 0, pointerId: 4, clientX: 0, clientY: 0 });
+      doc2.dispatch("pointermove", { target: env.childCanvas, pointerId: 4, clientX: 30, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 2);
+      win2.dispatch("blur");
+      assert.equal(idleQueue.size, 1, "secondary win2 blur must NOT clear primary win1 prewarm timer");
+      assert.equal(Sensors.activeTimerCount(), 1, "only prewarm timer remains after win2 drag cancelled");
+
+      // Detaching docB drops win1 ref count 1 -> 0 and removes all listeners
+      mockHostDocuments.detach(docB);
+      assert.equal(env.win.listenerCount(), 0, "win1 listeners removed when last doc detaches (1 -> 0)");
+      mockHostDocuments.detach(doc2);
+      assert.equal(win2.listenerCount(), 0);
+      off();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 15. setClock() resets dragState so stale pointerup/pointermove after epoch switch is a no-op
+  // -------------------------------------------------------------------------
+  await test("15. setClock() resets dragState so post-switch pointerup/move emits nothing", () => {
+    const env = makeSensorEnv({ thresholds: { "precommit-drc": 80 } });
+    withGlobals({ WaffleAdaptive: env.fakeAdaptive }, () => {
+      Sensors.setClock(env.clock);
+      Sensors.attach(env.host, { doc: env.doc, win: env.win });
+
+      const events = [];
+      const off = Sensors.onDragPause(ev => events.push(ev), { consumer: "precommit-drc", fallbackMs: 80 });
+
+      // Start drag & let pause fire under old clock (t=1000..1080)
+      env.doc.dispatch("pointerdown", { target: env.canvas, button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 1, clientX: 30, clientY: 0 });
+      env.clock.advance(80);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].type, "pause");
+
+      // Switch to a brand new clock at an earlier epoch (t=100)
+      const nextClock = makeClock(100);
+      Sensors.setClock(nextClock);
+      assert.equal(Sensors.activeTimerCount(), 0);
+      assert.equal(env.clock.pendingCount(), 0);
+
+      // Stale pointermove & pointerup for old drag must be ignored completely
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 1, clientX: 60, clientY: 0 });
+      env.doc.dispatch("pointerup", { target: env.canvas, pointerId: 1, clientX: 60, clientY: 0 });
+      assert.equal(events.length, 1, "no reset/commit after setClock() cleared dragState");
+      assert.equal(env.timingRecords.length, 0, "no bogus drag.pause timing recorded across clock epochs");
+      assert.equal(Sensors.activeTimerCount(), 0);
+      assert.equal(nextClock.pendingCount(), 0);
+
+      // Fresh drag under nextClock works cleanly
+      env.doc.dispatch("pointerdown", { target: env.canvas, button: 0, pointerId: 2, clientX: 0, clientY: 0 });
+      env.doc.dispatch("pointermove", { target: env.canvas, pointerId: 2, clientX: 30, clientY: 0 });
+      assert.equal(Sensors.activeTimerCount(), 1);
+      nextClock.advance(80);
+      assert.equal(events.length, 2);
+      assert.equal(events[1].type, "pause");
+      nextClock.advance(25);
+      env.doc.dispatch("pointerup", { target: env.canvas, pointerId: 2, clientX: 30, clientY: 0 });
+      assert.equal(env.timingRecords.length, 1);
+      assert.equal(env.timingRecords[0].ms, 105);
+      off();
+    });
+  });
+
   console.log(`\nAll ${passed} adaptive-phase3-core tests passed.`);
 }
 

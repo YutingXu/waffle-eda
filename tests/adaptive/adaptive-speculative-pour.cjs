@@ -387,16 +387,18 @@ async function main() {
       // Warm up the mirror with a real committed refill.
       const r0 = await client.refill(doc, defs, project, journal, new Set(), {}, () => true);
       assert.deepEqual(r0.ids, [], "fresh board has 0 stale pours");
-      assert.equal(client.canSpeculate(doc, defs, project, journal), true, "mirror is warm and idle");
+      const meta0 = client.canSpeculate(doc, defs, project, journal);
+      assert.ok(meta0 && meta0.seq === 1 && Array.isArray(meta0.versions), "mirror is warm and idle with {seq, versions}");
+      assert.equal(client.sameVersions(meta0.versions, client.versionsFor(project, journal), doc), true, "exposed versionsFor/sameVersions match");
       assert.equal(changedCalled, 0, "canSpeculate never calls journal.changed()");
       assert.ok(mirrorDoc && mirrorProject, "captured worker mirror doc and project");
       assert.equal(Signals.projectOf(mirrorDoc), mirrorProject, "WaffleSignals attached to mirror project");
 
       // Strict canSpeculate checks: rejects mismatched defs / project / missing journal.
-      assert.equal(client.canSpeculate(doc), false, "canSpeculate rejects missing args");
-      assert.equal(client.canSpeculate(doc, new Map(), project, journal), false, "canSpeculate rejects mismatched defs");
-      assert.equal(client.canSpeculate(doc, defs, {...project}, journal), false, "canSpeculate rejects mismatched project");
-      assert.equal(client.canSpeculate(doc, defs, project, null), false, "canSpeculate rejects null journal");
+      assert.equal(client.canSpeculate(doc), null, "canSpeculate rejects missing args");
+      assert.equal(client.canSpeculate(doc, new Map(), project, journal), null, "canSpeculate rejects mismatched defs");
+      assert.equal(client.canSpeculate(doc, defs, {...project}, journal), null, "canSpeculate rejects mismatched project");
+      assert.equal(client.canSpeculate(doc, defs, project, null), null, "canSpeculate rejects null journal");
 
       // Empty overlay short-circuits immediately without posting to worker.
       const sentBeforeEmpty = w.sentToWorker.length;
@@ -516,7 +518,7 @@ async function main() {
 
       // Mirror and WaffleSignals must still be intact and usable for committed journal refill!
       assert.equal(Signals.projectOf(mirrorDoc), mirrorProject, "WaffleSignals.projectOf(doc) restored after error");
-      assert.equal(client.canSpeculate(doc, defs, project, journal), true, "mirror survived speculative error");
+      assert.ok(client.canSpeculate(doc, defs, project, journal), "mirror survived speculative error");
       const rAfter = await client.refill(doc, defs, project, journal, new Set(), {}, () => true);
       assert.equal(rAfter.transport.mode, "journal", "committed refill still uses warm journal mirror");
       assert.deepEqual(rAfter.ids, [], "committed board items were restored in finally");
@@ -524,6 +526,100 @@ async function main() {
       PP._internal.liveWorkerSteps = origSteps;
       client.close();
     }
+  });
+
+  await test("worker: acceptSpeculate keeps DRC mirror history, was, recordedChanges & orderedItemChanges accurate", async () => {
+    const {project, doc, defs, sigVia, pour} = makeBoard("DRCMirrorSpecAccept");
+    const posted = [];
+    const drcChecks = [];
+    let readerPos = null, readerKnown = new Set();
+
+    const env = Object.create(globalThis);
+    env.WaffleTranslatorWorkerModules = {"polygon-pour": []};
+    env.importScripts = () => {};
+    env.postMessage = msg => posted.push(cloneMsg(msg));
+    env.WaffleDRCWorker = {
+      async check(proj, mirrorDoc, mirrorDefs, req, changes) {
+        const j = changes.reader;
+        const seq = j.recordedChanges(mirrorDoc, null).seq;
+        const recCh = readerPos == null ? null : j.recordedChanges(mirrorDoc, readerPos);
+        const recSides = readerPos == null ? null : j.recordedSides(mirrorDoc, readerPos);
+        const ordered = readerPos == null ? undefined : j.orderedItemChanges(mirrorDoc, readerPos, id => readerKnown.has(id));
+        const viaNow = mirrorDoc.items.find(i => i.id === sigVia.id);
+        drcChecks.push({
+          id: req.id,
+          viaX: viaNow?.x,
+          changeIds: [...changes.ids].sort(),
+          wasX: changes.was.get(sigVia.id)?.x ?? null,
+          histIds: recCh?.ids ? [...recCh.ids].sort() : null,
+          histSeq: seq,
+          moved: readerPos != null && seq > readerPos,
+          sides: recSides?.sides ? recSides.sides.map(s => [s.item.id, s.was?.x ?? null, s.present ? s.item.x : null]).sort() : null,
+          ordered: ordered ? ordered.append.map(x => x.id) : null,
+          hasDrawing: !!mirrorDoc.pcbDrawing?.pours?.length
+        });
+        if (req.operation === "online") {
+          readerPos = seq;
+          readerKnown = new Set(mirrorDoc.items.map(x => x.id));
+        }
+        return {ok: true};
+      },
+      forget() {}
+    };
+
+    new Function("globalThis", "importScripts", workerSource)(env, () => {});
+    const send = data => env.onmessage({data: cloneMsg(data)});
+    const {documents, library, ...projFields} = project;
+    const {items, pcbDrawing, ...docFields} = doc;
+    const {pours, ...drawingFields} = pcbDrawing || {};
+    const ver = {seq: 1, floor: 0, outer: 0, meanders: 0, project: 0, parameters: 0, library: 0, pours: 1};
+
+    send({type: "reset", fields: projFields, board: project.documents.indexOf(doc)});
+    for (let i = 0; i < documents.length; i++) {
+      if (i === project.documents.indexOf(doc)) {
+        send({type: "document", index: i, fields: docFields, drawing: drawingFields});
+        send({type: "items", index: i, rows: items});
+        send({type: "copper", index: i, rows: pours || []});
+      } else {
+        const {items: oi, pcbDrawing: op, ...of} = documents[i];
+        send({type: "document", index: i, fields: of, drawing: null});
+        if (oi?.length) send({type: "items", index: i, rows: oi});
+      }
+    }
+    send({type: "definitions", rows: [...defs.values()]});
+    send({type: "drc", id: 1, operation: "online", incremental: true, from: 0, version: ver});
+    await until(() => drcChecks.length === 1, "initial DRC settled");
+    assert.equal(drcChecks[0].viaX, 10);
+
+    // Speculate without accepting -> MUST NOT touch committed mirror or DRC history!
+    send({type: "speculateRefill", id: 2, overlay: [{id: sigVia.id, item: {...sigVia, x: 24}}], known: [], failed: {}});
+    await until(() => posted.some(m => m.type === "result" && m.id === 2 && m.speculative === true), "unaccepted speculateRefill finished");
+    // Stale/wrong acceptSpeculate id is ignored.
+    send({type: "acceptSpeculate", id: 999});
+    send({type: "drc", id: 3, operation: "online", incremental: true, from: 1, version: ver});
+    await until(() => drcChecks.length === 2, "DRC after unaccepted speculation settled");
+    assert.equal(drcChecks[1].viaX, 10, "unaccepted speculation did NOT mutate mirror items");
+    assert.deepEqual(drcChecks[1].changeIds, [], "unaccepted speculation did NOT pollute changedItems");
+    assert.equal(drcChecks[1].moved, false, "unaccepted speculation did NOT advance DRC journal position");
+    assert.deepEqual(drcChecks[1].histIds, [], "unaccepted speculation recorded 0 journal history entries");
+
+    // Speculate AND acceptSpeculate -> MUST sync items, drawing, history, was, recordedChanges, recordedSides, orderedItemChanges!
+    send({type: "speculateRefill", id: 4, overlay: [{id: sigVia.id, item: {...sigVia, x: 22}}], known: [], failed: {}});
+    await until(() => posted.some(m => m.type === "result" && m.id === 4 && m.speculative === true), "accepted speculateRefill finished");
+    send({type: "acceptSpeculate", id: 4});
+    send({type: "drc", id: 5, operation: "online", incremental: true, from: 1, version: {...ver, pours: 2}});
+    await until(() => drcChecks.length === 3, "DRC after acceptSpeculate settled");
+
+    const after = drcChecks[2];
+    assert.equal(after.viaX, 22, "acceptSpeculate updated mirror item to x=22");
+    assert.deepEqual(after.changeIds, [sigVia.id], "acceptSpeculate recorded replaced id in changedItems");
+    assert.equal(after.wasX, 10, "acceptSpeculate preserved original pre-drag item in was");
+    assert.equal(after.moved, true, "acceptSpeculate advanced DRC journal position");
+    assert.deepEqual(after.histIds, [sigVia.id], "journal.recordedChanges reports accepted speculative item");
+    assert.deepEqual(after.sides, [[sigVia.id, 10, 22]], "journal.recordedSides reports old x=10 -> new x=22");
+    assert.deepEqual(after.ordered, [], "journal.orderedItemChanges preserves in-place item order");
+    assert.equal(after.hasDrawing, true, "acceptSpeculate committed speculative copper drawing");
+    assert.equal(posted.filter(m => m.error).length, 0, "zero worker errors");
   });
 
   // ---------------------------------------------------------------------------
@@ -544,7 +640,7 @@ async function main() {
       Undo.mark(project);
 
       // Cold client: never starts a worker.
-      assert.equal(client.canSpeculate(doc, defs, project, Undo), false);
+      assert.equal(client.canSpeculate(doc, defs, project, Undo), null);
       assert.equal(await client.speculate(doc, {overlay: [{id: sigVia.id, item: sigVia}], defs, project, journal: Undo}), null);
       assert.equal(created, 0, "speculate() never starts a worker when cold");
 
@@ -552,7 +648,7 @@ async function main() {
       const r0 = await client.refill(doc, defs, project, Undo, new Set(), {}, () => true);
       assert.equal(created, 1);
       assert.deepEqual(r0.ids, []);
-      assert.equal(client.canSpeculate(doc, defs, project, Undo), true);
+      assert.ok(client.canSpeculate(doc, defs, project, Undo));
 
       // Hold speculative reply so specActive is in-flight when a committed refill arrives!
       workerPort.setHoldSpecReply(true);
@@ -573,8 +669,8 @@ async function main() {
         "client sent {type:'cancel', id: specActive.id} before committed refill"
       );
 
-      // While committed refill is running, canSpeculate is false (busy mirror).
-      assert.equal(client.canSpeculate(doc, defs, project, Undo), false, "canSpeculate is false while active refill is running");
+      // While committed refill is running, canSpeculate is null (busy mirror).
+      assert.equal(client.canSpeculate(doc, defs, project, Undo), null, "canSpeculate is null while active refill is running");
       workerPort.setHoldSpecReply(false);
       const committed = await commitPromise;
       assert.equal(committed.transport.mode, "journal", "committed refill preserved warm journal mirror (mirror was NOT nulled!)");
@@ -596,11 +692,13 @@ async function main() {
       host.edit(() => { sigVia.x = 12; });
       await until(() => !PP.live.busy && h.workerPort !== null, "initial warm refill settles");
       const refillsBefore = h.workerPort.sentToWorker.filter(m => m.type === "refill").length;
+      const resetsBefore = h.workerPort.sentToWorker.filter(m => m.type === "reset").length;
       assert.equal(refillsBefore, 1, "warm-up performed 1 committed refill");
+      assert.equal(resetsBefore, 1, "warm-up performed 1 initial snapshot reset");
       assert.ok(!covered(doc, pour.id, 12, 15), "warmed copper clears (12,15)");
       assert.ok(covered(doc, pour.id, 24, 15), "warmed copper fills (24,15)");
 
-      // --- Drag #1: pause -> resolved speculation -> matching drop promotes ---
+      // --- Drag #1: pause -> resolved speculation -> matching drop promotes & syncs mirror via acceptSpeculate ---
       host.setDrag({kind: "move", before: {pos: 1}, items: [sigVia], lastDelta: [12, 0]}, [sigVia.id]);
       sigVia.x = 24;
       fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 1, pointerType: "mouse"});
@@ -625,7 +723,8 @@ async function main() {
       await until(() => !PP.live.busy, "post-drop live refill settles");
 
       const refillsAfter1 = h.workerPort.sentToWorker.filter(m => m.type === "refill").length;
-      assert.equal(refillsAfter1, refillsBefore, "PROMOTION: zero committed worker refill was sent after normal drop ('change' then 'move-end')!");
+      assert.equal(refillsAfter1, refillsBefore, "PROMOTION #1: zero committed worker refill was sent after normal drop");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "acceptSpeculate").length, 1, "PROMOTION #1 sent acceptSpeculate to sync worker mirror");
       assert.ok(covered(doc, pour.id, 12, 15), "promoted copper fills old via location (12,15)");
       assert.ok(!covered(doc, pour.id, 24, 15), "promoted copper clears new via location (24,15)");
       assert.deepEqual(PP.stale(doc, defs, {project}), [], "promoted copper matches committed board with 0 stale pours");
@@ -640,34 +739,62 @@ async function main() {
       assert.ok(timingDesc.includes("pour-refill"), "ThresholdController recorded pour-refill hit");
       assert.ok(timingDesc.includes("100% hit"), "ThresholdController shows 100% hit rate");
 
-      // --- Drag #2 back-to-back right after promotion: skips speculation cleanly -> commits & resyncs mirror ---
-      const specSentBeforeDrag2 = h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length;
-      const lateBeforeDrag2 = PP.live.speculativeStats().late;
+      // --- Drag #2 back-to-back right after Drag #1 promotion: speculates AND promotes on warm mirror with ZERO snapshot resend! ---
+      const specRepliesBeforeDrag2 = h.workerPort.sentFromWorker.filter(m => m.type === "result" && m.speculative === true).length;
       host.setDrag({kind: "move", before: {pos: 2}, items: [sigVia], lastDelta: [-8, 0]}, [sigVia.id]);
       sigVia.x = 16;
       fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 140, clientY: 100, pointerId: 2, pointerType: "mouse"});
       h.tick(20);
       fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 110, clientY: 100, pointerId: 2, pointerType: "mouse"});
       h.advance(200);
-      await wait(10);
-      assert.equal(
-        h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length,
-        specSentBeforeDrag2,
-        "Drag #2 right after promotion skips speculation cleanly (mirror out-of-sync)"
+      await until(
+        () => h.workerPort.sentFromWorker.filter(m => m.type === "result" && m.speculative === true).length > specRepliesBeforeDrag2,
+        "Drag #2 speculates immediately on warm mirror right after Drag #1 promotion"
       );
-      assert.equal(PP.live.speculativeStats().active, false);
-      // Commit Drag #2 -> runs committed refill & resyncs mirror!
+      await wait(10);
+      // Commit Drag #2 -> PROMOTES on warm mirror with ZERO committed refill and ZERO full-snapshot resend!
       fakeDoc.emit("pointerup", {target: canvas, clientX: 110, clientY: 100, pointerId: 2, pointerType: "mouse"});
       host.setDrag(null, []);
       host.edit(() => { sigVia.x = 16; });
       host.emit("move-end");
-      await until(() => !PP.live.busy, "Drag #2 committed refill settles & resyncs mirror");
-      assert.equal(PP.live.speculativeStats().late, lateBeforeDrag2, "unspeculatable Drag #2 did not falsely count late");
-      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "refill").length, refillsBefore + 1);
-      assert.ok(!covered(doc, pour.id, 16, 15), "Drag #2 committed refill cleared (16,15)");
-      assert.ok(covered(doc, pour.id, 24, 15), "Drag #2 committed refill filled (24,15)");
+      await until(() => !PP.live.busy, "Drag #2 promoted refill settles");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "refill").length, refillsBefore, "Drag #2 PROMOTED with ZERO committed refill!");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "reset").length, resetsBefore, "Drag #2 PROMOTED with ZERO full-snapshot resend!");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "acceptSpeculate").length, 2, "Drag #2 sent acceptSpeculate to keep mirror warm");
+      assert.equal(PP.live.speculativeStats().promotions, 2);
+      assert.ok(!covered(doc, pour.id, 16, 15), "Drag #2 promoted copper cleared (16,15)");
+      assert.ok(covered(doc, pour.id, 24, 15), "Drag #2 promoted copper filled old Drag #1 spot (24,15)");
+      assert.deepEqual(PP.stale(doc, defs, {project}), [], "Drag #2 promoted copper has 0 stale pours");
 
-      // --- Case B: Pending speculation at pointerup -> awaited & promoted ---
+      // --- Drag #2b: r.ids.length === 0 promotion (drag outside pour) still calls acceptSpeculate so mirror stays warm! ---
+      const farVia = {id: "v-far", kind: "via", x: 0.2, y: 0.2, net: "SIG", diameter: 0.3, drill: 0.15, layer: "Multi"};
+      host.edit(() => { doc.items.push(farVia); });
+      await until(() => !PP.live.busy, "adding farVia settles in journal mode");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "reset").length, resetsBefore, "journal edit after promoted drags needed ZERO snapshot reset!");
+      const specRepliesBeforeNoop = h.workerPort.sentFromWorker.filter(m => m.type === "result" && m.speculative === true).length;
+      const refillsBeforeNoop = h.workerPort.sentToWorker.filter(m => m.type === "refill").length;
+      const acceptsBeforeNoop = h.workerPort.sentToWorker.filter(m => m.type === "acceptSpeculate").length;
+      host.setDrag({kind: "move", before: {pos: 20}, items: [farVia], lastDelta: [0.1, 0]}, [farVia.id]);
+      farVia.x = 0.3;
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 50, clientY: 50, pointerId: 20, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 60, clientY: 50, pointerId: 20, pointerType: "mouse"});
+      h.advance(200);
+      await until(
+        () => h.workerPort.sentFromWorker.filter(m => m.type === "result" && m.speculative === true).length > specRepliesBeforeNoop,
+        "zero-stale-pour speculative solve finished"
+      );
+      await wait(10);
+      fakeDoc.emit("pointerup", {target: canvas, clientX: 60, clientY: 50, pointerId: 20, pointerType: "mouse"});
+      host.setDrag(null, []);
+      host.edit(() => { farVia.x = 0.3; });
+      host.emit("move-end");
+      await until(() => !PP.live.busy, "zero-stale-pour promotion settled");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "refill").length, refillsBeforeNoop, "r.ids.length === 0 promoted without committed refill");
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "acceptSpeculate").length, acceptsBeforeNoop + 1, "r.ids.length === 0 promotion STILL sent acceptSpeculate to keep mirror synced");
+
+      // --- Case B: Pending speculation at pointerup right after zero-stale promotion -> awaited & promoted ---
+      const specCountBeforeB = h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length;
       h.workerPort.setHoldSpecReply(true);
       host.setDrag({kind: "move", before: {pos: 3}, items: [sigVia], lastDelta: [10, 0]}, [sigVia.id]);
       sigVia.x = 26;
@@ -677,8 +804,8 @@ async function main() {
       h.advance(200);
 
       await until(
-        () => h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length === 2,
-        "second speculative refill posted while held"
+        () => h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length === specCountBeforeB + 1,
+        "pending speculative refill posted while held on warm mirror"
       );
       const refillsBeforePending = h.workerPort.sentToWorker.filter(m => m.type === "refill").length;
 
@@ -699,24 +826,22 @@ async function main() {
         refillsBeforePending,
         "early circuit breaker awaited pending speculation and promoted without a second worker refill"
       );
+      assert.equal(h.workerPort.sentToWorker.filter(m => m.type === "reset").length, resetsBefore, "still ZERO snapshot resends across consecutive promotions");
       assert.ok(!covered(doc, pour.id, 26, 15), "pending-promoted copper clears (26,15)");
-      assert.equal(PP.live.speculativeStats().promotions, 2);
+      assert.equal(PP.live.speculativeStats().promotions, 4);
 
-      // Re-warm mirror with a committed edit so mirror is in sync for next checks.
-      host.edit(() => { sigVia.x = 18; });
-      await until(() => !PP.live.busy, "rewarm settles");
-
-      // --- Case C: Moving after pause cancels speculation & records miss ---
+      // --- Case C: Moving after pause cancels speculation & records miss (mirror already warm!) ---
+      const specCountBeforeC = h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length;
       h.workerPort.setHoldSpecReply(true);
-      host.setDrag({kind: "move", before: {pos: 4}, items: [sigVia], lastDelta: [4, 0]}, [sigVia.id]);
+      host.setDrag({kind: "move", before: {pos: 4}, items: [sigVia], lastDelta: [-4, 0]}, [sigVia.id]);
       sigVia.x = 22;
       fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 4, pointerType: "mouse"});
       h.tick(20);
       fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 120, clientY: 100, pointerId: 4, pointerType: "mouse"});
       h.advance(200);
       await until(
-        () => h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length === 3,
-        "third speculative refill posted"
+        () => h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length === specCountBeforeC + 1,
+        "speculative refill posted before move cancel"
       );
       const missesBefore = PP.live.speculativeStats().misses;
       h.tick(20);
@@ -727,21 +852,21 @@ async function main() {
       assert.equal(PP.live.speculativeStats().active, false);
       assert.equal(PP.live.speculativeStats().hasBoardRef, false);
 
-      sigVia.x = 18;
+      sigVia.x = 26;
       fakeDoc.emit("pointercancel", {pointerId: 4});
       host.setDrag(null, []);
 
-      // --- Case D: Releasing BEFORE pause threshold records "late" (only when eligible, never for reroute) ---
+      // --- Case D: Releasing BEFORE pause threshold records "late" (only when eligible; never for reroute, zero-delta, or >64 items) ---
       const lateBefore = PP.live.speculativeStats().late;
       host.setDrag({kind: "move", before: {pos: 5}, items: [sigVia], lastDelta: [2, 0]}, [sigVia.id]);
-      sigVia.x = 20;
+      sigVia.x = 28;
       fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 5, pointerType: "mouse"});
       h.tick(20);
       fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 130, clientY: 100, pointerId: 5, pointerType: "mouse"});
       h.tick(15);
       fakeDoc.emit("pointerup", {target: canvas, clientX: 130, clientY: 100, pointerId: 5, pointerType: "mouse"});
       host.setDrag(null, []);
-      sigVia.x = 18;
+      sigVia.x = 26;
       assert.equal(PP.live.speculativeStats().late, lateBefore + 1, "releasing before pause threshold recorded late");
 
       // Reroute drag releasing early must NOT record "late".
@@ -754,30 +879,67 @@ async function main() {
       host.setDrag(null, []);
       assert.equal(PP.live.speculativeStats().late, lateBefore + 1, "reroute drag did NOT record late");
 
-      // --- Case F: WafflePower.idle() === true skips speculation ---
+      // Quick zero-delta drag releasing early must NOT record "late".
+      host.setDrag({kind: "move", before: {pos: 61}, items: [sigVia], lastDelta: [0, 0]}, [sigVia.id]);
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 61, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 130, clientY: 100, pointerId: 61, pointerType: "mouse"});
+      h.tick(15);
+      fakeDoc.emit("pointerup", {target: canvas, clientX: 130, clientY: 100, pointerId: 61, pointerType: "mouse"});
+      host.setDrag(null, []);
+      assert.equal(PP.live.speculativeStats().late, lateBefore + 1, "zero-delta drag did NOT record late");
+
+      // Quick >64-item drag releasing early must NOT record "late".
+      const bigItems = Array.from({length: 65}, (_, i) => ({id: "big-" + i, kind: "via", x: 2 + (i % 10), y: 2 + Math.floor(i / 10), net: "SIG", diameter: 0.4, drill: 0.2, layer: "Multi"}));
+      host.setDrag({kind: "move", before: {pos: 62}, items: bigItems, lastDelta: [1, 0]}, bigItems.map(x => x.id));
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 62, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 130, clientY: 100, pointerId: 62, pointerType: "mouse"});
+      h.tick(15);
+      fakeDoc.emit("pointerup", {target: canvas, clientX: 130, clientY: 100, pointerId: 62, pointerType: "mouse"});
+      host.setDrag(null, []);
+      assert.equal(PP.live.speculativeStats().late, lateBefore + 1, "quick >64-item drag did NOT record late");
+
+      // --- Case F: WafflePower.idle() === true skips speculation (both sensors timer gate & onDragPause gate) ---
       h.setPowerIdle(true);
       const specCountBeforeIdle = h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length;
       const skippedPowerBefore = PP.live.speculativeStats().skippedPower;
       host.setDrag({kind: "move", before: {pos: 7}, items: [sigVia], lastDelta: [-5, 0]}, [sigVia.id]);
-      sigVia.x = 25;
+      sigVia.x = 21;
       fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 7, pointerType: "mouse"});
       h.tick(20);
       fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 140, clientY: 100, pointerId: 7, pointerType: "mouse"});
+      assert.equal(Sensors.activeTimerCount(), 0, "Sensors arms 0 pause timers when already power-idle");
       h.advance(200);
       await wait(10);
       assert.equal(
         h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length,
         specCountBeforeIdle,
-        "WafflePower.idle() === true skips speculation"
+        "WafflePower.idle() === true before pointermove skips speculation"
       );
-      assert.equal(PP.live.speculativeStats().skippedPower, skippedPowerBefore + 1);
       fakeDoc.emit("pointercancel", {pointerId: 7});
       host.setDrag(null, []);
-      sigVia.x = 18;
+      h.setPowerIdle(false);
+      // Now enter power-idle AFTER pointermove armed the pause timer: onDragPause gate catches it too.
+      host.setDrag({kind: "move", before: {pos: 71}, items: [sigVia], lastDelta: [-5, 0]}, [sigVia.id]);
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 71, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 140, clientY: 100, pointerId: 71, pointerType: "mouse"});
+      h.setPowerIdle(true);
+      h.advance(200);
+      await wait(10);
+      assert.equal(
+        h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length,
+        specCountBeforeIdle,
+        "WafflePower.idle() === true at pause fire skips speculation"
+      );
+      assert.equal(PP.live.speculativeStats().skippedPower, skippedPowerBefore + 1);
+      fakeDoc.emit("pointercancel", {pointerId: 71});
+      host.setDrag(null, []);
+      sigVia.x = 26;
       h.setPowerIdle(false);
 
       // --- Case G: Overlay > 64 items skips speculation ---
-      const bigItems = Array.from({length: 65}, (_, i) => ({id: "big-" + i, kind: "via", x: 2 + (i % 10), y: 2 + Math.floor(i / 10), net: "SIG", diameter: 0.4, drill: 0.2, layer: "Multi"}));
       host.setDrag({kind: "move", before: {pos: 8}, items: bigItems, lastDelta: [1, 0]}, bigItems.map(x => x.id));
       fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 8, pointerType: "mouse"});
       h.tick(20);
@@ -992,6 +1154,7 @@ async function main() {
       assert.equal(PP.live.speculativeStats().active, true, "specState active before zero-delta drop");
 
       // Simulate editor.js finalizeDrag when UNDO.unchanged is true: NO "change" emitted, only "move-end"!
+      const missesBeforeZero = PP.live.speculativeStats().misses;
       fakeDoc.emit("pointerup", {target: canvas, clientX: 140, clientY: 100, pointerId: 40, pointerType: "mouse"});
       sigVia.x = 12;
       host.setDrag(null, []);
@@ -999,10 +1162,31 @@ async function main() {
 
       assert.equal(PP.live.speculativeStats().active, false, "zero-delta move-end cleared specState");
       assert.equal(PP.live.speculativeStats().hasBoardRef, false, "zero-delta move-end dropped board ref");
+      assert.equal(PP.live.speculativeStats().misses, missesBeforeZero + 1, "zero-delta move-end on PENDING speculation recorded miss");
       assert.ok(
         h.workerPort.sentToWorker.some(m => m.type === "cancel" && m.id === zeroReqId),
         "zero-delta move-end cancelled worker speculation"
       );
+      h.workerPort.releaseHeldSpec();
+      await wait(10);
+
+      // Part A2: Escape cancel on a PENDING speculation (firing move-end BEFORE sensors' keydown Escape) records exactly 1 miss!
+      const specCountBeforeEsc = h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length;
+      h.workerPort.setHoldSpecReply(true);
+      host.setDrag({kind: "move", before: {pos: 101}, items: [sigVia], lastDelta: [8, 0]}, [sigVia.id]);
+      sigVia.x = 20;
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 401, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 130, clientY: 100, pointerId: 401, pointerType: "mouse"});
+      h.advance(200);
+      await until(() => h.workerPort.sentToWorker.filter(m => m.type === "speculateRefill").length === specCountBeforeEsc + 1, "escape speculateRefill posted");
+      const missesBeforeEsc = PP.live.speculativeStats().misses;
+      sigVia.x = 12;
+      host.setDrag(null, []);
+      host.emit("move-end");
+      fakeDoc.emit("keydown", {key: "Escape"});
+      assert.equal(PP.live.speculativeStats().misses, missesBeforeEsc + 1, "Escape / move-end on pending speculation recorded exactly 1 miss");
+      assert.equal(PP.live.speculativeStats().active, false);
       h.workerPort.releaseHeldSpec();
       await wait(10);
 
@@ -1050,8 +1234,8 @@ async function main() {
 
     globalThis.WaffleAdaptiveSensors = undefined;
     globalThis.addEventListener = (type, fn, opts) => {
-      if (!winListeners.has(type)) winListeners.set(type, new Set());
-      winListeners.get(type).add(fn);
+      if (!winListeners.has(type)) winListeners.set(type, new Map());
+      winListeners.get(type).set(fn, opts);
       lastOpts = opts;
     };
     globalThis.removeEventListener = (type, fn) => winListeners.get(type)?.delete(fn);
@@ -1078,7 +1262,10 @@ async function main() {
           return () => { unsubscribed++; };
         }
       };
-      for (const fn of [...(winListeners.get("waffle-adaptive-sensors-ready") || [])]) fn();
+      for (const [fn, opts] of [...(winListeners.get("waffle-adaptive-sensors-ready") || [])]) {
+        if (opts?.once) winListeners.get("waffle-adaptive-sensors-ready").delete(fn);
+        fn();
+      }
       assert.equal(subscribed, 1, "bound to onDragPause when waffle-adaptive-sensors-ready fired");
       assert.equal(winListeners.get("waffle-adaptive-sensors-ready")?.size || 0, 0, "removed waffle-adaptive-sensors-ready listener after binding");
 

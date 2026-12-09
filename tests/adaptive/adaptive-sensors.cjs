@@ -475,6 +475,8 @@ test("3. onDragPause fires once at threshold, resets on move, cancels on up/canc
   assert.equal(env.clock.pendingCount(), 0);
   env.clock.advance(500);
   assert.equal(events.length, 0);
+  env.doc.hidden = false;
+  env.doc.visibilityState = "visible";
 
   // Cancel on host move-end (e.g., Escape key cancels drag without pointercancel)
   events.length = 0;
@@ -486,8 +488,6 @@ test("3. onDragPause fires once at threshold, resets on move, cancels on up/canc
   assert.equal(env.clock.pendingCount(), 0);
 
   // Clamp check: estimateMs below 40 -> 40; above 1200 -> 1200 (on a fresh drag since thresholdMs is cached per drag)
-  env.doc.hidden = false;
-  env.doc.visibilityState = "visible";
   env.setEstimateMs(10);
   env.doc.dispatch("pointerdown", {target: env.canvas, button: 0, pointerId: 6, clientX: 0, clientY: 0});
   env.doc.dispatch("pointermove", {target: env.canvas, pointerId: 6, clientX: 20, clientY: 0});

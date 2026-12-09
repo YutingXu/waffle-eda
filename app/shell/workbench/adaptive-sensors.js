@@ -48,6 +48,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
   let isAttached = false;
   let cleanups = [];
   const docCleanups = new Map();
+  const winListeners = new Map(); // Map<win, { count, cleanup }>
 
   // Tracked one-shot handles (pause timeout + idle prewarm); MUST be 0 when idle
   const armedTimers = new Set();
@@ -139,26 +140,34 @@ globalThis.WaffleAdaptiveSensors = (() => {
     return false;
   }
 
-  function clearPauseTimer() {
-    if (!pauseTimer) return;
-    const token = pauseTimer;
-    pauseTimer = null;
+  const isDocHidden = doc => Boolean(doc?.hidden || doc?.visibilityState === "hidden");
+  const canArmTimers = doc => !globalThis.WafflePower?.idle?.() && !isDocHidden(doc);
+
+  function cancelToken(token, cancelFn) {
     token.cancelled = true;
     armedTimers.delete(token);
-    if (token.id !== null && token.id !== undefined) {
-      try { cancelTimeout(token.id); } catch { /* already cleared */ }
+    if (token.id != null) {
+      try { cancelFn(token.id); } catch { /* already cleared */ }
     }
   }
 
+  function clearPauseTimer() {
+    if (pauseTimer) { const tok = pauseTimer; pauseTimer = null; cancelToken(tok, cancelTimeout); }
+  }
+
   function clearPrewarmTimer() {
-    if (!prewarmToken) return;
-    const token = prewarmToken;
-    prewarmToken = null;
-    token.cancelled = true;
-    armedTimers.delete(token);
-    if (token.id !== null && token.id !== undefined) {
-      try { globalThis.WaffleIdle?.cancel?.(token.id); } catch { /* already cleared */ }
-    }
+    if (prewarmToken) { const tok = prewarmToken; prewarmToken = null; cancelToken(tok, id => globalThis.WaffleIdle?.cancel?.(id)); }
+  }
+
+  function dragEvent(state, dragKind, extra) {
+    return {
+      ...extra,
+      tool: state.tool,
+      docKind: state.docKind,
+      dragKind,
+      pointerType: state.pointerType,
+      pointerId: state.pointerId,
+    };
   }
 
   function notifyConsumer(consumer, payload, activeState) {
@@ -174,15 +183,9 @@ globalThis.WaffleAdaptiveSensors = (() => {
 
   function estimateDragPauseMs(tool, pointerType, consumer, fallbackMs) {
     const fb = Number.isFinite(fallbackMs) ? fallbackMs : PAUSE_FALLBACK_MS;
-    const est = globalThis.WaffleAdaptive?.timing?.estimate?.("drag.pause", {
-      tool,
-      pointerType,
-      consumer,
-      fallbackMs: fb,
-    });
+    const est = globalThis.WaffleAdaptive?.timing?.estimate?.("drag.pause", { tool, pointerType, consumer, fallbackMs: fb });
     const raw = typeof est === "number" ? est : est?.ms;
-    const ms = Number.isFinite(raw) ? raw : fb;
-    return Math.max(PAUSE_MIN_MS, Math.min(PAUSE_MAX_MS, Math.round(ms)));
+    return Math.max(PAUSE_MIN_MS, Math.min(PAUSE_MAX_MS, Math.round(Number.isFinite(raw) ? raw : fb)));
   }
 
   function armNextPauseTimer(state, currentNow) {
@@ -231,21 +234,16 @@ globalThis.WaffleAdaptiveSensors = (() => {
       if (rec.fired) continue;
       rec.fired = true;
       rec.firedAt = t;
-      notifyConsumer(consumer, {
+      notifyConsumer(consumer, dragEvent(state, dragKind, {
         type: "pause",
         consumer,
-        tool: state.tool,
-        docKind: state.docKind,
-        dragKind,
-        pointerType: state.pointerType,
-        pointerId: state.pointerId,
         thresholdMs: rec.ms,
         elapsedMs,
-      }, state);
+      }), state);
       if (dragState !== state || !isAttached) return;
     }
 
-    if (dragState === state && isAttached && dragPauseListeners.size > 0) {
+    if (dragState === state && isAttached && dragPauseListeners.size > 0 && canArmTimers(state.doc)) {
       armNextPauseTimer(state, now());
     }
   }
@@ -278,17 +276,12 @@ globalThis.WaffleAdaptiveSensors = (() => {
     for (const [consumer, rec] of state.thresholds) {
       if (!rec.fired) continue;
       if (!isAttached) return;
-      notifyConsumer(consumer, {
+      notifyConsumer(consumer, dragEvent(state, dragKind, {
         type: "cancel",
         outcome: "miss",
         reason,
         consumer,
-        tool: state.tool,
-        docKind: state.docKind,
-        dragKind,
-        pointerType: state.pointerType,
-        pointerId: state.pointerId,
-      });
+      }));
     }
   }
 
@@ -358,7 +351,8 @@ globalThis.WaffleAdaptiveSensors = (() => {
   // Passive DOM pointer & lifecycle handlers
   function onPointerDown(event, doc) {
     if (!event) return;
-    if (event.pointerType) lastPType = normalizePointerType(event.pointerType);
+    const pointerType = normalizePointerType(event.pointerType);
+    if (event.pointerType) lastPType = pointerType;
     if (event.button != null && event.button !== 0) return;
     if (!isDesignCanvas(event.target)) return;
     if (dragState) cancelDrag("restart");
@@ -366,7 +360,6 @@ globalThis.WaffleAdaptiveSensors = (() => {
     const t = now();
     const x = Number.isFinite(event.clientX) ? event.clientX : 0;
     const y = Number.isFinite(event.clientY) ? event.clientY : 0;
-    const pointerType = normalizePointerType(event.pointerType);
     lastPType = pointerType;
     dragState = {
       pointerId: event.pointerId ?? 0,
@@ -411,50 +404,35 @@ globalThis.WaffleAdaptiveSensors = (() => {
     }
 
     if (dragState.thresholds) {
-      let anyFired = false;
-      for (const rec of dragState.thresholds.values()) {
-        if (rec.fired) { anyFired = true; break; }
-      }
-      if (anyFired) {
-        const state = dragState;
-        const dragKind = host?.drag?.()?.kind || "move";
-        const toReset = [];
-        for (const [consumer, rec] of state.thresholds) {
-          if (rec.fired) {
-            rec.fired = false;
-            rec.firedAt = 0;
-            toReset.push(consumer);
-          }
+      const state = dragState;
+      const toReset = [];
+      for (const [consumer, rec] of state.thresholds) {
+        if (rec.fired) {
+          rec.fired = false;
+          rec.firedAt = 0;
+          toReset.push(consumer);
         }
+      }
+      if (toReset.length) {
+        const dragKind = host?.drag?.()?.kind || "move";
         for (let i = 0; i < toReset.length; i++) {
-          const consumer = toReset[i];
-          notifyConsumer(consumer, {
-            type: "reset",
-            outcome: "miss",
-            consumer,
-            tool: state.tool,
-            docKind: state.docKind,
-            dragKind,
-            pointerType: state.pointerType,
-            pointerId: state.pointerId,
-          }, state);
+          notifyConsumer(toReset[i], dragEvent(state, dragKind, { type: "reset", outcome: "miss", consumer: toReset[i] }), state);
           if (dragState !== state || !isAttached) return;
         }
         isHostDragging = isRealMoveDrag(host);
       }
     }
 
-    // Zero-timer guarantee: NEVER arm a timer unless a subscriber exists AND a host drag is active.
-    if (dragPauseListeners.size > 0 && isHostDragging) {
+    // Zero-timer guarantee: NEVER arm a timer unless a subscriber exists, a host drag is active, and power/doc are active.
+    if (dragPauseListeners.size > 0 && isHostDragging && canArmTimers(dragState.doc)) {
       if (!dragState.thresholds) {
-        const thresholds = new Map();
+        dragState.thresholds = new Map();
         for (const entry of dragPauseListeners) {
-          if (!thresholds.has(entry.consumer)) {
+          if (!dragState.thresholds.has(entry.consumer)) {
             const ms = estimateDragPauseMs(dragState.tool, dragState.pointerType, entry.consumer, entry.fallbackMs);
-            thresholds.set(entry.consumer, { ms, fired: false, firedAt: 0 });
+            dragState.thresholds.set(entry.consumer, { ms, fired: false, firedAt: 0 });
           }
         }
-        dragState.thresholds = thresholds;
       }
       armNextPauseTimer(dragState, t);
     } else {
@@ -483,34 +461,15 @@ globalThis.WaffleAdaptiveSensors = (() => {
       const dragKind = host?.drag?.()?.kind || "move";
       for (const [consumer, rec] of state.thresholds) {
         if (!isAttached) return;
-        if (rec.fired) {
-          notifyConsumer(consumer, {
+        if (rec.fired || state.hostDrag) {
+          notifyConsumer(consumer, dragEvent(state, dragKind, {
             type: "commit",
-            outcome: "hit",
+            outcome: rec.fired ? "hit" : "late",
             consumer,
             pauseMs,
-            leadMs: Math.max(0, t - rec.firedAt),
+            leadMs: rec.fired ? Math.max(0, t - rec.firedAt) : 0,
             thresholdMs: rec.ms,
-            tool: state.tool,
-            docKind: state.docKind,
-            dragKind,
-            pointerType: state.pointerType,
-            pointerId: state.pointerId,
-          });
-        } else if (state.hostDrag && rec.ms > 0) {
-          notifyConsumer(consumer, {
-            type: "commit",
-            outcome: "late",
-            consumer,
-            pauseMs,
-            leadMs: 0,
-            thresholdMs: rec.ms,
-            tool: state.tool,
-            docKind: state.docKind,
-            dragKind,
-            pointerType: state.pointerType,
-            pointerId: state.pointerId,
-          });
+          }));
         }
       }
     }
@@ -522,29 +481,20 @@ globalThis.WaffleAdaptiveSensors = (() => {
     cancelDrag(event?.type || "pointercancel");
   }
 
-  function onWindowBlur() {
-    cancelDrag("blur");
-    clearPrewarmTimer();
-  }
-
-  function onPageHide() {
-    cancelDrag("pagehide");
-    clearPrewarmTimer();
+  function handleWindowEvent(win, reason) {
+    if (!dragState || !dragState.doc || (dragState.doc.defaultView || docCleanups.get(dragState.doc)?.win || attachedWin || dragState.doc) === win) {
+      cancelDrag(reason);
+    }
+    if (win === (attachedWin || attachedDoc)) clearPrewarmTimer();
   }
 
   // Tool & document transitions + one-shot idle pre-warming
   function extractPredictedStates(raw) {
     if (!raw) return [];
-    const list = Array.isArray(raw) ? raw : [raw];
     const out = [];
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i];
-      if (typeof item === "string" && item) {
-        out.push(item);
-      } else if (item && typeof item === "object") {
-        const st = item.state || item.next || item.to || item.key || "";
-        if (typeof st === "string" && st) out.push(st);
-      }
+    for (const item of Array.isArray(raw) ? raw : [raw]) {
+      const st = typeof item === "string" ? item : (item?.to || item?.state);
+      if (typeof st === "string" && st) out.push(st);
     }
     return out;
   }
@@ -552,9 +502,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
   function maybePrewarm(state) {
     if (!isAttached || !state) return;
     const A = globalThis.WaffleAdaptive;
-    if (!A?.enabled?.("prewarm")) return;
-    if (globalThis.WafflePower?.idle?.()) return;
-    if (attachedDoc?.hidden || attachedDoc?.visibilityState === "hidden") return;
+    if (!A?.enabled?.("prewarm") || !canArmTimers(attachedDoc)) return;
     const L = globalThis.WaffleLazy;
     const I = globalThis.WaffleIdle;
     if (!L?.prefetch || !I?.idle) return;
@@ -588,9 +536,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
       armedTimers.delete(token);
       if (prewarmToken === token) prewarmToken = null;
       if (token.cancelled || !isAttached) return;
-      if (!globalThis.WaffleAdaptive?.enabled?.("prewarm")) return;
-      if (globalThis.WafflePower?.idle?.()) return;
-      if (attachedDoc?.hidden || attachedDoc?.visibilityState === "hidden") return;
+      if (!globalThis.WaffleAdaptive?.enabled?.("prewarm") || !canArmTimers(attachedDoc)) return;
       const lazy = globalThis.WaffleLazy;
       if (!lazy?.prefetch) return;
       const stillMissing = batch.filter(name => !lazy.has?.(name) && !lazy.pending?.(name));
@@ -667,7 +613,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
     const fallbackMs = Number.isFinite(opts?.fallbackMs) ? opts.fallbackMs : PAUSE_FALLBACK_MS;
     const entry = { fn: listener, consumer, fallbackMs };
     dragPauseListeners.add(entry);
-    if (isAttached && dragState && dragState.moved && dragState.hostDrag && isRealMoveDrag(host)) {
+    if (isAttached && dragState && dragState.moved && dragState.hostDrag && isRealMoveDrag(host) && canArmTimers(dragState.doc)) {
       if (!dragState.thresholds) dragState.thresholds = new Map();
       if (!dragState.thresholds.has(consumer)) {
         const ms = estimateDragPauseMs(dragState.tool, dragState.pointerType, consumer, fallbackMs);
@@ -689,56 +635,80 @@ globalThis.WaffleAdaptiveSensors = (() => {
         }
         if (!stillUsed) {
           dragState.thresholds.delete(consumer);
-          if (pauseTimer) armNextPauseTimer(dragState, now());
+          if (pauseTimer) {
+            if (canArmTimers(dragState.doc)) armNextPauseTimer(dragState, now());
+            else clearPauseTimer();
+          }
         }
       }
     };
   }
 
+  function addListener(target, type, handler, capture, list) {
+    if (!target?.addEventListener) return;
+    target.addEventListener(type, handler, capture ? { capture: true, passive: true } : { passive: true });
+    list.push(() => {
+      try { target.removeEventListener(type, handler, Boolean(capture)); } catch { /* detached */ }
+    });
+  }
+
+  function runCleanups(list) {
+    for (let i = 0; i < list.length; i++) {
+      try { list[i](); } catch { /* ignore */ }
+    }
+  }
+
+  function retainWindow(win) {
+    if (!win?.addEventListener) return null;
+    const existing = winListeners.get(win);
+    if (existing) {
+      existing.count++;
+      return win;
+    }
+    const list = [];
+    addListener(win, "blur", () => handleWindowEvent(win, "blur"), false, list);
+    addListener(win, "pagehide", () => handleWindowEvent(win, "pagehide"), false, list);
+    winListeners.set(win, { count: 1, cleanup: () => runCleanups(list) });
+    return win;
+  }
+
+  function releaseWindow(win) {
+    if (!win) return;
+    const rec = winListeners.get(win);
+    if (!rec) return;
+    if (--rec.count <= 0) {
+      winListeners.delete(win);
+      rec.cleanup();
+    }
+  }
+
   function attachDocument(doc, winOverride) {
     if (!doc || docCleanups.has(doc)) return;
     const localCleanups = [];
-    const add = (target, type, handler, capture) => {
-      if (!target?.addEventListener) return;
-      const listenerOpts = capture ? {capture: true, passive: true} : {passive: true};
-      target.addEventListener(type, handler, listenerOpts);
-      localCleanups.push(() => {
-        try { target.removeEventListener(type, handler, capture ? true : false); } catch { /* detached */ }
-      });
-    };
     const isMainDoc = doc === attachedDoc;
     const visHandler = () => {
-      if (doc.hidden || doc.visibilityState === "hidden") {
+      if (isDocHidden(doc)) {
         if (!dragState || !dragState.doc || dragState.doc === doc) cancelDrag("hidden");
         if (doc === attachedDoc) clearPrewarmTimer();
       }
     };
     const pointerDownHandler = ev => onPointerDown(ev, doc);
 
-    add(doc, "pointerdown", pointerDownHandler, true);
-    add(doc, "pointermove", onPointerMove, true);
-    add(doc, "pointerup", onPointerUp, true);
-    add(doc, "pointercancel", onPointerCancel, true);
-    add(doc, "lostpointercapture", onPointerCancel, true);
-    add(doc, "visibilitychange", visHandler, false);
+    addListener(doc, "pointerdown", pointerDownHandler, true, localCleanups);
+    addListener(doc, "pointermove", onPointerMove, true, localCleanups);
+    addListener(doc, "pointerup", onPointerUp, true, localCleanups);
+    addListener(doc, "pointercancel", onPointerCancel, true, localCleanups);
+    addListener(doc, "lostpointercapture", onPointerCancel, true, localCleanups);
+    addListener(doc, "visibilitychange", visHandler, false, localCleanups);
 
     const win = winOverride || doc.defaultView || (isMainDoc && typeof globalThis.addEventListener === "function" ? globalThis : null);
-    if (win && win !== doc) {
-      if (isMainDoc || win !== attachedWin) {
-        add(win, "blur", onWindowBlur, false);
-        add(win, "pagehide", onPageHide, false);
-      }
-    } else if (isMainDoc) {
-      add(doc, "blur", onWindowBlur, false);
-      add(doc, "pagehide", onPageHide, false);
-    }
+    const winTarget = retainWindow(win && win !== doc ? win : (isMainDoc ? doc : null));
 
     docCleanups.set(doc, {
       win: win || null,
       cleanup: () => {
-        for (let i = 0; i < localCleanups.length; i++) {
-          try { localCleanups[i](); } catch { /* ignore */ }
-        }
+        runCleanups(localCleanups);
+        releaseWindow(winTarget);
       },
     });
   }
@@ -759,11 +729,13 @@ globalThis.WaffleAdaptiveSensors = (() => {
       try { rec.cleanup(); } catch { /* ignore */ }
     }
     docCleanups.clear();
+    for (const rec of [...winListeners.values()]) {
+      try { rec.cleanup(); } catch { /* ignore */ }
+    }
+    winListeners.clear();
     const list = cleanups;
     cleanups = [];
-    for (let i = 0; i < list.length; i++) {
-      try { list[i](); } catch { /* ignore */ }
-    }
+    runCleanups(list);
     host = null;
     attachedDoc = null;
     attachedWin = null;
@@ -861,19 +833,10 @@ globalThis.WaffleAdaptiveSensors = (() => {
   function setClock(fnOrObj) {
     clearPauseTimer();
     clearPrewarmTimer();
-    if (typeof fnOrObj === "function") {
-      clockFn = fnOrObj;
-      timeoutFn = null;
-      clearTimeoutFn = null;
-    } else if (fnOrObj && typeof fnOrObj === "object") {
-      clockFn = typeof fnOrObj.now === "function" ? fnOrObj.now : null;
-      timeoutFn = typeof fnOrObj.setTimeout === "function" ? fnOrObj.setTimeout : null;
-      clearTimeoutFn = typeof fnOrObj.clearTimeout === "function" ? fnOrObj.clearTimeout : null;
-    } else {
-      clockFn = null;
-      timeoutFn = null;
-      clearTimeoutFn = null;
-    }
+    dragState = null;
+    clockFn = typeof fnOrObj === "function" ? fnOrObj : (typeof fnOrObj?.now === "function" ? fnOrObj.now : null);
+    timeoutFn = typeof fnOrObj?.setTimeout === "function" ? fnOrObj.setTimeout : null;
+    clearTimeoutFn = typeof fnOrObj?.clearTimeout === "function" ? fnOrObj.clearTimeout : null;
     ringHead = 0;
     ringCount = 0;
     lastMoveTs = 0;
@@ -923,12 +886,9 @@ globalThis.WaffleAdaptiveSensors = (() => {
   });
 })();
 try {
-  if (typeof globalThis.dispatchEvent === "function") {
-    if (typeof globalThis.Event === "function") {
-      globalThis.dispatchEvent(new globalThis.Event("waffle-adaptive-sensors-ready"));
-    } else if (typeof globalThis.CustomEvent === "function") {
-      globalThis.dispatchEvent(new globalThis.CustomEvent("waffle-adaptive-sensors-ready"));
-    }
+  const Ev = globalThis.Event || globalThis.CustomEvent;
+  if (typeof globalThis.dispatchEvent === "function" && typeof Ev === "function") {
+    globalThis.dispatchEvent(new Ev("waffle-adaptive-sensors-ready"));
   }
 } catch {}
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAdaptiveSensors;

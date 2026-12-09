@@ -9857,7 +9857,7 @@ globalThis.WafflePolygonPour=(()=>{
   const waitingReader=doc=>storedReads.get(doc)?.wait;
   // Speculative exact pour refill on drag pause (WaffleAdaptive + WaffleAdaptiveSensors).
   const SPEC_MAX_OVERLAY=64;
-  function emptySpecState(){return {handle:null,signature:"",revKey:"",board:null,project:null,defs:null,baseRev:null,baseSeq:null,versions:null,itemCount:0,pours:null,pourSignatures:null,sourcePourSignature:undefined,unverified:undefined,rulesHash:"",failuresHash:"",ids:null,idSet:null,startedAt:0,recorded:false};}
+  function emptySpecState(){return {handle:null,signature:"",revKey:"",board:null,project:null,defs:null,baseRev:null,baseSeq:null,versions:null,itemCount:0,pours:null,pourSignatures:null,sourcePourSignature:undefined,unverified:undefined,rulesHash:"",failuresHash:"",idSet:null,startedAt:0,recorded:false};}
   let specState=emptySpecState();
   const specStats={started:0,hits:0,misses:0,late:0,promotions:0,skippedPower:0};
   function resetSpecStats(){specStats.started=0;specStats.hits=0;specStats.misses=0;specStats.late=0;specStats.promotions=0;specStats.skippedPower=0;}
@@ -9883,23 +9883,6 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return h.hex();
   }
-  function snapshotVersions(project,journal){
-    if(!project||!Array.isArray(project.documents)||typeof journal?.projectDocumentVersions!=="function")return null;
-    const list=journal.projectDocumentVersions(project,true);
-    if(!Array.isArray(list)||list.length!==project.documents.length)return null;
-    return project.documents.map((d,k)=>[d,list[k]]);
-  }
-  function sameSpecVersions(a,b,doc){
-    if(!a||!b||a.length!==b.length)return false;
-    for(let k=0;k<a.length;k++){
-      const [d,v]=a[k],[next,x]=b[k];
-      if(d!==next||!v||!x)return false;
-      if(v.floor!==x.floor||v.outer!==x.outer||v.pours!==x.pours||
-        v.project!==x.project||v.library!==x.library||v.parameters!==x.parameters)return false;
-      if(d!==doc&&v.items!==x.items)return false;
-    }
-    return true;
-  }
   const hasActivePours=doc=>doc?.kind==="pcb"&&polygons(doc).length>0;
   function collectDragOverlay(H,doc){
     const drag=H?.drag?.();
@@ -9908,8 +9891,6 @@ globalThis.WafflePolygonPour=(()=>{
     if(Array.isArray(drag.lastDelta)&&!drag.lastDelta[0]&&!drag.lastDelta[1])return null;
     const items=doc?.items;
     if(!Array.isArray(items)||!items.length)return null;
-    const byId=new Map();
-    for(let i=0;i<items.length;i++)if(items[i]?.id!=null)byId.set(items[i].id,items[i]);
     let raw=null;
     if(Array.isArray(drag.items)&&drag.items.length)raw=drag.items;
     else if(drag.segment)raw=[drag.item,...(drag.segment.followers||[]).map(f=>f?.wire)].filter(Boolean);
@@ -9920,16 +9901,21 @@ globalThis.WafflePolygonPour=(()=>{
       else if(drag.item)raw=[drag.item];
     }
     if(!raw||!raw.length)return null;
-    const seen=new Set(),overlay=[];
+    const need=new Set(),provided=new Map();
     for(let i=0;i<raw.length;i++){
       const entry=raw[i];
       const id=typeof entry==="string"?entry:(entry?.item?.id??entry?.id);
-      if(id==null||seen.has(id))continue;
-      seen.add(id);
-      if(seen.size>SPEC_MAX_OVERLAY)return null;
-      const item=entry&&typeof entry==="object"&&entry.item?entry.item:byId.get(id);
-      if(!item||!byId.has(id))continue;
-      overlay.push({id,item});
+      if(id==null||need.has(id))continue;
+      need.add(id);
+      if(need.size>SPEC_MAX_OVERLAY)return null;
+      if(entry&&typeof entry==="object"&&entry.item)provided.set(id,entry.item);
+    }
+    if(!need.size)return null;
+    const overlay=[];
+    for(let i=0;i<items.length&&need.size>0;i++){
+      const row=items[i],id=row?.id;
+      if(id==null||!need.delete(id))continue;
+      overlay.push({id,item:provided.get(id)||row});
     }
     return overlay.length?overlay:null;
   }
@@ -9942,9 +9928,9 @@ globalThis.WafflePolygonPour=(()=>{
   function cancelDragSpec(reason="user",countMiss=false){
     const state=specState;
     specState=emptySpecState();
-    globalThis.WaffleAdaptive?.cancelSpeculation?.("pour-refill",reason);
+    globalThis.WaffleAdaptive?.cancelSpeculation?.("pour-refill",countMiss?"user":reason);
     live.client?.cancelSpeculate?.();
-    if(countMiss&&state.handle&&!state.recorded&&state.handle.status?.()==="resolved"){
+    if(countMiss&&state.handle&&!state.recorded){
       recordDragSpecMiss(state,state.handle.elapsedMs?.()||Math.max(0,now()-state.startedAt));
     }
   }
@@ -9955,8 +9941,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(event.type==="commit"){
       if(event.outcome==="late"&&H&&liveEnabled()&&!live.running&&A?.enabled?.("timing")&&
         !globalThis.WafflePower?.idle?.()){
-        const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf(),dr=H.drag?.();
-        if(!dr?.reroute&&(!dr?.kind||dr.kind==="move")&&hasActivePours(doc)&&canMirrorBoard(doc,project)&&
+        const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf();
+        if(hasActivePours(doc)&&canMirrorBoard(doc,project)&&!!collectDragOverlay(H,doc)&&
           live.client?.canSpeculate?.(doc,defs,project,journal)){
           specStats.late++;
           A.timing?.recordOutcome?.("pour-refill","late");
@@ -9971,22 +9957,18 @@ globalThis.WafflePolygonPour=(()=>{
     if(!hasActivePours(doc)||!canMirrorBoard(doc,project))return;
     const journal=journalOf();
     if(!journal||typeof journal.recordedChanges!=="function")return;
-    if(!live.client?.canSpeculate?.(doc,defs,project,journal))return;
-    const versions=snapshotVersions(project,journal);
-    const docVer=versions?.find(([d])=>d===doc)?.[1];
-    if(!docVer||docVer.seq==null)return;
-    const baseCh=journal.recordedChanges(doc,docVer.seq);
-    if(!baseCh?.ids||baseCh.seq!==docVer.seq)return;
     const overlay=collectDragOverlay(H,doc);
     if(!overlay)return;
+    const specMeta=live.client?.canSpeculate?.(doc,defs,project,journal);
+    if(!specMeta)return;
     const baseRev=H.revision?.(),drawing=doc.pcbDrawing;
     const revKey=(doc.id||"")+"@"+String(baseRev??"");
     const sig=overlaySignature(revKey,overlay,defs);
-    const entry={handle:null,signature:sig,revKey,board:doc,project,defs,baseRev,baseSeq:docVer.seq,versions,
+    const entry={handle:null,signature:sig,revKey,board:doc,project,defs,baseRev,baseSeq:specMeta.seq,versions:specMeta.versions,
       itemCount:(doc.items||[]).length,pours:drawing?.pours,pourSignatures:drawing?.pourSignatures,
       sourcePourSignature:doc.sourcePourSignature,unverified:globalThis.WafflePourMarker?.read?.(drawing),
       rulesHash:hashSpecValue(pourRules(doc,{project})),failuresHash:hashSpecValue(failures(doc)),
-      ids:overlay.map(e=>e.id),idSet:new Set(overlay.map(e=>e.id)),startedAt:now(),recorded:false};
+      idSet:new Set(overlay.map(e=>e.id)),startedAt:now(),recorded:false};
     const still=()=>live.host===H&&liveEnabled()&&H.doc?.()===doc&&H.project?.()===project&&H.defs?.()===defs&&
       !globalThis.WafflePower?.idle?.();
     const handle=A.speculate({
@@ -10014,7 +9996,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(handle?.reason==="power-idle")specStats.skippedPower++;
       return;
     }
-    if(handle&&handle===specState.handle&&specState.signature===sig)return;
+    if(handle===specState.handle&&specState.signature===sig)return;
     entry.handle=handle;
     specState=entry;
     specStats.started++;
@@ -10035,18 +10017,16 @@ globalThis.WafflePolygonPour=(()=>{
     if(items.length!==st.itemCount)return null;
     const status=st.handle.status?.();
     if(status!=="resolved"&&status!=="pending")return null;
-    if(!journal||st.baseSeq==null||!st.versions)return null;
-    const curVersions=snapshotVersions(project,journal);
-    if(!sameSpecVersions(st.versions,curVersions,doc))return null;
+    const C=live.client||globalThis.WaffleLivePourClient;
+    if(!journal||st.baseSeq==null||!st.versions||!C?.sameVersions?.(st.versions,C.versionsFor?.(project,journal),doc))return null;
     const ch=journal.recordedChanges?.(doc,st.baseSeq);
     if(!ch?.ids)return null;
     for(const id of ch.ids)if(!st.idSet.has(id))return null;
     if(hashSpecValue(pourRules(doc,{project}))!==st.rulesHash)return null;
     if(hashSpecValue(failures(doc))!==st.failuresHash)return null;
-    const byId=new Map();
-    for(let i=0;i<items.length;i++)if(st.idSet.has(items[i].id))byId.set(items[i].id,items[i]);
-    if(byId.size!==st.ids.length)return null;
-    const rows=st.ids.map(id=>({id,item:byId.get(id)}));
+    const rows=[];
+    for(let i=0;i<items.length&&rows.length<st.idSet.size;i++)if(st.idSet.has(items[i].id))rows.push({id:items[i].id,item:items[i]});
+    if(rows.length!==st.idSet.size)return null;
     if(overlaySignature(st.revKey,rows,defs)!==st.signature)return null;
     specState=emptySpecState();
     return st;
@@ -10069,12 +10049,8 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(typeof globalThis.addEventListener==="function"){
       const onReady=()=>{
-        if(live.offAdaptiveReady===onReady){
-          try{globalThis.removeEventListener?.("waffle-adaptive-sensors-ready",onReady);}catch{/* no DOM */}
-          live.offAdaptiveReady=null;
-        }
-        if(!live.host)return;
-        if(typeof globalThis.WaffleAdaptiveSensors?.onDragPause==="function")bindDragPause();
+        if(live.offAdaptiveReady===onReady)live.offAdaptiveReady=null;
+        if(live.host&&typeof globalThis.WaffleAdaptiveSensors?.onDragPause==="function")bindDragPause();
       };
       live.offAdaptiveReady=onReady;
       try{globalThis.addEventListener("waffle-adaptive-sensors-ready",onReady,{once:true});}catch{/* no DOM */}
@@ -10138,9 +10114,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(validLiveWorkerResult(candidate)){
           r=candidate;promoted=true;matched.recorded=true;
           specStats.hits++;specStats.promotions++;
-          const elapsed=matched.handle.elapsedMs?.()||0;
-          const savedMs=Math.min(elapsed,Math.max(0,now()-matched.startedAt));
-          globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs});
+          globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
         }else{
           recordDragSpecMiss(matched,matched.handle.elapsedMs?.()||Math.max(0,now()-matched.startedAt));
         }
@@ -10182,9 +10156,9 @@ globalThis.WafflePolygonPour=(()=>{
           globalThis.WafflePCBPours?.release?.(previous,regions);
           globalThis.WaffleCanvasFast?.releasePours?.(previous,regions);
         });
-        if(!promoted)client.accept(r,doc,H.defs(),project,journal);
         commit=now()-start;
       }
+      if(r.drawing||promoted)client.accept(r,doc,H.defs(),project,journal);
       const committedRev=H.revision();
       live.failed=null;
       live.cache={doc,rev:committedRev,defs:H.defs(),all:r.all,ids:r.next,runnable:true};

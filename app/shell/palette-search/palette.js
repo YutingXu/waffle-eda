@@ -1613,33 +1613,22 @@ globalThis.WafflePalette = (() => {
     const WARM_INDEX_MAX = 3;
     const warmIndexes = new Map();
     const disposeWatched = new WeakSet();
-    const projectKeys = new WeakMap();
-    const projectKey = (p, sess) => {
-      if (!p) return "";
-      const k = String((sess || h.session?.(p))?.id || p.id || projectKeys.get(p) || p.name || "");
-      if (k) projectKeys.set(p, k);
-      return k;
-    };
-    let warmRanker = null, warmRankerOwner = null;
-    const getWarmRanker = () => {
-      const A = globalThis.WaffleAdaptive;
-      if (warmRankerOwner !== A) { warmRankerOwner = A; warmRanker = A?.cacheRanker?.("palette-warm-index") || null; }
-      return warmRanker;
-    };
+    const projectKey = (p, sess) => p ? String((sess || h.session?.(p))?.id || p.id || p.name || "") : "";
+    const warmRanker = () => globalThis.WaffleAdaptive?.sharedRanker?.("palette-warm-index") || null;
     let indexedProject = h.project?.() || null;
     if (indexedProject) {
       const k = projectKey(indexedProject);
-      if (k) getWarmRanker()?.touch(k);
+      if (k) warmRanker()?.touch(k);
     }
     const pruneWarm = () => {
       if (!warmIndexes.size) return;
       const open = new Set((h.sessions?.() || []).map(s => s.project));
       if (h.project?.()) open.add(h.project());
-      for (const p of [...warmIndexes.keys()]) {
+      for (const [p, entry] of warmIndexes) {
         if (!open.has(p)) {
           warmIndexes.delete(p);
-          const k = projectKey(p);
-          if (k) getWarmRanker()?.forget(k);
+          const k = entry?.key || projectKey(p);
+          if (k) warmRanker()?.forget(k);
         }
       }
     };
@@ -1648,26 +1637,22 @@ globalThis.WafflePalette = (() => {
       const sess = h.session?.(p);
       if (!sess || sess.disposed) return;
       const pk = projectKey(p, sess);
-      if (pk) {
-        const r = getWarmRanker();
-        if (r && r.score?.(pk) === 0) r.touch(pk);
-      }
+      const r = warmRanker();
+      if (pk) r?.seed?.(pk);
       warmIndexes.delete(p);
-      warmIndexes.set(p, {ix: IX, indexedAt, indexChanges, stats: indexStats, libEpoch: globalLibraryEpoch});
+      warmIndexes.set(p, {ix: IX, indexedAt, indexChanges, stats: indexStats, libEpoch: globalLibraryEpoch, key: pk});
       if (!disposeWatched.has(sess)) {
         disposeWatched.add(sess);
-        const disposeKey = pk;
         sess.onDispose?.(() => {
           warmIndexes.delete(sess.project);
-          const k = disposeKey || projectKey(sess.project, sess);
-          if (k) getWarmRanker()?.forget(k);
+          const k = pk || projectKey(sess.project, sess);
+          if (k) warmRanker()?.forget(k);
           pruneWarm();
         });
       }
       while (warmIndexes.size > WARM_INDEX_MAX) {
-        const keys = [...warmIndexes.keys()];
-        const picked = getWarmRanker()?.pickVictim(keys, p => projectKey(p));
-        const victim = picked !== undefined && warmIndexes.has(picked) ? picked : keys[0];
+        const picked = r?.pickVictim(warmIndexes.keys(), p => warmIndexes.get(p)?.key || projectKey(p));
+        const victim = warmIndexes.has(picked) ? picked : warmIndexes.keys().next().value;
         warmIndexes.delete(victim);
       }
     };
@@ -1677,7 +1662,7 @@ globalThis.WafflePalette = (() => {
       const nextProject = h.project?.() || null;
       if (detail && !detail.sameProject) {
         const k = projectKey(nextProject);
-        if (k) getWarmRanker()?.touch(k);
+        if (k) warmRanker()?.touch(k);
         const hit = nextProject && warmIndexes.get(nextProject);
         if (hit) warmIndexes.delete(nextProject);
         if (indexedProject && indexedProject !== nextProject) stashWarm(indexedProject);

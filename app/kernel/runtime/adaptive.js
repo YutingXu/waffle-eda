@@ -269,24 +269,20 @@ globalThis.WaffleAdaptive = (() => {
     }
   }
 
+  function serializeMap(map) {
+    const out = Object.create(null);
+    for (const [k, v] of map) {
+      if (!FORBIDDEN_KEYS.has(k)) out[k] = v.serialize();
+    }
+    return out;
+  }
+
   function serializeTiming(store) {
-    const histograms = Object.create(null);
-    for (const [k, h] of store.histograms) {
-      if (!FORBIDDEN_KEYS.has(k)) histograms[k] = h.serialize();
-    }
-    const controllers = Object.create(null);
-    for (const [k, c] of store.controllers) {
-      if (!FORBIDDEN_KEYS.has(k)) controllers[k] = c.serialize();
-    }
-    const suppression = Object.create(null);
-    for (const [k, s] of store.suppression) {
-      if (!FORBIDDEN_KEYS.has(k)) suppression[k] = s.serialize();
-    }
     const out = {
       version: VERSION,
-      histograms,
-      controllers,
-      suppression,
+      histograms: serializeMap(store.histograms),
+      controllers: serializeMap(store.controllers),
+      suppression: serializeMap(store.suppression),
       transitions: store.transitions.serialize()
     };
     for (const [k, v] of Object.entries(foreignTiming)) {
@@ -749,9 +745,9 @@ globalThis.WaffleAdaptive = (() => {
   function speculate(opts) {
     const o = plain(opts) ? opts : {};
     if (!enabled("timing")) return skippedHandle("disabled");
-    if (clearingJobs) return skippedHandle("clearing");
     const priority = o.priority || "normal";
-    if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
+    const isClearing = () => clearingJobs || (priority !== "immediate" && cancellingBg);
+    if (isClearing()) return skippedHandle("clearing");
     if (priority !== "immediate" && (G.WafflePower?.idle?.() || (!G.WafflePower && (G.document?.hidden || G.document?.visibilityState === "hidden")))) {
       return skippedHandle("power-idle");
     }
@@ -769,16 +765,13 @@ globalThis.WaffleAdaptive = (() => {
     speculateDepth++;
     try {
       const mySeq = bumpChannelSeq(channel);
+      const ifReplaced = () => (channelSeq.get(channel) !== mySeq ? (channelJobs.get(channel)?.handle || skippedHandle("replaced")) : null);
 
       // Max 1 active job per channel: replace any existing job on this channel.
-      const prevOnChannel = channelJobs.get(channel);
-      if (prevOnChannel) prevOnChannel.cancel("replaced");
-      if (clearingJobs) return skippedHandle("clearing");
-      if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
-      if (channelSeq.get(channel) !== mySeq) {
-        const newer = channelJobs.get(channel);
-        return newer ? newer.handle : skippedHandle("replaced");
-      }
+      channelJobs.get(channel)?.cancel("replaced");
+      if (isClearing()) return skippedHandle("clearing");
+      let replaced = ifReplaced();
+      if (replaced) return replaced;
 
       // Max 2 active global jobs: evict oldest active job(s) with bounded loop guard.
       let guard = MAX_GLOBAL_SPECULATE + 2;
@@ -786,13 +779,10 @@ globalThis.WaffleAdaptive = (() => {
         const oldest = activeJobs.values().next().value;
         if (!oldest) break;
         oldest.cancel("evicted");
-        if (clearingJobs) return skippedHandle("clearing");
-        if (priority !== "immediate" && cancellingBg) return skippedHandle("clearing");
+        if (isClearing()) return skippedHandle("clearing");
       }
-      if (channelSeq.get(channel) !== mySeq) {
-        const newer = channelJobs.get(channel);
-        return newer ? newer.handle : skippedHandle("replaced");
-      }
+      replaced = ifReplaced();
+      if (replaced) return replaced;
       if (activeJobs.size >= MAX_GLOBAL_SPECULATE) {
         return skippedHandle("capacity");
       }
@@ -916,6 +906,7 @@ globalThis.WaffleAdaptive = (() => {
   // ------------------------------------------------------------------ session cache ranker (in-memory only)
   const CACHE_RANKER_MAX_ENTRIES = 64;
   const CACHE_RANKER_HALF_LIFE_MS = 3600000;
+  const sharedRankers = new Map();
   let cacheRankerEpoch = 0;
 
   function cacheRanker(scope, opts = {}) {
@@ -952,6 +943,12 @@ globalThis.WaffleAdaptive = (() => {
       return frec.bonus(scopeKey, id, finite(nowMs) ? nowMs : clock());
     }
 
+    function seed(id, nowMs) {
+      const t = finite(nowMs) ? nowMs : clock();
+      if (score(id, t) !== 0) return false;
+      return touch(id, t);
+    }
+
     function pickVictim(entries, keyOf, nowMs) {
       syncEpoch();
       if (!entries || typeof entries === "string" || typeof entries[Symbol.iterator] !== "function") return null;
@@ -965,7 +962,7 @@ globalThis.WaffleAdaptive = (() => {
         if (!hasBest) {
           hasBest = true;
           best = candidate;
-          if (!useScore || (Array.isArray(entries) && entries.length <= 1)) return best;
+          if (!useScore) return best;
           bestScore = scoreKey(getKey(candidate), t);
         } else {
           const s = scoreKey(getKey(candidate), t);
@@ -980,24 +977,7 @@ globalThis.WaffleAdaptive = (() => {
 
     function forget(id) {
       syncEpoch();
-      const k = cleanStr(id, 96);
-      if (!k) return false;
-      const rows = frec.serialize();
-      const kept = [];
-      let removed = false;
-      let maxTs = clock();
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        if (row[1] === k) {
-          removed = true;
-        } else {
-          kept.push(row);
-          if (row[3] > maxTs) maxTs = row[3];
-        }
-      }
-      if (!removed) return false;
-      frec = Stats.createFrecency(kept, maxTs, frecOpts);
-      return true;
+      return frec.delete(scopeKey, id);
     }
 
     function clearRanker() {
@@ -1008,12 +988,23 @@ globalThis.WaffleAdaptive = (() => {
     return Object.freeze({
       scope: scopeKey,
       touch,
+      seed,
       score,
       pickVictim,
       forget,
       clear: clearRanker,
       size: () => { syncEpoch(); return frec.size(); }
     });
+  }
+
+  function sharedRanker(scope, opts = {}) {
+    const scopeKey = cleanStr(scope, 48) || "cache";
+    let ranker = sharedRankers.get(scopeKey);
+    if (!ranker) {
+      ranker = cacheRanker(scopeKey, opts);
+      sharedRankers.set(scopeKey, ranker);
+    }
+    return ranker;
   }
 
   // ------------------------------------------------------------------ domains, describe, clear, export/import
@@ -1097,6 +1088,7 @@ globalThis.WaffleAdaptive = (() => {
 
     if (sc === "all") {
       cacheRankerEpoch++;
+      sharedRankers.clear();
     }
     if (sc === "all" || sc === "timing") {
       clearEpoch++;
@@ -1199,6 +1191,7 @@ globalThis.WaffleAdaptive = (() => {
     cancelFlushTimer();
     clearEpoch++;
     cacheRankerEpoch++;
+    sharedRankers.clear();
     cancelAllJobs("clear");
     timingStore = null;
     habitsStore = null;
@@ -1225,6 +1218,7 @@ globalThis.WaffleAdaptive = (() => {
     speculate,
     cancelSpeculation,
     cacheRanker,
+    sharedRanker,
     registerDomain,
     describe,
     clear,

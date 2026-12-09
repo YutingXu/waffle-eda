@@ -19,6 +19,21 @@ globalThis.WaffleLivePourClient = (() => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
     else setTimeout(resolve, 0);
   });
+  function stableVersions(a, b, doc, check) {
+    if (!a || !b || a.length !== b.length) return false;
+    return a.every(([d, v], k) => {
+      const [next, x] = b[k];
+      return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
+        (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
+        v.parameters === x.parameters && (d === doc || v.items === x.items);
+    });
+  }
+  function versionsFor(project, journal) {
+    if (!project?.documents) return null;
+    const versions = journal?.projectDocumentVersions?.(project, true);
+    return project.documents.map((d, i) => [d, versions?.[i] ?? journal?.documentVersions?.(d, project, true) ?? journal?.verifiedDocumentVersions?.(d, project)]);
+  }
+  const sameVersions = (previous, current, board) => stableVersions(previous, current, board, false);
 
   // keep (optional): while it returns true, an idle worker and its mirror are not retired.
   function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep) {
@@ -98,18 +113,18 @@ globalThis.WaffleLivePourClient = (() => {
       return true;
     }
     function canSpeculate(board, defs, project, journal) {
-      if (!worker || active || !board || mirror?.doc !== board) return false;
-      if (defs == null || mirror.defs !== defs || project == null || mirror.project !== project) return false;
+      if (!worker || active || !board || mirror?.doc !== board) return null;
+      if (defs == null || mirror.defs !== defs || project == null || mirror.project !== project) return null;
       const drawing = board.pcbDrawing;
       if (mirror.pours !== drawing?.pours || mirror.signatures !== drawing?.pourSignatures ||
-        mirror.stamp !== board.sourcePourSignature || mirror.unverified !== globalThis.WafflePourMarker?.read?.(drawing)) return false;
-      if (!journal || typeof journal.recordedChanges !== "function") return false;
-      const versions = versionsFor(project, journal), v = versions.find(([d]) => d === board)?.[1];
-      if (!v || v.seq == null || v.seq !== mirror.seq || v.pours !== mirror.pourVersion) return false;
-      if (!stableVersions(mirror.versions, versions, board, false)) return false;
+        mirror.stamp !== board.sourcePourSignature || mirror.unverified !== globalThis.WafflePourMarker?.read?.(drawing)) return null;
+      if (!journal || typeof journal.recordedChanges !== "function") return null;
+      const versions = versionsFor(project, journal), v = versions?.find(([d]) => d === board)?.[1];
+      if (!v || v.seq == null || v.seq !== mirror.seq || v.pours !== mirror.pourVersion) return null;
+      if (!stableVersions(mirror.versions, versions, board, false)) return null;
       const ch = journal.recordedChanges(board, mirror.seq);
-      if (!ch?.ids || ch.seq !== mirror.seq || ch.ids.size !== 0) return false;
-      return true;
+      if (!ch?.ids || ch.seq !== mirror.seq || ch.ids.size !== 0) return null;
+      return {seq:v.seq, versions};
     }
     function speculate(board, payload, still = () => true) {
       const overlay = Array.isArray(payload?.overlay) ? payload.overlay : [];
@@ -121,12 +136,7 @@ globalThis.WaffleLivePourClient = (() => {
       return new Promise((resolve, reject) => {
         const request = {id:++sequence, resolve, reject, still, overlayCount:overlay.length, rows:[], runs:new Map(), bytes:0, receive:0, speculative:true, timer:0};
         specActive = request;
-        request.timer = setTimeout(() => {
-          if (specActive !== request) return;
-          try {worker?.postMessage({type:"cancel", id:request.id});}
-          catch { /* never touch mirror */ }
-          finishSpec(request, null, null);
-        }, TIMEOUT_MS);
+        request.timer = setTimeout(() => { if (specActive === request) cancelSpeculate(); }, TIMEOUT_MS);
         try {
           post({
             type: "speculateRefill",
@@ -284,15 +294,6 @@ globalThis.WaffleLivePourClient = (() => {
         yield* documentRows(documents[index], index, stats, index === board ? ids : null, index === board ? sent : null);
       yield* batches("definitions", defs.values(), null, stats);
     }
-    function stableVersions(a, b, doc, check) {
-      if (!a || !b || a.length !== b.length) return false;
-      return a.every(([d, v], k) => {
-        const [next, x] = b[k];
-        return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
-          (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
-          v.parameters === x.parameters && (d === doc || v.items === x.items);
-      });
-    }
     // The board's journal edits since the mirror's cursor. In-place changes and appends keep their
     // positions; otherwise (undo of a delete, an insert, a reorder) the changed rows are removed and
     // reinserted at their current positions. Unchanged rows keep their relative order in both.
@@ -322,11 +323,6 @@ globalThis.WaffleLivePourClient = (() => {
       const items = boardEdits(doc, journal, previous);
       return items && Object.assign(items, plan);
     }
-    function versionsFor(project, journal) {
-      const versions = journal?.projectDocumentVersions?.(project,true);
-      return project.documents.map((d,i) => [d,versions?.[i] ?? journal?.documentVersions?.(d,project,true) ?? journal?.verifiedDocumentVersions?.(d,project)]);
-    }
-
     async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
       // A newer request supersedes the active one. The worker keeps every delta it received.
@@ -440,19 +436,19 @@ globalThis.WaffleLivePourClient = (() => {
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }
-    function accept({request}, doc, defs, project, journal) {
-      if (!mirror || mirror.doc !== doc || !worker) return;
-      worker.postMessage({type:"accept", id:request});
+    function accept(r, doc, defs, project, journal) {
+      if (!r || !mirror || mirror.doc !== doc || !worker) return;
+      worker.postMessage({type:r.transport?.mode === "speculative" ? "acceptSpeculate" : "accept", id:r.request});
       const versions = versionsFor(project, journal);
-      const version = versions.find(([d]) => d === doc)?.[1];
+      const version = versions?.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
-        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker?.read?.(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",...options});
-    return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate};
+    return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
     if (!globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
@@ -465,6 +461,6 @@ globalThis.WaffleLivePourClient = (() => {
     try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
     finally {if (!session) client.close();}
   }
-  return Object.freeze({create,check});
+  return Object.freeze({create,check,versionsFor,sameVersions});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleLivePourClient;

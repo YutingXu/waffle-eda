@@ -37,6 +37,7 @@ require("../../app/shared/adaptive/adaptive-stats.js");
 require("../../app/kernel/runtime/adaptive.js");
 const Adaptive = globalThis.WaffleAdaptive;
 assert.ok(Adaptive && typeof Adaptive.cacheRanker === "function", "WaffleAdaptive.cacheRanker must be exported");
+assert.ok(typeof Adaptive.sharedRanker === "function", "WaffleAdaptive.sharedRanker must be exported");
 
 let nowMs = 1_700_000_000_000;
 const tick = (ms = 1000) => { nowMs += ms; return nowMs; };
@@ -47,42 +48,58 @@ Adaptive.setTestEnabled(true);
 function installKeyAuditSpy() {
   const realAdaptive = globalThis.WaffleAdaptive;
   const events = [];
+  const wrappedCache = new WeakMap();
+  const wrapRanker = (inner, scope) => {
+    let cached = wrappedCache.get(inner);
+    if (cached) return cached;
+    cached = Object.freeze({
+      scope: inner.scope,
+      touch(id, t) {
+        assert.equal(typeof id, "string", `${scope}.touch must receive string ID only`);
+        events.push({scope, op: "touch", id});
+        return inner.touch(id, t);
+      },
+      seed(id, t) {
+        assert.equal(typeof id, "string", `${scope}.seed must receive string ID only`);
+        events.push({scope, op: "seed", id});
+        return inner.seed(id, t);
+      },
+      score(id, t) {
+        assert.equal(typeof id, "string", `${scope}.score must receive string ID only`);
+        return inner.score(id, t);
+      },
+      pickVictim(entries, keyOf, t) {
+        assert.equal(Array.isArray(entries), false, `${scope}.pickVictim must receive Map iterator directly without array allocation`);
+        let count = 0;
+        const wrappedKeyOf = typeof keyOf === "function"
+          ? entry => {
+              count++;
+              const k = keyOf(entry);
+              assert.equal(typeof k, "string", `${scope}.pickVictim keyOf must return string ID only`);
+              return k;
+            }
+          : keyOf;
+        const victim = inner.pickVictim(entries, wrappedKeyOf, t);
+        events.push({scope, op: "pickVictim", count});
+        return victim;
+      },
+      forget(id) {
+        assert.equal(typeof id, "string", `${scope}.forget must receive string ID only`);
+        events.push({scope, op: "forget", id});
+        return inner.forget(id);
+      },
+      clear: () => inner.clear(),
+      size: () => inner.size()
+    });
+    wrappedCache.set(inner, cached);
+    return cached;
+  };
   const wrapped = Object.create(realAdaptive, {
     cacheRanker: {
-      value(scope, opts) {
-        const inner = realAdaptive.cacheRanker(scope, opts);
-        return Object.freeze({
-          scope: inner.scope,
-          touch(id, t) {
-            assert.equal(typeof id, "string", `${scope}.touch must receive string ID only`);
-            events.push({scope, op: "touch", id});
-            return inner.touch(id, t);
-          },
-          score(id, t) {
-            assert.equal(typeof id, "string", `${scope}.score must receive string ID only`);
-            return inner.score(id, t);
-          },
-          pickVictim(entries, keyOf, t) {
-            const wrappedKeyOf = typeof keyOf === "function"
-              ? entry => {
-                  const k = keyOf(entry);
-                  assert.equal(typeof k, "string", `${scope}.pickVictim keyOf must return string ID only`);
-                  return k;
-                }
-              : keyOf;
-            const victim = inner.pickVictim(entries, wrappedKeyOf, t);
-            events.push({scope, op: "pickVictim", count: entries?.length ?? 0});
-            return victim;
-          },
-          forget(id) {
-            assert.equal(typeof id, "string", `${scope}.forget must receive string ID only`);
-            events.push({scope, op: "forget", id});
-            return inner.forget(id);
-          },
-          clear: () => inner.clear(),
-          size: () => inner.size()
-        });
-      }
+      value(scope, opts) { return wrapRanker(realAdaptive.cacheRanker(scope, opts), scope); }
+    },
+    sharedRanker: {
+      value(scope, opts) { return wrapRanker(realAdaptive.sharedRanker(scope, opts), scope); }
     }
   });
   globalThis.WaffleAdaptive = wrapped;
@@ -256,6 +273,17 @@ function makeProjects() {
     assert.equal(H.switchTo(U2).hit, true, "U2 survives one-offs after sibling Untitled U1 was closed");
     assert.equal(H.switchTo(B).hit, true, "B survives one-offs");
     assert.equal(H.switchTo(C).hit, false, "one-off C was evicted instead of U2");
+
+    // Verify pruneWarm() reads stored entry.key without needing a projectKeys WeakMap
+    H.switchTo(U2);
+    H.switchTo(B); // park U2 with entry.key = "sess-u2"
+    H.sessions.delete(U2); // remove from open sessions without invoking onDispose
+    const warmBeforePrune = Palette.warmIndexCount();
+    assert.ok(warmBeforePrune <= 2, "pruneWarm evicts closed U2");
+    const u2PruneForgets = spy.events.filter(e => e.scope === "palette-warm-index" && e.op === "forget" && e.id === "sess-u2");
+    const u2NameForgets = spy.events.filter(e => e.scope === "palette-warm-index" && e.op === "forget" && e.id === "Untitled");
+    assert.equal(u2PruneForgets.length, 1, "pruneWarm forgets stored entry.key 'sess-u2'");
+    assert.equal(u2NameForgets.length, 0, "pruneWarm must NOT fall back to colliding 'Untitled' key");
   } finally {
     spy.restore();
   }
@@ -411,13 +439,13 @@ function createGpuState(gpu) {
     tick(100); gpu.update(st, cA, "Top");
     assert.equal(st.stats.builds, buildsBeforeRestore, "restoring frequent DocA avoids GPU scene rebuild");
 
-    // evictDocuments removes parked scene and calls ranker.forget(doc.id)
+    // evictDocuments removes parked scene and calls ranker.forget(doc.id) once
     assert.ok(st.parked.has(cB), "DocB is parked before eviction");
     const forgetBefore = spy.events.filter(e => e.scope === "canvas-gpu-parked" && e.op === "forget" && e.id === "doc-b").length;
     gpu.evictDocuments(I, [cB.doc]);
     assert.equal(st.parked.has(cB), false, "evictDocuments removes DocB from st.parked");
     const forgetAfter = spy.events.filter(e => e.scope === "canvas-gpu-parked" && e.op === "forget" && e.id === "doc-b").length;
-    assert.ok(forgetAfter > forgetBefore, "evictDocuments calls ranker.forget(docKey)");
+    assert.equal(forgetAfter - forgetBefore, 1, "evictDocuments calls ranker.forget(docKey) once without double forget");
 
     // Verify DocB's score was actually forgotten: re-visiting DocB once makes it lower than DocA
     // Active is DocA; switch to DocB (score 1), then DocC (score 1), then DocD -> parked has [DocA (high), DocB (1), DocC (1)]
@@ -489,11 +517,55 @@ function createGpuState(gpu) {
     assert.equal(st.parked.has(pViewFresh), false, "evictDocuments([panelRoot]) removes projected panel view from GPU parked");
     const panelForgets = spy.events.filter(e => e.scope === "canvas-gpu-parked" && e.op === "forget" && e.id === "panel-1");
     const rawViewForgets = spy.events.filter(e => e.scope === "canvas-gpu-parked" && e.op === "forget" && e.id === "panel-1:view");
-    assert.ok(panelForgets.length >= 1, "evictDocuments([panelRoot]) forgets canonical panel-1 key");
+    assert.equal(panelForgets.length, 1, "evictDocuments([panelRoot]) forgets canonical panel-1 key once");
     assert.equal(rawViewForgets.length, 0, "no orphaned panel-1:view key forgotten or tracked");
   } finally {
     spy.restore();
   }
+}
+
+// 2A-3. Regression: evictDocuments releases st.revealCopy even when st.scene displays a different doc (activeMatched === false)
+{
+  Adaptive.clear("all");
+  prefValues.set("adaptive.prewarm", true);
+  Adaptive.setTestEnabled(true);
+  const panelRoot = {id: "panel-rev", kind: "panel", name: "Reveal Panel"};
+  const projMap = new WeakMap();
+  const fakePanel = {projectionOf: d => projMap.get(d) || null};
+  const {gpu} = createGpuSandbox(Adaptive, fakePanel);
+  const {I, st} = createGpuState(gpu);
+  const cOpen = makeGpuCache("doc-open");
+  const cClosed = makeGpuCache("doc-closed");
+  const cPanel = makeGpuCache("panel-rev:view");
+  projMap.set(cPanel.doc, {doc: cPanel.doc, root: panelRoot});
+
+  // Active scene is cOpen (so activeMatched === false when evicting cClosed or panelRoot)
+  tick(100); gpu.update(st, cOpen, "Top");
+  assert.equal(st.scene.cache, cOpen, "active GPU scene is cOpen");
+
+  // Case 1: st.revealCopy retains cClosed while active scene is cOpen -> must release & shrink backing canvas
+  const revealCanvas1 = {width: 640, height: 480};
+  st.revealCopy = {doc: cClosed.doc, wires: {}, at: "key-1", canvas: revealCanvas1};
+  gpu.evictDocuments(I, [cClosed.doc]);
+  assert.equal(st.revealCopy, null, "evictDocuments releases st.revealCopy when activeMatched === false");
+  assert.equal(revealCanvas1.width, 1, "released revealCopy canvas width shrunk to 1");
+  assert.equal(revealCanvas1.height, 1, "released revealCopy canvas height shrunk to 1");
+  assert.equal(st.scene.cache, cOpen, "unrelated active scene cOpen remains intact");
+
+  // Case 2: st.revealCopy retains projected panel view doc while active scene is cOpen -> evicting panelRoot releases it
+  const revealCanvas2 = {width: 800, height: 600};
+  st.revealCopy = {doc: cPanel.doc, wires: {}, at: "key-2", canvas: revealCanvas2};
+  gpu.evictDocuments(I, [panelRoot]);
+  assert.equal(st.revealCopy, null, "evictDocuments([panelRoot]) releases projected st.revealCopy when activeMatched === false");
+  assert.equal(revealCanvas2.width, 1, "projected revealCopy canvas width shrunk to 1");
+  assert.equal(revealCanvas2.height, 1, "projected revealCopy canvas height shrunk to 1");
+
+  // Case 3: st.revealCopy belongs to cOpen (unrelated open doc) -> evicting cClosed must NOT touch it
+  const revealCanvas3 = {width: 512, height: 512};
+  st.revealCopy = {doc: cOpen.doc, wires: {}, at: "key-3", canvas: revealCanvas3};
+  gpu.evictDocuments(I, [cClosed.doc]);
+  assert.ok(st.revealCopy && st.revealCopy.doc === cOpen.doc, "unrelated open doc revealCopy preserved");
+  assert.equal(revealCanvas3.width, 512, "unrelated open doc revealCopy canvas untouched");
 }
 
 // 2B. GPU disabled (adaptive.prewarm=false, setTestEnabled(false)) & absent -> plain LRU
@@ -621,12 +693,12 @@ function makeDocs() {
     H.switchTo(F);
     assert.equal(H.switchTo(A), true, "A preserved its frecency across invalidate(I, A, false) and survived one-offs");
 
-    // Project close evictDocuments(I, [A]) drops parked cache AND forgets A.id!
+    // Project close evictDocuments(I, [A]) drops parked cache AND forgets A.id once!
     H.switchTo(B); // park A again
     const forgetBeforeEvict = spy.events.filter(e => e.scope === "canvas-fast-parked" && e.op === "forget" && e.id === A.id).length;
     CanvasFast.evictDocuments(H.I, [A]);
     const forgetAfterEvict = spy.events.filter(e => e.scope === "canvas-fast-parked" && e.op === "forget" && e.id === A.id).length;
-    assert.ok(forgetAfterEvict > forgetBeforeEvict, "evictDocuments(I, [A]) calls ranker.forget(A.id)");
+    assert.equal(forgetAfterEvict - forgetBeforeEvict, 1, "evictDocuments(I, [A]) calls ranker.forget(A.id) once without double forget");
     assert.equal(H.switchTo(A), false, "evicted A is no longer in parked cache");
     // Verify A's score was actually forgotten: after visiting A once, C, D, E, F -> A is now a low-score victim!
     H.switchTo(B); // parks A (score 1)
@@ -695,7 +767,7 @@ function makeDocs() {
     CanvasFast.evictDocuments(H.I, [panelRoot]);
     const panelForgets = spy.events.filter(e => e.scope === "canvas-fast-parked" && e.op === "forget" && e.id === "panel-1");
     const rawViewForgets = spy.events.filter(e => e.scope === "canvas-fast-parked" && e.op === "forget" && e.id === "panel-1:view");
-    assert.ok(panelForgets.length >= 1, "CanvasFast: evictDocuments([panelRoot]) forgets canonical panel-1 key");
+    assert.equal(panelForgets.length, 1, "CanvasFast: evictDocuments([panelRoot]) forgets canonical panel-1 key once");
     assert.equal(rawViewForgets.length, 0, "CanvasFast: no orphaned panel-1:view key forgotten");
     assert.equal(H.switchTo(pView2), false, "CanvasFast: projected panel view removed from parked cache on evictDocuments");
   } finally {

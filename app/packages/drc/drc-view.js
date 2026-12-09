@@ -1003,91 +1003,85 @@ globalThis.WaffleDRCView = (() => {
   // ------------------------------------------------------------------ speculative pre-commit DRC preview
   const PRECOMMIT_CHANNEL = "precommit-drc";
   const PRECOMMIT_FALLBACK_MS = 110;
-  const precommit = {handle: null, signature: "", doc: null, violations: null, checkedIds: null};
+  const precommit = {handle: null, signature: "", doc: null, violations: null, checkedIds: null, meta: null};
   let precommitUnsub = null, adaptiveReadyCleanup = null, moveEndUnsub = null;
 
   function hidesCommittedFor(doc, checkedIds) {
-    if (!doc || !checkedIds?.size) return false;
-    const base = shown.get(doc.id);
-    if (!base?.length) return false;
-    for (let i = 0; i < base.length; i++) {
-      const v = base[i];
-      if (v && (checkedIds.has(v.id) || checkedIds.has(v.otherId))) return true;
-    }
-    return false;
+    const base = doc && checkedIds?.size ? shown.get(doc.id) : null;
+    return !!base?.some(v => v && (checkedIds.has(v.id) || checkedIds.has(v.otherId)));
   }
   function clearPrecommitPreview(redraw = true) {
     const prevDoc = precommit.doc;
-    const hadViolations = !!(precommit.violations && precommit.violations.length);
-    const hidCommitted = hidesCommittedFor(prevDoc, precommit.checkedIds);
-    precommit.handle = null;
+    const hadVisual = !!(precommit.violations?.length) || hidesCommittedFor(prevDoc, precommit.checkedIds);
+    precommit.handle = precommit.doc = precommit.violations = precommit.checkedIds = precommit.meta = null;
     precommit.signature = "";
-    precommit.doc = null;
-    precommit.violations = null;
-    precommit.checkedIds = null;
-    if (redraw && (hadViolations || hidCommitted) && prevDoc && host) redrawBoard(prevDoc);
+    if (redraw && hadVisual && prevDoc && host) redrawBoard(prevDoc);
   }
   function cancelPrecommit(reason = "cancel") {
     globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, reason);
     clearPrecommitPreview();
   }
+  function cancelPrecommitAsMiss(reason, meta) {
+    const hadPreview = !!(precommit.handle || precommit.doc || precommit.violations !== null);
+    const savedMeta = meta || precommit.meta;
+    const cancelledInFlight = !!globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, "user");
+    clearPrecommitPreview();
+    if (hadPreview && !cancelledInFlight) {
+      globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "miss", {
+        reason,
+        ...(savedMeta ? {tool: savedMeta.tool, pointerType: savedMeta.pointerType} : null)
+      });
+    }
+  }
   function draggedItemsOf(drag) {
-    if (!drag || typeof drag !== "object") return null;
-    if (drag.slide || drag.reroute) return null;
+    if (!drag || typeof drag !== "object" || drag.slide || drag.reroute) return null;
     if (typeof drag.kind === "string" && drag.kind !== "move") return null;
     if ("before" in drag && !drag.before) return null;
     if (Array.isArray(drag.translation?.affected)) return drag.translation.affected;
     if (drag.segment) return [drag.item, ...(drag.segment.followers || []).map(f => f.wire)].filter(Boolean);
     if (Array.isArray(drag.items)) return drag.items;
-    if (drag.item) return [drag.item];
-    return null;
+    return drag.item ? [drag.item] : null;
   }
-  function isEligiblePrecommitDrag(doc, drag) {
-    if (!doc || doc.kind !== "pcb") return false;
-    const raw = draggedItemsOf(drag);
-    if (!raw || !raw.length) return false;
-    return raw.length <= (O()?.PREVIEW_MAX_ITEMS || 64);
+  function canPreview(doc) {
+    return enabled && !homeOpen() && doc?.kind === "pcb" &&
+      !!R()?.drc && typeof O()?.previewTentative === "function" &&
+      !globalThis.WafflePower?.idle?.() &&
+      !!globalThis.WaffleAdaptive?.enabled?.("timing") &&
+      typeof globalThis.WaffleAdaptive?.speculate === "function";
   }
   function resolveDragged(doc, drag) {
     const raw = draggedItemsOf(drag);
-    if (!raw || !raw.length) return null;
-    const maxItems = O()?.PREVIEW_MAX_ITEMS || 64;
-    if (raw.length > maxItems) return {tooMany: true, ids: [], items: []};
-    const byId = new Map();
-    for (const it of doc.items || []) if (it && it.id != null) byId.set(it.id, it);
-    const ids = [], items = [], seen = new Set();
+    if (!raw || !raw.length || raw.length > (O()?.PREVIEW_MAX_ITEMS || 64)) return null;
+    const ids = [], items = [], fallback = new Map(), need = new Set();
     for (const entry of raw) {
       const id = typeof entry === "string" ? entry : entry?.id;
-      if (id == null || seen.has(id)) continue;
-      seen.add(id);
-      const live = byId.get(id) || (typeof entry === "object" ? entry : null);
-      if (!live) continue;
-      ids.push(id);
-      items.push(live);
-      if (ids.length > maxItems) return {tooMany: true, ids: [], items: []};
+      if (id == null || need.has(id)) continue;
+      need.add(id);
+      if (typeof entry === "object") fallback.set(id, entry);
     }
-    return ids.length ? {tooMany: false, ids, items} : null;
+    if (!need.size) return null;
+    const live = new Map();
+    for (const it of doc.items || []) {
+      if (!it || !need.has(it.id)) continue;
+      live.set(it.id, it);
+      if (live.size === need.size) break;
+    }
+    for (const id of need) {
+      const item = live.get(id) || fallback.get(id);
+      if (item) { ids.push(id); items.push(item); }
+    }
+    return ids.length ? {ids, items} : null;
   }
   function itemPositionSig(item) {
     if (!item) return "";
-    if (Array.isArray(item.points)) {
-      return item.id + "@" + item.points.map(p => p[0] + "," + p[1]).join(";");
-    }
-    return item.id + "@" + (item.x ?? "") + "," + (item.y ?? "") + "," + (item.angle ?? 0) + "," + (item.layer ?? "");
+    return Array.isArray(item.points)
+      ? item.id + "@" + item.points.map(p => p[0] + "," + p[1]).join(";")
+      : item.id + "@" + (item.x ?? "") + "," + (item.y ?? "") + "," + (item.angle ?? 0) + "," + (item.layer ?? "");
   }
   function onDragPause(event) {
     if (!event || !host) return;
     if (event.type === "reset" || event.type === "cancel") {
-      const hadPreview = !!(precommit.handle || precommit.doc || precommit.violations !== null);
-      const cancelledInFlight = !!globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, "user");
-      clearPrecommitPreview();
-      if (hadPreview && !cancelledInFlight) {
-        globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "miss", {
-          reason: event.reason || event.type,
-          tool: event.tool,
-          pointerType: event.pointerType
-        });
-      }
+      cancelPrecommitAsMiss(event.reason || event.type, event);
       return;
     }
     if (event.type === "commit") {
@@ -1095,155 +1089,107 @@ globalThis.WaffleDRCView = (() => {
         const hadHit = !!(precommit.handle && !precommit.handle.skipped && Array.isArray(precommit.violations));
         globalThis.WaffleAdaptive?.cancelSpeculation?.(PRECOMMIT_CHANNEL, "commit");
         clearPrecommitPreview();
-        if (hadHit) {
-          globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "hit", {
-            pauseMs: event.pauseMs,
-            leadMs: event.leadMs,
-            thresholdMs: event.thresholdMs,
-            tool: event.tool,
-            pointerType: event.pointerType
-          });
-        }
+        if (hadHit) globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "hit", {
+          pauseMs: event.pauseMs, leadMs: event.leadMs, thresholdMs: event.thresholdMs,
+          tool: event.tool, pointerType: event.pointerType
+        });
       } else if (event.outcome === "late") {
-        const doc = host.doc?.();
-        const activePcbDrag = enabled && !homeOpen() && doc?.kind === "pcb" &&
-          event.docKind !== "schematic" &&
-          !!R()?.drc && typeof O()?.previewTentative === "function" &&
-          !globalThis.WafflePower?.idle?.() &&
-          globalThis.WaffleAdaptive?.enabled?.("timing") &&
-          isEligiblePrecommitDrag(doc, host.drag?.());
+        const doc = host.doc?.(), raw = draggedItemsOf(host.drag?.());
+        const eligible = event.docKind !== "schematic" && canPreview(doc) &&
+          !!raw?.length && raw.length <= (O()?.PREVIEW_MAX_ITEMS || 64);
         clearPrecommitPreview();
-        if (activePcbDrag) {
-          globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "late", {
-            pauseMs: event.pauseMs,
-            thresholdMs: event.thresholdMs,
-            tool: event.tool,
-            pointerType: event.pointerType
-          });
-        }
+        if (eligible) globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "late", {
+          pauseMs: event.pauseMs, thresholdMs: event.thresholdMs, tool: event.tool, pointerType: event.pointerType
+        });
       } else {
         clearPrecommitPreview();
       }
       return;
     }
-    if (event.type !== "pause") return;
-    if (!enabled || homeOpen()) return;
+    if (event.type !== "pause" || !enabled || homeOpen()) return;
     bindProject();
-    const Ad = globalThis.WaffleAdaptive;
-    if (!Ad?.enabled?.("timing") || typeof Ad.speculate !== "function") return;
-    if (globalThis.WafflePower?.idle?.()) return;
     const doc = host.doc?.();
-    if (!doc || doc.kind !== "pcb") return;
-    if (!R()?.drc || typeof O()?.previewTentative !== "function") return;
+    if (!canPreview(doc)) return;
     const dragged = resolveDragged(doc, host.drag?.());
-    if (!dragged || dragged.tooMany) return;
+    if (!dragged) return;
     const rev = host.revision?.() ?? stamp(doc);
     const sig = doc.id + ":" + rev + ":" + dragged.items.map(itemPositionSig).join("|");
     const defs = host.defs?.(), project = host.project?.(), rules = rulesOf(doc, project);
     const unit = host.units?.() || "mm", changedIds = dragged.ids;
-    let ranViolations = null, cancelled = false;
-    const handle = Ad.speculate({
+    let ran = undefined, cancelled = false;
+    const handle = globalThis.WaffleAdaptive.speculate({
       channel: PRECOMMIT_CHANNEL,
       signature: sig,
       priority: "background",
       run(signal) {
-        if (signal?.aborted || cancelled) return null;
-        if (!enabled || !host || host.doc?.() !== doc) return null;
-        const res = O().previewTentative(doc, defs, rules, changedIds, {
-          project,
-          budgetMs: Math.min(20, budget),
-          unit
-        });
-        if (signal?.aborted || cancelled || res?.skipped) return null;
-        ranViolations = res?.violations || [];
-        return ranViolations;
+        if (signal?.aborted || cancelled || !enabled || !host || host.doc?.() !== doc) return (ran = null);
+        const res = O().previewTentative(doc, defs, rules, changedIds, {project, budgetMs: Math.min(20, budget), unit});
+        if (signal?.aborted || cancelled || res?.skipped) return (ran = null);
+        const list = res?.violations || [];
+        if (res?.partial && !list.length) return (ran = null);
+        return (ran = {violations: list, partial: !!res?.partial});
       },
       onCancel(reason) {
         cancelled = true;
         clearPrecommitPreview();
         if (reason === "user" || reason === "replaced") {
           globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "miss", {
-            reason,
-            tool: event.tool,
-            pointerType: event.pointerType
+            reason, tool: event.tool, pointerType: event.pointerType
           });
         }
       }
     });
     if (handle && handle === precommit.handle && precommit.signature === sig) return;
-    if (!handle || handle.skipped || cancelled) {
-      clearPrecommitPreview();
-      return;
-    }
+    if (!handle || handle.skipped || cancelled) { clearPrecommitPreview(); return; }
     const priorDoc = precommit.doc;
-    const hadPriorViolations = !!(precommit.violations?.length);
-    const priorHidCommitted = hidesCommittedFor(priorDoc, precommit.checkedIds);
-    const checkedIds = new Set(changedIds.map(id => String(id)));
+    const priorActive = !!(precommit.violations?.length) || hidesCommittedFor(priorDoc, precommit.checkedIds);
+    const checkedIds = new Set(changedIds);
     precommit.handle = handle;
     precommit.signature = sig;
     precommit.doc = doc;
     precommit.violations = null;
     precommit.checkedIds = null;
-    if (ranViolations !== null) {
-      precommit.violations = ranViolations;
-      precommit.checkedIds = checkedIds;
-      const hidesCommitted = hidesCommittedFor(doc, checkedIds);
-      if (ranViolations.length || hadPriorViolations || hidesCommitted || (priorHidCommitted && priorDoc === doc)) redrawBoard(doc);
-      if ((hadPriorViolations || priorHidCommitted) && priorDoc && priorDoc !== doc) redrawBoard(priorDoc);
-    } else if (handle.promise && typeof handle.promise.then === "function") {
-      if (hadPriorViolations || priorHidCommitted) redrawBoard(priorDoc || doc);
-      handle.promise.then(list => {
-        if (precommit.handle === handle && precommit.signature === sig && precommit.doc === doc &&
-            enabled && host?.doc?.() === doc) {
-          if (Array.isArray(list)) {
-            precommit.violations = list;
-            precommit.checkedIds = checkedIds;
-            if (list.length || hadPriorViolations || hidesCommittedFor(doc, checkedIds)) redrawBoard(doc);
-          } else {
-            precommit.violations = null;
-            precommit.checkedIds = null;
-          }
-        }
-      }, () => {});
-    } else if (hadPriorViolations || priorHidCommitted) {
-      redrawBoard(priorDoc || doc);
-    }
+    precommit.meta = {tool: event.tool, pointerType: event.pointerType};
+    const applyPreview = out => {
+      if (precommit.handle !== handle || precommit.signature !== sig || precommit.doc !== doc || !enabled || host?.doc?.() !== doc) return;
+      const list = Array.isArray(out) ? out : (Array.isArray(out?.violations) ? out.violations : null);
+      const isPartial = !!(out && !Array.isArray(out) && out.partial);
+      if (list) {
+        precommit.violations = list;
+        precommit.checkedIds = isPartial ? null : checkedIds;
+        if (list.length || priorActive || hidesCommittedFor(doc, precommit.checkedIds)) redrawBoard(doc);
+        if (priorActive && priorDoc && priorDoc !== doc) redrawBoard(priorDoc);
+      } else {
+        handle.cancel?.("empty");
+        clearPrecommitPreview(false);
+        if (priorActive) redrawBoard(priorDoc || doc);
+      }
+    };
+    if (ran !== undefined) applyPreview(ran);
+    else if (typeof handle.promise?.then === "function") {
+      if (priorActive) redrawBoard(priorDoc || doc);
+      handle.promise.then(applyPreview, () => {});
+    } else if (priorActive) redrawBoard(priorDoc || doc);
   }
   function unbindAdaptiveSensors() {
-    if (precommitUnsub) {
-      try { precommitUnsub(); } catch {}
-      precommitUnsub = null;
-    }
-    if (adaptiveReadyCleanup) {
-      try { adaptiveReadyCleanup(); } catch {}
-      adaptiveReadyCleanup = null;
-    }
+    try { precommitUnsub?.(); } catch {}
+    precommitUnsub = null;
+    try { adaptiveReadyCleanup?.(); } catch {}
+    adaptiveReadyCleanup = null;
   }
   function bindAdaptiveSensors() {
     if (precommitUnsub || !enabled) return;
     const sensors = globalThis.WaffleAdaptiveSensors;
     if (typeof sensors?.onDragPause === "function") {
-      if (adaptiveReadyCleanup) {
-        try { adaptiveReadyCleanup(); } catch {}
-        adaptiveReadyCleanup = null;
-      }
+      try { adaptiveReadyCleanup?.(); } catch {}
+      adaptiveReadyCleanup = null;
       precommitUnsub = sensors.onDragPause(onDragPause, {consumer: PRECOMMIT_CHANNEL, fallbackMs: PRECOMMIT_FALLBACK_MS});
       return;
     }
     if (!adaptiveReadyCleanup && typeof globalThis.addEventListener === "function") {
-      const onReady = () => {
-        adaptiveReadyCleanup = null;
-        bindAdaptiveSensors();
-      };
+      const onReady = () => { adaptiveReadyCleanup = null; bindAdaptiveSensors(); };
       globalThis.addEventListener("waffle-adaptive-sensors-ready", onReady, {once: true});
-      adaptiveReadyCleanup = () => {
-        try { globalThis.removeEventListener?.("waffle-adaptive-sensors-ready", onReady); } catch {}
-      };
-    }
-  }
-  function ensureAdaptiveSensors() {
-    if (enabled && !precommitUnsub && typeof globalThis.WaffleAdaptiveSensors?.onDragPause === "function") {
-      bindAdaptiveSensors();
+      adaptiveReadyCleanup = () => { try { globalThis.removeEventListener?.("waffle-adaptive-sensors-ready", onReady); } catch {} };
     }
   }
 
@@ -1279,10 +1225,12 @@ globalThis.WaffleDRCView = (() => {
     if (moveEndUnsub) { try { moveEndUnsub(); } catch {} moveEndUnsub = null; }
     host = h;
     bindProject();
-    host.on?.("change", () => { cancelPrecommit("change"); invalidateResults(); ensureAdaptiveSensors(); }, {frame: true});
-    host.on?.("document", () => { cancelPrecommit("document"); invalidateResults(); ensureAdaptiveSensors(); });
-    host.on?.("replace", () => { cancelPrecommit("replace"); bindProject(); ensureAdaptiveSensors(); });
-    const offMoveEnd = host.on?.("move-end", () => cancelPrecommit("move-end"));
+    host.on?.("change", () => { cancelPrecommit("change"); invalidateResults(); }, {frame: true});
+    host.on?.("document", () => { cancelPrecommit("document"); invalidateResults(); });
+    host.on?.("replace", () => { cancelPrecommit("replace"); bindProject(); });
+    const offMoveEnd = host.on?.("move-end", () => {
+      if (precommit.handle || precommit.doc || precommit.violations !== null) cancelPrecommitAsMiss("move-end", precommit.meta);
+    });
     moveEndUnsub = typeof offMoveEnd === "function" ? offMoveEnd : null;
     host.registerAction("drc-online", () => setEnabled(!enabled));
     host.registerAction("drc-clear", () => {
@@ -1298,7 +1246,6 @@ globalThis.WaffleDRCView = (() => {
     host.addRenderer(d => {
       if (d.kind !== "pcb") return null;
       bindProject();
-      ensureAdaptiveSensors();
       if (homeOpen()) return null;
       const hasPreview = precommit.doc === d && Array.isArray(precommit.violations);
       const publication = markerPublications.get(d.id);
@@ -1314,10 +1261,10 @@ globalThis.WaffleDRCView = (() => {
       const filtered = checkedIds?.size && rawBase.length
         ? rawBase.filter(v => !checkedIds.has(v.id) && !checkedIds.has(v.otherId))
         : rawBase;
-      const list = preview ? (filtered.length ? filtered.concat(preview) : preview) : filtered;
+      const projected = !!preview || filtered.length !== rawBase.length;
+      const list = preview ? (filtered.length ? filtered.concat(preview) : preview) : (projected ? filtered : rawBase);
       const waived = hasCommitted ? waivedShown.get(d.id) : null;
       if (!list.length && !waived?.length) return null;
-      const projected = !!preview || filtered !== rawBase;
       return markerModule(d, !!preview)?.renderFor(host, d, list, {focused, hover, waived, publication: projected ? null : publication}) || null;
     });
     if (enabled) bindAdaptiveSensors();

@@ -557,6 +557,16 @@ globalThis.WaffleAdaptiveStats = (() => {
       return round2(clamp(FREC_MAX_BONUS * (blended / (blended + 3)), 0, FREC_MAX_BONUS));
     }
 
+    function del(context, key) {
+      const ctx = cleanKey(context, 48);
+      const k = cleanKey(key, 96);
+      if (!k) return false;
+      const id = makeId(ctx, k);
+      if (!entries.delete(id)) return false;
+      removeIndex(k, id);
+      return true;
+    }
+
     function serialize() {
       const out = [];
       for (const e of entries.values()) {
@@ -568,6 +578,7 @@ globalThis.WaffleAdaptiveStats = (() => {
     return {
       record,
       bonus,
+      delete: del,
       size: () => entries.size,
       serialize
     };

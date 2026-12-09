@@ -3,7 +3,7 @@
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
-  let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
+  let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, specPending = null, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
   // Fix extras: each row changed since then as it was there (undefined: not on the board then).
@@ -77,7 +77,7 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    board = message.board; defs = new Map(); positions = null; order++; pending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
+    board = message.board; defs = new Map(); positions = null; order++; pending = specPending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
@@ -150,7 +150,7 @@
   // revision: the next refill solves and signs in full.
   const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
   // Something other than listed item edits reached the mirror: nothing signed or logged is vouched for.
-  const unlist = () => { area?.basis?.clear(); if (area) area.unlisted = true; };
+  const unlist = () => { specPending = null; area?.basis?.clear(); if (area) area.unlisted = true; };
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
   // solves, the long part, go to SOLVERS workers, each solve key homed on one that keeps its solved
   // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
@@ -340,26 +340,32 @@
       solverStats = prevSolverStats;
     }
   }
+  function commitDrawing(d, drawing, stamp) {
+    d.pcbDrawing = drawing;
+    if (stamp) d.sourcePourSignature = stamp;
+    else delete d.sourcePourSignature;
+  }
   async function speculateRefill(message) {
     const {id, overlay, known, failed, variant, length} = message;
+    specPending = null;
     if (!project || !project.documents?.[board]) {
       G.postMessage({type:"result", id, speculative:true, skipped:true});
       return;
     }
     ensureServices(variant, length);
     const doc = project.documents[board], P = G.WafflePolygonPour;
-    const savedItems = doc.items, byId = index(savedItems);
-    let applied = 0;
+    const savedItems = doc.items, byId = index(savedItems), rows = [];
     doc.items = savedItems.slice();
     try {
       for (const entry of overlay || []) {
         if (!entry || !entry.item) continue;
         const pos = byId.get(entry.id);
         if (pos == null) continue;
-        doc.items[pos] = entry.item;
-        applied++;
+        const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
+        doc.items[pos] = row;
+        rows.push(row);
       }
-      if (!applied) {
+      if (!rows.length) {
         G.postMessage({type:"result", id, speculative:true, skipped:true});
         return;
       }
@@ -376,6 +382,7 @@
       if (!value) return;
       const {drawing, ...result} = value;
       if (result.stats) result.stats.components = windowed;
+      specPending = {id, rows, drawing:drawing || null, stamp:result.stamp || null};
       if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
       G.postMessage({type:"result", id, speculative:true, result});
     } finally {
@@ -432,7 +439,7 @@
     }
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
-    area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
+    area.dirtyBoxes = []; area.changedItems = new Set(); pending = specPending = null;
     const pool = solverPool(P);
     const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
@@ -466,13 +473,13 @@
         if (m.type === "reset") reset(m);
         else if (m.type === "document") {
           const {fields, drawing} = m;
-          incoming = null;
+          incoming = specPending = null;
           project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
           positions = null; order++;
           if (area) area.unlisted = true;
         } else if (m.type === "drawing") {
           const d = project.documents[m.index];
-          previousCopper = d.pcbDrawing?.pours; incoming = null;
+          previousCopper = d.pcbDrawing?.pours; incoming = specPending = null;
           if (m.drawing) d.pcbDrawing = {...m.drawing,...(m.hasPours && {pours:[]})};
           else delete d.pcbDrawing;
           if (m.stamp == null) delete d.sourcePourSignature;
@@ -514,7 +521,7 @@
           else if (Array.isArray(p)) p.push(...m.value);
           else lastRow[m.field] += m.value;
           if (area?.changedItems?.size) area.dirtyBoxes = null; // Split rows finish after the delta is applied.
-        } else if (m.type === "append" || m.type === "remove" || m.type === "replace" || m.type === "insert") patch(m);
+        } else if (m.type === "append" || m.type === "remove" || m.type === "replace" || m.type === "insert") { specPending = null; patch(m); }
         else if (m.type === "count") {
           if (project.documents[board].items.length !== m.length) throw Error("The live pour mirror lost its item order.");
         } else if (m.type === "project") {
@@ -557,7 +564,7 @@
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
-          else {forget();area.dirtyBoxes = null;carried = null;}
+          else {forget();area.dirtyBoxes = null;carried = specPending = null;}
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "speculateRefill") {
@@ -566,11 +573,18 @@
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "accept" && pending?.id === m.id) {
-          const d = project.documents[board];
-          d.pcbDrawing = pending.drawing;
-          if (pending.stamp) d.sourcePourSignature = pending.stamp;
-          else delete d.sourcePourSignature;
+          commitDrawing(project.documents[board], pending.drawing, pending.stamp);
           pending = null;
+        } else if (m.type === "acceptSpeculate" && specPending?.id === m.id && project?.documents?.[board]) {
+          const {rows, drawing, stamp} = specPending, d = project.documents[board];
+          specPending = null;
+          if (rows.length) { patch({type:"replace", rows}); d.items = d.items.slice(); order++; }
+          if (drawing) commitDrawing(d, drawing, stamp);
+          if (m.version !== undefined) versions = m.version ?? null;
+          if (m.from != null) changesFrom ??= m.from;
+          forget(); unlist();
+          if (area) area.dirtyBoxes = null;
+          carried = previousCopper = incoming = pending = mirrorSignatures = boardText = null;
         }
       } catch (error) {
         // A malformed setup message fails the worker itself. A failure while solving is
