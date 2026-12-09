@@ -20,8 +20,8 @@ revision the previous one returned. Each save-back target is one of the register
 
   kicad               the KiCad writer (from a KiCad source: the same format; from Altium: a conversion)
   altium-source-copy  the binary Altium writer, which patches the original records. It holds lock
-                      changes, a footprint's translation, quarter turns and board-side flips, footprint
-                      deletions, union member edits (components, polygons, regions, tracks, arcs),
+                      changes, a footprint's translation, any rotation and board-side flips, added (placed
+                      or duplicated) and deleted footprints (#322), union member edits (components, polygons, regions, tracks, arcs),
                       changes to tracks, arcs and vias, added and removed routing, and the pour engine's
                       fill of the edited board; anything else must be refused by name with nothing written.
   eagle               the Eagle XML writer, which rebuilds the board from the edited project.
@@ -89,9 +89,11 @@ return {id: p.id, ref: p.ref, from: [p.x, p.y], to: [p.x + args.dx, p.y + args.d
 # ("lossless or ask"); any other error is a failed save. app/packages/translator-worker/source-copy.js, pcb-patch.js.
 LOCKED = "Grouped footprints"  # a union moves as one in Altium
 COPPER_LOCKED = "polygon-generated copper"
-WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation, quarter turns and board-side flips", "between Altium's 2.54 nm coordinates",
+WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation, rotation, board-side flips", "between Altium's 2.54 nm coordinates",
                             "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
-REFUSALS = {"rework": {"altium-source-copy": WRITER_REFUSALS}}
+# Since #322 the copy holds the whole rework stage (any rotation, a flip, a duplicated footprint, a new
+# route), so no stage expects a refusal; the saved copy is checked like any other save.
+REFUSALS = {}
 BINARY = "altium-source-copy"
 SLIDE = """const vias = await api.items.list({doc: args.doc, kind: "via", fields: ["id", "net", "x", "y"]});
 const near = v => Math.hypot(v.x - args.at[0], v.y - args.at[1]) < 0.01;
