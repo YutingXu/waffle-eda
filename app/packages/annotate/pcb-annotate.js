@@ -384,6 +384,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const body = el("div", null, "pcb-ov-body"), topBar = el("div", null, "pcb-ov-bar");
     const filterWrap = K.search({placeholder: "Filter channel or designator…", label: "Filter channel designators", onInput: () => render()});
     filterWrap.classList.add("pcb-ov-search"); const filter = filterWrap.input;
+    globalThis.WaffleLazy?.queryFilter?.(filter, {domain: "parts", project: () => ctx.project, doc: () => ctx.doc, onReady: () => render(), onAccept: () => render()});
     topBar.append(filterWrap, K.button("Reset all to formula", {variant: "quiet", size: "sm", run: () => { for (const k of drafts.keys()) drafts.set(k, ""); render(); }}));
 
     const wrap = K.analysisTable(["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"], null, null, {wrapClass: "ann-table-wrap pcb-ov-wrap", tableClass: "ui-table ann-table"});
@@ -400,11 +401,13 @@ globalThis.WafflePCBAnnotate = (() => {
         : rows.length + " channel components · " + total + " override" + (total === 1 ? "" : "s");
     }
     function render() {
-      const q = filter.value.trim().toLowerCase(), frag = document.createDocumentFragment();
+      const rawQ = filter.value.trim(), q = rawQ.toLowerCase(), frag = document.createDocumentFragment();
+      const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, ctx.project, ctx.doc, {domain: "parts"}) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       inputsByKey.clear(); let shown = 0;
       for (const r of rows) {
         const k = keyOf(r), cur = drafts.get(k) || "", isOv = !!cur && cur !== r.formula;
-        if (q && !(r.channel + " " + r.sheetName + " " + r.logicalRef + " " + r.formula + " " + cur).toLowerCase().includes(q)) continue;
+        if (rawQ && (useQuery ? !(qf.matchesPart(cur || r.formula) || qf.matchesPart(r.logicalRef)) : !(r.channel + " " + r.sheetName + " " + r.logicalRef + " " + r.formula + " " + cur).toLowerCase().includes(q))) continue;
         shown++;
         const tr = el("tr"), tdIn = el("td"), tdBadge = el("td"), badge = K.badge(isOv ? "Override" : "Formula", isOv ? "info" : "");
         const inp = K.field({value: cur, placeholder: r.formula, label: "Board designator for " + r.logicalRef + " in " + r.channel, onInput: raw => {

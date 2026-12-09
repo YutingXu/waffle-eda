@@ -73,13 +73,17 @@ globalThis.WaffleSignalsPanel = (() => {
     return out.sort((a, b) => natural(a.name, b.name));
   }
   function rows(project, board, o = {}) {
-    const M = S().model(project, board), q = lower(o.query || "").trim(), f = o.filter || "all";
+    const M = S().model(project, board), rawQ = String(o.query || "").trim(), q = lower(rawQ), f = o.filter || "all";
+    const QF = G.WaffleQueryFilter;
+    const qf = rawQ && QF?.looksLikeQuery?.(rawQ, "nets") ? QF.compile(rawQ, project, board, {domain: "nets"}) : null;
+    const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
     const match = (...texts) => !q || texts.some(t => lower(t).includes(q));
+    const matchNets = (nets, ...texts) => useQuery ? nets.some(n => qf.matchesNet(n)) : match(...texts, ...nets);
     const out = [];
     if (f === "all" || KIND[f]) for (const s of [...M.signals].sort((a, b) => natural(a.name, b.name))) {
       if (KIND[f] && s.kind !== f) continue;
       const nets = s.kind === "bus" ? [...M.netsOfSignal(s.name)] : s.legs.flatMap(l => l.nets);
-      if (!match(s.name, ...nets, ...s.tags)) continue;
+      if (!matchNets(nets, s.name, ...s.tags)) continue;
       out.push({type: "signal", id: s.id, name: s.name, kind: s.kind, tags: [...s.tags], derived: !!s.derived, origin: s.decl.origin || null, nets,
         legs: (s.legs || []).map(l => ({polarity: l.polarity ?? null, nets: [...l.nets], parts: (l.parts || []).map(x => x.ref || x.id)})),
         members: s.members ? s.members.map(id => M.byId.get(id)?.name || id) : null, paths: (s.decl.paths || []).map(p => p.name),
@@ -89,10 +93,13 @@ globalThis.WaffleSignalsPanel = (() => {
       const tags = new Map();
       for (const t of M.store.tags || []) tags.set(lower(t.name), {name: t.name, color: t.color || "", nets: new Set()});
       for (const n of new Set([...M.byNet.keys(), ...Object.keys(M.store.nets || {})])) for (const t of M.tagNames(n)) { if (!tags.has(lower(t))) tags.set(lower(t), {name: t, color: "", nets: new Set()}); tags.get(lower(t)).nets.add(n); }
-      for (const t of [...tags.values()].sort((a, b) => natural(a.name, b.name))) if (match(t.name)) out.push({type: "tag", name: t.name, color: t.color, nets: [...t.nets].sort(natural)});
+      for (const t of [...tags.values()].sort((a, b) => natural(a.name, b.name))) if (matchNets([...t.nets], t.name)) out.push({type: "tag", name: t.name, color: t.color, nets: [...t.nets].sort(natural)});
     }
-    if (f === "all" || f === "suggestions") for (const s of suggestions(project, board, M)) if (match(s.name, ...(s.members ? s.members.map(m => m.net) : [s.positive || "", s.negative || "", s.signal || ""]))) out.push({type: "suggestion", ...s});
-    if (f === "all" || f === "issues") for (const i of M.issues) if (match(i.text)) out.push({type: "issue", ...i});
+    if (f === "all" || f === "suggestions") for (const s of suggestions(project, board, M)) {
+      const snets = s.members ? s.members.map(m => m.net) : [s.positive || "", s.negative || ""].filter(Boolean);
+      if (matchNets(snets, s.name, s.signal || "")) out.push({type: "suggestion", ...s});
+    }
+    if (f === "all" || f === "issues") for (const i of M.issues) if (!useQuery && match(i.text)) out.push({type: "issue", ...i});
     return out;
   }
 
@@ -319,6 +326,7 @@ globalThis.WaffleSignalsPanel = (() => {
     for (const [v, t] of [["all", "All"], ["single", "Single-ended"], ["diff", "Differential"], ["bus", "Buses"], ["tags", "Tags"], ["suggestions", "Advice"], ["issues", "Issues"]]) { const o = el("option", t); o.value = v; filter.append(o); }
     filter.onchange = () => { state.filter = filter.value; paint(); };
     const find = WaffleUI.searchField(search, {cls: "sig-find", type: true, accessory: count});
+    G.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => host.project(), doc: () => ctx().board, onReady: () => paint(), onAccept: () => { state.query = search.value; paint(); }});
     tools.append(find, filter);
     const actionsBar = el("div", null, "sig-actions");
     const moreBtn = el("button", null, "ui-icon-button sig-more-btn");

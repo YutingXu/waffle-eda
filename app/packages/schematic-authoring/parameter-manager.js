@@ -304,7 +304,8 @@ globalThis.WaffleParameterManager = (() => {
     head.append(title, scopeSel, tabStrip);
 
     const toolbar = el("div", null, "ui-sheet-toolbar pm-toolbar");
-    const applyFilter = val => { filterText = String(val || "").trim().toLowerCase(); renderEdit(); };
+    let filterRaw = "";
+    const applyFilter = val => { filterRaw = String(val || "").trim(); filterText = filterRaw.toLowerCase(); renderEdit(); };
     const scheduleFilter = val => {
       if (searchTimer) clearTimeout(searchTimer);
       if (!val) { searchTimer = 0; applyFilter(""); return; }
@@ -312,6 +313,7 @@ globalThis.WaffleParameterManager = (() => {
     };
     const searchWrap = K.search({placeholder: "Filter rows…", label: "Filter rows", onInput: scheduleFilter});
     const search = searchWrap.input; search.spellcheck = false; searchWrap.classList.add("pm-search");
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: () => host.project?.(), onReady: () => renderEdit(), onAccept: () => applyFilter(search.value)});
 
     const compactField = (opts, onEnter) => {
       const f = K.field(opts); f.classList.add("ui-compact-field"); f.spellcheck = false;
@@ -446,9 +448,12 @@ globalThis.WaffleParameterManager = (() => {
         hr.append(mkColTh(selAll, "pm-check-col"), ...[scope === "project" ? "Target" : "Sheet", ...(isPartScope() ? ["Designator", "Symbol"] : []), ...cols].map(h => mkColTh(h)));
         editHead.replaceChildren(hr);
       }
+      const qf = filterRaw && isPartScope() ? globalThis.WaffleQueryFilter?.compile?.(filterRaw, host.project?.(), null, {domain: "parts"}) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       visibleRows = filterText ? session.rows.filter(r =>
-        r.sheet.toLowerCase().includes(filterText) || r.target.toLowerCase().includes(filterText) || r.symbol.toLowerCase().includes(filterText) ||
-        cols.some(c => session.currentCell(r.key, c).value.toLowerCase().includes(filterText))) : session.rows;
+        useQuery ? qf.matchesPart({id: r.item?.id, ref: r.target}) : (
+          r.sheet.toLowerCase().includes(filterText) || r.target.toLowerCase().includes(filterText) || r.symbol.toLowerCase().includes(filterText) ||
+          cols.some(c => session.currentCell(r.key, c).value.toLowerCase().includes(filterText)))) : session.rows;
       searchWrap.setCount(filterText ? visibleRows.length + " / " + session.rows.length : "");
       syncSelAll();
       editEmpty?.remove(); editEmpty = null;
@@ -473,7 +478,7 @@ globalThis.WaffleParameterManager = (() => {
     dlg.append(head, toolbar, bodyWrap, foot); render();
     WaffleShell.openDialog(dlg, {
       title, body: [toolbar, bodyWrap], actions: foot, initialFocus: search,
-      onClose: () => { if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; } editWindow.dispose(); previewWindow.dispose(); }
+      onClose: () => { disposeQF?.(); if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; } editWindow.dispose(); previewWindow.dispose(); }
     });
     return dlg;
   }

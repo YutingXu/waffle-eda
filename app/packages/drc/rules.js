@@ -3981,7 +3981,10 @@ globalThis.WaffleRules = (() => {
       const search=el("input"),count=el("p",null,"rules-help"),checks=el("div",null,"rules-checks rules-members");
       search.type="search";search.placeholder=what==="net"?"Find nets":"Find pairs";search.setAttribute("aria-label",search.placeholder);
       function paintMembers(){
-        const set=new Set(classes[chosen]),q=search.value.trim().toLowerCase(),shown=members.filter(n=>n.toLowerCase().includes(q));
+        const set=new Set(classes[chosen]),rawQ=search.value.trim(),q=rawQ.toLowerCase();
+        const qf=rawQ&&what==="net"?globalThis.WaffleQueryFilter?.compile?.(rawQ,project,doc,{defs,domain:"nets"}):null;
+        const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
+        const shown=members.filter(n=>useQuery?qf.matchesNet(n):n.toLowerCase().includes(q));
         count.textContent=set.size+" of "+members.length+(what==="net"?" nets":" pairs")+" in "+chosen+(shown.length>500?". Showing 500 matches.":"");
         checks.replaceChildren();
         for(const name of shown.slice(0,500)){
@@ -4001,7 +4004,9 @@ globalThis.WaffleRules = (() => {
         const row=el("span",null,"rules-length");row.append(amps,el("span","A","rules-unit"));
         editor.append(field("Current per net",row,"Used by Polygon Connect Style Auto. A class named Power marks power nets."));
       }
-      editor.append(WaffleUI.searchField(search,{cls:"rules-find",type:true}),count,checks);paintMembers();
+      editor.append(WaffleUI.searchField(search,{cls:"rules-find",type:true}),count,checks);
+      if(what==="net")globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:()=>project,doc:()=>doc,onReady:paintMembers,onAccept:paintMembers});
+      paintMembers();
       split.append(list,editor);pane.append(split);
     }
     function pairsView(){

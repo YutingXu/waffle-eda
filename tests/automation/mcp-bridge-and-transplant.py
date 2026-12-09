@@ -873,7 +873,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.addCleanup(ro.close)
         ro_tools = {t["name"]: t for t in ro.request("tools/list", {})["result"]["tools"]}
         ro_actions = ro_tools["query"]["inputSchema"]["properties"]["action"]["enum"]
-        self.assertEqual(set(ro_actions), {"search", "count", "plan", "rule_applicability", "list_saved", "get_saved"})
+        self.assertEqual(set(ro_actions), {"search", "count", "plan", "lint", "rule_applicability", "list_saved", "get_saved"})
         ro_err = ro.tool("query", {"action": "save_query", "name": "Nope", "query": "part"}, expect_error=True)
         self.assertEqual(ro_err["code"], "read_only")
         # Invalid action on read-only returns invalid_arguments (not read_only)

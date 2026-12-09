@@ -255,10 +255,12 @@ globalThis.WaffleLazy = (() => {
     WaffleQueryPresentation: {scripts:["packages/query/query-presentation.js"]},
     WaffleDesignQuery: {scripts:["packages/query/design-query-parser.js","packages/query/design-query-geometry.js","packages/query/design-query-context.js","packages/query/design-query-index.js","packages/query/design-query.js"],
       deps:["WaffleDesignQueryRecord","WaffleQueryFields","WaffleQueryPresentation","WaffleEditSummary"]},
-    WaffleQueryService: {scripts:["packages/query/query-service.js"],deps:["WaffleDesignQuery","WaffleFormat2Closure","WaffleMultichannel","WaffleQueryPresentation"]},
+    WaffleQueryService: {scripts:["packages/query/query-service.js"],deps:["WaffleDesignQuery","WaffleQueryLint","WaffleFormat2Closure","WaffleMultichannel","WaffleQueryPresentation"]},
     WaffleQueryFieldUI: {scripts:["packages/query/query-field-ui.js"],css:["packages/query/query-field-ui.css"],deps:["WaffleQueryFields"]},
     WaffleQueryExchange: {scripts:["packages/query/query-exchange.js"], deps:["WaffleDesignQueryRecord"]},
-    WaffleQuery: {scripts: ["packages/query/query-complete.js", "packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
+    WaffleQueryLint: {scripts:["packages/query/query-lint.js"], deps:["WaffleDesignQuery","WaffleQueryExchange","WaffleQueryFields","WaffleNoteFields"]},
+    WaffleQueryFilter: {scripts:["packages/query/query-filter.js"], deps:["WaffleQuery","WaffleQueryLint"]},
+    WaffleQuery: {scripts: ["packages/query/query-complete.js", "packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange", "WaffleQueryLint"]},
     WaffleQueryBuilder: {scripts: ["packages/query/query-builder.js"], css: ["packages/query/query-builder.css"], deps: ["WaffleDesignQueryParser", "WaffleQueryFields"]},
     WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["packages/query/query.css"], deps: ["WaffleQuery", "WaffleCrossProbe", "WaffleLiveSchematic"]},
     WafflePCBLayerBar: {scripts: ["packages/pcb-editing/pcb-layer-bar.js"]},
@@ -1469,6 +1471,26 @@ globalThis.WaffleLazy = (() => {
     };
     if (doc().readyState === "loading") doc().addEventListener("DOMContentLoaded", start, {once: true}); else setTimeout(start, 0);
   }
-  return Object.freeze({need, numericField, numericText, finishNumericEdits, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  function queryFilter(input, opts = {}) {
+    if (!input) return () => {};
+    let handle = null, disposed = false, loading = false;
+    const mount = () => {
+      if (disposed || handle) return;
+      const QF = globalThis.WaffleQueryFilter;
+      if (QF?.attach) {
+        handle = QF.attach(input, opts);
+        if (input.value) opts.onReady?.();
+        return;
+      }
+      if (loading) return;
+      loading = true;
+      need("WaffleQueryFilter").then(() => { loading = false; if (!disposed) mount(); }, () => { loading = false; });
+    };
+    const onFocus = () => mount();
+    if (globalThis.WaffleQueryFilter?.attach || input.value) mount();
+    else input.addEventListener("focus", onFocus, {once: true});
+    return () => { disposed = true; input.removeEventListener("focus", onFocus); handle?.dispose?.(); };
+  }
+  return Object.freeze({need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

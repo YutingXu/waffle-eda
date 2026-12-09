@@ -542,16 +542,28 @@ globalThis.WafflePCBText = (() => {
   let itemCache = new WeakMap();
   const projectViews = new WeakMap();
   const hasProjectText = item => typeof item?.text === "string" && /(?:^|[\s'"(\[{,;:=])\.[A-Za-z_]/.test(item.text);
+  const hasInlineField = item => typeof item?.text === "string" && item.text.includes(".") && /[A-Za-z0-9_]\.[A-Za-z_]/.test(item.text);
+  const hasDynamicText = item => hasProjectText(item) || hasInlineField(item);
   // Only the display value changes. An inherited source box still belongs to the
   // expression it was saved with, not to an edited parameter value.
-  function projectItem(item, project, revision=null) {
-    if (!project?.parameters || !hasProjectText(item)) return item;
+  function projectItem(item, project, revision=null, doc=null) {
+    if (!project) return item;
+    const projText = !!project.parameters && hasProjectText(item);
+    const inlineField = !!globalThis.WaffleNoteFields?.resolveInlineText && hasInlineField(item);
+    if (!projText && !inlineField) return item;
+    // Inline fields (C1.Value) depend on part items, library, and other sheets, not just project.parameters.
+    let cacheKey = revision;
+    if (inlineField) {
+      const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, project);
+      cacheKey = v ? `${v.items}:${v.others}:${v.library}:${v.parameters}:${v.project}` : null;
+    }
     const prior=projectViews.get(item);
-    if (revision!=null && prior?.project===project && prior.revision===revision && prior.expression===item.text) return prior.view;
-    const text = A().projectText(project, item.text);
+    if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;
+    let text = projText ? A().projectText(project, item.text) : item.text;
+    if (inlineField) text = globalThis.WaffleNoteFields.resolveInlineText(text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
       Object.assign(Object.create(item), {text,[projectValue]:true});
-    projectViews.set(item,{project,revision,expression:item.text,view});
+    projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
   function clearCache() { layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
@@ -588,7 +600,7 @@ globalThis.WafflePCBText = (() => {
   function placedInscription(item, doc, project, placement) {
     const frame = placement.frame, source = frame ? A().special(item, frame, placement.def || definitionOf(project, frame)) : item;
     // Place the authored properties before attaching the inherited display value and saved lettering.
-    return projectItem(withLetters(positioned(source, placement), doc), project);
+    return projectItem(withLetters(positioned(source, placement), doc), project, null, doc);
   }
   // Primitives in model coordinates. The parent frame places footprint text
   // and the layer sets auto-mirroring. Writers with their own cut-ins can
@@ -878,7 +890,7 @@ globalThis.WafflePCBText = (() => {
       globalThis.WaffleNavHost?.ui?.rebinds?.({free: "*", to(next) {
         item = next;
         if (filled?.show && filled.makeUp === ui.makeUp?.(next, o)) filled.show(next);
-        else { root.replaceChildren(); filled = fill(ui, root); }
+        else { filled?.dispose?.(); root.replaceChildren(); filled = fill(ui, root); }
       }});
     }
     else globalThis.WaffleLazy?.appendOnLoad("WafflePCBTextInspector", root, fill, o.info);
@@ -886,6 +898,6 @@ globalThis.WafflePCBText = (() => {
   }
 
   return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
-    props, layout, layoutItem, hasProjectText, projectItem, withLetters, toPrimitives, physicalInk, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
+    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
 })();

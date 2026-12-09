@@ -246,9 +246,12 @@ globalThis.WaffleSheetOverview = (() => {
     }
 
     function filter(reset) {
-      const words = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const rawQ = search.value.trim(), words = rawQ.toLowerCase().split(/\s+/).filter(Boolean);
+      const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, h.project?.(), null, {domain: "nets"}) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       filtered = (data?.links || []).filter(link => {
         if (!words.length) return true;
+        if (useQuery) return [link.name, ...(link.nets || [])].some(n => qf.matchesNet(n));
         const names = [link.name, shortInstance(link.from, link.a), shortInstance(link.to, link.b), ...link.nets].join(" ").toLowerCase();
         return words.every(word => names.includes(word));
       });
@@ -256,6 +259,7 @@ globalThis.WaffleSheetOverview = (() => {
       connections();
     }
     search.addEventListener("input", () => filter(true));
+    G.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => h.project?.(), onReady: () => filter(true), onAccept: () => filter(true)});
     const turn = (step, from, other) => {
       page += step; connections();
       if (from.disabled) other.focus();

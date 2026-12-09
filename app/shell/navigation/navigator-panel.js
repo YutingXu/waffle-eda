@@ -138,9 +138,24 @@ globalThis.WaffleNavigatorPanel = (() => {
   const keyOf = r => r._k ??= lower(r.label + " " + (r.detail || ""));
   const memberRow = (net, id, p) => ({...p, depth:2, id:id + "/" + (p.instanceId || p.docId) + ":" + p.partId + "/" + p.pin, net, entry:p});
   // Visible rows: group headers, entries and (for expanded nets) their pins.
-  function flatten(m, {query = "", expanded = new Set(), collapsed = new Set()} = {}) {
+  function flatten(m, {query = "", expanded = new Set(), collapsed = new Set(), project = null, doc = null, defs = null, revision = null} = {}) {
     const q = lower(query).trim(), words = q ? q.split(/\s+/) : [];
-    const hit = r => {if (!words.length) return true; const k = keyOf(r); for (const w of words) if (!k.includes(w)) return false; return true;};
+    const QF = globalThis.WaffleQueryFilter;
+    const qf = q && project && QF?.looksLikeQuery?.(query) ? QF.compile(query, project, doc, {defs, revision, docs: project.documents}) : null;
+    const isQueryMode = !!(qf && (qf.mode === "query" || qf.mode === "error"));
+    const hit = (r, parentNet = null) => {
+      if (isQueryMode) {
+        if (r.type === "part") return qf.matchesPart({id: r.id, ref: r.label});
+        if (r.type === "net" || r.type === "bus") return qf.matchesNet(r.name);
+        if (r.type === "pin") return qf.matchesPin(r.partId, r.pin, r.net || parentNet);
+        if (r.type === "sheet") return false;
+        return qf.matchesItem({id: r.id, kind: r.type, text: r.label});
+      }
+      if (!words.length) return true;
+      const k = keyOf(r);
+      for (const w of words) if (!k.includes(w)) return false;
+      return true;
+    };
     const out = [];
     for (const [g, title] of GROUPS) {
       const list = g === "nets" ? [...m.nets, ...m.buses] : m[g];
@@ -150,7 +165,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       const open = !collapsed.has(g), start = out.length;
       let count = 0;
       for (const r of list) {
-        const own = hit(r), pins = !own && r.type === "net" ? r.pins.filter(hit) : null;
+        const own = hit(r), pins = !own && r.type === "net" ? r.pins.filter(p => hit(p, r.name)) : null;
         if (!own && !pins?.length) continue;
         count++;
         if (!open) continue;
@@ -294,10 +309,13 @@ globalThis.WaffleNavigatorPanel = (() => {
   }
   function refresh(keepActive = true) {
     if (!panel || panel.hidden) return;
-    if (usesWorker()) return refreshWorker(keepActive);
+    const queryStr = ui.search.value;
+    const isDesignQuery = !!globalThis.WaffleQueryFilter?.looksLikeQuery?.(queryStr);
+    if (usesWorker() && !isDesignQuery) return refreshWorker(keepActive);
+    if (!current || dirty) compute();
     if (!current) return;
-    filteredQuery = ui.search.value;
-    const nextRows = filteredQuery.trim() ? flatten(current, {query:filteredQuery, expanded, collapsed})
+    filteredQuery = queryStr;
+    const nextRows = filteredQuery.trim() ? flatten(current, {query:filteredQuery, expanded, collapsed, project:host.project(), doc:host.doc(), defs:host.defs?.(), revision:host.revision?.()})
       : (unfilteredRows ??= flatten(current, {expanded, collapsed}));
     const total = current.parts.length + current.nets.length + current.ports.length + current.frames.length;
     const counted = filteredQuery.trim() ? nextRows.filter(r => r.depth === 1).length + " of " + total : String(total);
@@ -604,6 +622,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     // The match count lives in the field (.ui-search-count), not in the heading.
     const count = el("span", null, "ui-search-count");
     const find = el("div", null, "ui-search navp-search"); find.append(WaffleNavCommon.icon("search"), search, count); globalThis.WaffleUIKit?.adoptSearch(search);
+    globalThis.WaffleLazy?.queryFilter?.(search, {project: () => host.project(), doc: () => host.doc(), onReady: () => refresh(false), onAccept: filter});
     tools.append(find, modesRow);
     const scroller = el("div", null, "navp-scroll pane-scroll"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "tree"); scroller.setAttribute("aria-label", "Compiled design");

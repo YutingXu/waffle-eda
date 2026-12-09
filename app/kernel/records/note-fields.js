@@ -94,14 +94,32 @@ globalThis.WaffleNoteFields = (() => {
     if (["resistor","capacitor","inductor"].includes(family)) return family;
     return ({r:"resistor",c:"capacitor",l:"inductor"})[symbol] || "parameter";
   }
-  function itemValue(item,def,field) {
+  function itemValue(item,def,field,project,doc,opts={}) {
     const placed=property(item.parameters,field,"placement"), lib=property(def?.parameters,field,"library");
     if (field==="value" && item.kind==="part") return direct(item,"value","placement","Value") || placed || direct(def,"value","library","Value") || lib;
     if (field==="description") return placed || direct(item,"description","placement","Description") || direct(def,"description","library","Description") || lib;
     if (field==="designator" || field==="ref") return direct(item,"ref","placement","Designator");
+    if (field==="footprint" && item.kind==="part") {
+      const fp=item.footprintName || def?.footprint?.name;
+      if (fp && scalar(fp)) return {raw:fp,name:"Footprint",provenance:"footprint"};
+    }
     if (field==="net") return direct(item,"net","placement","Net") || direct(item,"text","placement","Net") || direct(item,"name","placement","Net");
     if (field==="name") return direct(item,"name","placement","Name") || direct(item,"text","placement","Name");
-    return placed || lib || property(item.schPaint?.parameters && Object.fromEntries(Object.entries(item.schPaint.parameters).map(([k,v])=>[k,v?.text])),field,"placement");
+    const directParam=placed || lib || property(item.schPaint?.parameters && Object.fromEntries(Object.entries(item.schPaint.parameters).map(([k,v])=>[k,v?.text])),field,"placement");
+    if (directParam) return directParam;
+    if (opts?.bareOnlyAuthored) return null;
+    // Delegate canonical query fields, aliases (e.g. Voltage_Rating / Rated Voltage / Power / PinCount / Side / Layer), and derived properties to WaffleQueryFields.
+    const QF=globalThis.WaffleQueryFields;
+    if (QF?.fieldValue) {
+      const lookupKeys=[field, field.replace(/_/g," ")];
+      for (const k of lookupKeys) {
+        const res=QF.fieldValue({project,doc,item,definition:def,kind:item.kind},k,null,{rawText:true});
+        if (res?.ok && res.value!=null && scalar(res.value)) {
+          return {raw:res.value,unit:res.field?.unit || "",name:res.field?.label || res.field?.id || field,provenance:"query-field"};
+        }
+      }
+    }
+    return null;
   }
   function sheetValue(project,doc,field,opts) {
     const authored=property(doc?.sheet?.params,field,"sheet") || property(doc?.parameters,field,"sheet");
@@ -156,10 +174,11 @@ globalThis.WaffleNoteFields = (() => {
             val={raw:ref+"."+num,name:"Pin "+(pin.name && pin.name!==String(num)?num+" "+pin.name:num),provenance:"pin"};
           }
         } else {
-          val=itemValue(item,def,field);tables=[[item.parameters,"placement"],[def?.parameters,"library"]];
-          if (opts.describeField) fieldContext={kind:item.kind,item,definition:def,documentId:scope.id};
+          val=itemValue(item,def,field,project,scope,opts);tables=[[item.parameters,"placement"],[def?.parameters,"library"]];
+          const describeFn=opts.describeField || globalThis.WaffleQueryFields?.describe;
+          if (describeFn) fieldContext={kind:item.kind,item,definition:def,documentId:scope.id,describeFn};
           if (field==="value" && item.kind==="part") {
-            kind=partType(item,def);const tol=itemValue(item,def,"tolerance");
+            kind=partType(item,def);const tol=itemValue(item,def,"tolerance",project,scope);
             result.tolerance=tol?.raw ?? null;result.toleranceSource=tol?.provenance || null;
           }
         }
@@ -174,8 +193,8 @@ globalThis.WaffleNoteFields = (() => {
     if (!val) return result;
     if(val.parameterId && !b.parameterId) {result.binding={...b,parameterId:val.parameterId};result.sourceId=key(result.binding);}
     normalized=val.name || fieldName(field);
-    if (["description","title","name","ref","designator","currentdate","net","pin"].includes(field)) kind="text";
-    const declaration=fieldContext && opts.describeField(project,{...fieldContext,field:normalized,parameterId:b.parameterId});
+    if (["description","title","name","ref","designator","currentdate","net","pin","footprint"].includes(field)) kind="text";
+    const declaration=fieldContext && fieldContext.describeFn(project,{...fieldContext,field:normalized,parameterId:b.parameterId});
     const text=String(label || "").startsWith("@") && !String(val.raw).startsWith("@") ? "@"+String(val.raw) : String(val.raw);
     return {...result,raw:val.raw,kind,authoredUnit:val.unit || "",defaultUnit:val.unit || (kind==="voltage" ? "" : units[kind]) || "",text,label:owner+"."+normalized,
       broken:false,code:null,provenance:val.provenance,...(declaration ? {declaration} : {})};
@@ -220,6 +239,11 @@ globalThis.WaffleNoteFields = (() => {
       }
     }
     const sch=found.filter(b=>docsOf(project).some(d=>d.id===b.docId&&d.kind==="schematic"));
+    if (doc?.kind==="pcb" && found.some(b=>b.docId===doc.id)) {
+      const inCurrent=found.filter(b=>b.docId===doc.id);
+      const schResolvable=sch.some(b=>!read(project,doc,b,query.text,opts).broken);
+      if (!schResolvable) return inCurrent;
+    }
     return sch.length ? sch : found;
   }
   function resolve(project,doc,expression,prior,opts={}) {
@@ -254,8 +278,141 @@ globalThis.WaffleNoteFields = (() => {
       raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,
       candidates:candidates.map(b=>({...read(project,doc,b,q.text,opts),sheet:docsOf(project).find(d=>d.id===b.docId)?.name || ""}))};
   }
+  const DOT_TRIGGER=/(?:^|[^\w.{@/])([A-Za-z][A-Za-z0-9_]{0,31})\.([A-Za-z0-9_]*)$/;
+  function dotTrigger(before) {
+    const m=DOT_TRIGGER.exec(String(before ?? ""));
+    if (!m) return null;
+    return {owner:m[1],fieldPrefix:m[2],length:m[1].length+1+m[2].length};
+  }
+  function fieldsForPart(project,doc,item,def) {
+    const out=[], seen=new Set();
+    const add=f=>{const k=lower(f);if (!k || seen.has(k)) return;seen.add(k);out.push(f);};
+    if (item.kind==="part") for (const k of ["Value","Description","Designator","Footprint"]) add(k);
+    for (const v of parameters(item.parameters)) add(v[0]);
+    for (const v of parameters(def?.parameters)) add(v[0]);
+    if (item.schPaint?.parameters) for (const k of Object.keys(item.schPaint.parameters)) add(k);
+    if (globalThis.WaffleQueryFields?.complete) {
+      for (const f of globalThis.WaffleQueryFields.complete(project,{kind:item.kind,item,definition:def})) {
+        if (f.id && !f.id.includes(".")) add(f.id);
+      }
+    }
+    return out;
+  }
+  function completeForOwner(project,doc,ownerRef,fieldPrefix="",limit=16,opts={}) {
+    if (!project || !ownerRef) return [];
+    const h=lower(ownerRef), fp=lower(fieldPrefix), rows=[], seen=new Set();
+    const push=(expression,binding,fieldLabel)=>{
+      if (rows.length>=limit) return;
+      if (fp && !lower(fieldLabel).startsWith(fp) && !lower(fieldLabel).includes(fp)) return;
+      const k=key(binding);
+      if (seen.has(k)) return;
+      const r=read(project,doc,binding,expression,opts);
+      if (!r.broken) {
+        const unitSuffix=r.authoredUnit && !String(r.text).endsWith(r.authoredUnit) ? " "+r.authoredUnit : "";
+        rows.push({expression,label:expression,insert:expression,detail:r.text+unitSuffix,binding:r.binding,kind:"field"});
+        seen.add(k);
+      }
+    };
+    if (h==="sheet") {
+      const target=doc || docsOf(project)[0];
+      if (!target) return [];
+      const fs=["Title","Name","CurrentDate",...parameters(target.sheet?.params).map(v=>v[0]),...parameters(target.parameters).map(v=>v[0])];
+      for (const f of fs) push("sheet."+f,{scope:"sheet",docId:target.id,field:lower(f)},f);
+      return rows;
+    }
+    if (h==="project") {
+      const fs=["Name","Revision",...parameters(project.parameters).map(v=>v[0])];
+      for (const f of fs) push("project."+f,{scope:"project",field:lower(f)},f);
+      return rows;
+    }
+    const ordered=[doc,...docsOf(project).filter(v=>v!==doc)].filter(Boolean);
+    const schDocs=ordered.filter(d=>d.kind==="schematic"), otherDocs=ordered.filter(d=>d.kind!=="schematic");
+    for (const d of [...schDocs,...otherDocs]) {
+      const ix=sheetIndex(project,d);
+      const found=ix.byName.get(h);
+      if (!found || !found.size) continue;
+      for (const item of found) {
+        if (item.kind!=="part") continue;
+        const name=nameOf(item), def=definition(project,d,item.def), base={scope:"item",docId:d.id,itemId:item.id};
+        const fs=fieldsForPart(project,d,item,def);
+        for (const f of fs) push(name+"."+f,{...base,field:lower(f)},f);
+        if (rows.length) return rows;
+      }
+    }
+    return rows;
+  }
+  function hasKnownRef(project,ref) {
+    const k=lower(ref);
+    if (k==="sheet" || k==="project") return true;
+    for (const d of docsOf(project)) {
+      const found=sheetIndex(project,d).byName.get(k);
+      if (found && found.size) {
+        for (const it of found) if (it.kind==="part") return true;
+      }
+    }
+    return false;
+  }
+  // Shared inline field reference scanner for resolveInlineText, WaffleQueryLint.lintInlineText, and PCB dynamic text.
+  // Returns [{start, end, expr, braced, lead}] in document order, skipping ${...} variables, $...$ math,
+  // filenames (C1.Value.csv), emails (project.Author@x), paths (project.Name/foo), and pin refs (U1.1).
+  function scanInlineRefs(text,project) {
+    const s=String(text ?? "");
+    if (!s || !s.includes(".")) return [];
+    const out=[], occupied=[];
+    // Track $...$ math spans so LaTeX braces like $V_{out}$ are ignored.
+    const mathRe=/\$(?:\\.|[^$\r\n])+\$/g;
+    let mm;
+    while ((mm=mathRe.exec(s))) occupied.push([mm.index, mm.index+mm[0].length]);
+    const inOccupied=(a,b)=>occupied.some(([x,y])=>a<y && b>x);
+    // 1. Explicit {Ref.Field} braces (skipping ${...} and brace expressions without '.').
+    if (s.includes("{")) {
+      const braceRe=/\{([^{}\r\n]{1,512})\}/g;
+      let m;
+      while ((m=braceRe.exec(s))) {
+        if (m.index>0 && s[m.index-1]==="$") continue;
+        if (inOccupied(m.index, m.index+m[0].length)) continue;
+        const inner=m[1].trim();
+        if (!inner.includes(".")) continue;
+        out.push({start:m.index, end:m.index+m[0].length, expr:inner, braced:true, lead:""});
+        occupied.push([m.index, m.index+m[0].length]);
+      }
+    }
+    // 2. Unbraced Ref.Field (only when Ref matches a placed part or sheet/project, and not part of a filename/email/path/qualified prefix).
+    const bareRe=/(^|[^\w.{@/:])([A-Za-z][A-Za-z0-9_]{0,31})\.([A-Za-z_][A-Za-z0-9_]{0,63})(?![.\w@/:-])/g;
+    let bm;
+    while ((bm=bareRe.exec(s))) {
+      const lead=bm[1], exprStart=bm.index+lead.length, exprEnd=bm.index+bm[0].length;
+      if (inOccupied(exprStart, exprEnd)) continue;
+      if (project && !hasKnownRef(project, bm[2])) continue;
+      out.push({start:exprStart, end:exprEnd, expr:bm[2]+"."+bm[3], braced:false, lead});
+    }
+    out.sort((a,b)=>a.start-b.start);
+    return out;
+  }
+  function ownerFields(project,doc,ownerRef,opts={}) {
+    return completeForOwner(project,doc,ownerRef,"",64,opts).map(r=>r.expression.slice(r.expression.indexOf(".")+1));
+  }
+  function resolveInlineText(text,project,doc,opts={}) {
+    const s=String(text ?? "");
+    if (!s || !project || !s.includes(".")) return s;
+    const refs=scanInlineRefs(s,project);
+    if (!refs.length) return s;
+    let out="", pos=0;
+    for (const ref of refs) {
+      out+=s.slice(pos, ref.start);
+      const r=resolve(project,doc,ref.expr,null,ref.braced ? opts : {...opts, bareOnlyAuthored:true});
+      out+=r && !r.broken ? r.text : s.slice(ref.start, ref.end);
+      pos=ref.end;
+    }
+    return out+s.slice(pos);
+  }
   function complete(project,doc,prefixText="",limit=24,opts={}) {
     const p=lower(String(prefixText).replace(/^\{/,"")), rows=[],seen=new Set();
+    const dot=p.indexOf(".");
+    if (dot>0) {
+      const directRows=completeForOwner(project,doc,p.slice(0,dot),p.slice(dot+1),limit,opts);
+      if (directRows.length) return directRows;
+    }
     function row(expression,binding) {
       if (rows.length>=limit || !lower(expression).includes(p) || seen.has(key(binding))) return;
       const r=read(project,doc,binding,expression,opts);
@@ -268,12 +425,12 @@ globalThis.WaffleNoteFields = (() => {
     list("project",["Name","Revision",...parameters(project.parameters).map(v=>v[0])],{scope:"project"});
     for(const s of project.signals?.signals || []) list(formatSignal(s.name),["voltage",...parameters(s.params).map(v=>v[0])],{scope:"signal",signalId:s.id});
     for(const d of [doc,...docsOf(project).filter(v=>v!==doc)]) {
-      if (!d || d.kind!=="schematic") continue;
+      if (!d || (d.kind!=="schematic" && d.kind!=="pcb")) continue;
       for(const item of d.items || []) {
         if (rows.length>=limit) return rows;
         if (item.kind!=="part" && !item.parameters) continue;
         const name=nameOf(item),def=definition(project,d,item.def),base={scope:"item",docId:d.id,itemId:item.id};
-        const fields=[...(item.kind==="part"?["Value","Description","Designator"]:[]),...parameters(item.parameters).map(v=>v[0]),...parameters(def?.parameters).map(v=>v[0])];
+        const fields=fieldsForPart(project,d,item,def);
         if (!fields.some(f=>lower(name+"."+f).includes(p))) continue;
         const insts=occurrences(project,d,opts), choices=opts.instanceId && insts.some(i=>i.id===opts.instanceId)?insts.filter(i=>i.id===opts.instanceId):insts;
         if(choices.length>1 || opts.instanceId && choices.length) for (const i of choices) list(name,fields,{...base,instanceId:i.id});
@@ -368,5 +525,5 @@ globalThis.WaffleNoteFields = (() => {
     const m=/^\s*=(Title|CurrentDate|Revision|ProjectName)\s*$/i.exec(text);
     return m ? ({title:"sheet.Title",currentdate:"sheet.CurrentDate",revision:"project.Revision",projectname:"project.Name"})[lower(m[1])] : null;
   }
-  return Object.freeze({resolve,complete,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
+  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
 })();

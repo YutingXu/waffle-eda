@@ -161,6 +161,7 @@ globalThis.WaffleMacrosUI = (() => {
     for (const name of names) fields.append(argumentRow(m, step, name, props[name] ?? {}));
     const when = K.field({value:step.when?.source ?? "", label:"Condition query", placeholder:"track where width < 0.2 mm",
       onInput:v => { if (v.trim()) step.when = {source:v.trim(), match:step.when?.match ?? true}; else delete step.when; }});
+    G.WaffleLazy?.queryFilter?.(when, {onlyWhenQuery:false, project:() => host()?.project?.(), doc:() => host()?.doc?.()});
     fields.append(K.propRow("Only when", when));
     if (!names.length) fields.prepend(K.el("p", "ui-section-note", "This command takes no arguments."));
     wrap.append(fields);

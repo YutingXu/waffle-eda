@@ -209,8 +209,14 @@ globalThis.WaffleLinksUI = (() => {
     const list = K.list([], {label:"Targets"});
     list.tabIndex = 0;
     const paint = () => {
-      const q = search.input.value.trim().toLowerCase();
-      shownRows = all.filter(c => !q || (c.label + " " + kindName(c.kind) + " " + c.document).toLowerCase().includes(q)).slice(0, 200);
+      const rawQ = search.input.value.trim(), q = rawQ.toLowerCase();
+      const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, host()?.project?.(), null) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
+      shownRows = all.filter(c => {
+        if (!rawQ) return true;
+        if (useQuery) return qf.matchesItem({id: c.objectId}) || qf.matchesPart(c.label) || qf.matchesNet(c.label);
+        return (c.label + " " + kindName(c.kind) + " " + c.document).toLowerCase().includes(q);
+      }).slice(0, 200);
       active = Math.min(active, Math.max(0, shownRows.length - 1));
       search.setCount(q ? shownRows.length + " of " + all.length : "");
       list.replaceChildren(...shownRows.map((c, i) => {
@@ -227,6 +233,7 @@ globalThis.WaffleLinksUI = (() => {
       if (!shownRows.length) list.append(K.empty({text:"No target matches."}));
     };
     search.input.addEventListener("input", () => { active = 0; paint(); });
+    const disposeQF = G.WaffleLazy?.queryFilter?.(search.input, {project: () => host()?.project?.(), onReady: () => { active = 0; paint(); }, onAccept: () => { active = 0; paint(); }});
     const keys = event => {
       const step = {ArrowDown:1, ArrowUp:-1}[event.key];
       if (step) { event.preventDefault(); active = Math.max(0, Math.min(shownRows.length - 1, active + step)); paint(); list.querySelector("[aria-selected=true]")?.scrollIntoView({block:"nearest"}); }
@@ -248,6 +255,7 @@ globalThis.WaffleLinksUI = (() => {
     paint();
     search.input.focus();
     await dialog.done;
+    disposeQF?.();
     return chosen;
   }
   async function addLink(sourceId) {

@@ -46,7 +46,7 @@ INSTRUCTIONS = (
     "diff_designs, render and manufacturing outputs directly in memory (read-only); call round_trip_report before editing and exporting back. "
     "Eval-kit layout transplant: extract_layout_block (by components, sheet, query, room, or region from the active or another workspace project) "
     "and transplant_layout_block (ECO bind or instantiate + optional schematic sheet, layer mapping, locked room, impedance/SI/IPC-2152/DRC verification). "
-    "Design queries: query is the first-class Design Query Language tool — search, count, plan, inspect rule_applicability, and manage saved queries "
+    "Design queries: query is the first-class Design Query Language tool — search, count, plan, lint, inspect rule_applicability, and manage saved queries "
     "(e.g. track where width < 0.2 mm, part where value = \"10k\", via in net GND); run_command edits, delete_items and extract_layout_block take the same "
     "expression as where / query. "
     "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write or --trust write/full), "
@@ -1234,7 +1234,11 @@ def serve(server, stream, output):
                     if not isinstance(params,dict): raise ValueError("Invalid tool call")
                     server.import_cancellation = cancellation
                     val=server.call(params.get("name"),params.get("arguments",{}))
-                    result={"content":[{"type":"text","text":json.dumps(val,ensure_ascii=False,allow_nan=False)}],"isError":False}
+                    extra_content = val.pop("_mcp_content", None) if isinstance(val, dict) else None
+                    blocks = [{"type":"text","text":json.dumps(val,ensure_ascii=False,allow_nan=False)}]
+                    if isinstance(extra_content, list):
+                        blocks.extend(extra_content)
+                    result={"content":blocks,"isError":False}
                 except (ValueError,TypeError,KeyError,OSError,RecursionError) as e:
                     result=error_result(e)
                 finally:
@@ -1263,6 +1267,10 @@ def cli(server, tool, raw):
         else:
             args = json.loads(raw)
         result = server.call(tool, args)
+        if isinstance(result, dict) and "_mcp_content" in result:
+            extra = result.pop("_mcp_content")
+            if isinstance(extra, list):
+                result["inline_content_blocks"] = len(extra)
     except (ValueError, TypeError, KeyError, OSError) as error:
         sys.stderr.write("waffle: " + str(error) + "\n")
         return 1

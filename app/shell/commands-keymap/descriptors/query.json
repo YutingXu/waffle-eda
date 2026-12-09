@@ -314,6 +314,43 @@
           "polygon-pour"
         ]
       }
+    },
+    {
+      "id": "lint",
+      "title": "Lint Design Query",
+      "kind": "read",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "context": {
+          "enum": [
+            "read",
+            "edit",
+            "rule"
+          ]
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "modules": {
+        "mcp": [
+          "query-lint",
+          "rules"
+        ],
+        "editor": [
+          "WaffleQueryLint",
+          "WaffleRules"
+        ]
+      }
     }
   ]
 }

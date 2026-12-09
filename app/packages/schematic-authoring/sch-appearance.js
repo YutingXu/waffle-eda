@@ -359,12 +359,19 @@ globalThis.WaffleSchAppearance = (() => {
       return lead+(val==null||val===""?missing:val);
     });
   }
-  // Display text on canvas: resolves special strings when enabled, leaving raw authored text unmutated.
+  // Display text on canvas: resolves special strings and C1.Field references when enabled, leaving raw authored text unmutated.
   function displayText(text,doc,project,part,def){
     let s=String(text??"");
-    if(!s.includes("=") || !convertSpecialStrings())return s;
-    if(part && A.partText)s=A.partText(s,part,def);
-    return resolveSpecialStrings(s,project||context,doc,{missing:"*"});
+    if(!convertSpecialStrings())return s;
+    if(s.includes("=")){
+      if(part && A.partText)s=A.partText(s,part,def);
+      s=resolveSpecialStrings(s,project||context,doc,{missing:"*"});
+    }
+    if(s.includes(".") && G.WaffleNoteFields?.resolveInlineText){
+      const proj=project||context;
+      if(proj) s=G.WaffleNoteFields.resolveInlineText(s,proj,doc);
+    }
+    return s;
   }
   // Title blocks are laid out in their own millimetre frame, anchored to the drawing
   // border's lower right corner. Captions are printed; values are special strings.

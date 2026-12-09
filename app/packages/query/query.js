@@ -966,8 +966,18 @@ globalThis.WaffleQuery = (() => {
     }
     ui.compilation=r;
     ui.fieldHints?.update(r,{kind:r.plan?.kind || "object"});
-    ui.error.textContent = r.ok ? "" : r.error + (r.at >= 0 ? " (at " + (r.at + 1) + ")" : "");
-    ui.input.toggleAttribute("aria-invalid", !r.ok);
+    if (!r.ok) {
+      ui.error.textContent = r.error + (r.at >= 0 ? " (at " + (r.at + 1) + ")" : "");
+      ui.error.dataset.tone = "danger";
+      ui.input.setAttribute("aria-invalid", "true");
+    } else {
+      ui.input.removeAttribute("aria-invalid");
+      const lint = globalThis.WaffleQueryLint?.lint?.(t, {project:host.project?.(), doc:current, context:"read"});
+      const warn = lint?.issues?.find(i => i.severity === "warning" || i.severity === "info");
+      ui.error.textContent = warn ? warn.message : "";
+      if (warn) ui.error.dataset.tone = warn.severity === "warning" ? "warning" : "info";
+      else delete ui.error.dataset.tone;
+    }
     return r.ok;
   }
   function namesFor(kind) {
@@ -998,6 +1008,7 @@ globalThis.WaffleQuery = (() => {
     const error = el("div", null, "query-error"); error.setAttribute("role", "status"); error.id = "query-error"; input.setAttribute("aria-describedby", error.id);
     let t = 0; input.oninput = () => {stopApply();ui.published=null;ui.fieldHints?.update({hints:[],diagnostics:[]});clearTimeout(t); t = setTimeout(validate, 120); ui.star.setAttribute("aria-pressed", String(favourites.includes(input.value.trim())));};
     input.addEventListener("keydown", e => {
+      if (ui?.completer?.isOpen?.()) { e.stopPropagation(); return; }
       if (e.key === "Enter" && !e.shiftKey) {e.preventDefault(); run_();}
       else if (e.key === "Escape") {e.preventDefault(); clear(); host.canvas()?.focus();}
       e.stopPropagation();
@@ -1074,9 +1085,17 @@ globalThis.WaffleQuery = (() => {
       help.append(" clears.");
     }
     refreshShortcuts(); K?.onChange(refreshShortcuts); host.on("document", refreshShortcuts);
-    panel.append(head, input, error, actions, modeRow, helper, lists, help);
+    const inputWrap = el("div", null, "query-input-wrap");
+    inputWrap.append(input);
+    panel.append(head, inputWrap, error, actions, modeRow, helper, lists, help);
     nav.append(panel);
-    ui = {input, error, count, star, history:historySel, favs:favSel, which, what, fillWhich};
+    const completer = globalThis.WaffleQueryComplete?.attach?.(input, {
+      container: inputWrap,
+      project: () => host?.project?.(),
+      label: "Filter query suggestions",
+      onAccept: () => { validate(); }
+    }) || null;
+    ui = {input, error, count, star, history:historySel, favs:favSel, which, what, fillWhich, completer};
     const attachHints=()=>{
       if (!ui.fieldHints && globalThis.WaffleQueryFieldUI) {
         ui.fieldHints=WaffleQueryFieldUI.attach(input,{project:()=>host.project(),host,changed:validate,
@@ -1634,6 +1653,12 @@ globalThis.WaffleQuery = (() => {
         box.dispatchEvent(new EventCtor("change", {bubbles: true}));
       }
       clearStatus();
+      const lint = globalThis.WaffleQueryLint?.lint?.(raw, {project, doc, context: "rule"});
+      const warn = lint?.issues?.find(i => i.severity === "warning");
+      if (warn) {
+        status.textContent = warn.message;
+        status.dataset.tone = "warning";
+      }
       updateFieldHints(translated, prepared.plan?.kind);
       void runPreview(raw, lowered, prepared, translated, requested);
     }

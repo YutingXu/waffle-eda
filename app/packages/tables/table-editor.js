@@ -17,6 +17,8 @@ globalThis.WaffleTableEditor=(()=>{
     // Group headings for the options: one hairline heading per group, no boxes (docs/ui-library.md).
     const group=(parent,title)=>{const h=el("h3",title);h.className="table-group-title ui-section-title";parent.append(h);};
     const entry=el("div");entry.className="table-entry";entry.append(address,formula);dialog.append(header,toolbar,entry,viewport,status,tools);document.body.append(dialog);
+    let disposeFields=null;
+    G.WaffleLazy?.need?.("WaffleMentions").then(M=>{if(!disposed&&formula.isConnected)disposeFields=M.attachInput(formula,{mentions:false,fields:true,project:()=>project,doc:()=>doc,label:"Part fields"});},()=>{});
     let syncControls=()=>{},state,display,selected=initialCell,anchor=initialCell,visibleRows=[],windowLayout=null,frame=0,disposed=false,revision=-1,editing=null,queryEpoch=0;
     const gesture=new AbortController(),readable=()=>!disposed&&dialog.open&&G.WafflePrefs?.get("butter.tables")===true&&!!get();
     const identity=()=>G.Waffle.id(),live=()=>readable()&&host.folderProject?.()?.canEdit?.(docId)!==false;
@@ -79,7 +81,7 @@ globalThis.WaffleTableEditor=(()=>{
       if(!selected)return;
       address.value=T.label(state,selected.rowId,selected.columnId);
       const v=T.get(state,selected.rowId,selected.columnId)?.content;
-      if(document.activeElement!==formula){formula.value=entryText(v);kind.value=cellType(v);}
+      if(document.activeElement!==formula){formula.value=entryText(v);kind.value=cellType(v);disposeFields?.sync?.();}
       viewport.setAttribute("aria-activedescendant","table-active-cell");syncControls();
     }
     function refresh(force=false){
@@ -446,7 +448,7 @@ globalThis.WaffleTableEditor=(()=>{
     const offFlag=G.WafflePrefs.on("butter.tables",()=>{if(G.WafflePrefs.get("butter.tables")!==true)dialog.close();});
     const offPower=G.WafflePower?.onChange(s=>{if(s.visible)queueQuery();});
     const offQueries=G.WafflePrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});
-    dialog.addEventListener("close",()=>{disposed=true;queryEpoch++;gesture.abort();queryJob?.cancel();cancelAnimationFrame(frame);offChange?.();offDoc?.();offProj?.();offFlag();offPower?.();offQueries();if(active===dialog)active=null;dialog.remove();},{once:true});
+    dialog.addEventListener("close",()=>{disposed=true;disposeFields?.();queryEpoch++;gesture.abort();queryJob?.cancel();cancelAnimationFrame(frame);offChange?.();offDoc?.();offProj?.();offFlag();offPower?.();offQueries();if(active===dialog)active=null;dialog.remove();},{once:true});
     // A typed entry not yet applied to its cell (the project switch asks about it: leave-project.js).
     dialog.unapplied=()=>{
       if(disposed||!dialog.open||!editing||!visibleRows.length)return null;

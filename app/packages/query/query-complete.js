@@ -100,7 +100,13 @@ globalThis.WaffleQueryComplete = (() => {
   }
 
   function resolveEntities(opts = {}) {
-    const src = typeof opts.entities === "function" ? (opts.entities() || {}) : (opts.entities || {});
+    let src = typeof opts.entities === "function" ? (opts.entities() || {}) : (opts.entities || null);
+    if (!src && opts.project && G.WaffleQueryLint?.collectProjectEntities) {
+      const collected = G.WaffleQueryLint.collectProjectEntities(opts.project);
+      src = {};
+      for (const [k, v] of Object.entries(collected)) src[k] = v instanceof Set ? [...v] : v;
+    }
+    src ||= {};
     const working = opts.working || null;
     const netClasses = dedupe([
       ...(src.netClasses || []),
@@ -370,7 +376,9 @@ globalThis.WaffleQueryComplete = (() => {
     return finish(start, end, rankAndFilter(ops, word, limit));
   }
 
+  const activeAttachments = new WeakMap();
   function attach(input, options = {}) {
+    activeAttachments.get(input)?.dispose?.();
     const doc = input.ownerDocument;
     const ac = new AbortController(), {signal} = ac;
     const listId = "query-complete-" + (++serial);
@@ -382,8 +390,12 @@ globalThis.WaffleQueryComplete = (() => {
     list.setAttribute("aria-label", options.label || "Query suggestions");
     list.hidden = true;
 
-    if (options.container) options.container.append(list);
-    else input.after(list);
+    const floating = !!options.floating;
+    if (floating) list.dataset.floating = "";
+    if (!floating) {
+      if (options.container) options.container.append(list);
+      else input.after(list);
+    }
 
     const prevAutocomplete = input.getAttribute("aria-autocomplete");
     const prevControls = input.getAttribute("aria-controls");
@@ -391,6 +403,27 @@ globalThis.WaffleQueryComplete = (() => {
     input.setAttribute("aria-controls", listId);
 
     let offer = null, chosen = 0, composing = false, disposed = false;
+
+    function positionFloating() {
+      if (!floating) return;
+      if (G.WaffleLayer?.attach) G.WaffleLayer.attach(list, input, {leave: dismiss});
+      else if (!list.isConnected) doc.body.append(list);
+      const r = input.getBoundingClientRect?.();
+      if (!r) return;
+      const vw = doc.documentElement?.clientWidth || G.innerWidth || 1200;
+      const vh = doc.documentElement?.clientHeight || G.innerHeight || 800;
+      list.style.position = "fixed";
+      list.style.minWidth = Math.min(340, Math.max(200, Math.round(r.width))) + "px";
+      list.style.maxWidth = Math.min(440, Math.max(240, Math.round(vw - 16))) + "px";
+      const below = vh - r.bottom - 10, above = r.top - 12;
+      const openBelow = 180 <= below || below >= above;
+      list.style.maxHeight = Math.max(84, Math.min(220, Math.floor(openBelow ? below : above))) + "px";
+      const lw = list.offsetWidth || 260, lh = list.offsetHeight || 160;
+      const x = Math.max(8, Math.min(r.left, vw - lw - 8));
+      const y = openBelow ? r.bottom + 2 : Math.max(8, r.top - 2 - lh);
+      if (G.WaffleLayer?.at) G.WaffleLayer.at(list, Math.round(x), Math.round(y));
+      else { list.style.left = Math.round(x) + "px"; list.style.top = Math.round(y) + "px"; }
+    }
 
     function paint() {
       if (disposed) return;
@@ -431,6 +464,7 @@ globalThis.WaffleQueryComplete = (() => {
         return row;
       }));
       input.setAttribute("aria-activedescendant", listId + "-opt-" + chosen);
+      if (floating) positionFloating();
     }
 
     function updateActive() {
@@ -447,17 +481,24 @@ globalThis.WaffleQueryComplete = (() => {
     }
 
     function dismiss() {
-      if (!offer) return;
+      if (!offer) {
+        if (floating && !input.isConnected && list.isConnected) list.remove();
+        return;
+      }
       offer = null;
       chosen = 0;
       paint();
+      if (floating && !input.isConnected && list.isConnected) list.remove();
     }
 
     function refresh({explicit = false} = {}) {
       if (disposed || composing || input.hidden || input.disabled) { dismiss(); return; }
       const caret = input.selectionStart ?? input.value.length;
       if (input.selectionEnd != null && input.selectionEnd !== caret && !explicit) { dismiss(); return; }
-      const next = suggest(input.value, caret, {
+      if (!explicit && typeof options.shouldSuggest === "function" && !options.shouldSuggest(input.value, caret)) { dismiss(); return; }
+      const rawVal = input.value;
+      const offset = (rawVal[0] === "=" || rawVal[0] === "?") ? 1 : 0;
+      const next = suggest(offset ? rawVal.slice(1) : rawVal, Math.max(0, caret - offset), {
         project: typeof options.project === "function" ? options.project() : options.project,
         working: typeof options.working === "function" ? options.working() : options.working,
         entities: options.entities,
@@ -465,7 +506,7 @@ globalThis.WaffleQueryComplete = (() => {
         explicit
       });
       if (!next?.options?.length) { dismiss(); return; }
-      offer = next;
+      offer = offset ? {...next, start: next.start + offset, end: next.end + offset} : next;
       chosen = 0;
       paint();
     }
@@ -499,6 +540,7 @@ globalThis.WaffleQueryComplete = (() => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === " " || e.code === "Space")) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         refresh({explicit: true});
         return;
       }
@@ -506,29 +548,34 @@ globalThis.WaffleQueryComplete = (() => {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         chosen = (chosen + 1) % offer.options.length;
         updateActive();
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         chosen = (chosen - 1 + offer.options.length) % offer.options.length;
         updateActive();
       } else if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         accept(chosen);
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         dismiss();
       }
-    }, {signal});
+    }, {signal, capture: true});
     input.addEventListener("blur", () => dismiss(), {signal});
     input.addEventListener("click", () => { if (offer) refresh(); }, {signal});
 
     function dispose() {
       if (disposed) return;
       disposed = true;
+      if (activeAttachments.get(input) === api) activeAttachments.delete(input);
       ac.abort();
       offer = null;
       list.remove();
@@ -539,7 +586,7 @@ globalThis.WaffleQueryComplete = (() => {
       else input.removeAttribute("aria-controls");
     }
 
-    return Object.freeze({
+    const api = Object.freeze({
       refresh,
       dismiss,
       accept,
@@ -547,6 +594,8 @@ globalThis.WaffleQueryComplete = (() => {
       list,
       dispose
     });
+    activeAttachments.set(input, api);
+    return api;
   }
 
   return Object.freeze({suggest, attach});

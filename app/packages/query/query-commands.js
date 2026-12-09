@@ -32,5 +32,6 @@ if (globalThis.WaffleButter) {
     "save-query":(a,c) => service.save({id:a.id,name:a.name,query:a.source,scope:a.scope,columns:a.columns},options(a,c)),
     "delete-saved":(a,c) => service.remove(a.id,options(a,c)),
     "rule-applicability":(a,c) => service.applicability(a.id,options({...a,documentId:a.documentId ?? c.documentId},c)),
+    lint:(a,c) => service.lint(a.source, {...options(a,c), context:a.context || "read"}),
   });
 }

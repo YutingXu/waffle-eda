@@ -92,7 +92,7 @@ globalThis.WaffleUI = (() => {
     if (!dialogOptions.has(d)) d.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       const input = event.target, options = dialogOptions.get(d);
-      if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]")) return;
+      if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
       if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
       const primary = defaultButton(buttonsOf(options.actions));
       if (!available(primary)) return;

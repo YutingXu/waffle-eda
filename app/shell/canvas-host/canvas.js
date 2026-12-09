@@ -424,9 +424,9 @@ globalThis.WaffleCanvas = (() => {
   }
   function boardText(i,doc){
     if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
-    if(!T?.hasProjectText?.(i))return i;
+    if(!(T?.hasDynamicText || T?.hasProjectText)?.(i))return i;
     const project=textProject(doc),state=textRevisions.get(doc);
-    return T.projectItem(i,project,state?.project===project?state?.version:null);
+    return T.projectItem(i,project,state?.project===project?state?.version:null,doc);
   }
   function fallbackLabel(text){
     const [vertical,horizontal]=text.justify==="center"?["middle","center"]:text.justify.split("-");
@@ -527,7 +527,7 @@ globalThis.WaffleCanvas = (() => {
       for(const s of g.shapes||[]){
         if(s.kind==="text"){
           // Part text (A.partText) differs per placed part, so each part measures its own.
-          if(A.fieldReference(s.text) || pcb && T?.hasProjectText?.(s)){
+          if(A.fieldReference(s.text) || pcb && (T?.hasDynamicText || T?.hasProjectText)?.(s)){
             if(!variableFootprintText.has(g))variableFootprintText.set(g,[]);
             variableFootprintText.get(g).push(s);
             continue;
@@ -582,8 +582,10 @@ globalThis.WaffleCanvas = (() => {
       }
       const pos=referencePositions(i,def,doc.kind);
       const ref=A.gateLabel(i,def).ref;
-      for(const [key,text,offset,defaultAt,size,show] of [["ref",ref,i.refAt,pos.ref,pos.refSize,i.showRef],["value",i.value,i.valueAt,pos.value,pos.valSize,i.showValue]]){
-        if(!text||!size||show===false)continue;
+      const projForText = textProject(doc);
+      for(const [key,rawText,offset,defaultAt,size,show] of [["ref",ref,i.refAt,pos.ref,pos.refSize,i.showRef],["value",i.value,i.valueAt,pos.value,pos.valSize,i.showValue]]){
+        if(!rawText||!size||show===false)continue;
+        const text = key === "value" && SCH?.displayText ? SCH.displayText(rawText, doc, projForText, i, def) : rawText;
         const style=i.schPaint?.[key];
         b=union(b,paintedTextBox(text,style?.size||size,style?.align||(offset?"left":pos.align),offset?A.world(offset,i):defaultAt,
           style?(style.angle||0)+(i.angle||0):0,style?.baseline));
@@ -1273,16 +1275,17 @@ globalThis.WaffleCanvas = (() => {
     // library revision. An edit that keeps those (a fresh defs map from the same library) is found
     // by comparing each item with its snapshot, and only the changed items are re-indexed.
     function rememberProjectText(map,doc,item,defs){
-      if(doc.kind!=="pcb" || !T?.hasProjectText)return;
+      const hasDyn = T?.hasDynamicText || T?.hasProjectText;
+      if(doc.kind!=="pcb" || !hasDyn)return;
       let uses;
       function add(shape){
-        if(T.hasProjectText(shape))(uses||=new Map()).set(shape.text,boardText(shape,doc).text);
+        if(hasDyn(shape))(uses||=new Map()).set(shape.text,boardText(shape,doc).text);
       }
       if(item.kind==="label")add(item);
       if(item.kind==="part"){
         const def=getDef(defs,item,doc);
         for(const shape of variableFootprintText.get(def?.footprint)||[])add(A.special(shape,item,def));
-        if(T.hasProjectText({text:item.value}) || T.hasProjectText({text:item.ref}))
+        if(hasDyn({text:item.value}) || hasDyn({text:item.ref}))
           for(const row of PCB.partText(doc,item,getDef(defs,item,doc)))if(row.kind==="annotation")add(row.text);
       }
       if(uses)map.set(item,uses);else map.delete(item);
@@ -1596,13 +1599,19 @@ globalThis.WaffleCanvas = (() => {
         }
       }
       if(cache.parameterLabels.size){
-        const project=textProject(doc),versions=committed || store?.documentVersions?.(doc,project),version=versions?.parameters;
-        if(version==null || version!==cache.parameterVersions?.parameters || project!==cache.parameterProject){
+        const project=textProject(doc),versions=committed || store?.documentVersions?.(doc,project);
+        const versionKey=versions ? `${versions.items}:${versions.others}:${versions.library}:${versions.parameters}:${versions.project}` : null;
+        if(versionKey==null || versionKey!==cache.parameterVersionKey || project!==cache.parameterProject){
           cache.parameterProject=project;
-          textRevisions.set(doc,{project,version});
+          cache.parameterVersionKey=versionKey;
+          textRevisions.set(doc,{project,version:versions?.parameters});
           const changed=[],values=new Map();
           for(const [item,uses] of cache.parameterLabels)for(const [expression,prior] of uses){
-            if(!values.has(expression))values.set(expression,A.projectText(project,expression));
+            if(!values.has(expression)){
+              let next=project?.parameters && T?.hasProjectText?.({text:expression}) ? A.projectText(project,expression) : expression;
+              if(globalThis.WaffleNoteFields?.resolveInlineText) next=globalThis.WaffleNoteFields.resolveInlineText(next,project,doc);
+              values.set(expression,next);
+            }
             if(values.get(expression)!==prior){changed.push(item);break;}
           }
           if(changed.length){

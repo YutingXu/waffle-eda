@@ -269,8 +269,17 @@ globalThis.WafflePCBList = (() => {
       rawCache = rev != null ? {project: proj, doc: d, rev, scope: state.scope, kind: state.kind, selSig, rows: base} : null;
     }
     activeCols = columns();
-    const q = state.query.trim().toLowerCase();
-    list = q ? base.filter(r => activeCols.some(f => String(r.cells[f.key] ?? "").toLowerCase().includes(q))) : base.slice();
+    const rawQ = state.query.trim();
+    const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, proj, d, {
+      defs: host.defs?.(), revision: rev,
+      docs: d.kind === "schematic" && state.scope === "all-sheets" && proj ? proj.documents : [d]
+    }) : null;
+    if (qf && (qf.mode === "query" || qf.mode === "error")) {
+      list = base.filter(r => qf.matchesItem({id: r.id, ref: r.cells.name, net: r.cells.net || r.cells.schNet, kind: r.kind}));
+    } else {
+      const q = rawQ.toLowerCase();
+      list = q ? base.filter(r => activeCols.some(f => String(r.cells[f.key] ?? "").toLowerCase().includes(q))) : base.slice();
+    }
     if (state.sortKey && FIELD[state.sortKey]) {
       const key = state.sortKey, dir = state.sortDir;
       list.sort((a, b) => {
@@ -295,6 +304,7 @@ globalThis.WafflePCBList = (() => {
     filter.oninput = () => { state.query = filter.value; refresh(); };
     const filterWrap = WaffleUI.searchField(filter, {type: "search", size: "compact"});
     filter.addEventListener("keydown", e => e.stopPropagation());
+    globalThis.WaffleLazy?.queryFilter?.(filter, {project: () => host.project?.(), doc: () => host.doc?.(), onReady: () => refresh(), onAccept: () => { state.query = filter.value; refresh(); }});
     const countNode = C.el("span", null, "pl-count"), field = mkSel("Field to set");
     const value = C.el("input", null, "ui-compact-field"); value.type = "text"; value.placeholder = "Value"; value.setAttribute("aria-label", "New value"); value.spellcheck = false;
     const applyBtn = C.button("Set", bulk, "pl-apply ui-button", "Set this field on the chosen rows (one undo step)");

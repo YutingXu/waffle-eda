@@ -1055,6 +1055,7 @@ globalThis.WaffleBOM = (() => {
     const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "ui-count bom-opt-count"); optCount.dataset.tone = "accent";
     optButton.append(optLabel, optCount); optButton.hidden = !O;
     tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), WaffleUI.searchField(search), dnpToggle, dnpHelp, optButton);
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: live, onReady: () => refilter(), onAccept: () => { search.dispatchEvent(new Event("input", {bubbles: true})); }});
 
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     table.append(colgroup, thead, tbody); table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Bill of materials lines");
@@ -1254,6 +1255,13 @@ globalThis.WaffleBOM = (() => {
       const request = designMatches();
       if (!request) {
         gridWrap.removeAttribute("aria-busy");
+        const rawQ = String(state.query || "").trim();
+        const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, live(), null, {domain: "parts"}) : null;
+        if (qf && (qf.mode === "query" || qf.mode === "error")) {
+          const filtered = searchIndex.filter({...state, query: ""}).filter(row => row.refs.some(ref => qf.matchesPart(ref)));
+          displayRows(filtered, keepId);
+          return;
+        }
         displayRows(searchIndex.filter(state),keepId);
         return;
       }
@@ -2220,7 +2228,7 @@ globalThis.WaffleBOM = (() => {
     titleCheck.onchange = () => { state.titleBlock = titleCheck.checked; remember(); };
     const offQueryPrefs = globalThis.WafflePrefs?.on("butter.query", () => { if (d.open) applyFilter(); });
     d.onclose = () => {
-      searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints();
+      disposeQF?.(); searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints();
       resizeObserver?.disconnect();
       if (typeof cancelAnimationFrame === "function") {
         if (measureFrame) { cancelAnimationFrame(measureFrame); measureFrame = 0; }

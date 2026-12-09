@@ -648,7 +648,9 @@ globalThis.WaffleComponentClasses = (() => {
         }
         paintFn = paint;
 
+        let disposeSearchQF = null;
         function paintMain(c) {
+          disposeSearchQF?.(); disposeSearchQF = null;
           main.replaceChildren();
           mapCanvas = null;
           if (!c) {
@@ -712,7 +714,6 @@ globalThis.WaffleComponentClasses = (() => {
           searchIn.placeholder = "Filter components…";
           searchIn.setAttribute("aria-label", "Filter class members");
           const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
-          globalThis.WaffleUIKit?.adoptSearch?.(searchIn);
           toolBar.append(searchWrap);
           if (user) {
             const addBtn = cbtn(pickerOpen ? "Done adding" : "+ Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
@@ -737,10 +738,13 @@ globalThis.WaffleComponentClasses = (() => {
             const plist = cel("div", null, "cc-picker-list");
             const fillPicker = () => {
               plist.replaceChildren();
-              const q = filterQuery.trim().toLowerCase();
+              const rawQ = filterQuery.trim(), q = rawQ.toLowerCase();
+              const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, host.project?.(), host.doc?.(), {defs: host.defs?.(), revision: host.revision?.(), domain: "parts"}) : null;
+              const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
               const shown = nonMembers.filter(ref => {
                 if (!q) return true;
                 const info = infoMap.get(ref);
+                if (useQuery) return qf.matchesPart(info?.part || ref);
                 return (ref + " " + (info?.val || "") + " " + (info?.fp || "")).toLowerCase().includes(q);
               });
               if (!shown.length) {
@@ -764,10 +768,13 @@ globalThis.WaffleComponentClasses = (() => {
           const wrap = cel("div", null, "ui-manager-table-wrap");
           const renderTable = () => {
             wrap.replaceChildren();
-            const q = filterQuery.trim().toLowerCase();
+            const rawQ = filterQuery.trim(), q = rawQ.toLowerCase();
+            const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, host.project?.(), host.doc?.(), {defs: host.defs?.(), revision: host.revision?.(), domain: "parts"}) : null;
+            const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
             const shown = c.members.filter(ref => {
               if (!q) return true;
               const info = infoMap.get(ref);
+              if (useQuery) return qf.matchesPart(info?.part || ref);
               return (ref + " " + (info?.val || "") + " " + (info?.fp || "") + " " + (info?.layer || "")).toLowerCase().includes(q);
             });
             if (!shown.length) {
@@ -810,6 +817,7 @@ globalThis.WaffleComponentClasses = (() => {
             tbl.append(tbody); wrap.append(tbl);
           };
           searchIn.oninput = () => { filterQuery = searchIn.value; renderTable(); searchIn._fillPicker?.(); };
+          disposeSearchQF = globalThis.WaffleLazy?.queryFilter?.(searchIn, {domain: "parts", project: () => host.project?.(), doc: () => host.doc?.(), onReady: () => { renderTable(); searchIn._fillPicker?.(); }, onAccept: () => { filterQuery = searchIn.value; renderTable(); searchIn._fillPicker?.(); }});
           renderTable();
 
           main.append(bar, mapBand, toolBar);
@@ -841,6 +849,7 @@ globalThis.WaffleComponentClasses = (() => {
       },
       onClose() {
         closed = true;
+        disposeSearchQF?.(); disposeSearchQF = null;
         offs.forEach(f => f?.());
         offs = [];
         paintFn = null;

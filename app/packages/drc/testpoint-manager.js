@@ -252,8 +252,9 @@ globalThis.WaffleTestpointManager = (() => {
 
     const searchInput = el("input", null, "ui-field");
     searchInput.type = "search"; searchInput.placeholder = "Filter nets"; searchInput.setAttribute("aria-label", "Filter nets");
-    searchInput.oninput = () => { state.query = searchInput.value.trim().toLowerCase(); paint(); };
+    searchInput.oninput = () => { state.query = searchInput.value; paint(); };
     const searchWrap = G.WaffleUI?.searchField ? G.WaffleUI.searchField(searchInput, {cls: "tpm-search"}) : searchInput;
+    const disposeQF = G.WaffleLazy?.queryFilter?.(searchInput, {domain: "nets", project, doc: board, onReady: () => paint(), onAccept: () => { state.query = searchInput.value; paint(); }});
 
     const toolbar = el("div", null, "ui-toolbar tpm-toolbar"); toolbar.setAttribute("data-wrap", "");
     toolbar.append(kindSeg, sideSel, filterSel, searchWrap);
@@ -311,8 +312,11 @@ globalThis.WaffleTestpointManager = (() => {
       const pct = state.kind === "assy" ? rep.summary.assyPercent : rep.summary.fabPercent;
       setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
 
+      const rawQ = String(state.query || "").trim(), q = rawQ.toLowerCase();
+      const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, project(), doc, {defs: defs(), domain: "nets"}) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       const rows = rep.nets.filter(row => {
-        if (state.query && !row.net.toLowerCase().includes(state.query)) return false;
+        if (rawQ && (useQuery ? !qf.matchesNet(row.net) : !row.net.toLowerCase().includes(q))) return false;
         const list = state.kind === "assy" ? row.assy : row.fab;
         return state.filter === "missing" ? !list.length : state.filter === "covered" ? !!list.length : state.filter === "fail" ? !!row.issues.length : true;
       });
@@ -361,7 +365,7 @@ globalThis.WaffleTestpointManager = (() => {
     }
 
     const offs = [host?.on?.("change", () => { if (d.isConnected) paint(); }), host?.on?.("replace", () => { if (d.isConnected) d.close(); })];
-    d.addEventListener("close", () => { offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
+    d.addEventListener("close", () => { disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
     document.body.append(d); openDialog = d;
     if (G.WaffleShell?.openDialog) G.WaffleShell.openDialog(d, {actions: footer, initialFocus: searchInput, defaultAction: false});
     else { G.WaffleShell?.adoptDialog?.(d, {actions: footer, initialFocus: searchInput}); d.showModal(); }

@@ -1547,7 +1547,7 @@ globalThis.WaffleECO = (() => {
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(WaffleUI.searchField(search),chips);
-    globalThis.WaffleUIKit?.adoptSearch?.(search);
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {project: proj, doc: board, onReady: () => render(), onAccept: () => { query = search.value.trim(); render(); }});
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const staleBox=node("div",null,"ui-notice eco-stale");staleBox.dataset.tone="info";staleBox.hidden=true;
     const staleDot=node("span",null,"ui-dot");staleDot.dataset.tone="info";staleDot.setAttribute("aria-hidden","true");
@@ -1723,6 +1723,7 @@ globalThis.WaffleECO = (() => {
     globalThis.WaffleUI?.orderActions?.(footEnd);
     const memo=()=>loadMemo(memoKey(boardId,direction)),saveMemoNow=()=>saveMemo(memoKey(boardId,direction),memo());
     async function compare(){
+      ecoQueryFilterSrc=null;
       scope=source.value;boardId=target.value;direction=dir.value;
       stale=false;staleBox.hidden=true;
       const key=JSON.stringify([scope,boardId,direction]),token=++planToken;
@@ -1771,6 +1772,15 @@ globalThis.WaffleECO = (() => {
       return {all:ch.filter(c=>!c.ignored).length,conflicts:ch.filter(c=>c.conflict).length,board:ch.filter(c=>c.origin==="board"||c.origin==="schematic").length,
         off:ch.filter(c=>!c.selected&&!c.ignored).length,ignored:ch.filter(c=>c.ignored).length,problems:ch.filter(c=>{const r=st.get(c.id);return r&&(r.state==="failed"||r.held);}).length};
     };
+    let ecoQueryFilter = null, ecoQueryFilterSrc = null;
+    function getEcoFilter(){
+      const raw = String(query || "").trim();
+      if (!raw) return null;
+      if (ecoQueryFilterSrc === raw) return ecoQueryFilter;
+      ecoQueryFilterSrc = raw;
+      ecoQueryFilter = globalThis.WaffleQueryFilter?.looksLikeQuery?.(raw) ? globalThis.WaffleQueryFilter.compile(raw, proj(), board()) : null;
+      return ecoQueryFilter;
+    }
     function visible(c,st){
       if(filter==="all"&&c.ignored)return false;
       if(filter==="conflicts"&&!c.conflict)return false;
@@ -1778,7 +1788,16 @@ globalThis.WaffleECO = (() => {
       if(filter==="off"&&(c.selected||c.ignored))return false;
       if(filter==="ignored"&&!c.ignored)return false;
       if(filter==="problems"){const r=st.get(c.id);if(!r||!(r.state==="failed"||r.held))return false;}
-      if(query){const q=query.toLowerCase(),hay=(sentence(c)+" "+(c.component||"")+" "+(c.object||"")+" "+(ACTION_LABEL[c.action]||"")+" "+kindName(kindOf(c))).toLowerCase();if(!q.split(/\s+/).every(w=>hay.includes(w)))return false;}
+      if(query){
+        const qf=getEcoFilter();
+        if(qf&&(qf.mode==="query"||qf.mode==="error")){
+          const hit = (c.component && qf.matchesPart(c.component)) || (c.object && (qf.matchesPart(c.object) || qf.matchesNet(c.object))) || (c.net && qf.matchesNet(c.net));
+          if(!hit)return false;
+        } else {
+          const q=query.toLowerCase(),hay=(sentence(c)+" "+(c.component||"")+" "+(c.object||"")+" "+(ACTION_LABEL[c.action]||"")+" "+kindName(kindOf(c))).toLowerCase();
+          if(!q.split(/\s+/).every(w=>hay.includes(w)))return false;
+        }
+      }
       return true;
     }
     function renderChips(){
@@ -2112,7 +2131,7 @@ globalThis.WaffleECO = (() => {
     footer.append(footStart,footEnd);
     dialog.append(head,controls,staleBox,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
     document.body.append(dialog);
-    dialog.onclose=()=>{cleanup();dialog.remove();};
+    dialog.onclose=()=>{disposeQF?.();cleanup();dialog.remove();};
     globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
     dialog.showModal();compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.

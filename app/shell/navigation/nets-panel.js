@@ -60,10 +60,17 @@ globalThis.WaffleNetsPanel = (() => {
     rows.sort((a, b) => compare(a.name, b.name));
     return rows;
   }
-  function filterRows(rows, {query = "", cls = "", sort = "name", dir = 1} = {}) {
-    const text = query.trim().toLowerCase();
-    const filtered = text || cls ? rows.filter(row => (!text || row.name.toLowerCase().includes(text) ||
-      row.cls.toLowerCase().includes(text)) && (!cls || row.cls === cls)) : rows;
+  function filterRows(rows, {query = "", cls = "", sort = "name", dir = 1, project = null, doc = null, defs = null, revision = null} = {}) {
+    const raw = String(query || "").trim();
+    const QF = globalThis.WaffleQueryFilter;
+    const qf = raw && project && QF?.looksLikeQuery?.(raw, "nets") ? QF.compile(raw, project, doc, {defs, revision, domain: "nets"}) : null;
+    const text = raw.toLowerCase();
+    const filtered = raw || cls ? rows.filter(row => {
+      if (cls && row.cls !== cls) return false;
+      if (!raw) return true;
+      if (qf && (qf.mode === "query" || qf.mode === "error")) return qf.matchesNet(row.name);
+      return row.name.toLowerCase().includes(text) || row.cls.toLowerCase().includes(text);
+    }) : rows;
     if (sort === "name" && dir === 1) return filtered;
     return filtered.slice().sort((a, b) => {
       const x = a[sort], y = b[sort];

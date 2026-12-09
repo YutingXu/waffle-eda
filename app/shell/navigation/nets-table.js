@@ -98,6 +98,7 @@ globalThis.WaffleNetsTable = (() => {
     // The net count lives in the field (.ui-search-count), not in the heading.
     const countNode = C.el("span", null, "ui-search-count");
     const find = C.el("div", null, "ui-search nets-search"); find.dataset.size = "compact"; find.append(C.icon("search"), search, countNode); globalThis.WaffleUIKit?.adoptSearch(search);
+    globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => host.project(), doc: () => host.doc(), onReady: () => refilter(), onAccept: () => { state.query = search.value; refilter(); }});
     const clsPick = C.el("select", null, "ui-compact-field"); clsPick.setAttribute("aria-label", "Net class");
     clsPick.onchange = () => {state.cls = clsPick.value; refilter();};
     const byClass = C.button("Colour by class", colourByClass, "nets-small ui-button", "Give every net class its own colour (one undo step)");
@@ -192,7 +193,8 @@ globalThis.WaffleNetsTable = (() => {
     overrideShortcut();
     if (dirty) compute();
     const d = host.doc(), schematic = d.kind === "schematic", prev = view[active]?.name;
-    view = schematic ? rows : filterRows(rows, state);
+    const queryFilterOpts = {...state, project: host.project(), doc: d, defs: host.defs?.(), revision: host.revision?.()};
+    view = schematic && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(state.query, "nets") ? rows : filterRows(rows, queryFilterOpts);
     active = prev ? view.findIndex(r => r.name === prev) : -1;
     const classes = schematic ? schematicClasses : [...new Set(rows.map(r => r.cls).filter(Boolean))].sort();
     const sig = classes.join("|");

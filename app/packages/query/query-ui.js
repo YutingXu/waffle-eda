@@ -289,6 +289,15 @@ globalThis.WaffleQueryUI = (() => {
       const title = {unit:"Unit mismatch", stale:"The design changed", missing:"Missing reference", scope:"Scope conflict"}[d?.code];
       out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.WaffleDesignQuery?.unavailable() || "The query is unavailable.")));
     }
+    const trimmedSource = input.value.trim();
+    if (trimmedSource && s.kind !== "diagnostic" && G.WaffleQueryLint?.lint) {
+      const h = host();
+      const lint = G.WaffleQueryLint.lint(trimmedSource, {project:h.project(), doc:scope === "document" ? h.doc() : null, context:"read"});
+      const warns = lint.issues.filter(i => i.severity === "warning" || i.severity === "info").slice(0, 2);
+      for (const issue of warns) {
+        out.push(K.notice({tone:issue.severity === "warning" ? "warning" : "info", text:issue.message}));
+      }
+    }
     const units = (s.hints ?? []).filter(h => h.code === "inferred-unit" && h.unit)
       .map(h => (typeof h.field === "object" ? h.field.id : h.field) + " in " + h.unit);
     if (units.length) out.push(K.statusLine("Units inferred: " + [...new Set(units)].join(" · ")));

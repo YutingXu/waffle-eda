@@ -499,9 +499,11 @@ globalThis.WaffleMentions = (() => {
 
   // ------------------------------------------------------------------ shared input autocomplete popover
   let nextOptionId = 0;
+  const attachedInputs = new WeakMap();
   function attachInput(el, opts = {}) {
     const doc = el?.ownerDocument || G.document;
     if (!el || !doc?.createElement) return () => {};
+    attachedInputs.get(el)?.();
     const list = doc.createElement("div");
     list.className = "ui-select-list am-mention-list";
     list.dataset.completion = "";
@@ -512,7 +514,8 @@ globalThis.WaffleMentions = (() => {
     el.setAttribute("aria-autocomplete", "list");
     el.setAttribute("aria-controls", list.id);
 
-    let items = [], active = 0, match = null, blurTimer = 0, picking = false, tracking = false;
+    let items = [], active = 0, match = null, blurTimer = 0, picking = false, tracking = false, lintRequested = false, disposed = false;
+    const baseTitle = el.getAttribute("title");
     const resolveProject = () => typeof opts.project === "function" ? opts.project() : (opts.project || opts.host?.project?.() || G.WaffleNavHost?.project?.());
     const resolveDoc = () => typeof opts.doc === "function" ? opts.doc() : (opts.doc || opts.host?.doc?.() || G.WaffleNavHost?.doc?.());
 
@@ -534,6 +537,7 @@ globalThis.WaffleMentions = (() => {
       track(false);
       list.hidden = true;
       list.replaceChildren();
+      if (!el.isConnected) list.remove();
       items = [];
       match = null;
       el.removeAttribute("aria-activedescendant");
@@ -589,16 +593,49 @@ globalThis.WaffleMentions = (() => {
       opts.onPick?.(row, el);
     }
 
+    function updateLint() {
+      if (disposed || opts.fields === false) return;
+      const project = resolveProject(), currentDoc = resolveDoc();
+      const textVal = el.value || "";
+      if (!project || !textVal.includes(".")) {
+        delete el.dataset.fieldLint;
+        if (baseTitle == null) el.removeAttribute("title"); else el.title = baseTitle;
+        opts.onLint?.({ok: true, issues: []}, el);
+        return;
+      }
+      if (G.WaffleQueryLint?.lintInlineText) {
+        const lint = G.WaffleQueryLint.lintInlineText(textVal, project, currentDoc);
+        if (lint.issues.length) {
+          el.dataset.fieldLint = lint.issues[0].severity;
+          el.title = lint.issues.map(i => i.message).join(" · ");
+        } else {
+          delete el.dataset.fieldLint;
+          if (baseTitle == null) el.removeAttribute("title"); else el.title = baseTitle;
+        }
+        opts.onLint?.(lint, el);
+      } else if (!lintRequested && G.WaffleLazy?.need) {
+        lintRequested = true;
+        G.WaffleLazy.need("WaffleQueryLint").then(() => { if (!disposed && el.isConnected) updateLint(); }, () => {});
+      }
+    }
+
     function refresh() {
+      if (disposed) return;
+      updateLint();
+      if (doc.activeElement !== el) { hide(); return; }
       const caret = el.selectionStart ?? (el.value || "").length;
       const before = (el.value || "").slice(0, caret);
-      const m = TRIGGER.exec(before);
-      if (!m) { hide(); return; }
       const project = resolveProject();
+      const currentDoc = resolveDoc();
+      const m = opts.mentions !== false ? TRIGGER.exec(before) : null;
+      const dot = !m && opts.fields !== false && G.WaffleNoteFields?.dotTrigger ? G.WaffleNoteFields.dotTrigger(before) : null;
+      if (!m && !dot) { hide(); return; }
       if (!project) { hide(); return; }
-      const rows = complete(project, resolveDoc(), m[1], {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost});
+      const rows = m
+        ? complete(project, currentDoc, m[1], {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost})
+        : G.WaffleNoteFields.completeForOwner(project, currentDoc, dot.owner, dot.fieldPrefix, opts.limit ?? 12);
       if (!rows.length) { hide(); return; }
-      match = {start: caret - (m[1].length + 1), end: caret};
+      match = {start: caret - (m ? m[1].length + 1 : dot.length), end: caret};
       items = rows;
       active = 0;
       list.replaceChildren(...rows.map((row, idx) => {
@@ -631,28 +668,33 @@ globalThis.WaffleMentions = (() => {
       if (list.hidden || !items.length) return;
       if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); setActive(active + 1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); setActive(active - 1); }
-      else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); pick(active); }
+      else if ((e.key === "Enter" || e.key === "Tab") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); pick(active); }
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); hide(); }
     };
     const onBlur = () => { blurTimer = setTimeout(() => { if (doc.activeElement !== el && !list.contains(doc.activeElement)) hide(); }, 0); };
 
     el.addEventListener("input", onInput);
     el.addEventListener("compositionend", onCompEnd);
-    el.addEventListener("keydown", onKeyDown);
+    el.addEventListener("keydown", onKeyDown, true);
     el.addEventListener("blur", onBlur);
 
     const destroy = () => {
+      if (disposed) return;
+      disposed = true;
+      if (attachedInputs.get(el) === destroy) attachedInputs.delete(el);
       hide();
       list.remove();
       el.removeEventListener("input", onInput);
       el.removeEventListener("compositionend", onCompEnd);
-      el.removeEventListener("keydown", onKeyDown);
+      el.removeEventListener("keydown", onKeyDown, true);
       el.removeEventListener("blur", onBlur);
       el.removeAttribute("aria-autocomplete");
       el.removeAttribute("aria-controls");
       el.removeAttribute("aria-expanded");
     };
     destroy.close = hide;
+    destroy.sync = () => { hide(); updateLint(); };
+    attachedInputs.set(el, destroy);
     return destroy;
   }
 

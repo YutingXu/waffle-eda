@@ -520,9 +520,32 @@ globalThis.WaffleQueryService = (() => {
       pairs:{rows:items(pairs),count:pairs.size},violations,diagnostics};
     return result;
   }
+  function lint(source, opts = {}) {
+    const req = request(opts);
+    const bad = req.check();
+    if (bad) return bad;
+    const {project, authority, documentId} = req;
+    const all = project.documents ?? [];
+    let doc = null;
+    if (documentId != null) {
+      if (!textKey(documentId)) return failure("document", "Provide a document ID.");
+      doc = all.find(d => d.id === documentId);
+      if (!doc || (authority && !readDoc(authority, doc.id))) return denial();
+    }
+    const allowedDocumentIds = authority
+      ? all.filter(d => readDoc(authority, d.id)).map(d => d.id)
+      : undefined;
+    if (!G.WaffleQueryLint?.lint) return failure("unavailable", "The query linter is unavailable.");
+    return G.WaffleQueryLint.lint(source, {
+      project,
+      doc,
+      context: opts.context || "read",
+      allowedDocumentIds,
+    });
+  }
   return Object.freeze({plan,search:(input,opts) => search(input,opts),
     // Worker messages already copy their payload at the thread boundary.
     searchInWorker:(input,opts) => search(input,opts,200,value => value),
     count:(input,opts) => search(input,{...opts,limit:0}),materialize:(input,opts) => materialize(input,opts),
-    selection:(input,opts) => materialize(input,{...opts,limit:50000,fields:[]},50000),list,get,save,remove,references,applicability});
+    selection:(input,opts) => materialize(input,{...opts,limit:50000,fields:[]},50000),list,get,save,remove,references,applicability,lint});
 })();
