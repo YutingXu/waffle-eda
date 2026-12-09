@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
 // tuned for few false positives; a one-click fix is offered where the change is unambiguous
 // (one undo step). DRC owns the hard limits: where an enabled rule already reports a case
@@ -144,10 +145,14 @@ globalThis.WaffleInsightsPCB = (() => {
   const cornerFix = (id, at, idx) => ({label: t("insights.acute.fix"), apply(doc, _project, _defs, touched) {
     const it = doc.items.find(i => i.id === id), pts = it?.points;
     if (!pts || !pts[idx] || Math.hypot(pts[idx][0] - at[0], pts[idx][1] - at[1]) > 1e-6) throw Error("The track changed; check the board again.");
-    const p = pts[idx], a = pts[idx - 1], b = pts[idx + 1], la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+    const sameEnd = it.closed && pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= 1e-9;
+    const n = sameEnd ? pts.length - 1 : pts.length;
+    const p = pts[idx], a = pts[(idx - 1 + n) % n], b = pts[(idx + 1) % n], la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
     const c = Math.min(.4 * la, .4 * lb, Math.max(2 * (+it.width || .2), .5));
-    const q1 = [p[0] + (a[0] - p[0]) / la * c, p[1] + (a[1] - p[1]) / la * c], q2 = [p[0] + (b[0] - p[0]) / lb * c, p[1] + (b[1] - p[1]) / lb * c];
-    pts.splice(idx, 1, q1.map(v => Math.round(v * 1e4) / 1e4), q2.map(v => Math.round(v * 1e4) / 1e4));
+    const q1 = [p[0] + (a[0] - p[0]) / la * c, p[1] + (a[1] - p[1]) / la * c].map(v => Math.round(v * 1e4) / 1e4);
+    const q2 = [p[0] + (b[0] - p[0]) / lb * c, p[1] + (b[1] - p[1]) / lb * c].map(v => Math.round(v * 1e4) / 1e4);
+    pts.splice(idx, 1, q1, q2);
+    if (sameEnd && idx === 0) pts[pts.length - 1] = q1.slice();
     touched?.push({doc, items: [it]});
     return [id];
   }});
@@ -550,79 +555,29 @@ globalThis.WaffleInsightsPCB = (() => {
 
   // ---------------------------------------------------------------- acute angles
   const tracksIn = (ctx, boxes) => ctx.itemsIn(boxes, null, TRACKS).filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && COPPER.test(i.layer || "Top") && !i.keepout);
-  const angleAt = (p, a, b) => {
-    const ux = a[0] - p[0], uy = a[1] - p[1], vx = b[0] - p[0], vy = b[1] - p[1], lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
-    if (!(lu > 1e-6 && lv > 1e-6)) return 180;
-    return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)))) * 180 / Math.PI;
-  };
   function* acuteCheck(ctx, scope) {
     // (a pass over some boxes reads the tracks a hair around them once: those in them, and those that
     // meet an end in them)
     const boxes = scope?.boxes, near = boxes ? tracksIn(ctx, boxes.map(b => ctx.grow(b, 2e-3))) : null;
-    const s = ctx.settings, out = [], limit = s.angle, tracks = boxes ? near.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
-    for (const tr of tracks) {
-      if (ctx.due()) yield;
-      const P = tr.points;
-      for (let k = 1; k + 1 < P.length; k++) {
-        const ang = angleAt(P[k], P[k - 1], P[k + 1]);
-        if (!(ang + 1e-6 < limit) || ang < 1) continue;
-        const id = tr.id, at = P[k].slice(), idx = k;
-        out.push({objects: [id], at, net: tr.net || null, layer: tr.layer, value: Math.round(ang), message: t("insights.acute.corner", {layer: layerName(tr.layer || "Top"), angle: Math.round(ang)}),
-          sig: ["corner", idx, Math.round(ang / 5), tr.layer].join("|"),
-          fix: cornerFix(id, at, idx)});
+    const s = ctx.settings, out = [], tracks = boxes ? near.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
+    const gen = WaffleLandContours.acuteAnglesGen(tracks, {
+      near, boxes, dirty: scope?.dirty, limit: s.angle, due: () => ctx.due(),
+      inBox: (p, b) => ctx.inBox(p, b)
+    });
+    let step = gen.next();
+    while (!step.done) { yield; step = gen.next(); }
+    for (const h of step.value) {
+      const ang = Math.round(h.angle) >= h.limit ? Math.floor(h.angle) : Math.round(h.angle);
+      if (h.kind === "corner") {
+        out.push({objects: h.objects, at: h.at, net: h.net || null, layer: h.layer, value: ang,
+          message: t("insights.acute.corner", {layer: layerName(h.layer), angle: ang}),
+          sig: ["corner", h.index, Math.round(h.angle / 5), h.layer].join("|"),
+          fix: cornerFix(h.track.id, h.at, h.index)});
+      } else {
+        out.push({objects: h.objects, at: h.at, net: h.net || null, layer: h.layer, value: ang,
+          message: t("insights.acute.junction", {net: h.net || "(no net)", angle: ang, layer: layerName(h.layer)}),
+          sig: ["junction", Math.round(h.angle / 5), h.layer].join("|")});
       }
-    }
-    // Junctions: track ends of one net and layer that meet another track (end or middle). A pass over
-    // the board grids every segment; a pass over some boxes reads the tracks that meet them once.
-    // (The order arms are met in does not matter: two of one direction are a gap of 0°.)
-    const meets = (a, b, q) => Math.min(a[0], b[0]) <= q[2] && Math.max(a[0], b[0]) >= q[0] && Math.min(a[1], b[1]) <= q[3] && Math.max(a[1], b[1]) >= q[1];
-    let g = null;
-    if (!scope?.boxes) {
-      g = ctx.grid(2);
-      for (const tr of tracks) {
-        if (ctx.due()) yield;
-        for (let k = 1; k < tr.points.length; k++) { const a = tr.points[k - 1], b = tr.points[k]; g.insert([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], {tr, k}); }
-      }
-    }
-    const segsAt = (q, tr, fn) => {
-      const same = o => o.layer === tr.layer && (o.net || "") === (tr.net || "");
-      if (g) { g.query(q, h => { if (same(h.tr)) fn(h.tr, h.k); }); return; }
-      for (const o of near) {
-        if (!same(o)) continue;
-        const b = ctx.boxOf(o);
-        if (b && !ctx.overlaps(b, q)) continue;
-        for (let k = 1; k < o.points.length; k++) if (meets(o.points[k - 1], o.points[k], q)) fn(o, k);
-      }
-    };
-    const done = new Set();
-    for (const tr of tracks) for (const end of [0, tr.points.length - 1]) {
-      if (!end && ctx.due()) yield;
-      const p = tr.points[end], key = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000) + "|" + tr.layer;
-      // (a pass over some boxes keeps the findings in them and those of the edited objects: an end
-      // elsewhere is not read)
-      if (scope?.boxes && !scope.boxes.some(b => ctx.inBox(p, b)) && !scope.dirty?.has(tr.id)) continue;
-      if (done.has(key)) continue;
-      done.add(key);
-      const arms = [], ids = new Set(), eps = 1e-3;
-      segsAt([p[0] - eps, p[1] - eps, p[0] + eps, p[1] + eps], tr, (o, k) => {
-        const a = o.points[k - 1], b = o.points[k], r = ctx.segDist(p, a, b);
-        if (r.d > eps) return;
-        ids.add(o.id);
-        if (Math.hypot(a[0] - p[0], a[1] - p[1]) > eps) arms.push({d: Math.atan2(a[1] - p[1], a[0] - p[0]), id: o.id});
-        if (Math.hypot(b[0] - p[0], b[1] - p[1]) > eps) arms.push({d: Math.atan2(b[1] - p[1], b[0] - p[0]), id: o.id});
-      });
-      if (ids.size < 2 || arms.length < 2) continue;
-      arms.sort((a, b) => a.d - b.d);
-      let worst = 360, pair = null;
-      for (let i = 0; i < arms.length; i++) {
-        const a = arms[i], b = arms[(i + 1) % arms.length];
-        let gap = (b.d - a.d) * 180 / Math.PI; if (i === arms.length - 1) gap += 360;
-        if (a.id === b.id) continue; // one track's own corner (reported above)
-        if (gap < worst) { worst = gap; pair = [a.id, b.id]; }
-      }
-      if (!pair || !(worst + 1e-6 < s.angle) || worst < 1) continue;
-      out.push({objects: [...new Set(pair)].sort(), at: p.slice(), net: tr.net || null, layer: tr.layer, value: Math.round(worst),
-        message: t("insights.acute.junction", {net: tr.net || "(no net)", angle: Math.round(worst), layer: layerName(tr.layer)}), sig: ["junction", Math.round(worst / 5), tr.layer].join("|")});
     }
     return out;
   }
@@ -720,26 +675,28 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- vias in pads
-  const padContains = (p, q, grow = 0) => WaffleResolvedLand.distance(p.land, q, p.at, p.angle, p.mirror) <= grow;
-  const FILLED = new Set(["V", "VI", "VII"]);
+  const padContains = (p, q, grow = 0) => WaffleLandContours.padContains(p, q, grow);
   function vipCheck(ctx, scope) {
-    const out = [];
-    const among = ctx.landsIn(scope?.boxes || null);
-    for (const v of ctx.itemsIn(scope?.boxes || null, null, VIAS, true)) {
-      if (v.kind !== "via" || !Number.isFinite(v.x) || (scope?.boxes && !scope.boxes.some(b => ctx.inBox([v.x, v.y], b)))) continue;
-      if (FILLED.has(v.ipc4761) || ctx.ruleCovers("hdiVias", {net: v.net || ""})) continue;
-      const at = [v.x, v.y], from = v.fromLayer || "Top", to = v.toLayer || "Bottom";
-      let hit = null;
-      ctx.landsAt(among, [v.x - .01, v.y - .01, v.x + .01, v.y + .01], p => {
-        if (hit || p.land.drill > 0 || !p.part || (p.layer !== from && p.layer !== to)) return;
-        if (padContains(p, at)) hit = p;
-      });
-      if (!hit) continue;
-      const id = v.id, label = (hit.part.ref || "") + "-" + hit.number;
-      out.push({objects: [id, hit.part.id], at, land: (+v.diameter || .6) / 2, net: v.net || null, severity: "advice", message: t("insights.vip.message", {pad: label, type: v.ipc4761 && v.ipc4761 !== "none" ? v.ipc4761 : "none"}),
-        sig: ["vip", hit.number, v.ipc4761 || "none"].join("|"),
-        fix: vipFix(id)});
-    }
+    const out = [], among = ctx.landsIn(scope?.boxes || null);
+    const vias = ctx.itemsIn(scope?.boxes || null, null, VIAS, true);
+    WaffleLandContours.viasUnderSmd(
+      vias,
+      (v, fn) => ctx.landsAt(among, [v.x - .01, v.y - .01, v.x + .01, v.y + .01], fn),
+      {
+        requirePart: true,
+        inBounds: scope?.boxes ? p => scope.boxes.some(b => ctx.inBox(p, b)) : null,
+        skipVia: (v, filled) => filled || ctx.ruleCovers("hdiVias", {net: v.net || ""})
+      },
+      ({via: v, pad: hit}) => {
+        const id = v.id, label = (hit.part.ref || "") + "-" + hit.number;
+        out.push({objects: [id, hit.part.id], at: [v.x, v.y], land: (+v.diameter || .6) / 2, net: v.net || null, severity: "advice",
+          subject: {pad: String(hit.number ?? "")},
+          message: t("insights.vip.message", {pad: label, type: v.ipc4761 && v.ipc4761 !== "none" ? v.ipc4761 : "none"}),
+          sig: ["vip", hit.number, v.ipc4761 || "none"].join("|"),
+          fix: vipFix(id)});
+        return false;
+      }
+    );
     return out;
   }
 
@@ -1055,5 +1012,5 @@ globalThis.WaffleInsightsPCB = (() => {
     return true;
   }
   install();
-  return Object.freeze({necksOf, padContains, install, releaseSI});
+  return Object.freeze({necksOf, install, releaseSI});
 })();

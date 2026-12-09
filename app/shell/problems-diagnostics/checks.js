@@ -83,13 +83,13 @@ globalThis.WaffleChecks = (() => {
     REG.set(e.id, e);
     return e;
   }
-  // DRC rule types (rules.js TYPES); the net-wide ones are checked by batch DRC and listed in Problems,
-  // never as online markers (drc-view.js NET_WIDE).
-  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
-  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance"]);
-  const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted modifiedPolygon componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
-    "fanoutControl diffPairsRouting solderMask pasteMask supplyNets fabricationTestpoint polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
-    "silkToMask silkToSilk length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
+  // DRC rule types (rules.js TYPES); the net-wide ones are checked incrementally per net (via S.nets)
+  // and by batch DRC, and listed in Problems rather than as online canvas markers (drc-view.js NET_WIDE).
+  const NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted", "viaCount", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
+  const NET_WIDE = new Set([...NET_KEYED, "modifiedPolygon", "componentClearance", "smtToPlane"]);
+  const DRC_TYPES = ("clearance sameNetClearance zClearance creepage short currentCapacity unrouted modifiedPolygon componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
+    "fanoutControl diffPairsRouting solderMask pasteMask solderMaskSliver supplyNets fabricationTestpoint fabricationTestpointUsage assemblyTestpoint assemblyTestpointUsage polygonConnect annularRing holeSize holeToHole viaCount layerPairs hdiVias boardOutlineClearance " +
+    "silkToMask silkToSilk smtToCorner smtToPlane smtNeckDown acuteAngle viasUnderSmd length matchedLengths returnPathVia delay matchedDelays relativeDelay parallelSegment returnPath viaStub dfaSpacing " +
     "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const type of DRC_TYPES) {
     register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: NET_WIDE.has(type) ? "net" : "area", cost: "cheap"});
@@ -146,15 +146,26 @@ globalThis.WaffleChecks = (() => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
     return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
   }
-  const idsOf = list => [...new Set(list.filter(x => typeof x === "string" && x))].sort();
+  const keyRaw = (check, rule, idStr, sig = "") => check + ":" + hash(String(rule ?? "") + "|" + idStr + "|" + String(sig ?? ""));
+  const pairIds = (a, b) => {
+    const sa = typeof a === "string" ? a : "", sb = typeof b === "string" ? b : "";
+    return !sa ? sb : !sb || sa === sb ? sa : sa < sb ? sa + "," + sb : sb + "," + sa;
+  };
+  const idsJoin = list => {
+    if (!list || !list.length) return "";
+    if (list.length === 1) return typeof list[0] === "string" ? list[0] : "";
+    if (list.length === 2) return pairIds(list[0], list[1]);
+    return [...new Set(list.filter(x => typeof x === "string" && x))].sort().join(",");
+  };
   // The identity of a violation: check, rule name, the objects and a meaning signature (no positions).
-  const keyOf = (check, rule, ids, sig = "") => check + ":" + hash(String(rule ?? "") + "|" + idsOf(ids).join(",") + "|" + String(sig ?? ""));
+  const keyOf = (check, rule, ids, sig = "") => keyRaw(check, rule, idsJoin(ids), sig);
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const pt = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [r3(p[0]), r3(p[1])] : null;
+  const OPT_FIELDS = ["ruleId", "ruleName", "ruleSet", "origin", "subject", "measure", "hint", "detail", "waiver"];
   function make(fields, raw) {
     const v = {key: fields.key, check: fields.check, source: fields.source, severity: fields.severity, domain: fields.domain, doc: fields.doc ?? null,
       objects: fields.objects || [], at: fields.at || [], text: String(fields.text ?? "")};
-    for (const k of ["ruleId", "ruleName", "ruleSet", "origin", "subject", "measure", "hint", "detail", "waiver"]) if (fields[k] != null && fields[k] !== "") v[k] = fields[k];
+    for (let i = 0; i < OPT_FIELDS.length; i++) { const k = OPT_FIELDS[i], val = fields[k]; if (val != null && val !== "") v[k] = val; }
     // Other keys the same finding had (a waiver made under one of them still finds it).
     if (fields.keys?.length) Object.defineProperty(v, "keys", {value: fields.keys, enumerable: false});
     Object.defineProperty(v, "raw", {value: raw, enumerable: false});
@@ -162,31 +173,38 @@ globalThis.WaffleChecks = (() => {
   }
   // DRC {type, ruleId, ruleName, id, otherId, actual, required, limit, at, otherAt, title, warning?, waived?}.
   const ANNULAR_RING = "layout.annularRing";
-  function padAliases(check, rule, ids, subject) {
-    return [...(subject.padFallback ? [keyOf(check, rule, ids, subject.padFallback)] : []), keyOf(check, rule, ids)];
+  function padAliases(check, rule, idStr, subject) {
+    return subject.padFallback ? [keyRaw(check, rule, idStr, subject.padFallback), keyRaw(check, rule, idStr)] : [keyRaw(check, rule, idStr)];
   }
   function fromDRC(x, doc) {
     if (!x || !x.type) return null;
-    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.drc(x), ids = idsOf([x.id, x.otherId]);
+    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.drc(x), idStr = pairIds(x.id, x.otherId);
     const objects = [], at = [];
     if (x.id) objects.push({doc: d, id: x.id, role: "a"});
     if (x.otherId && x.otherId !== x.id) objects.push({doc: d, id: x.otherId, role: "b"});
-    for (const p of [x.at, x.otherAt]) { const q = pt(p); if (q && !at.some(a => a.point[0] === q[0] && a.point[1] === q[1])) at.push({doc: d, point: q}); }
+    const q0 = pt(x.at), q1 = pt(x.otherAt);
+    if (q0) at.push({doc: d, point: q0});
+    if (q1 && (!q0 || q0[0] !== q1[0] || q0[1] !== q1[1])) at.push({doc: d, point: q1});
     const measure = x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
-      x.actual != null ? {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: "mm"} : null;
+      x.actual != null ? {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"} : null;
     // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
-    const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
+    const net = x.net || (NET_KEYED.has(x.type) ? /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
     // A short is one pair of nets in contact (or the nets an object of no net joins): its nets are part of
     // its identity, since one object pair can short several pairs (a part's pads under one copper area).
     const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
     const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : x.xSignal ? "xsignal:" + x.xSignal : "");
-    const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
+    const acuteLoc = x.type === "acuteAngle" ? q0 : null;
+    const vipLoc = x.type === "viasUnderSmd" ? (x.otherAt ? q1 : q0) : null;
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") :
+      x.xSignal ? "xsignal:" + x.xSignal : acuteLoc ? "acute:" + acuteLoc[0] + "," + acuteLoc[1] :
+      x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : "");
+    const rule = x.ruleName || "";
+    const key = NET_KEYED.has(x.type) && net ? keyRaw(check, rule, "", "net:" + net) : keyRaw(check, rule, idStr, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
-    const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : shortNets ? [keyOf(check, x.ruleName || "", subject.island || ids)] : null;
+    const keys = pad ? padAliases(check, rule, idStr, subject) : shortNets ? [subject.island ? keyOf(check, rule, subject.island) : keyRaw(check, rule, idStr)] : null;
     return make({key, keys, check, source: "drc", ruleId: x.ruleId, ruleName: x.ruleName, ruleSet: x.ruleSet,
       severity: x.type === "unrouted" || x.warning ? "warning" : "error", domain: "layout", doc: d, objects, at, measure, detail: x.detail,
       subject, text: (x.ruleName || x.typeTitle || title(check)) + ": " + (x.title || ""),
@@ -196,7 +214,7 @@ globalThis.WaffleChecks = (() => {
   const ERC_SEV = {Fatal: "fatal", Error: "error", Warning: "warning"};
   // The identity of an ERC finding: its object and what erc.js says it is about (pin number, wire end,
   // gate, the net names a user gave); the text (designators, auto net names) only when there is no sig.
-  const ercKey = (m, check = checkId.erc(m)) => keyOf(check, m.ruleId || "", [m.objectId], m.sig ?? m.text);
+  const ercKey = (m, check = checkId.erc(m)) => keyRaw(check, m.ruleId || "", typeof m.objectId === "string" ? m.objectId : "", m.sig ?? m.text);
   function fromERC(m, o = {}) {
     if (!m || !ERC_SEV[m.class] || !m.check) return null;
     const check = checkId.erc(m), d = m.documentId ?? null, q = pt(m.point), key = ercKey(m, check);
@@ -216,11 +234,13 @@ globalThis.WaffleChecks = (() => {
   // DFM issues {check, level, title, text, fix, id, otherId?, at}.
   function fromDFM(i, doc, preset) {
     if (!i || !i.check) return null;
-    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.dfm(i), q = pt(i.at), ids = idsOf([i.id, i.otherId]);
+    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.dfm(i), q = pt(i.at), idStr = pairIds(i.id, i.otherId);
+    const idA = typeof i.id === "string" ? i.id : "", idB = typeof i.otherId === "string" ? i.otherId : "";
+    const objects = !idA ? (idB ? [{doc: d, id: idB}] : []) : !idB || idA === idB ? [{doc: d, id: idA}] : idA < idB ? [{doc: d, id: idA}, {doc: d, id: idB}] : [{doc: d, id: idB}, {doc: d, id: idA}];
     const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null;
-    const keys = pad ? padAliases(check, "", ids, subject) : null;
-    return make({key: keyOf(check, "", ids, pad), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
-      domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), at: q ? [{doc: d, point: q}] : [], subject, text: i.title + ": " + i.text,
+    const keys = pad ? padAliases(check, "", idStr, subject) : null;
+    return make({key: keyRaw(check, "", idStr, pad), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
+      domain: "layout", doc: d, objects, at: q ? [{doc: d, point: q}] : [], subject, text: i.title + ": " + i.text,
       measure: i.actual != null && i.required != null ? {actual: i.actual, required: i.required, limit: i.limit || "min", unit: i.unit || "mm"} : null}, i);
   }
   const adapters = Object.freeze({drc: fromDRC, erc: fromERC, insights: fromInsight, dfm: fromDFM});
@@ -235,57 +255,126 @@ globalThis.WaffleChecks = (() => {
     "layout.holeToHole": ["layout.fab.holeToHole"],
     "layout.silkToMask": ["layout.fab.silkPad", "layout.hint.silk"],
     "layout.boardOutlineClearance": ["layout.hint.edgeCopper"],
-    "layout.fab.acid": ["layout.hint.acuteAngle"],
+    "layout.acuteAngle": ["layout.fab.acid", "layout.hint.acuteAngle"],
+    "layout.viasUnderSmd": ["layout.hint.viaInPad"],
     "schematic.floatingInputs": ["schematic.hint.floatingInput"],
     "schematic.singlePinNets": ["schematic.hint.singlePin"]
   };
   const MERGED_INTO = new Map(Object.entries(MERGES).flatMap(([to, from]) => from.map(f => [f, to])));
   const mergedId = id => MERGED_INTO.get(id) || id;
   const TIER_RANK = {fatal: 0, error: 1, warning: 2, hint: 3};
+  const ACUTE_ANGLE = "layout.acuteAngle", VIAS_UNDER_SMD = "layout.viasUnderSmd";
+  const GROUP_SHADOW = new Set([ANNULAR_RING, ACUTE_ANGLE, VIAS_UNDER_SMD]);
+  const EMPTY = Object.freeze([]);
   function mergeGroup(v, check) {
-    const ids = v.objects.length ? v.objects.map(o => o.id).sort().join(",") : v.key;
+    const objs = v.objects, n = objs.length;
+    let ids;
+    if (n === 0) ids = v.key;
+    else if (n === 1) ids = objs[0].id;
+    else if (n === 2) { const a = objs[0].id, b = objs[1].id; ids = a <= b ? a + "," + b : b + "," + a; }
+    else { const arr = new Array(n); for (let i = 0; i < n; i++) arr[i] = objs[i].id; ids = arr.sort().join(","); }
+    const doc = v.doc ?? "", sub = v.subject;
     // Ring producers use (land - drill)/2 in mm. Equal lands give equal values without rounding.
     // Stacked lands with different measured rings, and separate footprint drills, keep their own rows.
-    if (check === ANNULAR_RING) return JSON.stringify([check, v.doc, ids, v.subject?.padIndex, v.subject?.ring]);
-    if (v.subject?.legendPrimitive) return JSON.stringify([check, v.doc, ids, v.subject.legendPrimitive]);
-    if (v.subject?.clearanceKey) return JSON.stringify([check, v.doc, ids, v.subject.clearanceKey]);
-    const at = v.domain === "schematic" ? v.at[0]?.point?.map(x => Math.round(x * 100)).join(",") ?? "" : "";
-    return check + "|" + (v.doc ?? "") + "|" + ids + "|" + at;
+    if (check === ANNULAR_RING) return check + "\u0001" + doc + "\u0001" + ids + "\u0001" + (sub?.padIndex ?? "") + "\u0001" + (sub?.ring ?? "");
+    if (check === VIAS_UNDER_SMD) return check + "\u0001" + doc + "\u0001" + ids + "\u0001" + (sub?.pad ?? "");
+    if (sub?.legendPrimitive) return check + "\u0001" + doc + "\u0001" + ids + "\u0001L:" + sub.legendPrimitive;
+    if (sub?.clearanceKey) return check + "\u0001" + doc + "\u0001" + ids + "\u0001C:" + sub.clearanceKey;
+    let at = "";
+    if (v.domain === "schematic" || check === ACUTE_ANGLE) {
+      const p = v.at[0]?.point;
+      if (p) at = Math.round(p[0] * 100) + "," + Math.round(p[1] * 100);
+    }
+    return check + "\u0001" + doc + "\u0001" + ids + "\u0001" + at;
   }
   // violations → the merged list (others pass through unchanged, in order).
   // A publication keeps the violation objects its check did not replace, so each one's group is worked out once.
   const mergeGroups = new WeakMap();
+  function groupKeyOf(v, check) {
+    let k = mergeGroups.get(v);
+    if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, check));
+    return k;
+  }
   function merge(list) {
     const groups = new Map(), out = [];
-    for (const v of list) {
-      const m = mergedId(v.check);
+    let hasMulti = false;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], m = mergedId(v.check);
       if (!MERGES[m]) { out.push(v); continue; }
-      let k = mergeGroups.get(v);
-      if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, m));
-      let g = groups.get(k);
-      if (!g) { groups.set(k, g = []); out.push(g); }
-      g.push(v);
+      const k = groupKeyOf(v, m), slot = groups.get(k);
+      if (slot === undefined) {
+        groups.set(k, out.length);
+        out.push(v);
+      } else {
+        const cur = out[slot];
+        if (Array.isArray(cur)) cur.push(v);
+        else { out[slot] = [cur, v]; hasMulti = true; }
+      }
     }
-    return out.flatMap(x => Array.isArray(x) ? [].concat(pick(x)) : [x]);
+    if (!hasMulti) {
+      for (let i = 0; i < out.length; i++) {
+        const v = out[i];
+        if (MERGED_INTO.has(v.check)) out[i] = mergedView(v, [v]);
+      }
+      return out;
+    }
+    const res = [];
+    for (let i = 0; i < out.length; i++) {
+      const x = out[i];
+      if (!Array.isArray(x)) {
+        res.push(MERGED_INTO.has(x.check) ? mergedView(x, [x]) : x);
+      } else {
+        const p = pick(x);
+        if (Array.isArray(p)) { for (let j = 0; j < p.length; j++) res.push(p[j]); }
+        else res.push(p);
+      }
+    }
+    return res;
   }
+  const cmpPick = (a, b) => TIER_RANK[a.severity] - TIER_RANK[b.severity] ||
+    ((b.measure?.required ?? -Infinity) - (a.measure?.required ?? -Infinity)) * (a.measure?.limit === "max" ? -1 : 1);
   // Findings of different engines about the same objects merge; two of one engine (two acid traps on one
   // track) are separate findings and stay apart.
   function pick(g) {
-    if (g.length === 1) return mergedView(g[0], g);
-    const sources = new Map();
-    for (const v of g) sources.set(v.source, (sources.get(v.source) || 0) + 1);
-    if ([...sources.values()].some(n => n > 1)) return g.map(v => mergedView(v, [v]));
-    const best = g.slice().sort((a, b) => TIER_RANK[a.severity] - TIER_RANK[b.severity] || ((b.measure?.required ?? -Infinity) - (a.measure?.required ?? -Infinity)) * (a.measure?.limit === "max" ? -1 : 1))[0];
+    const n = g.length;
+    if (n === 1) return mergedView(g[0], g);
+    let dup = false;
+    if (n === 2) dup = g[0].source === g[1].source;
+    else if (n === 3) dup = g[0].source === g[1].source || g[0].source === g[2].source || g[1].source === g[2].source;
+    else {
+      const seen = new Set();
+      for (let i = 0; i < n; i++) { const s = g[i].source; if (seen.has(s)) { dup = true; break; } seen.add(s); }
+    }
+    if (dup) {
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = mergedView(g[i], [g[i]]);
+      return out;
+    }
+    let best = g[0];
+    for (let i = 1; i < n; i++) if (cmpPick(g[i], best) < 0) best = g[i];
     return mergedView(best, g);
   }
   // The kept finding under the merged check id; which limit bound it, and the others it stands for.
   function mergedView(v, g) {
-    const m = mergedId(v.check), others = g.filter(x => x !== v && x.severity !== "hint");
+    const m = mergedId(v.check), single = g.length === 1;
+    const others = single ? EMPTY : g.filter(x => x !== v && x.severity !== "hint");
     if (m === v.check && !others.length) return v;
     const out = {...v};
     Object.defineProperty(out, "raw", {value: v.raw, enumerable: false});
+    let keys;
+    if (single) {
+      keys = v.keys?.length ? v.keys.filter(k => k !== v.key) : [];
+    } else {
+      const ks = new Set();
+      for (let i = 0; i < g.length; i++) {
+        const x = g[i];
+        if (x.key !== v.key) ks.add(x.key);
+        if (x.keys) for (let j = 0; j < x.keys.length; j++) if (x.keys[j] !== v.key) ks.add(x.keys[j]);
+      }
+      keys = [...ks];
+    }
     // The merged finding answers to every member's key, so a waiver holds whichever engine is stricter.
-    Object.defineProperty(out, "keys", {value: [...new Set(g.flatMap(x => [x.key, ...(x.keys || [])]).filter(k => k !== v.key))], enumerable: false});
+    Object.defineProperty(out, "keys", {value: keys, enumerable: false});
     Object.defineProperty(out, "member", {value: v, enumerable: false});
     Object.defineProperty(out, "members", {value: g, enumerable: false});
     out.check = m;
@@ -415,7 +504,7 @@ globalThis.WaffleChecks = (() => {
       for (const x of listOf(l)) {
         const check = mergedId(x.check);
         if (x.source === "insights" || !MERGES[check]) continue;
-        if (check === ANNULAR_RING) set.add(mergeGroup(x, check));
+        if (GROUP_SHADOW.has(check)) set.add(groupKeyOf(x, check));
         else for (const o of x.objects) set.add(check + "|" + o.id);
       }
     }
@@ -429,7 +518,7 @@ globalThis.WaffleChecks = (() => {
     const m = MERGED_INTO.get(v?.check);
     if (!m) return false;
     const set = shadows();
-    return m === ANNULAR_RING ? set.has(mergeGroup(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
+    return GROUP_SHADOW.has(m) ? set.has(groupKeyOf(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
   }
   function summary(f = {}) {
     const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};
@@ -507,8 +596,7 @@ globalThis.WaffleChecks = (() => {
     const one = (v, sign) => {
       const m = mergedId(v.check);
       if (!MERGES[m]) { e.plain += sign; if (badRank(v)) e.plainBad += sign; return; }
-      let k = mergeGroups.get(v);
-      if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, m));
+      const k = groupKeyOf(v, m);
       let g = e.keys.get(k);
       if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
       if (sign > 0) g.members.add(v); else g.members.delete(v);

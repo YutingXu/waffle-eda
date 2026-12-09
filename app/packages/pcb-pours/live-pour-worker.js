@@ -6,15 +6,13 @@
   let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, specPending = null, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
-  // Fix extras: each row changed since then as it was there (undefined: not on the board then).
-  let was = new Map();
-  // DRC: the mirror's own journal, as WaffleEditSummary reads one (undo-store.js recordedSides,
-  // recordedChanges, documentVersions): every replaced, removed or added row in the order the edits
-  // came, each with the row it replaced. A mirror row is never edited in place, so the replaced row
-  // is its own value as it was. Each DRC reader (the online engine, the pour checker) keeps its own
-  // position in it. The versions of everything outside the items are the editor's, sent with a check.
-  const history = [], KEEP = 8192;
-  let position = 0, floor = 0, versions = null;
+  // Mirror journal, as WaffleEditSummary reads one (undo-store.js recordedSides, recordedChanges,
+  // documentVersions, onlyRecordedItemUpdates): every replaced, removed or added row in order, each
+  // with the row it replaced. A mirror row is never edited in place, so the replaced row is its own
+  // value as it was. Each reader (the compiled rules, query indexes, signals, online DRC, the pour
+  // checker) keeps its own position in it.
+  const history = [], KEEP = 2048;
+  let position = 0, floor = 0, wasPos = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
   const mirrored = doc => !!doc && doc === project?.documents[board];
   // The first step after a position (steps are in order).
   function stepAfter(since) {
@@ -23,6 +21,11 @@
     return low;
   }
   const journal = {
+    root: () => project,
+    outer: () => versions ? outerVer + "/" + [versions.floor, versions.outer - (versions.meanders || 0), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
+    libraryVersion: () => versions?.library ?? libVer,
+    changed: (doc, since, limit) => journal.recordedChanges(doc, since, limit),
+    changedSides: (doc, since, limit) => journal.recordedSides(doc, since, limit),
     recordedChanges(doc, since, limit = 2000) {
       if (!mirrored(doc)) return {seq:null, ids:null, items:null};
       if (since == null || since < floor || since > position) return {seq:position, ids:null, items:null};
@@ -54,21 +57,48 @@
     // kept its place (rows replaced in place or removed); null when one was put in the middle or taken
     // out and put back.
     orderedItemChanges(doc, since, hasOld) {
-      if (!mirrored(doc) || since == null || since < floor || since > position) return null;
-      const at = index(doc.items), added = new Set();
+      if (!mirrored(doc)) return null;
+      const change = journal.recordedChanges(doc, since);
+      if (!change.ids) return null;
+      const added = new Set();
       for (let k = stepAfter(since); k < history.length; k++) {
-        const {id, was} = history[k];
-        if (was !== undefined || !at.has(id)) continue;
-        if (hasOld(id)) return null;
-        added.add(id);
+        const {id, was, present} = history[k];
+        if (!present || was === undefined) {
+          if (hasOld(id) && change.items.has(id)) return null;
+          if (!hasOld(id) && change.items.has(id)) added.add(id);
+        }
       }
+      for (const id of change.items.keys()) if (!hasOld(id) && !added.has(id)) return null;
       const append = [], list = doc.items;
-      for (let k = list.length - added.size; k < list.length; k++) { if (!list[k] || !added.delete(list[k].id)) return null; append.push(list[k]); }
-      return {append};
+      for (let k = list.length - added.size; k < list.length; k++) {
+        const item = list[k];
+        if (!item || !added.delete(item.id)) return null;
+        append.push(item);
+      }
+      return {change, append};
+    },
+    onlyRecordedItemUpdates(doc, since, matches) {
+      if (!mirrored(doc) || since == null || since < floor || since > position) return false;
+      const at = index(doc.items);
+      let found = false;
+      for (let k = stepAfter(since); k < history.length; k++) {
+        const step = history[k], current = doc.items[at.get(step.id)];
+        if (!step.present || step.was === undefined || !current || step.was.id !== step.id || current.id !== step.id || !matches(step.was, current)) return false;
+        found = true;
+      }
+      return found;
     },
     // Stored length-tuning meanders are records no rule reads (drc-view.js outerOf).
-    documentVersions: doc => mirrored(doc) && versions ? {...versions, seq:position, outer:versions.outer - (versions.meanders || 0)} : null
+    documentVersions(doc) {
+      const d = project?.documents[board], library = versions?.library ?? libVer;
+      if (doc === d && versions) return {...versions, seq:position, floor, outer:versions.outer - (versions.meanders || 0)};
+      const meta = docMeta.get(doc);
+      return meta && project?.documents?.includes(doc)
+        ? {seq:position, floor, items:meta.items, outer:doc === d ? meta.outer + outerVer : meta.outer, pours:meta.pours, project:projectVer, parameters:paramsVer, library}
+        : null;
+    }
   };
+  if (!G.WaffleUndoStore) G.WaffleUndoStore = journal;
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
@@ -81,32 +111,35 @@
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
-    changesFrom = null; was = new Map();
+    changesFrom = null;
     // A new mirror: no earlier position can be read from it.
-    history.length = 0; floor = ++position; versions = null;
+    history.length = 0; floor = wasPos = ++position; versions = null;
+    docMeta = new WeakMap(); slotMeta = []; projectVer = 0; paramsVer = 0; libVer = 0; outerVer = 0;
   }
   function bounds(row) {
-    if (!row || !area.changedItems) return;
+    if (!row || !area?.dirtyBoxes) return;
     const b = G.WafflePolygonPour._internal.itemBox(row, defs);
     if (b.every(Number.isFinite)) area.dirtyBoxes.push(b);
     // Unknown or global bounds always use the full solve.
     else area.dirtyBoxes = null;
   }
   function edited(old, row) {
-    if (!area.changedItems) return;
-    if (old) area.changedItems.add(old.id);
-    if (row) area.changedItems.add(row.id);
-    const id = (old || row).id;
-    if (!was.has(id)) was.set(id, old || undefined);
-    if (G.WaffleDRCWorker) {
-      history.push({at:++position, id:(old ?? row).id, was:old ?? undefined});
-      // A reader at the last dropped step's position still has every later step.
-      if (history.length > 2 * KEEP) floor = history.splice(0, KEEP).at(-1).at;
+    if (area?.changedItems) {
+      if (old) area.changedItems.add(old.id);
+      if (row) area.changedItems.add(row.id);
     }
-    if (!G.WaffleDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
+    history.push({at:++position, id:(old ?? row).id, was:old ?? undefined, present:!!row});
+    // A reader at the last dropped step's position still has every later step.
+    if (history.length > 2 * KEEP) floor = history.splice(0, KEEP).at(-1).at;
+    const meta = docMeta.get(project.documents[board]);
+    if (meta) meta.items++;
+    if (!G.WaffleDRCWorker && area?.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
-    if (!positions) positions = new Map(items.map((row, i) => [row.id, i]));
+    if (!positions) {
+      positions = new Map();
+      for (let i = 0; i < items.length; i++) positions.set(items[i].id, i);
+    }
     return positions;
   }
   function patch(message) {
@@ -148,7 +181,7 @@
   const keyOf = ({id, stage, part}) => id == null ? null : stage === 1 ? id + ":1" : stage === 2 ? id + ":2" : stage === 3 ? id + (part ? ":3j" : ":3") : null;
   // A refill that did not finish leaves the sessions and the signed rows (area.basis) of an unknown
   // revision: the next refill solves and signs in full.
-  const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
+  const forget = () => { area?.sessions.clear(); area?.basis?.clear(); if (area) area.changedItems ??= new Set(); };
   // Something other than listed item edits reached the mirror: nothing signed or logged is vouched for.
   const unlist = () => { specPending = null; area?.basis?.clear(); if (area) area.unlisted = true; };
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
@@ -393,18 +426,16 @@
   async function refill(message) {
     const {id, known, failed, incremental, variant, length} = message;
     ensureServices(variant, length);
-    if (message.rescope) {
-      // Item deltas on a board whose rules read other objects: the rows and the board are the
-      // mirror's, and the project and the item array are new objects, so every index of rule scopes
-      // is built again (the design rule mirror gives a delta its own item array too). The board
-      // keeps its identity: the rule scope table below compares it with what it held.
+    versions = null;
+    if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
+      // Fallback when no edit summary journal is installed on this thread.
       project = {...project, documents:project.documents.slice()};
       const d = project.documents[board];
       d.items = d.items.slice();
     }
     const doc = project.documents[board], P = G.WafflePolygonPour;
     G.WaffleSignals?.attach?.(project);
-    // The same board sent whole (its rules read other objects, so the editor sends no item deltas):
+    // The same board sent whole (library, project, outer fields, copper, or unnarrowed edits changed):
     // each session's solution still belongs to the inputs stored beside it, and the local solve
     // compares those with the new inputs exactly. Only the preparation is made again in full,
     // because no list says which items changed.
@@ -423,7 +454,8 @@
     if (scopes) {
       const ids = incremental && useArea.changedItems instanceof Set ? useArea.changedItems : null, items = new Map();
       if (ids) for (const id of ids) { const at = index(doc.items).get(id); if (at != null) items.set(id, doc.items[at]); }
-      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null, {project, ruleSet});
+      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null,
+        {project, ruleSet, mirrorSignatures, ...(ids && {position: id => index(doc.items).get(id)})});
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
     }
     // The jobs' changed rows, logged (polygon-pour.js logJob); the design rule worker reads the
@@ -474,8 +506,12 @@
         else if (m.type === "document") {
           const {fields, drawing} = m;
           incoming = specPending = null;
-          project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
-          positions = null; order++;
+          const d = project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
+          const slot = slotMeta[m.index] ??= {items:0, outer:0, pours:0, seen:false};
+          if (slot.seen) slot.outer++;
+          slot.seen = true;
+          docMeta.set(d, slot); outerVer++; versions = null;
+          if (m.index === board) { positions = null; order++; }
           if (area) area.unlisted = true;
         } else if (m.type === "drawing") {
           const d = project.documents[m.index];
@@ -484,6 +520,8 @@
           else delete d.pcbDrawing;
           if (m.stamp == null) delete d.sourcePourSignature;
           else d.sourcePourSignature = m.stamp;
+          const meta = docMeta.get(d); if (meta) meta.pours++;
+          versions = null;
         } else if (m.type === "runs") {
           // The runs of the copper rows that follow, by id (WafflePCBPours.runRecord).
           incoming ??= new Map();
@@ -505,11 +543,18 @@
               if (!region) throw Error("The live pour mirror lost its copper.");
               rows.push(region);
             }
-          } else { rows.push(...m.rows); positions = null; order++; }
+          } else {
+            rows.push(...m.rows);
+            const meta = docMeta.get(d); if (meta) meta.items++;
+            versions = null;
+            if (m.index !== board) outerVer++;
+            else { positions = null; order++; }
+          }
           lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
           mirrorSignatures = boardText = null; // Footprint geometry also contributes to a part's signature.
           unlist();
+          libVer++; outerVer++; versions = null;
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
           lastRow = m.rows.at(-1);
         } else if (m.type === "field") {
@@ -527,30 +572,35 @@
         } else if (m.type === "project") {
           // Project fields (rules, classes, parameters). The documents and the library keep their identity.
           project = {...m.fields, documents:project.documents, library:project.library};
+          projectVer++; paramsVer++; outerVer++; versions = null;
           unlist();
         } else if (m.type === "fields") {
           // The board's own fields change in place: its online engine is keyed by the document.
           const d = project.documents[m.index];
           for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
           Object.assign(d, m.fields);
+          const meta = docMeta.get(d); if (meta) meta.outer++; outerVer++; versions = null;
           unlist();
         } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;
-          versions = m.version ?? null;
           if (m.incremental) changesFrom ??= m.from;
           // Retain any full enclosure payload even if this queued request was superseded, so a later
           // cached request on the same mirror still finds its triangle mesh.
           if (m.enclosure && !m.enclosure.cached) G.WaffleDRCWorker.rememberEnclosure?.(doc, m.enclosure);
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
-          // Detached query indexes observe the item-array identity between reads. Retain the
-          // unchanged rows and give a committed delta its own array, even for an in-place move.
-          if (ids.size) doc.items = doc.items.slice();
-          const items = new Map();
+          versions = m.version ?? null;
+          // Without an edit summary journal on this thread, give a delta its own item array.
+          if (ids.size && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) doc.items = doc.items.slice();
+          const items = new Map(), was = new Map();
           for (const id of ids) {
             const at = index(doc.items).get(id);
             if (at != null) items.set(id,doc.items[at]);
+          }
+          if (ids.size) for (let k = stepAfter(wasPos); k < history.length; k++) {
+            const s = history[k];
+            if (ids.has(s.id) && !was.has(s.id)) was.set(s.id, s.was);
           }
           // The copper's state is read by the pour engine: it keeps this mirror's item signatures.
           G.WafflePolygonPour?._internal?.mirrorBoard?.(doc, mirrorSignatures ??= new WeakMap());
@@ -559,7 +609,7 @@
           const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was,reader:journal},() => cancelled.has(m.id));
           running = 0;
           // Online and batch checks advance the engine to this revision.
-          if (m.operation === "online" || m.operation === "batch") {ids.clear(); was.clear(); changesFrom = null;}
+          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null; wasPos = position;}
           if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result});
         } else if (m.type === "refill") {
           running = m.id;
@@ -573,14 +623,16 @@
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "accept" && pending?.id === m.id) {
-          commitDrawing(project.documents[board], pending.drawing, pending.stamp);
+          const d = project.documents[board];
+          commitDrawing(d, pending.drawing, pending.stamp);
+          const meta = docMeta.get(d); if (meta) meta.pours++; versions = null;
           pending = null;
         } else if (m.type === "acceptSpeculate" && specPending?.id === m.id && project?.documents?.[board]) {
           const {rows, drawing, stamp} = specPending, d = project.documents[board];
           specPending = null;
           if (rows.length) { patch({type:"replace", rows}); d.items = d.items.slice(); order++; }
-          if (drawing) commitDrawing(d, drawing, stamp);
-          if (m.version !== undefined) versions = m.version ?? null;
+          if (drawing) { commitDrawing(d, drawing, stamp); const meta = docMeta.get(d); if (meta) meta.pours++; }
+          versions = m.version !== undefined ? (m.version ?? null) : null;
           if (m.from != null) changesFrom ??= m.from;
           forget(); unlist();
           if (area) area.dirtyBoxes = null;

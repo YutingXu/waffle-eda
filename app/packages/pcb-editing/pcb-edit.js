@@ -991,7 +991,7 @@ globalThis.WafflePCBEdit = (() => {
           try { if (typeof dr.reroute.restart === "function") { dr.reroute.restart(ctx.doc(), ctx.defs()); restarted = true; } } catch { restarted = false; }
           if (!restarted) { try { dr.reroute.cancel(); } catch {} dr.reroute = idleReroute(); ctx.info("Drag re-route is off for the rest of this drag: the part changed side."); }
         }
-        ctx.view().invalidate(); ctx.draw(); return;
+        ctx.view().invalidate(); ctx.draw(); ctx.onDragMove?.(); return;
       }
       if (!guardLocked(plan.parts.map(p => p.id))) return;
       run();

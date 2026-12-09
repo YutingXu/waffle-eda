@@ -2176,10 +2176,10 @@
   function moveReroute(d,delta){
     if(!d?.reroute)return;
     try{
-      dragPreview=d.reroute.move(delta);
+      dragPreview=d.preview=d.reroute.move(delta);
       if(dragPreview?.statusText)info(dragPreview.statusText);
     }catch{
-      d.reroute.cancel();d.reroute=null;dragPreview=null;
+      d.reroute.cancel();d.reroute=null;dragPreview=d.preview=null;
     }
   }
   function attachReroute(d,firstMove=false){
@@ -2193,7 +2193,7 @@
       const options={
         revision,project,enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,
         mode:routePrefs.mode,corner:routePrefs.corner,shift:!!d.shift,
-        onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}
+        onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=d.preview=p;if(p.statusText)info(p.statusText);drawPointer();navEmit("move-preview",d);}}
       };
       if(firstMove)options.world=WaffleRouter.takeDragWorld(board,defs,options);
       const rf=slide&&globalThis.WaffleRouteFeel?.routeOptions(routePrefs.corner,routePrefs.mode)||{};
@@ -2398,11 +2398,11 @@
       }
     }
     if(drag?.kind==="text"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}}
+      if(!drag.before){drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}navEmit("move-intent",drag);}
       // Snaps to the grid like Altium; Ctrl/⌘ or Shift (or the touch modifier) places it freely.
       const free=touchFree()||e.ctrlKey||e.metaKey||e.shiftKey||pcb()&&pcbEdit&&!pcbEdit.snapPrefs.grid;
       const at=drag.session.anchor.map((v,k)=>free?v+p[k]-drag.origin[k]:A.snap(v+p[k]-drag.origin[k],doc().grid));
-      if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);}
+      if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);navEmit("move-preview",drag);}
     }
     else if(!drag&&!space&&tool==="select"&&e.pointerType!=="touch"){
       if(!pcb()){
@@ -2436,12 +2436,14 @@
           if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
           guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight])),...guideSources()}):null;
         }
+        navEmit("move-intent",drag);
       }
       if(drag.segment){
         const step=touchFree()?0:doc().grid;
         drag.item.points=drag.segment.pointsAt(p,step);
         const F=drag.segment.followers||[];for(const f of F)f.wire.points=f.session.pointsAt(p,step);
         invalidateViews(doc(),[drag.item,...F.map(f=>f.wire)]);
+        navEmit("move-preview",drag);
       }else{
         const freeCards=!pcb()&&!e.shiftKey&&drag.translation.affected.length>0&&drag.translation.affected.every(x=>x.kind==="textframe"||x.kind==="image");
         const snapGrid=freeCards?0:doc().grid;
@@ -2452,10 +2454,12 @@
         if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
         else if(guideResult)d=guideResult.delta;
         if(e.pointerType==="touch")drag.touchPoint=p.map((_,k)=>drag.origin[k]+d[k]);
-        if(!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1]){
+        const deltaMoved=!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1];
+        if(deltaMoved){
           if(!drag.slide)invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
         }
         moveReroute(drag,d);
+        if(deltaMoved||drag.reroute)navEmit("move-preview",drag);
       }
     }
     pcbEdit?.pointerMove(p);
@@ -2596,6 +2600,7 @@
       }
     }
     if(d?.reroute&&cancel)d.reroute.cancel();
+    if(d)d.preview=null;
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;pcbEdit?.reset();
     if(ended)navEmit("move-end");
     // A completed pan changed only the view; restore the tool cursor it borrowed.
@@ -3052,6 +3057,7 @@
     mode:()=>tool==="place"&&pending?"place":tool==="move-object"&&movingObject?"move-object":drag?.kind==="move"&&drag.before&&!drag.finishing?"drag":"select",
     afterFlip:ids=>{const placed=doc().items.filter(i=>ids.includes(i.id)&&i.designator).map(i=>i.id);return placed.length&&globalThis.WaffleDesignators?WaffleDesignators.apply(doc(),WaffleDesignators.relayout(doc(),defs,placed,{project})):[];},
     onFlipBoard:f=>{const want=f?"Bottom":"Top";if(currentLayers().includes(want)&&!hidden.has(want))setActiveLayer(want);},
+    onDragMove:()=>{if(drag)navEmit("move-preview",drag);},
     zoomTo:ids=>{const s=new Set(ids),items=doc().items.filter(i=>s.has(i.id));if(items.length){glide(()=>view.fit({...doc(),outline:[],items},defs,"objects"));draw();}}};
   function installPCBEdit(){
     if(pcbEdit || !globalThis.WafflePCBEdit)return;
@@ -3170,7 +3176,7 @@
     highlight:()=>highlight,highlightMembers:schematicHighlight,highlightSelected:()=>!!highlight&&highlightSelectionVersion===selectionVersion,setHighlight,clearHighlight:()=>clearHighlight(),
     // altium-keys.js: point picks, hit tests in world coordinates and the live router's presets.
     pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()).filter(i=>selectable(i)),
-    selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,drag:()=>drag,setLayer:v=>setActiveLayer(v),
+    selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,drag:()=>drag,dragPreview:()=>dragPreview,setLayer:v=>setActiveLayer(v),
     routeTool:()=>routeSession?{presets:()=>routeSession?.presets?.()||null,state:()=>routeSession?.state||{},
       refresh(){routePointer=null;draw();},
       setWidth(w){const r=routeSession?.setWidth?.(w);routeWidth=r||routeWidth;routeWidthSet=true;routePointer=null;draw();return r;},

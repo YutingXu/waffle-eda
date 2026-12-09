@@ -716,7 +716,7 @@ globalThis.WaffleConnectivity = (() => {
       }
     });
     // The stored current islands join the same-net copper they touch.
-    const copper=globalThis.WafflePolygonPour?.contactRegions?.(doc,defs,o);
+    const copper=globalThis.WafflePolygonPour?.contactRegions?.(o?.scopeDoc||doc,defs,o);
     joinIslandLinks(union,entities,copper);
     const tied=T?T.resolve(union):null;
     const roots=new Map(),byNet=new Map(),pinned=new Set();

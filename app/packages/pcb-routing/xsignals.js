@@ -328,7 +328,7 @@ globalThis.WaffleXSignals = (() => {
   // DRC (rules.js): Length, Propagation Delay, Matched Lengths and Matched Delays rules scoped to
   // xSignals. rules.js removes these rules from its net checks and passes them here. Each xSignal
   // belongs to the first (highest-priority) rule of a type that scopes it, as nets do.
-  function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
+  function drc(doc, defs, {R, active, flag, notes, routingIndex, project, filterNets}) {
     const E = L();
     const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
@@ -340,7 +340,8 @@ globalThis.WaffleXSignals = (() => {
       if (!types.includes(type)) continue;
       const rules = R.byType[type].filter(isXsRule), ps = type === "delay";
       for (const x of view(doc, project).xSignals) {
-        const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name})); if (!r) continue;
+        const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name}));
+        if (!r || filterNets && !nets.some(n => filterNets.has(n))) continue;
         const m = run(x); if (m.unrouted) continue;
         const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < min, high = max != null && v - 1e-6 > max;
         if (!low && !high) continue;
@@ -352,10 +353,12 @@ globalThis.WaffleXSignals = (() => {
     }
     for (const g of ruleGroups(doc, R, parts, project)) {
       if (!types.includes(g.ruleType)) continue;
+      if (filterNets && !g.members.some(m => (m.xs ? netsOf(doc, m.xs, parts) : m.nets || []).some(n => filterNets.has(n)))) continue;
       const r = R.byType[g.ruleType].find(x => x.id === g.ruleId), ev = E.evaluateGroup(doc, defs, g, options);
       const ps = g.ruleType === "matchedDelays";
       for (const m of ev.members) {
         if (m.status === "pass" || m.status === "unrouted" || m.status === "length") continue;
+        if (filterNets && !(m.nets || []).some(n => filterNets.has(n))) continue;
         const at = m.at ? {id: m.id, at: m.at} : firstAt(doc, m.nets);
         const what = m.status === "skew" ? (ps ? "Phase skew" : "Intra-pair skew") : ps ? "Delay" : "Length";
         const v = {id: at?.id ?? null, title: "xSignal " + m.name + (m.nets?.length ? " (" + m.nets.join(" → ") + ")" : ""), what, at: at?.at ?? null, xSignal: m.name,

@@ -541,7 +541,7 @@ async function insightStatus(page) {
   const complete = await read();
   console.log("D03 first Insights publication", complete);
   assert.equal(complete.revision, again.revision);
-  assert.deepEqual(complete.findings, [["d03-acute","layout.fab.acid"]]);
+  assert.deepEqual(complete.findings, [["d03-acute","layout.acuteAngle"]]);
   await page.evaluate(() => {checkStatus.rehold(); WaffleChecks.scheduler.plan("insights",{force:true,now:true});});
   assert.equal((await read()).state,"warning","pending Insights retains findings already known");
   await page.evaluate(() => {WaffleInsightsUI.setEnabled(false,{quiet:true}); checkStatus.restore();});

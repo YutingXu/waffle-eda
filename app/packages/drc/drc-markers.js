@@ -113,8 +113,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // {v, shapes, live} for each violation to draw; live is false for filtered-out objects.
   // `rev` (the editor's revision) keeps each violation's shapes and box between frames; `view` (a world
   // box) leaves out the rows that cannot reach it.
-  function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, publication = null, focused = null} = {}, eligibility = null) {
-    return rowViews(rowsOf(doc, defs, list, rev, preview, publication), {hidden, selectable, view, publication, focused}, eligibility);
+  function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, pushed = null, publication = null, focused = null} = {}, eligibility = null) {
+    return rowViews(rowsOf(doc, defs, list, rev, preview, publication, pushed), {hidden, selectable, view, publication, focused}, eligibility);
   }
   // views: a pane's resolved rows (eligibilityFor), by row object.
   function rowViews(entry, {hidden, selectable, view, publication, focused = null}, views, members = null) {
@@ -177,25 +177,28 @@ globalThis.WaffleDRCMarkers = (() => {
     if (prior.carry?.seq === g.seq) return prior.carry.rows;
     const rows = new Map();
     for (const e of prior.entries.values()) {
-      if (e.preview) continue;
+      if (e.preview === true) continue;
       const ids = e.seq === g.seq ? NO_IDS : g.store?.recordedChanges(doc, e.seq)?.ids;
       if (!ids) continue;
-      for (const r of e.rows) if (r && !ids.has(r.id) && !ids.has(r.other)) rows.set(r.v, r);
+      for (const r of e.rows) if (r && !ids.has(r.id) && !ids.has(r.other) && !e.previewIds?.has(r.id) && !e.previewIds?.has(r.other)) rows.set(r.v, r);
     }
     prior.carry = {seq: g.seq, rows};
     return rows;
   }
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
-  function rowsOf(doc, defs, list, rev, preview, publication = null) {
+  function rowsOf(doc, defs, list, rev, preview, publication = null, pushed = null) {
     if (!list?.length) return null;
-    // Some hosts expose a live drag without identifying the objects it moves.
-    if (preview === true) { boards.delete(doc); rev = null; preview = null; }
+    // Some hosts expose a live drag without identifying the objects it moves: skip the committed board cache without wiping it.
+    if (preview === true) { rev = null; preview = null; }
     const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, c = lists.get(list);
-    if (publication && c?.publication === publication && c.seq === g.seq && !preview && !c.preview) return c;
+    if (publication && c?.publication === publication && c.seq === g.seq && !preview && !c.preview && !pushed?.length) return c;
     const advanced = c && c.seq !== g.seq, changed = advanced ? g.store?.recordedChanges(doc, c.seq) : null;
     const rows = c && (!advanced || changed?.ids) ? c.rows : [];
-    const dirty = preview || c?.preview ? new Set([...(changed?.ids || []), ...(c?.preview || []), ...(preview || [])]) : changed?.ids;
-    const kept = publication && !preview ? carried(g, doc, publication, !c) : null;
+    const previewIds = preview instanceof Set || pushed?.length
+      ? new Set([...(preview instanceof Set ? preview : []), ...(pushed || []).map(i => i?.id).filter(Boolean)]) : null;
+    const dirty = previewIds || c?.previewIds ? new Set([...(changed?.ids || []), ...(c?.previewIds || []), ...(previewIds || [])]) : changed?.ids;
+    const kept = publication ? carried(g, doc, publication, !c) : null, pushedMap = pushed?.length ? new Map(pushed.filter(i => i?.id).map(i => [i.id, i])) : null;
+    const ids = pushedMap?.size ? {get: id => pushedMap.get(id) ?? g.ids.get(id)} : g.ids;
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     let partPins;
@@ -207,28 +210,31 @@ globalThis.WaffleDRCMarkers = (() => {
       if (!r || r.v !== v || r.id !== v.id || r.other !== v.otherId || r.x !== v.at?.[0] || r.y !== v.at?.[1] ||
           r.ox !== v.otherAt?.[0] || r.oy !== v.otherAt?.[1] || r.type !== v.type || r.warning !== v.warning ||
           r.waived !== v.waived || r.value !== (v.delay?.actual ?? v.actual) || dirty?.has(v.id) || dirty?.has(v.otherId)) {
-        rows[k] = makeRow(doc, defs, g.ids, v, partPins ??= new Map());
+        rows[k] = makeRow(doc, defs, ids, v, partPins ??= new Map());
       } else if (kept) rows[k] = r;
     }
     rows.length = list.length;
-    const entry = {rows, seq: g.seq, preview, publication};
+    const entry = {rows, seq: g.seq, preview, previewIds, publication};
     lists.set(list, entry);
     if (publication) g.recent?.entries.set(list, entry);
     return entry;
   }
+  const itemGeoSig = i => i.id + ":" + (i.points ? JSON.stringify(i.points) : [i.x, i.y, i.angle, i.w, i.h].join(","));
   function context(host, doc, defs, frame) {
-    const opts = frame.options, edit = globalThis.WafflePCBEdit, filter = edit?.filters?.pcb;
-    const drag = (!opts || opts.transientGeometry) && host?.drag?.();
-    const affected = drag?.translation?.affected || (drag?.item ? [drag.item] : null);
-    const preview = drag?.before ? (affected ? new Set(affected.map(i => i.id)) : true) : null;
-    if (opts && frame.selectable) return {hidden: opts.hidden, preview,
-      selectable: i => frame.selectable(i, doc, opts, defs) && (!filter || edit.allows(i, filter, "pcb")),
-      visual: [opts.layer, opts.layerMode, JSON.stringify(filter)]};
+    const opts = frame.options, edit = globalThis.WafflePCBEdit, filter = edit?.filters?.pcb, O = globalThis.WaffleDRCOnline, fs = opts && frame.selectable;
+    const drag = (!opts || opts.transientGeometry) && host?.drag?.(), dp = drag && (drag.preview || host?.dragPreview?.());
+    const affected = drag ? (O?.dragItems ? O.dragItems(drag, doc, host?.selection?.()) : drag.translation?.affected || (drag.item ? [drag.item] : [])) : [];
+    const pushed = dp ? (O?.dragOverlay ? O.dragOverlay(dp) : dp.pushed?.length ? dp.pushed : null) : null;
+    const preview = drag?.before ? (affected.length || pushed?.length || dp?.hidden?.length ? new Set([...affected.map(i => i.id), ...(pushed || []).map(i => i.id), ...(dp?.hidden || [])].filter(Boolean)) : true) : null;
+    const previewKey = !drag?.before ? null : preview === true ? true
+      : affected.length + (pushed?.length || 0) <= 64 ? [...affected, ...(pushed || [])].map(itemGeoSig).join(";") + "|" + (dp?.hidden ? [...dp.hidden].join(",") : "")
+      : drag.lastDelta ? drag.lastDelta.join(",") + "|" + affected.length + "|" + (pushed?.length || 0) : Symbol();
     let hidden = null;
-    try { hidden = host?.hiddenLayers?.() || null; } catch { /* no visibility provider */ }
-    const layers = host?.captureViewState?.()?.layers;
-    return {hidden, selectable: host?.selectable && (i => host.selectable(i)), preview,
-      visual: layers ? [layers.active, layers.mode, JSON.stringify(filter)] : null};
+    if (!fs) try { hidden = host?.hiddenLayers?.() || null; } catch { /* no visibility provider */ }
+    const layers = !fs && host?.captureViewState?.()?.layers, f = JSON.stringify(filter);
+    return {preview, pushed, previewKey, hidden: fs ? opts.hidden : hidden,
+      selectable: fs ? (i => frame.selectable(i, doc, opts, defs) && (!filter || edit.allows(i, filter, "pcb"))) : host?.selectable && (i => host.selectable(i)),
+      visual: fs ? [opts.layer, opts.layerMode, f] : layers ? [layers.active, layers.mode, f] : null};
   }
 
   // ------------------------------------------------------------------ drawing
@@ -292,10 +298,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const cross = glyph(v) === "x" && sev !== "waived";
     ctx.beginPath(); appendMarkerInterior(ctx, at, r, sev, px, cross); if (cross) ctx.stroke(); else ctx.fill();
   }
+  const fmtVal = (x, unit, u) => { try { return R().units.formatValue(x, unit, u, true); } catch { return u != null ? String(Math.round((+x) * 100) / 100) + u : (+x).toFixed(3) + " mm"; } };
   function valueText(v, unit) {
     if (v.delay) return (v.delay.actual).toFixed(v.what === "Phase skew" ? 2 : 1) + " ps";
     if (v.actual == null) return "";
-    try { return R().units.format(v.actual, unit, true); } catch { return v.actual.toFixed(3) + " mm"; }
+    return fmtVal(v.actual, unit, v.unit);
   }
   const LOD_ROWS = 250, PADDING = P.MAX * 4 + 12;
   // Layer and selection eligibility, kept against the pane's filters. A row's view is resolved once for
@@ -329,9 +336,10 @@ globalThis.WaffleDRCMarkers = (() => {
     const v = globalThis.WaffleUndoStore?.documentVersions?.(doc);
     // The painter and the pointer must describe the same board with the same key: a board with no
     // waived findings has no waived list, whichever way a caller spells that.
-    const input = o.publication && v && !o.preview && (o.visual || !o.selectable) && !o.view ?
+    const pKey = o.previewKey ?? (o.pushed?.length ? o.pushed : o.preview instanceof Set ? o.preview : null);
+    const input = o.publication && v && o.preview !== true && (o.visual || !o.selectable) && !o.view ?
       [doc, o.publication, list, o.waived || null, defs, v.seq, v.floor, v.outer, v.library, v.pours,
-        ...(o.visual || []), ...(o.hidden || [])] : null;
+        pKey, ...(o.visual || []), ...(o.hidden || [])] : null;
     const stamp = input && [...input, o.focused, o.hover];
     return planFor(doc, frame, stamp, () => {
       // Eligibility outlives a publication and an edit: only the pane's filters reset it.
@@ -346,13 +354,13 @@ globalThis.WaffleDRCMarkers = (() => {
       }
       const cell = P.pcbCell(frame);
       const z = P.size(frame.scale, "pcb");
-      if (cell) return coarsePlan(doc, defs, list, q, frame, z, cell, eligibility);
+      if (cell) { const cp = coarsePlan(doc, defs, list, q, frame, z, cell, eligibility); return o.preview ? {...cp, preview: true} : cp; }
       if (eligibility) eligibility.index = null;
       const rows = visibleList(doc, defs, list, q, eligibility?.views);
       const waived = visibleList(doc, defs, o.waived, q, eligibility?.views);
       const overview = rows.length + waived.length > LOD_ROWS && !!frame.worldToScreen;
       const detail = overview ? null : detailMarks(rows, waived, o, z, frame.scale);
-      return {rows, waived, overview, ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
+      return {rows, waived, overview, ...(o.preview ? {preview: true} : null), ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
     });
   }
   function overlay(doc, defs, list, o = {}) {
@@ -364,7 +372,7 @@ globalThis.WaffleDRCMarkers = (() => {
       if (plan.overview) {
         // A damage strip uses the whole view's cell winners and outline style order.
         const strips = clip && (a.damageRects?.length > 1 ? a.damageRects.map(rect => a.worldViewport(rect, PADDING)) : [clip]);
-        const retain = !plan.cell || plan.grouped;
+        const retain = !plan.preview && (!plan.cell || plan.grouped);
         if (!retain || !retainedOverview(ctx, a, plan, o)) drawOverview(ctx, a, rows, o, plan, strips);
         return;
       }
@@ -637,8 +645,8 @@ globalThis.WaffleDRCMarkers = (() => {
     return {groups, outlines, rowLists, hasRows};
   }
   function coarsePlan(doc, defs, list, o, frame, z, cell, eligibility) {
-    const entry = rowsOf(doc, defs, list, o.rev, o.preview, o.publication);
-    const exceptions = rowsOf(doc, defs, o.waived, o.rev, o.preview, o.publication);
+    const entry = rowsOf(doc, defs, list, o.rev, o.preview, o.publication, o.pushed);
+    const exceptions = rowsOf(doc, defs, o.waived, o.rev, o.preview, o.publication, o.pushed);
     let groups, outlines, rowLists, hasRows, rows, waived;
     if (eligibility && o.view && (entry?.rows.length || 0) + (exceptions?.rows.length || 0) > LOD_ROWS) {
       ({groups, outlines, rowLists, hasRows} = indexedRows(indexedCells(eligibility, entry, exceptions, cell), o, eligibility));
@@ -703,12 +711,12 @@ globalThis.WaffleDRCMarkers = (() => {
     return [...marks.filter(m => !m.hot && !m.pinned), ...marks.filter(m => m.hot || m.pinned)];
   }
   function drawRows(ctx, a, rows, o, marks) {
-    const {scale} = a;
-    const px = 1 / scale, z = P.size(scale, "pcb");
+    const {scale} = a, px = 1 / scale, z = P.size(scale, "pcb"), hotRows = [];
+    const ordered = rows.filter(r => r.v === o.focused || r.v === o.hover ? (hotRows.push(r), false) : true).concat(hotRows);
     ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
     // Offending primitives: a subtle outline; hovered or pinned ones a little stronger (drawn last).
-    const drawn = new Set(), hotRows = rows.filter(r => r.v === o.focused || r.v === o.hover);
-    for (const pass of [rows.filter(r => !hotRows.includes(r)), hotRows]) for (const {v, shapes: sh, live} of pass) {
+    const drawn = new Set();
+    for (const {v, shapes: sh, live} of ordered) {
       const hot = v === o.focused || v === o.hover;
       for (const s of sh) {
         const k = (s.item?.id || "") + (s.kind === "pad" ? "@" + s.at[0] + "," + s.at[1] : "") + (hot ? "!" : "");
@@ -718,11 +726,10 @@ globalThis.WaffleDRCMarkers = (() => {
     }
     ctx.globalAlpha = 1;
     // Detail lines between the two closest points, one per violation.
-    for (const {v, live} of [...rows.filter(r => !hotRows.includes(r)), ...hotRows]) {
+    for (const {v, live} of ordered) {
       if (!(v.otherAt && v.at && near(v.at, v.otherAt) > 1e-6)) continue;
       const hot = v === o.hover || v === o.focused;
-      ctx.globalAlpha = live ? (hot ? 1 : .6) : .35;
-      ctx.strokeStyle = COLORS[severity(v)]; ctx.lineWidth = (hot ? 1.5 : 1) * px; ctx.setLineDash([4 * px, 3 * px]);
+      ctx.globalAlpha = live ? (hot ? 1 : .6) : .35; ctx.strokeStyle = COLORS[severity(v)]; ctx.lineWidth = (hot ? 1.5 : 1) * px; ctx.setLineDash([4 * px, 3 * px]);
       ctx.beginPath(); ctx.moveTo(v.at[0], v.at[1]); ctx.lineTo(v.otherAt[0], v.otherAt[1]); ctx.stroke(); ctx.setLineDash([]);
     }
     for (const m of marks) {
@@ -731,15 +738,13 @@ globalThis.WaffleDRCMarkers = (() => {
       drawMarker(ctx, v, at, z, {hot, pinned, live});
       P.count(ctx, a, at[0], at[1], z, m.n, {ink: live ? COLORS[severity(v)] : COLORS.dim, halo: COLORS.halo});
       // The pinned (inspected) violation carries its measured value; the others stay quiet.
-      if (pinned && live) {
-        const text = valueText(v, o.unit || "mm"), r = z.r * 1.2;
-        if (text) {
-          ctx.save(); ctx.translate(at[0] + r * 1.6, at[1] - r * 1.3); ctx.scale(px, px);
-          if (P.mirrored(ctx, a)) ctx.scale(-1, 1);
-          ctx.font = "600 " + Math.round(Math.max(11, z.screen * 1.1)) + "px system-ui, sans-serif"; ctx.textBaseline = "bottom";
-          ctx.lineWidth = 3; ctx.strokeStyle = COLORS.halo; ctx.strokeText(text, 0, 0); ctx.fillStyle = COLORS.ring; ctx.fillText(text, 0, 0);
-          ctx.restore();
-        }
+      const text = pinned && live ? valueText(v, o.unit || "mm") : "";
+      if (text) {
+        ctx.save(); ctx.translate(at[0] + z.r * 1.92, at[1] - z.r * 1.56); ctx.scale(px, px);
+        if (P.mirrored(ctx, a)) ctx.scale(-1, 1);
+        ctx.font = "600 " + Math.round(Math.max(11, z.screen * 1.1)) + "px system-ui, sans-serif"; ctx.textBaseline = "bottom";
+        ctx.lineWidth = 3; ctx.strokeStyle = COLORS.halo; ctx.strokeText(text, 0, 0); ctx.fillStyle = COLORS.ring; ctx.fillText(text, 0, 0);
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
     }
@@ -893,9 +898,9 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   const revOf = host => { try { return host?.revision?.() ?? null; } catch { return null; } };
   // drc-view.js renderer: null when markers are off.
-  function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null} = {}) {
+  function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false} = {}) {
     if (!visible || !list?.length && !waived?.length) return null;
-    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, unit: host.units?.() || "mm", rev: revOf(host)})};
+    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, ...(preview ? {preview} : null), unit: host.units?.() || "mm", rev: revOf(host)})};
   }
 
   // ------------------------------------------------------------------ pointer
@@ -920,12 +925,12 @@ globalThis.WaffleDRCMarkers = (() => {
   // Tooltip text: {title, measured, objects[], where}.
   function describe(v, unit = "mm") {
     const T = R()?.types?.[v.type], rule = T?.title || v.typeTitle || v.type;
-    const f = x => { try { return R().units.format(x, unit, true); } catch { return x.toFixed(3) + " mm"; } };
+    const f = x => fmtVal(x, unit), fv = x => fmtVal(x, unit, v.unit);
     let measured = "";
     if (v.delay) measured = "Measured " + v.delay.actual.toFixed(2) + " ps · required " + (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps" + (v.delay.target != null ? " (target " + v.delay.target.toFixed(1) + " ps)" : "");
-    else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + f(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + f(v.required) + (v.target != null ? " (target " + f(v.target) + ")" : "");
-    else if (v.detail) measured = v.detail + (v.actual != null ? " " + f(v.actual) : "");
-    else if (v.actual != null) measured = "Measured " + f(v.actual);
+    else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + fv(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + fv(v.required) + (v.target != null ? " (target " + fv(v.target) + ")" : "");
+    else if (v.detail) measured = v.detail + (v.actual != null ? " " + fv(v.actual) : "");
+    else if (v.actual != null) measured = "Measured " + fv(v.actual);
     const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean);
     const at = v.at || v.otherAt;
     return {title: (v.ruleName || rule) + " · " + rule, measured, detail: v.detail && v.detail !== measured ? v.detail : "", objects,
@@ -946,7 +951,9 @@ globalThis.WaffleDRCMarkers = (() => {
     const n = x => { try { return String(R().units.value(x, unit)); } catch { return String(+x.toFixed(4)); } };
     let value = "";
     if (v.delay) value = v.delay.actual.toFixed(1) + (v.delay.limit === "max" ? " > " : " < ") + v.delay.required.toFixed(1) + " ps";
-    else if (v.actual != null && v.required != null) value = n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
+    else if (v.actual != null && v.required != null) value = v.unit
+      ? fmtVal(v.actual, unit, "") + (v.limit === "max" ? " > " : " < ") + fmtVal(v.required, unit, v.unit)
+      : n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
     else if (v.detail) value = String(v.detail);
     const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");
     return [(v.waived ? "Waived · " : "") + rule + (value ? " " + value : ""), objects, hint ? "click for details" : ""].filter(Boolean).join(" · ");
@@ -976,11 +983,15 @@ globalThis.WaffleDRCMarkers = (() => {
     const L = globalThis.WaffleLazy;
     return L?.modules?.().includes("WaffleDRCInspector") ? L.need("WaffleDRCInspector").then(() => globalThis.WaffleDRCInspector) : Promise.resolve(null);
   }
+  function violationBox(host, v) {
+    const doc = host?.doc?.();
+    if (!doc || doc.kind !== "pcb" || !v) return null;
+    const defs = host.defs();
+    return box(doc, defs, v, geometry(doc, defs, revOf(host)).ids);
+  }
   // Zoom the active view to a violation (Messages row chosen).
   function zoom(host, v) {
-    const doc = host?.doc?.();
-    if (!doc || doc.kind !== "pcb" || !v) return false;
-    const defs = host.defs(), b = box(doc, defs, v, geometry(doc, defs, revOf(host)).ids);
+    const b = violationBox(host, v);
     if (!b) return false;
     host.zoomTo?.(C().grow(b, Math.max(.5, .25 * Math.max(b[2] - b[0], b[3] - b[1]))));
     return true;
@@ -989,19 +1000,14 @@ globalThis.WaffleDRCMarkers = (() => {
   // Fly the camera to a violation (next / previous violation): at least `min` mm in view so the
   // neighbourhood stays readable. Uses WaffleCamera (view history, animated fly-to) when loaded.
   function fly(host, v, {min = 4} = {}) {
-    const doc = host?.doc?.();
-    if (!doc || doc.kind !== "pcb" || !v) return false;
-    const defs = host.defs();
-    let b = box(doc, defs, v, geometry(doc, defs, revOf(host)).ids);
-    if (!b) return false;
-    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, hw = Math.max((b[2] - b[0]) / 2 * 1.3, min / 2), hh = Math.max((b[3] - b[1]) / 2 * 1.3, min / 2);
-    b = [cx - hw, cy - hh, cx + hw, cy + hh];
-    // WaffleCamera.flyTo takes a camera ({cx, cy, scale}); the view's own canvas gives the framing.
-    const Cam = globalThis.WaffleCamera, view = host.view?.(), canvas = host.canvas?.();
+    const raw = violationBox(host, v);
+    if (!raw) return false;
+    const cx = (raw[0] + raw[2]) / 2, cy = (raw[1] + raw[3]) / 2, hw = Math.max((raw[2] - raw[0]) / 2 * 1.3, min / 2), hh = Math.max((raw[3] - raw[1]) / 2 * 1.3, min / 2);
+    const b = [cx - hw, cy - hh, cx + hw, cy + hh], Cam = globalThis.WaffleCamera, view = host.view?.(), canvas = host.canvas?.();
     if (typeof Cam?.flyTo === "function" && view?.camera && C()?.cameraFor) {
       try {
         const to = C().cameraFor(b, canvas?.clientWidth || 800, canvas?.clientHeight || 600, view.camera());
-        if (to && Number.isFinite(to.cx) && Number.isFinite(to.cy) && Number.isFinite(to.scale)) { Cam.settle?.(); Cam.flyTo(to, {view}); return true; }
+        if (Number.isFinite(to?.cx) && Number.isFinite(to?.cy) && Number.isFinite(to?.scale)) { Cam.settle?.(); Cam.flyTo(to, {view}); return true; }
       } catch { /* fall back to a jump */ }
     }
     host.zoomTo?.(b);

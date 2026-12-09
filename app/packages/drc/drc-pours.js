@@ -200,7 +200,7 @@ globalThis.WaffleDRCPours = (() => {
     if (!regions.length && !polygons.size) return {violations: out, checked: 0, ms: 0};
     if (globalThis.WafflePolygonPour?.queryPending(doc,{project:o.project,rules:o.compiled?.set ?? rules}))
       return {violations:out,checked:0,ms:0,pending:true};
-    const C = o.compiled ?? R().compiled(doc, {rules, defs, project:o.project});
+    const C = o.compiled ?? R().compiled(doc, {rules, defs, project:o.project, ...(o.journal && {store: o.journal})});
     const CR = C.byType.clearance || [];
     if (!CR.length) return {violations: out, checked: 0, ms: 0};
     // Batch DRC shares the owning rule's cap with the rest of its findings.
@@ -354,7 +354,7 @@ globalThis.WaffleDRCPours = (() => {
       if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
       if (globalThis.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
       const cursor = env ? S?.cursor ?? E.cursor(doc, env) : null, here = S ?? (cursor && E.of(doc, cursor, env));
-      const C = here?.compiled({rules}) ?? R().compiled(doc, {rules, defs, project: o.project});
+      const C = here?.compiled({rules}) ?? R().compiled(doc, {rules, defs, project: o.project, ...(o.journal && {store: o.journal})});
       const CR = C.byType.clearance || [];
       if (!CR.length) { st = null; return done(0, "full"); }
       const pourOf = region => K.copperSubject(polygons.get(region.polygon) || {...region, kind: "polygon"}, null, "polygon");

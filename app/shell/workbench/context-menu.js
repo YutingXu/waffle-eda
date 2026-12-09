@@ -38,6 +38,7 @@ globalThis.WaffleContextMenu = (() => {
   globalThis.WaffleI18n?.scope?.(".nav-menu", ["menu"]);
   const t = globalThis.WaffleI18n?.define?.({
     "ctx.select_net": "Select Net {net}",
+    "ctx.drc_net": "Run DRC on Net {net}",
     "ctx.net_history": "Show History of Net {net}",
     "ctx.net_label": "Net {net}",
     "ctx.repour": "Repour {name}",
@@ -78,6 +79,11 @@ globalThis.WaffleContextMenu = (() => {
     ["Highlight Net", "highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
     ["Net Properties", "net-properties", {when:net}],
     ["Show Net History", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
+    ["Run DRC on Net", "drc-check-net", {kind:"pcb", when:net, label:ctx => t("ctx.drc_net", {net:ctx.net}),
+      run:ctx => {
+        if (globalThis.WaffleDRCView?.checkNet) return WaffleDRCView.checkNet(ctx.net);
+        return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => WaffleDRCView.checkNet?.(ctx.net));
+      }}],
     // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
     ["Show Signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
     ["Declare Signal from Net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),

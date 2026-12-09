@@ -124,6 +124,7 @@ globalThis.WaffleConstraints = (() => {
       eCol("silkToMask", "Silk to mask", "len", "silkToMask", "gap"), eCol("silkToSilk", "Silk to silk", "len", "silkToSilk", "gap"),
       eCol("maskSliver", "Mask sliver", "len", "solderMaskSliver", "min"), eCol("smtCorner", "SMD to corner", "len", "smtToCorner", "min"),
       eCol("smtPlane", "SMD to plane", "len", "smtToPlane", "max"), eCol("smtNeck", "SMD neck-down %", "num", "smtNeckDown", "minPercent"),
+      eCol("acuteAngle", "Acute angle °", "num", "acuteAngle", "minAngle"), eCol("viasUnderSmd", "Vias under SMD", "bool", "viasUnderSmd", "allowed"),
       eCol("viaCountMax", "Max vias", "num", "viaCount", "max"), eCol("sameNetGap", "Same-net gap", "len", "sameNetClearance", "gap")],
     returnPath: [...SCOPE_COLS,
       eCol("voids", "Check voids", "bool", "returnPath", "voids"), eCol("splits", "Check splits", "bool", "returnPath", "splits"),
@@ -745,7 +746,7 @@ globalThis.WaffleConstraints = (() => {
       fail("Enter Yes or No.");
     }
     if (c.kind === "num") {
-      const n = Number(s.replace(/%$/, ""));
+      const n = Number(s.replace(/[%°]\s*$/, ""));
       if (!Number.isFinite(n)) fail("Enter a number.");
       return Math.round(n);
     }

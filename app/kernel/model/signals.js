@@ -278,12 +278,12 @@ globalThis.WaffleSignals = (() => {
   // parts: id -> part; pinsOf: net -> [{id, pin}]. Memoised per board on the undo store's item
   // version (or items identity and o.revision without one); patched from the change journal.
   const indexes = new WeakMap();
-  function versionKey(board, project, o) {
-    const U = G.WaffleUndoStore;
+  function versionKey(board, project, o = {}) {
+    const U = o.store || G.WaffleUndoStore;
     let v = null;
     // As the journal's records stand: Undo and Redo move them at once.
     try { v = project && U?.documentVersions ? U.documentVersions(board, project, true) : null; } catch { v = null; }
-    return v ? {seq: v.seq, floor: v.floor, library: v.library, key: "u:" + v.items + ":" + v.library} :
+    return v ? {seq: v.seq, floor: v.floor, library: v.library, key: "u:" + (v.items ?? v.seq) + ":" + v.library} :
       {seq: null, key: o.revision != null ? "r:" + o.revision : null};
   }
   // What a part contributes to the index; a change of any of it is a netlist change for spanning.
@@ -354,8 +354,8 @@ globalThis.WaffleSignals = (() => {
     return changed;
   }
   // Where the journal stands for this board, as WaffleEditSummary reads it; null without one.
-  function journalCursor(board, project, seq) {
-    const E = G.WaffleEditSummary, U = G.WaffleUndoStore;
+  function journalCursor(board, project, seq, store = G.WaffleUndoStore) {
+    const E = G.WaffleEditSummary, U = store;
     if (!E || !U?.recordedSides || seq == null) return null;
     let c = null;
     try { c = E.cursor(board, {store: U, project}); } catch { c = null; }
@@ -364,13 +364,14 @@ globalThis.WaffleSignals = (() => {
   // Schematic netlist index when no PCB exists (Constraint Manager & rules from a schematic).
   const schIndexes = new WeakMap();
   function schematicIndex(project, o = {}) {
+    const U = o.store || G.WaffleUndoStore;
     const defs = o.defs || defsOf(project, null) || new Map();
     const sheets = (project?.documents || []).filter(d => d?.kind === "schematic");
-    const sig = sheets.map(s => s.id + ":" + (s.items?.length || 0)).join(",") + "|" + (G.WaffleUndoStore?.outer?.() ?? "");
+    const sig = sheets.map(s => s.id + ":" + (s.items?.length || 0)).join(",") + "|" + (U?.outer?.() ?? "");
     const prev = project && schIndexes.get(project);
     let hier = null;
     try { hier = (G.WaffleHierarchy?.compileCached ?? G.WaffleHierarchy?.compile)?.(project, {defs, publish: false}) || null; } catch { hier = null; }
-    if (prev && (G.WaffleUndoStore?.outer?.() != null || hier != null) && prev.sig === sig && prev.hier === hier && prev.defs === defs) return prev;
+    if (prev && (U?.outer?.() != null || hier != null) && prev.sig === sig && prev.hier === hier && prev.defs === defs) return prev;
     const I = {items: null, key: sig, seq: null, gen: (prev?.gen || 0) + 1, sig, hier, defs, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
     const byPart = new Map();
     const recordPin = (part, pinNum, net) => {
@@ -398,18 +399,18 @@ globalThis.WaffleSignals = (() => {
   }
   function index(board, project, o = {}) {
     if (!board) return schematicIndex(project, o);
-    const vk = versionKey(board, project, o), prev = indexes.get(board);
+    const U = o.store || G.WaffleUndoStore, vk = versionKey(board, project, o), prev = indexes.get(board);
     // With a journal position the journal says what changed, a replaced item list included (a delete
     // filters the list): the list's identity is compared only where there is no journal to ask.
     const journal = vk.seq != null;
-    if (prev && vk.key && prev.key === vk.key && (journal || prev.items === board.items)) { prev.items = board.items; prev.journal = journal; return prev; }
+    if (prev && vk.key && prev.key === vk.key && (!journal || prev.store === U) && (journal || prev.items === board.items)) { prev.items = board.items; prev.journal = journal; return prev; }
     if (prev && (journal || prev.items === board.items)) {
       // Journal patch (the editor): only the parts the edits touched, and only when their pins' nets,
       // designator, definition or SeriesPins changed. What the edits touched, and each part as it
       // was, come from the journal's summary since the index's own cursor.
-      if (vk.seq != null && prev.seq != null && prev.seq >= vk.floor) {
+      if (vk.seq != null && prev.seq != null && prev.seq >= vk.floor && prev.store === U) {
         let S = null;
-        try { S = prev.cursor ? G.WaffleEditSummary?.of(board, prev.cursor, {store: G.WaffleUndoStore, project, settle: true}) ?? null : null; } catch { S = null; }
+        try { S = prev.cursor ? G.WaffleEditSummary?.of(board, prev.cursor, {store: U, project, settle: true}) ?? null : null; } catch { S = null; }
         if (S) {
           let changed = false;
           for (const [id, edit] of S.objects) if (patchEdit(prev, id, edit.was, S.items.get(id))) changed = true;
@@ -419,7 +420,7 @@ globalThis.WaffleSignals = (() => {
         // The index was last brought up to date beside the journal (an edit not recorded yet): it is
         // compared whole once, and follows the journal again from here.
         if (prev.loose) {
-          const cursor = journalCursor(board, project, vk.seq);
+          const cursor = journalCursor(board, project, vk.seq, U);
           if (cursor) {
             if (patchAll(prev, board)) prev.gen++;
             prev.key = vk.key; prev.seq = vk.seq; prev.cursor = cursor; prev.loose = false; prev.items = board.items; prev.journal = true;
@@ -437,7 +438,7 @@ globalThis.WaffleSignals = (() => {
         return prev;
       }
     }
-    const I = {items: board.items, journal, key: vk.key, seq: vk.seq, cursor: journalCursor(board, project, vk.seq), loose: false, gen: (prev?.gen || 0) + 1, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
+    const I = {items: board.items, journal, store: U, key: vk.key, seq: vk.seq, cursor: journalCursor(board, project, vk.seq, U), loose: false, gen: (prev?.gen || 0) + 1, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
     for (const p of board.items || []) addPart(I, p);
     indexes.set(board, I);
     return I;
@@ -1015,16 +1016,17 @@ globalThis.WaffleSignals = (() => {
     if (board && project) owners.set(board, project);
     // Replay can keep the store reference. Compare its content when the committed project inputs advance.
     const native = project && effective(project), base = native || (board ? fromLegacy(project || soloOf(board)) : {version: VERSION, signals: [], tags: [], nets: {}});
-    const undo = G.WaffleUndoStore, recorded = board && project && undo?.documentVersions?.(board, project);
+    const undo = o.store || G.WaffleUndoStore, fullStore = typeof undo?.outer === "function" && typeof undo?.libraryVersion === "function";
+    const recorded = fullStore && board && project && undo.documentVersions?.(board, project);
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base;
     const libraryVersion = recorded ? recorded.library : null;
-    const dirs = directives(project), I = index(board, project, o), defs = o.defs || defsOf(project, libraryVersion);
+    const dirs = directives(project, o), I = index(board, project, o), defs = o.defs || defsOf(project, libraryVersion);
     const cache = board ? models : projectModels, cacheKey = board || project;
     const per = cache.get(cacheKey);
-    if (per && per.base === base && per.input === input && per.dirs === dirs.stamp && per.gen === I.gen &&
+    if (per && per.undo === undo && per.base === base && per.input === input && per.dirs === dirs.stamp && per.gen === I.gen &&
         per.I === I && per.defs === defs && per.libraryVersion === libraryVersion) return per.M;
     const M = build(project, board || null, withDirectives(project, base, board || null, dirs, input), I, defs, !!project?.signals);
-    cache.set(cacheKey, {base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, M});
+    cache.set(cacheKey, {undo, base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, M});
     return M;
   }
   function build(project, board, store, I, defs, adopted) {
@@ -1160,7 +1162,7 @@ globalThis.WaffleSignals = (() => {
   const envs = new WeakMap();
   function scopeEnv(board, project, o = {}) {
     project ||= projectOf(board);
-    const dirs = directives(project);
+    const dirs = directives(project, o);
     const hasLiveDirs = board ? dirs.records.some(r => !r.placed) : dirs.records.length > 0;
     if ((!board && !project) || !plain(project?.signals) && !hasLiveDirs) return null;
     const M = model(project, board || null, o), hit = envs.get(M);
@@ -1195,12 +1197,12 @@ globalThis.WaffleSignals = (() => {
   function toLegacy(project, board) { return model(project, board).legacy(); }
   // A board's {xSignals, xSignalClasses} as the model gives them (canonical; shared, never edit it).
   const NO_XS = Object.freeze({xSignals: Object.freeze([]), xSignalClasses: Object.freeze({})});
-  function xsView(board, project) {
+  function xsView(board, project, o = {}) {
     project ||= projectOf(board);
     // Cheap answer for the usual board: no stored paths or xSignal classes, and no imported records.
     const st = project && effective(project);
     if (st ? !(st.signals || []).some(x => x.paths?.length) && !(st.tags || []).some(t => t.as?.xsignal || t.altium?.xsignalMembers) : !board?.sourceClasses?.length) return NO_XS;
-    try { const L = model(project, board).legacy(); return {xSignals: L.xSignals, xSignalClasses: L.xSignalClasses}; }
+    try { const L = model(project, board, o).legacy(); return {xSignals: L.xSignals, xSignalClasses: L.xSignalClasses}; }
     catch { return NO_XS; }
   }
   // A pure legacy view uses reproducible scratch IDs for selection. At the

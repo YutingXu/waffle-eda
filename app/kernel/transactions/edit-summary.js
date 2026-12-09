@@ -57,7 +57,7 @@
 //     (see index below): the objects that carry a link, without reading the list for them.
 globalThis.WaffleEditSummary = (() => {
   const G = globalThis, A = () => G.Waffle;
-  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0, indexes: 0, finders: 0, carriedRules: 0};
+  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0, indexes: 0, finders: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
   const finite = b => !!b && b.length === 4 && b.every(Number.isFinite);
@@ -303,7 +303,7 @@ globalThis.WaffleEditSummary = (() => {
     }
     stats.summaries++;
     let ids, items, nets, components;
-    const boxes = new Map(), scopes = new Map(), touched = new Map();
+    const boxes = new Map(), scopes = new Map(), touched = new Map(), compiledMemo = new Map();
     const each = fn => { for (const o of objects.values()) for (const x of [o.was, o.now]) if (x) fn(x); };
     const summary = {
       from: since, to, cursor: {seq: to, stamp}, objects,
@@ -320,15 +320,23 @@ globalThis.WaffleEditSummary = (() => {
       // The rules compiled for the board at this position: one compile for every consumer on the thread.
       compiled(o) {
         if (!G.WaffleRules?.compiled || seqOf(store, doc) !== to) return null;
-        try { return compiledFor(doc, project, defs, to, stamp, o?.rules, store); } catch { return null; }
+        const key = o?.rules ?? null, plain = !o || Object.keys(o).every(k => k === "rules");
+        const dragging = !!G.WaffleNavHost?.drag?.();
+        if (plain && !dragging && compiledMemo.has(key)) return compiledMemo.get(key);
+        try {
+          stats.compiles++;
+          const res = G.WaffleRules.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(store && {store}), ...(o || null)});
+          if (plain && !dragging && res) compiledMemo.set(key, res);
+          return res;
+        } catch { return null; }
       },
       scope(types, o) {
-        const key = typesKey(types, o);
+        const key = typesKey(types, doc, project, o);
         if (!scopes.has(key)) scopes.set(key, scopeAnswer(summary, store, doc, project, defs, [...types], before, stamp, o));
         return scopes.get(key);
       },
       touched(types, o) {
-        const key = typesKey(types, o);
+        const key = typesKey(types, doc, project, o);
         if (!touched.has(key)) touched.set(key, touchedBy(summary, summary.scope(types, o), doc, side, store, project));
         return touched.get(key);
       }
@@ -345,41 +353,8 @@ globalThis.WaffleEditSummary = (() => {
   // S.scope(types, {rules}) reads a rule set the consumer holds in place of the stored one (as
   // WaffleRules.compiled's own option); such a consumer has a table of its own.
   const tables = new WeakMap(), RING = 32;
-  const typesKey = (types, o) => [...types].sort().join(",") + (o?.rules || o?.compiled ? "|given" : "");
-  const compiledAt = new WeakMap();
-  // The rules compiled at an earlier position still bind the board at a later one when nothing outside
-  // the objects changed in between and no edited object is one they read when compiled: a part whose
-  // designator or pins changed, or that came or went (component classes, signals and the classes that
-  // follow them), and nothing at all when a scope reads geometry, another object or a measurement
-  // (an anchor's position, a net's length), which a compile takes as it stands.
-  const FROZEN = /^(geometry|item|reference|measurement|definition|derived):/;
-  const pinsOf = item => JSON.stringify(item.pinNets || null);
-  function rebinds(compiled, between) {
-    for (const k of compiled.dependencies || []) if (FROZEN.test(k)) return true;
-    const D = between();
-    if (!D || !D.outside || D.outside.any) return true;
-    for (const o of D.objects.values()) {
-      const was = o.was?.kind === "part" ? o.was.item : null, now = o.now?.kind === "part" ? o.now.item : null;
-      if (!was && !now) continue;
-      if (!was || !now || was.ref !== now.ref || was.def !== now.def || pinsOf(was) !== pinsOf(now)) return true;
-    }
-    return false;
-  }
-  function compiledFor(doc, project, defs, to, stamp, rules, store) {
-    const R = G.WaffleRules, key = to + "/" + (stamp?.text ?? "?");
-    const old = compiledAt.get(doc);
-    if (old && old.key === key && old.defs === defs && old.project === project && old.rules === rules && stamp) return old.compiled;
-    if (old && stamp && store && old.store === store && old.stamp?.text === stamp.text && old.defs === defs && old.project === project && old.rules === rules && old.to <= to &&
-        !rebinds(old.compiled, () => of(doc, {seq: old.to, stamp: old.stamp}, {store, defs: defs ?? undefined, project}))) {
-      stats.carriedRules++;
-      Object.assign(old, {key, to});
-      return old.compiled;
-    }
-    stats.compiles++;
-    const compiled = R.compiled(doc, {defs: defs ?? undefined, project: project ?? undefined, ...(rules && {rules})});
-    compiledAt.set(doc, {key, to, stamp, store, defs, project, rules, compiled});
-    return compiled;
-  }
+  const isGiven = (doc, project, o) => o?.rules ? o.rules !== G.WaffleRules?.stored?.(doc, project) : !!o?.compiled;
+  const typesKey = (types, doc, project, o) => [...types].sort().join(",") + (isGiven(doc, project, o) ? "|given" : "");
   const everything = why => ({all: true, why, nets: new Set(), components: new Set(), ids: new Set(), boxes: []});
   function scopeAnswer(S, store, doc, project, defs, types, before, stamp, o) {
     const K = G.WaffleRules?.kit;
@@ -391,13 +366,13 @@ globalThis.WaffleEditSummary = (() => {
     if (!byStore) tables.set(doc, byStore = new WeakMap());
     let byDoc = byStore.get(store);
     if (!byDoc) byStore.set(store, byDoc = new Map());
-    const key = typesKey(types, o);
+    const given = isGiven(doc, project, o), key = typesKey(types, doc, project, o);
     let T = byDoc.get(key);
     if (!T || T.store !== store || T.project !== project) byDoc.set(key, T = {store, project, table: K.membership(types, {boxes: true}), seq: null, stamp: null, ring: [], dropped: -1});
     // Bring the table to this position.
     if (T.seq !== S.to || T.stamp !== (stamp?.text ?? null) || !stamp) {
       let compiled, changes = null;
-      try { compiled = o?.compiled ?? compiledFor(doc, project, defs, S.to, stamp, o?.rules, store); } catch { compiled = null; }
+      try { compiled = o?.compiled ?? S.compiled(given && o?.rules ? {rules: o.rules} : undefined); } catch { compiled = null; }
       // Only this board's items changed since the table's last step: the journal names them.
       if (T.seq != null && stamp && T.stamp === stamp.text) {
         let ch = null;
@@ -759,7 +734,7 @@ globalThis.WaffleEditSummary = (() => {
     };
   }
   function reset(doc) {
-    if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); finders.delete(doc); }
+    if (doc) { memo.delete(doc); tables.delete(doc); coppers.delete(doc); finders.delete(doc); }
     for (const k of Object.keys(stats)) stats[k] = 0;
   }
   return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, tally, index, stats: () => ({...stats}), reset});

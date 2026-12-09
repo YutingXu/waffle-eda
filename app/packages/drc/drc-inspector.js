@@ -42,7 +42,7 @@ globalThis.WaffleDRCInspector = (() => {
   // A problem in the check store's shape (a schematic one); a DRC violation has its own object.
   const unified = v => !!v && typeof v.key === "string" && typeof v.check === "string" && Array.isArray(v.objects);
   function navigable(docId) { return K()?.navigable ? K().navigable(docId, host) : (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)); }
-  const key = v => !v ? "" : unified(v) ? v.key : v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|") + (v.subject?.clearanceKey ? "|" + v.subject.clearanceKey : "");
+  const key = v => !v ? "" : unified(v) ? v.key : v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|") + (v.subject?.clearanceKey ? "|" + v.subject.clearanceKey : "") + (v.subject?.pad != null ? "|pad:" + v.subject.pad : "");
   // The same violation after online DRC re-checked: identity, else rule + objects (nearest point).
   function relocate(v, list) {
     if (!v) return null;
@@ -57,7 +57,7 @@ globalThis.WaffleDRCInspector = (() => {
   }
   // {actual, required} text for the values block.
   function values(v, unit = "mm") {
-    const f = x => { try { return R().units.format(x, unit); } catch { return (+x).toFixed(3) + " mm"; } };
+    const f = x => { try { return R().units.formatValue(x, unit, v.unit, false); } catch { return v.unit != null ? String(Math.round((+x) * 100) / 100) + v.unit : (+x).toFixed(3) + " mm"; } };
     if (v.delay) return {actual: v.delay.actual.toFixed(2) + " ps", required: (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps"};
     return {actual: v.actual != null ? f(v.actual) : "", required: v.required != null ? (v.limit === "max" ? "≤ " : "≥ ") + f(v.required) : ""};
   }

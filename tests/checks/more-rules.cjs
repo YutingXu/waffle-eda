@@ -226,6 +226,20 @@ function makeBoard(items, rulesList, defs = new Map()) {
   assert.ok(repAssy.summary.violations >= 2, "TPM.analyze catches asymmetric clearance (5 mm vs 0 mm)");
   const netH = repAssy.nets.find(n => n.net === "NETH");
   assert.equal(netH.candidates[0].sides.length, 0, "holeOnly pad has no testpoint sides");
+
+  // 8. acuteAngle & 9. viasUnderSmd smoke checks
+  const aaRule = {id: "aa-1", type: "acuteAngle", name: "AA", comment: "", enabled: true, priority: 1, scope: ALL(), minAngle: 90};
+  const vipRule = {id: "vip-1", type: "viasUnderSmd", name: "VIP", comment: "", enabled: true, priority: 1, scope: ALL(), allowed: false, allowFilled: true};
+  const bAV = makeBoard([
+    {id: "t1", kind: "track", net: "N1", layer: "Top", width: 0.2, points: [[0, 0], [10, 0], [5, 5]]},
+    {id: "p1", kind: "pad", net: "N1", layer: "Top", x: 20, y: 0, w: 2.0, h: 2.0, shape: "rect"},
+    {id: "vPlain", kind: "via", net: "N1", layer: "Multi", x: 20, y: 0, diameter: 0.5, drill: 0.25},
+    {id: "vFilled", kind: "via", net: "N1", layer: "Multi", x: 20.5, y: 0, diameter: 0.5, drill: 0.25, ipc4761: "VII", viaInPad: true}
+  ], [aaRule, vipRule]);
+  const avRes = R.drc(bAV.doc, bAV.defs, bAV.rules, {types: ["acuteAngle", "viasUnderSmd"]});
+  assert.deepEqual(avRes.violations.map(v => [v.type, v.id]), [["acuteAngle", "t1"], ["viasUnderSmd", "vPlain"]]);
+  vipRule.allowFilled = false;
+  assert.equal(R.drc(bAV.doc, bAV.defs, bAV.rules, {types: ["viasUnderSmd"]}).violations.length, 2, "strict viasUnderSmd catches filled via too");
 }
 
-console.log("PASS more rules (solderMaskSliver, smtToCorner, smtToPlane, smtNeckDown, viaCount, testpoints & manager)");
+console.log("PASS more rules (solderMaskSliver, smtToCorner, smtToPlane, smtNeckDown, viaCount, testpoints, acuteAngle, viasUnderSmd & manager)");

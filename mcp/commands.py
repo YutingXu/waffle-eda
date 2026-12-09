@@ -475,7 +475,7 @@ COVERAGE = {
     # tools
     "dfa-live": I(VIEW + " Spacing checks run with run_drc."),
     "show-problems": I("Opens the editor’s live Problems view, which includes findings from unsaved edits. Use check for findings on the saved project."),
-    "check-design": (T, "check"), "drc": (T, "run_drc"), "drc-online": I(PREF + " Checks run with run_drc."), "drc-clear": I(VIEW + " Checks run with run_drc."),
+    "check-design": (T, "check"), "drc": (T, "run_drc"), "drc-online": I(PREF + " Checks run with run_drc."), "drc-check-net": (T, "run_drc"), "drc-clear": I(VIEW + " Checks run with run_drc."),
     "drc-markers": I(VIEW + " Violations and their locations come from run_drc."),
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),

@@ -34,7 +34,7 @@
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
   const HOLDS = Object.freeze(["while-not-worse", "until-changed", "always"]), STORE_VERSION = 1, MAX = 5000, NOTE = 500;
-  const FALLBACK_NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted"]);
+  const FALLBACK_NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted", "viaCount", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const stamp = () => new Date().toISOString().slice(0, 19) + "Z";
@@ -62,7 +62,7 @@ globalThis.WaffleWaivers = (() => {
     const d = typeof doc === "string" ? doc : doc?.id ?? null, ids = [...new Set([v.id, v.otherId].filter(x => str(x) && x))].sort(), check = "layout." + v.type;
     // As checks.js fromDRC: net-wide checks are keyed on their net.
     const netKeyed = K()?.NET_KEYED || FALLBACK_NET_KEYED;
-    const net = netKeyed.has(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
+    const net = netKeyed.has(v.type) ? v.net || /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(v.title || "")?.[1] : null;
     const pad = v.type === "annularRing" ? v.subject?.padKey : null, shortNets = v.type === "short" && Array.isArray(v.subject?.nets) ? v.subject.nets : null;
     const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
     const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : v.xSignal ? "xsignal:" + v.xSignal : "");
