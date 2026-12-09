@@ -107,8 +107,8 @@ gpu_harness() {
   native/tests/macos-harness/gpu-pixels.sh $scratch/gpu-pixels   # app bundle: ~/Library/Caches (not /tmp or /var)
 }
 gpu_pour_lod() {
-  local node_bin=${NODE:-${commands[node]:-}} cache=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci} version lock_hash
-  local -a args
+  local -a found=($^path/node(N-*)) args   # the first node on PATH that runs ($commands keeps a dangling link)
+  local node_bin=${NODE:-${found[1]:-}} cache=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci} version lock_hash
   [[ -n $gh ]] && args+=(--require-hardware)
   if [[ -z $node_bin ]]; then
     version=$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)

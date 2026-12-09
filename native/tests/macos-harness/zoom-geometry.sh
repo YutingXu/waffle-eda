@@ -12,7 +12,7 @@ H=${0:A:h}; ROOT=${H:h:h:h}; W=${1:-${TMPDIR:-/tmp}/atrium-zoom-geometry}; W=${W
 I=${HARNESS_INSTALL:-$HOME/Library/Caches/atrium-harness-zoom-geometry}
 mkdir -p "$W"
 run=$(mktemp -d "$W/run.XXXXXXXX")
-node_path=${commands[node]:-}
+found=($^path/node(N-*)); node_path=${found[1]:-}   # the first node on PATH that runs ($commands keeps a dangling link)
 if [[ -z $node_path ]]; then
   for installed in "$HOME"/.cache/atrium-ci/node-*/bin/node(N); do node_path=$installed; done
 fi
