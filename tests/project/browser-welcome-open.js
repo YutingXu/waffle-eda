@@ -149,10 +149,13 @@ module.exports=async function welcomeOpen(browser){
     // Recent rows on a fresh launch Start Page: clicking immediately shows a spinner and Opening…,
     // disables other rows, ignores a second click while opening is in flight, recovers cleanly on
     // error, and closes on atrium-opening so the status-bar progress is immediately visible.
+    // The page stands in for a native host (WaffleHost below), so it is served as a host serves the app: a host's
+    // project opens start script workers beside the app (worker-pool.js), which Chrome refuses from file://.
     const recentPage = await browser.newPage({viewport:{width:1280,height:800}});
     recentPage.on("pageerror", e => errors.push(e.message));
+    const served = await require("../support/browser-app-server.cjs")();
     try {
-      await recentPage.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
+      await recentPage.goto(served.url);
       await recentPage.locator('dialog.sp-dialog[open] [data-start-action="import"]').waitFor();
       await recentPage.evaluate(() => {
         localStorage.setItem("atrium.welcome.v1", JSON.stringify({v:1, seen:true}));
@@ -272,7 +275,7 @@ module.exports=async function welcomeOpen(browser){
       await recentPage.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]"), null, {timeout:5000});
       await recentPage.waitForFunction(() => globalThis.WaffleNavHost?.project().name === "PCB-PiDP11IOExpander", null, {timeout:30000});
       await recentPage.waitForFunction(() => !document.querySelector(".status-progress"));
-    } finally { await recentPage.close(); }
+    } finally { await recentPage.close(); await served.close(); }
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 };
