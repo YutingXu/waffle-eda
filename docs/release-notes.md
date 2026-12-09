@@ -26,7 +26,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 ## Several projects in one window
 
 - **Open alongside.** New Project, templates, Try the Demo, Recent projects and File › Open add a project next to the ones already open instead of asking to close them. Only the untouched empty starter is replaced.
-- **Projects panel.** Each open project has its own tree. Click a project or one of its documents to switch, and close a background project from its menu. Quick Open lists the other open projects, and Next project and Previous project switch between them.
+- **Projects panel.** Each open project has its own tree. Click a project or one of its documents to switch, and close a background project from its menu. Quick Open lists the other open projects, and **Window › Next Project** and **Previous Project** switch between them.
 - Each project keeps its own undo history, recovery draft, tabs, split, camera and selection. Switching back is warm: in our test a switch took about 4 ms.
 - **Start Page.** A recent project shows at once that it is opening, and a second click does not open it again. On a 16-file Altium project the Start Page gave way to the import progress after 95 ms instead of 4.5 s, and the desktop apps no longer open a second window for a project that is already opening.
 
@@ -158,6 +158,8 @@ The code behind the app now uses the Waffle name everywhere it said Atrium, and 
 - With Online DRC on and thousands of open findings on a board, corrected copper next to an edit can take about 80 ms to appear instead of under 50 ms.
 - The GPU view draws lettering, small pad captions and the edges of copper openings slightly differently from the 2D view.
 - Corner styles on non-rectangular outlines and panels that mix V-score and routed gaps are available through MCP and headless commands only; the Board Shape and Panelize dialogs do not offer them yet.
+- When the app gets no idle time, for example in a window that draws no frames, an open board can wake the processor one to two times a second for a few seconds after it opens or after an edit. Online Short-Circuit and Design Insights finish their background passes in small slices.
+- On a dense board with thousands of un-routed net findings, publishing the Problems list can hold the editor for about 30 ms.
 - Physical pen input, foreground 120 Hz Mac input and same-network live sessions hosted on Windows remain unverified.
 
 [0.8.3 release notes](../../../releases/tag/v0.8.3)
