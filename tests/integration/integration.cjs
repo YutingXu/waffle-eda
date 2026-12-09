@@ -287,9 +287,11 @@ async function run(){
   const initial=node('[aria-label="Comment"]').value;
   change("Comment","47 kΩ");action("undo");assert.equal(node('[aria-label="Comment"]').value,initial);
   action("redo");assert.equal(node('[aria-label="Comment"]').value,"47 kΩ");
-  action("eco");await until(()=>[...document.querySelectorAll("dialog[open] button")].some(b=>/^Execute \d+ Changes?$/i.test(b.textContent)),"ECO review");
-  const execute=[...document.querySelectorAll("dialog[open] button")].find(b=>/^Execute \d+ Changes?$/i.test(b.textContent));
-  execute.click();const warning=[...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="Execute anyway");
+  // ECO is a tool surface since #250; its confirmation is a dialog.
+  const ecoButtons=()=>[...document.querySelectorAll('[data-tool-surface="eco"] button, dialog[open] button')];
+  action("eco");await until(()=>ecoButtons().some(b=>/^Execute \d+ Changes?$/i.test(b.textContent)),"ECO review");
+  const execute=ecoButtons().find(b=>/^Execute \d+ Changes?$/i.test(b.textContent));
+  execute.click();const warning=ecoButtons().find(b=>b.textContent==="Execute anyway");
   if(warning)warning.click();
   await until(()=>node("#doc-name").textContent==="Sensor board","execute ECO on the board");
   button("#documents button","Analog front end");await selectComponent("s-R1");
@@ -318,6 +320,9 @@ async function run(){
     }
     closeDialog();
   }
+  // Closing the Rules dialog closes its document tab in the close event's task. Until then a key
+  // the canvas gets belongs to the view over it (#321), as in a browser, where no key comes sooner.
+  await until(()=>!document.body.classList.contains("document-view-active"),"the Rules tab closes with its dialog");
   // R1 is selected on the board after cross-probing. Moving it disconnects both lands.
   change("X (mm)",42);key("Escape");
   function openSection(title){
@@ -418,7 +423,9 @@ async function run(){
   await openPanel("properties");
   host.edit(()=>{host.doc().name="Unsaved replacement";});
   const reopened=folders.reopen();
-  await until(replaceChoice,"replace edited project");replaceChoice().click();await reopened;
+  // An open project opens alongside the edited one, with no replace prompt (#325).
+  await reopened;assert.equal(replaceChoice(),undefined,"reopening asks nothing");
+  assert.deepEqual(WaffleNavHost.projects().filter(p=>p.name==="Fresh board").map(p=>[p.active,p.dirty]),[[false,true]],"the edited project stays open beside it");
   assert.deepEqual(await save(),snapshot);
   console.log("PASS editing, undo/redo, reviewed ECO, cross-probe, workflow dialogs, part placement, track routing, save and reopen");
   if(fixtureDirectory){
