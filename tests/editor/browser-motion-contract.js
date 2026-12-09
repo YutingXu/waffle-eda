@@ -107,12 +107,16 @@ async function cameraPolicy(page) {
   assert.equal(values.direct,0);
   assert.ok(Math.abs(values.off - values.pinch.scale * factor) < 1e-9,"Off lands a pending notch");
   assert.equal(values.offIdle,0);
+  // WaffleMotion follows the system setting by its change event, which arrives with the next rendering
+  // update (29acdfb2, #295): wait for it before relying on the new setting.
   await page.emulateMedia({reducedMotion:"reduce"});
+  await page.waitForFunction(() => WaffleMotion.level() === "reduced");
   assert.equal(await page.evaluate(()=>{
     const c = window.motionCamera, before=c.camera().scale;
     c.notch(); return c.camera().scale > before && c.size()===0 && WaffleMotionUI.enabled() && !WaffleMotionUI.moves();
   }),true,"OS reduction keeps eligible fades, while wheel movement is direct");
   await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.waitForFunction(() => WaffleMotion.level() === "full");
   const ownership = await page.evaluate(async () => {
     const H = WaffleNavHost, original = H.project(), p = structuredClone(original);
     const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
