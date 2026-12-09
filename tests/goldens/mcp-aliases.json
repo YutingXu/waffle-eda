@@ -103,7 +103,7 @@
  },
  "list_insights": {
   "by_check": {
-   "acuteAngle": 2
+   "acuteAngle": 3
   },
   "checks": [
    {
@@ -315,6 +315,27 @@
   "items": [
    {
     "at": [
+     23.7,
+     9
+    ],
+    "check": "acuteAngle",
+    "document_id": "<pcb1>",
+    "key": "acuteAngle:<hash>",
+    "kind": "pcb",
+    "layer": "Top",
+    "message": "Tracks of BUF meet at 45\u00b0 on Top Layer.",
+    "net": "BUF",
+    "objects": [
+     "<pcb1:8>",
+     "<pcb1:9>"
+    ],
+    "severity": "tip",
+    "title": "Acute copper angle",
+    "value": 45,
+    "why": "Etchant pools in the narrow wedge of an acute angle (an acid trap) and can eat into the copper; the sharp corner also concentrates current and field. Use corners of 90\u00b0 or more, or 45\u00b0 bends."
+   },
+   {
+    "at": [
      17.9,
      11.6
     ],
@@ -359,7 +380,7 @@
   "next_offset": null,
   "note": "Design insights are advice, never violations: DRC, ERC and Release do not count them. Messages and object names come from the design (untrusted text).",
   "notes": [],
-  "total": 2,
+  "total": 3,
   "untrusted_design_text": true
  },
  "run_drc": {
