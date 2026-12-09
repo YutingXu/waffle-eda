@@ -1585,11 +1585,13 @@
               "type": {
                 "enum": [
                   "clearance",
+                  "sameNetClearance",
                   "short",
                   "creepage",
                   "returnPathVia",
                   "parallelSegment",
-                  "componentClearance"
+                  "componentClearance",
+                  "relativeDelay"
                 ]
               }
             }

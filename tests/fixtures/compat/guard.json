@@ -76,7 +76,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "6dba558de550c0c0a8bfd44da4be5ca971370bb4bc047f0c4462c00b5dc8b52b",
+  "schema": "262f56606326baa184b615abe5410b8454029ab17a24cf028232162e25599e0f",
   "version": "2.0"
  },
  "folderHistory": [
@@ -189,6 +189,11 @@
    "contract": "fac6f65f8d7d9347",
    "version": "2.0",
    "why": "add sameNetClearance to Format 2 twoScopeRules (additive rule type from #345)"
+  },
+  {
+   "contract": "fac6f65f8d7d9347",
+   "version": "2.0",
+   "why": "Publish scope2 for Same-Net Clearance and Relative Delay rules in the folder record schema, matching twoScopeRules; native bytes and fixtures unchanged"
   }
  ],
  "history": [
