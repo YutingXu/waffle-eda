@@ -125,6 +125,7 @@ The code behind the app now uses the Waffle name everywhere it said Atrium, and 
 - **From 0.8.3 testing.** Quick Search keycaps line up and Documents results have a preview, only one menu row is highlighted, field references such as `="Voltage Rating"` show their value, part text can be dragged with one press, and the touch modifier bar hides when idle.
 - **GPU view.** Slotted drills are drawn as slots, and the GPU renderer starts within a few seconds even when the page never goes idle.
 - **Messages.** A failed check's status wraps in a narrow panel and clears when the check recovers.
+- **Poured copper.** The board view no longer stops repainting when a pour's live preview appears or hides without new copper (a bug since 0.8.3).
 - **Units.** A change of units brings every readout up to date.
 - **Chosen footprints.** Thermal analysis, via stubs, the 3D layers and the annular ring check use a part's chosen footprint, and a part's own Fitted or DNP setting overrides its definition's.
 - The footprint wizard refuses a preset that is not in the family asked for, instead of making another package.
