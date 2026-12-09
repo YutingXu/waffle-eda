@@ -241,7 +241,7 @@ globalThis.WafflePartInspector = (() => {
       }
       if (canEdit) {
         const spAct = el("div", null, "ui-prop-row");
-        const spBtn = WaffleUI.nativeButton(sp ? "Map / replace SPICE…" : "Import SPICE model…", null, null, null, {variant: "quiet", size: "sm", run: async () => {
+        const spBtn = WaffleUI.nativeButton(sp ? "Map / replace SPICE…" : "Import SPICE model…", null, null, null, {size: "sm", run: async () => {
           if (!globalThis.WaffleSpiceImportUI && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSpiceImportUI");
           globalThis.WaffleSpiceImportUI?.open({project: proj, def, part, edit: ctx.edit, info: ctx.info});
         }});
