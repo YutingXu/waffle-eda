@@ -3227,12 +3227,13 @@ globalThis.WaffleRules = (() => {
       return {signals:M.signals.map(s=>s.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})),tags:[...tags].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))};}catch{return {signals:[],tags:[]};}})();
     const collapsed=new Set(),baseNets=boardNets(doc,null),copperLayers=boardLayers(doc),otherLayers=["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"];
     const d=el("dialog",null,"ui-dialog work-dialog rules-editor rules-window");d.setAttribute("aria-label","Rules and Constraints Editor");openEditor=d;
+    const shut=()=>{d.close();release();};
     const head=el("div",null,"rules-head"),sub=el("span",null,"rules-sub");
     const units=unitToggle(()=>unit,u=>{unit=u;rememberUnit(u);paintPane();});
     const act=a=>globalThis.WaffleNavHost?.act?.(a);
     const views=el("div",null,"rules-views");
     views.append(button("Constraint Manager…",()=>act("constraints"),"rules-view-link"),button("Rule Sets…",()=>act("rule-sets"),"rules-view-link"),button("Signals…",()=>act("signals-panel"),"rules-view-link"));
-    const close=el("button","×","ui-close rules-close");close.type="button";close.onclick=()=>d.close();close.title="Close";close.setAttribute("aria-label","Close");
+    const close=el("button","×","ui-close rules-close");close.type="button";close.onclick=shut;close.title="Close";close.setAttribute("aria-label","Close");
     close.setAttribute("aria-label","Close Rules and Constraints Editor");
     head.append(el("h2","Rules and Constraints Editor","ui-dialog-title"),sub,views,units.node,close);
     const body=el("div",null,"rules-body ui-dialog-body"),nav=el("div",null,"rules-nav"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");
@@ -4307,25 +4308,28 @@ globalThis.WaffleRules = (() => {
       await ctx.exportFile((project.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".waffle-rules",JSON.stringify(data,null,2));
     })),button("Apply & run DRC",safe(async()=>{
       if(doc.kind!=="pcb")throw Error("Open a PCB layout to run checks on that board.");
-      if(!await store())return;d.close();
+      if(!await store())return;shut();
       if(globalThis.WaffleNavHost)await WaffleNavHost.act("drc");
       else if(globalThis.WaffleEditorWorkflows)await WaffleEditorWorkflows.checkDRC(ctx);
       else ctx.info("Open a board in the editor to run Design Rule Check.");
     })),button("Apply",safe(async()=>{if(!await store())return;status.textContent="Rules applied.";ctx.info("Rules updated");})));
-    const ok=button("OK",safe(async()=>{if(!await store())return;ctx.info("Rules updated");d.close();}));
+    const ok=button("OK",safe(async()=>{if(!await store())return;ctx.info("Rules updated");shut();}));
     ok.dataset.variant="primary";
-    footer.append(ok,button("Close",()=>d.close()));
+    footer.append(ok,button("Close",shut));
     // A document tab in the active pane (doc-views.js), as the user chose: Escape shows the canvas again, Close closes the tab.
     const tabbed=!!(V&&globalThis.document&&ctx.tab!==false);
-    d.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();if(tabbed)V.hide("rules");else d.close();}});
+    d.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();if(tabbed)V.hide("rules");else shut();}});
     d.append(head,body,feedback,status,footer);
-    d.addEventListener("close",()=>{
+    // The native close event is queued, and a key or click can run before it: the editor's own buttons let the
+    // view go at once (shut), so the canvas it covered takes focus and keys as soon as the dialog closes.
+    function release(){
       disposeScopes();
       d.remove();
       if(openEditor!==d)return;
       openEditor=null;
       if(tabbed)V.close("rules");
-    },{once:true});
+    }
+    d.addEventListener("close",release,{once:true});
     if(tabbed)V.open("rules",{title:"Rules and Constraints",icon:"book",mount:box=>box.append(d),onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     else if(ctx.section==="checks")sel={kind:"checks"};
