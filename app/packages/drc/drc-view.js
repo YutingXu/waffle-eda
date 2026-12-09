@@ -358,9 +358,9 @@ globalThis.WaffleDRCView = (() => {
     return true;
   }
   function republish(d, list, online = false) {
-    if (updateWhileDragging(d, () => show(d, list, false, online))) return;
+    // What is drawn before the publication; outside a drag updateWhileDragging shows the list here, once.
     const active = shown.get(d.id), waived = waivedShown.get(d.id), publication = markerPublications.has(d.id), drawn = showing(d);
-    show(d, list, false, online);
+    if (updateWhileDragging(d, () => show(d, list, false, online))) return;
     // (Waived markers are copies made at each publication: any is drawn again.)
     if (!sameList(active, shown.get(d.id)) || waived || waivedShown.has(d.id) || publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);
   }

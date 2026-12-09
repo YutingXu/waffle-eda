@@ -464,8 +464,11 @@ test("pour and plane clearance preservation during drag preview and hosted mid-d
   await withHostedMock(() => workerCall === 0 ? Promise.resolve(workerReply("t_init")) : new Promise(res => { resolveSecond = () => res(workerReply("t_next")); }),
   async () => {
     await withFakeAdaptive(async ({fire}) => {
-      V.attach(host); V.setEnabled(true); await V.check(undefined, hProj.doc, true);
+      V.attach(host); V.setEnabled(true);
+      const paintsBefore = host.state.invalidated;
+      await V.check(undefined, hProj.doc, true);
       assert.ok(V.violations(hProj.doc.id).some(v => v.id === "t_init"), "initial hosted worker reply published");
+      assert.ok(host.state.invalidated > paintsBefore, "the reply's new markers ask for the board to be painted again");
       beginDrag(host, {kind: "move", translation: {affected: [hProj.doc.items[0]]}});
       hProj.doc.items[0].points = [[0, 4.05], [6, 4.05]]; fire({type: "pause"});
       assert.ok(V.violations(hProj.doc.id).some(v => v.type === "clearance" || v.type === "short"), "live drag preview marker active");
