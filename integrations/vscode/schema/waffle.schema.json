@@ -911,6 +911,16 @@
           "required": [
             "footprint"
           ]
+        },
+        {
+          "required": [
+            "footprints"
+          ],
+          "properties": {
+            "footprints": {
+              "minItems": 1
+            }
+          }
         }
       ],
       "properties": {
@@ -1079,6 +1089,130 @@
               }
             }
           }
+        },
+        "footprints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "pads",
+              "shapes"
+            ],
+            "properties": {
+              "pads": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                  ],
+                  "properties": {
+                    "x": {
+                      "$ref": "#/definitions/coordinate"
+                    },
+                    "y": {
+                      "$ref": "#/definitions/coordinate"
+                    },
+                    "w": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "exclusiveMaximum": 100000000.0
+                    },
+                    "h": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "exclusiveMaximum": 100000000.0
+                    },
+                    "fabTestpoint": {
+                      "enum": [
+                        "Top",
+                        "Bottom",
+                        "Both"
+                      ]
+                    },
+                    "holeOnly": {
+                      "type": "boolean"
+                    },
+                    "slotLength": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "exclusiveMaximum": 100000000.0
+                    },
+                    "slotAngle": {
+                      "type": "number",
+                      "exclusiveMinimum": -100000000.0,
+                      "exclusiveMaximum": 100000000.0
+                    },
+                    "sourceDrillTool": {
+                      "$ref": "#/definitions/pcbDrillToolIndex"
+                    },
+                    "roundrectRadiusRatio": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 0.5
+                    },
+                    "padStack": {
+                      "additionalProperties": {
+                        "properties": {
+                          "roundrectRadiusRatio": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.5
+                          }
+                        }
+                      }
+                    },
+                    "tent": {
+                      "type": "object",
+                      "properties": {
+                        "top": {
+                          "type": "boolean"
+                        },
+                        "bottom": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "maskExpansion": {
+                      "type": "number",
+                      "exclusiveMinimum": -100000000.0,
+                      "exclusiveMaximum": 100000000.0
+                    },
+                    "pasteExpansion": {
+                      "type": "number",
+                      "exclusiveMinimum": -100000000.0,
+                      "exclusiveMaximum": 100000000.0
+                    }
+                  }
+                }
+              },
+              "shapes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/pcbShape"
+                }
+              },
+              "bodyModelVersion": {
+                "const": 1
+              },
+              "bodies3d": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/pcbBody"
+                }
+              },
+              "bodyModels": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/pcbBodyModel"
+                }
+              }
+            }
+          },
+          "description": "Alternative footprints; a part picks one by its footprintName."
         }
       }
     },
@@ -1357,11 +1491,11 @@
                   "offsheet",
                   "sheetsymbol",
                   "busentry",
+                  "harnessconnector",
                   "noerc",
                   "directive",
                   "textframe",
                   "image",
-                  "harnessconnector",
                   "compilemask",
                   "blanket"
                 ]
@@ -1748,13 +1882,13 @@
             "sheetsymbol",
             "bus",
             "busentry",
+            "harnessconnector",
+            "signalharness",
             "noerc",
             "directive",
             "textframe",
             "image",
             "imageMarkup",
-            "harnessconnector",
-            "signalharness",
             "compilemask",
             "blanket"
           ]

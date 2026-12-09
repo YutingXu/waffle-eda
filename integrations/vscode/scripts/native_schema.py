@@ -331,6 +331,9 @@ def item_shapes():
     letter = {**text, "io": STRING, "width": PNM, "net": TEXT, **directive}
     sheet_entry = obj({"id": ID, "name": TEXT, "io": STRING, "side": STRING, "offset": NM},
                       ["id", "name", "io", "side", "offset"])
+    # Harness connectors and signal harnesses (app/packages/schematic-authoring/sch-harness.js validateItem).
+    harness_entry = obj({"id": ID, "name": TEXT, "side": STRING, "offset": NM, "harnessType": TEXT},
+                        ["id", "name", "side", "offset"])
     clip = obj({
         "source": with_fields(r("assetRef"), {"mediaType": const("application/pdf")}),
         "name": STRING, "page": integer(1, 100000), "region": r("imageUVRegion"),
@@ -369,6 +372,15 @@ def item_shapes():
                                    ["w", "h", "name", "sheet", "entries"]),
         "bus": obj({**path, "width": PNM}, ["points"]),
         "busentry": with_fields(position, {"size": nullable(PNM)}),
+        "harnessconnector": with_fields(position, {**framed, "harnessType": TEXT, "side": STRING, "offset": NM,
+                                                  "entries": seq(harness_entry)}, ["w", "h", "harnessType", "entries"]),
+        "signalharness": obj({**path, "width": PNM}, ["points"]),
+        # Schematic directives, compile masks and blankets (app/packages/schematic-authoring/sch-objects.js make).
+        "directive": with_fields(position, {"directiveKind": STRING, "angle": ANGLE, **text, "net": TEXT, **directive,
+                                           "color": STRING, "rules": seq(obj()),
+                                           "params": obj(additionalProperties=union(TEXT, INT, r("numberValue")))}),
+        "compilemask": with_fields(position, {**framed, "enabled": BOOL, **text}),
+        "blanket": with_fields(position, {**framed, "points": seq(POINT, minItems=3), **text, **directive}),
         "noerc": with_fields(position, {"type": STRING}),
         "textframe": with_fields(position, {"w": NM, "h": NM, **text, **note}, ["w", "h", "text"]),
         "image": with_fields(r("positionXY"), {**framed, "asset": r("imageAssetRef"), "crop": r("imageUVRegion"),

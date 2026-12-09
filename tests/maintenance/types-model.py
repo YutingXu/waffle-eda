@@ -159,7 +159,7 @@ for iface, schema_req in [("Project", SCHEMA["required"]), ("DocumentBase", D["d
                           ("Shape", D["shape"]["required"])]:
     have = required(iface)
     check(have == set(schema_req), f"{iface} requires {sorted(have)}, the schema {sorted(schema_req)}")
-check({"symbol", "footprint"} == {r["required"][0] for r in D["definition"]["anyOf"]}, "Definition: schema anyOf symbol/footprint changed")
+check({"symbol", "footprint", "footprints"} == {r["required"][0] for r in D["definition"]["anyOf"]}, "Definition: schema anyOf symbol/footprint/footprints changed")
 check(literals("ShapeKind") == set(D["shape"]["properties"]["kind"]["enum"]) if re.search(r'\btype\s+ShapeKind\b', SRC) else True,
       "ShapeKind differs from the schema")
 
