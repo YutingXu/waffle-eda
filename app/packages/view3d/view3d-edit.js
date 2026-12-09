@@ -1965,7 +1965,7 @@ globalThis.WaffleView3DEdit = (() => {
       );
 
       // Custom rotation angle row
-      const rotRow = el("div", "v3d-row");
+      const rotRow = el("div", "ui-prop-row"), rotValue = el("span", "v3d-value");
       const rotMeasure = el("span", "ui-field-measure");
       const rotInput = el("input", "ui-field");
       rotInput.type = "number"; rotInput.step = "15"; rotInput.value = String(customAngle);
@@ -1980,13 +1980,14 @@ globalThis.WaffleView3DEdit = (() => {
       });
       rotMeasure.append(rotInput, el("span", "ui-field-unit", "°"));
       const rotGo = mkBtn("Rotate", "Rotate selected components by custom angle", applyCustomRotate, {disabled: !canAct});
-      rotRow.append(el("span", null, "Angle"), rotMeasure, rotGo);
+      rotValue.append(rotMeasure, rotGo);
+      rotRow.append(el("span", null, "Angle"), rotValue);
 
       pop.append(sec, actRow, rotRow);
 
       // Z standoff row when selected part has a 3D model / STEP body
       if (standoff != null) {
-        const zRow = el("div", "v3d-row");
+        const zRow = el("div", "ui-prop-row"), zValue = el("span", "v3d-value");
         const zMeasure = el("span", "ui-field-measure");
         const zInput = el("input", "ui-field");
         zInput.type = "number"; zInput.step = u === "mil" ? "5" : "0.1"; zInput.value = fmtInputVal(standoff);
@@ -2001,7 +2002,8 @@ globalThis.WaffleView3DEdit = (() => {
         });
         zMeasure.append(zInput, el("span", "ui-field-unit", u));
         const zApply = mkBtn("Set", "Apply Z standoff to selected component 3D model", applyStandoff, {disabled: !canAct});
-        zRow.append(el("span", null, "Standoff"), zMeasure, zApply);
+        zValue.append(zMeasure, zApply);
+        zRow.append(el("span", null, "Standoff"), zValue);
         pop.append(zRow);
       }
 
@@ -2021,7 +2023,7 @@ globalThis.WaffleView3DEdit = (() => {
         });
         snapSeg.append(b);
       }
-      const gapRow = el("div", "v3d-row");
+      const gapRow = el("label", "ui-prop-row");
       const gapMeasure = el("span", "ui-field-measure");
       const gapInput = el("input", "ui-field");
       gapInput.type = "number"; gapInput.step = u === "mil" ? "5" : "0.1"; gapInput.value = fmtInputVal(snapGap);
