@@ -932,7 +932,7 @@ globalThis.WaffleDRCOnline = (() => {
       // counts none, and the next pass reads them from its own run.)
       initState(doc, defs, rules, rulesSig, deps, {
         compiled, reader, issues: 0, ...index, violations: local, netWide, netIndex: R().itemNetIndex?.(doc) ?? null,
-        at, revision: geometry?.revision, floor, print: outerPrint(doc, project),
+        reads: R().outsideReads?.(doc, project) ?? null, at, revision: geometry?.revision, floor, print: outerPrint(doc, project),
         capped: overCap(batchOptions?.summary, doc, Math.min(LIMIT, batchOptions?.limit ?? 2000)), pairs: pairTracks(doc, compiled)
       });
       keepScan();

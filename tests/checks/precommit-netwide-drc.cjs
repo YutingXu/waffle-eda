@@ -555,6 +555,15 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   globalThis.WaffleLivePourClient = {check: (d, defs, project, still, options) => { sent = options.version; return new Promise(() => {}); }};
   try { V.check(undefined, pcb, false); } finally { globalThis.window = win; globalThis.WaffleLivePourClient = client; }
   assert.equal(sent?.others, U.documentVersions(pcb, proj, true).others, "the worker request carries the journal's others");
+  // An engine seeded by Manual DRC (seed) knows what its rules read outside the board as a full pass does:
+  // a schematic wire after it is checked incrementally, not as "other document changed".
+  const seeded = O.create();
+  seeded.seed(pcb, defs, rules, [], U.changed(pcb, null).seq, undefined, undefined, undefined, proj, {journal: U, ordered: true});
+  const loose2 = {id: "w_loose2", kind: "wire", points: [[40, 44], [50, 44]]};
+  sch.items.push(loose2); rec(proj, sch, loose2);
+  const afterSeed = U.changed(pcb, seeded.at());
+  const rSeed = seeded.update(pcb, defs, rules, {from: seeded.at(), to: afterSeed.seq, ids: afterSeed.ids, items: afterSeed.items, journal: U, batch: false}, {project: proj});
+  assert.notEqual(rSeed.mode, "full", "a schematic wire after a seed is no full pass: " + rSeed.why);
 
   const rulesComp = R.create();
   rulesComp.list.push(makeRule("smt_u2", "smtToPlane", "CompSmt", {scope: Q("component", "U2"), max: 1.0}));
