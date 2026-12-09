@@ -11,7 +11,7 @@
   // with the row it replaced. A mirror row is never edited in place, so the replaced row is its own
   // value as it was. Each reader (the compiled rules, query indexes, signals, online DRC, the pour
   // checker) keeps its own position in it.
-  const history = [], KEEP = 8192;
+  const history = [], KEEP = 2048;
   let position = 0, floor = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
   const mirrored = doc => !!doc && doc === project?.documents[board];
   // The first step after a position (steps are in order).
@@ -136,7 +136,10 @@
     if (!G.WaffleDRCWorker && area?.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
-    if (!positions) positions = new Map(items.map((row, i) => [row.id, i]));
+    if (!positions) {
+      positions = new Map();
+      for (let i = 0; i < items.length; i++) positions.set(items[i].id, i);
+    }
     return positions;
   }
   function patch(message) {
@@ -313,7 +316,8 @@
     if (scopes) {
       const ids = incremental && useArea.changedItems instanceof Set ? useArea.changedItems : null, items = new Map();
       if (ids) for (const id of ids) { const at = index(doc.items).get(id); if (at != null) items.set(id, doc.items[at]); }
-      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null, {project, ruleSet});
+      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null,
+        {project, ruleSet, mirrorSignatures, ...(ids && {position: id => index(doc.items).get(id)})});
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
     }
     // The jobs' changed rows, logged (polygon-pour.js logJob); the design rule worker reads the

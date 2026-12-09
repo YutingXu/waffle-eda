@@ -431,6 +431,18 @@ function mutationSteps(S, applyEdit) {
   ];
 }
 
+function spawnWorker(bootstrap, workerData, onOut) {
+  const worker = new Worker(bootstrap, {eval: true, workerData});
+  const rpc = rpcHelper(worker);
+  const port = {
+    postMessage(data) { onOut?.(data); worker.postMessage(data); },
+    terminate() { return worker.terminate(); }
+  };
+  worker.on("message", data => { if (data?.type !== "__rpc") port.onmessage?.({data}); });
+  worker.on("error", e => port.onerror?.(e));
+  return {worker, rpc, port};
+}
+
 // ------------------------------------------------------------------ Suite 1: live-pour-worker rescope/refill delta path
 async function testPourWorkerRescope() {
   const S = buildProject();
@@ -449,7 +461,6 @@ async function testPourWorkerRescope() {
       globalThis.__testInstallHooks();
     };
     globalThis.postMessage = data => parentPort.postMessage(data);
-    require("node:fs");
     new Function("require", "module", readFileSync(resolve(app, "packages", "pcb-pours", "live-pour-worker.js"), "utf8"))();
     parentPort.on("message", data => {
       if (globalThis.__testHandleRpc(data)) return;
@@ -460,18 +471,11 @@ async function testPourWorkerRescope() {
   G.WaffleWorkerPool = {
     script(name) {
       assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
-      const w = workerInstance = new Worker(bootstrap, {eval: true, workerData: {app}});
-      rpc = rpcHelper(w);
-      const port = {
-        postMessage(data) {
-          if (data.type === "refill") outgoingRefills.push({incremental: !!data.incremental, rescope: !!data.rescope, sameBoard: !!data.sameBoard});
-          w.postMessage(data);
-        },
-        terminate() { return w.terminate(); }
-      };
-      w.on("message", data => { if (data?.type !== "__rpc") port.onmessage?.({data}); });
-      w.on("error", e => port.onerror?.(e));
-      return port;
+      const spawned = spawnWorker(bootstrap, {app}, data => {
+        if (data.type === "refill") outgoingRefills.push({incremental: !!data.incremental, rescope: !!data.rescope, sameBoard: !!data.sameBoard});
+      });
+      workerInstance = spawned.worker; rpc = spawned.rpc;
+      return spawned.port;
     }
   };
 
@@ -542,7 +546,7 @@ async function testDRCWorkerMirror() {
   const wires = [];
 
   function spawnDRCWorker(label) {
-    const worker = new Worker(`
+    const {port, rpc} = spawnWorker(`
       const {parentPort, workerData} = require("node:worker_threads");
       ${WORKER_HOOKS}
       globalThis.postMessage = msg => parentPort.postMessage(msg);
@@ -552,14 +556,7 @@ async function testDRCWorkerMirror() {
         if (globalThis.__testHandleRpc(data)) return;
         globalThis.onmessage({data});
       });
-    `, {eval: true, workerData: WaffleDRCWorkerSource});
-    const rpc = rpcHelper(worker);
-    const port = {
-      postMessage(data) { wires.push({label, data}); worker.postMessage(data); },
-      terminate() { return worker.terminate(); }
-    };
-    worker.on("message", data => { if (data?.type !== "__rpc") port.onmessage?.({data}); });
-    worker.on("error", e => port.onerror?.(e));
+    `, WaffleDRCWorkerSource, data => wires.push({label, data}));
     return {client: WaffleLivePourClient.create(() => port), rpc};
   }
 
@@ -744,10 +741,9 @@ async function testMirrorLifecycleAndThrowResilience() {
     });
   `;
 
-  const w = new Worker(bootstrap, {eval: true, workerData: {app, workerCode}});
-  const rpc = rpcHelper(w);
+  const {worker: w, rpc, port} = spawnWorker(bootstrap, {app, workerCode});
   const posted = [];
-  w.on("message", m => { if (m?.type !== "__rpc") posted.push(m); });
+  port.onmessage = ({data}) => posted.push(data);
   const send = msg => w.postMessage(msg);
   const settle = () => new Promise(ok => setTimeout(ok, 15));
 
@@ -869,6 +865,90 @@ async function testMirrorLifecycleAndThrowResilience() {
     console.log("mirror lifecycle & throw resilience: PASS");
   } finally {
     await w.terminate();
+  }
+
+  // 3. compileStands skips signals/classes on non-part edits & narrow FROZEN_READS;
+  //    membership avoids full net refresh on track/via deletes and pure part moves;
+  //    edit-summary shares stored membership tables across stored {rules, compiled}.
+  {
+    const K = R.kit, E = WaffleEditSummary;
+    const S2 = buildProject();
+    const {project: p2, board: b2, defs: d2} = S2;
+    p2.signals.signals.push({id: "sig-keep", name: "KEEP_SIG", kind: "single", legs: [{nets: ["SIG"]}]});
+    const r1 = b2.items.find(i => i.id === "p-r1");
+    const uPcb = {id: "p-u-pcb", kind: "part", def: "std-r", ref: "U_PCB", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "GND"}, parameters: {MaxW: "0.35 mm"}};
+    b2.items.push(uPcb);
+    PR.edit(p2, book => {
+      const wBase = book.list.find(r => r.type === "width");
+      book.list.push(
+        {...structuredClone(wBase), id: "w-sig-keep", name: "w-sig-keep", priority: 1, scope: Q.selector("signal", "KEEP_SIG"), min: 0.15, preferred: 0.2, max: 1},
+        {...structuredClone(wBase), id: "w-pol-keep", name: "w-pol-keep", priority: 1, scope: {languageVersion: 1, source: 'track where polarity = "+"'}, min: 0.15, preferred: 0.2, max: 1},
+        {...structuredClone(wBase), id: "w-ref-u", name: "w-ref-u", priority: 1, scope: WaffleDesignQuery.bind("track where width < U_PCB.MaxW", WaffleDesignQuery.context(p2, b2)).record, min: 0.15, preferred: 0.2, max: 1}
+      );
+    });
+    U.reset(); U.touch(p2); U.sync(p2);
+    const c0 = R.compiled(b2, {defs: d2, project: p2});
+    const origSignals = WaffleSignals, origCC = WaffleComponentClasses;
+    let envCalls = 0, ccCalls = 0;
+    WaffleSignals = {...origSignals, scopeEnv(...a) { envCalls++; return origSignals.scopeEnv.apply(this, a); }};
+    WaffleComponentClasses = {...origCC, map(...a) { ccCalls++; return origCC.map.apply(this, a); }};
+    try {
+      const trk = b2.items.find(i => i.id === "trk-sig");
+      trk.points = [[5, 7], [20, 7]];
+      U.touch(p2); U.sync(p2);
+      const c1 = R.compiled(b2, {defs: d2, project: p2});
+      assert.equal(c1, c0, "non-part edit keeps compiled rules across signal, polarity, and item-scalar scopes");
+      assert.deepEqual([envCalls, ccCalls], [0, 0], "compileStands skips signalsOf and classesOf when no part changed");
+
+      uPcb.parameters = {...uPcb.parameters, MaxW: "0.25 mm"};
+      U.touch(p2); U.sync(p2);
+      const c2 = R.compiled(b2, {defs: d2, project: p2});
+      assert.notEqual(c2, c1, "editing referenced item U_PCB invalidates scalar-reference compile");
+    } finally {
+      WaffleSignals = origSignals;
+      WaffleComponentClasses = origCC;
+    }
+
+    // membership: no full net refresh on track deletion or pure part x/y move; digest memoized.
+    const table = K.membership(["clearance", "width"], {boxes: true});
+    let comp = R.compiled(b2, {defs: d2, project: p2}), netCalls = 0;
+    const counted = () => ({...comp, members: types => { const m = comp.members(types); return {...m, net: n => { netCalls++; return m.net(n); }}; }});
+    table.update(b2, counted(), null);
+    const fullDig = table.digest(), setsDig = table.digest("sets");
+    assert.equal(table.digest(), fullDig); assert.equal(table.digest("sets"), setsDig);
+    netCalls = 0;
+    const doomed = b2.items.find(i => i.id === "trk-dp");
+    b2.items.splice(b2.items.indexOf(doomed), 1);
+    table.update(b2, counted(), {ids: new Set([doomed.id]), items: new Map()});
+    assert.equal(netCalls, 0, "deleting a track does not refresh all board nets");
+    r1.x += 2; r1.y -= 1;
+    table.update(b2, counted(), {ids: new Set([r1.id]), items: new Map([[r1.id, r1]])});
+    assert.equal(netCalls, 0, "pure part move does not refresh all board nets");
+    r1.pinNets = {...r1.pinNets, "1": "VCC"};
+    table.update(b2, counted(), {ids: new Set([r1.id]), items: new Map([[r1.id, r1]])});
+    assert.ok(netCalls > 1, "part pinNets change refreshes nets");
+    const c1Item = b2.items.find(i => i.id === "p-c1");
+    b2.items.splice(b2.items.indexOf(c1Item), 1);
+    netCalls = 0;
+    table.update(b2, counted(), {ids: new Set([c1Item.id]), items: new Map()});
+    assert.ok(netCalls > 1, "deleting a part refreshes nets");
+
+    // edit-summary: stored {rules, compiled} shares one membership table with bare scope(types).
+    U.reset(); U.touch(p2); U.sync(p2);
+    E.reset(b2);
+    const cur0 = E.cursor(b2, {project: p2});
+    b2.items.find(i => i.id === "trk-pwr").width = 0.31;
+    U.touch(p2); U.sync(p2);
+    const sum = E.of(b2, cur0, {defs: d2, project: p2});
+    const stored = R.stored(b2, p2);
+    const su0 = E.stats().scopeUpdates;
+    const a0 = sum.scope(["clearance", "width"]);
+    const a1 = sum.scope(["clearance", "width"], {rules: stored});
+    const a2 = sum.scope(["clearance", "width"], {rules: stored, compiled: comp});
+    assert.equal(E.stats().scopeUpdates - su0, 1, "stored {rules} and {rules, compiled} share one membership table");
+    assert.equal(a1, a0); assert.equal(a2, a0);
+    sum.scope(["clearance", "width"], {rules: structuredClone(stored)});
+    assert.equal(E.stats().scopeUpdates - su0, 2, "distinct custom rules object uses separate |given table");
   }
 }
 

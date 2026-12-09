@@ -331,12 +331,12 @@ globalThis.WaffleEditSummary = (() => {
         } catch { return null; }
       },
       scope(types, o) {
-        const key = typesKey(types, o);
+        const key = typesKey(types, doc, project, o);
         if (!scopes.has(key)) scopes.set(key, scopeAnswer(summary, store, doc, project, defs, [...types], before, stamp, o));
         return scopes.get(key);
       },
       touched(types, o) {
-        const key = typesKey(types, o);
+        const key = typesKey(types, doc, project, o);
         if (!touched.has(key)) touched.set(key, touchedBy(summary, summary.scope(types, o), doc, side, store, project));
         return touched.get(key);
       }
@@ -353,7 +353,8 @@ globalThis.WaffleEditSummary = (() => {
   // S.scope(types, {rules}) reads a rule set the consumer holds in place of the stored one (as
   // WaffleRules.compiled's own option); such a consumer has a table of its own.
   const tables = new WeakMap(), RING = 32;
-  const typesKey = (types, o) => [...types].sort().join(",") + (o?.rules || o?.compiled ? "|given" : "");
+  const isGiven = (doc, project, o) => o?.rules ? o.rules !== G.WaffleRules?.stored?.(doc, project) : !!o?.compiled;
+  const typesKey = (types, doc, project, o) => [...types].sort().join(",") + (isGiven(doc, project, o) ? "|given" : "");
   const everything = why => ({all: true, why, nets: new Set(), components: new Set(), ids: new Set(), boxes: []});
   function scopeAnswer(S, store, doc, project, defs, types, before, stamp, o) {
     const K = G.WaffleRules?.kit;
@@ -365,13 +366,13 @@ globalThis.WaffleEditSummary = (() => {
     if (!byStore) tables.set(doc, byStore = new WeakMap());
     let byDoc = byStore.get(store);
     if (!byDoc) byStore.set(store, byDoc = new Map());
-    const key = typesKey(types, o);
+    const given = isGiven(doc, project, o), key = typesKey(types, doc, project, o);
     let T = byDoc.get(key);
     if (!T || T.store !== store || T.project !== project) byDoc.set(key, T = {store, project, table: K.membership(types, {boxes: true}), seq: null, stamp: null, ring: [], dropped: -1});
     // Bring the table to this position.
     if (T.seq !== S.to || T.stamp !== (stamp?.text ?? null) || !stamp) {
       let compiled, changes = null;
-      try { compiled = o?.compiled ?? S.compiled(o?.rules ? {rules: o.rules} : undefined); } catch { compiled = null; }
+      try { compiled = o?.compiled ?? S.compiled(given && o?.rules ? {rules: o.rules} : undefined); } catch { compiled = null; }
       // Only this board's items changed since the table's last step: the journal names them.
       if (T.seq != null && stamp && T.stamp === stamp.text) {
         let ch = null;

@@ -3257,7 +3257,7 @@ globalThis.WafflePolygonPour=(()=>{
   function compiledFor(doc,defs,options){
     const R=globalThis.WaffleRules,held=rulesHeld(doc,options);
     if(!held)return R.compiled(doc,{rules:pourRules(doc,options),defs,project:options?.project});
-    if(!held.compiled||held.defs!==defs){held.compiled=null;held.connect=null;held.scopeDigest=null;held.scopeSets=null;held.text=null;held.defs=defs;held.compiled=R.compiled(doc,{rules:held.set,defs,project:options.project});}
+    if(!held.compiled||held.defs!==defs){held.compiled=null;held.connect=null;held.scopeTable=null;held.scopeDigest=null;held.scopeSets=null;held.text=null;held.defs=defs;held.compiled=R.compiled(doc,{rules:held.set,defs,project:options.project});}
     return held.compiled;
   }
   const scopeTypes=["clearance","polygonConnect","width"],copperRuleTypes=new Set(scopeTypes);
@@ -3275,12 +3275,34 @@ globalThis.WafflePolygonPour=(()=>{
     let answer;
     try{answer=table.update(doc,scopeRules(doc,defs,project,options),changes);}catch{return null;}
     const held=rulesHeld(doc,options);
-    if(held){held.scopeDigest=table.digest?.()||"";held.scopeSets=table.digest?.("sets")||"";}
+    if(held){held.scopeTable=table;held.scopeDigest=null;held.scopeSets=null;}
     if(answer.all||!changes?.ids)return null;
+    const hasNets=answer.nets.size>0,hasComps=answer.components.size>0,hasIds=answer.ids.size>0,hasBoxes=answer.boxes.length>0;
+    if(!hasNets&&!hasComps&&!hasIds&&!hasBoxes)return [];
     const out=[];
-    if(answer.nets.size||answer.components.size||answer.ids.size||answer.boxes.length)for(const item of doc.items||[]){
+    if(!hasNets&&!hasComps&&!hasBoxes){
+      if(options?.position){for(const id of answer.ids)if(!changes.ids.has(id)&&options.position(id)!=null)out.push(id);return out;}
+      if(options?.byId){for(const id of answer.ids)if(!changes.ids.has(id)&&options.byId.has(id))out.push(id);return out;}
+      for(const item of doc.items||[])if(!changes.ids.has(item.id)&&answer.ids.has(item.id))out.push(item.id);
+      return out;
+    }
+    if(!hasBoxes){
+      for(const item of doc.items||[])if(!changes.ids.has(item.id)&&table.touches(answer,item))out.push(item.id);
+      return out;
+    }
+    const mirrored=options?.mirrorSignatures??mirrorBoards.get(doc)??null;
+    const rows=options?.rows;
+    let rowMap=rows?.byItem;
+    if(rows&&!rowMap){rowMap=new Map();for(let k=0;k<rows.items.length;k++)rowMap.set(rows.items[k],4*k);rows.byItem=rowMap;}
+    const itemBoxes=options?.itemBoxes||(options?.tileState?(options.tileState.itemBoxes??=new Map()):null);
+    const tmpBox=rows?[0,0,0,0]:null;
+    for(const item of doc.items||[]){
       if(changes.ids.has(item.id))continue;
-      if(table.touches(answer,item,answer.boxes.length?itemBox(item,defs):undefined))out.push(item.id);
+      let box=mirrored?.get(item)?.box;
+      if(!box&&rowMap){const off=rowMap.get(item);if(off!==undefined){const rb=rows.boxes;tmpBox[0]=rb[off];tmpBox[1]=rb[off+1];tmpBox[2]=rb[off+2];tmpBox[3]=rb[off+3];box=tmpBox;}}
+      if(!box&&itemBoxes){box=itemBoxes.get(item.id);if(!box){box=itemBox(item,defs);itemBoxes.set(item.id,box);}}
+      if(!box)box=itemBox(item,defs);
+      if(table.touches(answer,item,box))out.push(item.id);
     }
     return out;
   }
@@ -3301,13 +3323,13 @@ globalThis.WafflePolygonPour=(()=>{
   function scopeDigest(doc,defs,options,setsOnly){
     const key=setsOnly?"scopeSets":"scopeDigest",held=rulesHeld(doc,options);
     if(held?.[key]!=null)return held[key];
+    if(held?.scopeTable){try{return (held[key]=held.scopeTable.digest?.(setsOnly?"sets":undefined)||"");}catch{return null;}}
     const table=scopeTable();if(!table||!globalThis.WaffleRules?.compiled)return null;
     try{
       table.update(doc,options?.connect?.compiled||compiledFor(doc,defs,options),null);
       if(!held)return table.digest?.(setsOnly?"sets":undefined)||"";
-      held.scopeDigest=table.digest?.()||"";
-      held.scopeSets=table.digest?.("sets")||"";
-      return held[key];
+      held.scopeTable=table;
+      return (held[key]=table.digest?.(setsOnly?"sets":undefined)||"");
     }catch{return null;}
   }
   function scopeDependencies(hash,doc,rules,options,defs,setsOnly){
@@ -3398,31 +3420,11 @@ globalThis.WafflePolygonPour=(()=>{
   // clearanceFor(doc, polygon, options)(net, kind, item, parent, at, core, radius): the gap the
   // polygon keeps from an object; .holeCell(net, item, parent, at, core, radius): the Clearance
   // rule's Polygon-Hole cell for a drilled object's barrel, or null where no rule authors one.
-  function clearanceFor(doc,poly,options){
-    return Object.assign(clearanceGapFor(doc,poly,options),{holeCell:holeCellFor(doc,poly,options)});
-  }
   // As rules.js clearanceLimit and Altium: a hole keeps a clearance of its own only where the
   // winning rule names the Hole cell (Altium has no Hole object before AD20, and its single-value
   // rules never put a barrel farther out than its land). The polygon's own clearance (a KiCad zone's)
   // replaces the rule's gaps, not its hole cell: KiCad keeps hole_clearance from zones as well.
   const noHoleCell=()=>null;
-  function holeCellFor(doc,poly,options){
-    if(finite(options.clearance)||typeof options.clearanceFor==="function")return noHoleCell;
-    const rules=pourRules(doc,options),R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
-    if(!K?.clearanceLimit)return noHoleCell;
-    // A polygon with its own clearance reads the rules the connect context compiled, if any.
-    const defs=options.defs??rulesHeld(doc,options)?.defs;
-    const compiled=options.connect?.compiled||(poly.clearance==null&&(!rules||rules.version===1||native)&&compiledFor(doc,defs,options));
-    const list=compiled?.clearanceReady?compiled.byType.clearance:[],cell=K.clearKey("poly","hole");
-    if(!list.some(r=>own(r.objects,cell)))return noHoleCell;
-    const subject=K.copperSubject(options.owner||poly,null,"polygon");
-    return (net,item,parent,at,core,radius=0)=>{
-      const other=K.copperSubject(item||{kind:"pad",layer:poly.layer,net},parent,item?.kind||"pad",at);
-      other.ck="hole";other.net=net;
-      if(core?.length)Object.assign(other,K.feature({},core,radius));
-      return K.clearanceLimit(compiled.clearanceRule(subject,other),"poly","hole");
-    };
-  }
   // The board's pours by id: once a job (with the rule set it holds, which is the job's), not once a pour.
   function pourOwners(doc,options){
     const held=rulesHeld(doc,options);
@@ -3431,38 +3433,49 @@ globalThis.WafflePolygonPour=(()=>{
     if(held)held.owners=owners;
     return owners;
   }
-  function clearanceGapFor(doc,poly,options){
-    if(finite(options.clearance))return ()=>options.clearance;
-    if(poly.clearance!=null)return ()=>poly.clearance;
-    if(typeof options.clearanceFor==="function")return (net,kind)=>{const v=options.clearanceFor(net,poly.net,poly,kind);return finite(v)?v:.2;};
-    const rules=pourRules(doc,options);
-    const R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
-    const defs=options.defs??rulesHeld(doc,options)?.defs;
-    const compiled=options.connect?.compiled||(K&&(!rules||rules.version===1||native)&&compiledFor(doc,defs,options));
-    if(!compiled?.clearanceReady&&!native){
-      const base=ruleValue(rules,poly.net)??.2;
-      return net=>Math.max(base,ruleValue(rules,net)??base);
+  function clearanceFor(doc,poly,options){
+    if(finite(options.clearance))return Object.assign(()=>options.clearance,{holeCell:noHoleCell});
+    if(typeof options.clearanceFor==="function"){
+      const fn=(net,kind)=>{const v=options.clearanceFor(net,poly.net,poly,kind);return finite(v)?v:.2;};
+      return Object.assign(fn,{holeCell:noHoleCell});
     }
+    const rules=pourRules(doc,options),R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
+    const defs=options.defs??rulesHeld(doc,options)?.defs;
+    const compiled=options.connect?.compiled||(K&&poly.clearance==null&&(!rules||rules.version===1||native)&&compiledFor(doc,defs,options));
     const list=compiled?.clearanceReady?compiled.byType.clearance:[];
-    if(!list.length)return ()=>.2;
-    const subject=K.copperSubject(options.owner||poly,null,"polygon");
+    const cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!(K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
+    const subject=hasHoleCell||poly.clearance==null&&list.length>0?K.copperSubject(options.owner||poly,null,"polygon"):null;
     let owners;
-    const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
-    return (net,kind,item,parent,at,core,radius=0)=>{
-      if(unscoped)return K.clearanceGap(unscoped,"poly",kind);
-      const ck=kind||"track";
-      if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
-      if(!item&&ck==="poly")item={kind:"polygon",layer:poly.layer,net};
-      const physicalKind=ck==="poly"?"polygon":ck==="hole"?item?.kind||"pad":ck==="th"||ck==="smd"?"pad":ck;
-      const other=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at);
-      other.ck=ck;
-      other.net=net;
-      if(ck==="via"&&item&&(item.stackMode&&item.stackMode!=="simple"||item.backdrill||item.shape&&item.shape!=="round"))other.span=subject.span;
-      if(core?.length)Object.assign(other,K.feature({},core,radius));
-      const rule=compiled.clearanceRule(subject,other);
-      // A polygon still cuts around mechanical holes using its normal gap when no hole cell is authored.
-      return rule?K.clearanceGap(rule,"poly",ck):.2;
+    const otherSub=(ck,net,item,parent,at,core,radius,physicalKind)=>{
+      const o=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at);
+      o.ck=ck;o.net=net;
+      if(core?.length)Object.assign(o,K.feature({},core,radius));
+      return o;
     };
+    const holeCell=hasHoleCell?(net,item,parent,at,core,radius=0)=>
+      K.clearanceLimit(compiled.clearanceRule(subject,otherSub("hole",net,item,parent,at,core,radius,item?.kind||"pad")),"poly","hole"):noHoleCell;
+    let gapFn;
+    if(poly.clearance!=null)gapFn=()=>poly.clearance;
+    else if(!compiled?.clearanceReady&&!native){
+      const base=ruleValue(rules,poly.net)??.2;
+      gapFn=net=>Math.max(base,ruleValue(rules,net)??base);
+    }else if(!list.length)gapFn=()=>.2;
+    else{
+      const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
+      gapFn=(net,kind,item,parent,at,core,radius=0)=>{
+        if(unscoped)return K.clearanceGap(unscoped,"poly",kind);
+        const ck=kind||"track";
+        if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
+        if(!item&&ck==="poly")item={kind:"polygon",layer:poly.layer,net};
+        const physicalKind=ck==="poly"?"polygon":ck==="hole"?item?.kind||"pad":ck==="th"||ck==="smd"?"pad":ck;
+        const other=otherSub(ck,net,item,parent,at,core,radius,physicalKind);
+        if(ck==="via"&&item&&(item.stackMode&&item.stackMode!=="simple"||item.backdrill||item.shape&&item.shape!=="round"))other.span=subject.span;
+        const rule=compiled.clearanceRule(subject,other);
+        // A polygon still cuts around mechanical holes using its normal gap when no hole cell is authored.
+        return rule?K.clearanceGap(rule,"poly",ck):.2;
+      };
+    }
+    return Object.assign(gapFn,{holeCell});
   }
 
   // Some legacy, read-only artwork has no editable polygon to repour. Cut the
@@ -3850,9 +3863,15 @@ globalThis.WafflePolygonPour=(()=>{
     if(!options.area?.sessions||options.keyed||options.items||options.frame||options.traceClearance||
       typeof options.clearanceFor==="function")return null;
     const rules=pourRules(doc,options),held=rulesHeld(doc,options);
-    if(!options.area.narrowed&&hasScopedCopper(rules))return null;
-    const board=held?(held.boardKey??=JSON.stringify([doc.outline,doc.stackup])):JSON.stringify([doc.outline,doc.stackup]);
-    return board+"\0"+JSON.stringify([options.clearance,options.arcs===false,P]);
+    const scoped=held?(held.scopedCopper??=hasScopedCopper(rules)):hasScopedCopper(rules);
+    if(!options.area.narrowed&&scoped)return null;
+    const h=fastHasher();
+    if(held){
+      if(!held.boardWords){const b=fastHasher();b.value(doc.outline);b.value(doc.stackup);held.boardWords=b.words();}
+      h.mix(held.boardWords[0]);h.mix(held.boardWords[1]);
+    }else{h.value(doc.outline);h.value(doc.stackup);}
+    h.value(options.clearance);h.value(options.arcs===false);h.value(P);
+    return h.hex();
   }
   // The copper rules as text, the other half of that key: made once for the pass that holds the set
   // (heldRules) and compared by every pour of it, not written out again for each.
@@ -8063,11 +8082,11 @@ globalThis.WafflePolygonPour=(()=>{
   // Repour All). Returns the regions without touching the document.
   function repourAll(doc,defs,options={}){
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
+    options=heldRules(doc,options);
     const result=runSync(repourSteps(doc,defs,options));
     // Signatures as they will read once these regions are stored.
     const pours=[...(doc.pcbDrawing?.pours||[]).filter(r=>r.polygon==null),...result.regions];
-    const sigOpts={...options,rules:pourRules(doc,options)};
-    result.signatures=drain(regionSignatureSteps(drain(polygonBasisSteps(doc,defs,sigOpts)),pours));
+    result.signatures=drain(regionSignatureSteps(drain(polygonBasisSteps(doc,defs,options)),pours));
     return result;
   }
   // ------------------------------------------------------------ parallel repour
@@ -9102,7 +9121,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const since=st.seq!=null&&st.rows?J.recordedChanges(doc,st.seq,4096):null;
     const ids=since?.ids?new Set(since.ids):null;
-    const touched=scopeTouched(st.table,doc,defs,project,ids?{ids,items:since.items}:null);
+    const touched=scopeTouched(st.table,doc,defs,project,ids?{ids,items:since.items}:null,{project,rows:st.rows});
     // A footprint of the project's library keeps its words (a change to the library is in the key).
     // One from anywhere else (a built-in part) can change without the journal knowing: read again.
     const area={basis:st.basis,footprints:new Map(st.footprints),stats:st.stats};
@@ -10657,7 +10676,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(keyedItem(i))prints.set(i.id,printOf(i,defs));
       if(options.slices&&++scanned%DIFF_CHUNK===0)yield;
     }
-    const list=polygons(doc),specs=[],ord=[],earlier=[],rules=pourRules(doc,options),connectRules=hasConnectRules(rules),autoRules=hasConnectRules(rules,"auto"),byLayer=itemsByLayer(doc,defs);
+    options=heldRules(doc,options);
+    const rules=pourRules(doc,options);
+    options={...options,ruleReach:ruleReach(rules,options)};
+    const list=polygons(doc),specs=[],specById=new Map(),ord=[],earlier=[],connectRules=hasConnectRules(rules),autoRules=hasConnectRules(rules,"auto"),byLayer=itemsByLayer(doc,defs);
     const variable=list.some(p=>variableConnections(settings(p),connectRules));
     const auto=list.some(p=>autoConnections(settings(p),autoRules));
     const connect=list.length?connectContext(doc,defs,options):null;
@@ -10672,11 +10694,22 @@ globalThis.WafflePolygonPour=(()=>{
       const job=yield* prepareSteps(doc,defs,p,{...options,connect,keyed:true,arcs:false,poured:[],earlier:earlier.slice(),slices:options.slices,byLayer});
       earlier.push({...p,polygon:p.id});
       if(!job.task)continue;
-      const before=specs.filter(x=>job.earlier.some(e=>e.id===x.id)).map(x=>x.TS/x.S);
-      specs.push(tileSpec(job,Math.max(0,...before)));ord.push(p.id);
+      let maxRatio=0;
+      for(const e of job.earlier){const s=specById.get(e.id);if(s&&s.TS/s.S>maxRatio)maxRatio=s.TS/s.S;}
+      const spec=tileSpec(job,maxRatio);
+      specs.push(spec);specById.set(p.id,spec);ord.push(p.id);
       if(options.slices)yield;
     }
     return {specs,ord,prints,variable,auto,connect,byPolygon:new Map(list.map(p=>[p.id,p]))};
+  }
+  function anchorIds(cx){
+    try{
+      const m=cx?.compiled?.members?.(scopeTypes);
+      if(!m||(!m.distances.length&&!m.objectAnchors.length))return null;
+      const ids=new Set(m.objectAnchors);
+      for(const d of m.distances)ids.add(d.anchor);
+      return ids;
+    }catch{return null;}
   }
   // The items that changed since the sessions were last told, and the diff for each session.
   function tileDiff(doc,defs,st,options,only,itemsById){const g=tileDiffSteps(doc,defs,st,options,only,false,itemsById);let r=g.next();while(!r.done)r=g.next();return r.value;}
@@ -10729,15 +10762,7 @@ globalThis.WafflePolygonPour=(()=>{
     // The connect context of this revision (a drag sends many diffs within one revision).
     const rev=live.host?.revision?.();
     const baseConnect=options.tileEdit?.baseConnect;
-    const anchorIds=cx=>{
-      try{
-        const m=cx?.compiled?.members?.(scopeTypes);
-        if(!m||(!m.distances.length&&!m.objectAnchors.length))return null;
-        const ids=new Set(m.objectAnchors);
-        for(const d of m.distances)ids.add(d.anchor);
-        return ids;
-      }catch{return null;}
-    };
+    options=heldRules(doc,options);
     if(changed.length&&!baseConnect&&!(st.connect&&st.connect.doc===doc&&st.connect.rev===rev&&rev!=null&&st.connect.defs===defs&&!(st.connect.anchors&&changed.some(i=>st.connect.anchors.has(i.id))))){
       const cx=connectContext(doc,defs,options);
       st.connect={doc,rev,defs,cx,anchors:anchorIds(cx)};
@@ -11007,12 +11032,26 @@ globalThis.WafflePolygonPour=(()=>{
   // Reuse a warm tile session solely for an ordinary committed geometry change.
   // The exact board mirror still owns connectivity, stored copper and outputs.
   const mirrorMoveFields={part:new Set(["x","y","angle"]),via:new Set(["x","y"]),track:new Set(["points"])};
+  function sameObj(a,b,skip){
+    let n=0;
+    for(const k of Object.keys(a)){if(skip?.has(k)||a[k]===undefined)continue;n++;if(!own(b,k)||!sameJsonValue(a[k],b[k]))return false;}
+    for(const k of Object.keys(b))if(!(skip?.has(k)||b[k]===undefined))n--;
+    return n===0;
+  }
+  function sameJsonValue(a,b){
+    if(a===b)return true;
+    if(a==null||b==null||typeof a!==typeof b)return false;
+    if(typeof a!=="object")return Number.isNaN(a)&&Number.isNaN(b);
+    if(Array.isArray(a)){
+      if(!Array.isArray(b)||a.length!==b.length)return false;
+      for(let i=0;i<a.length;i++)if(!sameJsonValue(a[i],b[i]))return false;
+      return true;
+    }
+    return !Array.isArray(b)&&sameObj(a,b);
+  }
   function onlyMirrorMove(before,after){
     const fields=mirrorMoveFields[before.kind];
-    if(!fields||before.kind!==after.kind||before.kind==="track"&&
-        (before.points?.length>64||after.points?.length>64))return false;
-    const unchanged=row=>Object.keys(row).filter(k=>!fields.has(k)).sort().map(k=>[k,row[k]]);
-    return JSON.stringify(unchanged(before))===JSON.stringify(unchanged(after));
+    return !!fields&&before.kind===after.kind&&(before.kind!=="track"||!(before.points?.length>64||after.points?.length>64))&&sameObj(before,after,fields);
   }
   function forgetTilePreview(){
     tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
@@ -11077,8 +11116,10 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const seqNow=J?.recordedChanges?.(doc)?.seq??J?.changed?.(doc)?.seq;
       const scopeChanges=st.scopesAt===st.at?changes:J?.recordedChanges?.(doc,st.scopesAt,64);
-      const touched=scopeChanges?.ids?scopeTouched(st.scopes,doc,st.defs,project,scopeChanges):null;
-      const compiledNow=touched?.length?scopeRules(doc,st.defs,project):null;
+      if(scopeChanges?.ids&&st.itemBoxes)for(const id of scopeChanges.ids)st.itemBoxes.delete(id);
+      const previewOpts=heldRules(doc,{project,tileState:st});
+      const touched=scopeChanges?.ids?scopeTouched(st.scopes,doc,st.defs,project,scopeChanges,previewOpts):null;
+      const compiledNow=touched?.length?scopeRules(doc,st.defs,project,previewOpts):null;
       const bad=id=>!isKeyedTileItem(st,doc,id)&&!(st.byPolygon.has(id)&&compiledNow&&st.polyMasks?.get(id)!=null&&pourRuleMask(compiledNow,st.byPolygon.get(id))===st.polyMasks.get(id));
       if(!touched||touched.some(bad)){
         forgetTilePreview();
@@ -11152,7 +11193,19 @@ globalThis.WafflePolygonPour=(()=>{
       // The quick pass starts after the edit frame. Unknown changes are verified in idle slices.
       const t0=now();let d,tScan=0;
       // Added parts and vias are not in the session's connect context: a structural edit reads this revision's.
-      if(only)d=tileDiff(doc,defs,st,record?.mirror?{...options,tileEdit:record.structural||force||st.rescopeConnect?{byPolygon:st.byPolygon,force}:st}:options,only,force?null:record?.changes.items);
+      let diffOpts=options;
+      if(only&&record?.mirror){
+        const opts=heldRules(doc,options);
+        let reuseBase=false;
+        if(!record.structural&&!force&&st.baseConnect&&st.defs===defs){
+          const anchors=st.baseAnchors??=anchorIds(st.baseConnect);
+          let hit=false;
+          if(anchors)for(const id of only)if(anchors.has(id)){hit=true;break;}
+          if(!hit&&st.baseConnect.compiled===scopeRules(doc,defs,options.project,opts))reuseBase=true;
+        }
+        diffOpts={...opts,tileEdit:reuseBase?st:{byPolygon:st.byPolygon,force}};
+      }
+      if(only)d=tileDiff(doc,defs,st,diffOpts,only,force?null:record?.changes.items);
       else if(quick){const g=tileDiffSteps(doc,defs,st,options,null,true);let r=g.next();while(!r.done)r=g.next();d=r.value;tScan=now()-t0;}
       else{
         const g=tileDiffSteps(doc,defs,st,options,null,false);let r;

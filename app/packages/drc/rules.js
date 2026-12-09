@@ -1113,28 +1113,53 @@ globalThis.WaffleRules = (() => {
   // each library and project it was asked with (a caller without a project reads the board's own rules).
   // A drag moves objects the journal has not recorded: a compile stands through it, and one made during
   // it is kept, only when no scope reads what a drag changes (dragProof).
-  const compiledAt=new WeakMap(),FROZEN_READS=/^(geometry|item|reference|measurement|definition|derived):/,KEPT_COMPILES=4;
+  const compiledAt=new WeakMap(),KEPT_COMPILES=4;
   const signalsOf=(board,project,o)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project,o)||null;}catch{return null;}};
   const classesOf=(board,project,o)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project,o)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  function frozenChanged(R,S,hasPart){
+    for(const k of R.dependencies||[]){
+      if(k.startsWith("geometry:")||k.startsWith("measurement:"))return true;
+      if(k.startsWith("definition:")){if(hasPart)return true;continue;}
+      if(k.startsWith("item:")){const at=k.lastIndexOf("/");if(at<0||S.objects.has(k.slice(at+1)))return true;continue;}
+      if(k.startsWith("reference:")){
+        const id=k.slice(10);
+        if(id.startsWith('["item",')){
+          let itemId=null;try{itemId=JSON.parse(id)[2];}catch{}
+          if(!itemId||S.objects.has(itemId))return true;
+        }else if(S.objects.has(id))return true;
+      }
+    }
+    return false;
+  }
+  const sameMapSets=(a,b)=>{
+    if(a===b)return true;
+    if(!a||!b||a.size!==b.size)return false;
+    for(const [k,sa] of a){const sb=b.get(k);if(!sb||sa.size!==sb.size)return false;for(const x of sa)if(!sb.has(x))return false;}
+    return true;
+  };
   function compileStands(old,S,board,project,options){
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
-    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
-    if(S.objects.size&&[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
     // A part that came, went, or changed its designator, definition or pins rebinds what names it
     // (component classes, signals, a designator two parts shared).
+    let hasPart=false;
     for(const x of S.objects.values()){
       const was=x.was?.kind==="part"?x.was.item:null,now=x.now?.kind==="part"?x.now.item:null;
       if(!was&&!now)continue;
+      hasPart=true;
       if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
     }
-    if(signalsOf(board,project,options)!==(R.signals||null))return false;
-    if(read.usesParts){
-      if(classesOf(board,project,options)!==old.classes)return false;
-      for(const x of S.objects.values())
-        if((x.was?.kind==="part"||x.now?.kind==="part")&&partFacts(x.was?.item)!==partFacts(x.now?.item))return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
+    if(S.objects.size&&frozenChanged(R,S,hasPart))return false;
+    if(hasPart){
+      if(signalsOf(board,project,options)!==(R.signals||null))return false;
+      if(read.usesParts){
+        if(classesOf(board,project,options)!==old.classes)return false;
+        for(const x of S.objects.values())
+          if((x.was?.kind==="part"||x.now?.kind==="part")&&partFacts(x.was?.item)!==partFacts(x.now?.item))return false;
+      }
     }
     if(read.bound)for(const x of S.objects.values())for(const side of [x.was,x.now]){
       if(side&&(read.anchors.has(side.id)||read.names.has(side.id)||read.names.has(side.item.ref)||read.names.has(side.item.name)))return false;
@@ -1147,9 +1172,11 @@ globalThis.WaffleRules = (() => {
   // object it is bound to or names, and the signal model and component classes are the ones it was made with.
   function dragProof(R,board,project,classes,options){
     const read=R.recheckBoardItems;
-    if(read.length||read.bound||[...(R.dependencies||[])].some(k=>FROZEN_READS.test(k)))return false;
+    if(read.length||read.bound)return false;
+    for(const k of R.dependencies||[])
+      if(k.startsWith("geometry:")||k.startsWith("item:")||k.startsWith("measurement:")||k.startsWith("definition:")||k.startsWith('reference:["item",'))return false;
     if(signalsOf(board,project,options)!==(R.signals||null))return false;
-    return !read.usesParts||classesOf(board,project,options)===classes;
+    return !read.usesParts||sameMapSets(classesOf(board,project,options),classes);
   }
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source,store=options.store,storeEnv=store?{store}:undefined;
@@ -4349,52 +4376,63 @@ globalThis.WaffleRules = (() => {
   function membership(types,options={}){
     types=[...types];
     let board=null,was=null,nets=new Set(),components=new Set(),netMarks=new Map(),componentMarks=new Map(),objectMarks=new Map(),
-      distances=new Map(),rooms=new Map(),anchorsKey="",itemMeta=null,netCounts=null,componentCounts=null;
+      distances=new Map(),rooms=new Map(),anchorsKey="",objectAnchorSet=null,itemMeta=null,netCounts=null,componentCounts=null,
+      wasSignals=null,wasClasses=null,digestFull=null,digestSets=null;
     const blank=()=>({all:false,nets:new Set(),components:new Set(),ids:new Set(),boxes:[]});
+    const partFactKey=p=>partFacts(p)+(p.net?"\u0001"+p.net:"");
+    // Non-parts store bare net strings (zero heap wrappers); parts store [ref, factKey, ...nets].
     const itemEntry=item=>{
       if(!item)return null;
-      const list=[];
-      if(item.net)list.push(item.net);
-      if(item.kind==="part")for(const n of Object.values(item.pinNets||{}))if(n)list.push(n);
-      const ref=item.kind==="part"&&item.ref||"";
-      return ref||list.length?{ref,nets:list}:null;
+      if(item.kind!=="part")return netCounts?(item.net||null):null;
+      if(!netCounts&&!item.ref)return null;
+      const out=[item.ref||"",netCounts?partFactKey(item):""];
+      if(netCounts){
+        if(item.net)out.push(item.net);
+        const pn=item.pinNets;
+        if(pn)for(const k in pn)if(own(pn,k)&&pn[k])out.push(pn[k]);
+      }
+      return out;
     };
     // Keep per-item net/ref counts when tracking named sets so deleted or renamed items prune cleanly from digest().
     const track=(id,item,fresh,refs,staleNets,staleRefs)=>{
       if(!itemMeta)return;
       const old=itemMeta.get(id);
       if(old){
-        if(old.ref){
-          const c=(componentCounts.get(old.ref)||0)-1;
-          if(c>0){componentCounts.set(old.ref,c);refs?.push(old.ref);}
-          else{componentCounts.delete(old.ref);staleRefs?.push(old.ref);}
-        }
-        for(const n of old.nets){
-          const c=(netCounts.get(n)||0)-1;
-          if(c>0)netCounts.set(n,c);
-          else{netCounts.delete(n);staleNets?.push(n);}
+        if(Array.isArray(old)){
+          if(componentCounts&&old[0]){
+            const ref=old[0],c=(componentCounts.get(ref)||0)-1;
+            if(c>0){componentCounts.set(ref,c);refs?.push(ref);}
+            else{componentCounts.delete(ref);staleRefs?.push(ref);}
+          }
+          if(netCounts)for(let i=2;i<old.length;i++){
+            const n=old[i],c=(netCounts.get(n)||0)-1;
+            if(c>0)netCounts.set(n,c);
+            else{netCounts.delete(n);staleNets?.push(n);}
+          }
+        }else if(netCounts){
+          const c=(netCounts.get(old)||0)-1;
+          if(c>0)netCounts.set(old,c);
+          else{netCounts.delete(old);staleNets?.push(old);}
         }
       }
       const next=itemEntry(item);
       if(!next){itemMeta.delete(id);return;}
       itemMeta.set(id,next);
-      if(next.ref){
-        componentCounts.set(next.ref,(componentCounts.get(next.ref)||0)+1);
-        components.add(next.ref);
-        refs?.push(next.ref);
-      }
-      for(const n of next.nets){
-        netCounts.set(n,(netCounts.get(n)||0)+1);
-        if(!nets.has(n)){nets.add(n);fresh?.push(n);}
-      }
-    };
-    const collect=(item,fresh)=>{
-      if(!item)return;
-      const net=n=>{if(n&&!nets.has(n)){nets.add(n);fresh?.push(n);}};
-      net(item.net);
-      if(item.kind==="part"){
-        if(item.ref)components.add(item.ref);
-        for(const n of Object.values(item.pinNets||{}))net(n);
+      if(Array.isArray(next)){
+        if(componentCounts&&next[0]){
+          const ref=next[0];
+          componentCounts.set(ref,(componentCounts.get(ref)||0)+1);
+          components.add(ref);
+          refs?.push(ref);
+        }
+        if(netCounts)for(let i=2;i<next.length;i++){
+          const n=next[i];
+          netCounts.set(n,(netCounts.get(n)||0)+1);
+          if(!nets.has(n)){nets.add(n);fresh?.push(n);}
+        }
+      }else if(netCounts){
+        netCounts.set(next,(netCounts.get(next)||0)+1);
+        if(!nets.has(next)){nets.add(next);fresh?.push(next);}
       }
     };
     const refresh=(names,marks,read,out)=>{
@@ -4495,7 +4533,7 @@ globalThis.WaffleRules = (() => {
     }
     function update(doc,compiled,changes){
       const first=doc!==board;
-      board=null;
+      board=null;digestFull=null;digestSets=null;
       const m=compiled?.members?.(types);
       if(!m)return {...blank(),all:true,why:"rules"};
       const out=blank();
@@ -4514,23 +4552,44 @@ globalThis.WaffleRules = (() => {
         }
       }
       // 2. What the scopes hold now.
-      if(first){nets=new Set();components=new Set();netMarks=new Map();componentMarks=new Map();objectMarks=new Map();distances=new Map();rooms=new Map();anchorsKey="";itemMeta=null;netCounts=null;componentCounts=null;}
+      if(first){nets=new Set();components=new Set();netMarks=new Map();componentMarks=new Map();objectMarks=new Map();distances=new Map();rooms=new Map();anchorsKey="";objectAnchorSet=null;itemMeta=null;netCounts=null;componentCounts=null;wasSignals=null;wasClasses=null;}
       const key=m.objectAnchors.join("\u0001");
+      if(first||key!==anchorsKey)objectAnchorSet=m.objectAnchors.length?new Set(m.objectAnchors):null;
       if(ids){
-        if(!itemMeta&&(m.nets||m.components)){
-          itemMeta=new Map();netCounts=new Map();componentCounts=new Map();
+        if(!m.nets){nets=new Set();netMarks=new Map();netCounts=null;}
+        if(!m.components){components=new Set();componentMarks=new Map();componentCounts=null;}
+        if(!m.nets&&!m.components)itemMeta=null;
+        else if(!itemMeta||(m.nets&&!netCounts)){
+          itemMeta=new Map();
+          netCounts=m.nets?new Map():null;
+          componentCounts=m.components?new Map():null;
+          if(m.nets){nets=new Set([""]);for(const name of m.netNames||[])nets.add(name);}
+          if(m.components)components=new Set();
           for(const item of doc.items||[])if(!ids.has(item.id))track(item.id,item);
+          if(m.nets)refresh(nets,netMarks,m.net,out.nets);
+          if(m.components)refresh(components,componentMarks,m.component,out.components);
+        }else if(m.components&&!componentCounts){
+          componentCounts=new Map();components=new Set();
+          for(const item of doc.items||[])if(!ids.has(item.id)&&item.kind==="part"&&item.ref){
+            componentCounts.set(item.ref,(componentCounts.get(item.ref)||0)+1);
+            components.add(item.ref);
+          }
+          refresh(components,componentMarks,m.component,out.components);
         }
         let part=false,anchor=false;
         const refs=[],fresh=[],staleRefs=[],staleNets=[];
+        const signalsChanged=compiled.signals!==wasSignals;
+        const classesChanged=compiled.classes!==wasClasses&&!sameMapSets(compiled.classes,wasClasses);
         for(const id of ids){
-          if(m.objectAnchors.includes(id))anchor=true;
+          if(objectAnchorSet?.has(id))anchor=true;
           const item=changes.items?.get(id);
+          const old=itemMeta?.get(id);
           track(id,item,fresh,refs,staleNets,staleRefs);
-          // A removed row no longer says what it was.
-          if(!item){part=true;objectMarks.delete(id);continue;}
-          if(!itemMeta)collect(item,fresh);
-          if(item.kind==="part"){part=true;if(!itemMeta&&item.ref)refs.push(item.ref);}
+          if(!item){if(Array.isArray(old))part=true;objectMarks.delete(id);continue;}
+          if(item.kind==="part"){
+            const next=itemMeta?.get(id);
+            if(!Array.isArray(old)||(m.nets&&old[1]!==next?.[1]))part=true;
+          }else if(Array.isArray(old))part=true;
           if(m.objects){const mark=m.object(item);if(mark)objectMarks.set(id,mark);else objectMarks.delete(id);}
         }
         if(staleRefs.length)for(const r of staleRefs)if(!componentCounts.has(r)){components.delete(r);componentMarks.delete(r);}
@@ -4545,7 +4604,7 @@ globalThis.WaffleRules = (() => {
         // A net that first appears on an edited object is marked; nothing unedited is on it. The
         // net itself is new to a scope about nets.
         if(m.nets)refresh(fresh,netMarks,m.net,m.netNames?out.nets:null);
-        if(m.nets&&ids.size&&(part||m.everyEdit))refresh(nets,netMarks,m.net,out.nets);
+        if(m.nets&&ids.size&&(part||m.everyEdit||signalsChanged||classesChanged))refresh(nets,netMarks,m.net,out.nets);
         // A comparison with another object's field follows that object.
         if(m.objects&&(anchor||key!==anchorsKey))for(const item of doc.items||[]){
           if(ids.has(item.id))continue;
@@ -4555,11 +4614,13 @@ globalThis.WaffleRules = (() => {
           out.ids.add(item.id);
         }
       }else{
-        nets=new Set([""]);components=new Set();
-        itemMeta=m.nets||m.components?new Map():null;netCounts=itemMeta&&new Map();componentCounts=itemMeta&&new Map();
-        for(const i of doc.items||[])if(itemMeta)track(i.id,i);else collect(i);
-        for(const name of m.netNames||[])nets.add(name);
-        if(m.nets)refresh(nets,netMarks,m.net,first?null:out.nets);else netMarks=new Map();
+        nets=m.nets?new Set([""]):new Set();components=new Set();
+        itemMeta=m.nets||m.components?new Map():null;netCounts=m.nets?new Map():null;componentCounts=m.components?new Map():null;
+        if(itemMeta)for(const i of doc.items||[])track(i.id,i);
+        if(m.nets){
+          for(const name of m.netNames||[])nets.add(name);
+          refresh(nets,netMarks,m.net,first?null:out.nets);
+        }else netMarks=new Map();
         if(m.components)refresh(components,componentMarks,m.component,first?null:out.components);else componentMarks=new Map();
         // A net or a designator that no object carries any more has nothing to name.
         for(const name of [...netMarks.keys()])if(!nets.has(name))netMarks.delete(name);
@@ -4603,7 +4664,7 @@ globalThis.WaffleRules = (() => {
       // A rule whose scope cannot be followed makes every change a change for every object.
       if(edited&&m.forced.length)everything("reads other objects",m.forced);
       if(out.boxes.length&&!options.boxes)everything("region");
-      board=doc;was=m;
+      board=doc;was=m;wasSignals=compiled.signals??null;wasClasses=compiled.classes??null;
       if(why)return {...blank(),all:true,why,...(rules&&{rules})};
       return out;
     }
@@ -4618,14 +4679,18 @@ globalThis.WaffleRules = (() => {
       return a.nets.has(item.net||"")||!!item.keepout&&a.nets.has("");
     }
     function digest(mode){
-      if(!was)return "";
       const all=mode!=="sets";
-      const text=JSON.stringify([was.rules.map(r=>r.json),was.base,[...netMarks].sort(),[...componentMarks].sort(),
-        ...(all?[[...objectMarks].sort(),[...distances.values()].map(d=>[d.key,d.anchor,d.box])]:[]),
-        [...rooms].map(([k,v])=>[k,v.json]).sort()]);
+      if(all?digestFull!==null:digestSets!==null)return all?digestFull:digestSets;
+      if(!was)return "";
+      const byKey=(a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0;
+      const text=JSON.stringify([was.rules.map(r=>r.json),was.base,[...netMarks].sort(byKey),[...componentMarks].sort(byKey),
+        ...(all?[[...objectMarks].sort(byKey),[...distances.values()].map(d=>[d.key,d.anchor,d.box])]:[]),
+        [...rooms].map(([k,v])=>[k,v.json]).sort(byKey)]);
       let h1=2166136261,h2=5381;
       for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}
-      return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")+"/"+text.length.toString(36);
+      const out=(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")+"/"+text.length.toString(36);
+      if(all)digestFull=out;else digestSets=out;
+      return out;
     }
     return {update,touches,digest};
   }

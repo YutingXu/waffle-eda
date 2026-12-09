@@ -314,10 +314,11 @@ globalThis.WaffleDesignQueryContext = (() => {
     function pathGroups() {
       if (paths) return paths;
       const store = G.WaffleSignals?.xsView?.(board,project,opts.store?{store:opts.store}:undefined) || board?.lengthTuning || {};
-      const components = new Map((board?.items || []).filter(i => i.kind === "part").map(i => [i.ref,i]));
+      let components = null;
       const nets = new Map(), classes = new Map(Object.entries(store.xSignalClasses || {}).map(([k,v])=>[k,new Set(v)]));
       for (const x of store.xSignals || []) {
         const members = x.nets?.length ? x.nets : [x.from,x.to].map(p=>{
+          if (!components) { components = new Map(); for (const i of board?.items || []) if (i.kind === "part") components.set(i.ref, i); }
           const comp = components.get(p?.ref);
           return own(comp?.pinNets,p?.pin) ? comp.pinNets[p.pin] : undefined;
         });
