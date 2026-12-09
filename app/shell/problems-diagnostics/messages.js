@@ -30,7 +30,7 @@ globalThis.WaffleMessages = (() => {
   const ROW_LIMIT = 5000;
   let store = [], panel = null, ui = null;
   const state = {ctx:null, title:"", rerun:null, options:null, classes:new Set(CLASSES), query:"", sort:{key:"no", dir:1}, selected:null,
-    view:"log", domain:null, fab:false, waived:false, expandedPairs:new Set(), selectedPair:null};
+    view:"log", domain:null, fab:false, waived:false, expandedPairs:new Set(), selectedPair:null, failedCheck:null};
   // The check groups Problems replaces, and the domain each one filters Problems to.
   const PROBLEM_GROUPS = {DRC:"layout", Compiler:"schematic", DFM:"layout", Insights:null};
   const K = () => globalThis.WaffleChecks;
@@ -67,13 +67,13 @@ globalThis.WaffleMessages = (() => {
   function clear(group, {replacement = false} = {}) {
     if (replacement) {
       state.ctx = state.rerun = state.options = state.onChoose = state.onActivate = null;
-      state.title = ""; state.actions = []; state.labels = null; state.detail = null; state.status = null;
+      state.title = ""; state.actions = []; state.labels = null; state.detail = null; state.status = null; state.failedCheck = null;
       state.selected = state.selectedKey = state.selectedPair = null;
       state.expandedPairs.clear();
       problemCache = {key:null, rows:[]};
     }
     if (group == null || group === state.detail) {
-      state.status = null;
+      state.status = null; state.failedCheck = null;
       if (state.detail) {state.actions = []; state.onActivate = null;}
     }
     store = group == null ? [] : store.filter(m => m.group !== group);
@@ -243,14 +243,50 @@ globalThis.WaffleMessages = (() => {
   // What the Problems view shows (not the row times): a check publish that leaves it unchanged (most of
   // them: a re-check that found the same) does not repaint the panel.
   const shownOf = rows => rows.map(m => [m.class, m.source, m.text, m.document, m.objectId, m.point?.join?.(",") ?? "", pairOf(m)?.key || ""].join("\u0001")).join("\u0002");
+  const STALE_DRC_STATUS = "Run DRC to check this revision."; // i18n-ignore: matches drc-view.js status string
+  const isFailedDetail = () => !!state.detail && !!state.status && state.status !== "Checking…" &&
+    state.status !== STALE_DRC_STATUS && !store.some(m => m.group === state.detail);
+  let hostBound = null, hostOff = [];
+  function listenHost() {
+    const h = globalThis.WaffleNavHost;
+    if (!h?.on || h === hostBound) return;
+    for (const off of hostOff) try {off?.();} catch {}
+    hostBound = h;
+    const onHost = () => {if (syncFailedStatus() && panel && !panel.hidden) render();};
+    hostOff = ["change", "document", "replace"].map(ev => h.on(ev, onHost)).filter(f => typeof f === "function");
+  }
+  function recordFailedCheck() {
+    const h = globalThis.WaffleNavHost;
+    if (!h || !isFailedDetail()) {state.failedCheck = null; return;}
+    state.failedCheck = {
+      host:h, project:h.project?.() || null, doc:h.doc?.() || null,
+      rev:h.authoredRevision?.() ?? h.revision?.() ?? null,
+      wasUnavailable:state.detail === "DRC" && globalThis.WaffleDRCView?.status?.() === "DRC unavailable"
+    };
+    listenHost();
+  }
+  function syncFailedStatus(fromCheckEvent = false) {
+    const fc = state.failedCheck;
+    if (!fc || !state.detail) {state.failedCheck = null; return false;}
+    const h = globalThis.WaffleNavHost;
+    const stale = !h || h !== fc.host || (h.project?.() || null) !== fc.project || (h.doc?.() || null) !== fc.doc ||
+      (h.authoredRevision?.() ?? h.revision?.() ?? null) !== fc.rev;
+    const recovered = fromCheckEvent && fc.wasUnavailable && state.detail === "DRC" &&
+      globalThis.WaffleDRCView?.status?.() === null && !globalThis.WaffleStartPage?.isOpen?.();
+    if (!stale && !recovered) return false;
+    state.failedCheck = null;
+    state.status = state.detail === "DRC" ? STALE_DRC_STATUS : null;
+    return true;
+  }
   function listenChecks() {
     if (liveOff || !K()) return;
     liveOff = K().on(() => {
+      const cleared = syncFailedStatus(true);
       if (!panel || panel.hidden || repaint || state.view !== "problems" && state.detail !== "DRC") return;
       const go = () => {
         repaint = 0;
         const rows = state.view === "problems" ? problemRows() : null;
-        if (ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList && shownOf(rows) !== painted) render();
+        if (cleared || ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList && shownOf(rows) !== painted) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });
@@ -581,7 +617,7 @@ globalThis.WaffleMessages = (() => {
     if (v !== "problems" && v !== "log") return;
     // An explicit tab choice returns to the shared list and leaves the task's rows in the store.
     if (state.detail) {
-      state.detail = state.status = state.rerun = state.options = state.onChoose = state.onActivate = null;
+      state.detail = state.status = state.failedCheck = state.rerun = state.options = state.onChoose = state.onActivate = null;
       state.title = ""; state.labels = null; state.actions = [];
     }
     state.view = v; state.selected = null; state.selectedPair = null;
@@ -708,8 +744,9 @@ globalThis.WaffleMessages = (() => {
     return tr;
   }
   function displayedStatus() {
+    syncFailedStatus();
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === "Run DRC to check this revision." && globalThis.WaffleDRCView?.status?.() === "Checking…") return "Checking…";
+      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && globalThis.WaffleDRCView?.status?.() === "Checking…") return "Checking…";
       return state.status;
     }
     return state.domain !== "schematic" && !state.fab ? globalThis.WaffleDRCView?.status?.() || null : null;
@@ -788,6 +825,7 @@ globalThis.WaffleMessages = (() => {
     else if (list?.length) state.view = "log";
     state.rerun = rerun; state.options = options; state.labels = {rerunLabel, rerunTitle, optionsLabel, optionsTitle}; state.actions = actions || []; state.onChoose = onChoose; state.onActivate = onActivate;
     set(group, list);
+    recordFailedCheck();
     if (typeof document === "undefined") return store;
     if (!panel) build();
     if (!preserve) panel.hidden = false;
@@ -808,6 +846,7 @@ globalThis.WaffleMessages = (() => {
   function update(group, list, {animate = true} = {}) {
     const reuseKeys = animate && panel && !panel.hidden && !state.query && globalThis.WaffleMotionUI?.enabled();
     set(group, list, undefined, reuseKeys);
+    if (group === state.detail && list?.length) state.failedCheck = null;
     if (state.selected != null && !viewList().some(m => m.no === state.selected)) state.selected = null;
     render(animate);
     return store;
@@ -848,7 +887,7 @@ globalThis.WaffleMessages = (() => {
     if (typeof document === "undefined") {state.view = view; return true;}
     if (!panel) build();
     if (view === "log" && state.detail && m.group !== state.detail) {
-      state.detail = state.status = state.rerun = state.options = state.onChoose = state.onActivate = null;
+      state.detail = state.status = state.failedCheck = state.rerun = state.options = state.onChoose = state.onActivate = null;
       state.title = ""; state.labels = null; state.actions = [];
     }
     if (state.view !== view) {state.view = view; ui.seen = null;}
