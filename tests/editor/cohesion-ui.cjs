@@ -116,7 +116,10 @@ async function run() {
     const panel = $(".pl-panel"), heads = () => [...panel.querySelectorAll("thead th")].map(th => th.textContent.replace(/ \(.*\)$/, ""));
     assert.equal(panel.querySelector("h2").textContent, "SCH List");
     assert.ok([...panel.querySelectorAll('[aria-label="Object kind"] option')].some(o => o.textContent === "Wires"));
-    assert.ok(heads().includes("Comment") && !heads().includes("Layer") && !heads().includes("Net"), heads().join(","));
+    // The sheet's own Net column (#334) replaces the board's: one Net heading, the schematic net.
+    assert.ok(heads().includes("Comment") && !heads().includes("Layer") && heads().filter(h => h === "Net").length === 1, heads().join(","));
+    const keys = globalThis.WafflePCBList.columns().map(f => f.key);
+    assert.ok(keys.includes("schNet") && !keys.includes("net"), keys.join(","));
     assert.ok(panel.querySelectorAll("tbody tr").length > 0 || globalThis.WafflePCBList.rows(H.doc(), H.defs()).length > 0);
     H.selectDocument(board().id);
     await until(() => panel.querySelector("h2").textContent === "PCB List", "PCB List title on the board");
