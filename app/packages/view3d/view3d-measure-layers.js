@@ -316,6 +316,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const out = [];
     const cross = (a, b, c) => (ring[2 * b] - ring[2 * a]) * (ring[2 * c + 1] - ring[2 * a + 1]) -
       (ring[2 * b + 1] - ring[2 * a + 1]) * (ring[2 * c] - ring[2 * a]);
+    const samePt = (u, v) => Math.abs(ring[2 * u] - ring[2 * v]) < 1e-10 && Math.abs(ring[2 * u + 1] - ring[2 * v + 1]) < 1e-10;
     const inTri = (p, a, b, c) => {
       const c1 = cross(a, b, p), c2 = cross(b, c, p), c3 = cross(c, a, p);
       return c1 >= -1e-10 && c2 >= -1e-10 && c3 >= -1e-10;
@@ -329,7 +330,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         let inside = false;
         for (let j = 0; j < idx.length; j++) {
           const p = idx[j];
-          if (p === a || p === b || p === c) continue;
+          if (p === a || p === b || p === c || samePt(p, a) || samePt(p, b) || samePt(p, c)) continue;
           if (inTri(p, a, b, c)) { inside = true; break; }
         }
         if (inside) continue;

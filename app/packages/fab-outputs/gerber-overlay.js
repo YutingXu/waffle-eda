@@ -329,9 +329,10 @@ globalThis.WaffleGerberOverlay = (() => {
   async function loadRawFiles(items) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
     if (!parser?.camUI) return [];
-    const { parsed } = await parser.camUI.parseCamItems(items);
-    if (parsed.length) setEntries(parsed);
-    return parsed;
+    const out = await parser.camUI.parseCamItems(items);
+    if (out.parsed.length) setEntries(out.parsed);
+    (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
+    return out.parsed;
   }
 
   async function loadFileList(fileList) {

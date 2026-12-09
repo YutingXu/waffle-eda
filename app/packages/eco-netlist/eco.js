@@ -59,7 +59,7 @@ globalThis.WaffleECO = (() => {
       if(i.kind==="part"){
         const seen=new Set();
         for(const [k,v] of Object.entries(i.pinNets||{})){if(v)onPad(v,i,k);seen.add(k);}
-        for(const p of A.resolveFootprint(defOf(i.def),i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net)onPad(p.net,i,k);}
+        for(const p of A.resolveFootprint(defOf(i.def),i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){onPad(p.net,i,k);seen.add(k);}}
       }else if(typeof i.net==="string"&&i.net)onCopper(i.net,i);
     }
   }

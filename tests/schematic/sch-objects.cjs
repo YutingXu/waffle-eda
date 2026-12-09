@@ -264,6 +264,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.ok(edits[0]?.includes(t.symbol) && edits[0]?.includes(t.wire), "Entry side edit reports moved wires in touched items");
 }
 function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
+  const fields = new Map();
   const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
     append(...xs) { this.children.push(...xs); }, add(o) { this.options.push(o); }, setAttribute(k, v) { this.attrs[k] = v; }});
   const oldOption = globalThis.Option;
@@ -273,10 +274,10 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
     WaffleSchObjectInspector.inspector(panel, sym,
       {project: () => proj, doc: () => sch, defs: () => defs, unit: () => "mm", info() {}, edit: fn => fn(), ...hostOverrides},
       {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
-        field: () => mkEl("input"), descend() {}, grid: 2.54});
+        field: (_s, label, _val, cb) => { fields.set(label, cb); return mkEl("input"); }, descend() {}, grid: 2.54});
   } finally { globalThis.Option = oldOption; }
   const walk = (n => { const out = []; const go = x => { out.push(x); (x.children || []).forEach(go); }; go(n); return out; })(panel);
-  return {panel, walk, buttons: walk.filter(n => n.tag === "button" && n.text !== "×")};
+  return {panel, walk, fields, buttons: walk.filter(n => n.tag === "button" && n.text !== "×")};
 }
 // Sheet symbol inspector: "Create child sheet" depends on child existence, not entries.
 {
@@ -419,20 +420,9 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
   };
   try {
     const hc = {id:"hc1", kind:"harnessconnector", x:0, y:0, w:10, h:10, side:"right", harnessType:"SPI", entries:[]};
-    const fields = new Map();
-    const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
-      append(...xs) { this.children.push(...xs); }, add(o) { this.options.push(o); }, setAttribute(k, v) { this.attrs[k] = v; }});
-    const oldOption = globalThis.Option; globalThis.Option = function (text, value) { return {text, value}; };
-    const panel = mkEl("div");
-    try {
-      WaffleSchObjectInspector.inspector(panel, hc,
-        {project: () => p, doc: () => sch, defs: () => defsFor(p), unit: () => "mm", info() {}, edit: fn => fn()},
-        {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
-          field: (_s, label, _val, cb) => { fields.set(label, cb); return mkEl("input"); }, descend() {}, grid: 2.54});
-    } finally { globalThis.Option = oldOption; }
-    const walk = (n => { const out = []; const go = x => { out.push(x); (x.children || []).forEach(go); }; go(n); return out; })(panel);
+    const {fields, buttons} = inspectSheet(p, sch, defsFor(p), hc);
     fields.get("Pin side")("left");
-    walk.find(n => n.tag === "button" && n.text === "Add entry").onclick();
+    buttons.find(n => n.text === "Add entry").onclick();
     assert.deepEqual(fitCalls, [undefined, undefined], "fitConnector is called without {doc, defs} inside editWires");
     assert.deepEqual([wireCaptures, wireApplies, wireFinishes], [2, 2, 2], "wires captured/applied once per edit");
   } finally {

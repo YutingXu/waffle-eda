@@ -197,7 +197,7 @@ globalThis.WaffleVariants = (() => {
     for (const k of ["FITTED", "POPULATE", "STUFF"]) if (k in params && falsy(params[k])) return true;
     return /^(dnp|dni|dnf)$/i.test(clean(item?.value));
   }
-  let cachedFieldKeys = null, cachedFieldEntries = null;
+  let cachedFieldKeys = null, cachedFieldEntries = [];
   const paramsOf = (...sources) => {
     const values = new Map(), PP = globalThis.Waffle?.partParameters;
     const normKey = PP?.paramKey || (k => clean(k).toUpperCase().replace(/[_\s]+/g, " "));

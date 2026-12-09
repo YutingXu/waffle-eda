@@ -352,7 +352,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
 }
 // Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close, #6 WAI-ARIA tablist keys).
-{
+globalThis.__testDone = (async () => {
   const saved = {
     document: globalThis.document, Option: globalThis.Option, ResizeObserver: globalThis.ResizeObserver,
     requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
@@ -361,7 +361,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
     WaffleBOMOptimiser: globalThis.WaffleBOMOptimiser
   };
   let focused = null, roDisconnected = 0, nextRaf = 1;
-  const cancelledRafs = [];
+  const scheduledRafs = [], cancelledRafs = [];
   const mkNode = (tag, text = "", cls = "") => {
     const n = {
       tag, className: cls, textContent: text == null ? "" : String(text), children: [], options: [],
@@ -397,7 +397,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
     globalThis.Option = function (text, value) { return {textContent: text, value}; };
     globalThis.document = {body: mkNode("body"), createDocumentFragment: () => mkNode("#frag"), createTextNode: t => String(t)};
     globalThis.ResizeObserver = class { observe() {} disconnect() { roDisconnected++; } };
-    globalThis.requestAnimationFrame = () => nextRaf++;
+    globalThis.requestAnimationFrame = () => { const id = nextRaf++; scheduledRafs.push(id); return id; };
     globalThis.cancelAnimationFrame = id => cancelledRafs.push(id);
     globalThis.WaffleNavCommon = {el: (tag, text, cls) => mkNode(tag, text, cls || "")};
     globalThis.WaffleUI = {searchField: input => input};
@@ -405,6 +405,12 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
     globalThis.WafflePartChoices = {resolve: () => [], primary: () => null, formatSummary: () => "", formatAlternates: () => "", renderEditor() {}};
     globalThis.WaffleShortcut = {render: k => k};
     let liveProj = WaffleParts.example();
+    // Populate >150 distinct lines so virtualised scroll windowing is active and gridWrap.onscroll queues scrollFrame.
+    const schDoc = liveProj.documents.find(doc => doc.kind === "schematic");
+    const basePart = schDoc.items.find(x => x.kind === "part");
+    for (let i = 0; i < 160; i++) {
+      schDoc.items.push({...A.clone(basePart), id: "p-scroll-" + i, ref: "R" + (200 + i), value: "V" + i + "R", link: "L-scroll-" + i});
+    }
     globalThis.WaffleBOMOptimiser = {
       panel: () => ({element: mkNode("div"), update() {}, repaint() {}, report: () => B.report(liveProj)}),
       contentKey: () => "k", cachedAnalysis: () => null, analyseCached: () => ({}), hints: () => ({count: 0, lines: 0, list: [], byPart: new Map()}),
@@ -424,6 +430,17 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
     const exportBtn = allNodes.find(n => n.tag === "button" && n.textContent === "Export");
     assert.ok(tabs && tabLines && tabOpt && summary && gridWrap && exportBtn);
 
+    // #4: live() project name flows to summary and export filename after project replacement.
+    liveProj = {...A.clone(liveProj), name: "Renamed Board"};
+    const dnpCheck = allNodes.find(n => n.id === "bom-show-dnp");
+    assert.equal(scheduledRafs.length, 0, "no RAF queued before post-measure repaint");
+    dnpCheck.checked = true; dnpCheck.onchange();
+    assert.equal(scheduledRafs.length, 1, "measureFrame queued after repaint");
+    const measureRafId = scheduledRafs[0];
+    assert.ok(summary.children.some(x => typeof x === "string" && x.includes("Renamed Board")), "summary reads live() project name");
+    await exportBtn.onclick();
+    assert.ok(exportedName.startsWith("Renamed Board"), "export filename reads live() project name");
+
     // #6: WAI-ARIA tablist keyboard navigation moves selection and focus.
     tabs.onkeydown({key: "ArrowRight", preventDefault() {}});
     assert.equal(tabOpt.attrs["aria-selected"], "true");
@@ -436,20 +453,17 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
     tabs.onkeydown({key: "ArrowLeft", preventDefault() {}});
     assert.equal(tabLines.attrs["aria-selected"], "true");
 
-    // #4: live() project name flows to summary and export filename after project replacement.
-    liveProj = {...A.clone(liveProj), name: "Renamed Board"};
-    const dnpCheck = allNodes.find(n => n.id === "bom-show-dnp");
-    dnpCheck.checked = true; dnpCheck.onchange();
-    assert.ok(summary.children.some(x => typeof x === "string" && x.includes("Renamed Board")), "summary reads live() project name");
-    const exportDone = exportBtn.onclick();
-    // #5: closing the dialog disconnects ResizeObserver and cancels queued RAFs.
+    // #5: closing the dialog disconnects ResizeObserver and cancels both measureFrame and scrollFrame.
+    const rafsBeforeScroll = scheduledRafs.length;
+    gridWrap.scrollTop = 3000;
     gridWrap.onscroll();
+    assert.equal(scheduledRafs.length, rafsBeforeScroll + 1, "scrollFrame queued when scrolling past rendered window");
+    const scrollRafId = scheduledRafs.at(-1);
     d.close();
     assert.equal(roDisconnected, 1, "ResizeObserver disconnected on dialog close");
-    assert.ok(cancelledRafs.length >= 1, "pending animation frames cancelled on dialog close");
-    exportDone.then(() => { assert.ok(exportedName.startsWith("Renamed Board"), "export filename reads live() project name"); });
+    assert.deepEqual(cancelledRafs, [measureRafId, scrollRafId], "both measureFrame and scrollFrame cancelled on dialog close");
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
   }
-}
-console.log("bom tests passed");
+  console.log("bom tests passed");
+})().catch(e => { console.error(e); if (globalThis.process) process.exitCode = 1; throw e; });

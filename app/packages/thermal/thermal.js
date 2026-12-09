@@ -580,7 +580,7 @@ globalThis.WaffleThermal = (() => {
       r => index.has(r.layer),
       (r, rings) => { L[index.get(r.layer)].shapes.push(rings); if (r.polygon == null) pourLayer.add(r.layer); },
       r => notes.push("A pour region on " + r.layer + " could not be read.")
-    ) || {poured: new Set(), missingReader: false};
+    ) || {poured: new Set(), missingReader: Boolean(doc.pcbDrawing?.pours?.length)};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
     let assumed = 0;
     const vias = [];
@@ -591,7 +591,7 @@ globalThis.WaffleThermal = (() => {
       if (!ring) return;
       const ls = L0 === "Multi" ? (p.kind === "via" ? (([a, b]) => L.map((_, k) => k).filter(k => k >= a && k <= b))(span(p.fromLayer, p.toLayer)) : L.map((_, k) => k)) : index.has(L0) ? [index.get(L0)] : [];
       for (const l of ls) L[l].shapes.push([ring]);
-      const c = parent ? P.world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
+      const c = parent ? (P?.world ? P.world([+p.x || 0, +p.y || 0], parent) : globalThis.Waffle?.world ? Waffle.world([+p.x || 0, +p.y || 0], parent) : [(+p.x || 0) + parent.x, (+p.y || 0) + parent.y]) : [+p.x || 0, +p.y || 0];
       if (+p.drill > 0 && ls.length > 1 && p.plated !== false) vias.push({x: c[0], y: c[1], from: ls[0], to: ls.at(-1), drill: +p.drill});
       if (parent && ring.length >= 2) {
         const b = CS.core.ringBox(ring);
