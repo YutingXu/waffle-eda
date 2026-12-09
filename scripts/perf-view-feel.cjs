@@ -102,12 +102,13 @@ async function open(browser) {
   await page.evaluate(() => WaffleLazy.need("WaffleCanvasGPU").then(() => undefined));
   // Post-import work (drafts, checks, pour tiles) settles before anything is timed.
   await page.waitForTimeout(6000);
-  // Import can leave a report over the already-selected PCB. Choose the document tab as a user would.
+  // An imported design opens on its Import Report with every tab closed (#249). Choose the board as a
+  // user would: its tab if one is open, else its row in the project tree.
   const target = await page.evaluate(() => {
-    const board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 20);
-    return {id: board.id, tab: '#document-tabs [data-tab="' + CSS.escape(board.id) + '"]'};
+    const board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 20), id = CSS.escape(board.id);
+    return {id: board.id, pick: `#document-tabs [data-tab="${id}"]:visible, #documents [data-doc="${id}"]:not([data-port])`};
   });
-  await page.locator(target.tab).click();
+  await page.locator(target.pick).first().click();
   await page.waitForFunction(id => WaffleNavHost.doc()?.id === id && !WaffleNavHost.canvas().inert, target.id);
   return {page, errors};
 }
