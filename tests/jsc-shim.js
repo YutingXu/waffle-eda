@@ -455,6 +455,8 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     const tick=()=>{const now=Date.now();for(const [k,t] of [...live])if(t.at<=now&&live.delete(k))t.f(...t.a);if(live.size)native(tick,4);else ticking=false;};
     G.setTimeout=(f,ms,...a)=>{live.set(++seq,{f,a,at:Date.now()+(ms||0)});if(!ticking){ticking=true;native(tick,0);}return seq;};
     G.clearTimeout=k=>{live.delete(k);};}
+  // Node's setImmediate, which suites use to let pending promise work settle: the next timer turn.
+  if(typeof G.setImmediate!=="function"){G.setImmediate=(f,...a)=>G.setTimeout(f,0,...a);G.clearImmediate=k=>G.clearTimeout(k);}
   function cloneValue(value, seen = new WeakMap()) {
     if (value === null || typeof value !== "object") return value;
     if (seen.has(value)) return seen.get(value);

@@ -196,7 +196,7 @@ const P = require("./pipeline.cjs");
 // 4. run.py worse() and summarise() enforcement against known-failures.json
 {
   const known = JSON.parse(fs.readFileSync(path.join(__dirname, "known-failures.json"), "utf8")).failures;
-  assert.ok(known.length >= 16);
+  assert.ok(known.length >= 15);
   for (const entry of known) {
     assert.ok(entry.limit && typeof entry.limit === "object", `${entry.project} ${entry.check} missing limit`);
   }

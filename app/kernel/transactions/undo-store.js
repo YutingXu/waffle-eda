@@ -177,7 +177,7 @@ globalThis.WaffleUndoStore = (() => {
   // every record of the log, the Redo states and the alternate branches; drop(recs) takes records of the
   // Redo states or branches that are no longer retained out (the log's own leave through logReleases).
   // The log's part is kept (logHeld); the Redo states and branches, usually none, are counted here.
-  const coppersIn = recs => { let l = NO_COPPER; for (const r of recs) { const c = coppersOf(r); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
+  const coppersIn = recs => { let l = /** @type {any[]} */ (NO_COPPER); for (const r of recs) { const c = coppersOf(r); if (c.length) l = l === NO_COPPER ? [...c] : (l.push(...c), l); } return l; };
   function copperHeld() {
     const E = P();
     if (!E?.copperRunSizes) return {bytes: 0, drop() {}};
@@ -432,7 +432,12 @@ globalThis.WaffleUndoStore = (() => {
     warm = false;
     if (warming || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
-    const I = G.WaffleIdle, step = d => { warming = 0; warmIdle = false; if (root && !warm && !prime(d)) warmLater(); };
+    // A callback that timed out (no idle period came) hashes for 4 ms instead of the deadline's none.
+    const I = G.WaffleIdle, step = d => {
+      warming = 0; warmIdle = false;
+      if (d?.didTimeout) { const clock = () => G.performance?.now?.() ?? Date.now(), end = clock() + 4; d = {timeRemaining: () => end - clock()}; }
+      if (root && !warm && !prime(d)) warmLater();
+    };
     warmIdle = !!I;
     warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
   }

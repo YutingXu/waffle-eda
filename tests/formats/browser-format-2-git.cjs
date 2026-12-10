@@ -81,6 +81,12 @@ async function run() {
       assert.equal(await configure.isEnabled(), true);
       assert.deepEqual(await readSettings(), initialSettings, "showing the setup plan writes nothing");
     };
+    // Once the editor is idle, opening a Git folder reads its status once for merge conflicts (git-picker.js
+    // onProjectOpened; the folder's Git binding reaches it since #325). Let that land before the consent flow.
+    for (const deadline = Date.now() + 10000; !reads.some(r => r.op === "status");) {
+      assert.ok(Date.now() < deadline, "opening a Git folder checks its status for merge conflicts");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
     // Branch status and idle history metadata can run alongside the independent consent flow.
     const workflowReads = start => reads.slice(start).map(({op}) => op).filter(op => op !== "refs" && op !== "projectLog");
     const beforeCancel = reads.length;

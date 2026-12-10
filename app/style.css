@@ -377,6 +377,7 @@ body > .statusbar {order:2}
 @media (max-width:420px) {.statusbar :is(.status-tool,.status-unsaved-label) {display:none}}
 @media (max-width:380px) {
   .statusbar :is(.status-grid,.status-snap,#status-problems) {padding-inline:0}
+  .statusbar .status-action {gap:var(--s-2)}
   .statusbar #grid-value {max-inline-size:6ch;overflow:hidden;text-overflow:ellipsis}
   .statusbar #zoom-value {inline-size:calc(2 * var(--s-16))}
 }

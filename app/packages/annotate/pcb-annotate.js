@@ -264,9 +264,10 @@ globalThis.WafflePCBAnnotate = (() => {
     const orderPic = el("div", null, "ann-figure"), orderHelp = el("small");
     const drawOrder = () => { if (AN()?.diagram) orderPic.replaceChildren(AN().diagram(state.order)); orderHelp.textContent = ORDERS.find(o => o.key === state.order).help; };
     const orderSel = K.select(ORDERS.map(o => [o.key, o.label]), {value: state.order, label: "Order of processing", onChange: v => { state.order = v; drawOrder(); refresh(); }});
-    const orderPick = el("div", null, "ann-order-pick"); orderPick.append(orderSel, orderHelp);
+    const orderPick = el("div", null, "ann-order-pick"); orderPick.append(orderHelp);
     const orderRow = el("div", null, "ann-order"); orderRow.append(orderPick, orderPic);
-    config.append(K.section("Order of processing", {}, orderRow));
+    // Property rows, like the board options below, so every control starts on one value column.
+    config.append(K.section("Order of processing", {}, K.propRow("Order", orderSel), K.propRow("", orderRow)));
 
     const optRows = [
       K.propRow("Sides", K.select(SIDE_MODES.map(s => [s.key, s.label]), {value: state.sides, label: "Board sides", onChange: v => { state.sides = v; refresh(); }})),

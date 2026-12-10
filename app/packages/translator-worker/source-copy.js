@@ -278,7 +278,7 @@ globalThis.WaffleSourceCopy = (() => {
           let rc=null;
           if(r.shape==="round"&&(pr.shape==="circle"||pr.shape==="oval"))rc={...r,shape:pr.shape};
           if(r.shape==="roundrect"&&pr.shape==="roundrect"&&!Object.hasOwn(pr,"roundrectRadiusRatio")&&
-              Math.abs((r.roundrectRadiusRatio??0.18)-Waffle.padCornerRatio(peer,r))<0.003){
+              Math.abs((r.roundrectRadiusRatio??0.18)-Waffle.padCornerRatio(peer))<0.003){
             rc={...(rc||r)};delete rc.roundrectRadiusRatio;
           }
           if(rc){if(!stackCopy)stackCopy={...out.padStack};stackCopy[k]=rc;}

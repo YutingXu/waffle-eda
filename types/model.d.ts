@@ -490,12 +490,14 @@ interface FootprintDef extends PcbBodyGeometry {
   shapes: FootprintShape[];
   [k: string]: unknown;
 }
-/** A library definition: a symbol, a footprint, or both. The validator needs at least one. */
+/** A library definition: a symbol, a footprint (or alternative footprints), or both. The validator needs at least one. */
 interface Definition {
   id: string;
   name: string;
   symbol?: SymbolDef;
   footprint?: FootprintDef;
+  /** Alternative footprints; a part picks one by its footprintName (Waffle.resolveFootprint). */
+  footprints?: FootprintDef[];
   /** Designator prefix for new parts ("U", "R"...). */
   prefix?: string;
   value?: string;

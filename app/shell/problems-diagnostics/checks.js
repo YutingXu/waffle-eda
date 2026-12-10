@@ -636,10 +636,15 @@ globalThis.WaffleChecks = (() => {
       g.count = twice ? g.members.size : 1; g.bad = bad;
       e.keyed += g.count; if (bad) e.keyedBad++;
     }
+    return report(held, doc, e.keys, e.counted, e.plain, e.plainBad, e.keyed, e.keyedBad);
+  }
+  // The report object is made outside regroup: a getter made there would share regroup's closure scope,
+  // which holds the previous report (e), so every report would keep all the ones before it alive.
+  function report(held, doc, keys, counted, plain, plainBad, keyed, keyedBad) {
     let findings = null;
-    return {held, keys: e.keys, counted: e.counted, plain: e.plain, plainBad: e.plainBad, keyed: e.keyed, keyedBad: e.keyedBad,
+    return {held, keys, counted, plain, plainBad, keyed, keyedBad,
       get findings() { return findings ??= merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
-      total: e.plain + e.keyed, bad: e.plainBad > 0 || e.keyedBad > 0};
+      total: plain + keyed, bad: plainBad > 0 || keyedBad > 0};
   }
   function coveredBy(doc, rule) {
     const check = rule.check || "";

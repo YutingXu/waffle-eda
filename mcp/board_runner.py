@@ -96,7 +96,7 @@ MODULES = {
     "edit-summary": _app("kernel/transactions/edit-summary"),
     "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
     "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
-    "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves"),
+    "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "pcb-appearance"),
     "component-classes": _app("packages/pcb-editing/component-classes", "model"),
     # Net-name intent (app/packages/insights/net-intent.js): the one pair recogniser and rail/ground classifier.
     "net-intent": _app("packages/insights/net-intent"),

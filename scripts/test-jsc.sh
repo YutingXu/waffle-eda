@@ -41,11 +41,11 @@ for test_path in $test_paths; do
   case $n in
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
-    import-worker|live-pour-worker|live-pour-solvers|live-pour-messages) reason="requires Node worker threads" ;;
+    import-worker|live-pour-worker|live-pour-solvers|live-pour-messages|pour-scoped-random) reason="requires Node worker threads" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     altium-links) reason="requires URL to check link addresses (the Node inventory runs it)" ;;
-    integration-browser|collab-pair-browser|collab-remote-scope-browser|palette-actions.browser|browser-apricot-readonly|browser-apricot-native-query|browser-import-export-target|browser-butter-ai|butter-macros-browser|browser-butter-ai-ui|browser-butter-query-ui|browser-butter-macros-ui|browser-butter-links-ui|browser-links-open|butter-intel-ui-shared|browser-library-drag|browser-owner-layers|browser-route-no-op|browser-scripting-console|browser-step-worker|browser-schematic-worker|browser-wire-finish|browser-active-bar|browser-board-connectivity-lazy|browser-polygon-actions|browser-board-cutouts|browser-pour-cutout|browser-keepout-restrictions|browser-stackup-field-solver|browser-rules-query-ui|browser-annotate-quick) reason="requires Node, Playwright and Chromium" ;;
+    integration-browser|collab-pair-browser|collab-remote-scope-browser|palette-actions.browser|browser-apricot-readonly|browser-apricot-native-query|browser-import-export-target|browser-butter-ai|butter-macros-browser|browser-butter-ai-ui|browser-butter-query-ui|browser-butter-macros-ui|browser-butter-links-ui|browser-links-open|butter-intel-ui-shared|browser-library-drag|browser-owner-layers|browser-route-no-op|browser-scripting-console|browser-step-worker|browser-schematic-worker|browser-wire-finish|browser-active-bar|browser-board-connectivity-lazy|browser-polygon-actions|browser-board-cutouts|browser-pour-cutout|browser-keepout-restrictions|browser-stackup-field-solver|browser-rules-query-ui|browser-annotate-quick|browser-section9-ui|browser-tool-live-design|browser-tool-surface|browser-tool-window) reason="requires Node, Playwright and Chromium" ;;
     browser-format-2-git|browser-butter-history) reason="requires Node child processes, Playwright, Chromium, Python 3 and Git (runs in Chromium CI)" ;;
     browser-dialog-geometry|browser-dialog-safe-area|browser-titlebar-safe-area|browser-surface-motion|browser-workbench-spatial|browser-dock-beta|browser-ui-gallery|browser-ui-snapshots) reason="requires Node and real Chromium layout, focus and animations" ;;
     browser-gpu-pour-lod) reason="runs in the GPU CI step with Node, Playwright and hardware WebGL2" ;;
@@ -59,7 +59,7 @@ for test_path in $test_paths; do
     odb-output|odb-profile-conformance) reason="uses Node zlib to independently verify ODB++ gzip and tar bytes (runs in the Node suites)" ;;
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;
     revision-performance) reason="requires Node child processes and process CPU and memory measurements" ;;
-    add-existing-live|collab-session|folder-project-editor|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui) reason="requires the Node LinkeDOM test environment" ;;
+    add-existing-live|collab-session|folder-project-editor|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
     sch-restore-ui|wire-edit-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc fixture" ;;
     source-copy-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc and qfsae-0.PcbDoc fixtures" ;;
     *) reason= ;;

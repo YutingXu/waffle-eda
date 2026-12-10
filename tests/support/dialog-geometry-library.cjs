@@ -281,6 +281,11 @@ function cases(page) {
     await componentCommand("Add package…");
     await dialog("Add package to Resistor").getByRole("combobox").first().waitFor();
   });
+  add("Add an alternate footprint to a library component", async () => {
+    await selectDefinition("std-r", "Resistor");
+    await componentCommand("Add alternate footprint…");
+    await dialog(/^Add alternate footprint — /).getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
+  });
   add("Save a library component to a new portable library", async () => {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Save to library…");

@@ -59,7 +59,8 @@ def extract(src):
     # Sanity: the checks the schema encodes by hand still exist in the validator.
     for needle in ['if(!xy(v.w)||v.w<=0||!xy(v.h)||v.h<=0)invalid();', '!str(i.ref)||!str(i.value)',
                    '(i.kind==="label"||i.kind==="netlabel")&&!str(i.text)', 'if(!xy(i.diameter)||i.diameter<=0)invalid();',
-                   '!xy(d.grid)||d.grid<=0', 'if(!str(d.name)||(!d.symbol&&!d.footprint))invalid();']:
+                   '!xy(d.grid)||d.grid<=0', 'if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();',
+                   'for(const fp of d.footprints)yield* validateFootprint(fp);']:
         if needle not in src:
             sys.exit("gen-schema: app/kernel/model/model.js no longer contains " + needle + "; update gen-schema.py")
     return c
@@ -174,6 +175,10 @@ def schema(c):
     body_list = {"type": "array", "items": ref("pcbBody")}
     body_geometry = {"bodyModelVersion": {"const": 1}, "bodies3d": body_list,
                      "bodyModels": {"type": "array", "items": ref("pcbBodyModel")}}
+    footprint = {"type": "object", "required": ["pads", "shapes"], "properties": {
+        "pads": {"type": "array", "items": {"type": "object", "required": ["x", "y", "w", "h"], "properties": {
+            "x": ref("coordinate"), "y": ref("coordinate"), "w": positive, "h": positive, **pad}}},
+        "shapes": {"type": "array", "items": ref("pcbShape")}, **body_geometry}}
     path_cond = {"if": {"properties": {"kind": {"enum": c["pathKinds"]}}, "required": ["kind"]},
                  "then": {"required": ["points"], "properties": {"points": {"minItems": c["pathMin"]}}},
                  "else": {}}
@@ -255,18 +260,17 @@ def schema(c):
                 "regionShape": ref("pcbRegionShape"), **keepout,
                 "sourceTextBox": ref("pcbSourceTextBox"), "keepout": {"type": "boolean"}, "cutout": {"type": "boolean"}}}]},
             "definition": {"type": "object", "required": ["id", "name"],
-                           "anyOf": [{"required": ["symbol"]}, {"required": ["footprint"]}],
+                           "anyOf": [{"required": ["symbol"]}, {"required": ["footprint"]},
+                                     {"required": ["footprints"], "properties": {"footprints": {"minItems": 1}}}],
                            "properties": {
                                "id": {"$ref": "#/definitions/id"}, "name": {"type": "string"}, "mirrorOf": {"type": "string"},
                                "symbol": {"type": "object", "required": ["pins", "shapes"], "properties": {
                                    "pins": {"type": "array", "items": {"type": "object", "required": ["number", "x", "y"], "properties": {
                                        "number": {"type": "string"}, "x": {"$ref": "#/definitions/coordinate"}, "y": {"$ref": "#/definitions/coordinate"}}}},
                                    "shapes": {"type": "array", "items": {"$ref": "#/definitions/shape"}}}},
-                               "footprint": {"type": "object", "required": ["pads", "shapes"], "properties": {
-                                   "pads": {"type": "array", "items": {"type": "object", "required": ["x", "y", "w", "h"], "properties": {
-                                       "x": ref("coordinate"), "y": ref("coordinate"), "w": positive, "h": positive,
-                                       **pad}}},
-                                   "shapes": {"type": "array", "items": ref("pcbShape")}, **body_geometry}}}},
+                               "footprint": footprint,
+                               "footprints": {"type": "array", "items": footprint,
+                                              "description": "Alternative footprints; a part picks one by its footprintName."}}},
             "document": {"type": "object", "required": ["id", "kind", "name", "grid", "items", "outline", "notes"],
                 "allOf": [{"if": {"properties": {"kind": {"not": {"const": "schematic"}}}, "required": ["kind"]},
                     "then": {"properties": {"items": {"items": {"not": {"properties": {"kind": {"const": "textframe"}, "math": {"const": True}},

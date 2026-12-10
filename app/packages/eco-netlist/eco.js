@@ -1038,7 +1038,7 @@ globalThis.WaffleECO = (() => {
     addComponent(env,c){
       expect(!env.parts.has(c.partId),"This component was already added.");
       const d=libDef(env,c.def);expect(A.resolveFootprint(d,c.footprintName?{footprintName:c.footprintName}:null),"Footprint "+c.after+" is not in the library.");
-      const gates=schParts(env,c.sourceIds),item={id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:{},...(c.footprintName?{footprintName:c.footprintName}:{})};
+      const gates=schParts(env,c.sourceIds),item=/** @type {Record<string, any>} */ ({id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:{},...(c.footprintName?{footprintName:c.footprintName}:{})});
       if(c.parameters)item.parameters={...c.parameters};
       env.board.items.push(item);env.parts.set(item.id,item);
       for(const g of gates)setSchLink(env,g,c.link);

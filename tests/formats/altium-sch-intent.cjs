@@ -186,7 +186,11 @@ function recorder() {
   assert.ok(full && part11, "the ellipses still match their points");
   assert.equal(full.sweep, 360);
   assert.equal(shapes[2].fill, true);
-  for (const t of [0, 90, 180]) near(world(C.ellipsePoint(full, t)), alt(500, 520, 8, 4, t));
+  // A full ellipse is stored axis-aligned in the symbol, starting on the symbol's +X axis, so every turned
+  // placement shares one definition (#259, issue #221). This part turns 270 degrees, so the symbol's +X axis
+  // is Altium's 90 degrees on the sheet: the same curve, sampled from a quarter turn further round.
+  assert.deepEqual([shapes[2].ellipse.a[1], shapes[2].ellipse.b[0]], [0, 0]);
+  for (const t of [0, 90, 180, 270]) near(world(C.ellipsePoint(full, t)), alt(500, 520, 8, 4, t + 90));
   assert.equal(part11.sweep, 180);
   for (const t of [0, 45, 180]) near(world(C.ellipsePoint(part11, t)), alt(500, 480, 6, 3, 200 + t));
   // Sheet graphics: a centre/radius arc (the board convention) and an ellipse.

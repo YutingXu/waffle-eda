@@ -136,7 +136,8 @@ if (process.versions.node) {
       }
     });
     fs.mkdirSync(path.join(scratch,"mcp"));
-    fs.copyFileSync(path.join(root,"mcp/board_runner.py"),path.join(scratch,"mcp/board_runner.py"));
+    // board_runner.py imports pipe_io.py from its own folder (#338).
+    for (const name of ["board_runner.py","pipe_io.py"]) fs.copyFileSync(path.join(root,"mcp",name),path.join(scratch,"mcp",name));
     fs.mkdirSync(path.join(scratch,"scripts"));
     fs.copyFileSync(path.join(root,"scripts/gen-shortcuts.py"),path.join(scratch,"scripts/gen-shortcuts.py"));
     fs.copyFileSync(path.join(root,"LICENSE"),path.join(scratch,"LICENSE"));

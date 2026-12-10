@@ -178,7 +178,8 @@ async function fanoutProject(page) {
           points:[[(i - 1) % 16 * 10, Math.floor((i - 1) / 16) * 10], [x,y]]});
       }
       d.items.push({kind:"netlabel", id:id + "-label", text:"FANOUT_A", x:0, y:0});
-      d.items.push({...WaffleSchObjects.make("port", [20,100], {text:"WORKER_LINK", io:sheet ? "output" : "input"}),
+      // On the 1.27 mm grid, so the Off-grid objects warning (#334) puts no problem marker over the port's connection card.
+      d.items.push({...WaffleSchObjects.make("port", [20.32,101.6], {text:"WORKER_LINK", io:sheet ? "output" : "input"}),
         id:id + "-port"});
       return d;
     });

@@ -38,6 +38,27 @@ function cases(page) {
     }, {kind, item});
     assert.ok(changed, `The fixture needs an available ${kind} ${item ?? "document"}.`);
   };
+  // The suite's demo project again, after a fixture that opened another project.
+  const demo = () => page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
+  // A command that loads its module first, as the menus do.
+  const runLoaded = action => page.evaluate(async action => {
+    const host = WaffleNavHost, dependencies = WaffleLazy.forAction(action, host.doc().kind);
+    if (dependencies) await WaffleLazy.need(dependencies);
+    host.act(action);
+  }, action);
+  // Properties, shown from the Window menu when the right dock is hidden.
+  const showInspector = async () => {
+    const inspector = page.locator("#inspector");
+    if (!await inspector.isVisible()) {
+      const windowMenu = page.locator('.work-menu[data-menu="window"]');
+      const panels = windowMenu.locator("#sub-window-panels");
+      await windowMenu.locator(":scope > summary").click();
+      await panels.locator(":scope > button.submenu-trigger").click();
+      await panels.locator('[data-action="toggle-right"]').click();
+      await inspector.waitFor();
+    }
+    return inspector;
+  };
   const openFor = async (kind, item, action, title) => {
     await select(kind, item);
     await run(action);
@@ -147,15 +168,7 @@ function cases(page) {
       name:"Board perimeter text editor",
       async open() {
         await select("pcb");
-        const inspector = page.locator("#inspector");
-        if (!await inspector.isVisible()) {
-          const windowMenu = page.locator('.work-menu[data-menu="window"]');
-          const panels = windowMenu.locator("#sub-window-panels");
-          await windowMenu.locator(":scope > summary").click();
-          await panels.locator(":scope > button.submenu-trigger").click();
-          await panels.locator('[data-action="toggle-right"]').click();
-          await inspector.waitFor();
-        }
+        const inspector = await showInspector();
         const settings = inspector.locator("summary", {hasText:/^Document settings$/});
         const open = await settings.evaluate(node => node.closest("details").open);
         if (!open) await settings.click();
@@ -420,6 +433,77 @@ function cases(page) {
         await button(tool, "Rename…").click();
         const target = dialog("Rename component class");
         await target.getByRole("textbox", {name:"Class name", exact:true}).waitFor();
+      },
+    },
+    {
+      name:"Title Block Editor for a drawing",
+      async open() {
+        await demo();
+        await select("drawing");
+        await runLoaded("drawing-title-block");
+        await dialog("Title Block Editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+      },
+    },
+    {
+      name:"Sheet templates and title block for a schematic sheet",
+      async open() {
+        await demo();
+        await select("schematic");
+        await runLoaded("sch-sheet-template");
+        await dialog("Sheet templates and title blocks").getByRole("combobox", {name:"Sheet template", exact:true}).waitFor();
+      },
+    },
+    {
+      name:"Pick-and-place centroids and rotation offsets from Fabrication outputs",
+      async open() {
+        await demo();
+        await select("pcb");
+        await runLoaded("fab");
+        const outputs = dialog("Fabrication outputs");
+        await outputs.getByRole("tab", {name:"Assembly", exact:true}).click();
+        await button(outputs, "Overrides & preview…").click();
+        await dialog("Pick-and-place centroids & rotation offsets").getByRole("combobox").first().waitFor();
+      },
+    },
+    {
+      name:"Import a vendor SPICE model from a placed component's Properties",
+      async open() {
+        await demo();
+        await select("schematic", "part");
+        const inspector = await showInspector();
+        await inspector.getByRole("button", {name:"Import SPICE model…", exact:true}).click();
+        await dialog("Import vendor SPICE model").getByRole("button").first().waitFor();
+      },
+    },
+    {
+      name:"Synchronize the entries of a sheet symbol with its child sheet",
+      async open() {
+        await page.evaluate(async () => {
+          await WaffleLazy.need("WaffleSchObjects");
+          const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
+          const parent = project.documents.find(doc => doc.kind === "schematic"), child = Waffle.sheet("schematic", "Child sheet");
+          const symbol = WaffleSchObjects.make("sheetsymbol", [20.32, 81.28], {w:20.32, h:10.16, name:"U_CHILD", sheet:child.id,
+            entries:[{id:Waffle.id(), name:"IN", side:"left", offset:5.08, io:"input"}]});
+          child.items.push(WaffleSchObjects.make("port", [0, 0], {text:"IN", io:"input"}), WaffleSchObjects.make("port", [0, 10.16], {text:"OUT", io:"output"}));
+          parent.items.push(symbol);
+          project.documents.push(child);
+          await host.replaceProject(project, {force:true, dirty:false});
+          await host.selectDocument(parent.id);
+          host.select([symbol.id], symbol.id);
+        });
+        await runLoaded("sch-sync-entries");
+        await dialog("Synchronize sheet entries and ports").getByRole("combobox").first().waitFor();
+      },
+    },
+    {
+      name:"Clear all learned adaptive data from Preferences",
+      async open() {
+        await page.evaluate(async () => {
+          await WaffleLazy.need(["WafflePrefs", "WaffleAdaptive"]);
+          WafflePrefs.open("adaptive");
+        });
+        await button(page.locator(".prf-dialog[open]"), "Clear all learned data…").click();
+        await button(dialog("Clear all learned data?"), "Clear All Learned Data").waitFor();
       },
     },
   ];

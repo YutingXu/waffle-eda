@@ -73,16 +73,27 @@ globalThis.WaffleChannelTabs = (() => {
     };
   }
 
-  function liveCrossRefs(project, doc, defs, instanceId, rev = null, host = null) {
-    if (!crossRefsEnabled() || !project || doc?.kind !== "schematic" || !H() || !SC()?.zoneCrossReferences) return null;
+  // Live cross-references come from the design worker, which holds the compiled hierarchy, so a paint never
+  // compiles the hierarchy or indexes its connections. A sheet keeps its last labels until the reply for this
+  // revision arrives, and that reply repaints.
+  function liveCrossRefs(project, doc, instanceId, rev, host) {
+    if (!crossRefsEnabled() || !host || !project || doc?.kind !== "schematic" || rev == null || !SC()?.crossReferenceLabels) return null;
     if (project.documents.filter(d => d.kind === "schematic").length < 2) return null;
-    const st = host ? stateFor(host, project) : null, keyId = instanceId || null;
-    const c = st?.crossRefCache;
-    if (c && rev != null && c.rev === rev && c.docId === doc.id && c.instanceId === keyId) return c.map;
-    const compiled = H().compileCached(project, {defs: defsOf(project, defs)});
-    const map = new Map([...SC().zoneCrossReferences(project, compiled, doc, keyId)].map(([id, info]) => [id, info.text]));
-    if (st && rev != null) st.crossRefCache = {rev, docId: doc.id, instanceId: keyId, map};
-    return map.size ? map : null;
+    const st = stateFor(host, project), keyId = instanceId || null, c = st.crossRefCache;
+    const same = !!c && c.docId === doc.id && c.instanceId === keyId;
+    if (same && (c.rev === rev || c.pending === rev)) return c.map;
+    const worker = G.WaffleDesignWorker || G.WaffleLazy?.need("WaffleDesignWorker");
+    if (!worker) return null;
+    const entry = st.crossRefCache = {rev: null, pending: rev, docId: doc.id, instanceId: keyId, map: same ? c.map : null};
+    const isCurrent = () => st.crossRefCache === entry && host.project() === project && host.revision?.() === rev;
+    Promise.resolve(worker).then(svc => svc.run(host, "schematic-connections", {crossRefs: {docId: doc.id, instanceId: keyId}}, {isCurrent})).then(located => {
+      if (!isCurrent() || !Array.isArray(located)) return;
+      const targets = new Map(located.map(([id, list]) => [id, list.map(t => SC().bindTarget(host, t)).filter(Boolean)]));
+      const labels = SC().crossReferenceLabels(project, targets);
+      Object.assign(entry, {rev, pending: null, map: labels.size ? new Map([...labels].map(([id, info]) => [id, info.text])) : null});
+      host.invalidate?.();
+    }).catch(() => { if (st.crossRefCache === entry) entry.pending = null; });
+    return entry.map;
   }
 
   function walkCrossRefs(project, touched, visitSheet) {
@@ -135,7 +146,7 @@ globalThis.WaffleChannelTabs = (() => {
       if (vc && rev != null && vc.rev === rev && vc.docId === doc.id && vc.instanceId === instId && vc.defs === defs) view = vc.view;
       else { view = compiledView(project, doc, instId, defs, rev); if (rev != null) st.viewCache = {rev, docId: doc.id, instanceId: instId, defs, view}; }
     }
-    const xrefs = liveCrossRefs(project, doc, defs, instId, rev, host);
+    const xrefs = liveCrossRefs(project, doc, instId, rev, host);
     return {...(view ? {compiledView: view} : {}), ...(xrefs ? {liveCrossRefs: xrefs} : {})};
   }
 

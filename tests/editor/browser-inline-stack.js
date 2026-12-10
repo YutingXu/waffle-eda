@@ -35,7 +35,7 @@ module.exports = async function inlineStack(browser) {
 
     // Every part of the construction is a control in Properties, in the compact rows.
     for (const label of ["Via template", "Pad stack", "From layer", "To layer", "Laser µvia", "Diameter (mm)", "Shape", "Drill (mm)", "IPC-4761",
-      "Top mask", "Bottom mask", "Via-in-pad", "Back-drill"]) assert.equal(await control(label).count(), 1, label + " is in Properties");
+      "Top mask", "Bottom mask", "Via-in-pad", "Back-drill top", "Back-drill bottom"]) assert.equal(await control(label).count(), 1, label + " is in Properties");
     assert.equal(await ins.getByRole("button", {name:/Edit via stack/}).count(), 0, "no Edit via stack… button");
     assert.equal(await stack.evaluate(s => !s.parentElement.closest(".inspect-section") && [...s.parentElement.children].indexOf(s) > [...s.parentElement.children].findIndex(n => n.querySelector?.(":scope > h3")?.textContent === "Via")), true,
       "Via Stack is its own section after the via's, not a box inside it");
@@ -50,9 +50,10 @@ module.exports = async function inlineStack(browser) {
     // Protection, mask and back-drill.
     await control("IPC-4761").selectOption("VII");
     await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "inline-via").ipc4761 === "VII");
-    await control("Back-drill").check();
+    // Each side has its own back-drill since #333.
+    await control("Back-drill bottom").check();
     await page.waitForFunction(() => !!WaffleNavHost.doc().items.find(i => i.id === "inline-via").backdrill);
-    await control("Drill from").waitFor();
+    await control("Bottom keep to").waitFor();
     // One change, one undo step.
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => !WaffleNavHost.doc().items.find(i => i.id === "inline-via").backdrill);

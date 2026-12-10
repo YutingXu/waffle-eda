@@ -133,12 +133,17 @@ globalThis.WaffleSheetConnections = (() => {
     return step.value;
   }
 
-  function workerLookup(compiled, {target, net, docId} = {}) {
-    if (!target && net == null) return true;
+  function workerLookup(compiled, {target, net, docId, crossRefs} = {}) {
+    if (!target && net == null && !crossRefs) return true;
     const graph = index(compiled);
     const locator = t => t && {docId: t.doc.id, itemId: t.item.id, entryId: t.entry?.id, ...positions.get(t),
       kind: t.kind, name: t.name, io: t.io, instance: {id: t.instance.id, suffix: t.instance.suffix, label: t.instance.label,
         repeated: !!t.instance.parent && compiled.instances.some(o => o !== t.instance && o.doc === t.doc)}};
+    // A sheet's live cross-references: the targets of each connector, labelled where the sheets are drawn.
+    if (crossRefs) {
+      const doc = compiled.instances.find(inst => inst.doc.id === crossRefs.docId)?.doc;
+      return doc ? [...crossReferenceTargets(graph, doc, crossRefs.instanceId)].map(([id, list]) => [id, list.map(locator)]) : [];
+    }
     if (target) {
       const {docId, itemId, entryId, instanceId, power, direct, brief, offset = 0} = target;
       const limit = Math.min(16, Math.max(1, target.limit || 8));
@@ -162,18 +167,23 @@ globalThis.WaffleSheetConnections = (() => {
     return item && (entryId == null || entry) ? {doc, item, entry, kind, name, io, instance} : null;
   }
 
-  function zoneCrossReferences(project, compiled, doc, instanceId = null) {
+  // Each port and off-sheet connector on a sheet with the objects it reaches on other sheets.
+  function crossReferenceTargets(graph, doc, instanceId = null) {
     const out = new Map();
-    if (!project || !compiled || !doc || doc.kind !== "schematic") return out;
-    const sheets = project.documents.filter(d => d.kind === "schematic");
-    if (sheets.length < 2) return out;
-    const sheetNum = new Map(sheets.map((d, i) => [d.id, i + 1])), graph = index(compiled), zoneOf = globalThis.WaffleSchAppearance?.zoneOf;
     for (const item of doc.items) {
       const kind = H.sourceType(item);
       if (kind !== "port" && kind !== "offsheet") continue;
       const res = findTargets(graph, doc.id, item.id, null, instanceId || undefined);
       const list = res ? (res.direct.length ? res.direct : res.targets).filter(t => t.doc.id !== doc.id) : [];
-      if (!list.length) continue;
+      if (list.length) out.set(item.id, list);
+    }
+    return out;
+  }
+  // Labels such as "2-B4, 3-A1": each target's sheet number and the drawing zone it sits in.
+  function crossReferenceLabels(project, targets) {
+    const out = new Map(), sheets = project.documents.filter(d => d.kind === "schematic");
+    const sheetNum = new Map(sheets.map((d, i) => [d.id, i + 1])), zoneOf = globalThis.WaffleSchAppearance?.zoneOf;
+    for (const [id, list] of targets) {
       const seen = new Set(), refs = [];
       for (const t of list) {
         const pt = t.entry ? S.entryPoint(t.item, t.entry) : [t.item.x, t.item.y];
@@ -183,10 +193,15 @@ globalThis.WaffleSheetConnections = (() => {
       if (!refs.length) continue;
       refs.sort((a, b) => a.sheetNumber - b.sheetNumber || natural(a.zone, b.zone));
       const shown = refs.slice(0, 4).map(r => r.label);
-      out.set(item.id, {text: shown.join(", ") + (refs.length > 4 ? " +" + (refs.length - 4) : ""), refs});
+      out.set(id, {text: shown.join(", ") + (refs.length > 4 ? " +" + (refs.length - 4) : ""), refs});
     }
     return out;
   }
+  function zoneCrossReferences(project, compiled, doc, instanceId = null) {
+    if (!project || !compiled || !doc || doc.kind !== "schematic") return new Map();
+    if (project.documents.filter(d => d.kind === "schematic").length < 2) return new Map();
+    return crossReferenceLabels(project, crossReferenceTargets(index(compiled), doc, instanceId));
+  }
 
-  return {labels, direction, stages, index, workerLookup, bindTarget, zoneCrossReferences};
+  return {labels, direction, stages, index, workerLookup, bindTarget, crossReferenceLabels, zoneCrossReferences};
 })();

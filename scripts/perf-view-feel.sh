@@ -13,7 +13,7 @@ if [[ ${1:-} == --native ]]; then
 fi
 args=() skip=0
 for a in "$@"; do [[ $a == --skip-if-no-browser ]] && skip=1 || args+=$a; done
-node=${commands[node]:-}
+found=($^path/node(N-*)); node=${found[1]:-}   # the first node on PATH that runs ($commands keeps a dangling link)
 [[ -z $node ]] && for n in $HOME/.cache/atrium-ci/node-*/bin/node(N); do node=$n; done
 paths=()
 for d in $root/node_modules $root/scripts/ci/node_modules $HOME/.cache/atrium-ci/ci-node-*/node_modules(N); do

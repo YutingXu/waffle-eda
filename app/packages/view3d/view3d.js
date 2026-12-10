@@ -1142,7 +1142,8 @@ void main(){
       pop.append(sides, sec("Board"));
       const op = el("input", "ui-slider"); op.type = "range"; op.min = "0.15"; op.max = "1"; op.step = "0.05"; op.value = String(opt.boardOpacity); op.setAttribute("aria-label", "Board opacity");
       op.addEventListener("input", () => setOpt("boardOpacity", +op.value));
-      const opl = el("label", "v3d-row"); opl.append(el("span", null, "Opacity"), op); pop.append(opl, check("xray", "X-ray (translucent)"));
+      const opv = el("span", "v3d-value"); opv.append(op);
+      const opl = el("label", "ui-prop-row"); opl.append(el("span", null, "Opacity"), opv); pop.append(opl, check("xray", "X-ray (translucent)"));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
         const chips = el("div", "ui-chips v3d-layer-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Inner copper layers");
@@ -1170,7 +1171,9 @@ void main(){
       const pick = el("input", "ui-color-well"); pick.type = "color"; pick.value = opt.mask; pick.setAttribute("aria-label", "Custom solder mask colour");
       mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
       pick.addEventListener("input", () => setOpt("mask", pick.value));
-      const ml = el("label", "v3d-row"); ml.append(el("span", null, "Solder mask"), mask, pick); pop.append(ml, check("edge", "Edge shading"));
+      // Captioned rows are property rows: every control of the popover starts on one value column.
+      const mv = el("span", "v3d-value"); mv.append(mask, pick);
+      const ml = el("div", "ui-prop-row"); ml.append(el("span", null, "Solder mask"), mv); pop.append(ml, check("edge", "Edge shading"));
       pop.append(sec("Section"));
       const seg = el("div", "v3d-seg ui-segmented"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Section");
       for (const [k, t] of [[null, "Off"], ["x", "X"], ["y", "Y"]]) {
@@ -1196,7 +1199,8 @@ void main(){
         const fs = el("input", "ui-slider"); fs.type = "range"; fs.min = "0"; fs.max = "1"; fs.step = "0.01"; fs.value = String(fold.t); fs.setAttribute("aria-label", "Fold sequence");
         const fo = el("output", "v3d-num", Math.round(fold.t * 100) + " %");
         fs.addEventListener("input", () => { setFold(+fs.value, false); fo.textContent = Math.round(fold.t * 100) + " %"; });
-        const fl = el("label", "v3d-row"); fl.append(el("span", null, "Fold"), fs, fo); pop.append(sec("Rigid-flex"), fl);
+        const fv = el("span", "v3d-value"); fv.append(fs, fo);
+        const fl = el("label", "ui-prop-row"); fl.append(el("span", null, "Fold"), fv); pop.append(sec("Rigid-flex"), fl);
         const pv = el("div", "v3d-pop-actions");
         const previewButton = button(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "ui-button");
         previewButton.dataset.size = "sm"; previewButton.dataset.v3dControl = "preview"; previewButton.setAttribute("aria-pressed", String(!!preview));

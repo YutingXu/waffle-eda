@@ -412,7 +412,7 @@ globalThis.WaffleHierarchy = (() => {
     }
     return result;
   }
-  const peek = (project, revision) => { const last = published.get(project); return last?.rev === revision ? last.result : null; };
+  const peek = (project, revision) => { const last = published.get(project); return last && last.rev === revision ? last.result : null; };
   const invalidatePublished = project => published.delete(project);
 
   function compileCached(project, opts = {}) {

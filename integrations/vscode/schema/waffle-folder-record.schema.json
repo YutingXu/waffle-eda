@@ -1585,11 +1585,13 @@
               "type": {
                 "enum": [
                   "clearance",
+                  "sameNetClearance",
                   "short",
                   "creepage",
                   "returnPathVia",
                   "parallelSegment",
-                  "componentClearance"
+                  "componentClearance",
+                  "relativeDelay"
                 ]
               }
             }
@@ -5276,6 +5278,270 @@
         }
       ]
     },
+    "harnessconnectorItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/itemCommon"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/position"
+            },
+            {
+              "type": "object",
+              "required": [
+                "w",
+                "h",
+                "harnessType",
+                "entries"
+              ],
+              "properties": {
+                "w": {
+                  "$ref": "#/$defs/positiveLengthNm"
+                },
+                "h": {
+                  "$ref": "#/$defs/positiveLengthNm"
+                },
+                "harnessType": {
+                  "type": "string"
+                },
+                "side": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "offset": {
+                  "$ref": "#/$defs/lengthNm"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "side",
+                      "offset"
+                    ],
+                    "properties": {
+                      "id": {
+                        "$ref": "#/$defs/id"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "side": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "offset": {
+                        "$ref": "#/$defs/lengthNm"
+                      },
+                      "harnessType": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "signalharnessItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/itemCommon"
+        },
+        {
+          "type": "object",
+          "required": [
+            "points"
+          ],
+          "properties": {
+            "points": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/pointNm"
+              },
+              "minItems": 2
+            },
+            "width": {
+              "$ref": "#/$defs/positiveLengthNm"
+            }
+          }
+        }
+      ]
+    },
+    "directiveItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/itemCommon"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/position"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "directiveKind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "angle": {
+                  "$ref": "#/$defs/clockwiseAngle"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "net": {
+                  "type": "string"
+                },
+                "signal": {
+                  "type": "string"
+                },
+                "polarity": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "netClass": {
+                  "type": "string"
+                },
+                "diffPair": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "$ref": "#/$defs/numberValue"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "compilemaskItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/itemCommon"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/position"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "w": {
+                  "$ref": "#/$defs/positiveLengthNm"
+                },
+                "h": {
+                  "$ref": "#/$defs/positiveLengthNm"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "blanketItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/itemCommon"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/position"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "w": {
+                  "$ref": "#/$defs/positiveLengthNm"
+                },
+                "h": {
+                  "$ref": "#/$defs/positiveLengthNm"
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/pointNm"
+                  },
+                  "minItems": 3
+                },
+                "text": {
+                  "type": "string"
+                },
+                "signal": {
+                  "type": "string"
+                },
+                "polarity": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "netClass": {
+                  "type": "string"
+                },
+                "diffPair": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
     "noercItem": {
       "allOf": [
         {
@@ -8353,6 +8619,111 @@
         }
       ]
     },
+    "harnessconnectorRecordShape": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/rowIdentity"
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "harnessconnector"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/harnessconnectorItem"
+        }
+      ]
+    },
+    "signalharnessRecordShape": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/rowIdentity"
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "signalharness"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/signalharnessItem"
+        }
+      ]
+    },
+    "directiveRecordShape": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/rowIdentity"
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "directive"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/directiveItem"
+        }
+      ]
+    },
+    "compilemaskRecordShape": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/rowIdentity"
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "compilemask"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/compilemaskItem"
+        }
+      ]
+    },
+    "blanketRecordShape": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/rowIdentity"
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "blanket"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/blanketItem"
+        }
+      ]
+    },
     "noercRecordShape": {
       "allOf": [
         {
@@ -8655,17 +9026,21 @@
       "properties": {
         "kind": {
           "enum": [
+            "blanket",
             "boardBody",
             "bus",
             "busentry",
             "calculation",
             "callout",
+            "compilemask",
             "copperRegion",
+            "directive",
             "documentSettings",
             "drawingDimension",
             "drawingView",
             "frame",
             "graphic",
+            "harnessconnector",
             "image",
             "imageMarkup",
             "inkStroke",
@@ -8688,6 +9063,7 @@
             "reviewItem",
             "richtext",
             "sheetsymbol",
+            "signalharness",
             "sticky",
             "tableCell",
             "tableColumn",
@@ -8702,6 +9078,21 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "blanket"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/blanketRecordShape"
+          }
+        },
         {
           "if": {
             "required": [
@@ -8784,12 +9175,42 @@
             ],
             "properties": {
               "kind": {
+                "const": "compilemask"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/compilemaskRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
                 "const": "copperRegion"
               }
             }
           },
           "then": {
             "$ref": "#/$defs/copperRegionRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "directive"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/directiveRecordShape"
           }
         },
         {
@@ -8865,6 +9286,21 @@
           },
           "then": {
             "$ref": "#/$defs/graphicRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "harnessconnector"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/harnessconnectorRecordShape"
           }
         },
         {
@@ -9180,6 +9616,21 @@
           },
           "then": {
             "$ref": "#/$defs/sheetsymbolRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "signalharness"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/signalharnessRecordShape"
           }
         },
         {
@@ -9357,17 +9808,21 @@
       "properties": {
         "kind": {
           "enum": [
+            "blanket",
             "boardBody",
             "bus",
             "busentry",
             "calculation",
             "callout",
+            "compilemask",
             "copperRegion",
+            "directive",
             "documentSettings",
             "drawingDimension",
             "drawingView",
             "frame",
             "graphic",
+            "harnessconnector",
             "image",
             "imageMarkup",
             "inkStroke",
@@ -9389,6 +9844,7 @@
             "reviewItem",
             "richtext",
             "sheetsymbol",
+            "signalharness",
             "sticky",
             "textframe",
             "track",
@@ -9399,6 +9855,21 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "blanket"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/blanketRecordShape"
+          }
+        },
         {
           "if": {
             "required": [
@@ -9481,12 +9952,42 @@
             ],
             "properties": {
               "kind": {
+                "const": "compilemask"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/compilemaskRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
                 "const": "copperRegion"
               }
             }
           },
           "then": {
             "$ref": "#/$defs/copperRegionRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "directive"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/directiveRecordShape"
           }
         },
         {
@@ -9562,6 +10063,21 @@
           },
           "then": {
             "$ref": "#/$defs/graphicRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "harnessconnector"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/harnessconnectorRecordShape"
           }
         },
         {
@@ -9877,6 +10393,21 @@
           },
           "then": {
             "$ref": "#/$defs/sheetsymbolRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "signalharness"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/signalharnessRecordShape"
           }
         },
         {
@@ -10297,14 +10828,18 @@
       "properties": {
         "kind": {
           "enum": [
+            "blanket",
             "blockLibrary",
             "blockSettings",
             "bus",
             "busentry",
             "calculation",
             "callout",
+            "compilemask",
+            "directive",
             "frame",
             "graphic",
+            "harnessconnector",
             "image",
             "imageMarkup",
             "inkStroke",
@@ -10323,6 +10858,7 @@
             "reviewItem",
             "richtext",
             "sheetsymbol",
+            "signalharness",
             "sticky",
             "textframe",
             "track",
@@ -10333,6 +10869,21 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "blanket"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/blanketRecordShape"
+          }
+        },
         {
           "if": {
             "required": [
@@ -10430,6 +10981,36 @@
             ],
             "properties": {
               "kind": {
+                "const": "compilemask"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/compilemaskRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "directive"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/directiveRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
                 "const": "frame"
               }
             }
@@ -10451,6 +11032,21 @@
           },
           "then": {
             "$ref": "#/$defs/graphicRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "harnessconnector"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/harnessconnectorRecordShape"
           }
         },
         {
@@ -10721,6 +11317,21 @@
           },
           "then": {
             "$ref": "#/$defs/sheetsymbolRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "signalharness"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/signalharnessRecordShape"
           }
         },
         {
@@ -11220,6 +11831,7 @@
       "properties": {
         "kind": {
           "enum": [
+            "blanket",
             "blockLibrary",
             "blockSettings",
             "boardBody",
@@ -11228,15 +11840,18 @@
             "busentry",
             "calculation",
             "callout",
+            "compilemask",
             "copperRegion",
             "datasheetAnnotation",
             "datasheetRef",
+            "directive",
             "document",
             "documentSettings",
             "drawingDimension",
             "drawingView",
             "frame",
             "graphic",
+            "harnessconnector",
             "image",
             "imageMarkup",
             "importIndex",
@@ -11278,6 +11893,7 @@
             "shape",
             "sheetsymbol",
             "signal",
+            "signalharness",
             "slide",
             "snapshotMember",
             "snapshotModel",
@@ -11297,6 +11913,21 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "blanket"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/blanketRecordShape"
+          }
+        },
         {
           "if": {
             "required": [
@@ -11424,12 +12055,42 @@
             ],
             "properties": {
               "kind": {
+                "const": "compilemask"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/compilemaskRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
                 "const": "copperRegion"
               }
             }
           },
           "then": {
             "$ref": "#/$defs/copperRegionRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "directive"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/directiveRecordShape"
           }
         },
         {
@@ -11520,6 +12181,21 @@
           },
           "then": {
             "$ref": "#/$defs/graphicRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "harnessconnector"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/harnessconnectorRecordShape"
           }
         },
         {
@@ -12067,6 +12743,21 @@
           },
           "then": {
             "$ref": "#/$defs/signalRecordShape"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "signalharness"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/signalharnessRecordShape"
           }
         },
         {

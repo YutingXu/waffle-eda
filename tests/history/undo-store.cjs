@@ -647,4 +647,21 @@ for (const big of [false, true]) {
   assert.equal(U.stats().mismatch,0);
   U.reset();
 }
+// Hashing the shadow in idle callbacks: one that timed out (the browser gave no idle period, as headless
+// Chrome on macOS) hashes for its own few milliseconds, not 256 values, so a board's warm-up ends.
+{
+  const previous = globalThis.WaffleIdle, jobs = new Map();
+  let id = 0;
+  globalThis.WaffleIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  try {
+    U.reset();
+    const tracks = Array.from({length: 3000}, (_, i) => ({id: "t" + i, kind: "track", layer: "Top", width: .2, points: [[i, 0], [i + .5, 0]]}));
+    U.mark({id: "p", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]});
+    assert.equal(jobs.size, 1, "marking a project hashes its shadow later");
+    const [job, warm] = jobs.entries().next().value;
+    jobs.delete(job);
+    warm({didTimeout: true, timeRemaining: () => 0});
+    assert.equal(jobs.size, 0, "a timed-out idle callback hashes the 3,000-object shadow without asking for another");
+  } finally { U.reset(); globalThis.WaffleIdle = previous; }
+}
 console.log("PASS undo store: round trips, identity, random sequences, derived changes, branches, labels, legacy, budget and compact tables");

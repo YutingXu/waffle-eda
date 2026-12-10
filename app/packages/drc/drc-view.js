@@ -290,7 +290,7 @@ globalThis.WaffleDRCView = (() => {
       const modules = ["WaffleLivePourClient","WaffleRules",
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await WaffleLazy.need(modules);
-      const version = boardVersion(d), session = sessionFor(d);
+      const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
       const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
       if (liveEnc?.raw?.length && d.mcad?.enclosure) {
         const stored = d.mcad.enclosure;
@@ -305,7 +305,7 @@ globalThis.WaffleDRCView = (() => {
       }
       const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
@@ -358,14 +358,30 @@ globalThis.WaffleDRCView = (() => {
     return true;
   }
   function republish(d, list, online = false) {
-    if (updateWhileDragging(d, () => show(d, list, false, online))) return;
+    // What is drawn before the publication; outside a drag updateWhileDragging shows the list here, once.
     const active = shown.get(d.id), waived = waivedShown.get(d.id), publication = markerPublications.has(d.id), drawn = showing(d);
-    show(d, list, false, online);
+    if (updateWhileDragging(d, () => show(d, list, false, online))) return;
     // (Waived markers are copies made at each publication: any is drawn again.)
     if (!sameList(active, shown.get(d.id)) || waived || waivedShown.has(d.id) || publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);
   }
-  const boardVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
+  // The journal counts the other documents' changes together (others). They move a board's version only
+  // when they change what its rules read from those documents (WaffleRules.outsideReads): a schematic wire
+  // queues no PCB work, a net class directive does.
+  const outsideKept = new WeakMap();
+  function othersOf(d, others) {
+    const kept = outsideKept.get(d);
+    if (kept?.others === others) return kept.token;
+    const reads = R()?.outsideReads?.(d, host.project()) ?? null;
+    const token = kept && R()?.sameOutsideReads?.(kept.reads, reads) ? kept.token : (kept?.token ?? 0) + 1;
+    outsideKept.set(d, {others, reads, token});
+    return token;
+  }
+  // The token stays on this thread: the board worker's mirror reports the journal's own versions to its
+  // change summary (edit-summary.js stampOf reads others as "items,fields"), so it is sent journalVersion.
+  const journalVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
     globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
+  const viewVersion = (d, v) => v?.others === undefined ? v : {...v, others: othersOf(d, v.others)};
+  const boardVersion = d => viewVersion(d, journalVersion(d));
   // The journal's outer count moves with every change outside a board's items. Where the journal also
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.

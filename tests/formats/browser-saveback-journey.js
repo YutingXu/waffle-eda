@@ -430,6 +430,22 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         assert.notEqual(now.layer, board.part.layer, "the flipped U2 stays on the other side: " + JSON.stringify(now));
         return now;
       }},
+      // #322 taught the copy to write added footprints and any rotation; a footprint's other fields still
+      // need Altium (pcb-patch.js: "Only X/Y translation, rotation, board-side flips and pin-net edits").
+      {name: "change U2's comment", async run() {
+        // (Selected by id: the duplicate placed beside U2 overlaps it on the canvas.)
+        await a.evaluate(id => { WaffleNavHost.select([id]); WaffleWorkbench.revealPanel("properties"); WaffleNavHost.flushChrome(); }, board.part.id);
+        const comment = a.locator("#inspector").getByLabel("Comment", {exact: true});
+        await comment.fill("Edited in Waffle");
+        await comment.press("Enter");
+        await a.waitForFunction(id => WaffleNavHost.doc().items.find(i => i.id === id)?.value === "Edited in Waffle", board.part.id);
+      },
+      async kept() {
+        const now = await item(a, board.part.id);
+        assert.equal(await a.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).value, board.part.id), "Edited in Waffle",
+          "the new comment survives the refusal");
+        return now;
+      }},
     ];
     if (listed instanceof Error) throw listed;
     const refusals = new RegExp(listed.source + "|" + UNLISTED_REFUSALS.map(quote).join("|"));

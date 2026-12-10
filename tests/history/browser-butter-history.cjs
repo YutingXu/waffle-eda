@@ -427,9 +427,12 @@ async function functional(browser, server) {
     assert.equal(await page.evaluate(() => WaffleHost.folderGitGrant), null, "Restoring a copy detaches Git");
     assert.ok(await page.evaluate(() => WaffleKeymap.command("history") && WaffleKeymap.command("history-object")), "palette commands");
     await page.evaluate(() => WaffleHistoryView.close());
-    const reopened = openProject(page);
-    await page.getByRole("button", {name:"Don’t Save"}).click();
-    await reopened;
+    // Open adds the project beside the unsaved copy instead of asking to close it (#325): the copy stays open
+    // in the background with its changes.
+    const copyName = await page.evaluate(() => WaffleNavHost.project().name);
+    await openProject(page);
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.projects().map(p => [p.name, p.active, p.dirty])),
+      [[copyName, false, true], ["Sensor interface", true, false]], "the restored copy stays open, unsaved, beside the reopened project");
     await status.click();
     await view.waitFor();
     await view.locator(".hv-detail-title",{hasText:"Working design"}).waitFor();

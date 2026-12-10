@@ -288,7 +288,10 @@ globalThis.WaffleVSKeys = (() => {
   function closeSheet(now) {
     if (!cs) return;
     const {d, previous} = cs; cs = null;
-    const done = () => { if (d.open) d.close(); d.remove(); (previous?.isConnected ? previous : doc.getElementById("canvas"))?.focus?.(); };
+    // Focus goes back only if it was lost with the sheet (as shell/ui/dialog.js does): what opened while the sheet
+    // faded out (a popover, another dialog) keeps it.
+    const done = () => { const lost = d.contains(doc.activeElement) || !doc.activeElement || doc.activeElement === doc.body;
+      if (d.open) d.close(); d.remove(); if (lost) (previous?.isConnected ? previous : doc.getElementById("canvas"))?.focus?.(); };
     if (now || d.classList.contains("no-motion") || motionOff()) { done(); return; }
     d.classList.add("is-closing"); let fin = false; const end = () => { if (!fin) { fin = true; done(); } };
     d.addEventListener("animationend", e => { if (e.target === d) end(); }); setTimeout(end, 250); // fallback if no animation runs
@@ -320,11 +323,14 @@ globalThis.WaffleVSKeys = (() => {
     for (const id of ["shortcuts", "cheatsheet"]) on(id, () => cheatsheet({previous: doc.activeElement}));
     for (let n = 1; n <= 9; n++) on("doc-tab-" + n, () => docTab(n));
     h.on?.("document", noteDocument);
+    // The current document's tab shows while the canvas shows it. A view that covers the canvas may keep it
+    // closed: an imported project opens on its report with every tab closed (import-reports.js showImport).
     const syncHiddenTabs = () => {
       const cur = host.currentId?.(), hidden = new Set(tabsState().closed);
+      const covered = doc.body.classList.contains("document-view-active");
       for (const tab of doc.querySelectorAll("#document-tabs [data-tab]")) {
         const id = tab.dataset.tab;
-        tab.hidden = id !== cur && hidden.has(id);
+        tab.hidden = hidden.has(id) && (id !== cur || covered);
       }
     };
     h.on?.("replace", () => {

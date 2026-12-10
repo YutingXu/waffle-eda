@@ -207,7 +207,10 @@ async function spicePlotBrowser(browser) {
       await assertNoNaN("Phase");
 
       // Click places cursor A on log-X Magnitude at frac 0.4 -> 10^(1 + 0.4*5) = 1000 Hz.
-      await page.mouse.click(mag.xAt(0.4), mag.midY);
+      // Measuring Phase scrolls the panel, so Magnitude is measured again before the click: since #334 added
+      // the Noise, temperature, .step, .meas and Monte Carlo fields, the Bode plots sit below the fold.
+      const magClick = await frameRect("Magnitude");
+      await page.mouse.click(magClick.xAt(0.4), magClick.midY);
       await waitPlots(p => p.length === 2 && Math.abs(Math.log10(p[0].vlines[0].x) - 3) < 0.15 && Math.abs(Math.log10(p[1].vlines[0].x) - 3) < 0.15);
 
       // Shift+click places cursor B on log-X Phase at frac 0.6 -> 10^(1 + 0.6*5) = 10000 Hz.

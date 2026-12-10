@@ -16,7 +16,7 @@
 .ui-shortcut:empty {display:none}
 .ui-shortcut-step {display:inline-flex;align-items:center;gap:var(--s-4)}
 /* A sequence of chords (⌘K, then ⌘S) keeps a wider gap between its steps, so it never reads as one chord. */
-.ui-shortcut:has(> .ui-shortcut-step > .ui-shortcut-cap + .ui-shortcut-cap) {gap:var(--s-8)}
+.ui-shortcut:has(> .ui-shortcut-step[data-chord]) {gap:var(--s-8)}
 .ui-shortcut-cap {display:inline-flex;align-items:center;justify-content:center}
 .ui-shortcut-glyph {display:inline-block}
 .ui-shortcut:is([data-variant=keycap],[data-variant=inline-keycap]) .ui-shortcut-cap {

@@ -362,10 +362,14 @@ globalThis.WaffleInspectorHost = (() => {
     }
 
     function inspectBody(panel) {
+      // A disclosure set aside with the overview or a built form (setAside) keeps its toggle handler, so it
+      // opens and fills again when it returns; every other one is retired and releases its handler.
+      const held = overviewAside ? [...overviewAside.nodes] : [];
+      for (const list of forms.values()) for (const form of list) if (form.nodes) held.push(...form.nodes);
       for (const details of panel.querySelectorAll("details[data-disclosure-key]")) {
         const key = details._key();
         if (details.open) expanded.add(key); else expanded.delete(key);
-        details.ontoggle = null;
+        if (!held.some(node => node.contains(details))) details.ontoggle = null;
       }
       panel.replaceChildren();
       const A = G.Waffle, U = h.unitsUtil, navHost = h.navHost();

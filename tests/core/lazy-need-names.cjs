@@ -31,7 +31,6 @@ const LOADER = "lazy.js";
 // substitutions; v is its text), "tmpl" (a piece of a template literal with substitutions),
 // "re" and "p" (punctuation).
 const SPACE = /(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+/y;
-const STR = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/y;
 const ID = /[A-Za-z_$\u00a0-\uffff][\w$\u00a0-\uffff]*/y;
 const NUM = /(?:0[xXoObB][\da-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?/y;
 const REGEX = /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/y;
@@ -41,6 +40,17 @@ function scan(src) {
   const out = [], braces = []; // one entry per open "{" (false) or "${" (true)
   let i = 0, line = 1;
   const at = re => { re.lastIndex = i; const m = re.exec(src); return m && m[0]; };
+  // A quoted string, scanned in a loop: a regex group per character overflows V8's stack
+  // on a generated multi-megabyte string such as worker-source.js.
+  const quoted = q => {
+    for (let k = i + 1; k < src.length; k++) {
+      const ch = src[k];
+      if (ch === q) return src.slice(i, k + 1);
+      if (ch === "\\") k++;
+      else if (ch === "\n") return null;
+    }
+    return null;
+  };
   const count = text => { for (let k = text.indexOf("\n"); k >= 0; k = text.indexOf("\n", k + 1)) line++; };
   const emit = (t, v, start, first) => out.push({t, v, i: start, line: first});
   const regexAllowed = () => {
@@ -65,7 +75,7 @@ function scan(src) {
     if (m) { count(m); i += m.length; continue; }
     const c = src[i], start = i;
     if (c === "\"" || c === "'") {
-      m = at(STR) || c;
+      m = quoted(c) || c;
       emit("str", m.slice(1, -1), start, line); count(m); i += m.length;
     } else if (c === "`") { i++; template(start, true); }
     else if (c === "}" && braces[braces.length - 1] === true) { braces.pop(); i++; template(start, false); }
@@ -478,6 +488,9 @@ const SAFE = {
   // editor-command-host.js whenever a Butter feature is on; it registers WaffleIntelUI for each feature that is on.
   // Lazy scripts run in insertion order, so links-desktop.js cannot run first (browser-links-open.cjs checks it).
   "shell/project-io-staging/links-desktop.js|WaffleIntelUI": "registered by editor-command-host.js, which runs before this file",
+  // Rules Editor's "Inspect in Query" runs only with Query on, and first awaits WaffleButterEditor, whose
+  // editor-command-host.js registers WaffleIntelUI for each Butter feature that is on.
+  "packages/query/query.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
 };
 
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page

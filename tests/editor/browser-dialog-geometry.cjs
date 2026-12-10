@@ -169,8 +169,8 @@ async function preferences(page, session, profile, report, save) {
   const seen = new Set(), dialog = page.locator(".prf-dialog[open]"), scope = dialog.locator(".prf-page");
   const surface = (await snapshotSurfaces(page)).find(item => item.sources.includes("app/shell/prefs-theme-i18n/prefs.js"));
   if (surface) report.dialogs.push({...surface, action:"Preferences", context:"preferences", fields:0, sections:0, failures:[]});
-  const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
-    "toolbars", "extensions", "library", "collaboration"];
+  const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "adaptive", "appearance", "display", "mouse",
+    "keyboard", "toolbars", "extensions", "library", "collaboration"];
   for (const state of ["default"]) {
     const pages = await page.evaluate(() => WafflePrefs.pages());
     for (const entry of pages) {
@@ -214,7 +214,7 @@ async function preferences(page, session, profile, report, save) {
       if (seen.size % 5 === 0) await save();
     }
   }
-  assert.deepEqual([...seen].sort(), builtIn.sort(), "The merged Preferences navigation exposes each of the 14 real pages once.");
+  assert.deepEqual([...seen].sort(), builtIn.sort(), "The merged Preferences navigation exposes each of the 15 real pages once.");
   assert.equal(await dialog.getByRole("button", {name:"Done", exact:true}).count(), 0, "Preferences changes apply without a Done button.");
   await appearanceSystemFields(page, session, scope, report);
   if (profile.touch) await narrowPreferences(page, session, dialog, scope, report);
@@ -613,6 +613,9 @@ async function snapshotSurfaces(page) {
 
 async function dismiss(page) {
   await page.keyboard.press("Escape");
+  // During keyboard navigation the focused control shows its tooltip, and Escape closes that first
+  // (shell/ui/tooltip.js); it can appear just before the key. A person presses again until the popover goes.
+  for (let tries = 0; tries < 2 && await page.locator(".ui-popover:visible").count(); tries++) await page.keyboard.press("Escape");
   await page.locator(modal).evaluateAll(dialogs => dialogs.reverse().forEach(dialog => dialog.close()));
   await page.evaluate(() => {
     for (const id of globalThis.WaffleToolSurface?.list?.() || []) WaffleToolSurface.get(id)?.close();

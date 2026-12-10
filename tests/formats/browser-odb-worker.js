@@ -18,8 +18,10 @@ async function probe(browser) {
       const project = G.Waffle.project("ODB dense export",[...defs.values()]);
       project.documents = [d];
       const exportOdb = () => G.WaffleTranslatorClient.export("odb",project,{documentId:d.id,date:"2026-11-22T12:00:00Z"});
+      // ODB++ is on by default since it graduated in #321; a stored false still turns it off.
+      G.WafflePrefs.set("butter.odb",false);
       const refused = await exportOdb().catch(error => error.code);
-      if (refused !== "butter_disabled") throw Error("ODB++ export starts before opt-in");
+      if (refused !== "butter_disabled") throw Error("ODB++ export starts while turned off");
       G.WafflePrefs.set("butter.odb",true);
       G.odbDense = () => {
         const started = performance.now(), frames = [], longTasks = [];
@@ -82,6 +84,8 @@ async function releaseProbe(browser) {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
     await page.waitForFunction(()=>WaffleNavHost.project().name==="Sensor interface" && !WaffleStartPage.isOpen());
+    // ODB++ is on by default since #321; a stored false hides its preset until it is turned back on.
+    await page.evaluate(()=>WafflePrefs.set("butter.odb",false));
     const file = page.locator('.menubar [data-menu="file"]');
     const release = page.getByRole("dialog",{name:"Release",exact:true});
     const jobs = release.getByRole("combobox",{name:"Job set"});

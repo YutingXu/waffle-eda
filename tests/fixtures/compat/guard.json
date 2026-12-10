@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "561ff30284f56ee3fa982b422a33532587439d33be5e9d41013fe899ab4fd713",
+  "contract": "fac6f65f8d7d9347ba2367ef589525ce5fb96c8d5ccb081a544e04945aa7869a",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -76,7 +76,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "0d4a28df661b711227113dfcc7a59d5c339fafc5f64db9793852a4600261985b",
+  "schema": "262f56606326baa184b615abe5410b8454029ab17a24cf028232162e25599e0f",
   "version": "2.0"
  },
  "folderHistory": [
@@ -179,6 +179,21 @@
    "contract": "561ff30284f56ee3",
    "version": "2.0",
    "why": "merge origin/main + relativeDelay additive rule type"
+  },
+  {
+   "contract": "561ff30284f56ee3",
+   "version": "2.0",
+   "why": "Publish the folder record row shapes for harness connectors, signal harnesses, directives, compile masks and blankets the writer already emits (#334); native bytes, codec contract and fixtures unchanged"
+  },
+  {
+   "contract": "fac6f65f8d7d9347",
+   "version": "2.0",
+   "why": "add sameNetClearance to Format 2 twoScopeRules (additive rule type from #345)"
+  },
+  {
+   "contract": "fac6f65f8d7d9347",
+   "version": "2.0",
+   "why": "Publish scope2 for Same-Net Clearance and Relative Delay rules in the folder record schema, matching twoScopeRules; native bytes and fixtures unchanged"
   }
  ],
  "history": [

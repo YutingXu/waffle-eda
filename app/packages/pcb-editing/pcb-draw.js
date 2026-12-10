@@ -2229,7 +2229,7 @@ globalThis.WafflePCBDraw = (() => {
         to(next) {
           item = own[0] = next; curved(next);
           layer._put(layerOf(next)); width?._put(next.width || 0);
-          for (const key in blocks.inputs) { blocks.inputs[key].checked = A().keepoutBlocks(next, key); blocks.inputs[key].indeterminate = false; }
+          for (const key in blocks.inputs) { blocks.inputs[key].checked = A().keepoutBlocks(next, /** @type {keyof WaffleModelAPI["keepoutBits"]} */ (key)); blocks.inputs[key].indeterminate = false; }
         }});
       return;
     }

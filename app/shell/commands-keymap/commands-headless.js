@@ -321,6 +321,14 @@ globalThis.WaffleCommandsHeadless = (() => {
       for (const item of added) doc.items.push(item);
       return {document_id: doc.id, added: added.map(item => item.id)};
     }},
+    sheet_cross_refs: {run(p, a) {
+      // Tools › Cross References: the generated [sheet zone] text beside ports and off-sheet connectors.
+      const CT = need("WaffleChannelTabs", "packages/schematic-authoring/channel-tabs.js");
+      if (a.action === "clear") return {cleared: CT.clearCrossReferences(p)};
+      need("WaffleSheetConnections", "packages/schematic-authoring/sheet-connections.js");
+      const r = CT.updateCrossReferences(p, defsOf(p));
+      return {updated: r.updated, sheets: r.sheets};
+    }},
     sync_sheet_entries: {run(p, a) {
       const S = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js"), doc = docOf(p, a, "schematic");
       const s = doc.items.find(i => i.id === a.id && i.kind === "sheetsymbol") || fail("Choose a sheet symbol ID.");

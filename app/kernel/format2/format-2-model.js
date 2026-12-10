@@ -1092,7 +1092,7 @@ globalThis.WaffleFormat2Model = (() => {
     return record;
   }
   const scopeFields = new Set(["scope", "scope2"]);
-  const twoScopeRules = new Set(["clearance", "short", "creepage", "returnPathVia", "parallelSegment", "componentClearance", "relativeDelay"]);
+  const twoScopeRules = new Set(["clearance", "sameNetClearance", "short", "creepage", "returnPathVia", "parallelSegment", "componentClearance", "relativeDelay"]);
   function ruleValue(rule, convert, {reading = false, newer = false, previous} = {}) {
     const invalid = key => { throw new F.FormatError("invalid-rule-scope", "Rule " + (rule?.id ?? "?") + " has an invalid native " + key + "."); };
     if (!object(rule) || typeof rule.type !== "string") invalid("type");

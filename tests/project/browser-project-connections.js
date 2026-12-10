@@ -60,7 +60,8 @@ module.exports = async function projectConnections(browser) {
       assert.equal(await notice.count(),0);
       const dialog = await openScope(page);
       assert.equal(await dialog.getByLabel("Net identifier scope").inputValue(),"automatic");
-      assert.equal(await dialog.locator("dt").count(),4); await dialog.getByRole("button",{name:"Cancel"}).focus();
+      assert.equal(await dialog.locator("dt").count(),5); // #334 added Strict-hierarchical
+      assert.equal(await dialog.locator("dd:empty").count(),0,"every scope is described"); await dialog.getByRole("button",{name:"Cancel"}).focus();
       await page.keyboard.press("Escape"); await dialog.waitFor({state:"detached"});
       async function addPort() {
         await page.evaluate(() => {

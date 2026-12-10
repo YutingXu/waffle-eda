@@ -1384,7 +1384,8 @@ globalThis.WaffleCanvas = (() => {
           const at=pending.next++,i=c.items[at];
           if(!c.prints.has(i))c.prints.set(i,snapshot(i));
           pending.index.insert(i,c.ranks?c.ranks.get(i):at);
-          if(pending.next%32===0 && (clock()-start>=4 || (deadline.timeRemaining?.()??0)<1))break;
+          // A callback that timed out (no idle period came) has its 4 ms, as an idle one at most.
+          if(pending.next%32===0 && (clock()-start>=4 || !deadline.didTimeout && (deadline.timeRemaining?.()??0)<1))break;
         }
         if(pending.next===c.items.length){c.index=pending.index;c.preparation=null;}
         else prepareGeometry();
@@ -1776,6 +1777,13 @@ globalThis.WaffleCanvas = (() => {
       const slow=connectivity?.doc===doc?connectivity.cost>12:doc.items.length>6000;
       const stage=globalThis.WaffleNavHost?.stageEdit;
       if(!repaint||!stage&&(!slow||typeof setTimeout!=="function"))return boardConnectivity(doc,defs);
+      // The sliced pass (connectivity-live.js) is still loading: wait for it, as for the pours' contacts,
+      // rather than read the whole board in one task, and draw again once it is there.
+      const L=globalThis.WaffleLazy;
+      if(stage&&!globalThis.WaffleConnectivityLive&&!c.liveFailed&&L?.need&&L.modules?.().includes("WaffleConnectivityLive")){
+        if(!c.requestedLive){c.requestedLive=true;L.need("WaffleConnectivityLive").then(()=>repaint?.(),error=>{c.liveFailed=true;globalThis.WaffleDiagnostics?.failed?.(error);repaint?.();});}
+        return connectivity?.doc===doc?connectivity.result:null;
+      }
       if(deferred?.doc!==doc||deferred.rev!==rev||!deferred.job?.current()){
         cancelAirwires();
         const request=deferred={doc,rev,job:null};
