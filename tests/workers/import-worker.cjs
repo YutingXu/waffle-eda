@@ -247,11 +247,12 @@ if (!isMainThread) {
     assert.match(manifest(amended),new RegExp("^HierarchyMode="+{flat:1,global:3}[setting]+"$","m"));
     assert.ok(amended.report.notes.some(note=>note.includes("preserve the imported connections")));
     const strict = await api.import([file(4),sheet],{translator:"altium"});
-    assert.equal(H.scopeSetting(strict.model),"hierarchical");
+    // Strict Hierarchical is a Waffle scope since #334: power ports stay local to their sheet.
+    assert.equal(H.scopeSetting(strict.model),"strict-hierarchical");
     const scope = strict.report.kinds.find(k=>k.kind==="Net identifier scope");
-    assert.equal(scope.approximated,1);
-    assert.equal(scope.references[0].source.object,"Design/HierarchyMode");
-    assert.match(scope.references[0].reason,/Power ports connect globally/);
+    assert.equal(scope.kept,1);
+    assert.equal(scope.approximated,0);
+    assert.match(manifest(await api.export("altium",strict.model,{provenance:strict.provenance})),/^HierarchyMode=4$/m);
   }
 
   async function main(){

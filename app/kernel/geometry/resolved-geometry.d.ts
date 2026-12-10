@@ -121,6 +121,10 @@ export interface ResolvedBoardGeometry {
     root: PcbDocument | PanelDocument, defaults?: FilmDefaults): Promise<GeometryView | null>;
   /** A transient overlay for a gesture. A null replacement removes the owner in this view only. */
   preview(base: GeometryView, edits: readonly PreviewEdit[]): GeometryView;
+  /** For tests: the kept first object of each layer of its own on an editor-bound board, as [layer, id, place] rows. */
+  keptFirsts(project: Project, root: PcbDocument | PanelDocument): { seq: number; rows: [string, string, number][] } | null;
+  /** For tests: what the rows of an editor-bound board keep, by object kind. */
+  keptRows(project: Project, root: PcbDocument | PanelDocument): Record<string, { rows: number; results: number; extents: number; shared: number }>;
 }
 
 export const { read, readEditor, prepareEditor, preview, flatten, strokeOutline }: ResolvedBoardGeometry;

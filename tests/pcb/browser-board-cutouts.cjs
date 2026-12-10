@@ -25,9 +25,12 @@ async function clickWorld(page, pt) {
   await page.mouse.click(x, y);
 }
 
+// A number field commits once numeric-fields.js has loaded and evaluated the entry (#128), so wait for it
+// before reading the board.
 async function setField(locator, value) {
   await locator.fill(String(value));
   await locator.dispatchEvent("change");
+  await locator.page().evaluate(() => WaffleLazy.finishNumericEdits());
 }
 
 module.exports = async function run(browser) {
@@ -241,6 +244,8 @@ module.exports = async function run(browser) {
     assert.equal(await inspCutouts.locator(".ui-badge").textContent(), "3", "Inspector displays cutout count badge");
     await inspCutouts.getByRole("button", {name: "Delete cutout 3"}).click();
     await page.waitForFunction(() => WaffleBoardShape.fresh(WaffleNavHost.doc())?.cutouts?.length === 2);
+    // Properties follow an edit in the next animation frame (ce54d4c9, the #295 stack).
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
     assert.equal(await inspCutouts.locator(".ui-badge").textContent(), "2", "Inspector updates count badge after delete");
     await inspCutouts.getByRole("button", {name: "Manage cutouts…"}).click();
     await surface.waitFor({state: "visible"});

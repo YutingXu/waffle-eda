@@ -221,8 +221,9 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
   const edited=T.layoutItem(cold),full=T.layout(cold.text,T.props(cold));
   assert.notEqual(edited,original);assert.deepEqual(edited.box,full.box);assert.deepEqual(edited.polygons,full.polygons);
   assert.equal(T.kicad(item).mode,"poly");
-  // The GPU uploader needs the extent of the actual fill, including an independently
-  // wound contour outside its declared outer ring. Pan and zoom reuse the same path.
+  // The fill carries every contour, including an independently wound one outside its declared
+  // outer ring. Pan and zoom reuse the same path. (#246 removed the 2D text bands and the paint
+  // bounds draw used to report for them.)
   const nativePath=globalThis.Path2D;
   globalThis.Path2D=class {
     points=[];
@@ -237,15 +238,9 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
       const label={...item,text,size:1.7,angle:27,mirrored:true};
       let prior;
       for(const scale of [12,29]){
-        let box;
-        T.draw(ctx,label,scale,"white",{},(source,...extent)=>{
-          assert.equal(source,ctx,"an outlined letter supplies its local paint bounds");
-          box=extent;
-        });
-        const x=ink.points.map(p=>p[0]),y=ink.points.map(p=>p[1]);
-        const expected=[Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];
-        assert.ok(expected.every((edge,i)=>box[i]===edge),
-          "transfer bounds enclose every contour sent to the fill");
+        ink=null;
+        assert.equal(T.draw(ctx,label,scale,"white",{}),true);
+        assert.ok(ink?.points.length,"an outlined letter is filled as one path");
         if(prior)assert.equal(ink,prior,"zoom reuses the original outline");
         prior=ink;
       }

@@ -353,6 +353,24 @@ module.exports = async function propertiesKeep(browser) {
       });
       assert.deepEqual(r.bad, [], "a random walk over the selection reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 3, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
+      // The overview put back still opens its disclosures with their contents: the handlers released when a
+      // form built afresh set it aside come back.
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); await __quiet();
+        // After a rule change no form waits, so the via's is built afresh and the overview is set aside behind it.
+        h.edit(() => { d.rules = [...(d.rules || []), {id: "form-probe", type: "clearance", min: .2, scope: "All"}]; }, "Rule", [{doc: d, items: [], fields: ["rules"]}]); h.flushChrome(); await __quiet();
+        const overview = __mark(); h.select(["fv1"]); h.flushChrome(); await __quiet(); h.select([]); h.flushChrome(); await __quiet();
+        const fold = [...document.querySelectorAll("#inspector details[data-disclosure-key]")].find(x => !x.open && !x.querySelector(".inspector-disclosure-body").childElementCount);
+        let result = __mark() !== overview ? "the overview was not put back" : !fold ? "every disclosure of the overview was already built" : null;
+        if (!result) {
+          fold.querySelector("summary").click(); await __quiet();
+          result = fold.open && fold.querySelector(".inspector-disclosure-body").childElementCount > 0;
+          fold.querySelector("summary").click(); await __quiet();
+        }
+        h.act("undo"); h.flushChrome(); await __quiet();
+        return result;
+      });
+      assert.equal(r, true, "a disclosure of the overview put back opens with its contents");
       await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[vt]\d$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
     }
 

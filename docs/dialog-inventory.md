@@ -113,6 +113,12 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |
 | app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
+| app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
+| app/packages/drawings/drawing-titleblock-ui.js | modal | 2 | Title Block Editor and Drawing Templates |
+| app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
+| app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
+| app/packages/schematic-authoring/sheet-sync.js | modal | 1 | Synchronize Sheet Entries and Ports |
+| app/packages/spice/spice-import-ui.js | modal | 1 | Import vendor SPICE model |
 
 ## Tool surfaces
 
@@ -164,18 +170,21 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/shell/workbench/update-check.js | shell | 1 | Check for Updates |
 | app/packages/onboarding-compat/welcome.js | shell | 1 | Customise Waffle |
 | app/shell/workbench/whats-new.js | shell | 1 | What’s New |
+| app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
+| app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
+| app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |
 
 ## Library dialog workflows
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/library/footprint-wizard.js | library | 2 | IPC-7351B Footprint Wizard and Batch Footprints |
-| app/packages/library/generic-parts-ui.js | library | 5 | Place Generic Component, Connector Generator or Edit Connector, Bind Manufacturer Part, Finalise Part and Add Part |
+| app/packages/library/generic-parts-ui.js | library | 5 | Place Generic Component and Place Placeholder (one picker), Connector Generator or Edit Connector, Bind Manufacturer Part, Finalise Part and Add Part |
 | app/packages/group-library/group-library-ui.js | library | 4 | Propose component revision, Propose naming changes, review or restore group changes, and Group library |
 | app/packages/library/library-diff.js | library | 1 | Review library updates |
-| app/packages/library/library-panel.js | library | 7 | Symbol Editor and Footprint Editor (as dialogs, through editorSurface), update placed parts, check a library file or project, manage family memberships, Save to a library and Library sources |
+| app/packages/library/library-panel.js | library | 8 | Symbol Editor and Footprint Editor (as dialogs, through editorSurface), update placed parts, check a library file or project, manage family memberships, Save to a library, Library sources and Add alternate footprint |
 | app/packages/library/library-sources-ui.js | library | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
-| app/packages/library/placeholder-ui.js | library | 3 | Place Placeholder and Resolve Placeholder or review the replacement |
+| app/packages/library/placeholder-ui.js | library | 2 | Resolve Placeholder or review the replacement |
 | app/packages/library/symbol-wizard.js | library | 1 | Symbol Wizard |
 
 ## System-owned prompts and pickers

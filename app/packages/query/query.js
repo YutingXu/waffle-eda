@@ -1303,6 +1303,8 @@ globalThis.WaffleQuery = (() => {
       if (globalThis.WaffleLabs?.butterEnabled?.("query") !== true) return;
       const src = lastLoweredSource || box.value.trim();
       if (!src) return;
+      // The Butter editor registers Query's surface for each Butter feature that is on, as links-desktop.js relies on.
+      if (!globalThis.WaffleIntelUI) await globalThis.WaffleLazy?.need?.("WaffleButterEditor").catch(() => null);
       const ui = globalThis.WaffleIntelUI ?? await globalThis.WaffleLazy?.need?.("WaffleIntelUI").catch(() => null);
       await ui?.open?.("query", {source: src, scope: doc?.id ? {documentId: doc.id} : {}});
     });

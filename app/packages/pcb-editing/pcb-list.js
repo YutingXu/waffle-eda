@@ -96,7 +96,7 @@ globalThis.WafflePCBList = (() => {
     return out;
   }
   function resizeLinkedBox(doc, defs, i, field, num) {
-    const isSym = i.kind === "sheetsymbol", mod = isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness;
+    const isSym = i.kind === "sheetsymbol", mod = /** @type {any} */ (isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness);
     const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
     i[field] = num; mod?.reflow?.(i); wires?.apply(); wires?.finish();
     return wires ? [i, ...wires.affected] : [i];

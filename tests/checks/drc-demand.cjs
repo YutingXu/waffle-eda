@@ -307,7 +307,8 @@ async function stagedColdShorts() {
     assert.equal(pending(), true, "no ready receipt comes from the obsolete task");
     for (let i = 0; i < 180 && jobs.has(key); i++) finish();
     assert.equal(jobs.has(key), false);
-    assert.equal(rulesPasses, 1);
+    // A whole-board pass is the local rules and then the net-scoped rules (#351: drc-online.js full).
+    assert.equal(rulesPasses, 2, "the complete graph runs the local and the net-scoped rules once each");
     assert.equal(pending(), false);
     const expected = original(board,defs,R.defaults(),{project,types:V.online().types(board),limit:5000}).violations;
     assert.deepEqual(signature(visible()), signature(expected), "the complete finding set matches a fresh rule pass");
@@ -334,7 +335,7 @@ async function stagedColdShorts() {
     assert.equal(badge["aria-busy"], "false");
     for (let i = 0; i < 180 && jobs.has(key); i++) finish();
     assert.equal(jobs.has(key), false);
-    assert.equal(rulesPasses, before + 1);
+    assert.equal(rulesPasses, before + 2);
     assert.deepEqual(signature(visible()), signature(expected));
     assert.ok(visible().includes(inspector.current()), "the inspector follows the completed short");
   } finally {

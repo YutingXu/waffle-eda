@@ -75,3 +75,30 @@ for(const item of doc.items)delete item.net;
 assert.equal(overlay(),null);
 assert.equal(requests,1,"an unassigned board starts no contact service");
 console.log("PASS retained source pours, real cutout and route, cold/warm edits and netless board");
+
+// A dense board drawn before the sliced connectivity pass (connectivity-live.js) has loaded: the view
+// asks for it and stages no pass that reads the whole board in one task, then draws again once it is here.
+(async () => {
+  const big = Waffle.sheet("pcb","Dense board");
+  big.items = Array.from({length:6100},(_,i)=>({id:"v"+i,kind:"via",x:i%100,y:Math.floor(i/100),diameter:0.4,drill:0.2,layer:"Multi",net:"N"+(i%40)}));
+  const staged = [], needs = [];
+  let repaints = 0, load;
+  globalThis.WaffleNavHost = {doc:()=>big,revision:()=>0,folderProject:()=>null,isDirty:()=>false,
+    stageEdit:(phase,key,callback)=>{staged.push(phase);return {current:()=>true,cancel(){}};}};
+  globalThis.WaffleLazy = {modules:()=>["WaffleConnectivityLive"],need(name) {needs.push(name);return new Promise(resolve=>{load=resolve;});}};
+  delete globalThis.WaffleConnectivityLive;
+  inspected = 0;
+  const live = WaffleCanvas.create({getContext:()=>({})});
+  live.onRepaint(()=>repaints++);
+  assert.equal(live.internals().airwireConnectivity(big,defs),null);
+  assert.equal(live.internals().airwireConnectivity(big,defs),null);
+  assert.deepEqual(needs,["WaffleConnectivityLive"],"the sliced pass is asked for once");
+  assert.deepEqual(staged,[],"no whole-board pass is staged while it loads");
+  assert.equal(inspected,0);
+  load();
+  await null; await null;
+  assert.ok(repaints>0,"the view draws again once the sliced pass is here");
+  live.onRepaint(null);
+  console.log("PASS a dense board waits for the sliced connectivity pass instead of reading the whole board in one task");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+

@@ -6,7 +6,8 @@ globalThis.WaffleProjectConnections = (() => {
     automatic:"Sheet entries select Hierarchical. Without entries, a port selects Flat. Otherwise connections are Global.",
     global:"Net labels, ports and off-sheet connectors connect by name across sheets. Sheet entries also connect to their child ports.",
     flat:"Ports and off-sheet connectors connect by name across sheets. Net labels stay on their sheet and sheet entries are ignored.",
-    hierarchical:"Ports connect to matching entries on their parent sheet symbol. Off-sheet connectors join siblings. Net labels stay on their sheet."
+    hierarchical:"Ports connect to matching entries on their parent sheet symbol. Off-sheet connectors join siblings. Net labels stay on their sheet.",
+    "strict-hierarchical":"As Hierarchical, and power ports connect only on their own sheet."
   };
   const H = () => globalThis.WaffleHierarchy, P = () => globalThis.WaffleProjectRules;
   let finishNotice, deciding = false;
@@ -26,7 +27,7 @@ globalThis.WaffleProjectConnections = (() => {
     const source = H().sourceAutomatic(project) ? node("p", "Altium selected Automatic. This working copy keeps " + name(setting) + " as you edit. Select Automatic to follow future changes.") : null;
     const dialog = globalThis.WaffleShell.dialog({
       title:"Cross-sheet connections", className:"project-connections-dialog",
-      body:[label, select, source, description, node("p", "Power ports connect globally in every mode.")],
+      body:[label, select, source, description, node("p", "Power ports connect globally in every mode except Strict-hierarchical.")],
       actions:[{label:"Cancel"}, {label:"Apply", primary:true, run() {
         if (host.project() === project && select.value !== H().scopeSetting(project))
           host.edit(() => P().setNetScope(project, select.value), "Change net identifier scope", [{fields:["rules"]}]);

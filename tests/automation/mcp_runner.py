@@ -35,19 +35,21 @@ class BoardRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = make_sample(temp)
             before = authored_files(temp)
+            # ODB++ is on in every workspace since it graduated (#321): a job's ODB++ output loads its translator
+            # without --enable-butter odb, and a disabled output (kicad below) still loads none.
             cases = [
-                (False, [{"kind": "gerber", "options": {"profileOnly": True}}, {"kind": "ipc2581"},
-                         {"kind": "step", "options": {"format": "glb"}}, {"kind": "kicad", "enabled": False},
-                         {"kind": "odb"}, {"kind": "bom"}, {"kind": "pdf"}, {"kind": "readme"}],
-                 ["fabrication", "ipc2581", "glb"], {".GM1", ".xml", ".glb", ".csv", ".pdf"}),
-                (True, [{"kind": "odb"}, {"kind": "pnp"}, {"kind": "assembly"}, {"kind": "kicad"},
-                        {"kind": "step", "options": {"format": "step"}}],
+                ([{"kind": "gerber", "options": {"profileOnly": True}}, {"kind": "ipc2581"},
+                  {"kind": "step", "options": {"format": "glb"}}, {"kind": "kicad", "enabled": False},
+                  {"kind": "odb"}, {"kind": "bom"}, {"kind": "pdf"}, {"kind": "readme"}],
+                 ["fabrication", "ipc2581", "glb", "odb"], {".GM1", ".xml", ".glb", ".tgz", ".csv", ".pdf"}),
+                ([{"kind": "odb"}, {"kind": "pnp"}, {"kind": "assembly"}, {"kind": "kicad"},
+                  {"kind": "step", "options": {"format": "step"}}],
                  ["odb", "fabrication", "kicad", "step"], {".tgz", ".csv", ".svg", ".kicad_pcb", ".step"}),
-                (False, [{"kind": "bom"}, {"kind": "readme"}], [], {".csv", ".txt"}),
+                ([{"kind": "bom"}, {"kind": "readme"}], [], {".csv", ".txt"}),
             ]
-            for index, (odb_enabled, outputs, ids, suffixes) in enumerate(cases):
+            for index, (outputs, ids, suffixes) in enumerate(cases):
                 with self.subTest(translators=ids):
-                    server = Server(path, allow_write=True, butter_enabled=("odb",) if odb_enabled else ())
+                    server = Server(path, allow_write=True)
                     runner = server.board_runner = BoardRunner("jsc")
                     try:
                         request = {"definition": {"name": "Loader", "folder": "", "outputs": outputs},
@@ -73,14 +75,14 @@ class BoardRunnerTests(unittest.TestCase):
                         self.assertTrue(broad["ok"], broad["report"])
                         self.assertTrue(scoped_modules < broad_modules)
                         self.assertNotIn("export-eagle", scoped_modules)
-                        self.assertEqual("odb" in scoped_modules, odb_enabled)
+                        self.assertEqual("odb" in scoped_modules, "odb" in ids)
                         self.assertTrue(suffixes <= {Path(row["name"]).suffix for row in scoped["files"]})
                         self.assertEqual({row["name"]: Path(row["path"]).read_bytes() for row in scoped["files"]},
                                          {row["name"]: Path(row["path"]).read_bytes() for row in broad["files"]})
                         self.assertEqual([(row["status"], row["warnings"]) for row in scoped["report"]["outputs"]],
                                          [(row["status"], row["warnings"]) for row in broad["report"]["outputs"]])
-                        if index == 0:
-                            self.assertEqual(next(row for row in scoped["report"]["outputs"] if row["kind"] == "odb")["status"], "skipped")
+                        if "odb" in ids:  # written, not skipped (the sample's unpoured GND pour is a warning)
+                            self.assertIn(next(row for row in scoped["report"]["outputs"] if row["kind"] == "odb")["status"], ("ok", "warning"))
                     finally:
                         server.close()
             self.assertEqual(authored_files(temp), before)

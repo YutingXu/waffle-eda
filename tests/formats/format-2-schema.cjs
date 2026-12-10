@@ -151,9 +151,30 @@ function checkCompatibility() {
   assert.throws(() => M.parse(F.canonical(continuation) + "\n"), /continuation-parts-v1/);
 }
 
+// The schematic objects the editor writes beyond the corpus (harnesses, directives, compile masks and
+// blankets) are written by the real writer and match their published row shapes.
+function checkSchematicObjectRows() {
+  const doc = {kind: "schematic", id: "s1", name: "S", grid: 1.27, outline: [], notes: [], items: [
+    {id: "h1", kind: "harnessconnector", x: 10, y: 5, w: 12.7, h: 7.62, harnessType: "USB", side: "right", offset: 2.54,
+      entries: [{id: "e1", name: "DP", side: "left", offset: 2.54}, {id: "e2", name: "DN", side: "left", offset: 5.08, harnessType: "PAIR"}]},
+    {id: "h2", kind: "signalharness", points: [[0, 0], [10, 0], [10, 5]], width: .5},
+    {id: "d1", kind: "directive", x: 3, y: 4, angle: 90, directiveKind: "parameterSet", text: "Rule", net: "N1", netClass: "Fast",
+      diffPair: "USB", signal: "S", color: "#ff0000", polarity: 1, tags: ["a"], rules: [{type: "width", min: .2}], params: {Width: "0.2mm"}},
+    {id: "c1", kind: "compilemask", x: 1, y: 2, w: 20.32, h: 15.24, enabled: false, text: "Mask"},
+    {id: "b1", kind: "blanket", x: 1, y: 2, w: 20.32, h: 15.24, text: "Blanket", netClass: "Fast", diffPair: "USB", signal: "S"},
+    {id: "b2", kind: "blanket", x: 0, y: 0, points: [[0, 0], [5, 0], [5, 5]]},
+  ]};
+  const file = M.createDocument(doc), rows = [file.header, ...file.records()];
+  const kinds = new Set(rows.map(row => row.kind));
+  for (const item of doc.items) assert.ok(kinds.has(item.kind), item.kind + " is written");
+  rows.forEach((row, i) => assert.deepEqual(checkSchema(row, nativeRowSchema(schema, file, row, i === 0)), [], row.kind));
+  rejects({kind: "harnessconnector", id: "x", at: [0, 0], w: 1, h: 1, harnessType: "H"}, "schematicRecord", "a connector lists its entries");
+}
+
 const counts = checkCorpus();
 checkOwnerShapes();
 checkOptionalMetadataShapes();
 checkCompatibility();
+checkSchematicObjectRows();
 console.log("format-2-schema:", counts.files, "native files,", counts.count, "rows,", counts.opaque,
   "opaque rows, and writer/negative compatibility vectors passed");

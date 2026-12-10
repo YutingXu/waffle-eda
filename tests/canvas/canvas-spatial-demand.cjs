@@ -229,6 +229,26 @@ try {
   assert.equal(pane.internals().cache, grouped, "a meander edit on a populated store keeps the scene");
 }
 
+// A callback that timed out (the browser gave no idle period, as headless Chrome on macOS) prepares
+// for its own 4 ms, not 32 objects: else a large board's grid takes one timeout per 32 objects.
+{
+  const work = new Map(), previous = globalThis.WaffleIdle;
+  let n = 0;
+  globalThis.WaffleIdle = {idle(fn) {work.set(++n,fn);return n;},cancel(id) {work.delete(id);}};
+  try {
+    const ctx = new Proxy({}, {get:(target,key)=>target[key] ?? (()=>{})});
+    const view = WaffleCanvas.create({isConnected:true,getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:600})});
+    const board = {kind:"pcb",grid:.25,origin:[0,0],items:Array.from({length:1200},(_,id)=>({id,kind:"track",layer:"Top",width:.2,points:[[id,0],[id+.5,0]]}))};
+    view.onRepaint(()=>{});
+    view.fit(board,defs);view.render(board,defs,{grid:false,origin:false});
+    const c = view.internals().cache, [id,run] = work.entries().next().value;
+    work.delete(id);
+    run({didTimeout:true,timeRemaining:()=>0});
+    assert.ok(c.index || c.preparation.next > 32,"a timed-out idle callback prepares more than one batch of 32 objects");
+    view.onRepaint(null);
+  } finally { globalThis.WaffleIdle = previous; }
+}
+
 // Compare unjournaled edits and Undo with a new exact canvas while idle preparation is held.
 require("../../app/kernel/transactions/undo-store.js");
 {

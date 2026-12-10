@@ -16,6 +16,8 @@ globalThis.WaffleShortcut = (() => {
       const chord = D.createElement("span");
       chord.className = "ui-shortcut-step";
       chord.setAttribute("aria-hidden", "true");
+      // A step of more than one key: the inline variant draws it as one cap, so the step carries it for the gap.
+      if (names[index].length > 1) chord.dataset.chord = "";
       for (const [keyIndex, key] of keys.entries()) {
         const cap = D.createElement("span"), glyph = D.createElement("span"), visual = D.createElement("span");
         cap.className = "ui-shortcut-cap";

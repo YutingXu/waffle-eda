@@ -118,7 +118,7 @@ Current writers can also record the affected polygon IDs in `documentSettings.va
 
 ## Rule scopes
 
-The first Apricot build stores native query language version 1 in format **2.0**. Each manifest `rule` owns `value.scope` and its stable ID. Clearance, short-circuit, creepage, return-path via, parallel-segment and component-clearance rules also own a required `value.scope2`. Both sides keep their original roles. A single-scope rule omits the second side. Named rule-set templates use the same scope values. The ordinary manifest header contains `"formatVersion":"2.0"`.
+The first Apricot build stores native query language version 1 in format **2.0**. Each manifest `rule` owns `value.scope` and its stable ID. Clearance, same-net clearance, short-circuit, creepage, return-path via, parallel-segment, component-clearance and relative-delay rules also own a required `value.scope2`. Both sides keep their original roles. A single-scope rule omits the second side. Named rule-set templates use the same scope values. The ordinary manifest header contains `"formatVersion":"2.0"`.
 
 The optional `value.presetKey` identifies a fabrication preset or rule-set slot so reapplying the same template can reuse the accepted rule. It is a string of up to 256 characters. Rules are still addressed by their record ID. Previews may use deterministic template keys internally. Accepting a new rule allocates its UUIDv7, and saving preserves that UUID in the record and its value.
 

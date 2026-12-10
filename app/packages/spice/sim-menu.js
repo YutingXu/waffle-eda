@@ -57,7 +57,12 @@ globalThis.WaffleSimMenu = (() => {
   globalThis.WaffleNavCommon?.ready(h => {
     host = h;
     host.registerAction("simulate", () => simulate(null));
-    for (const k of Object.keys(ANALYSES)) host.registerAction("simulate-" + k, () => simulate(k));
+    // One literal name per analysis: scripts/headless-inventory.py reads the actions from the source.
+    host.registerAction("simulate-op", () => simulate("op"));
+    host.registerAction("simulate-dc", () => simulate("dc"));
+    host.registerAction("simulate-ac", () => simulate("ac"));
+    host.registerAction("simulate-tran", () => simulate("tran"));
+    host.registerAction("simulate-noise", () => simulate("noise"));
   });
   return Object.freeze({state, simulate, ANALYSES});
 })();

@@ -51,10 +51,16 @@ function cases(page) {
   const firstSave = /^Save “.+” as a Waffle project\?$/;
   const openClose = async multi => {
     await restoreDemo();
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleDocTabs", "WaffleUndoStore"]);
+      await WaffleNavHost.selectDocument(WaffleNavHost.project().documents[0].id);
+    });
+    // The tabs keep the clean moment as a moment of the undo journal (b2e4093f), which takes up a replaced
+    // project a little later: until then every document of the unsaved project counts as changed.
+    await page.waitForFunction(() => WaffleUndoStore.root() === WaffleNavHost.project());
     await page.evaluate(async multi => {
-      const host = WaffleNavHost, tabs = await WaffleLazy.need("WaffleDocTabs");
+      const host = WaffleNavHost, tabs = WaffleDocTabs;
       const docs = host.project().documents.slice(0,multi ? 2 : 1);
-      await host.selectDocument(docs[0].id);
       tabs.capture();
       for (const doc of docs) host.edit(() => { doc.name += " edited"; }, "Edit document name", null, {documents:[doc.id]});
       window.geometryClosing = tabs.run(host,multi ? "all" : "close",{id:docs[0].id,pane:null});

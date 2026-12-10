@@ -537,6 +537,9 @@
   function leaveFolder(){fileSession.close?.();setFolderPending(false);setFolderSaving(false);}
   // What the window title, the host and the unsaved marker were last told: the same again is not said twice.
   let dirtyTold=null;
+  // A folder project's unsaved state is what its session read from the journal, and an edit leaves its record to
+  // whoever reads the journal next (recordLater): asking whether the project is unsaved reads it.
+  function isDirty(){if(folder())UNDO?.settleLater?.();return dirty;}
   // A call that leaves the state as it was (each edit of an unsaved project) leaves the title and the marker to
   // the frame, where they follow what else changed (the project's name, the other projects).
   function dirtyState(v,forceShow=false){const changed=dirty!==v;if(changed)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
@@ -1256,7 +1259,7 @@
   }
   // Every switch to another project is one leave-project transaction (shell/project-io-staging/leave-project.js): editor tabs,
   // notes, notebook editors, foreign drafts, then this prompt, asked in order and again just before the commit.
-  const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty:()=>dirty,save:()=>save({all:true})}));
+  const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty,save:()=>save({all:true})}));
   const leave=(o={})=>globalThis.WaffleLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
   // The commit of replaceProject, in one task after the transaction's last check. mirror: the same project again.
   function switchProject(p,o,mirror){
@@ -1779,6 +1782,10 @@
         }
         showProject(after,newDoc,true);if(!imported)importSessionChanged();
         notifyGitBindingChanged(false);
+        // The views show the adopted project when adopt returns, as replaceProject's do when it settles: the
+        // reader then shows the Import Report and closes the new project's tabs (import-reports.js showImport)
+        // in this task, before a frame could paint them.
+        flushChrome();
         return;
       }
       checkpoint();
@@ -3233,7 +3240,7 @@
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
-    isDirty:()=>dirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
+    isDirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
     moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);inspectorHost.withBackground(lazy,()=>refresh(lazy,!lazy||name==="WaffleMultichannel"));},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});

@@ -341,5 +341,5 @@ assert.deepEqual(view.worldToScreen(c1), observedCentre);
 const ed = require("fs").readFileSync(__dirname + "/../../app/shell/workbench/editor.js", "utf8");
 assert.ok(ed.includes('function trackHit(p){return view.hit(doc(),defs,p,{...lineOpts(),kinds:["track"]});}'), "track tools pick tracks only");
 for (const tool of ["lengthClick", "diffpair-retrace", "diffpair-gloss", "route-tabs"]) assert.ok(ed.includes(tool), tool);
-assert.ok(/const at=pointer\|\|p,item=trackHit\(at\)/.test(ed), "length tuning uses trackHit");
+assert.ok(/const d=doc\(\),at=pointer\|\|p,item=trackHit\(at\)/.test(ed), "length tuning uses trackHit");
 console.log("hit-kinds: ok");

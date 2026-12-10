@@ -256,8 +256,8 @@ def query_defs():
                 "min": {**NUMERIC, "description": "Rule-type-specific minimum in the rule's original unit."},
                 **dict.fromkeys(["max", "preferred"], {**nullable(NUMERIC),
                     "description": "Rule-type-specific author quantity in the rule's original unit, or null for an unset optional value. Nonintegral values use the native $number wrapper."})},
-               ["type", "scope"], allOf=[when("type", choices("clearance", "short", "creepage", "returnPathVia",
-                                                               "parallelSegment", "componentClearance"),
+               ["type", "scope"], allOf=[when("type", choices("clearance", "sameNetClearance", "short", "creepage", "returnPathVia",
+                                                               "parallelSegment", "componentClearance", "relativeDelay"),
                                                {"required": ["scope2"]}, {"not": {"required": ["scope2"]}})])
     return {"queryId": query_id, "queryTarget": target, "queryBinding": binding, "queryV1": query,
             "queryScope": union(r("queryV1"), obj({"languageVersion": integer(2), "source": STRING},
@@ -331,6 +331,9 @@ def item_shapes():
     letter = {**text, "io": STRING, "width": PNM, "net": TEXT, **directive}
     sheet_entry = obj({"id": ID, "name": TEXT, "io": STRING, "side": STRING, "offset": NM},
                       ["id", "name", "io", "side", "offset"])
+    # Harness connectors and signal harnesses (app/packages/schematic-authoring/sch-harness.js validateItem).
+    harness_entry = obj({"id": ID, "name": TEXT, "side": STRING, "offset": NM, "harnessType": TEXT},
+                        ["id", "name", "side", "offset"])
     clip = obj({
         "source": with_fields(r("assetRef"), {"mediaType": const("application/pdf")}),
         "name": STRING, "page": integer(1, 100000), "region": r("imageUVRegion"),
@@ -369,6 +372,15 @@ def item_shapes():
                                    ["w", "h", "name", "sheet", "entries"]),
         "bus": obj({**path, "width": PNM}, ["points"]),
         "busentry": with_fields(position, {"size": nullable(PNM)}),
+        "harnessconnector": with_fields(position, {**framed, "harnessType": TEXT, "side": STRING, "offset": NM,
+                                                  "entries": seq(harness_entry)}, ["w", "h", "harnessType", "entries"]),
+        "signalharness": obj({**path, "width": PNM}, ["points"]),
+        # Schematic directives, compile masks and blankets (app/packages/schematic-authoring/sch-objects.js make).
+        "directive": with_fields(position, {"directiveKind": STRING, "angle": ANGLE, **text, "net": TEXT, **directive,
+                                           "color": STRING, "rules": seq(obj()),
+                                           "params": obj(additionalProperties=union(TEXT, INT, r("numberValue")))}),
+        "compilemask": with_fields(position, {**framed, "enabled": BOOL, **text}),
+        "blanket": with_fields(position, {**framed, "points": seq(POINT, minItems=3), **text, **directive}),
         "noerc": with_fields(position, {"type": STRING}),
         "textframe": with_fields(position, {"w": NM, "h": NM, **text, **note}, ["w", "h", "text"]),
         "image": with_fields(r("positionXY"), {**framed, "asset": r("imageAssetRef"), "crop": r("imageUVRegion"),

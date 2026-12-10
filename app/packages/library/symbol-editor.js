@@ -160,7 +160,7 @@ globalThis.WaffleSymbolEditor = (() => {
     for (let i = 0; i < count; i++) {
       const idx = nameStart + i;
       const name = !prefix ? "" : prefix.includes("{i}") ? prefix.replace(/\{i\}/g, String(idx)) : busStyle === "bracket" ? prefix + "[" + idx + "]" : prefix + idx;
-      const pin = {
+      const pin = /** @type {PinDef} */ ({
         ...(A?.id ? {nativeId: A.id()} : {}),
         ...(opts.nativeIdOwner ? {nativeIdOwner: opts.nativeIdOwner} : {}),
         number: num,
@@ -170,7 +170,7 @@ globalThis.WaffleSymbolEditor = (() => {
         orientation,
         x: r6(startPos[0] + stepX * i),
         y: r6(startPos[1] + stepY * i)
-      };
+      });
       if (opts.part > 0) pin.part = opts.part;
       if (opts.displayMode != null) setItemDisplayMode(pin, opts.displayMode);
       if (opts.swapGroup && cleanSwap(opts.swapGroup)) pin.swapGroup = cleanSwap(opts.swapGroup);
@@ -269,7 +269,7 @@ globalThis.WaffleSymbolEditor = (() => {
     return String(n);
   }
 
-  function assignSwapGroup(pins, indices, {pinSwapGroup, partSwapGroup, partSwapSeq} = {}) {
+  function assignSwapGroup(pins, indices, /** @type {{pinSwapGroup?: string, partSwapGroup?: string, partSwapSeq?: string}} */ {pinSwapGroup, partSwapGroup, partSwapSeq} = {}) {
     const idxList = [...indices].filter(i => i >= 0 && i < pins.length);
     for (const i of idxList) {
       const p = pins[i];

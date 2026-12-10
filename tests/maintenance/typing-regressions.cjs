@@ -249,5 +249,40 @@ async function sharedPerformanceOwners() {
   assert.deepEqual(D.performanceSnapshot(), stopped, "a stopped recorder gains no work from any producer");
 }
 
+// ------------------------------------------------------------------ 3. constraints.js
+// Constraint Manager › DFA: clicking a violation read an undefined `b` (the board is `doc`), so the
+// row threw a ReferenceError instead of selecting the two parts on the board.
+function dfaViolationRow() {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "windowed-table", "constraints"]) require(appFile(m + ".js"));
+  const store = new Map([["atrium-constraints-v1", JSON.stringify({tab: "dfa"})]]);
+  const storage = globalThis.localStorage;
+  globalThis.localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v))};
+  const chip = {id: "c0402", name: "C_0402", footprint: {name: "C_0402", shapes: [{kind: "path", style: "package", closed: true, points: [[-.5, -.25], [.5, -.25], [.5, .25], [-.5, .25]]}],
+    pads: [{number: "1", x: -.5, y: 0, w: 1 / 3, h: .5, drill: 0}, {number: "2", x: .5, y: 0, w: 1 / 3, h: .5, drill: 0}]}};
+  const part = (id, x) => ({id, kind: "part", def: chip.id, ref: id, x, y: 0, angle: 0, pinNets: {}});
+  const project = Waffle.project("DFA", [chip]), board = project.documents.find(d => d.kind === "pcb");
+  board.outline = [[-10, -10], [10, -10], [10, 10], [-10, 10]];
+  board.items.push(part("C1", 0), part("C2", 1.15)); // 0.15 mm apart, closer than the 0.2 mm 0402 gap
+  const rules = WaffleRules.create(); rules.list.push(WaffleDFA.defaultRule()); WaffleRules.store(board, project, rules);
+  const calls = [];
+  const navHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = {project: () => project, defs: () => new Map([[chip.id, chip]]), revision: () => 0, units: () => "mm", on: () => () => {},
+    currentId: () => "sheet", selectDocument: id => calls.push(["document", id]), select: (ids, id) => calls.push(["select", ids, id]), centerOn: at => calls.push(["center", at])};
+  try {
+    const d = WaffleConstraints.open({project, doc: board, defs: new Map([[chip.id, chip]])});
+    assert.ok(d, "the Constraint Manager opens");
+    const row = d.find(n => n.tagName === "TR" && n.tabIndex === 0 && n.onclick && n.textContent.includes("C1"));
+    assert.ok(row, "the DFA tab lists the C1–C2 violation");
+    row.onclick(); // threw "b is not defined"
+    assert.deepEqual(calls[0], ["document", board.id], "the board is brought forward");
+    assert.equal(calls[1][0], "select");
+    assert.deepEqual([...calls[1][1]].sort(), ["C1", "C2"], "both parts are selected");
+    d.close();
+  } finally {
+    globalThis.WaffleNavHost = navHost; globalThis.localStorage = storage;
+  }
+}
+
 const restoreWorker = require("../support/import-worker.cjs")({client: true});
-globalThis.__testDone = importDXF().finally(restoreWorker).then(sharedPerformanceOwners).then(() => console.log("typing-regressions: ok"));
+globalThis.__testDone = importDXF().finally(restoreWorker).then(sharedPerformanceOwners).then(dfaViolationRow).then(() => console.log("typing-regressions: ok"));

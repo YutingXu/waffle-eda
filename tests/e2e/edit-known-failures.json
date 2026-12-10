@@ -23,11 +23,12 @@
   },
   {
    "project": "pidp11-io-expander-edit",
-   "bug": "Not a writer defect: the Altium source copy stores the pour engine's fill after an edit (WafflePolygonPour.outputCopper, verified island by island on reopening), but the engine's islands also carry true arcs around round clearances, and Altium stores a fill as straight edges only (a Regions6 contour and the holes of its ShapeBasedRegions6 twin are counted doubles, with no arc form). Waffle's own outputs plot those arcs; the reopened copy plots their chords. With the arcs removed from the edited board's plot the two films are identical (0.000 mm2 on both outer layers, measured on the slide stage; the drag and turn stages differ by about as much). About 1.4 mm2 top and 1.9 mm2 bottom on this board",
+   "bug": "Not a writer defect: the Altium source copy stores the pour engine's fill after an edit (WafflePolygonPour.outputCopper, verified island by island on reopening), but the engine's islands also carry true arcs around round clearances, and Altium stores a fill as straight edges only (a Regions6 contour and the holes of its ShapeBasedRegions6 twin are counted doubles, with no arc form). Waffle's own outputs plot those arcs; the reopened copy plots their chords. With the arcs removed from the edited board's plot the two films are identical (0.000 mm2 on both outer layers, measured on the slide stage; the drag, turn and rework stages differ by about as much). About 1.4 mm2 top and 1.9 mm2 bottom on this board",
    "checks": [
     "slide.altium-source-copy.films",
     "drag.altium-source-copy.films",
-    "turn.altium-source-copy.films"
+    "turn.altium-source-copy.films",
+    "rework.altium-source-copy.films"
    ]
   },
   {
@@ -233,6 +234,17 @@
     "xorMm2.GTL": 1.324,
     "xorMm2.GBL": 1.824,
     "xorMm2.GTO": 0,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0,
+    "xorMm2.GBS": 0,
+    "xorMm2.GTP": 0,
+    "xorMm2.GM1": 0
+   },
+   "rework.altium-source-copy.films": {
+    "differing": 2,
+    "xorMm2.GTL": 1.248,
+    "xorMm2.GBL": 1.855,
+    "xorMm2.GTO": 0.003,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
     "xorMm2.GBS": 0,

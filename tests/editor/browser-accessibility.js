@@ -373,7 +373,8 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await page.waitForFunction(name => WaffleNavHost.canvas().getAttribute("aria-label") === name + " design canvas", name);
       await audit("Workbench");
       if (detailed) {
-        await inspectAX(cdp, "tree", /^Project documents$/);
+        // Each open project's tree is named after its project (#325), so trees of several projects stay distinct.
+        await inspectAX(cdp, "tree", /^Sensor interface documents$/);
         await inspectAX(cdp, "treeitem", /^Sensor board$/);
         await inspectAX(cdp, "tabpanel", /^Properties$/);
         const trigger = menuOf(page, "file").locator(":scope > summary");

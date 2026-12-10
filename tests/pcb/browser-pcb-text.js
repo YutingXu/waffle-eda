@@ -3,6 +3,34 @@ const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=r
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP}=require("../support/browser-native-project.cjs");
 const {openDocument}=require("../support/open-document.cjs");
 
+// Since #246 board lettering is GPU geometry, and its antialiasing is a little bolder than Chrome's 2D canvas:
+// against a fresh 2D paint the measured frames add about 3% fringe at glyph edges (799 pixels on 27,970 of 2D
+// ink, 378 on 11,566; placed fields 133 on 4,946 and 181 on 7,394) and leave out about 0.1% (25, 13, 6 and 6).
+// The maintainer approved this on 1 Dec 2026 (brighter, slightly bolder GPU lettering "is actually better";
+// antialiasing differences need no separate ask). So GPU ink may add fringe within 1 px of the 2D ink, up to
+// 8% of it (about 2.5 times the measured), and leave out at most 0.5% of it (about 5 times). Ink further from
+// the 2D ink, more missing ink or a bolder stroke still fails.
+function gpuInkInPage(){
+  // fringe: GPU ink within 1 px (the 8 neighbours) of 2D ink; far: GPU ink further from it; missing: 2D ink
+  // the GPU left out.
+  globalThis.__gpuInk=(a,b,w)=>{
+    const h=b.length/w;let ink=0,fringe=0,far=0,missing=0;
+    const near=(x,y)=>{for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<w&&Y<h&&b[Y*w+X])return true;}return false;};
+    for(let j=0;j<b.length;j++){
+      if(b[j]){ink++;if(!a[j])missing++;}
+      else if(a[j])near(j%w,Math.floor(j/w))?fringe++:far++;
+    }
+    return {ink,fringe,far,missing};
+  };
+}
+function assertGPUInk(g,what){
+  const detail=" "+JSON.stringify(g);
+  assert.ok(g.ink>0,what+": the 2D paint has ink"+detail);
+  assert.equal(g.far,0,what+": no GPU ink more than 1 px from the 2D ink"+detail);
+  assert.ok(g.missing<=g.ink*.005,what+": GPU leaves out at most 0.5% of the 2D ink"+detail);
+  assert.ok(g.fringe<=g.ink*.08,what+": GPU adds at most 8% antialiasing fringe at glyph edges"+detail);
+}
+
 // Independent printed ink extents in board coordinates (mm, Y down), measured from the
 // release's unmodified PiDP11IOExpander.GTO circular apertures and centreline endpoints.
 // Isolate one object at a time so a pad or an adjacent legend cannot satisfy a check.
@@ -33,6 +61,7 @@ module.exports=async function pcbTextPixels(browser){
     const measured=await page.evaluate(paintedInk);
     for(const {name,target,ink,tolerance} of measured)for(let k=0;k<4;k++)
       assert.ok(Math.abs(target[k]-ink[k])<=tolerance,`${name}: painted edge ${k} at ${ink[k]} mm, expected ${target[k]} mm`);
+    await page.evaluate(gpuInkInPage);
     const frames=await page.evaluate(projectStrings);
     const [initial,short,undo,redo,unrelated]=frames;
     assert.deepEqual(initial.values,["Revision A","PiDP-11 I/O Expander","https://github.com/sstallion/PCB-PiDP11IOExpander"]);
@@ -40,7 +69,7 @@ module.exports=async function pcbTextPixels(browser){
     assert.deepEqual(frames.map(f=>f.hit),[true,false,true,false,false]);
     for(const f of frames){
       assert.equal(f.raw,".ProjectURL");assert.equal(f.matchesFresh,true,"retained board ink equals a fresh 2D paint");
-      if(f.gpu!=null)assert.equal(f.gpu,true,"retained GPU text matches a fresh 2D paint");
+      if(f.gpu!=null)assertGPUInk(f.gpu,"retained GPU text against a fresh 2D paint");
     }
     assert.equal(undo.digest,initial.digest);assert.equal(redo.digest,short.digest);assert.notEqual(short.digest,initial.digest);
     assert.equal(unrelated.digest,short.digest);assert.deepEqual(unrelated.damage,[]);
@@ -58,10 +87,11 @@ module.exports=async function pcbTextPixels(browser){
       return copy.details.records.length===0 && bytes.length===source.length && bytes.every((v,k)=>v===source[k]);
     },original.toString("base64")),true,"editing project parameters preserves the original Altium PCB bytes");
     await reopenedSourceCopy(browser,page,original);
+    await page.evaluate(gpuInkInPage);
     const placed=await page.evaluate(placedFields);
     for(const [n,frame] of placed.entries()){
       assert.equal(frame.screen,true,"placed footprint lettering equals literal 2D control");
-      if(frame.gpu!=null)assert.equal(frame.gpu,true,"placed footprint lettering equals literal WebGL control");
+      if(frame.gpu!=null)assertGPUInk(frame.gpu,"placed footprint lettering in WebGL against the literal 2D control");
       assert.equal(frame.print,true,"both layer-set PDF pages equal literal controls");
       assert.equal(frame.gerber,true,"top and bottom Gerbers equal literal controls");
       assert.deepEqual(frame.ink,n%2?[true,true]:[false,false],"pick points are on the long literal inscription only");
@@ -315,7 +345,7 @@ async function placedFields(){
       return !!expected[y*fresh.canvas.width+x];
     });
     fresh.canvas.remove();
-    const screen=same(mask(flat,p,false),expected),webgl=ready?same(mask(gpu,p,true),expected):null;
+    const screen=same(mask(flat,p,false),expected),webgl=ready?globalThis.__gpuInk(mask(gpu,p,true),expected,gpu.canvas.width):null;
     const hit=(pt,hidden)=>flat.view.hit(doc,h.defs(),pt,{kinds:["part"],hidden})?.id || null;
     const hits=points.map(pt=>hit(pt));
     const hiddenHits=points.map((pt,n)=>hit(pt,new Set([n===0?"Silk":"Bottom silk"])));
@@ -377,9 +407,10 @@ async function projectStrings(){
         const b=bounds[n];b[0]=Math.min(b[0],x);b[1]=Math.min(b[1],y);b[2]=Math.max(b[2],x+1);b[3]=Math.max(b[3],y+1);
       }
     }
-    return {mask,inks:bounds.map(b=>[...view.screenToWorld([b[0]/dpr,b[1]/dpr]),...view.screenToWorld([b[2]/dpr,b[3]/dpr])])};
+    return {mask,w:ink.width,inks:bounds.map(b=>[...view.screenToWorld([b[0]/dpr,b[1]/dpr]),...view.screenToWorld([b[2]/dpr,b[3]/dpr])])};
   }
   const match=(a,b)=>a.length===b.length && a.every((v,k)=>v===b[k]);
+
   const wait=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   async function frame(){
     await wait();
@@ -388,7 +419,7 @@ async function projectStrings(){
     const hit=flat.view.hit(doc,h.defs(),[30,-1.1],{...opts,kinds:["label"]})===labels[2];
     let digest=2166136261;for(const bit of current.mask)digest=Math.imul(digest^bit,16777619);
     return {values,raw:labels[2].text,hit,inks:current.inks,digest,damage:damage.splice(0),matchesFresh:match(current.mask,exact.mask),
-      gpu:capable?match(pixels(accelerated,true).mask,exact.mask):null};
+      gpu:capable?(g=>globalThis.__gpuInk(g.mask,exact.mask,g.w))(pixels(accelerated,true)):null};
   }
   try{
     if(capable)gpu.enable(true);

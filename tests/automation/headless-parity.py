@@ -233,6 +233,13 @@ class Smoke(unittest.TestCase):
             ("add_items", {"document_id": P, "items": [{"kind": "via", "x": 20, "y": 15, "diameter": 0.6, "drill": 0.3, "net": "GND", "layer": "Multi"}]}, "plan", True),
             ("edit_components", {"document_id": P, "changes": [{"designator": "R1", "value": "12k", "dnp": True}]}, "plan", True),
             ("sync_sheet_entries", {"document_id": S, "id": "smoke-sheet"}, "plan", True),
+            ("sheet_cross_refs", {"action": "update"}, "plan", True),
+            ("sheet_cross_refs", {"action": "clear"}, "plan", True),
+            ("add_items", {"document_id": S, "items": [
+                {"kind": "directive", "x": 60, "y": 10, "directiveKind": "netClass", "netClass": "Power"},
+                {"kind": "compilemask", "x": 60, "y": 20, "w": 5, "h": 5}, {"kind": "blanket", "x": 70, "y": 20, "w": 5, "h": 5},
+                {"kind": "signalharness", "points": [[60, 40], [70, 40]]},
+                {"kind": "harnessconnector", "x": 80, "y": 40, "w": 10, "h": 10, "harnessType": "SPI", "entries": []}]}, "plan", True),
             ("query", {"document_id": P, "expression": "IsComponent Or InNet('GND')"}, None, True),
             ("set_grid", {"document_id": P, "grid": 0.5}, "plan", True),
             ("set_units", {"units": "mil"}, "plan", True),
@@ -303,6 +310,27 @@ class Smoke(unittest.TestCase):
             room = json.loads(r.stdout)["rooms"][0]
             self.assertEqual([room["room"], room["rotation"], room["mirror"], room["turn"], room["skipped"]], ["CH2", *want, None])
             self.assertGreater(room["placed"], 0)
+
+    def test_sheet_cross_refs_write_and_clear_generated_references(self):
+        # An off-sheet connector on each of two sheets: each gets the other's sheet zone; clear takes them away again.
+        design = read_design(self.path)
+        sheet = next(d for d in design["documents"] if d["kind"] == "schematic")
+        sheet["items"].append({"id": "xr-a", "kind": "offsheet", "text": "CLK", "io": "output", "x": 50, "y": 10})
+        design["documents"].append({"id": "xr-b", "kind": "schematic", "name": "B", "grid": 1.27, "outline": [], "notes": [], "items": [
+            {"id": "xr-b1", "kind": "offsheet", "text": "CLK", "io": "input", "x": 10, "y": 10}, {"id": "xr-w", "kind": "wire", "points": [[10, 10], [20, 10]]}]})
+        self.path = self.dir / "xrefs" / "Sensor.waffle"
+        write_design(self.path, design)
+
+        def run(action, mode, *flags):
+            r = self.cli("run_command", {"command": "sheet_cross_refs", "mode": mode, "args": {"action": action}}, *flags)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout)
+        self.assertEqual(run("clear", "plan")["cleared"], 0)
+        self.assertEqual(run("update", "write", "--allow-write")["updated"], 2)
+        refs = {i["id"]: i["schPaint"]["crossReferences"] for d in read_design(self.path)["documents"] for i in d["items"] if i["id"] in ("xr-a", "xr-b1")}
+        self.assertEqual(sorted(refs), ["xr-a", "xr-b1"])
+        self.assertTrue(all(len(v) == 1 and v[0]["generated"] and v[0]["text"].startswith("[") for v in refs.values()), refs)
+        self.assertEqual(run("clear", "plan")["cleared"], 2)
 
     def test_every_command_runs_through_the_cli(self):
         cases = self.cases()

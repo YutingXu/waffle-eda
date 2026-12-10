@@ -26,8 +26,8 @@
 .v3d-row {display:flex;align-items:center;gap:6px;min-height:24px}
 .v3d-row>span {flex:1}
 .v3d-row input[type=range] {flex:1;min-width:0}
-.v3d-row select {max-width:90px}
-.v3d-row .ui-field-measure {width:84px;flex:0 0 auto}
+.v3d-value {display:flex;align-items:center;gap:6px;min-width:0}
+.v3d-value > :is(select,.ui-field-measure,.ui-slider) {flex:1;min-width:0}
 .v3d-seg {margin:var(--s-2) 0}
 .v3d-pop-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);margin:var(--s-2) 0}
 .v3d-num {min-width:64px;text-align:right;font-variant-numeric:tabular-nums}

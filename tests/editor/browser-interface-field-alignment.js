@@ -125,7 +125,8 @@ async function surfaces(page, sample, profile) {
   ],"library");
   for (const [editor, trigger, fields] of [
     ["Symbol Editor","New symbol…",["Name","Prefix"]],
-    ["Footprint Editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Body height",mode:"compound"}]],
+    // #322 moved the footprint's height into its 3D bodies section as "Default height".
+    ["Footprint Editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
   ]) {
     // New symbol… and New footprint… are in the Library's "Library commands" menu.
     await click(library.getByRole("button",{name:"Library commands",exact:true}));
@@ -260,6 +261,8 @@ async function surfaces(page, sample, profile) {
   ]);
   const existingNotes = await inspector.locator(".drawing-note").count();
   await click(inspector.getByRole("button",{name:"Add Note",exact:true}));
+  // Properties shows the added note in the frame after the edit (the views follow an action in its frame).
+  await inspector.locator(".drawing-note").nth(existingNotes).waitFor();
   await sample("Drawing · added note",inspector.locator(".drawing-note").last(),[
     {control:"Note " + (existingNotes + 1),mode:"standalone"},
   ]);

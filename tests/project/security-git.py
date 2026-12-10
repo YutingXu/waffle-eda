@@ -182,12 +182,14 @@ class LfsQueriesRunNoRepositoryCode(Scratch):
         windows_host = (ROOT / "native" / "windows" / "src" / "Core" / "Host.cs").read_text()
         self.assertIn("Policy.HistoryQueries.Contains(op) && token == gitSource?.Key", windows_host)
         # GTK reads through the shared helper's query(), whose first statement validates the operation and
-        # its arguments, and checks its source subset against the open-file token.
+        # its arguments, and checks its source subset against the open-file token. The helper module is
+        # imported on first use since the lazy Linux host startup (#338).
         gtk = (ROOT / "native" / "linux" / "waffle.py").read_text()
-        self.assertRegex(gtk, r"from git_head import [^\n]*\bquery as git_query\b[^\n]*\bSOURCE_QUERIES\b")
+        self.assertRegex(gtk, r'\n(?:\w+, )*git_head(?:, \w+)* = \(\n    _LazyModule\(n\) for n in \((?:"\w+", )*"git_head"')
+        self.assertIn("return git_head.query(binding[1], op, query_args)", gtk)
         self.assertRegex((ROOT / "native" / "git_head.py").read_text(),
                          r"\ndef query\(project, op, args=None, output=None\):\n    args = validate_query\(op, args\)\n")
-        self.assertIn("git_source and token == git_source[0] and op in SOURCE_QUERIES", gtk)
+        self.assertIn("git_source and token == git_source[0] and op in git_head.SOURCE_QUERIES", gtk)
         self.assertTrue({"lfsStatus", "lfsLocks", "lfsLock", "lfsUnlock"} <= generic)
         self.assertIn('gitQuery(op, op === "lfsStatus"', (ROOT / "app/packages/collab-ui/collab-presence.js").read_text())
 

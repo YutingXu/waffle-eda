@@ -253,9 +253,11 @@ async function run(browser, {observe = false} = {}) {
       const h = WaffleNavHost, doc = h.doc(), item = doc.items.find(i => i.id === "input-wire-b");
       WaffleCrossProbe.highlightHit({doc, item});
     });
-    const localPaint = await snapshot(page);
-    check(localPaint.highlight === "VIN" && ["port-a", "port-b"].every(id => localPaint.lit.includes(id)), JSON.stringify(localPaint));
-    check(localPaint.mask["child-a"] < 10 && localPaint.mask["child-b"] < 10, "local VIN still cuts both wires out of the dimming mask");
+    // A wire pick highlights the net it compiles to in its sheet occurrence, not the sheet-local name it shares
+    // with the other instance (#254): FEED_B, as from the Navigator.
+    const wirePaint = await snapshot(page);
+    check(wirePaint.highlight === "FEED_B" && wirePaint.lit.includes("port-b") && !wirePaint.lit.includes("port-a"), JSON.stringify(wirePaint));
+    check(wirePaint.mask["child-a"] > 100 && wirePaint.mask["child-b"] < 10, "the wire's compiled net leaves the namesake dimmed: " + JSON.stringify(wirePaint));
     if (!observe) {
       const row = await netsRow(page,"SENSE_U_B",1);
       await row.click();

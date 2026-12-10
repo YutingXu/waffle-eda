@@ -77,7 +77,7 @@ The immutable `schematic-curves` project carries the optional schematic fields t
 keeps as ordinary item and shape values: a symbol circle, a symbol editor arc, ellipses
 (`ellipse {a, b, sweep}`) and Bézier curves (`bezier {controlPoints}`) beside their points, a sheet
 arc in the board form, and the signal, polarity, tags, netClass and diffPair directive fields on wires
-and net labels. Releases 0.8.0 to 0.8.3 open, draw and re-save it with those fields intact.
+and net labels. Releases 0.8.0 to 0.8.4 open, draw and re-save it with those fields intact.
 [Physical project](../tests/fixtures/format-2/schematic-curves) · [Curves](../app/packages/schematic-authoring/sch-curves.js)
 
 ## Butter optional project metadata
@@ -148,7 +148,7 @@ Stored values from a newer build retain their original data when this build cann
 | Key map | `atrium-keys` 1 | unversioned files read as 1 |
 | Theme | `atrium-theme` 1 | files without the key read as 1; newer refused |
 | Workspace layouts | `v: 1` in each layout | unversioned layouts normalised to 1 |
-| Library folder index | 2 | Version 1 remains readable offline. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |
+| Library folder index | 4 | Version 1 remains readable offline. Versions 1 to 3 are rescanned into version 4, which keeps each definition’s lifecycle state. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |
 | Clipboard history | `atrium-clip-history` 1 | the storage key carries the version, so versions never overwrite each other |
 | Extension manifest | `apiVersion` 1 | an unsupported apiVersion is refused by name; an installed extension this build can't load stays in the index (`atrium.extensions.v1`) unchanged |
 | MCP proposals | `atrium-ai` | Accepted for a native project only with its saved folder base. |

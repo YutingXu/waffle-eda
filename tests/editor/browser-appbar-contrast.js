@@ -100,13 +100,16 @@ module.exports = async function appbarContrast(browser) {
       await page.keyboard.press("Escape");
       await dialog.waitFor({state:"detached"});
     };
+    // A theme change cross-fades through a view transition and paints the new theme a frame or
+    // more later; the colour transitions only start then. Measure once both have finished.
+    const settle = () => page.evaluate(async () => {
+      while (document.documentElement.hasAttribute("data-theme-fading")) await new Promise(r => requestAnimationFrame(r));
+      getComputedStyle(document.querySelector("header.appbar")).backgroundColor;
+      await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));
+    });
     for (const preset of ["dark", "light", "hc", "classic"]) {
       await page.evaluate(p => WaffleTheme.set({preset: p, followSystem: false, accent: ""}), preset);
-      // Let colour transitions settle before measuring.
-      await page.evaluate(() => {
-        getComputedStyle(document.querySelector("header.appbar")).backgroundColor;
-        return Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));
-      });
+      await settle();
       const n = await check(preset + " app bar", "header.appbar button, header.appbar summary");
       assert.ok(n >= 8, preset + ": the app bar's menus, search, quick access and Share are all measured");
       await page.mouse.move(4, 4);
@@ -124,6 +127,7 @@ module.exports = async function appbarContrast(browser) {
     // A host accent (macOS system blue) derives the primary fill: white ink still reads.
     for (const preset of ["dark", "light"]) {
       await page.evaluate(preset => {globalThis.__waffleHostAccent = "#007aff"; WaffleTheme.set({preset, followSystem: false, accent: ""});}, preset);
+      await settle();
       await checkShare(preset + " + system blue");
     }
     assert.deepEqual(failures, [], "app-bar buttons meet WCAG AA:\n" + failures.join("\n"));

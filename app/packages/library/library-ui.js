@@ -1545,6 +1545,8 @@ globalThis.WaffleLibraryDockUI = (() => {
       if (P.lib) return api.sourceEntry(P.lib, {id});
       return N?.project?.() === p ? N.defs().get(id) : p.library.find(d => d.id === id);
     }
+    const documentKind = () => P.ctx.documentKind?.() || P.ctx.doc?.kind || "schematic";
+    const currentKind = () => documentKind() === "pcb" ? "pcb" : "schematic";
     const actions = createActions({
       getCtx: () => P.ctx, api, project, currentKind, getLib: () => P.lib, getLibs: libs,
       getDef: currentDefinition, setSelected: id => { P.selected = id; }, guard, render: () => render()
@@ -1558,8 +1560,6 @@ globalThis.WaffleLibraryDockUI = (() => {
       globalThis.WaffleLibraryFamiliesUI?.manage(P.ctx, {initial, done: id => { P.selected = id; render(); }});
     }
 
-    const documentKind = () => P.ctx.documentKind?.() || P.ctx.doc?.kind || "schematic";
-    const currentKind = () => documentKind() === "pcb" ? "pcb" : "schematic";
     let hintsKind;
     function updateToolHints() {
       hintsKind = documentKind();

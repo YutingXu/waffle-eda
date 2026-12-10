@@ -82,6 +82,10 @@ addEventListener("unhandledrejection",e=>__errs.push("rejection: "+(e.reason&&e.
 probe=r'''
 const KIND=%s, VIA=%s;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// Exports run in workers, on the real clock, while Chromium's virtual time jumps ahead whenever the page is
+// idle: a timer wait of seconds passes in milliseconds. A message task runs at once without moving virtual
+// time, so the export waits yield through those and let the page's own timers run every 100 of them.
+const tick=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r();c.port2.postMessage(0);});
 // Actions that legitimately change nothing in a fresh, unselected starter project.
 const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","paste","rotate","redo","undo","fit","fit-objects","fit-document",
   "align-left","align-right","align-top","align-bottom","align-hcenter","align-vcenter","distribute-h","distribute-v","align-grid","make-row","make-column",
@@ -99,7 +103,13 @@ const EXPORTS = {
   "export-netlist-protel": ["-protel.net"],
   "export-netlist-csv": [".csv"],
   "export-idx-baseline": ["-baseline.idx"],
-  "export-idf": [".emn", ".emp"]
+  "export-idf": [".emn", ".emp"],
+  // Library and test-netlist exports (#305, #322, #321) show nothing until their worker hands over the file.
+  "export-schlib": [".SchLib"],
+  "export-pcblib": [".PcbLib"],
+  "export-kicad-sym": [".kicad_sym"],
+  "export-kicad-mod": [".pretty.zip"],
+  "export-ipc356": [".d356"]
 };
 // A fresh browser Save creates a temporary folder and then downloads its archive.
 const COLD_SAVES = new Set(["save", "save-all", "save-as"]);
@@ -140,6 +150,10 @@ function sig(){
 }
 function cleanup(){
   for(const d of document.querySelectorAll("dialog[open]")){try{d.close();}catch{}}
+  // Tools are dockable surfaces rather than dialogs since #250: close them too, so the next command opens its
+  // tool afresh instead of reaching the one an earlier command left open.
+  const tools=globalThis.WaffleToolSurface;
+  for(const id of tools?.list?.()||[]){try{tools.get(id)?.close();}catch{}}
   for(const d of document.querySelectorAll("details[open]"))d.open=false;
   if(document.querySelector('[data-action="split-close"]')&&!document.querySelector('[data-action="split-close"]').disabled)window.dispatchEvent(new CustomEvent("atrium-command",{detail:"split-close"}));
   const c=document.getElementById("canvas");c.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true}));
@@ -157,6 +171,15 @@ async function runOne(a,loadWait){
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
   const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);
+  // A panel item (data-dock-target) opens a closed panel, brings an open one to the front, or closes the front
+  // one (dock.js toggle). Since #249 its check marks an open panel rather than the front one, so bringing a
+  // panel forward changes no check: the dock itself must show the step.
+  const panelId=!/^toggle-(left|right)$/.test(a)&&n?.dataset.dockTarget;
+  const panelView=()=>{
+    const D=globalThis.WaffleDock,open=!!D?.panels?.().find(p=>p.id===panelId)?.open,L=open&&D.current?.(),at=L&&D.locate(L,panelId);
+    return {open,front:!!at&&at.group.active===panelId&&!document.body.classList.contains("hide-"+at.where)};
+  };
+  const panelWas=panelId&&panelView();
   const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length;
   document.getElementById("status").textContent="·";seen.length=0;
   const t0=performance.now();
@@ -171,15 +194,14 @@ async function runOne(a,loadWait){
   if(suffixes){
     // Keep the cold frame alive until its save worker and archive request have completed.
     const exportBudget=ONE?20000:6000;
-    for(let elapsed=0;elapsed<exportBudget&&!exportOutcome(a,from,st(),suffixes)&&__errs.length===errs;elapsed+=10)await wait(10);
+    for(let i=0;i<exportBudget*10&&!exportOutcome(a,from,st(),suffixes)&&__errs.length===errs;i++)await(i%%100===99?wait(10):tick());
   }
   if(a==="add-existing"){
     for(let i=0;i<loadWait&&pickerRequests.length===pickerStart&&__errs.length===errs;i++)await wait(10);
   }
-  const panelId=ONE && ({messages:"messages","navigator-panel":"navigator","library-panel":"library"})[a];
-  const panelOpen=()=>globalThis.WaffleDock?.panels().find(p=>p.id===panelId)?.open && !/^Loading/.test(st());
+  const panelStepped=()=>!/^Loading/.test(st())&&(panelWas.front?!panelView().open:panelView().front);
   if(panelId){
-    for(let i=0;i<loadWait&&!panelOpen()&&__errs.length===errs;i++)await wait(10);
+    for(let i=0;i<loadWait&&!panelStepped()&&__errs.length===errs;i++)await wait(10);
   }
   const insights=a==="insights-panel";
   const insightsInView=()=>{
@@ -211,7 +233,7 @@ async function runOne(a,loadWait){
   const outcome=a==="add-existing" ? (picks.length===1 && picker.multiple &&
     [".wpcb",".wsch",".kicad_pcb"].every(ext=>picker.accept.includes(ext)) &&
     ![".waffle",".prjpcb",".kicad_pro"].some(ext=>picker.accept.includes(ext)) ? "document chooser requested" : "") :
-    panelId ? (panelOpen() ? "panel opened" : "") :
+    panelId ? (panelStepped() ? (panelWas.front ? "panel closed" : "panel in front") : "") :
     insights ? (insightsInView() ? "Design Insights shown in the focused Messages dock" : "") :
     similar ? (similarReady() ? "selection hint or matching dialog shown" : "") :
     a==="start-page" ? (!startPageWasOpen && startPageVisible() ? "Start Page opened" : "") :

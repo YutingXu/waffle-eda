@@ -464,8 +464,11 @@ test("pour and plane clearance preservation during drag preview and hosted mid-d
   await withHostedMock(() => workerCall === 0 ? Promise.resolve(workerReply("t_init")) : new Promise(res => { resolveSecond = () => res(workerReply("t_next")); }),
   async () => {
     await withFakeAdaptive(async ({fire}) => {
-      V.attach(host); V.setEnabled(true); await V.check(undefined, hProj.doc, true);
+      V.attach(host); V.setEnabled(true);
+      const paintsBefore = host.state.invalidated;
+      await V.check(undefined, hProj.doc, true);
       assert.ok(V.violations(hProj.doc.id).some(v => v.id === "t_init"), "initial hosted worker reply published");
+      assert.ok(host.state.invalidated > paintsBefore, "the reply's new markers ask for the board to be painted again");
       beginDrag(host, {kind: "move", translation: {affected: [hProj.doc.items[0]]}});
       hProj.doc.items[0].points = [[0, 4.05], [6, 4.05]]; fire({type: "pause"});
       assert.ok(V.violations(hProj.doc.id).some(v => v.type === "clearance" || v.type === "short"), "live drag preview marker active");
@@ -543,6 +546,27 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   const rViewSch = checkNow(pcb);
   assert.ok(rViewSch && rViewSch.mode !== "none", "WaffleDRCView re-checks board after schematic-only edit");
   assert.ok(V.netWide(pcb.id).some(v => v.type === "length" && v.net === "SIG2"), "WaffleDRCView updates netWide on schematic-only edit");
+  const loose = {id: "w_loose", kind: "wire", points: [[40, 40], [50, 40]]};
+  sch.items.push(loose); rec(proj, sch, loose);
+  assert.notEqual(V.status(), "Checking…", "a schematic wire that changes no directive leaves the board current (rules.js outsideReads)");
+  // The board worker's mirror gives the versions it is sent to its change summary, which reads others as the
+  // journal writes it ("items,fields", edit-summary.js stampOf): the request carries the journal's versions,
+  // not the view's token for others (drc-view.js othersOf).
+  const win = globalThis.window, client = globalThis.WaffleLivePourClient;
+  let sent;
+  globalThis.window = {document: {}};
+  globalThis.WaffleLivePourClient = {check: (d, defs, project, still, options) => { sent = options.version; return new Promise(() => {}); }};
+  try { V.check(undefined, pcb, false); } finally { globalThis.window = win; globalThis.WaffleLivePourClient = client; }
+  assert.equal(sent?.others, U.documentVersions(pcb, proj, true).others, "the worker request carries the journal's others");
+  // An engine seeded by Manual DRC (seed) knows what its rules read outside the board as a full pass does:
+  // a schematic wire after it is checked incrementally, not as "other document changed".
+  const seeded = O.create();
+  seeded.seed(pcb, defs, rules, [], U.changed(pcb, null).seq, undefined, undefined, undefined, proj, {journal: U, ordered: true});
+  const loose2 = {id: "w_loose2", kind: "wire", points: [[40, 44], [50, 44]]};
+  sch.items.push(loose2); rec(proj, sch, loose2);
+  const afterSeed = U.changed(pcb, seeded.at());
+  const rSeed = seeded.update(pcb, defs, rules, {from: seeded.at(), to: afterSeed.seq, ids: afterSeed.ids, items: afterSeed.items, journal: U, batch: false}, {project: proj});
+  assert.notEqual(rSeed.mode, "full", "a schematic wire after a seed is no full pass: " + rSeed.why);
 
   const rulesComp = R.create();
   rulesComp.list.push(makeRule("smt_u2", "smtToPlane", "CompSmt", {scope: Q("component", "U2"), max: 1.0}));
