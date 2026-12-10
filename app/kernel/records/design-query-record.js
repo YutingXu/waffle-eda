@@ -124,6 +124,6 @@ globalThis.WaffleDesignQueryRecord = (() => {
       return !kind || kind === "query" || kind === "netclass" || kind === "componentclass";
     });
   }
-  return Object.freeze({languageVersion, sourceLimit, create, valid, copy, selector, fromSelector, toSelector, isAll, isFuture,
+  return Object.freeze({languageVersion, sourceLimit, create, valid, copy, quote, selector, fromSelector, toSelector, isAll, isFuture,
     ercUsesBoardScopes, savedLimit, savedId, validSaved, references});
 })();

@@ -106,18 +106,8 @@ globalThis.WaffleQuery = (() => {
     while (pi < p.length && p[pi] === "*") pi++;
     return pi === p.length;
   }
-  // Layer names: Waffle keys ("Top", "Inner 2", "Silk") and Altium-style spellings.
-  const LAYER_ALIASES = {top:"Top", toplayer:"Top", fcu:"Top", bottom:"Bottom", bottomlayer:"Bottom", bcu:"Bottom",
-    topoverlay:"Silk", silk:"Silk", topsilk:"Silk", silkscreen:"Silk", topsilkscreen:"Silk", bottomoverlay:"Bottom silk", bottomsilk:"Bottom silk", bottomsilkscreen:"Bottom silk",
-    topsolder:"Top mask", topmask:"Top mask", topsoldermask:"Top mask", bottomsolder:"Bottom mask", bottommask:"Bottom mask", bottomsoldermask:"Bottom mask",
-    toppaste:"Top paste", bottompaste:"Bottom paste", multilayer:"Multi", multi:"Multi", mechanical:"Mechanical", keepout:"Keepout", keepoutlayer:"Keepout"};
-  function layerKey(name) {
-    const raw = String(name ?? "").trim(), k = raw.toLowerCase().replace(/[\s_.\-]+/g, "");
-    if (Object.hasOwn(LAYER_ALIASES, k)) return LAYER_ALIASES[k];
-    const m = /^(?:midlayer|mid|inner|in|internalplane|plane)(\d{1,3})$/.exec(k);
-    if (m && +m[1] >= 1 && +m[1] <= 126) return "Inner " + (+m[1]);
-    return raw;
-  }
+  // Layer names: delegate Altium/KiCad/Waffle spelling normalization to WaffleQueryExchange.layerKey.
+  const layerKey = X.layerKey;
   function copperIndex(name) {
     if (name === "Top") return 0; if (name === "Bottom") return 127;
     const m = /^Inner (\d{1,3})$/.exec(name || ""); return m && +m[1] >= 1 && +m[1] <= 126 ? +m[1] : null;
@@ -454,7 +444,8 @@ globalThis.WaffleQuery = (() => {
     const native = X.nativeInput(text);
     return (alternatives || []).map(a => {
       const span=X.originalSpan(sourceMap,a.span), delimiter=text[span[0]];
-      const replacement=native ? JSON.stringify(a.value) : delimiter==='"' ? '"'+a.value.replace(/"/g,'""')+'"' : quote(a.value);
+      const quoteNative = globalThis.WaffleDesignQueryRecord?.quote || (v => '"' + String(v).replace(/\\/g,"\\\\").replace(/"/g,'\\"') + '"');
+      const replacement=native ? quoteNative(a.value) : delimiter==='"' ? '"'+a.value.replace(/"/g,'""')+'"' : quote(a.value);
       return {code:"case-alternative",field:a.field,span,replacement,label:"Use "+a.value};
     });
   }
@@ -509,29 +500,48 @@ globalThis.WaffleQuery = (() => {
     const test=result.plan?.test || (()=>null), matches=row=>test(row)===true;
     return Object.assign(matches,{test,complete:result.ok,diagnostics:result.diagnostics});
   }
+  const PART_KINDS = new Set(["resistor", "capacitor", "inductor", "led"]);
   function run(project, doc, text, o = {}) {
     const c = context(project, doc, o), f = matcher(text, c, o);
     const ids = [], subs = [];
     const deadline = o.timeLimit ? Date.now() + o.timeLimit : 0;
     let truncated = false, n = 0;
-    const withSubs = o.subs !== false;
+    const planKind = f.result.plan.kind;
+    const isPartKind = PART_KINDS.has(planKind);
+    const withSubs = o.subs !== false && (planKind === "object" || planKind === "pad" || planKind === "pin");
+    const wantParents = planKind !== "pad" && planKind !== "pin";
+    const implicitWire = globalThis.Waffle?.isImplicitWire;
     function* subjects() {
-      if(f.result.plan.kind === "net") {
-        const ctx=queryContext(text,c), seen=new Set();
-        for(const item of doc.items)for(const name of D.projectOwner(doc,item,ctx,{nets:true})) {
-          if(seen.has(name))continue;
+      if (planKind === "net") {
+        const ctx = queryContext(text, c), seen = new Set();
+        for (const item of doc.items) for (const name of D.projectOwner(doc, item, ctx, {nets:true})) {
+          if (seen.has(name)) continue;
           seen.add(name);
-          yield D.netSubject(doc,name);
+          yield D.netSubject(doc, name);
         }
         return;
       }
-      for(const item of doc.items)yield* D.projectOwner(doc,item,c,{parent:true,terminals:withSubs});
+      for (const item of doc.items) {
+        if (planKind === "object") {
+          yield* D.projectOwner(doc, item, c, {parent:true, terminals:withSubs});
+          continue;
+        }
+        const pk = D.placedKind(doc, item);
+        const matchParent = wantParents && (pk === planKind || (isPartKind && pk === "part"));
+        const matchSub = withSubs && pk === "part";
+        if (!matchParent && !matchSub) continue;
+        const row = D.subject(doc, item, c, pk);
+        if (matchParent && !implicitWire?.(item)) yield row;
+        if (matchSub) yield* D.terminalSubjects(row);
+      }
     }
+    const onMatch = o.onMatch;
     for (const row of subjects()) {
       if (deadline && (++n & 1023) === 0 && Date.now() > deadline) {truncated = true; break;}
-      if (!f.test(row))continue;
-      if(row.sub) {if(subs.length>=MAX_RESULTS){truncated=true;break;}subs.push({...row,net:f.net(row) ?? ""});}
-      else {if(ids.length>=MAX_RESULTS){truncated=true;break;}ids.push(row.id);}
+      if (!f.test(row)) continue;
+      if (onMatch) onMatch(row);
+      if (row.sub) {if (subs.length >= MAX_RESULTS) {truncated = true; break;} subs.push({...row, net:f.net(row) ?? ""});}
+      else {if (ids.length >= MAX_RESULTS) {truncated = true; break;} ids.push(row.id);}
     }
     let suggestions=[];
     if (o.suggestions && !truncated && !f.missing() && !ids.length && !subs.length && globalThis.WaffleDesignQuery.caseSuggestions) {
@@ -972,7 +982,7 @@ globalThis.WaffleQuery = (() => {
       ui.input.setAttribute("aria-invalid", "true");
     } else {
       ui.input.removeAttribute("aria-invalid");
-      const lint = globalThis.WaffleQueryLint?.lint?.(t, {project:host.project?.(), doc:current, context:"read"});
+      const lint = globalThis.WaffleQueryLint?.lint?.(t, {project:host.project?.(), doc:current, revision:host.revision?.(), compiled:r, context:"read"});
       const warn = lint?.issues?.find(i => i.severity === "warning" || i.severity === "info");
       ui.error.textContent = warn ? warn.message : "";
       if (warn) ui.error.dataset.tone = warn.severity === "warning" ? "warning" : "info";
@@ -1653,7 +1663,7 @@ globalThis.WaffleQuery = (() => {
         box.dispatchEvent(new EventCtor("change", {bubbles: true}));
       }
       clearStatus();
-      const lint = globalThis.WaffleQueryLint?.lint?.(raw, {project, doc, context: "rule"});
+      const lint = globalThis.WaffleQueryLint?.lint?.(raw, {project, doc, revision:ctx?.revision, compiled:prepared, context: "rule"});
       const warn = lint?.issues?.find(i => i.severity === "warning");
       if (warn) {
         status.textContent = warn.message;

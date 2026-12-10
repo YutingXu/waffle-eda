@@ -1168,10 +1168,9 @@ globalThis.WaffleConstraints = (() => {
       const Mo = getModel(), p = per(state.tab), rawQ = state.query.trim(), q = rawQ.toLowerCase();
       let list = Mo.rows(state.tab);
       if (rawQ) {
-        const qf = globalThis.WaffleQueryFilter?.compile?.(rawQ, project(), board(), {defs: defs(), domain: state.tab === "components" ? "parts" : "nets"});
+        const qf = globalThis.WaffleQueryFilter?.compile?.(rawQ, project(), board(), {defs: defs(), domain: "nets"});
         if (qf && (qf.mode === "query" || qf.mode === "error")) {
           list = list.filter(r => {
-            if (state.tab === "components") return qf.matchesPart(r.name);
             const rowNets = Array.isArray(r.nets) ? r.nets : r.positive || r.negative ? [r.positive, r.negative].filter(Boolean) : [r.name];
             return rowNets.some(n => qf.matchesNet(n));
           });

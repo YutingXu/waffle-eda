@@ -3564,12 +3564,20 @@ globalThis.WaffleLength = (() => {
     const list = el("div", null, "length-list ui-dialog-body");
     const report = el("div", null, "length-report"); report.setAttribute("aria-live", "polite");
     const foot = el("div", null, "work-actions ui-dialog-actions");
-    let evaluated = [];
+    let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0;
     const opts = () => ({vias: viaBox.checked, revision: ctx.revision?.()});
+    const cacheKey = () => (ctx.revision?.() ?? board.items?.length ?? 0) + "|" + viaBox.checked;
+    const clearEvalCache = () => { evalCache = null; placedCache = null; };
     function labelled(text, control) { const l = el("label", null, "length-field"); control.classList.add("ui-field"); l.append(el("span", text), control); return l; }
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
     function paint() {
-      evaluated = evaluate(board, defs, opts());
+      const ck = cacheKey();
+      if (!evalCache || evalCache.key !== ck) {
+        evaluated = evaluate(board, defs, opts());
+        evalCache = {key: ck, data: evaluated};
+      } else {
+        evaluated = evalCache.data;
+      }
       const action = document.activeElement?.getAttribute("data-group-action");
       const focusGroup = action && document.activeElement.closest(".length-group")?.getAttribute("data-group");
       const rawQ = search.value.trim(), q = rawQ.toLowerCase(); list.replaceChildren();
@@ -3591,7 +3599,7 @@ globalThis.WaffleLength = (() => {
         const title = el("div"); title.append(el("strong", g.name), el("small", (({matched: "Matched Lengths rule", delay: "Matched Delays rule", pairs: "Differential pairs", class: "Net class", custom: "Group"})[g.kind] || "Group") +
           " · target " + target.toFixed(prec) + unit + " ±" + tolerance.toFixed(prec) + unit + " · " + (g.fails ? g.fails + " failing" : "all pass")));
         const acts = el("div", null, "length-group-actions");
-        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Store this group's largest measured value as its target");
+        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); clearEvalCache(); paint(); }, "Store this group's largest measured value as its target");
         const tuneGroup = button("Tune group", () => runTune([g.key]), "Add patterns to every short member of this group");
         fromMax.dataset.groupAction = "target"; tuneGroup.dataset.groupAction = "tune";
         acts.append(fromMax, tuneGroup);
@@ -3626,6 +3634,7 @@ globalThis.WaffleLength = (() => {
           const touched = touchedOf(board, p);
           if (ctx.edit(() => applyPlan(board, p, touched), label, planHint(board, touched)) === false) return;
           invalidate(board);
+          clearEvalCache();
           paint();
         }
         if (p?.failed?.length || !changed) {
@@ -3639,9 +3648,16 @@ globalThis.WaffleLength = (() => {
           ctx.info?.(msg);
         } else if (okMsg) ctx.info?.(okMsg);
       };
-      const allPlaced = meanderStatus(board, defs, {project: ctx.project});
-      const placed = allPlaced.filter(m => !q || m.name.toLowerCase().includes(q) || m.net.toLowerCase().includes(q) ||
-        (m.partner && m.partner.toLowerCase().includes(q)) || (STYLE_NAMES[m.style] || m.style || "").toLowerCase().includes(q));
+      if (!placedCache || placedCache.key !== ck) {
+        placedCache = {key: ck, data: meanderStatus(board, defs, {project: ctx.project})};
+      }
+      const allPlaced = placedCache.data;
+      const placed = allPlaced.filter(m => {
+        if (!rawQ) return true;
+        if (useQuery) return [m.net, m.partner].filter(Boolean).some(n => qf.matchesNet(n));
+        return m.name.toLowerCase().includes(q) || m.net.toLowerCase().includes(q) ||
+          (m.partner && m.partner.toLowerCase().includes(q)) || (STYLE_NAMES[m.style] || m.style || "").toLowerCase().includes(q);
+      });
       if (placed.length) {
         const mBox = el("section", null, "length-group");
         const mHead = el("div", null, "length-group-head");
@@ -3691,6 +3707,7 @@ globalThis.WaffleLength = (() => {
       const netCount = new Set(touched.map(i => i.net)).size;
       if (hasPlanChanges(res.plan) && ctx.edit(() => applyPlan(board, res.plan, touched), "Tune matched group", planHint(board, touched)) === false) return;
       invalidate(board);
+      clearEvalCache();
       report.replaceChildren();
       const result = keys && res.failed.length ? "Group unchanged." : "Tuned " + netCount + " net" + (netCount === 1 ? "" : "s") + " in " + res.ms.toFixed(0) + " ms.";
       report.append(el("p", result + (res.failed.length ? " " + res.failed.length + " could not be fixed:" : "")));
@@ -3703,7 +3720,12 @@ globalThis.WaffleLength = (() => {
       button("Auto-tune all", () => runTune(null)),
       button("Export CSV", async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } }),
       done);
-    search.oninput = paint; viaBox.onchange = paint;
+    search.oninput = () => {
+      clearTimeout(searchTimer);
+      if (globalThis.WaffleQueryFilter?.looksLikeQuery?.(search.value)) searchTimer = setTimeout(paint, 90);
+      else paint();
+    };
+    viaBox.onchange = () => { clearEvalCache(); paint(); };
     d.append(head, summary, tools, filters, list, report, foot); document.body.append(d);
     paint(); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal?.();
     return d;

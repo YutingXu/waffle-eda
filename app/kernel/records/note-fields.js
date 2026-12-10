@@ -341,11 +341,13 @@ globalThis.WaffleNoteFields = (() => {
     }
     return rows;
   }
-  function hasKnownRef(project,ref) {
+  function hasKnownRef(project,ref,cache) {
     const k=lower(ref);
     if (k==="sheet" || k==="project") return true;
     for (const d of docsOf(project)) {
-      const found=sheetIndex(project,d).byName.get(k);
+      let ix=cache?.get(d);
+      if (!ix) { ix=sheetIndex(project,d); cache?.set(d,ix); }
+      const found=ix.byName.get(k);
       if (found && found.size) {
         for (const it of found) if (it.kind==="part") return true;
       }
@@ -379,18 +381,57 @@ globalThis.WaffleNoteFields = (() => {
     }
     // 2. Unbraced Ref.Field (only when Ref matches a placed part or sheet/project, and not part of a filename/email/path/qualified prefix).
     const bareRe=/(^|[^\w.{@/:])([A-Za-z][A-Za-z0-9_]{0,31})\.([A-Za-z_][A-Za-z0-9_]{0,63})(?![.\w@/:-])/g;
+    const scanCache=project ? new Map() : null;
     let bm;
     while ((bm=bareRe.exec(s))) {
       const lead=bm[1], exprStart=bm.index+lead.length, exprEnd=bm.index+bm[0].length;
       if (inOccupied(exprStart, exprEnd)) continue;
-      if (project && !hasKnownRef(project, bm[2])) continue;
+      if (project && !hasKnownRef(project, bm[2], scanCache)) continue;
       out.push({start:exprStart, end:exprEnd, expr:bm[2]+"."+bm[3], braced:false, lead});
     }
     out.sort((a,b)=>a.start-b.start);
     return out;
   }
   function ownerFields(project,doc,ownerRef,opts={}) {
-    return completeForOwner(project,doc,ownerRef,"",64,opts).map(r=>r.expression.slice(r.expression.indexOf(".")+1));
+    if (!project || !ownerRef) return [];
+    const h=lower(ownerRef), out=[], seen=new Set();
+    const push=(f)=>{ const k=lower(f); if (!k || seen.has(k)) return; seen.add(k); out.push(f); };
+    if (h==="sheet") {
+      const target=doc || docsOf(project)[0];
+      if (!target) return [];
+      for (const f of ["Title","Name","CurrentDate",...parameters(target.sheet?.params).map(v=>v[0]),...parameters(target.parameters).map(v=>v[0])])
+        if (sheetValue(project,target,lower(f),opts)) push(f);
+      return out;
+    }
+    if (h==="project") {
+      for (const f of ["Name","Revision",...parameters(project.parameters).map(v=>v[0])])
+        if (projectValue(project,lower(f))) push(f);
+      return out;
+    }
+    if (h.startsWith("net ")) {
+      const n=lower(ownerRef.slice(4).replace(/^["']|["']$/g,""));
+      const sig=(project.signals?.signals || []).find(s=>s.id===ownerRef.slice(4) || lower(s.name)===n);
+      if (!sig) return [];
+      for (const f of ["voltage","Name",...parameters(sig.params).map(v=>v[0])])
+        if (signalValue(project,sig,lower(f))) push(f);
+      return out;
+    }
+    const ordered=[doc,...docsOf(project).filter(v=>v!==doc)].filter(Boolean);
+    const schDocs=ordered.filter(d=>d.kind==="schematic"), otherDocs=ordered.filter(d=>d.kind!=="schematic");
+    for (const d of [...schDocs,...otherDocs]) {
+      const found=sheetIndex(project,d).byName.get(h);
+      if (!found || !found.size) continue;
+      for (const item of found) {
+        if (item.kind!=="part") continue;
+        const def=definition(project,d,item.def);
+        for (const f of fieldsForPart(project,d,item,def)) {
+          if (itemValue(item,def,lower(f),project,d,opts)) push(f);
+          if (out.length>=64) return out;
+        }
+        if (out.length) return out;
+      }
+    }
+    return out;
   }
   function resolveInlineText(text,project,doc,opts={}) {
     const s=String(text ?? "");

@@ -19,32 +19,40 @@ if (typeof module !== "undefined" && typeof require === "function") {
 globalThis.WaffleQueryLint = (() => {
   const G = globalThis;
   const lower = s => String(s ?? "").trim().toLowerCase();
+  const closeNum = (a, b) => a === b || (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)));
 
-  // Bounded Levenshtein distance for concise did-you-mean suggestions.
+  // Reusable scratch buffers for bounded Levenshtein distance (zero per-call allocation for typical names).
+  const EDIT_BUF_SIZE = 256;
+  const editBufA = new Int32Array(EDIT_BUF_SIZE);
+  const editBufB = new Int32Array(EDIT_BUF_SIZE);
+
   function editDistance(a, b, max = 3) {
     const s = lower(a), t = lower(b);
     if (s === t) return 0;
-    if (Math.abs(s.length - t.length) > max) return max + 1;
-    const prev = new Array(t.length + 1);
-    const curr = new Array(t.length + 1);
-    for (let j = 0; j <= t.length; j++) prev[j] = j;
-    for (let i = 1; i <= s.length; i++) {
+    const sl = s.length, tl = t.length;
+    if (Math.abs(sl - tl) > max) return max + 1;
+    let prev = tl < EDIT_BUF_SIZE ? editBufA : new Int32Array(tl + 1);
+    let curr = tl < EDIT_BUF_SIZE ? editBufB : new Int32Array(tl + 1);
+    for (let j = 0; j <= tl; j++) prev[j] = j;
+    for (let i = 1; i <= sl; i++) {
       curr[0] = i;
-      let rowMin = curr[0];
-      for (let j = 1; j <= t.length; j++) {
-        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
-        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-        if (curr[j] < rowMin) rowMin = curr[j];
+      let rowMin = i;
+      const sc = s.charCodeAt(i - 1);
+      for (let j = 1; j <= tl; j++) {
+        const cost = sc === t.charCodeAt(j - 1) ? 0 : 1;
+        const v = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        curr[j] = v;
+        if (v < rowMin) rowMin = v;
       }
       if (rowMin > max) return max + 1;
-      for (let j = 0; j <= t.length; j++) prev[j] = curr[j];
+      const tmp = prev; prev = curr; curr = tmp;
     }
-    return prev[t.length];
+    return prev[tl];
   }
 
   function suggestName(target, candidates, limit = 3) {
     const t = lower(target);
-    if (!t || !candidates || !candidates.length) return [];
+    if (!t || !candidates) return [];
     const maxDist = t.length <= 3 ? 1 : t.length <= 7 ? 2 : 3;
     const seen = new Set(), ranked = [];
     for (const raw of candidates) {
@@ -53,9 +61,11 @@ globalThis.WaffleQueryLint = (() => {
       if (!lc || seen.has(lc)) continue;
       seen.add(lc);
       if (lc === t) return [c];
+      const lenDiff = Math.abs(lc.length - t.length);
       const prefix = lc.startsWith(t) || t.startsWith(lc);
+      if (lenDiff > maxDist && !(prefix && lenDiff <= 4)) continue;
       const d = editDistance(t, lc, maxDist);
-      if (d <= maxDist || (prefix && Math.abs(lc.length - t.length) <= 4)) {
+      if (d <= maxDist || (prefix && lenDiff <= 4)) {
         ranked.push({c, score: prefix ? d - 0.5 : d});
       }
     }
@@ -64,48 +74,189 @@ globalThis.WaffleQueryLint = (() => {
   }
 
   const NON_NEGATIVE = new Set(["width", "length", "diameter", "holediameter", "height", "clearance", "pincount", "qty"]);
-  const STRICTLY_POSITIVE = new Set(["width", "diameter", "holediameter"]);
+  const STRICTLY_POSITIVE = new Set(["width", "diameter"]);
   const SINGLE_VALUE_FIELDS = new Set(["side", "kind", "designator", "ref", "layer", "layer.name", "net", "net.name", "sheet", "sheet.name", "footprint", "polarity"]);
+  const MULTI_LAYER_KINDS = new Set(["via", "pad", "hole", "part", "component", "object"]);
+
+  // Normalize query relation family names <-> entity table keys.
+  const FAMILY_TO_KEY = {
+    __proto__: null,
+    net: "nets", nets: "nets",
+    netclass: "netClasses", netClasses: "netClasses",
+    component: "components", components: "components",
+    componentclass: "componentClasses", componentClasses: "componentClasses",
+    layer: "layers", layers: "layers",
+    room: "rooms", rooms: "rooms",
+    signal: "signals", signals: "signals",
+    tag: "tags", tags: "tags",
+    diffpair: "diffPairs", diffPairs: "diffPairs",
+    diffpairclass: "diffPairClasses", diffPairClasses: "diffPairClasses",
+    sheet: "sheets", sheets: "sheets",
+    polygon: "polygons", polygons: "polygons",
+    footprint: "footprints", footprints: "footprints",
+  };
+  const ALL_ENTITY_KEYS = [
+    "nets", "netClasses", "components", "componentClasses", "layers", "rooms",
+    "signals", "tags", "diffPairs", "diffPairClasses", "sheets", "polygons",
+  ];
+
+  // Cached per-project lazy entity index (keyed by project + doc/authority scope + revision/store stamp).
+  const projectEntityCache = new WeakMap();
+
+  function canReadDocAuth(authority, docId) {
+    if (!authority) return true;
+    if (authority.revoked || authority.readProject === false) return false;
+    if (authority.canReadDocument && !authority.canReadDocument(docId)) return false;
+    if (authority.documentIds && !(authority.documentIds.has?.(docId) ?? authority.documentIds.includes(docId))) return false;
+    return true;
+  }
+
+  function scopedDocs(project, doc, opts = {}) {
+    if (!project || typeof project !== "object") return [];
+    const authority = opts.authority || null;
+    if (authority && (authority.revoked || authority.readProject === false || (authority.projectId && authority.projectId !== project.id))) return [];
+    const allowedDocs = opts.allowedDocumentIds ? new Set(opts.allowedDocumentIds) : null;
+    const allowDoc = d => d && (!allowedDocs || allowedDocs.has(d.id)) && canReadDocAuth(authority, d.id);
+    const allDocs = (project.documents || []).filter(allowDoc);
+    return doc && allowDoc(doc) ? [doc, ...allDocs.filter(d => d !== doc)] : allDocs;
+  }
+
+  function entityStamp(project, docs, opts = {}) {
+    const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
+    let hasStore = false;
+    const parts = [];
+    for (const d of docs) {
+      const v = store?.documentVersions?.(d, project);
+      if (v) { hasStore = true; parts.push(d.id, v.seq, v.outer, v.library); }
+      else parts.push(d.id, d.items?.length || 0, d.rooms?.length || 0);
+    }
+    if (!hasStore && opts.revision == null) return null;
+    parts.push(
+      opts.revision ?? "",
+      store?.libraryVersion?.() ?? (project.library?.length || 0),
+      project.signals?.signals?.length || 0,
+      project.signals?.tags?.length || 0,
+      project.rules?.list?.length || 0,
+      opts.authority ? (opts.authority.version ?? opts.authority.revision ?? "auth") : "",
+    );
+    return parts.join("|");
+  }
+
+  function buildFamily(project, docs, doc, key, opts = {}) {
+    const set = new Set();
+    const authority = opts.authority || null;
+    const fieldOk = f => !authority || (G.WaffleDesignQueryContext?.fieldAllowed ? G.WaffleDesignQueryContext.fieldAllowed(authority, f) : true);
+    const canReadItem = (id, docId) => !authority?.canReadItem || authority.canReadItem(id, docId);
+    const restricted = !!(authority && (authority.documentIds || authority.canReadDocument || authority.canReadItem));
+    const add = v => { if (typeof v === "string" && v) set.add(v); };
+
+    if (key === "sheets") {
+      for (const d of docs) if (d.kind === "schematic" && d.name) add(d.name);
+    } else if (key === "rooms") {
+      for (const d of docs) for (const r of d.rooms || []) add(r?.name);
+    } else if (key === "layers") {
+      for (const l of ["Top", "Bottom", "Multi", "Silk", "Bottom silk", "Keepout"]) set.add(l);
+      if (fieldOk("layer")) {
+        for (const d of docs) {
+          for (const l of d.layers || []) add(l);
+          for (const l of d.stackup?.layers || []) add(l?.key);
+          for (const i of d.items || []) if (i.layer && canReadItem(i.id, d.id)) add(i.layer);
+        }
+      }
+    } else if (key === "components") {
+      if (fieldOk("component")) {
+        for (const d of docs) {
+          for (const i of d.items || []) if (i.kind === "part" && i.ref && canReadItem(i.id, d.id)) add(i.ref);
+        }
+      }
+    } else if (key === "polygons") {
+      for (const d of docs) {
+        for (const i of d.items || []) if (i.kind === "polygon" && i.name && canReadItem(i.id, d.id)) add(i.name);
+      }
+    } else if (key === "nets") {
+      if (fieldOk("net")) {
+        for (const d of docs) {
+          for (const i of d.items || []) {
+            if (!canReadItem(i.id, d.id)) continue;
+            if (i.net) add(i.net);
+            if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && (i.text || i.name)) {
+              add(i.text || i.name);
+            }
+            if (i.pinNets) for (const n of Object.values(i.pinNets)) add(n);
+          }
+        }
+      }
+    } else if (key === "componentClasses") {
+      set.add("All Components");
+      if (fieldOk("component") && !restricted) {
+        for (const d of docs) {
+          for (const cls of Object.keys(d.componentClasses || {})) add(cls);
+          if (d.kind === "pcb" && G.WaffleComponentClasses?.map) {
+            try { for (const cls of G.WaffleComponentClasses.map(d, project).keys()) add(cls); } catch {}
+          }
+        }
+      }
+    } else if (key === "netClasses" || key === "diffPairs" || key === "diffPairClasses") {
+      if (key === "netClasses") set.add("All Nets");
+      if (key === "diffPairClasses") set.add("All Differential Pairs");
+      if (fieldOk("net") && !restricted) {
+        const board = (doc && docs.includes(doc) ? doc : docs.find(d => d.kind === "pcb")) || null;
+        const rules = (board && G.WaffleRules?.effective?.(board, project)) || project.rules;
+        if (rules) {
+          if (key === "netClasses") for (const cls of Object.keys(rules.netClasses || {})) add(cls);
+          if (key === "diffPairs") for (const dp of rules.diffPairs || []) add(dp?.name);
+          if (key === "diffPairClasses") for (const dpc of Object.keys(rules.diffPairClasses || {})) add(dpc);
+        }
+      }
+    } else if (key === "signals") {
+      if (fieldOk("signal") && !restricted) {
+        for (const sig of project.signals?.signals || []) add(sig?.name);
+      }
+    } else if (key === "tags") {
+      if (fieldOk("signal") && !restricted) {
+        for (const tag of project.signals?.tags || []) add(tag?.name);
+      }
+    } else if (key === "footprints") {
+      if (fieldOk("footprint") && !restricted) {
+        for (const def of project.library || []) add(def?.footprint?.name);
+      }
+    }
+
+    const byLower = new Map();
+    for (const v of set) {
+      const k = lower(v);
+      if (!byLower.has(k)) byLower.set(k, v);
+    }
+    return {set, byLower};
+  }
+
+  function entityFamily(project, doc, family, opts = {}) {
+    const key = FAMILY_TO_KEY[family] || FAMILY_TO_KEY[lower(family)];
+    if (!key || !project || typeof project !== "object") return {set: new Set(), byLower: new Map()};
+    const docs = scopedDocs(project, doc, opts);
+    const stamp = entityStamp(project, docs, opts);
+    if (stamp != null) {
+      let bucket = projectEntityCache.get(project);
+      if (!bucket || bucket.stamp !== stamp) {
+        bucket = {stamp, families: new Map()};
+        projectEntityCache.set(project, bucket);
+      }
+      const cacheKey = (doc?.id || "") + "\0" + key;
+      let hit = bucket.families.get(cacheKey);
+      if (!hit) {
+        hit = buildFamily(project, docs, doc, key, opts);
+        bucket.families.set(cacheKey, hit);
+      }
+      return hit;
+    }
+    return buildFamily(project, docs, doc, key, opts);
+  }
 
   function collectProjectEntities(project, doc, opts = {}) {
-    const out = {
-      nets: new Set(), netClasses: new Set(["All Nets"]), components: new Set(),
-      componentClasses: new Set(["All Components"]), layers: new Set(["Top", "Bottom", "Multi", "Silk", "Bottom silk", "Keepout"]),
-      rooms: new Set(), signals: new Set(), tags: new Set(), diffPairs: new Set(), diffPairClasses: new Set(["All Differential Pairs"]),
-      sheets: new Set(), polygons: new Set(),
-    };
-    if (!project || typeof project !== "object") return out;
-    const allowedDocs = opts.allowedDocumentIds ? new Set(opts.allowedDocumentIds) : null;
-    const allDocs = (project.documents || []).filter(d => !allowedDocs || allowedDocs.has(d.id));
-    const docs = doc && (!allowedDocs || allowedDocs.has(doc.id)) ? [doc, ...allDocs.filter(d => d !== doc)] : allDocs;
-    for (const d of docs) {
-      if (d.kind === "schematic" && d.name) out.sheets.add(d.name);
-      for (const r of d.rooms || []) if (r?.name) out.rooms.add(r.name);
-      for (const cls of Object.keys(d.componentClasses || {})) out.componentClasses.add(cls);
-      if (d.kind === "pcb" && G.WaffleComponentClasses?.map) {
-        try { for (const cls of G.WaffleComponentClasses.map(d, project).keys()) out.componentClasses.add(cls); } catch {}
-      }
-      for (const l of d.layers || []) if (typeof l === "string" && l) out.layers.add(l);
-      for (const l of d.stackup?.layers || []) if (l?.key) out.layers.add(l.key);
-      for (const i of d.items || []) {
-        if (i.kind === "part" && i.ref) out.components.add(i.ref);
-        if (i.net) out.nets.add(i.net);
-        if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && (i.text || i.name)) {
-          out.nets.add(i.text || i.name);
-        }
-        if (i.pinNets) for (const n of Object.values(i.pinNets)) if (n) out.nets.add(n);
-        if (i.layer) out.layers.add(i.layer);
-        if (i.kind === "polygon" && i.name) out.polygons.add(i.name);
-      }
+    const out = {};
+    for (const key of ALL_ENTITY_KEYS) {
+      out[key] = entityFamily(project, doc, key, opts).set;
     }
-    const rules = (doc && G.WaffleRules?.effective?.(doc, project)) || project.rules;
-    if (rules) {
-      for (const cls of Object.keys(rules.netClasses || {})) out.netClasses.add(cls);
-      for (const dp of rules.diffPairs || []) if (dp?.name) out.diffPairs.add(dp.name);
-      for (const dpc of Object.keys(rules.diffPairClasses || {})) out.diffPairClasses.add(dpc);
-    }
-    for (const sig of project.signals?.signals || []) if (sig?.name) out.signals.add(sig.name);
-    for (const tag of project.signals?.tags || []) if (tag?.name) out.tags.add(tag.name);
     return out;
   }
 
@@ -137,33 +288,47 @@ globalThis.WaffleQueryLint = (() => {
     return JSON.stringify(node);
   }
 
-  function fieldCandidates(project, doc, kind) {
+  function fieldCandidates(project, doc, kind, opts = {}) {
     const F = G.WaffleQueryFields;
     if (!F?.complete) return [];
-    const defs = project?.library || [];
-    const items = doc?.items || [];
-    const names = new Set(F.complete(project, {kind, definitions: defs}).map(f => f.id));
-    for (const it of items) {
-      if (it.parameters) for (const k of Array.isArray(it.parameters) ? it.parameters.map(p => p?.name) : Object.keys(it.parameters)) if (k) names.add(k);
+    const authority = opts.authority || null;
+    const restricted = !!(authority && (authority.revoked || authority.readProject === false || authority.documentIds || authority.canReadDocument || authority.canReadItem));
+    const defs = restricted ? [] : (project?.library || []);
+    const allowedFields = authority?.fields || authority?.allowedFields;
+    const names = new Set(F.complete(project, {kind, definitions: defs, ...(allowedFields ? {allowedFields} : {})}).map(f => f.id));
+    if (doc && (!authority || canReadDocAuth(authority, doc.id))) {
+      for (const it of doc.items || []) {
+        if (authority?.canReadItem && !authority.canReadItem(it.id, doc.id)) continue;
+        if (it.parameters) {
+          for (const k of Array.isArray(it.parameters) ? it.parameters.map(p => p?.name) : Object.keys(it.parameters)) {
+            if (k && (!authority || G.WaffleDesignQueryContext?.fieldAllowed?.(authority, k) !== false)) names.add(k);
+          }
+        }
+      }
     }
     return [...names];
   }
 
   /**
    * Lint a Design Query Language v1 (or classic Filter) expression.
-   * Returns {ok, normalized, issues: [{severity, code, message, span, suggestions?}], errors, warnings, infos}.
+   * Returns {ok, clean, errors, warnings, infos, normalized, issues: [{severity, code, message, span, suggestions?}]}.
    */
   function lint(source, opts = {}) {
     const raw = typeof source === "string" ? source : String(source?.source ?? "");
     const issues = [];
-    const push = (severity, code, message, span = [0, raw.length], suggestions = null) => {
-      const entry = {severity, code, message, span: Array.isArray(span) ? span : [0, raw.length]};
+    let classicMap = null;
+    const locateSpan = span => {
+      const s = Array.isArray(span) ? span : [0, raw.length];
+      return classicMap && G.WaffleQueryExchange?.originalSpan ? G.WaffleQueryExchange.originalSpan(classicMap, s) : s;
+    };
+    const push = (severity, code, message, span = [0, raw.length], suggestions = null, rawSpan = false) => {
+      const entry = {severity, code, message, span: rawSpan ? (Array.isArray(span) ? span : [0, raw.length]) : locateSpan(span)};
       if (suggestions && suggestions.length) entry.suggestions = suggestions;
       issues.push(entry);
     };
     const trimmed = raw.trim();
     if (!trimmed) {
-      push("error", "empty", "Enter a design query, such as track where width < 0.2 mm.", [0, raw.length]);
+      push("error", "empty", "Enter a design query, such as track where width < 0.2 mm.", [0, raw.length], null, true);
       return summarize(issues, null);
     }
 
@@ -173,55 +338,80 @@ globalThis.WaffleQueryLint = (() => {
     let parseSource = raw;
     let parsed = parser.parse(raw);
     let classicNormalized = null;
+    let classicDiagnostic = null;
     if (!parsed.ok && opts.allowClassic !== false && G.WaffleQueryExchange?.fromClassic) {
       const lowered = G.WaffleQueryExchange.fromClassic(raw);
       if (lowered?.ok && lowered.scope?.source && lowered.scope.source.trim() !== raw) {
         const reparsed = parser.parse(lowered.scope.source);
         if (reparsed.ok) {
           classicNormalized = lowered.scope.source;
+          classicMap = lowered.map || null;
           push(
             "info",
             "classic-syntax",
             "Classic Filter syntax can be written natively as: " + classicNormalized,
             [0, raw.length],
-            [classicNormalized]
+            [classicNormalized],
+            true
           );
           parseSource = classicNormalized;
           parsed = reparsed;
         }
+      } else if (!lowered?.ok && lowered?.diagnostics?.[0] && !G.WaffleQueryExchange.nativeInput?.(raw)) {
+        const head = (/^\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(raw)?.[1] || "").toLowerCase();
+        const names = G.WaffleQueryExchange.reader?.names?.();
+        const isClassicHead = names && (
+          names.functions.some(n => n.toLowerCase() === head) ||
+          names.predicates.some(n => n.toLowerCase() === head) ||
+          names.properties.some(n => n.toLowerCase() === head) ||
+          head === "not"
+        );
+        if (isClassicHead || raw.includes("(")) classicDiagnostic = lowered.diagnostics[0];
       }
     }
 
     if (!parsed.ok) {
-      const d = parsed.diagnostics?.[0] || {code: "syntax", message: "Invalid query syntax.", span: [0, raw.length]};
+      const d = classicDiagnostic || parsed.diagnostics?.[0] || {code: "syntax", message: "Invalid query syntax.", span: [0, raw.length]};
       let sug = null;
-      if (/Choose an object kind/i.test(d.message) && parser.kinds) {
+      if (!classicDiagnostic && /Choose an object kind/i.test(d.message) && parser.kinds) {
         const firstWord = raw.slice(d.span[0], d.span[1] || raw.length).trim();
         sug = suggestName(firstWord, [...parser.kinds]);
       }
-      push("error", d.code || "syntax", d.message + (sug?.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""), d.span, sug);
+      push("error", d.code || "syntax", d.message + (sug?.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""), d.span, sug, true);
       return summarize(issues, null);
     }
 
     const project = opts.project || null;
-    const doc = opts.doc || (project?.documents || []).find(d => d.kind === "pcb") || project?.documents?.[0] || null;
-    const entities = project ? collectProjectEntities(project, doc, {allowedDocumentIds: opts.allowedDocumentIds}) : null;
+    const authority = opts.authority || null;
+    const docs = project ? scopedDocs(project, opts.doc || null, opts) : [];
+    const doc = opts.doc && (!authority || canReadDocAuth(authority, opts.doc.id))
+      ? opts.doc
+      : (docs.find(d => d.kind === "pcb") || docs[0] || null);
     const F = G.WaffleQueryFields;
-    const allFields = fieldCandidates(project, doc, parsed.kind);
+    let cachedAllFields = null;
+    const getAllFields = () => (cachedAllFields ??= fieldCandidates(project, doc, parsed.kind, opts));
 
-    // Run real compiler diagnostics & hints when project/doc is available.
-    if (project && G.WaffleDesignQuery?.compile) {
-      const compiled = G.WaffleDesignQuery.compile(parseSource, {project, doc});
+    // Run real compiler diagnostics & hints when project/doc is available (reuse pre-compiled plan when supplied).
+    let compiledPlan = null;
+    if (project && (opts.compiled || G.WaffleDesignQuery?.compile)) {
+      const compiled = opts.compiled && !classicNormalized ? opts.compiled :
+        G.WaffleDesignQuery.compile(parseSource, {
+          project, doc,
+          ...(authority ? {authority} : {}),
+          ...(opts.revision != null ? {revision: opts.revision} : {}),
+          ...(opts.store ? {store: opts.store} : {}),
+        });
       if (!compiled.ok) {
         for (const d of compiled.diagnostics || []) {
           let sug = null;
           if (d.code === "field" && d.span) {
             const token = parseSource.slice(d.span[0], d.span[1]).trim();
-            sug = suggestName(token, allFields);
+            sug = suggestName(token, getAllFields());
           }
           push("error", d.code || "compile", d.message + (sug?.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""), d.span, sug);
         }
       } else {
+        compiledPlan = compiled.plan || null;
         for (const h of compiled.hints || []) {
           if (h.code === "declare-unit") {
             push("info", "declare-unit", "Parameter " + (h.field || "") + " has no declared unit; declare a unit to enable typed physical comparisons.", h.span);
@@ -235,25 +425,39 @@ globalThis.WaffleQueryLint = (() => {
       push("warning", "broad-edit-scope", "Bare \"object\" matches every item in the document; narrow the query before applying an edit.", [0, parseSource.length]);
     }
 
-    const entitySetForFamily = family => {
-      if (!entities) return null;
-      return ({
-        net: entities.nets, netclass: entities.netClasses, component: entities.components,
-        componentclass: entities.componentClasses, layer: entities.layers, room: entities.rooms,
-        signal: entities.signals, tag: entities.tags, diffpair: entities.diffPairs,
-        diffpairclass: entities.diffPairClasses, sheet: entities.sheets, polygon: entities.polygons,
-      })[family] || null;
-    };
+    const restricted = !!(authority && (authority.revoked || authority.readProject === false || authority.documentIds || authority.canReadDocument || authority.canReadItem));
+    const describeField = name => F?.describe ? F.describe(project, {kind: parsed.kind, definitions: restricted ? undefined : project?.library, field: name}) : null;
+    const comparisonBySpan = new Map();
+    if (compiledPlan?.comparisons) {
+      for (const c of compiledPlan.comparisons) {
+        if (c.span) comparisonBySpan.set(c.span[0] + ":" + c.span[1], c);
+      }
+    }
 
-    const describeField = name => F?.describe ? F.describe(project, {kind: parsed.kind, definitions: project?.library, field: name}) : null;
-
+    const familyCache = new Map();
     function checkEntity(family, val, span) {
-      if (!entities) return;
-      const set = entitySetForFamily(family);
-      if (!set || !set.size) return;
-      const want = lower(val);
-      for (const existing of set) if (lower(existing) === want) return;
-      const sug = suggestName(val, [...set]);
+      if (!project) return;
+      const key = FAMILY_TO_KEY[family];
+      if (!key) return;
+      let fam = familyCache.get(key);
+      if (!fam) {
+        fam = entityFamily(project, doc, key, opts);
+        familyCache.set(key, fam);
+      }
+      if (!fam.set.size) return;
+      if (fam.set.has(val)) return;
+      const exactCase = fam.byLower.get(lower(val));
+      if (exactCase) {
+        push(
+          "warning",
+          "case-mismatch",
+          "No " + family + " named \"" + val + "\" (exact case); did you mean \"" + exactCase + "\"?",
+          span,
+          [exactCase]
+        );
+        return;
+      }
+      const sug = suggestName(val, fam.set);
       push(
         "warning",
         "unknown-reference",
@@ -263,72 +467,14 @@ globalThis.WaffleQueryLint = (() => {
       );
     }
 
-    function walk(node) {
-      if (!node) return;
-      if (node.type === "not") {
-        if (node.arg?.type === "not") {
-          push("info", "redundant-not", "Double negation \"not not ...\" can be simplified.", node.span);
-        }
-        walk(node.arg);
-        return;
+    function scalarForCompare(node, decl) {
+      const c = node.span && comparisonBySpan.get(node.span[0] + ":" + node.span[1]);
+      if (c?.quantity && Number.isFinite(c.quantity.value)) {
+        return {value: c.quantity.value, dim: JSON.stringify(c.quantity.dimensions || []), tag: c.quantity.tag || ""};
       }
-      if (node.type === "compare") {
-        const decl = node.field ? describeField(node.field) : null;
-        const fKey = lower(decl?.id || node.field);
-        if (node.field && node.right?.type === "word" && lower(node.right.value) === lower(node.field) && (node.op === "=" || node.op === "!=")) {
-          push("warning", node.op === "=" ? "tautology" : "always-false", "Comparing " + node.field + " with itself is always " + (node.op === "=" ? "true." : "false."), node.span);
-        }
-        if ((node.op === "like" || node.op === "like case") && String(node.value) === "*") {
-          push("info", "redundant-wildcard", "Pattern \"*\" matches every non-empty value.", node.span);
-        }
-        if (fKey && (NON_NEGATIVE.has(fKey) || NON_NEGATIVE.has(lower(node.field)))) {
-          const sv = parseScalar(node.right?.source ?? node.value, decl);
-          if (sv) {
-            if ((node.op === "<" && sv.value <= 0) || (node.op === "<=" && sv.value < 0) || (node.op === "=" && sv.value < 0)) {
-              push("warning", "always-false", node.field + " cannot be negative; this condition is always false.", node.span);
-            } else if ((STRICTLY_POSITIVE.has(fKey) || STRICTLY_POSITIVE.has(lower(node.field))) && ((node.op === "<=" && sv.value <= 0) || (node.op === "=" && sv.value <= 0))) {
-              push("warning", "always-false", node.field + " is always positive; this condition is always false.", node.span);
-            }
-          }
-        }
-        if (node.field && !project && F?.describe) {
-          if (decl && (decl.type === "unavailable" || decl.type === "invalid" || decl.type === "undeclared")) {
-            const sug = suggestName(node.field, allFields);
-            push("warning", "unknown-field", "Unknown field \"" + node.field + "\"." + (sug.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""), node.left?.span || node.span, sug);
-          }
-        }
-        return;
-      }
-      if (node.type === "relation") {
-        checkEntity(node.family, node.name, node.nameSpan || node.span);
-        return;
-      }
-      if (node.type === "near") {
-        checkEntity("component", node.name, node.nameSpan || node.span);
-        const rad = parseScalar(node.radius?.source ?? node.radius?.value, {unit: "mm"});
-        if (rad && rad.value <= 0) {
-          push("warning", "always-false", "near radius must be positive; this condition is always false.", node.radius?.span || node.span);
-        }
-        return;
-      }
-      if (node.type === "and" || node.type === "or") {
-        const seenClauses = new Set();
-        for (const child of node.args) {
-          walk(child);
-          const ck = canonicalNodeKey(child);
-          if (ck && seenClauses.has(ck)) {
-            push("info", "duplicate-clause", "Duplicate clause in \"" + node.type + "\" expression.", child.span);
-          }
-          seenClauses.add(ck);
-        }
-        if (node.type === "and" && !checkedAnds.has(node)) {
-          for (const c of node.args) if (c?.type === "and") checkedAnds.add(c);
-          checkConjunction(node.args, node.span);
-        }
-      }
+      return parseScalar(node.right?.source ?? node.value, decl);
     }
 
-    const MULTI_LAYER_KINDS = new Set(["via", "pad", "hole", "part", "component", "object"]);
     function flattenAnd(nodes, out = []) {
       for (const n of nodes || []) {
         if (n?.type === "and") flattenAnd(n.args, out);
@@ -336,14 +482,25 @@ globalThis.WaffleQueryLint = (() => {
       }
       return out;
     }
+
     const checkedAnds = new WeakSet();
-    function checkConjunction(args, span) {
+    function markDescendantAnds(nodes) {
+      for (const n of nodes || []) {
+        if (n?.type === "and") {
+          checkedAnds.add(n);
+          markDescendantAnds(n.args);
+        }
+      }
+    }
+
+    function checkConjunction(args, span, negated) {
       const flat = flattenAnd(args);
       const posKeys = new Set();
       const negKeys = new Map();
-      const singleRels = new Map(); // family -> {name, span}
-      const singleEq = new Map();   // field -> {val, span}
-      const bounds = new Map();     // field -> {min, minInc, max, maxInc, dim, tag, span}
+      const singleRels = new Map();
+      const singleEq = new Map();
+      const bounds = new Map();
+      const isMultiLayer = MULTI_LAYER_KINDS.has(lower(parsed.kind));
 
       for (const a of flat) {
         if (a.type === "not") {
@@ -351,8 +508,9 @@ globalThis.WaffleQueryLint = (() => {
         } else {
           posKeys.add(canonicalNodeKey(a));
         }
+        if (negated) continue;
         if (a.type === "relation" && (a.family === "layer" || a.family === "net" || a.family === "component")) {
-          if (a.family === "layer" && MULTI_LAYER_KINDS.has(lower(parsed.kind))) continue;
+          if (a.family === "layer" && isMultiLayer) continue;
           const prev = singleRels.get(a.family);
           if (prev && lower(prev.name) !== lower(a.name)) {
             push("warning", "contradictory-" + a.family,
@@ -365,46 +523,120 @@ globalThis.WaffleQueryLint = (() => {
           const decl = describeField(a.field);
           const fk = lower(decl?.id || a.field);
           if (a.op === "=" && (SINGLE_VALUE_FIELDS.has(fk) || SINGLE_VALUE_FIELDS.has(lower(a.field)))) {
-            const v = lower(a.value);
-            const prev = singleEq.get(fk);
-            if (prev && prev.val !== v) {
-              push("warning", "contradictory-equality",
-                a.field + " cannot equal both \"" + prev.raw + "\" and \"" + a.value + "\".", a.span);
+            if ((fk === "layer" || fk === "layer.name") && isMultiLayer) {
+              // Multi-layer objects (vias, pads, parts) may span multiple layers.
             } else {
-              singleEq.set(fk, {val: v, raw: a.value, span: a.span});
+              const v = lower(a.value);
+              const prev = singleEq.get(fk);
+              if (prev && prev.val !== v) {
+                push("warning", "contradictory-equality",
+                  a.field + " cannot equal both \"" + prev.raw + "\" and \"" + a.value + "\".", a.span);
+              } else {
+                singleEq.set(fk, {val: v, raw: a.value, span: a.span});
+              }
             }
           }
           if (["=", "<", "<=", ">", ">="].includes(a.op)) {
-            const sv = parseScalar(a.right?.source ?? a.value, decl);
+            const sv = scalarForCompare(a, decl);
             if (sv) {
               let b = bounds.get(fk);
               if (!b) { b = {min: -Infinity, minInc: true, max: Infinity, maxInc: true, dim: sv.dim, tag: sv.tag || "", span: a.span}; bounds.set(fk, b); }
               if (b.dim === sv.dim && b.tag === (sv.tag || "")) {
-                if (a.op === ">" && (sv.value > b.min || (sv.value === b.min && b.minInc))) { b.min = sv.value; b.minInc = false; }
-                else if (a.op === ">=" && sv.value > b.min) { b.min = sv.value; b.minInc = true; }
-                else if (a.op === "<" && (sv.value < b.max || (sv.value === b.max && b.maxInc))) { b.max = sv.value; b.maxInc = false; }
-                else if (a.op === "<=" && sv.value < b.max) { b.max = sv.value; b.maxInc = true; }
+                if (a.op === ">" && (sv.value > b.min || (closeNum(sv.value, b.min) && b.minInc))) { b.min = sv.value; b.minInc = false; }
+                else if (a.op === ">=" && sv.value > b.min && !closeNum(sv.value, b.min)) { b.min = sv.value; b.minInc = true; }
+                else if (a.op === "<" && (sv.value < b.max || (closeNum(sv.value, b.max) && b.maxInc))) { b.max = sv.value; b.maxInc = false; }
+                else if (a.op === "<=" && sv.value < b.max && !closeNum(sv.value, b.max)) { b.max = sv.value; b.maxInc = true; }
                 else if (a.op === "=") {
-                  if (sv.value > b.min) { b.min = sv.value; b.minInc = true; }
-                  if (sv.value < b.max) { b.max = sv.value; b.maxInc = true; }
+                  if (sv.value > b.min && !closeNum(sv.value, b.min)) { b.min = sv.value; b.minInc = true; }
+                  if (sv.value < b.max && !closeNum(sv.value, b.max)) { b.max = sv.value; b.maxInc = true; }
                 }
-                if (b.min > b.max || (b.min === b.max && (!b.minInc || !b.maxInc))) {
+                const equalBounds = closeNum(b.min, b.max);
+                if ((!equalBounds && b.min > b.max) || (equalBounds && (!b.minInc || !b.maxInc))) {
                   push("warning", "contradictory-bounds", "Contradictory numeric bounds on " + a.field + "; no value can satisfy both conditions.", span);
-                  b.min = -Infinity; b.max = Infinity; // report once per field
+                  b.min = -Infinity; b.max = Infinity;
                 }
               }
             }
           }
         }
       }
-      for (const [k, nSpan] of negKeys) {
-        if (posKeys.has(k)) {
-          push("warning", "contradiction", "Expression requires a condition and its negation simultaneously.", nSpan);
+      if (!negated) {
+        for (const [k, nSpan] of negKeys) {
+          if (posKeys.has(k)) {
+            push("warning", "contradiction", "Expression requires a condition and its negation simultaneously.", nSpan);
+          }
         }
       }
     }
 
-    if (parsed.ast) walk(parsed.ast);
+    function walk(node, negated = false) {
+      if (!node) return;
+      if (node.type === "not") {
+        if (node.arg?.type === "not") {
+          push("info", "redundant-not", "Double negation \"not not ...\" can be simplified.", node.span);
+        }
+        walk(node.arg, !negated);
+        return;
+      }
+      if (node.type === "compare") {
+        const decl = node.field ? describeField(node.field) : null;
+        const fKey = lower(decl?.id || node.field);
+        if (node.field && node.right?.type === "word" && lower(node.right.value) === lower(node.field) && (node.op === "=" || node.op === "!=")) {
+          const isTrue = (node.op === "=") !== negated;
+          push("warning", isTrue ? "tautology" : "always-false", "Comparing " + node.field + " with itself is always " + (isTrue ? "true." : "false."), node.span);
+        }
+        if ((node.op === "like" || node.op === "like case") && String(node.value) === "*") {
+          push("info", "redundant-wildcard", "Pattern \"*\" matches every non-empty value.", node.span);
+        }
+        if (!negated && fKey && (NON_NEGATIVE.has(fKey) || NON_NEGATIVE.has(lower(node.field)))) {
+          const sv = scalarForCompare(node, decl);
+          if (sv) {
+            if ((node.op === "<" && sv.value <= 0) || (node.op === "<=" && sv.value < 0) || (node.op === "=" && sv.value < 0)) {
+              push("warning", "always-false", node.field + " cannot be negative; this condition is always false.", node.span);
+            } else if ((STRICTLY_POSITIVE.has(fKey) || STRICTLY_POSITIVE.has(lower(node.field))) && ((node.op === "<=" && sv.value <= 0) || (node.op === "=" && sv.value <= 0))) {
+              push("warning", "always-false", node.field + " is always positive; this condition is always false.", node.span);
+            }
+          }
+        }
+        if (node.field && !project && F?.describe) {
+          if (decl && (decl.type === "unavailable" || decl.type === "invalid" || decl.type === "undeclared")) {
+            const sug = suggestName(node.field, getAllFields());
+            push("warning", "unknown-field", "Unknown field \"" + node.field + "\"." + (sug.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""), node.left?.span || node.span, sug);
+          }
+        }
+        return;
+      }
+      if (node.type === "relation") {
+        checkEntity(node.family, node.name, node.nameSpan || node.span);
+        return;
+      }
+      if (node.type === "near") {
+        // Anchor can be a component, room, polygon, board-edge, cutout, or item ID (validated by WaffleDesignQuery.compile).
+        const rad = parseScalar(node.radius?.source ?? node.radius?.value, {unit: "mm"});
+        if (!negated && rad && rad.value < 0) {
+          push("warning", "always-false", "near radius must be nonnegative; this condition is always false.", node.radius?.span || node.span);
+        }
+        return;
+      }
+      if (node.type === "and" || node.type === "or") {
+        // Top-down: check outer conjunction once and mark nested `and` nodes before recursing.
+        if (node.type === "and" && !checkedAnds.has(node)) {
+          markDescendantAnds(node.args);
+          checkConjunction(node.args, node.span, negated);
+        }
+        const seenClauses = new Set();
+        for (const child of node.args) {
+          walk(child, negated);
+          const ck = canonicalNodeKey(child);
+          if (ck && seenClauses.has(ck)) {
+            push("info", "duplicate-clause", "Duplicate clause in \"" + node.type + "\" expression.", child.span);
+          }
+          seenClauses.add(ck);
+        }
+      }
+    }
+
+    if (parsed.ast) walk(parsed.ast, false);
     return summarize(issues, classicNormalized || raw);
   }
 
@@ -444,7 +676,8 @@ globalThis.WaffleQueryLint = (() => {
     }
 
     // Diagnose WHY the reference failed: ambiguous, invalid sheet prefix, unknown target, or unknown field.
-    const head = parsed.head || "";
+    const rawHead = parsed.head || "";
+    const head = rawHead.startsWith("@") ? rawHead.slice(1) : rawHead;
     const field = parsed.field || "";
     if (resolved?.code === "ambiguous") {
       const sheets = [...new Set((resolved.candidates || []).map(c => c.sheet).filter(Boolean))];
@@ -459,8 +692,9 @@ globalThis.WaffleQueryLint = (() => {
     }
     if (project) {
       const docs = project.documents || [];
+      let sheetDoc = null;
       if (parsed.sheet) {
-        const sheetDoc = docs.find(d => d.id === parsed.sheet || lower(d.name) === lower(parsed.sheet));
+        sheetDoc = docs.find(d => d.id === parsed.sheet || lower(d.name) === lower(parsed.sheet)) || null;
         if (!sheetDoc) {
           const sheetNames = docs.map(d => d.name).filter(Boolean);
           const sug = suggestName(parsed.sheet, sheetNames);
@@ -474,15 +708,36 @@ globalThis.WaffleQueryLint = (() => {
           return {ok: false, resolved, issues};
         }
       }
-      const targetDocs = parsed.sheet ? docs.filter(d => d.id === parsed.sheet || lower(d.name) === lower(parsed.sheet)) : docs;
-      const allParts = [];
-      for (const d of targetDocs) {
-        for (const it of d.items || []) if (it.kind === "part" && it.ref) allParts.push({doc: d, item: it});
+      if (/^net\s+/i.test(head)) {
+        const sigName = parsed.signal ?? head.slice(4);
+        const sigs = project.signals?.signals || [];
+        const sigMatch = sigs.find(s => s.id === sigName || lower(s.name) === lower(sigName));
+        if (sigMatch) {
+          const avail = NF.ownerFields ? NF.ownerFields(project, doc, head, opts) : ["voltage", "Name"];
+          const sug = suggestName(field, avail);
+          issues.push({
+            severity: "warning",
+            code: "unknown-field",
+            message: head + " has no field \"" + field + "\"." + (sug.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""),
+            span,
+            ...(sug.length ? {suggestions: sug.map(s => head + "." + s)} : {}),
+          });
+        } else {
+          const sug = suggestName(sigName, sigs.map(s => s.name).filter(Boolean));
+          issues.push({
+            severity: "warning",
+            code: "unknown-target",
+            message: "Unknown signal \"" + sigName + "\"." + (sug.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""),
+            span,
+            ...(sug.length ? {suggestions: sug.map(s => 'net "' + s + '".' + (field || "voltage"))} : {}),
+          });
+        }
+        return {ok: false, resolved, issues};
       }
-      const matched = allParts.filter(p => lower(p.item.ref) === lower(head));
-      if (matched.length || lower(head) === "sheet" || lower(head) === "project") {
-        // Target exists, so the field name itself is missing or misspelled; reuse WaffleNoteFields.ownerFields so only resolvable fields are suggested.
-        const avail = NF.ownerFields ? NF.ownerFields(project, matched[0]?.doc || doc, head) : [];
+      const compFam = entityFamily(project, sheetDoc || doc, "components", sheetDoc ? {...opts, allowedDocumentIds: [sheetDoc.id]} : opts);
+      const exists = compFam.byLower.has(lower(head)) || lower(head) === "sheet" || lower(head) === "project";
+      if (exists) {
+        const avail = NF.ownerFields ? NF.ownerFields(project, sheetDoc || doc, head, opts) : [];
         const sug = suggestName(field, avail);
         issues.push({
           severity: "warning",
@@ -491,8 +746,8 @@ globalThis.WaffleQueryLint = (() => {
           span,
           ...(sug.length ? {suggestions: sug.map(s => (parsed.sheet ? parsed.sheet + "::" : "") + head + "." + s)} : {}),
         });
-      } else if (!/^net\s+/i.test(head)) {
-        const refs = [...new Set(allParts.map(p => p.item.ref)), "sheet", "project"];
+      } else {
+        const refs = [...compFam.set, "sheet", "project"];
         const sug = suggestName(head, refs);
         issues.push({
           severity: "warning",
@@ -500,13 +755,6 @@ globalThis.WaffleQueryLint = (() => {
           message: "Unknown component or reference \"" + head + "\"." + (sug.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""),
           span,
           ...(sug.length ? {suggestions: sug.map(s => s + "." + (field || "Value"))} : {}),
-        });
-      } else {
-        issues.push({
-          severity: "warning",
-          code: resolved?.code || "missing",
-          message: "Unresolved field reference \"" + raw + "\".",
-          span,
         });
       }
     }
@@ -532,5 +780,6 @@ globalThis.WaffleQueryLint = (() => {
     return {ok: issues.every(i => i.severity !== "error" && i.severity !== "warning"), issues};
   }
 
-  return Object.freeze({lint, lintFieldRef, lintInlineText, suggestName, collectProjectEntities});
+  return Object.freeze({lint, lintFieldRef, lintInlineText, suggestName, collectProjectEntities, entityFamily});
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleQueryLint;

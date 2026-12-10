@@ -278,7 +278,13 @@ globalThis.WafflePCBList = (() => {
       list = base.filter(r => qf.matchesItem({id: r.id, ref: r.cells.name, net: r.cells.net || r.cells.schNet, kind: r.kind}));
     } else {
       const q = rawQ.toLowerCase();
-      list = q ? base.filter(r => activeCols.some(f => String(r.cells[f.key] ?? "").toLowerCase().includes(q))) : base.slice();
+      list = q ? base.filter(r => {
+        if (r._hayCols !== activeCols) {
+          r._hayCols = activeCols;
+          r._hay = activeCols.map(f => String(r.cells[f.key] ?? "")).join("\0").toLowerCase();
+        }
+        return r._hay.includes(q);
+      }) : base.slice();
     }
     if (state.sortKey && FIELD[state.sortKey]) {
       const key = state.sortKey, dir = state.sortDir;
@@ -301,7 +307,13 @@ globalThis.WafflePCBList = (() => {
     scope.add(new Option("Selected objects", "selection")); scope.add(new Option("All objects", "all"));
     const kind = mkSel("Object kind", v => { state.kind = v; refresh(); });
     const filter = C.el("input", null, "ui-compact-field"); filter.placeholder = "Filter…"; filter.setAttribute("aria-label", "Filter objects"); filter.spellcheck = false;
-    filter.oninput = () => { state.query = filter.value; refresh(); };
+    let filterTimer = 0;
+    filter.oninput = () => {
+      state.query = filter.value;
+      clearTimeout(filterTimer);
+      if (globalThis.WaffleQueryFilter?.looksLikeQuery?.(state.query)) filterTimer = setTimeout(refresh, 90);
+      else refresh();
+    };
     const filterWrap = WaffleUI.searchField(filter, {type: "search", size: "compact"});
     filter.addEventListener("keydown", e => e.stopPropagation());
     globalThis.WaffleLazy?.queryFilter?.(filter, {project: () => host.project?.(), doc: () => host.doc?.(), onReady: () => refresh(), onAccept: () => { state.query = filter.value; refresh(); }});

@@ -66,7 +66,7 @@ globalThis.WaffleDesignQuery = (() => {
   function scopeContext(input) {
     return G.WaffleDesignQueryContext.context(input.project,input.doc,input);
   }
-  const syntaxCache = new Map(), plansByContext=new WeakMap();
+  const syntaxCache = new Map(), plansByContext=new WeakMap(), plansByOwner=new WeakMap();
   function freezeSyntax(node) {
     if(!node || typeof node!=="object" || Object.isFrozen(node))return node;
     for(const child of Object.values(node))freezeSyntax(child);
@@ -92,15 +92,28 @@ globalThis.WaffleDesignQuery = (() => {
     const parsed = parse(record.source);
     if (!parsed.ok) return {...parsed,hints:[]};
     const ctx = supplied.__nativeContext ? supplied : scopeContext(supplied);
-    const seq=ctx.store?.documentVersions?.(ctx.doc,ctx.project)?.seq;
+    const ver=ctx.store?.documentVersions?.(ctx.doc,ctx.project);
+    const seq=ver?.seq;
     const revision=typeof ctx.getRevision==="function" ? ctx.getRevision() : ctx.revision;
     const reusable=!ctx.customProviders && (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
+    const ownerReusable=reusable && !supplied.__nativeContext && !!ctx.project && !!ctx.doc &&
+      !supplied.defs && !supplied.definitions && !supplied.store && !ctx.signal && !ctx.authority;
     let plans,cacheKey;
-    if(reusable) {
-      plans=plansByContext.get(ctx);
-      if(!plans)plansByContext.set(ctx,plans=new Map());
-      cacheKey=JSON.stringify([record,revision,seq,ctx.schemaRevision,ctx.authority?.version]);
-      const hit=plans.get(cacheKey);if(hit?.plan.authorized())return hit;
+    if(reusable && (supplied.__nativeContext || ownerReusable)) {
+      if(supplied.__nativeContext) {
+        plans=plansByContext.get(ctx);
+        if(!plans)plansByContext.set(ctx,plans=new Map());
+        cacheKey=JSON.stringify([record,revision,seq,ctx.schemaRevision,ctx.authority?.version]);
+      } else {
+        let byDoc=plansByOwner.get(ctx.project);
+        if(!byDoc)plansByOwner.set(ctx.project,byDoc=new WeakMap());
+        plans=byDoc.get(ctx.doc);
+        if(!plans)byDoc.set(ctx.doc,plans=new Map());
+        cacheKey=JSON.stringify([record,revision,seq,ver?.library,ver?.outer,ver?.parameters,ver?.project,
+          ctx.schemaRevision,ctx.domain,ctx.instanceId || "",ctx.definitionId || "",!!supplied.allowUnknown]);
+      }
+      const hit=plans.get(cacheKey);
+      if(hit && (!ownerReusable || hit.library===ctx.project.library) && hit.result.plan.authorized())return hit.result;
     }
     const kind = parsed.kind, hints = [], references = [], deps = new Set(), terms = [], comparisons = [], measurements=[], ranges=new Map();
     const boundOccurrences=new Map();
@@ -293,6 +306,13 @@ globalThis.WaffleDesignQuery = (() => {
         if (d.type !== "boolean") fail("type","Compare the field with a value.",n.span);
         return row => { const v = get(row,n.field,d); return typeof v === "boolean" ? v : null; };
       }
+      if (!n.field && !n.op.startsWith("like") && n.right?.type === "word" && !/^(true|false)$/i.test(n.right.value)) {
+        const flip = {"=":"=","!=":"!=","<":">","<=":">=",">":"<",">=":"<="};
+        const parsedRight = core()?.parse?.(n.right.source, {predicate: true});
+        if (parsedRight?.ok && parsedRight.ast?.type === "ref") {
+          n = {...n, field: n.right.value, left: n.right, right: n.left, op: flip[n.op], value: n.left.value};
+        }
+      }
       const external=n.field?.includes(".") && ctx.describeField(kind,n.field)?.type==="undeclared";
       const d = n.field && !external ? field(n.field,n.left.span) : null;
       const like = n.op.startsWith("like");
@@ -301,7 +321,15 @@ globalThis.WaffleDesignQuery = (() => {
       if (textComparison) {
         if (d.type === "reference" && !like) {
           if (!["=","!="].includes(n.op)) fail("type","References support equality comparisons.",n.right.span);
-          const family = d.family || d.id || n.field, target = bind(family,n.right.value,n.right.span);
+          const family = d.family || d.id || n.field;
+          for (const req of relationFields[family] || []) {
+            if (!ctx.canReadField(req)) fail("denied","The requested field is unavailable.",n.right.span);
+            deps.add("field:" + req);
+          }
+          const target = bind(family,n.right.value,n.right.span);
+          deps.add("relation:" + family);
+          if (positive && n.op === "=") terms.push({type:"relation",family,target:safeTarget(target)});
+          comparisons.push({span:n.span,key:d.id || n.field,sourceKey:n.field,op:n.op,fieldType:d.type,value:n.right.value,rightSpan:n.right.span});
           return row => { const v = ctx.relation(row,family,target); return v == null ? null : n.op === "=" ? v : !v; };
         }
         let value = n.right.value;
@@ -314,7 +342,7 @@ globalThis.WaffleDesignQuery = (() => {
         const apply=operations[n.op];
         const test = like ? glob(value,n.op === "like case") : v => apply(v===value ? 0 : v<value ? -1 : 1);
         const rawText = ["polymorphic","undeclared"].includes(d.type);
-        const displayKey = d.type === "reference" ? ({sheet:"sheet.name",signal:"signal.name",pin:"pin.number"})[d.id] : null;
+        const displayKey = d.type === "reference" ? ({sheet:"sheet.name",signal:"signal.name",pin:"pin.number",net:"net.name",layer:"layer.name",component:"component.designator"})[d.id] : null;
         return row => {
           const v = displayKey ? get(row,displayKey,d) ?? get(row,n.field,d) :
             get(row,n.field,d,rawText ? {rawText:true} : undefined);
@@ -332,14 +360,17 @@ globalThis.WaffleDesignQuery = (() => {
         catch(e) { fail(e.diagnostic?.code || "dimension","These quantities have incompatible units.",n.right.span); }
       if (d) comparisons.push({span:n.span,key:d.id || n.field,sourceKey:n.field,op:n.op,fieldType:d.type,unit:d.unit,...(b.constant ? {quantity:b.constant} : {})});
       const apply=operations[n.op],compare=core().compareNominal;
-      const widths=kind==="track" && d?.id==="width" && d.source==="builtin" && b.constant ? new Map() : null;
+      const fastUnit=d?.type==="quantity" && d.source==="builtin" && d.unit!=null && b.constant && !a.required
+        ? core().units(d.unit==="m" ? "metre" : d.unit) : null;
+      const fastFactor=fastUnit?.factor, fastOffset=fastUnit?.offset || 0, fastTarget=b.constant?.value;
       const compareDeclared = raw => {
-        if(widths?.has(raw))return widths.get(raw);
-        const result=apply(compare(core().quantity(raw,d.unit),b.constant));
-        // Track widths often share a few authored values. The quantity core
-        // still owns conversion and nominal comparison at the exact boundary.
-        if(widths && widths.size<32)widths.set(raw,result);
-        return result;
+        if (fastUnit) {
+          const av = raw * fastFactor + fastOffset;
+          const diff = av - fastTarget;
+          const cmp = (diff === 0 || Math.abs(diff) <= 1e-12 * Math.max(Math.abs(av), Math.abs(fastTarget))) ? 0 : diff < 0 ? -1 : 1;
+          return apply(cmp);
+        }
+        return apply(compare(core().quantity(raw,d.unit),b.constant));
       };
       if(positive && d && b.constant) {
         const term={type:"range",key:n.field,op:n.op,value:b.constant.value,unit:d.unit};
@@ -347,9 +378,14 @@ globalThis.WaffleDesignQuery = (() => {
         ranges.set(term,compareDeclared);
       }
       return row => {
-        const raw = widths ? get(row,n.field,d) : null;
-        if(widths && Number.isFinite(raw))return compareDeclared(raw);
-        const x = widths ? typed(raw,d) : a.read(row), y = b.read(row);
+        if (fastUnit) {
+          const raw = get(row,n.field,d);
+          if (typeof raw === "number" && Number.isFinite(raw)) return compareDeclared(raw);
+          const x = raw == null ? null : typed(raw,d);
+          if (!x) return null;
+          try { return apply(compare(x,b.constant)); } catch(e) { if(!e.diagnostic)throw e; return null; }
+        }
+        const x = a.read(row), y = b.read(row);
         if (!x || !y) return !x && a.required || !y && b.required || null;
         try { return apply(compare(x,y)); } catch(e) { if(!e.diagnostic)throw e; return null; }
       };
@@ -389,7 +425,7 @@ globalThis.WaffleDesignQuery = (() => {
         const [a,b]=comparison.rightSpan,key=JSON.stringify([a,b,value]);
         if(!alternatives.has(key)) {
           if(alternatives.size>=32)return false;
-          const quoted=JSON.stringify(value), delta=quoted.length-(b-a);
+          const quoted=R.quote(value), delta=quoted.length-(b-a);
           const bindings=(record.bindings || []).map(binding=>binding.span[0]>=b ?
             {...binding,span:binding.span.map(offset=>offset+delta)} : binding);
           const source=record.source.slice(0,a)+quoted+record.source.slice(b);
@@ -436,7 +472,7 @@ globalThis.WaffleDesignQuery = (() => {
       const result=Object.freeze({ok:true,diagnostics:Object.freeze([]),hints,plan:Object.freeze(plan)});
       if(plans) {
         if(plans.size>=128)plans.delete(plans.keys().next().value);
-        plans.set(cacheKey,result);
+        plans.set(cacheKey,{result,library:ctx.project?.library});
       }
       return result;
     } catch (e) {

@@ -321,7 +321,13 @@ globalThis.WaffleSignalsPanel = (() => {
     const naming = el("div", null, "sig-naming"); naming.hidden = true; naming.setAttribute("role", "tabpanel");
     const tools = el("div", null, "sig-tools");
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter signals…"; search.setAttribute("aria-label", "Filter signals");
-    search.oninput = () => { state.query = search.value; paint(); };
+    let searchTimer = 0;
+    search.oninput = () => {
+      state.query = search.value;
+      clearTimeout(searchTimer);
+      if (G.WaffleQueryFilter?.looksLikeQuery?.(state.query)) searchTimer = setTimeout(paint, 90);
+      else paint();
+    };
     const filter = el("select", null, "ui-field"); filter.setAttribute("aria-label", "Show");
     for (const [v, t] of [["all", "All"], ["single", "Single-ended"], ["diff", "Differential"], ["bus", "Buses"], ["tags", "Tags"], ["suggestions", "Advice"], ["issues", "Issues"]]) { const o = el("option", t); o.value = v; filter.append(o); }
     filter.onchange = () => { state.filter = filter.value; paint(); };

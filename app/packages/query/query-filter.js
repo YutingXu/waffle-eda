@@ -13,38 +13,75 @@ globalThis.WaffleQueryFilter = (() => {
   const lower = s => String(s ?? "").trim().toLowerCase();
   const EMPTY_SET = Object.freeze(new Set());
 
-  // Classic Altium predicates/functions (case-sensitive CamelCase or explicit classic call `Fn(...)` to avoid false positives on plain words).
-  const CLASSIC_PRED_RE = /\b(?:Is(?:Track|Via|Pad|Pin|Component|Part|Polygon|Wire|NetLabel|Port|Power|PowerPort|SheetSymbol|Junction|Arc|Region|Fill|Text|Graphic|SMD|SMDPad|THPad|ThruHole|ThroughHole|Locked|DiffPair|DifferentialPair|Teardrop|Keepout|Room|Bus|Harness|TopLayer|BottomLayer|SOIC|LCC|BGA)|In(?:Net|NetClass|Component|ComponentClass|Room|NamedPolygon|PolygonNamed|AnyPolygon|DifferentialPair|DifferentialPairClass|DiffPair|DiffPairClass|AnyDifferentialPair|Signal|SignalName|xSignal|xSignalClass|AnyNet|Polygon)|On(?:Layer|Top|Bottom|TopLayer|BottomLayer|Mid|Outside|MultiLayer|Signal|Sheet|Document)|Has(?:Footprint|Pad|Tag)|WithinRoom)\b/;
   const NATIVE_CLAUSE_TAIL_RE = /^\s+(?:where|in|on|near)\b/i;
-  const BARE_SPECIFIC_KINDS = new Set(["resistor", "capacitor", "inductor", "led", "via", "track", "pad", "polygon", "keepout", "room", "arc", "region", "wire", "bus", "port", "power"]);
-  const KNOWN_OP_FIELDS = new Set(["width", "length", "holesize", "hole", "holediameter", "diameter", "size", "x", "y", "rotation", "angle", "value", "comment", "designator", "ref", "footprint", "layer", "net", "name", "text", "side", "locked", "plated", "padisplated", "pinnumber", "pincount", "signal", "polarity"]);
   const FIELD_COMPARE_RE = /^([A-Za-z_][A-Za-z0-9_.]*)\s*(?:>=|<=|!=|==|[<>]|=|\blike\b)\s*\S/i;
+  const PCB_ONLY_KINDS = new Set(["track", "via", "pad", "polygon", "region", "fill", "keepout", "room", "hole"]);
+  const SCH_ONLY_KINDS = new Set(["wire", "bus", "busentry", "netlabel", "port", "offsheet", "power", "powerport", "sheetsymbol", "junction", "pin"]);
+  const FALLBACK_KINDS = new Set(["object", "part", "component", "resistor", "capacitor", "inductor", "led", "track", "arc", "via", "pad", "pin", "hole", "net", "polygon", "region", "fill", "keepout", "room", "wire", "bus", "port", "power"]);
 
-  function parserKinds() {
-    return G.WaffleDesignQueryParser?.kinds || BARE_SPECIFIC_KINDS;
+  let cachedClassicRe = null, cachedClassicSource = null;
+  function classicPredicateRe() {
+    const names = G.WaffleQueryExchange?.reader?.names?.();
+    if (cachedClassicRe && cachedClassicSource === G.WaffleQueryExchange) return cachedClassicRe;
+    const words = names
+      ? [...names.predicates.filter(p => p !== "All"), ...names.functions]
+      : ["IsTrack", "IsVia", "IsPad", "IsPin", "IsComponent", "IsPolygon", "IsWire", "IsNetLabel", "IsPort", "IsPowerPort", "IsArc", "IsRegion", "IsFill", "IsText", "IsKeepout", "IsSMD", "IsSMDPad", "IsTHPad", "IsThruHole", "IsLocked", "IsDiffPair", "IsTeardrop", "InNet", "InNetClass", "InComponent", "InComponentClass", "OnLayer", "OnTop", "OnBottom", "InRoom", "HasFootprint", "HasPad", "HasTag", "InSignal", "InDifferentialPair", "InPolygon", "InAnyNet"];
+    cachedClassicSource = G.WaffleQueryExchange || null;
+    cachedClassicRe = new RegExp("\\b(?:" + words.join("|") + ")\\b");
+    return cachedClassicRe;
   }
 
-  function looksLikeQuery(raw, domain = "items") {
+  let cachedOpFields = null, cachedFieldsOwner = null;
+  function knownOpFields() {
+    if (cachedOpFields && cachedFieldsOwner === G.WaffleQueryFields) return cachedOpFields;
+    const set = new Set(["width", "length", "holesize", "hole", "holediameter", "diameter", "size", "x", "y", "rotation", "angle", "value", "comment", "designator", "ref", "footprint", "layer", "net", "name", "text", "side", "locked", "plated", "padisplated", "pinnumber", "pincount", "signal", "polarity"]);
+    const F = G.WaffleQueryFields;
+    if (F?.complete) {
+      for (const f of F.complete(null, {kind: "object"})) {
+        if (f?.id) set.add(f.id.toLowerCase());
+        for (const k of f?.keys || []) set.add(k.toLowerCase());
+      }
+    }
+    const props = G.WaffleQueryExchange?.reader?.names?.()?.properties;
+    if (props) for (const p of props) set.add(p.toLowerCase());
+    cachedFieldsOwner = F || null;
+    cachedOpFields = set;
+    return set;
+  }
+
+  function parserKinds() {
+    return G.WaffleDesignQueryParser?.kinds || FALLBACK_KINDS;
+  }
+
+  function looksLikeQuery(raw) {
     const s = String(raw ?? "").trim();
     if (!s) return false;
     if (s[0] === "=" || s[0] === "?") return s.length > 1;
-    if (CLASSIC_PRED_RE.test(s)) return true;
+    if (classicPredicateRe().test(s)) return true;
     const head = /^([A-Za-z]+)(.*)$/s.exec(s);
-    if (head) {
-      const k = head[1].toLowerCase();
-      if (parserKinds().has(k)) {
-        if (NATIVE_CLAUSE_TAIL_RE.test(head[2])) return true;
-        if (!head[2] && domain !== "nets" && BARE_SPECIFIC_KINDS.has(k)) return true;
-      }
+    if (head && parserKinds().has(head[1].toLowerCase()) && NATIVE_CLAUSE_TAIL_RE.test(head[2])) {
+      return true;
     }
     const cmp = FIELD_COMPARE_RE.exec(s);
-    if (cmp && KNOWN_OP_FIELDS.has(cmp[1].toLowerCase())) return true;
+    if (cmp && knownOpFields().has(cmp[1].toLowerCase())) return true;
     return false;
   }
 
   function stripExplicitPrefix(raw) {
     const s = String(raw ?? "").trim();
     return (s[0] === "=" || s[0] === "?") ? s.slice(1).trim() : s;
+  }
+
+  function getSheetNets(project, doc, cache) {
+    let sn = cache.get(doc);
+    if (sn === undefined) {
+      try {
+        const defs = new Map((project?.library || []).map(d => [d.id, d]));
+        sn = G.WaffleHierarchy && project ? G.WaffleHierarchy.sheetNets(project, doc, defs) : G.Waffle?.connectivity?.(doc, defs);
+      } catch { sn = null; }
+      cache.set(doc, sn);
+    }
+    return sn;
   }
 
   function collectItemNets(project, doc, item, nets, schNetsCache) {
@@ -57,15 +94,7 @@ globalThis.WaffleQueryFilter = (() => {
       for (const n of Object.values(item.pinNets)) if (n) nets.add(lower(n));
     }
     if (doc?.kind === "schematic" && item.kind === "wire") {
-      let sn = schNetsCache.get(doc);
-      if (sn === undefined) {
-        try {
-          const defs = new Map((project?.library || []).map(d => [d.id, d]));
-          sn = G.WaffleHierarchy && project ? G.WaffleHierarchy.sheetNets(project, doc, defs) : G.Waffle?.connectivity?.(doc, defs);
-        } catch { sn = null; }
-        schNetsCache.set(doc, sn);
-      }
-      const wn = sn?.byWire?.get?.(item.id);
+      const wn = getSheetNets(project, doc, schNetsCache)?.byWire?.get?.(item.id);
       if (wn) nets.add(lower(wn));
     }
   }
@@ -77,7 +106,6 @@ globalThis.WaffleQueryFilter = (() => {
       text: "",
       expr: "",
       error: null,
-      lint: null,
       ids: EMPTY_SET,
       subKeys: EMPTY_SET,
       nets: EMPTY_SET,
@@ -100,7 +128,6 @@ globalThis.WaffleQueryFilter = (() => {
       text: q,
       expr: trimmed,
       error: null,
-      lint: null,
       ids: EMPTY_SET,
       subKeys: EMPTY_SET,
       nets: EMPTY_SET,
@@ -127,8 +154,21 @@ globalThis.WaffleQueryFilter = (() => {
     });
   }
 
-  // Single-entry memoization prevents double compilation on the same keystroke (e.g. picker + table).
-  let lastCache = null;
+  // Small bounded LRU cache keyed by project -> Map<key, {result, itemsRefs}>.
+  const filterCache = new WeakMap();
+  function cacheStamp(project, rawDocs, opts) {
+    const rev = opts.revision ?? G.WaffleNavHost?.revision?.() ?? null;
+    const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
+    let hasVersion = rev != null;
+    const parts = [rev ?? ""];
+    for (const d of rawDocs) {
+      const v = store?.documentVersions?.(d, project);
+      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.library); }
+      else parts.push(d.id, d.items?.length ?? 0);
+    }
+    if (!hasVersion) return null;
+    return parts.join("|");
+  }
 
   function compile(raw, project, doc, opts = {}) {
     const trimmed = String(raw ?? "").trim();
@@ -141,19 +181,43 @@ globalThis.WaffleQueryFilter = (() => {
     const Q = G.WaffleQuery;
     if (!expr || !Q?.run) return textMatcher(trimmed);
 
-    const rev = opts.revision ?? G.WaffleNavHost?.revision?.() ?? null;
-    if (lastCache && rev != null && lastCache.raw === trimmed && lastCache.project === project && lastCache.doc === doc &&
-        lastCache.rev === rev && lastCache.domain === domain && !opts.docs) {
-      return lastCache.result;
-    }
-
-    const rawDocs = Array.isArray(opts.docs) && opts.docs.length
-      ? opts.docs
+    let rawDocs = Array.isArray(opts.docs) && opts.docs.length
+      ? opts.docs.filter(d => d && d.kind !== "panel")
       : doc && doc.kind !== "panel"
         ? [doc]
         : (project?.documents || []).filter(d => d && (d.kind === "pcb" || d.kind === "schematic"));
 
+    // Skip incompatible document kinds when searching across multiple documents.
+    if (rawDocs.length > 1) {
+      const parsedKind = G.WaffleDesignQueryParser?.parse?.(expr)?.kind;
+      if (parsedKind && PCB_ONLY_KINDS.has(parsedKind)) {
+        const pcbs = rawDocs.filter(d => d.kind === "pcb");
+        if (pcbs.length) rawDocs = pcbs;
+      } else if (parsedKind && SCH_ONLY_KINDS.has(parsedKind)) {
+        const schs = rawDocs.filter(d => d.kind === "schematic");
+        if (schs.length) rawDocs = schs;
+      }
+    }
+
+    const stamp = project ? cacheStamp(project, rawDocs, opts) : null;
+    const cacheKey = stamp != null ? trimmed + "\0" + domain + "\0" + stamp : null;
+    if (cacheKey) {
+      const bucket = filterCache.get(project);
+      const hit = bucket?.get(cacheKey);
+      if (hit) return hit;
+    }
+
+    const storeCache = result => {
+      if (!cacheKey) return result;
+      let bucket = filterCache.get(project);
+      if (!bucket) filterCache.set(project, bucket = new Map());
+      if (bucket.size >= 16) bucket.delete(bucket.keys().next().value);
+      bucket.set(cacheKey, result);
+      return result;
+    };
+
     const ids = new Set();
+    const subOwnerIds = new Set();
     const subKeys = new Set();
     const nets = new Set();
     const refs = new Set();
@@ -170,30 +234,52 @@ globalThis.WaffleQueryFilter = (() => {
         const res = Q.run(project, d, expr, {
           defs: opts.defs,
           revision: opts.revision,
-          timeLimit: opts.timeLimit ?? 80
+          timeLimit: opts.timeLimit ?? 80,
+          onMatch(row) {
+            if (row.sub) return;
+            const it = row.item;
+            if (!it) return;
+            if (it.kind === "part" && it.ref) refs.add(lower(it.ref));
+            if (domain === "nets") collectItemNets(project, d, it, nets, schNetsCache);
+          }
         });
         anySucceeded = true;
         count += res.count || 0;
         if (res.kind === "net") {
           sawNetQuery = true;
+          const docNets = new Set();
           for (const id of res.ids || []) {
-            if (typeof id === "string" && id.startsWith("net/")) nets.add(lower(id.slice(4)));
+            if (typeof id === "string" && id.startsWith("net/")) {
+              const ln = lower(id.slice(4));
+              nets.add(ln);
+              docNets.add(ln);
+            }
+          }
+          // Populate refs of parts connected to matched nets so matchesPart("R1") works too.
+          if (docNets.size && domain !== "nets") {
+            const sn = d.kind === "schematic" ? getSheetNets(project, d, schNetsCache) : null;
+            for (const it of d.items || []) {
+              if (it.kind !== "part" || !it.ref) continue;
+              let hit = false;
+              if (it.pinNets) {
+                for (const n of Object.values(it.pinNets)) if (n && docNets.has(lower(n))) { hit = true; break; }
+              }
+              if (!hit && sn?.byPin) {
+                const prefix = it.id + "/";
+                for (const [k, n] of sn.byPin) {
+                  if (k.startsWith(prefix) && n && docNets.has(lower(n))) { hit = true; break; }
+                }
+              }
+              if (hit) refs.add(lower(it.ref));
+            }
           }
         } else {
-          const byId = new Map();
-          for (const it of d.items || []) byId.set(it.id, it);
-          for (const id of res.ids || []) {
-            ids.add(id);
-            const it = byId.get(id);
-            if (!it) continue;
-            if (it.kind === "part" && it.ref) refs.add(lower(it.ref));
-            if (domain === "nets") collectItemNets(project, d, it, nets, schNetsCache);
-          }
+          for (const id of res.ids || []) ids.add(id);
         }
         if ((res.subs || []).length && !(res.ids || []).length) sawSubsOnly = true;
         for (const sub of res.subs || []) {
           if (sub.ownerId) {
-            ids.add(sub.ownerId);
+            subOwnerIds.add(sub.ownerId);
             if (sub.pin != null) subKeys.add(sub.ownerId + "/" + String(sub.pin));
           }
           if (sub.part?.ref) refs.add(lower(sub.part.ref));
@@ -207,14 +293,13 @@ globalThis.WaffleQueryFilter = (() => {
     if (!anySucceeded && firstError) {
       // Only lock into zero-match error mode when the user explicitly requested query mode (`=`/`?`).
       // Unprefixed strings that fail to compile fall back smoothly to plain-text filtering.
-      if (!explicit) return textMatcher(trimmed);
-      const errResult = Object.freeze({
+      if (!explicit) return storeCache(textMatcher(trimmed));
+      return storeCache(Object.freeze({
         active: true,
         mode: "error",
         text: trimmed.toLowerCase(),
         expr,
         error: firstError,
-        lint: null,
         ids: EMPTY_SET,
         subKeys: EMPTY_SET,
         nets: EMPTY_SET,
@@ -225,18 +310,15 @@ globalThis.WaffleQueryFilter = (() => {
         matchesNet: () => false,
         matchesPin: () => false,
         matchesText: () => false
-      });
-      if (rev != null && !opts.docs) lastCache = {raw: trimmed, project, doc, rev, domain, result: errResult};
-      return errResult;
+      }));
     }
 
-    const result = Object.freeze({
+    return storeCache(Object.freeze({
       active: true,
       mode: "query",
       text: trimmed.toLowerCase(),
       expr,
       error: null,
-      lint: null,
       ids,
       subKeys,
       nets,
@@ -257,7 +339,7 @@ globalThis.WaffleQueryFilter = (() => {
       matchesPart(partOrRef) {
         if (!partOrRef) return false;
         if (typeof partOrRef === "string") return refs.has(lower(partOrRef));
-        if (partOrRef.id && ids.has(partOrRef.id)) return true;
+        if (partOrRef.id && (ids.has(partOrRef.id) || subOwnerIds.has(partOrRef.id))) return true;
         const ref = partOrRef.ref || partOrRef.designator;
         if (ref && refs.has(lower(ref))) return true;
         if (sawNetQuery && partOrRef.pinNets) {
@@ -277,9 +359,7 @@ globalThis.WaffleQueryFilter = (() => {
       matchesText() {
         return false;
       }
-    });
-    if (rev != null && !opts.docs) lastCache = {raw: trimmed, project, doc, rev, domain, result};
-    return result;
+    }));
   }
 
   const attachedFilters = new WeakMap();
@@ -305,6 +385,7 @@ globalThis.WaffleQueryFilter = (() => {
             return !!(head && parserKinds().has(head[1].toLowerCase())) || /^(?:Is|In|On|Has)[A-Z]/.test(s.trim());
           },
           project: resolveProject,
+          doc: resolveDoc,
           label: opts.label || "Query suggestions",
           limit: opts.limit ?? 8,
           onAccept: () => { opts.onAccept?.(); }
@@ -315,6 +396,8 @@ globalThis.WaffleQueryFilter = (() => {
     let lintTimer = 0;
     const runLintFeedback = () => {
       const val = input.value || "";
+      const trimmed = val.trim();
+      const explicit = trimmed[0] === "=" || trimmed[0] === "?";
       const isQ = looksLikeQuery(val, resolveDomain());
       input.dataset.queryActive = isQ ? "true" : "false";
       if (!isQ) {
@@ -327,9 +410,11 @@ globalThis.WaffleQueryFilter = (() => {
       const lint = G.WaffleQueryLint?.lint?.(expr, {project: resolveProject(), doc: resolveDoc(), context: "read"});
       const first = lint?.issues?.[0] || null;
       if (first?.severity === "error") {
-        input.setAttribute("aria-invalid", "true");
+        // Only mark aria-invalid on explicit query mode (`=`/`?`); unprefixed incomplete queries fall back to plain-text mode.
+        if (explicit) input.setAttribute("aria-invalid", "true");
+        else input.removeAttribute("aria-invalid");
         input.title = first.message;
-        if (opts.status) { opts.status.textContent = first.message; opts.status.dataset.tone = "danger"; }
+        if (opts.status) { opts.status.textContent = first.message; opts.status.dataset.tone = explicit ? "danger" : "info"; }
       } else if (first) {
         input.removeAttribute("aria-invalid");
         input.title = first.message;

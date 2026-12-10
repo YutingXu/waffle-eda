@@ -247,8 +247,19 @@ globalThis.WaffleQueryExchange = (() => {
   const sourceBools = {IsTeardrop:"IsTeardrop", InPolygon:"InPolygon", IsLocked:"IsLocked", IsThruHole:"IsThruHole", IsSMD:"IsSMDPad", IsSMDPad:"IsSMDPad", OnSignal:"OnSignal", OnMid:"OnMid", OnOutside:"OnOutside", OnMultiLayer:"OnMultiLayer"};
   const sourceFields = {Width:"Width", HoleSize:"HoleDiameter", PadIsPlated:"PadIsPlated", CompPinCount:"CompPinCount",
     Diameter:"ViaDiameter", Designator:"Designator", Comment:"Comment", Name:"Name", Text:"Text", Rotation:"Rotation", Length:"Length"};
+  const LAYER_ALIASES = {top:"Top", toplayer:"Top", fcu:"Top", bottom:"Bottom", bottomlayer:"Bottom", bcu:"Bottom",
+    topoverlay:"Silk", silk:"Silk", topsilk:"Silk", silkscreen:"Silk", topsilkscreen:"Silk", bottomoverlay:"Bottom silk", bottomsilk:"Bottom silk", bottomsilkscreen:"Bottom silk",
+    topsolder:"Top mask", topmask:"Top mask", topsoldermask:"Top mask", bottomsolder:"Bottom mask", bottommask:"Bottom mask", bottomsoldermask:"Bottom mask",
+    toppaste:"Top paste", bottompaste:"Bottom paste", multilayer:"Multi", multi:"Multi", mechanical:"Mechanical", keepout:"Keepout", keepoutlayer:"Keepout"};
+  function layerKey(name) {
+    const raw = String(name ?? "").trim(), k = raw.toLowerCase().replace(/[\s_.\-]+/g, "");
+    if (Object.hasOwn(LAYER_ALIASES, k)) return LAYER_ALIASES[k];
+    const m = /^(?:midlayer|mid|inner|in|internalplane|plane)(\d{1,3})$/.exec(k);
+    if (m && +m[1] >= 1 && +m[1] <= 126) return "Inner " + (+m[1]);
+    return raw;
+  }
   const lengths = new Set(["Width","HoleSize","Diameter","X","Y","Length"]);
-  const text = value => JSON.stringify(String(value));
+  const text = value => globalThis.WaffleDesignQueryRecord?.quote?.(String(value)) ?? ('"' + String(value).replace(/\\/g,"\\\\").replace(/"/g,'\\"') + '"');
   const altiumText = value => "'" + String(value).replace(/'/g,"''") + "'";
   const nativeUnit = {mm:"mm", mil:"mil", mils:"mil", th:"mil", thou:"mil", inch:"in", in:"in", um:"µm", "µm":"µm", cm:"cm", deg:"deg"};
   const byValue = (dict,value) => Object.keys(dict).find(key => dict[key] === value);
@@ -330,7 +341,6 @@ globalThis.WaffleQueryExchange = (() => {
         if (bools[n.name] && (!foreign || sourceBools[n.name])) {add(bools[n.name],n); return;}
         if (n.name === "IsTHPad") {add('(kind = "pad" and throughHole)',n); return;}
         if (n.name === "OnTop" || n.name === "OnBottom") {add("on layer "+text(n.name === "OnTop" ? "Top" : "Bottom"),n); return;}
-        if (!foreign && n.name === "InPolygon") {add('kind = "polygon"',n); return;}
         if (["IsSOIC","IsLCC","IsBGA"].includes(n.name)) unsupported(n,n.name+" classifies a component by its Altium pad arrangement. The verified package classifier is unavailable.");
         unsupported(n,"The source predicate "+n.name+" has no verified native equivalent.");
       }
@@ -345,8 +355,9 @@ globalThis.WaffleQueryExchange = (() => {
           add("(component.designator = "); add(text(n.args[0]),n.literals[0]); add(" and "); relation(n,"in pad",n.args[1]); add(")"); return;
         }
         let arg=n.arg;
-        if (n.name === "OnLayer" && options.layer) {
-          arg=options.layer(arg); if (!arg) unsupported(n,"The source layer "+n.arg+" could not be mapped to a physical layer.");
+        const mapLayer = options.layer || (!foreign ? layerKey : null);
+        if (n.name === "OnLayer" && mapLayer) {
+          arg=mapLayer(arg); if (!arg) unsupported(n,"The source layer "+n.arg+" could not be mapped to a physical layer.");
         }
         relation(n,relations[n.name][1],arg); return;
       }
@@ -453,7 +464,7 @@ globalThis.WaffleQueryExchange = (() => {
   }
   const reader=Object.freeze({parse,tokenize,print,quote,names:NAMES,QueryError,limits:{length:MAX_LENGTH,tokens:MAX_TOKENS,depth:MAX_DEPTH}});
   return Object.freeze({reader,fromClassic:(text,opts)=>lower(text,false,opts),fromAltium:(text,opts)=>lower(text,true,opts),
-    toAltium,originalSpan,translateResult,nativeInput,kinds,fields,bools,relations,sourceFields,sourceKinds,sourceRelations,
+    toAltium,originalSpan,translateResult,nativeInput,layerKey,kinds,fields,bools,relations,sourceFields,sourceKinds,sourceRelations,
     altiumText,byValue});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleQueryExchange;

@@ -1772,12 +1772,13 @@ globalThis.WaffleECO = (() => {
       return {all:ch.filter(c=>!c.ignored).length,conflicts:ch.filter(c=>c.conflict).length,board:ch.filter(c=>c.origin==="board"||c.origin==="schematic").length,
         off:ch.filter(c=>!c.selected&&!c.ignored).length,ignored:ch.filter(c=>c.ignored).length,problems:ch.filter(c=>{const r=st.get(c.id);return r&&(r.state==="failed"||r.held);}).length};
     };
-    let ecoQueryFilter = null, ecoQueryFilterSrc = null;
+    let ecoQueryFilter = null, ecoQueryFilterSrc = null, ecoQueryFilterSnap = null, searchTimer = 0;
     function getEcoFilter(){
       const raw = String(query || "").trim();
       if (!raw) return null;
-      if (ecoQueryFilterSrc === raw) return ecoQueryFilter;
-      ecoQueryFilterSrc = raw;
+      const snap = current || board();
+      if (ecoQueryFilterSrc === raw && ecoQueryFilterSnap === snap) return ecoQueryFilter;
+      ecoQueryFilterSrc = raw; ecoQueryFilterSnap = snap;
       ecoQueryFilter = globalThis.WaffleQueryFilter?.looksLikeQuery?.(raw) ? globalThis.WaffleQueryFilter.compile(raw, proj(), board()) : null;
       return ecoQueryFilter;
     }
@@ -2047,7 +2048,12 @@ globalThis.WaffleECO = (() => {
       syncTotals();
     }
     all.onchange=()=>setMany((current?.changes||[]).filter(c=>!c.ignored),all.checked);
-    search.oninput=()=>{query=search.value.trim();render();};
+    search.oninput=()=>{
+      query=search.value.trim();
+      clearTimeout(searchTimer);
+      if(globalThis.WaffleQueryFilter?.looksLikeQuery?.(query)) searchTimer=setTimeout(render,90);
+      else render();
+    };
     dir.onchange=source.onchange=target.onchange=removeBox.onchange=compare;
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};
     arrangeBox.onchange=()=>setPref("arrange",arrangeBox.checked);

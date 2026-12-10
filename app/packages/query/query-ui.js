@@ -13,7 +13,7 @@ globalThis.WaffleQueryUI = (() => {
   const KEYWORDS = ["where", "and", "or", "not", "in net", "in class", "in component", "on layer", "near"];
   let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, builderButton, builderHost, builderCtrl = null, builderOpen = false, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
-  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false;
+  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false, lastLint = null;
   const needWorker = async () => G.WaffleDesignWorker ?? L.need("WaffleDesignWorker");
   async function compute(h,operation,args,options) {
     try {
@@ -290,11 +290,13 @@ globalThis.WaffleQueryUI = (() => {
       out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.WaffleDesignQuery?.unavailable() || "The query is unavailable.")));
     }
     const trimmedSource = input.value.trim();
-    if (trimmedSource && s.kind !== "diagnostic" && G.WaffleQueryLint?.lint) {
-      const h = host();
-      const lint = G.WaffleQueryLint.lint(trimmedSource, {project:h.project(), doc:scope === "document" ? h.doc() : null, context:"read"});
-      const warns = lint.issues.filter(i => i.severity === "warning" || i.severity === "info").slice(0, 2);
-      for (const issue of warns) {
+    if (trimmedSource && s.kind !== "diagnostic" && s.kind !== "compiling" && s.kind !== "counting" && G.WaffleQueryLint?.lint) {
+      const h = host(), proj = h.project(), d = scope === "document" ? h.doc() : null, rev = h.revision();
+      if (!lastLint || lastLint.source !== trimmedSource || lastLint.project !== proj || lastLint.doc !== d || lastLint.revision !== rev) {
+        const lint = G.WaffleQueryLint.lint(trimmedSource, {project:proj, doc:d, revision:rev, context:"read"});
+        lastLint = {source:trimmedSource, project:proj, doc:d, revision:rev, warns:lint.issues.filter(i => i.severity === "warning" || i.severity === "info").slice(0, 2)};
+      }
+      for (const issue of lastLint.warns) {
         out.push(K.notice({tone:issue.severity === "warning" ? "warning" : "info", text:issue.message}));
       }
     }

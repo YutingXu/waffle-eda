@@ -1133,11 +1133,27 @@ globalThis.WaffleBOM = (() => {
         variant: state.variant};
     }
     const baseName = () => { const n = live().name; return state.tab === "optimise" ? n + "-optimised" : n; };
+    function localQueryMatches(snapshot) {
+      const rawQ = String(state.query || "").trim();
+      if (!rawQ) return null;
+      const qf = globalThis.WaffleQueryFilter?.compile?.(rawQ, live(), null, {domain: "parts"});
+      if (!qf || (qf.mode !== "query" && qf.mode !== "error")) return null;
+      const ids = new Set();
+      for (const part of [...(snapshot?.parts || []), ...(snapshot?.dnp || [])]) {
+        for (const member of part.instances || [part]) {
+          if (qf.matchesPart(member) || (part.ref && qf.matchesPart(part.ref))) {
+            ids.add(queryKey(member.docId, member.instanceId, member.id));
+          }
+        }
+      }
+      return ids;
+    }
     async function currentReport() {
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
-      const matches = await request?.promise;
+      let matches = await request?.promise;
       if (source !== collected || request && !request.current()) throw Error("The bill of materials changed. Try again.");
+      if (!request) matches = localQueryMatches(source);
       return report(live(), options, source, matches);
     }
     async function exportNow() {
@@ -1255,14 +1271,8 @@ globalThis.WaffleBOM = (() => {
       const request = designMatches();
       if (!request) {
         gridWrap.removeAttribute("aria-busy");
-        const rawQ = String(state.query || "").trim();
-        const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, live(), null, {domain: "parts"}) : null;
-        if (qf && (qf.mode === "query" || qf.mode === "error")) {
-          const filtered = searchIndex.filter({...state, query: ""}).filter(row => row.refs.some(ref => qf.matchesPart(ref)));
-          displayRows(filtered, keepId);
-          return;
-        }
-        displayRows(searchIndex.filter(state),keepId);
+        const localMatches = localQueryMatches(collected);
+        displayRows(searchIndex.filter(state, localMatches), keepId);
         return;
       }
       gridWrap.setAttribute("aria-busy","true");

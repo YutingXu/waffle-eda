@@ -939,8 +939,8 @@ globalThis.WaffleVariants = (() => {
       emp.append(el("p", title, "ui-empty-title"), el("p", text));
       wrap.append(emp);
     };
-    function paint_() {
-      rebuild();
+    function paint_(skipRebuild = false) {
+      if (!skipRebuild || !model.rows.length) rebuild();
       const p = c.live(), active = find(p, p.activeVariant);
       activeBadge.textContent = "Active: " + (active ? active.name : "Base design");
       asmCount.textContent = String(1 + model.variants.length);
@@ -1133,7 +1133,13 @@ globalThis.WaffleVariants = (() => {
       tbl.append(tbody); cmpTableWrap.append(tbl);
     }
 
-    search.oninput = () => { state.query = search.value; paint_(); };
+    let searchTimer = 0;
+    search.oninput = () => {
+      state.query = search.value;
+      clearTimeout(searchTimer);
+      if (globalThis.WaffleQueryFilter?.looksLikeQuery?.(state.query)) searchTimer = setTimeout(() => paint_(true), 90);
+      else paint_(true);
+    };
     cmpA.onchange = () => { state.compareA = cmpA.value; paintCompare(); };
     cmpB.onchange = () => { state.compareB = cmpB.value; paintCompare(); };
     diffOnly.onchange = () => { state.diffOnly = diffOnly.checked; paintCompare(); };

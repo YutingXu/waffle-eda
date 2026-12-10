@@ -99,54 +99,40 @@ globalThis.WaffleQueryComplete = (() => {
     return out;
   }
 
-  function resolveEntities(opts = {}) {
-    let src = typeof opts.entities === "function" ? (opts.entities() || {}) : (opts.entities || null);
-    if (!src && opts.project && G.WaffleQueryLint?.collectProjectEntities) {
-      const collected = G.WaffleQueryLint.collectProjectEntities(opts.project);
-      src = {};
-      for (const [k, v] of Object.entries(collected)) src[k] = v instanceof Set ? [...v] : v;
+  function resolveEntityFamily(opts = {}, family) {
+    let list;
+    const rawEntities = typeof opts.entities === "function" ? opts.entities() : opts.entities;
+    if (rawEntities && Object.hasOwn(rawEntities, family)) {
+      list = rawEntities[family] || [];
+    } else if (opts.project && G.WaffleQueryLint?.entityFamily) {
+      const fam = G.WaffleQueryLint.entityFamily(opts.project, opts.doc || null, family);
+      list = fam?.set ? [...fam.set] : [];
+    } else {
+      list = family === "layers" ? ["Top", "Bottom", "Multi"] : [];
     }
-    src ||= {};
     const working = opts.working || null;
-    const netClasses = dedupe([
-      ...(src.netClasses || []),
-      ...Object.keys(working?.netClasses || {}),
-      "All Nets"
-    ]);
-    const diffPairs = dedupe([
-      ...(src.diffPairs || []),
-      ...((working?.diffPairs || []).map(p => p?.name).filter(Boolean))
-    ]);
-    const diffPairClasses = dedupe([
-      ...(src.diffPairClasses || []),
-      ...Object.keys(working?.diffPairClasses || {}),
-      "All Differential Pairs"
-    ]);
-    const componentClasses = dedupe([
-      ...(src.componentClasses || []),
-      "All Components"
-    ]);
-    const nets = dedupe([
-      ...(src.nets || []),
-      ...((working?.diffPairs || []).flatMap(p => [p?.positive, p?.negative])),
-      ...Object.values(working?.netClasses || {}).flat()
-    ]);
-    return {
-      nets,
-      netClasses,
-      diffPairs,
-      diffPairClasses,
-      layers: dedupe(src.layers || ["Top", "Bottom", "Multi"]),
-      components: dedupe(src.components || []),
-      componentClasses,
-      signals: dedupe(src.signals || []),
-      tags: dedupe(src.tags || []),
-      rooms: dedupe(src.rooms || []),
-      polygons: dedupe(src.polygons || []),
-      sheets: dedupe(src.sheets || []),
-      footprints: dedupe(src.footprints || [])
-    };
+    if (family === "netClasses") {
+      return dedupe([...list, ...Object.keys(working?.netClasses || {}), "All Nets"]);
+    }
+    if (family === "diffPairs") {
+      return dedupe([...list, ...((working?.diffPairs || []).map(p => p?.name).filter(Boolean))]);
+    }
+    if (family === "diffPairClasses") {
+      return dedupe([...list, ...Object.keys(working?.diffPairClasses || {}), "All Differential Pairs"]);
+    }
+    if (family === "componentClasses") {
+      return dedupe([...list, "All Components"]);
+    }
+    if (family === "nets") {
+      return dedupe([
+        ...list,
+        ...((working?.diffPairs || []).flatMap(p => [p?.positive, p?.negative])),
+        ...Object.values(working?.netClasses || {}).flat()
+      ]);
+    }
+    return dedupe(list);
   }
+  const quoteNative = name => G.WaffleDesignQueryRecord?.quote?.(String(name)) ?? ('"' + String(name).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"');
 
   function nativeKindsList() {
     const parserKinds = G.WaffleDesignQueryParser?.kinds;
@@ -185,7 +171,7 @@ globalThis.WaffleQueryComplete = (() => {
     return quote;
   }
 
-  function rankAndFilter(candidates, prefix, limit, {keepExact = false} = {}) {
+  function rankAndFilter(candidates, prefix, limit) {
     const p = prefix || "", pl = p.toLowerCase();
     const seen = new Set();
     const exactCase = [], foldedPrefix = [], contains = [];
@@ -195,7 +181,7 @@ globalThis.WaffleQueryComplete = (() => {
       if (seen.has(key)) continue;
       seen.add(key);
       const ll = item.label.toLowerCase();
-      if (pl && ll === pl && !keepExact && !item.keepExact) continue;
+      if (pl && ll === pl && !item.keepExact) continue;
       if (!pl) {
         foldedPrefix.push(item);
       } else if (item.label.startsWith(p)) {
@@ -208,6 +194,26 @@ globalThis.WaffleQueryComplete = (() => {
     }
     const merged = [...exactCase, ...foldedPrefix, ...contains];
     return merged.slice(0, limit);
+  }
+  function rankNames(names, prefix, limit, keepExact) {
+    const p = prefix || "", pl = p.toLowerCase();
+    const exactCase = [], foldedPrefix = [], contains = [];
+    for (const name of names) {
+      if (!name) continue;
+      const ll = name.toLowerCase();
+      if (pl && ll === pl && !keepExact) continue;
+      if (!pl) {
+        foldedPrefix.push(name);
+        if (foldedPrefix.length >= limit) break;
+      } else if (name.startsWith(p)) {
+        exactCase.push(name);
+      } else if (ll.startsWith(pl)) {
+        foldedPrefix.push(name);
+      } else if (ll.includes(pl)) {
+        contains.push(name);
+      }
+    }
+    return [...exactCase, ...foldedPrefix, ...contains].slice(0, limit);
   }
 
   function classicCandidates(names) {
@@ -270,16 +276,18 @@ globalThis.WaffleQueryComplete = (() => {
         const hasCloseParen = afterQuote[0] === ")";
         const start = pos - prefix.length - (openQuote ? 1 : 0);
         const end = pos + (hasCloseQuote ? 1 : 0) + (hasCloseParen ? 1 : 0);
-        const entities = resolveEntities(opts);
-        const items = (entities[family] || []).map(name => ({
+        const names = resolveEntityFamily(opts, family);
+        const keepExact = !hasCloseQuote || !hasCloseParen;
+        const matched = rankNames(names, prefix, limit, keepExact);
+        const items = matched.map(name => ({
           label: name,
           insert: escapeClassicQuote(name, quoteChar) + ")",
           detail: FAMILY_DETAIL[family] || "",
           syntax: "classic",
           allowContains: true,
-          keepExact: !hasCloseQuote || !hasCloseParen
+          keepExact
         }));
-        return finish(start, end, rankAndFilter(items, prefix, limit));
+        return finish(start, end, items);
       }
       return null;
     }
@@ -293,23 +301,24 @@ globalThis.WaffleQueryComplete = (() => {
       const hasCloseQuote = quoted && after[0] === '"';
       const start = pos - prefix.length - (quoted ? 1 : 0);
       const end = pos + (hasCloseQuote ? 1 : 0);
-      const entities = resolveEntities(opts);
+      const names = resolveEntityFamily(opts, pat.family);
       const tail = pat.isNear ? " within " : " ";
       const items = [];
       if (!quoted && pat.allowKeyword) {
         items.push({label: pat.allowKeyword, insert: pat.allowKeyword + " ", detail: "keyword", syntax: "native"});
       }
-      for (const name of entities[pat.family] || []) {
+      const matched = rankNames(names, prefix, limit, !hasCloseQuote);
+      for (const name of matched) {
         items.push({
           label: name,
-          insert: JSON.stringify(name) + tail,
+          insert: quoteNative(name) + tail,
           detail: FAMILY_DETAIL[pat.family] || "",
           syntax: "native",
           allowContains: true,
           keepExact: !hasCloseQuote
         });
       }
-      return finish(start, end, rankAndFilter(items, prefix, limit));
+      return finish(start, end, items.length > limit || (!quoted && pat.allowKeyword) ? rankAndFilter(items, prefix, limit) : items);
     }
 
     // Do not pop up keyword/identifier completions inside arbitrary string literals.
@@ -334,7 +343,7 @@ globalThis.WaffleQueryComplete = (() => {
     const headMatch = /^\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(trimmed);
     const head = headMatch?.[1] || "";
     const headLower = head.toLowerCase();
-    const isNative = !!(head && (G.WaffleDesignQueryParser?.kinds?.has(headLower) || G.WaffleQueryExchange?.nativeInput?.(head)));
+    const isNative = !!(head && (G.WaffleDesignQueryParser?.kinds?.has(headLower) || (!G.WaffleDesignQueryParser?.kinds && G.WaffleQueryExchange?.nativeInput?.(head))));
 
     if (isNative) {
       const prevTok = /(\S+)\s*$/.exec(trimmed)?.[1] || "";
@@ -402,7 +411,9 @@ globalThis.WaffleQueryComplete = (() => {
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", listId);
 
-    let offer = null, chosen = 0, composing = false, disposed = false;
+    let offer = null, chosen = 0, composing = false, disposed = false, debounceTimer = 0;
+    const debounceMs = options.debounceMs ?? 80;
+    const cancelDebounce = () => { if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = 0; } };
 
     function positionFloating() {
       if (!floating) return;
@@ -481,6 +492,7 @@ globalThis.WaffleQueryComplete = (() => {
     }
 
     function dismiss() {
+      cancelDebounce();
       if (!offer) {
         if (floating && !input.isConnected && list.isConnected) list.remove();
         return;
@@ -500,6 +512,7 @@ globalThis.WaffleQueryComplete = (() => {
       const offset = (rawVal[0] === "=" || rawVal[0] === "?") ? 1 : 0;
       const next = suggest(offset ? rawVal.slice(1) : rawVal, Math.max(0, caret - offset), {
         project: typeof options.project === "function" ? options.project() : options.project,
+        doc: typeof options.doc === "function" ? options.doc() : options.doc,
         working: typeof options.working === "function" ? options.working() : options.working,
         entities: options.entities,
         limit: options.limit ?? 10,
@@ -533,7 +546,9 @@ globalThis.WaffleQueryComplete = (() => {
     input.addEventListener("compositionend", () => { composing = false; refresh(); }, {signal});
     input.addEventListener("input", e => {
       if (composing || e?.isComposing) return;
-      refresh();
+      cancelDebounce();
+      if (debounceMs <= 0) { refresh(); return; }
+      debounceTimer = setTimeout(() => { debounceTimer = 0; refresh(); }, debounceMs);
     }, {signal});
     input.addEventListener("keydown", e => {
       if (composing || e.isComposing) return;
@@ -575,6 +590,7 @@ globalThis.WaffleQueryComplete = (() => {
     function dispose() {
       if (disposed) return;
       disposed = true;
+      cancelDebounce();
       if (activeAttachments.get(input) === api) activeAttachments.delete(input);
       ac.abort();
       offer = null;

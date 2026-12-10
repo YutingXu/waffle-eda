@@ -1431,12 +1431,17 @@ class Automation:
         scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
         self.check_source(args)
+        is_pure_query_read = (
+            name == "query" and args.get("action", "search") in ("search", "count", "plan", "lint", "list", "get", "applicability")
+        ) or (
+            butter_binding is not None and butter_binding[0] == "query" and butter_binding[2] in ("read", "plan")
+        )
         try:
             if butter_binding is not None:
                 return __import__("butter_commands").run(self, args, butter_binding)
             return self.call_step(name, args)
         finally:
-            if self.pipeline is None and runner.alive():
+            if self.pipeline is None and runner.alive() and not is_pure_query_read:
                 runner.headless("reset")
                 self.settle()
 

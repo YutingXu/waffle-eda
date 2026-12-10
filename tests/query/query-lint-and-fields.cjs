@@ -217,8 +217,8 @@ test("WaffleQueryFilter: distinguishes plain text vs Design Query and filters it
   const project = sampleProject(), pcb = project.documents[1];
   const defs = new Map(project.library.map(d => [d.id, d]));
 
-  // Plain substring search & EDA strings stay in text mode without false positives
-  for (const s of ["R1", "GND", "100nF", "!RESET", "not fitted", "R1=10K", "connector", "like"]) {
+  // Plain substring search & EDA strings stay in text mode without false positives (including bare kind words!)
+  for (const s of ["R1", "GND", "100nF", "!RESET", "not fitted", "R1=10K", "connector", "like", "led", "via", "pad", "bus", "port", "power", "wire", "arc", "room", "All"]) {
     assert.strictEqual(Filter.looksLikeQuery(s), false, "expected plain text for " + s);
   }
   const plain = Filter.compile("GND", project, pcb, {defs});
@@ -267,6 +267,98 @@ test("WaffleQueryFilter: distinguishes plain text vs Design Query and filters it
   // Unprefixed incomplete query falls back gracefully to text mode instead of zero-match lock
   const unprefixedBroken = Filter.compile("track where width <", project, pcb, {defs});
   assert.strictEqual(unprefixedBroken.mode, "text");
+
+  // Net queries populate connected part refs for matchesPart(stringRef)
+  const netQuery = Filter.compile('net where name = "SW"', project, pcb, {defs});
+  assert.strictEqual(netQuery.mode, "query");
+  assert.strictEqual(netQuery.matchesNet("SW"), true);
+  assert.strictEqual(netQuery.matchesPart("R2"), true);
+  assert.strictEqual(netQuery.matchesPart("C1"), false);
+
+  // Pad queries keep subOwnerIds separate from ids so matchesItem does not falsely match whole parent part
+  const padQuery = Filter.compile('pad where pin.number = "1"', project, pcb, {defs});
+  assert.strictEqual(padQuery.mode, "query");
+  assert.strictEqual(padQuery.matchesItem({id: "b-r1"}), false);
+  assert.strictEqual(padQuery.matchesPart({id: "b-r1", ref: "R1"}), true);
+  assert.strictEqual(padQuery.matchesPin("b-r1", "1"), true);
+  assert.strictEqual(padQuery.matchesPin("b-r1", "2"), false);
+});
+
+test("WaffleDesignQuery: reference equality index/perms, displayKey like, reversed literal comparisons, layer aliases", () => {
+  const project = sampleProject(), pcb = project.documents[1];
+  const defs = new Map(project.library.map(d => [d.id, d]));
+
+  // Reference '=' populates relation indexTerm, dependencies, comparisons, and checks permissions
+  const refPlan = globalThis.WaffleDesignQuery.compile('track where net = "GND"', {project, doc: pcb, defs});
+  assert.strictEqual(refPlan.ok, true, JSON.stringify(refPlan));
+  assert.ok(refPlan.plan.indexTerms.some(t => t.type === "relation" && t.family === "net"), JSON.stringify(refPlan.plan.indexTerms));
+  assert.ok(refPlan.plan.dependencies.includes("relation:net") && refPlan.plan.dependencies.includes("field:net"));
+  assert.ok(refPlan.plan.comparisons.some(c => c.key === "net" && c.value === "GND"));
+
+  const denied = globalThis.WaffleDesignQuery.compile('track where net = "GND"', {
+    project, doc: pcb, defs, authority: {canReadField: k => k !== "net" && k !== "net.name"}
+  });
+  assert.strictEqual(denied.ok, false);
+  assert.strictEqual(denied.diagnostics[0].code, "denied");
+
+  // Reference 'like' resolves displayKey for net, layer, component
+  const likeNet = globalThis.WaffleQuery.run(project, pcb, 'track where net like "V*"', {defs});
+  assert.deepStrictEqual(likeNet.ids, ["t-1"]);
+  const likeLayer = globalThis.WaffleQuery.run(project, pcb, 'track where layer like "Bot*"', {defs});
+  assert.deepStrictEqual(likeLayer.ids, ["t-2"]);
+  const likeComp = globalThis.WaffleQuery.run(project, pcb, 'pad where component like "C*"', {defs});
+  assert.strictEqual(likeComp.subs.length, 2);
+
+  // Reversed literal comparisons normalize with unit inference and range terms
+  const rev = globalThis.WaffleDesignQuery.compile("0.25 > width", {project, doc: pcb, defs});
+  assert.strictEqual(rev.ok, false); // bare "0.25 > width" needs a kind
+  const revTrack = globalThis.WaffleDesignQuery.compile("track where 0.25 > width", {project, doc: pcb, defs});
+  assert.strictEqual(revTrack.ok, true, JSON.stringify(revTrack));
+  assert.ok(revTrack.hints.some(h => h.code === "inferred-unit" && h.unit === "mm"));
+  assert.ok(revTrack.plan.indexTerms.some(t => t.type === "range" && t.key === "width" && t.op === "<"));
+  assert.deepStrictEqual(globalThis.WaffleQuery.run(project, pcb, "track where 0.25 > width", {defs}).ids, ["t-2"]);
+
+  // WaffleQueryExchange.fromClassic normalizes Altium layer aliases by default & keeps InPolygon as inPolygon
+  const loweredLayer = globalThis.WaffleQueryExchange.fromClassic("OnLayer('TopLayer')");
+  assert.strictEqual(loweredLayer.ok, true);
+  assert.strictEqual(loweredLayer.scope.source, 'object on layer "Top"');
+  const loweredPoly = globalThis.WaffleQueryExchange.fromClassic("InPolygon");
+  assert.strictEqual(loweredPoly.ok, true);
+  assert.strictEqual(loweredPoly.scope.source, "object where inPolygon");
+});
+
+test("WaffleQueryLint: zero false positives on SMD holeDiameter=0, near 0mm, multi-layer equality, equal unit bounds, negation, case mismatch", () => {
+  const project = sampleProject(), pcb = project.documents[1];
+
+  // SMD pads have holeDiameter = 0
+  const smdHole = Lint.lint("pad where holeDiameter = 0 mm", {project, doc: pcb});
+  assert.strictEqual(smdHole.warnings, 0, JSON.stringify(smdHole.issues));
+
+  // near ... within 0 mm is valid (touching)
+  const nearZero = Lint.lint("part near R1 within 0 mm", {project, doc: pcb});
+  assert.ok(!nearZero.issues.some(i => i.code === "always-false"), JSON.stringify(nearZero.issues));
+
+  // Multi-layer objects may check layer = "Top" and layer = "Bottom"
+  const viaLayerEq = Lint.lint('via where layer = "Top" and layer = "Bottom"', {project, doc: pcb});
+  assert.ok(!viaLayerEq.issues.some(i => i.code === "contradictory-equality"), JSON.stringify(viaLayerEq.issues));
+
+  // Equal bounds across units (25.4 mm = 1 in) must not falsely warn contradictory-bounds
+  const eqUnits = Lint.lint("track where width >= 25.4 mm and width <= 1 in", {project, doc: pcb});
+  assert.ok(!eqUnits.issues.some(i => i.code === "contradictory-bounds"), JSON.stringify(eqUnits.issues));
+
+  // Negated impossible clause is not always-false
+  const neg = Lint.lint("track where not (width < -0.1 mm)", {project, doc: pcb});
+  assert.ok(!neg.issues.some(i => i.code === "always-false"), JSON.stringify(neg.issues));
+
+  // Case mismatch warns with exact-case suggestion
+  const cm = Lint.lint('track in net "gnd"', {project, doc: pcb});
+  const cmIssue = cm.issues.find(i => i.code === "case-mismatch");
+  assert.ok(cmIssue && cmIssue.suggestions?.includes("GND"), JSON.stringify(cm.issues));
+
+  // Classic parse failure surfaces classic diagnostic rather than "Choose an object kind"
+  const badClassic = Lint.lint("InNet('GND'", {project, doc: pcb});
+  assert.strictEqual(badClassic.ok, false);
+  assert.ok(!/Choose an object kind/i.test(badClassic.issues[0].message), JSON.stringify(badClassic.issues));
 });
 
 console.log("All " + passed + " tests passed.");
