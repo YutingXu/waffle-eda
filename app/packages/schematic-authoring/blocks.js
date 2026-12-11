@@ -4,15 +4,19 @@ globalThis.WaffleBlocks = (() => {
   const A=Waffle;
   if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb-placement/placement.js");
   const P=WafflePlacement;
-  const types=new Set(["part","track","via","pad","graphic","label"]);
+  const types=new Set(["part","track","via","pad","graphic","label","polygon"]);
+  const v1Types=new Set(["part","track","via","pad","graphic","label"]);
   const rectangle=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const finitePoint=p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<1e8);
   let gesture=null;
 
   function validate(block) {
-    if(block?.format!=="atrium-block" || block.version!==1 || typeof block.name!=="string" || !block.name.trim() ||
+    const isV2 = block?.format==="waffle-block" && block.version===2;
+    const isV1 = block?.format==="atrium-block" && block.version===1;
+    const allowedKinds = isV2 ? types : v1Types;
+    if((!isV1 && !isV2) || typeof block.name!=="string" || !block.name.trim() ||
        !finitePoint(block.size)||block.size.some(n=>n<=0)||!Array.isArray(block.items)||!block.items.length ||
-       !block.items.every(i=>types.has(i?.kind))||!Array.isArray(block.library))throw Error("Invalid Waffle layout block.");
+       !block.items.every(i=>allowedKinds.has(i?.kind))||!Array.isArray(block.library))throw Error("Invalid Waffle layout block.");
     const doc=A.sheet("pcb","Block");
     doc.items=block.items;
     A.validate({format:"atrium",version:1,name:block.name,documents:[doc],library:block.library});
@@ -44,7 +48,7 @@ globalThis.WaffleBlocks = (() => {
       A.moveItem(item,-x0,-y0);items.push(item);
     }
     if(!items.length)throw Error("The rectangle contains no complete PCB objects.");
-    return validate({format:"atrium-block",version:1,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items});
+    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items});
   }
 
   function* netObjects(block) {

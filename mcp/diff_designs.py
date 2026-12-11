@@ -133,19 +133,43 @@ def _read_ref(server, ref, repo_path=None):
 
 
 def side(server, spec, repo_path=None):
+    from foreign_design import is_foreign_design, load_any_project, resolve_workspace_path, design_extensions
+
     spec = (spec or "saved").strip()
     project = server.path
     if spec in ("saved", "working", "file"):
         return {"label": "saved " + project.name, "source": "saved", "path": str(project)}, server.saved_bytes(require=True)
-    if spec.lower().endswith(".waffle"):
-        roots = [project.parent.resolve()]
+    roots = [project.parent.resolve()]
+    for ws_root in server.effective_workspace_roots() if hasattr(server, "effective_workspace_roots") else getattr(server, "workspace_roots", ()):
+        if ws_root not in roots:
+            roots.append(ws_root)
+    try:
+        roots.append(_history(project)[0].root)
+    except ValueError:
+        pass
+    low = spec.lower()
+    if low.endswith(".waffle"):
+        # Resolve confined path (rejecting UNC, traversal, symlinks, and outside-root probing before disk access).
         try:
-            roots.append(_history(project)[0].root)
-        except ValueError:
-            pass
-        candidate = Path(spec) if os.path.isabs(spec) else project.parent / spec
-        real, data = _read_file(candidate, roots, server.automation.runner())
+            if os.path.isabs(spec) or not spec.startswith(".."):
+                real = resolve_workspace_path(spec, roots, base_dir=project.parent)
+            else:
+                candidate = (project.parent / spec).resolve(strict=True)
+                real = resolve_workspace_path(str(candidate), roots)
+        except ValueError as err:
+            if "outside the allowed workspace roots" in str(err):
+                raise ValueError("Compare files inside the project folder or its Git worktree.") from None
+            raise
+        _, data = _read_file(real, roots, server.automation.runner())
         return {"label": real.name, "source": "file", "path": str(real)}, data
+    # Check extension syntactically first so we never probe unconfined disk paths before root confinement.
+    foreign_exts = tuple(design_extensions())
+    looks_foreign = any(low.endswith(ext) for ext in foreign_exts)
+    if looks_foreign:
+        real = resolve_workspace_path(spec, roots, base_dir=project.parent)
+        if is_foreign_design(real):
+            data, meta = load_any_project(str(real), server.automation.runner, roots, base_dir=project.parent)
+            return {"label": Path(meta["path"]).name, "source": meta["kind"], "path": meta["path"]}, data
     info, data = _read_ref(server, spec, repo_path)
     return dict(info, source="git"), data
 

@@ -118,10 +118,10 @@ def tools(T, edit, author, page):
     out.append(("multi_route", "Interactive Multi-Routing, headless: route a bus of two to 32 nets together on one layer. The bus is walked round obstacles as "
                 "one group (a wide centreline split into parallel members at the pitch: track width plus the clearance rule between the nets, or gap), "
                 "falling back to routing members one by one so each hugs its neighbour. Starts are pads {component, pad} or points {x, y} (give nets for "
-                "points). The ends fan out across to at the pitch, or are given one per start in ends." + note,
+                "points). The ends fan out across to at the pitch, or are given one per start in ends (as [x, y], {x, y}, or {component, pad})." + note,
                 dict(document_id=AU.DOC, starts={"type": "array", "items": point, "minItems": 2, "maxItems": 32},
                      nets={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 32, "description": "Net per start, for starts given as points."},
-                     to=xy, ends={"type": "array", "items": xy, "minItems": 2, "maxItems": 32}, layer={"type": "string", "maxLength": 64},
+                     to=xy, ends={"type": "array", "items": {"oneOf": [xy, point], "description": "Destination [x, y] in mm, {x, y}, or {component, pad}."}, "minItems": 2, "maxItems": 32}, layer={"type": "string", "maxLength": 64},
                      width={"type": "number", "exclusiveMinimum": 0, "maximum": 10}, gap={"type": "number", "minimum": 0, "maximum": 10},
                      require_all={"type": "boolean", "description": "Refuse unless every member routes (default false: keep the routed ones)."},
                      time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000}, **author), ["starts"], "edit"))

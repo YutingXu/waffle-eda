@@ -130,6 +130,11 @@ class FolderFiles:
             self.native = RootFolder.selected(selected)
             manifest = self.native.manifest
         else:
+            if sys.platform == "darwin" and (NATIVE / "macos" / "FolderTransactions.swift").is_file():
+                raise FolderError(
+                    "Format 2.0 projects need the native folder host. In a macOS source checkout, build the Swift "
+                    "folder host (see tests/support/native_sample.py) and set WAFFLE_FOLDER_MCP_HOST=/path/to/folder-host."
+                )
             raise FolderError("Format 2.0 projects need the native folder host from this Waffle installation.")
         if not isinstance(manifest, str) or Path(manifest).name != manifest or not manifest.lower().endswith(".waffle"):
             self.close()

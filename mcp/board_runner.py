@@ -59,6 +59,7 @@ MODULES = {
     "model": _app("kernel/model/model", "uuid-v7"),
     "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
     "placement": _app("packages/pcb-placement/placement", "model"),
+    "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "notebook", "calculations"),
     "edit-selection": _app("shell/workbench/edit-selection", "sch-objects", "paste-plan"),
     "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
@@ -382,7 +383,7 @@ def translator_table():
 
 def translator_modules(entries, direction):
     roots = tuple(dict.fromkeys(root for entry in entries for root in entry["modules"][direction]))
-    return ("headless", "translators", "model") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
+    return ("headless", "translators", "model", "import-export") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
 
 
 def load_jsc():

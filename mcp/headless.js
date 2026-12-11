@@ -354,8 +354,8 @@ globalThis.WaffleHeadless = (() => {
     });
   }
   function rulesList(a) {
-    const p = project(), doc = board(p, a.document_id), set = ruleSet(p, doc), q = (a.query || "").toLowerCase();
-    const rows = set.list.filter(r => (!a.type || r.type === a.type) && (!q || (r.name + " " + r.type + " " + JSON.stringify(r.scope) + " " + JSON.stringify(r.scope2 || "")).toLowerCase().includes(q)))
+    const p = project(), doc = board(p, a.document_id), set = ruleSet(p, doc);
+    const rows = set.list.filter(r => !a.type || r.type === a.type)
       .map(r => ({id: r.id, name: r.name, type: r.type, category: WaffleRules.types[r.type].category, enabled: r.enabled, priority: r.priority,
         scope: r.scope, ...(r.scope2 ? {scope2: r.scope2} : {}), description: WaffleRules.describe(r, "mm")}));
     return {document_id: doc.id, rules_source: ruleSource(doc, p), units: "mm",
@@ -597,22 +597,23 @@ globalThis.WaffleHeadless = (() => {
     return {target: Number(m[1]), kind: /^d/i.test(m[2] || "") ? "diff" : "se", structure: m[3] ? "cpw" : "auto", tolerance: m[4] == null ? 10 : Number(m[4])};
   }
   function impedancePlan(a) {
+    const IP = need("WaffleImpedancePlan", "packages/impedance/impedance-plan.js");
     const p = project(), store = p.signals && typeof p.signals === "object" ? p.signals : {};
     let spec = null, source = null;
-    if (a.spec != null) { spec = impedanceSpec(a.spec); source = {spec: a.spec}; }
+    if (a.spec != null) { spec = IP.parseSpec(a.spec); source = {spec: a.spec}; }
     else if (a.signal != null) {
       const sig = (store.signals || []).find(x => x.name === a.signal || x.id === a.signal);
       if (!sig) fail("No signal named " + a.signal + ".");
       const tag = (store.tags || []).find(t => t.impedance && (sig.tags || []).includes(t.name));
       const raw = sig.impedance || tag?.impedance;
       if (!raw) fail("Signal " + sig.name + " has no impedance spec (on itself or a tag). Pass spec.");
-      spec = {kind: sig.kind === "diff" ? "diff" : "se", ...impedanceSpec(raw)}; source = {signal: sig.name, from: sig.impedance ? "signal" : "tag " + tag.name};
+      spec = {kind: sig.kind === "diff" ? "diff" : "se", ...IP.parseSpec(raw)}; source = {signal: sig.name, from: sig.impedance ? "signal" : "tag " + tag.name};
     } else if (a.tag != null) {
       const tag = (store.tags || []).find(t => t.name === a.tag);
       if (!tag?.impedance) fail("Tag " + a.tag + " has no impedance spec.");
-      spec = impedanceSpec(tag.impedance); source = {tag: tag.name};
+      spec = IP.parseSpec(tag.impedance); source = {tag: tag.name};
     }
-    const out = need("WaffleImpedancePlan", "packages/impedance/impedance-plan.js").headless({...a, spec}, {project, board, defsOf});
+    const out = IP.headless({...a, spec}, {project, board, defsOf});
     // Every row names its layer, solved width, Z and reason (null when reachable); the top-level
     // suggestions start with the reachable layers (use_layer), then each unreachable row's ranked fixes.
     for (const r of out.layers) Object.assign(r, {layer: r.key, width: r.width ?? null, z: r.z ?? null, reason: r.reason ?? null});
@@ -650,9 +651,9 @@ globalThis.WaffleHeadless = (() => {
     return WaffleRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match, project: p});
   }
   function netLengths(a) {
-    const p = project(), doc = board(p, a.document_id), m = lengths(p, doc, a), q = (a.query || "").toLowerCase();
+    const p = project(), doc = board(p, a.document_id), m = lengths(p, doc, a);
     const only = a.nets ? new Set(a.nets) : null;
-    const rows = [...m.values()].filter(e => (!only || only.has(e.net)) && (!q || e.net.toLowerCase().includes(q)))
+    const rows = [...m.values()].filter(e => !only || only.has(e.net))
       .sort((x, y) => natural(x.net, y.net))
       .map(e => ({net: e.net, length: round(e.length), track_length: round(e.trackLength), via_length: round(e.viaLength), tracks: e.tracks, vias: e.vias}));
     return {document_id: doc.id, units: "mm", via_heights: a.via_heights !== false, ...page(rows, a)};
@@ -746,6 +747,62 @@ globalThis.WaffleHeadless = (() => {
       rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
         unmatched: r.unmatched, locked: r.locked, different_footprint: r.footprints, not_in_reference: r.extra, unmapped_nets: r.unmappedNets,
         net_conflicts: r.conflicts, skipped: r.skipped}))};
+  }
+
+  function extractLayoutBlock(a, body) {
+    const LT = need("WaffleLayoutTransplant", "packages/pcb-placement/layout-transplant.js");
+    const p = body && body.trim() ? Waffle.validate(JSON.parse(body)) : project();
+    const opts = {...a};
+    if (typeof a.query === "string" && a.query.trim()) {
+      const Q = need("WaffleQuery", "packages/query/query.js");
+      opts.hasQuery = true;
+      const pcbDoc = board(p, a.document_id);
+      let pcbIds = [];
+      try {
+        const hit = Q.targets(p, pcbDoc, a.query, {named: true, picked: false});
+        pcbIds = hit.ids || [];
+      } catch (err) {
+        if (!/matched nothing|no objects/i.test(String(err?.message || err))) throw err;
+      }
+      if (pcbIds.length) {
+        opts.queryMatches = pcbIds;
+      } else {
+        // Allow schematic-scoped queries (e.g. "part where sheet = Power") to resolve linked PCB parts.
+        const schIds = [];
+        for (const d of p.documents || []) {
+          if (d.kind !== "schematic") continue;
+          try {
+            const sh = Q.targets(p, d, a.query, {named: true, picked: false});
+            if (sh.ids.length) schIds.push(...sh.ids);
+          } catch {}
+        }
+        opts.queryMatches = schIds;
+      }
+    }
+    const block = LT.extract(p, opts);
+    return [LT.summarizeBlock(block), JSON.stringify(block)];
+  }
+
+  function transplantLayoutBlock(a, body) {
+    const LT = need("WaffleLayoutTransplant", "packages/pcb-placement/layout-transplant.js");
+    const apply = a.mode === "proposal" || a.mode === "write";
+    // Work on an isolated deep clone so any mid-transplant error leaves S.work intact, and so DRC runs uncached.
+    const working = JSON.parse(JSON.stringify(apply ? mutable() : project()));
+    let block;
+    if (a.saved_block != null) {
+      const key = String(a.saved_block), low = key.toLowerCase();
+      const found = (working.layoutBlocks || []).find(b => b.id === key || b.name === key || (b.name || "").toLowerCase() === low);
+      if (!found) fail("No saved layout block named " + a.saved_block + " in project.layoutBlocks.");
+      block = found;
+    } else {
+      block = JSON.parse(body || "null");
+    }
+    const result = LT.transplant(working, block, a);
+    if (apply) {
+      S.work = working;
+      touched();
+    }
+    return result;
   }
 
   // ---------------------------------------------------------------- routing
@@ -847,7 +904,8 @@ globalThis.WaffleHeadless = (() => {
     const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator});
     const source = {files: (provenance.files || []).map(({name, path, sha256, documents, library}) => ({name, path, sha256, documents, library}))};
     const head = {name: model.name, documents: [], library: model.library.length,
-      notes: provenance.notes || [], report, provenance: source};
+      notes: provenance.notes || [], report, provenance: source,
+      ...(globalThis.WaffleImportExport?.summary ? {summary: WaffleImportExport.summary(report)} : {})};
     // Transfer source bytes once as binary-safe base64. JSON would expand a typed array
     // to an object with one property per byte and break source-assisted writers.
     head.folder_provenance = {...provenance, files: (provenance.files || []).map(({bytes, ...identity}) => identity)};
@@ -1653,7 +1711,7 @@ globalThis.WaffleHeadless = (() => {
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
     panelize, fab_file: fabFile, output_jobs: outputJobs, translated_job: translatedJob, fab_done: () => { S.fab = null; return {}; }, bom, bom_optimise: bomOptimise, annotate,
     stackup_get: stackupGet, stackup_change: stackupChange, impedance_plan: impedancePlan, net_lengths: netLengths, matched_lengths: matchedLengths, pour,
-    route, autoroute, fanout, replicate_layout: replicateLayout, command: editorCommand,
+    route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
     list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};

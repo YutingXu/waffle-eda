@@ -694,9 +694,10 @@ class FolderTests(unittest.TestCase):
         with MCP(native, self.env) as transport:
             board = next(d for d in transport.tool("project_summary")["documents"] if d["kind"] == "pcb")
             self.assertEqual(board["source_rule_count"], 1)
-            rules = transport.tool("list_source_rules", {"document_id": board["id"], "query": "Limit probe"})
+            rules = transport.tool("list_source_rules", {"document_id": board["id"]})
             self.assertEqual(rules["source_rule_count"], 1)
             self.assertEqual(rules["total"], 1)
+            self.assertEqual(rules["items"][0]["name"], "Limit probe")
         self.assertNotIn(b"sourceRules", next(native.parent.glob("*.wpcb")).read_bytes())
         native.write_bytes(b"".join(line for line in native.read_bytes().splitlines(keepends=True)
                                     if json.loads(line)["kind"] != "importIndex"))

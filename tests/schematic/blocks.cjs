@@ -49,5 +49,9 @@ assert.ok(emb.library[0].footprint.pads[0].net.endsWith("/EMBEDDED"));
 assert.equal(emb.library[0].footprint.shapes[0].net,emb.library[0].footprint.pads[0].net);
 assert.equal(modified.library[0].footprint.shapes[0].net,"EMBEDDED");
 const bad=A.clone(block);bad.library=[];assert.throws(()=>B.validate(bad));
-assert.throws(()=>B.validate({...block,version:2}));
+assert.equal(block.format,"waffle-block");
+assert.equal(block.version,2);
+assert.throws(()=>B.validate({...block,version:3}));
+// Legacy atrium-block v1 remains accepted on read (without v2-only polygon items).
+assert.ok(B.validate({...block,format:"atrium-block",version:1,items:block.items.filter(i=>i.kind!=="polygon")}));
 console.log("Layout block tests passed: area selection, portable geometry, IDs, nets, reuse and import validation.");

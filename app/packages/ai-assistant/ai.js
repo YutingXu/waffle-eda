@@ -71,9 +71,58 @@ globalThis.WaffleAI=(()=>{
   // to add it. Waffle never edits another app's files: it copies the text and says where it goes.
   const quote=a=>/^[\w@%+=:,./-]+$/.test(a)?a:"'"+String(a).replace(/'/g,"'\\''")+"'";
   function platform(){const p=(globalThis.navigator?.platform||"")+" "+(globalThis.navigator?.userAgent||"");return /Mac/i.test(p)?"mac":/Win/i.test(p)?"windows":"linux";}
-  const serverArgs=(script,path,access)=>[script,"--project",path,...(access==="read"?["--read-only"]:access==="write"?["--allow-write"]:[])];
-  function clients({serverPath,projectPath,os=platform(),access="proposal"}){
-    const project=projectPath||"/absolute/path/to/Design.waffle",args=serverArgs(serverPath,project,access);
+  const serverArgs=(script,path,access,workspaceRoot="")=>{
+    const args=[script];
+    if(path)args.push("--project",path);
+    if(workspaceRoot)args.push("--workspace-root",workspaceRoot);
+    if(access==="read")args.push("--read-only");
+    else if(access==="write")args.push("--allow-write");
+    else if(access==="full")args.push("--trust","full");
+    return args;
+  };
+  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro|epcb|esch|eprj)$/i;
+  const VALID_PROJECT_RE=/^(?:\/|[A-Za-z]:[\\/]).+$/;
+  const VALID_DIR_RE=/^(?:\/|[A-Za-z]:[\\/]).+$/;
+  function verificationSummary(proposal){
+    const s=proposal?.summary;
+    if(!s||typeof s!=="object"||!s.verification||typeof s.verification!=="object")return null;
+    const v=s.verification, lines=[];
+    if(s.block_name){
+      const at=Array.isArray(s.placement?.at)?s.placement.at.join(", "):"";
+      const rot=s.placement?.rotation!=null?s.placement.rotation+"°":"";
+      const side=s.placement?.side||"Top";
+      const maps=s.layers?.mapping?Object.entries(s.layers.mapping).filter(([a,b])=>a!==b).map(([a,b])=>a+" → "+b).join(", "):"";
+      const room=s.room?.name?(s.room.locked?"Locked room: ":"Room: ")+s.room.name:"";
+      lines.push([s.block_name,at&&"at ("+at+") mm",rot,side,maps&&"layers "+maps,room].filter(Boolean).join(" · "));
+    }
+    for(const w of (v.stackup_warnings||[]).slice(0,4))lines.push("Stack-up: "+String(w));
+    for(const imp of (v.impedance?.items||[]).filter(x=>!x.within_tolerance).slice(0,4)){
+      const rec=imp.recommended_width_mm!=null?" (recommended "+imp.recommended_width_mm+" mm)":"";
+      lines.push("Impedance "+imp.net+": "+imp.actual_z_ohm+" Ω vs "+imp.target_ohm+" Ω ±"+imp.tolerance_pct+"%"+rec);
+    }
+    if(v.si?.checked&&(v.si.reference_voids||v.si.return_path_issues||v.si.diff_pair_issues)){
+      lines.push("SI: "+(v.si.reference_voids||0)+" reference voids, "+(v.si.return_path_issues||0)+" return-path issues, "+(v.si.diff_pair_issues||0)+" diff-pair issues");
+    }
+    for(const cur of (v.current_capacity?.items||[]).slice(0,4)){
+      lines.push("Current "+cur.net+": "+cur.current_a+" A exceeds "+cur.allowable_a+" A ("+cur.rise_c+" °C rise)");
+    }
+    if(v.drc?.checked){
+      const waived=v.drc.block_waived?" ("+v.drc.block_waived+" waived)":"";
+      lines.push("DRC: "+v.drc.block_violations+" active block violation"+(v.drc.block_violations===1?"":"s")+waived);
+    }
+    if(Array.isArray(s.adapted_traces)&&s.adapted_traces.length){
+      lines.push("Adapted "+s.adapted_traces.length+" controlled-impedance trace"+(s.adapted_traces.length===1?"":"s")+" to target stack-up");
+    }
+    return {
+      ok:!!v.ok,
+      tone:v.ok?"success":"warning",
+      headline:v.ok?"Verification passed (stack-up, impedance, SI, current, DRC)":"Verification flagged issues — review before applying",
+      lines,
+    };
+  }
+  function clients({serverPath,projectPath,workspaceRoot="",os=platform(),access="proposal"}){
+    const project=projectPath||(workspaceRoot?"":"/absolute/path/to/Design.waffle");
+    const args=serverArgs(serverPath,project,access,workspaceRoot);
     const entry={command:"python3",args},json=o=>JSON.stringify(o,null,2),mcp={mcpServers:{"waffle-eda":entry}};
     const desktop={mac:"~/Library/Application Support/Claude/claude_desktop_config.json",windows:"%APPDATA%\\Claude\\claude_desktop_config.json",linux:"~/.config/Claude/claude_desktop_config.json"}[os];
     const folder=projectPath?projectPath.replace(/[\\/][^\\/]*$/,""):"<project folder>";
@@ -118,10 +167,13 @@ globalThis.WaffleAI=(()=>{
     if(globalThis.location?.protocol==="file:"){try{pythonScript=decodeURIComponent(new URL("../mcp/server.py",location.href).pathname);}catch{}}
     pythonScript=globalThis.WaffleHost?.mcpServerPath||pythonScript;
     const access=mk("select",null,"ui-field");access.id="ai-saved-access";access.setAttribute("aria-label","Saved project access");
-    for(const [v,t] of [["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"]])access.add(new Option(t,v));
-    const configuration=path=>JSON.stringify({mcpServers:{"waffle-eda":{command:"python3",args:serverArgs(pythonScript,path||"/absolute/path/to/Design.waffle",access.value)}}},null,2);
+    for(const [v,t] of [["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"],["full","Full trust (writes + harness workspace roots)"]])access.add(new Option(t,v));
+    const wsInput=mk("input",null,"ui-field");
+    wsInput.id="ai-workspace-root";wsInput.type="text";wsInput.value="";wsInput.placeholder="/path/to/designs (optional workspace root)";
+    wsInput.spellcheck=false;wsInput.autocomplete="off";wsInput.setAttribute("aria-label","Workspace root folder");
+    const configuration=(path,ws)=>JSON.stringify({mcpServers:{"waffle-eda":{command:"python3",args:serverArgs(pythonScript,path||(ws?"":"/absolute/path/to/Design.waffle"),access.value,ws)}}},null,2);
     const input=mk("input",null,"ui-field"), output=mk("pre",null,"ai-code-block"), copy=button("Copy configuration",null,"secondary","sm"), status=mk("span",null,"ui-status-line");
-    input.id="ai-saved-project";input.type="text";input.value=globalThis.WaffleHost?.projectPath||"";input.placeholder="/path/to/Design.waffle";
+    input.id="ai-saved-project";input.type="text";input.value=globalThis.WaffleHost?.projectPath||"";input.placeholder="/path/to/Design.waffle (or .PrjPcb / .kicad_pro)";
     input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");input.setAttribute("aria-label","Saved project");
     output.setAttribute("data-config-preview","");copy.setAttribute("data-copy-config","");
     status.setAttribute("data-copy-status","");status.setAttribute("role","status");
@@ -129,8 +181,9 @@ globalThis.WaffleAI=(()=>{
     const accessGroup=mk("section",null,"ui-settings-group");
     accessGroup.append(
       mk("h3","Server access","ui-settings-group-title"),
-      settingRow("Saved project access","Choose whether clients can only read or propose edits.",access,access.id),
-      settingRow("Saved project","Absolute path to a saved .waffle project for the MCP command.",input,input.id)
+      settingRow("Saved project access","Choose whether clients can read, propose edits, write in place, or use full workspace trust.",access,access.id),
+      settingRow("Saved project","Absolute path to a .waffle project or foreign Altium/KiCad design (optional if workspace root is set).",input,input.id),
+      settingRow("Workspace root","Optional folder granted for multi-project switching and eval-kit block extraction.",wsInput,wsInput.id)
     );
     const details=mk("details",null,"connection-card ai-raw-config");
     const rawActions=mk("div",null,"ai-code-actions");rawActions.append(status,copy);
@@ -138,8 +191,16 @@ globalThis.WaffleAI=(()=>{
     accessGroup.append(details);
 
     function update(){
-      const path=input.value.trim();output.textContent=configuration(path);copy.disabled=!/^(?:\/|[A-Za-z]:[\\/]|\\\\).+\.(?:waffle|atrium)$/i.test(path);
-      status.textContent=path&&copy.disabled?"Enter the absolute path to a saved .waffle project.":"";
+      const path=input.value.trim(), ws=wsInput.value.trim();
+      const okPath=!path||VALID_PROJECT_RE.test(path), okWs=!ws||VALID_DIR_RE.test(ws);
+      const foreignWrite=Boolean(path&&FOREIGN_PROJECT_RE.test(path)&&(access.value==="write"||access.value==="full"));
+      const hasTarget=Boolean(path||ws||access.value==="full");
+      output.textContent=configuration(path,ws);
+      copy.disabled=!(okPath&&okWs&&hasTarget&&!foreignWrite);
+      status.textContent=(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA design."
+        :(ws&&!okWs)?"Enter an absolute workspace directory path."
+        :foreignWrite?"Foreign designs open read-only: choose Read only / Propose, or leave Saved project blank and pass a Workspace root."
+        :(!hasTarget)?"Enter a project path, workspace root, or select Full trust.":"";
     }
     const clientGroup=mk("section",null,"ui-settings-group");
     const pick=mk("select",null,"ui-field");pick.id="ai-mcp-client";pick.setAttribute("aria-label","MCP client");
@@ -164,10 +225,14 @@ globalThis.WaffleAI=(()=>{
       altBtn.hidden=!c.alternate;altBtn.textContent=alt?"Show command":"Show "+(c.alternate?.label||"");said.textContent="";
     }
     pick.onchange=()=>{alt=false;show();};
-    function refreshClients(){const keep=pick.value;list=clients({serverPath:pythonScript,access:access.value,projectPath:/^(?:\/|[A-Za-z]:\\|\\\\).+\.(?:waffle|atrium)$/i.test(input.value.trim())?input.value.trim():""});
-      if(!pick.options.length)for(const c of list)pick.add(new Option(c.name,c.id));pick.value=keep||list[0].id;show();}
+    function refreshClients(){
+      const keep=pick.value, p=input.value.trim(), ws=wsInput.value.trim();
+      list=clients({serverPath:pythonScript,access:access.value,projectPath:VALID_PROJECT_RE.test(p)?p:"",workspaceRoot:VALID_DIR_RE.test(ws)?ws:""});
+      if(!pick.options.length)for(const c of list)pick.add(new Option(c.name,c.id));pick.value=keep||list[0].id;show();
+    }
     body.append(accessGroup,clientGroup,mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI Assistant.","ui-settings-note ai-assistant-note"));
     input.addEventListener("input",refreshClients);
+    wsInput.addEventListener("input",()=>{update();refreshClients();});
     access.onchange=()=>{update();refreshClients();};
     input.oninput=update;update();refreshClients();
     copy.onclick=async()=>{
@@ -187,7 +252,23 @@ globalThis.WaffleAI=(()=>{
       const second=v2(proposal),size=100,first=second?P().inspect(proposal,ctx.project,size):inspect(proposal,ctx.project);
       const total=second?proposal.ops.length:first.length,excluded=new Set();let offset=0;
       body.replaceChildren();title.textContent="Review proposed edits";msg.textContent="";
-      if(second&&proposal.summary)body.append(mk("p",typeof proposal.summary==="string"?proposal.summary:proposal.tool||"Proposed edits","side-note"));
+      const ver=second?verificationSummary(proposal):null;
+      if(ver){
+        let notice;
+        if(globalThis.WaffleUIKit?.notice){
+          notice=WaffleUIKit.notice({tone:ver.tone,title:ver.headline,live:true});
+          const box=notice.querySelector(".ui-notice-text")||notice;
+          for(const text of ver.lines)box.append(mk("p",text,"ui-settings-note"));
+        } else {
+          notice=mk("div",null,"ui-notice");notice.dataset.tone=ver.tone;
+          const dot=mk("span",null,"ui-dot");dot.dataset.tone=ver.tone;
+          const box=mk("div",null,"ui-notice-text");
+          box.append(mk("span",ver.headline,"ui-notice-title"));
+          for(const text of ver.lines)box.append(mk("p",text,"ui-settings-note"));
+          notice.append(dot,box);
+        }
+        body.append(notice);
+      } else if(second&&proposal.summary)body.append(mk("p",typeof proposal.summary==="string"?proposal.summary:proposal.tool||"Proposed edits","side-note"));
       const list=mk("div"),status=mk("p",null,"side-note");status.setAttribute("role","status");
       const previous=button("Previous changes",()=>page(offset-size)),next=button("Next changes",()=>page(offset+size));
       body.append(list,status);
@@ -225,5 +306,5 @@ globalThis.WaffleAI=(()=>{
     WaffleShell.adoptDialog(dlg,{title,body:content,actions:footer,initialFocus:access});
     document.body.append(dlg);dlg.showModal();
   }
-  return {open,inspect,apply,clients,prepareFolderProposal,bindEditorProposal};
+  return {open,inspect,apply,clients,verificationSummary,prepareFolderProposal,bindEditorProposal};
 })();

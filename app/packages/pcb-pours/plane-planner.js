@@ -100,8 +100,41 @@ globalThis.WafflePlanePlanner = (() => {
     if (!doc || doc.kind !== "pcb") fail("Choose a PCB layout to plan planes for.");
     const outline = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline.map(p => [+p[0], +p[1]]) : null;
     if (!outline) fail("Set the board outline first: planes follow the board shape.");
-    const ob = outline.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+    const polyArea = pts => {
+      let a = 0;
+      for (let i = 0, n = pts.length; i < n; i++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n];
+        a += x1 * y2 - x2 * y1;
+      }
+      return Math.abs(a) * 0.5;
+    };
+    let customRegion = null;
+    if (o.region != null) {
+      if (!Array.isArray(o.region) || o.region.length < 3 || o.region.some(p => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(+p[0]) || !Number.isFinite(+p[1]))) {
+        fail("region must be a polygon [[x, y], ...] with at least 3 finite vertices in mm.");
+      }
+      customRegion = o.region.map(p => [round(+p[0]), round(+p[1])]);
+      if (polyArea(customRegion) <= 1e-6) fail("region polygon has zero area (collinear or degenerate vertices).");
+    }
+    const basePoly = customRegion || outline;
+    const ob = basePoly.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
     const copper = copperLayers(doc, defs), keys = copper.map(l => l.key);
+    const keepouts = [];
+    for (const ko of o.keepouts || []) {
+      if (!ko || !Array.isArray(ko.points) || ko.points.length < 3 || ko.points.some(p => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(+p[0]) || !Number.isFinite(+p[1]))) {
+        fail("Each keepout requires points: [[x, y], ...] with at least 3 finite vertices in mm.");
+      }
+      if (ko.layer != null && ko.layers != null) fail("Specify either keepout.layer or keepout.layers, not both.");
+      const pts = ko.points.map(p => [round(+p[0]), round(+p[1])]);
+      if (polyArea(pts) <= 1e-6) fail("keepout polygon has zero area (collinear or degenerate vertices).");
+      let koLayers = null;
+      if (ko.layer != null) koLayers = [ko.layer];
+      else if (Array.isArray(ko.layers) && ko.layers.length) koLayers = [...ko.layers];
+      if (koLayers) {
+        for (const l of koLayers) if (!COPPER_KEY.test(l) || !keys.includes(l)) fail("keepout names " + l + ", which is not a copper layer of this board (" + keys.join(", ") + ").");
+      }
+      keepouts.push({points: pts, layers: koLayers});
+    }
     const rules = globalThis.WaffleRules?.effective?.(doc, o.project) ?? null;
     const pads = netPads(doc, defs), rise = Number.isFinite(o.rise) ? o.rise : 10;
     let names = [...pads.keys()].filter(n => isGround(n) || isSupply(n));
@@ -130,7 +163,7 @@ globalThis.WafflePlanePlanner = (() => {
     let index = 0;
     const add = (layer, net, region, reason, points, pourIndex) => {
       const x = info(net), kind = copper.find(l => l.key === layer)?.type === "Plane" ? "plane" : "pour";
-      out.push({index: index++, layer, net, kind, region, reason, points: points || outline.map(p => [round(p[0]), round(p[1])]), pourIndex,
+      out.push({index: index++, layer, net, kind, region: !points && customRegion ? "custom" : region, reason, points: points || basePoly.map(p => [round(p[0]), round(p[1])]), pourIndex,
         current: x ? round(x.current, 3) : null, width: x ? round(x.width, 3) : null, exists: existing.has(layer + "\u0000" + net)});
     };
     const overrides = new Map(Object.entries(o.stackup || {}));
@@ -183,13 +216,13 @@ globalThis.WafflePlanePlanner = (() => {
     const created = out.filter(a => !a.exists).length;
     const summary = created ? "Proposed " + created + " pour" + (created === 1 ? "" : "s") + " on " + new Set(out.filter(a => !a.exists).map(a => a.layer)).size + " of " + keys.length + " copper layers." : "No new planes or pours to propose.";
     return {copper: copper.map(l => ({key: l.key, type: l.type, copper_mm: round(l.thickness, 4)})), nets: nets.map(n => ({...n, current: round(n.current, 3), width: round(n.width, 3)})),
-      assignments: out, notes, summary, rise};
+      assignments: out, keepouts, notes, summary, rise};
   }
 
   /** Create the selected assignments' polygons (indexes, default all new) and pour them. */
   function apply(doc, defs, planned, o = {}) {
     const PP = globalThis.WafflePolygonPour || fail("Polygon pours are unavailable in this build.");
-    const pick = o.select ? new Set(o.select) : null, ids = [];
+    const pick = o.select ? new Set(o.select) : null, ids = [], cutoutIds = [], layersTouched = new Set();
     for (const a of planned.assignments) {
       if (a.exists || (pick && !pick.has(a.index))) continue;
       // On a Plane-type layer the pour is an internal plane (antipads and thermals from the drill),
@@ -202,10 +235,26 @@ globalThis.WafflePlanePlanner = (() => {
       const item = PP.make(a.points.map(p => p.slice()), {layer: a.layer, net: a.net, name: (a.region === "local" ? "Split " : "Plane ") + a.net + " " + a.layer, pourIndex: a.pourIndex, ...plane});
       doc.items.push(item);
       ids.push(item.id);
+      layersTouched.add(a.layer);
+    }
+    for (const ko of planned.keepouts || []) {
+      const targetLayers = ko.layers?.length ? ko.layers : [...layersTouched];
+      for (const layer of targetLayers) {
+        const cut = PP.make(ko.points.map(p => p.slice()), {layer, cutout: true, name: "Plane keep-out " + layer});
+        doc.items.push(cut);
+        cutoutIds.push(cut.id);
+      }
     }
     let regions = 0;
-    if (ids.length) { const r = PP.apply(doc, defs, {only: ids}); regions = (r.regions || []).filter(x => ids.includes(x.polygon)).length; }
-    return {polygons: ids, regions};
+    if (ids.length || cutoutIds.length) {
+      const targetIds = PP.affected ? PP.affected(doc, [...ids, ...cutoutIds], defs) : ids;
+      const toPour = targetIds.length ? targetIds : ids;
+      if (toPour.length) {
+        const r = PP.apply(doc, defs, {only: toPour});
+        regions = (r.regions || []).filter(x => toPour.includes(x.polygon)).length;
+      }
+    }
+    return {polygons: ids, cutouts: cutoutIds, regions};
   }
 
   // MCP / AI result: net names are design text, under untrusted_design_text.
@@ -213,15 +262,16 @@ globalThis.WafflePlanePlanner = (() => {
     return {copper: p.copper, summary: p.summary, notes: p.notes, rise_c: p.rise,
       assignments: p.assignments.map(a => ({index: a.index, layer: a.layer, kind: a.kind, region: a.region, pour_index: a.pourIndex, current_a: a.current, track_width_mm: a.width, exists: a.exists, vertices: a.points.length})),
       nets: p.nets.map((n, k) => ({index: k, ground: n.ground, pins: n.pins, current_a: n.current, current_source: n.current_source, track_width_mm: n.width, method: n.method, needs_copper: n.needs})),
-      ...(made ? {created: made.polygons.length, regions: made.regions} : {}),
+      ...(p.keepouts?.length ? {keepouts: p.keepouts.length} : {}),
+      ...(made ? {created: made.polygons.length, ...(made.cutouts?.length ? {cutouts_created: made.cutouts.length} : {}), regions: made.regions} : {}),
       untrusted_design_text: {assignment_nets: p.assignments.map(a => a.net), net_names: p.nets.map(n => n.net), reasons: p.assignments.map(a => a.reason)}};
   }
-  /** MCP op: a = {document_id, stackup, nets, currents, rise, outer_ground, mode}. */
+  /** MCP op: a = {document_id, stackup, nets, currents, rise, outer_ground, region, keepouts, mode}. */
   function headless(a, h) {
     const planOnly = a.mode === "plan", p = planOnly ? h.project() : h.mutable(), doc = h.board(p, a.document_id), defs = h.defsOf(p);
-    const planned = plan(doc, defs, {project: p, stackup: a.stackup, nets: a.nets, currents: a.currents, rise: a.rise, outerGround: a.outer_ground});
+    const planned = plan(doc, defs, {project: p, stackup: a.stackup, nets: a.nets, currents: a.currents, rise: a.rise, outerGround: a.outer_ground, region: a.region, keepouts: a.keepouts});
     let made = null;
-    if (!planOnly) { made = apply(doc, defs, planned, {select: a.assignments}); if (made.polygons.length) h.touched(); }
+    if (!planOnly) { made = apply(doc, defs, planned, {select: a.assignments}); if (made.polygons.length || made.cutouts?.length) h.touched(); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(planned, made)};
   }
   return Object.freeze({plan, apply, summary, headless, trackWidth, isGround, isSupply});

@@ -92,14 +92,13 @@ globalThis.WaffleCommandsHeadless = (() => {
     query: {run: (p, a) => need("WaffleQuery", "packages/query/query.js").headless(p, a)},
     select: {run(p, a) {
       const doc = docOf(p, a), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
-      const q = a.query ? String(a.query).toUpperCase() : null, box = a.within;
+      const box = a.within;
       const PE = globalThis.WafflePCBEdit;
       const hits = doc.items.filter(i => {
         if (kinds && !kinds.has(i.kind) && !(PE && kinds.has(PE.kindOf(i, doc.kind)))) return false;
         if (a.layer != null && (i.layer || (i.kind === "part" ? "Top" : "")) !== a.layer) return false;
         if (a.net != null && i.net !== a.net && !Object.values(i.pinNets || {}).includes(a.net)) return false;
         if (a.locked != null && (i.locked === true) !== a.locked) return false;
-        if (q && ![i.ref, i.value, i.text, i.name, i.net].some(s => typeof s === "string" && s.toUpperCase().includes(q))) return false;
         if (box) {
           const pts = pointsOf(i, defs, doc.kind);
           if (!pts.length || !pts.every(([x, y]) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3])) return false;
