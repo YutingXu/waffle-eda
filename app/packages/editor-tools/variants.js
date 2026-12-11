@@ -1154,7 +1154,7 @@ globalThis.WaffleVariants = (() => {
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
     });
     d.oncancel = e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } };
-    d.onclose = () => { disposeQF?.(); d.remove(); };
+    d.onclose = () => { clearTimeout(searchTimer); disposeQF?.(); d.remove(); };
     document.body.append(d);
     globalThis.WaffleShell.adoptDialog(d, {title: heading, body: split, actions: footEnd, order: "provided", defaultAction: false});
     d.showModal();

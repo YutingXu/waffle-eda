@@ -611,7 +611,7 @@ globalThis.WaffleQueryUI = (() => {
       }),
       h.on("replace", () => {
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
-        completeFolder = undefined;
+        completeFolder = undefined; lastLint = null;
         clearMatches(); state = {kind:"empty"}; input.value = ""; syncBuilder(); render();
       })
     ];
@@ -646,7 +646,7 @@ globalThis.WaffleQueryUI = (() => {
     subscriptions = [];
     fieldHints?.dispose(); fieldHints = null; fieldHintsLoading = false;
     builderCtrl?.dispose(); builderCtrl = null; builderOpen = false; builderHost = null;
-    panel?.dispose(); panel = null; saved = null; scopedInstance = undefined;
+    panel?.dispose(); panel = null; saved = null; scopedInstance = undefined; lastLint = null;
     clearMatches(); paintedRows = []; paintedRequest = undefined; state = {kind:"empty"};
   }
   return Object.freeze({open, sync, run, setTab, state:() => state, rows:() => rows, set pageSize(n) { PAGE = n; }});

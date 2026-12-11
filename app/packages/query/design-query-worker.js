@@ -31,23 +31,28 @@ globalThis.WaffleDesignQueryWorker = (() => {
       return hints ? {...result,hints} : result;
     }
     if (operation === "query-selection") {
-      const idx = store?.documentIndex?.(documentId);
-      const doc = Number.isInteger(idx) ? project?.documents?.[idx] : project?.documents?.find(d => d.id === documentId);
-      if (!doc) return {status:"error",complete:false,diagnostic:{code:"document",message:"Choose an available design document."}};
+      const lookupDoc = id => {
+        if (id == null) return null;
+        const idx = store?.documentIndex?.(id);
+        return Number.isInteger(idx) ? project?.documents?.[idx] : project?.documents?.find(d => d.id === id);
+      };
+      let doc = lookupDoc(documentId);
+      if (documentId != null && !doc) return {status:"error",complete:false,diagnostic:{code:"document",message:"Choose an available design document."}};
       const result = await S.selection(query,options);
       if (!result.complete) return {status:result.status,complete:false,diagnostic:result.diagnostic};
+      if (!doc) doc = lookupDoc(result.rows[0]?.documentId);
       const ids = new Set(), nets = [];
       for (const row of result.rows) {
         if (row.kind === "net") nets.push(row.id.slice(4));
         else ids.add(row.ownerId ?? row.id);
       }
-      if (nets.length) {
+      if (nets.length && doc) {
         const defs = new Map((project.library || []).map(d => [d.id,d]));
-        const occurrence = result.rows[0]?.instanceId;
+        const occurrence = instanceId ?? result.rows.find(r => r.kind === "net")?.instanceId ?? result.rows[0]?.instanceId;
         for (const {ids:members} of G.WaffleCrossProbe.netObjectsBatch(doc,defs,nets,{project,instanceId:occurrence,idsOnly:true}).values())
           for (const id of members) ids.add(id);
       }
-      return {status:"complete",complete:true,ids:[...ids],documentName:doc.name,snapshotId:result.snapshotId};
+      return {status:"complete",complete:true,ids:[...ids],documentName:doc?.name ?? "Project",snapshotId:result.snapshotId};
     }
     if (operation === "query-saved") {
       const result = S.list(options);

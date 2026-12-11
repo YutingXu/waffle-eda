@@ -970,7 +970,7 @@ globalThis.WaffleHeadless = (() => {
   function notebookOutputModules(request) {
     const p=project(), a=request.args || {};
     let ids=a.document_id ? [a.document_id] : a.documents;
-    if (request.op==="render" && !a.document_id) return {modules:[]}; // the default rendering target is the board
+    if (request.op==="render" && (!a.document_id || a.format==="png" || a.style==="assembly")) return {modules:[]};
     if (["output_job_plan","release_run"].includes(request.op)) {
       const job=WaffleOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
       return {modules:WaffleNotebookOutput.job(p,job.outputs), gerber:job.outputs.some(o => o.enabled !== false &&
@@ -999,7 +999,7 @@ globalThis.WaffleHeadless = (() => {
     let b = a.region;
     if (b) {
       if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === "number" && Number.isFinite(v))) fail("region must be [x0, y0, x1, y1] in finite millimetres.");
-      if (!(b[2] > b[0] && b[3] > b[1])) fail("region must have x1 > x0 and y1 > y0.");
+      if (!(b[2] > b[0] && b[3] > b[1]) || !Number.isFinite(b[2] - b[0]) || !Number.isFinite(b[3] - b[1])) fail("region must have finite x1 > x0 and y1 > y0.");
       if (b[2] - b[0] < 1e-3 || b[3] - b[1] < 1e-3) fail("region span must be at least 0.001 mm.");
     } else {
       b = doc.kind === "pcb" && doc.outline?.length >= 3 ? Waffle.bounds(doc.outline) : Waffle.docBounds(doc, defs);

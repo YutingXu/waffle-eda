@@ -235,6 +235,7 @@ globalThis.WaffleLinksUI = (() => {
     search.input.addEventListener("input", () => { active = 0; paint(); });
     const disposeQF = G.WaffleLazy?.queryFilter?.(search.input, {project: () => host()?.project?.(), onReady: () => { active = 0; paint(); }, onAccept: () => { active = 0; paint(); }});
     const keys = event => {
+      if (event.defaultPrevented) return;
       const step = {ArrowDown:1, ArrowUp:-1}[event.key];
       if (step) { event.preventDefault(); active = Math.max(0, Math.min(shownRows.length - 1, active + step)); paint(); list.querySelector("[aria-selected=true]")?.scrollIntoView({block:"nearest"}); }
     };

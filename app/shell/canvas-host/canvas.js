@@ -1600,7 +1600,8 @@ globalThis.WaffleCanvas = (() => {
       }
       if(cache.parameterLabels.size){
         const project=textProject(doc),versions=committed || store?.documentVersions?.(doc,project);
-        const versionKey=versions ? `${versions.items}:${versions.others}:${versions.library}:${versions.parameters}:${versions.project}` : null;
+        const nfReady=globalThis.WaffleNoteFields?.resolveInlineText ? 1 : 0;
+        const versionKey=versions ? `${versions.items}:${versions.others}:${versions.library}:${versions.parameters}:${versions.project}:${nfReady}` : null;
         if(versionKey==null || versionKey!==cache.parameterVersionKey || project!==cache.parameterProject){
           cache.parameterProject=project;
           cache.parameterVersionKey=versionKey;

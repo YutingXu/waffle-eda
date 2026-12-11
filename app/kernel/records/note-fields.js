@@ -42,19 +42,19 @@ globalThis.WaffleNoteFields = (() => {
   function sheetIndex(project,doc) {
     const store=globalThis.WaffleUndoStore, v=store?.documentVersions?.(doc,project);
     let ix=v && sheets.get(doc);
-    if (ix?.rev===v?.items && ix) return ix;
-    if (ix) {
+    if (ix && ix.rev===v.items && ix.floor===v.floor) return ix;
+    if (ix && ix.floor===v.floor) {
       const delta=store.recordedChanges(doc,ix.seq);
       if (delta.ids) {
         for (const id of delta.ids) remove(ix,id);
         for (const item of delta.items.values()) add(ix,item);
       } else ix=null;
-    }
+    } else ix=null;
     if (!ix) {
       ix={byId:new Map(),byName:new Map()};
       for (const item of doc.items || []) add(ix,item);
     }
-    if (v) {ix.rev=v.items;ix.seq=v.seq;sheets.set(doc,ix);}
+    if (v) {ix.rev=v.items;ix.seq=v.seq;ix.floor=v.floor;sheets.set(doc,ix);}
     return ix;
   }
   function definition(project,doc,id) {
@@ -62,8 +62,8 @@ globalThis.WaffleNoteFields = (() => {
     const v=globalThis.WaffleUndoStore?.documentVersions?.(doc,project);
     if (!v) return project.library?.find(d=>d.id===id);
     let entry=libraries.get(project);
-    if (!entry || entry.version!==v.library) {
-      entry={version:v.library,defs:new Map((project.library || []).map(d=>[d.id,d]))}; libraries.set(project,entry);
+    if (!entry || entry.version!==v.library || entry.floor!==v.floor || entry.list!==project.library) {
+      entry={version:v.library,floor:v.floor,list:project.library,defs:new Map((project.library || []).map(d=>[d.id,d]))}; libraries.set(project,entry);
     }
     return entry.defs.get(id);
   }
@@ -82,9 +82,19 @@ globalThis.WaffleNoteFields = (() => {
     return cached.instances.filter(i=>i.doc.id===doc.id);
   }
   function boundParameter(tables,id) {
-    for (const [source,provenance] of tables) {
+    for (let i=0; i<tables.length; i++) {
+      const [source,provenance]=tables[i];
       const row=parameters(source).find(p=>p[3]===id);
-      if (row && scalar(row[1])) return {raw:row[1],name:row[0],unit:row[2] || "",parameterId:id,provenance};
+      if (row && scalar(row[1])) {
+        // Honour a higher-precedence (e.g. placement) override by parameter name when the library parameter carries the ID.
+        if (i>0) {
+          for (let j=0; j<i; j++) {
+            const override=property(tables[j][0], lower(row[0]), tables[j][1]);
+            if (override) return {...override, parameterId:id, unit:override.unit || row[2] || ""};
+          }
+        }
+        return {raw:row[1],name:row[0],unit:row[2] || "",parameterId:id,provenance};
+      }
     }
     return null;
   }

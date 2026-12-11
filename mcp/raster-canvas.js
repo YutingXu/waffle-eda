@@ -21,16 +21,7 @@ globalThis.WaffleRasterCanvas = (() => {
     teal: [0, 128, 128, 255], navy: [0, 0, 128, 255],
     purple: [128, 0, 128, 255], orange: [255, 165, 0, 255]
   };
-  // Common EDA symbols not in ASCII WaffleStrokeFont (same 4x6 Y-up grid).
-  const EXTRA_GLYPHS = {
-    "Ω": [[[0, 0], [1.4, 0], [1.4, 1], [0.4, 2], [0, 3.2], [0, 4.8], [1, 6], [3, 6], [4, 4.8], [4, 3.2], [3.6, 2], [2.6, 1], [2.6, 0], [4, 0]]],
-    "µ": [[[0, -2], [0, 4]], [[0, 1], [1, 0], [3, 0], [4, 1]], [[4, 4], [4, 0]]],
-    "μ": [[[0, -2], [0, 4]], [[0, 1], [1, 0], [3, 0], [4, 1]], [[4, 4], [4, 0]]],
-    "±": [[[2, 5.4], [2, 1.8]], [[0, 3.6], [4, 3.6]], [[0, 0.4], [4, 0.4]]],
-    "°": [[[1.4, 6], [2.6, 6], [3, 5.6], [3, 4.6], [2.6, 4.2], [1.4, 4.2], [1, 4.6], [1, 5.6], [1.4, 6]]],
-    "×": [[[0.6, 4.4], [3.4, 1.6]], [[0.6, 1.6], [3.4, 4.4]]],
-    "–": [[[0.4, 3], [3.6, 3]]], "—": [[[0, 3], [4, 3]]], "−": [[[0.5, 3], [3.5, 3]]]
-  };
+  const MAX_DIM = 4096;
   const colorCache = new Map();
 
   function parseColor(raw, globalAlpha = 1) {
@@ -40,14 +31,12 @@ globalThis.WaffleRasterCanvas = (() => {
       if (NAMED_COLORS[key]) base = NAMED_COLORS[key];
       else if (key[0] === "#") {
         const h = key.slice(1);
-        if (h.length === 3 || h.length === 4) {
-          const r = parseInt(h[0] + h[0], 16), g = parseInt(h[1] + h[1], 16), b = parseInt(h[2] + h[2], 16);
-          const a = h.length === 4 ? parseInt(h[3] + h[3], 16) : 255;
-          base = [r || 0, g || 0, b || 0, Number.isFinite(a) ? a : 255];
-        } else if (h.length === 6 || h.length === 8) {
-          const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-          const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) : 255;
-          base = [r || 0, g || 0, b || 0, Number.isFinite(a) ? a : 255];
+        if (/^[0-9a-f]+$/.test(h)) {
+          if (h.length === 3 || h.length === 4) {
+            base = [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16), h.length === 4 ? parseInt(h[3] + h[3], 16) : 255];
+          } else if (h.length === 6 || h.length === 8) {
+            base = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length === 8 ? parseInt(h.slice(6, 8), 16) : 255];
+          }
         }
       } else {
         const m = /^rgba?\(\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(key);
@@ -93,25 +82,10 @@ globalThis.WaffleRasterCanvas = (() => {
     RecordedPath.prototype[name] = function(...args) { this.ops.push([name, args]); };
   if (typeof globalThis.Path2D !== "function") globalThis.Path2D = RecordedPath;
 
-  const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  function toBase64(bytes) {
-    if (globalThis.WaffleBase64?.encode) return globalThis.WaffleBase64.encode(bytes);
-    const chunks = [];
-    for (let i = 0; i < bytes.length; i += 3) {
-      const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
-      const n = (a << 16) | (b << 8) | c;
-      chunks.push(
-        B64[(n >> 18) & 63] +
-        B64[(n >> 12) & 63] +
-        (i + 1 < bytes.length ? B64[(n >> 6) & 63] : "=") +
-        (i + 2 < bytes.length ? B64[n & 63] : "=")
-      );
-    }
-    return chunks.join("");
-  }
-
   function create(width, height, background) {
-    const W = Math.max(1, Math.round(width)), H = Math.max(1, Math.round(height));
+    if (!Number.isFinite(width) || !Number.isFinite(height)) throw new RangeError("Raster canvas dimensions must be finite.");
+    const W = Math.round(width), H = Math.round(height);
+    if (W < 1 || H < 1 || W > MAX_DIM || H > MAX_DIM) throw new RangeError(`Raster canvas dimensions out of range: ${W}x${H}.`);
     const buf = new Uint8Array(W * H * 4);
     let elements = 0;
 
@@ -138,24 +112,6 @@ globalThis.WaffleRasterCanvas = (() => {
     const T = (x, y) => [s.m[0] * x + s.m[2] * y + s.m[4], s.m[1] * x + s.m[3] * y + s.m[5]];
     const scaleOf = () => Math.sqrt(Math.abs(s.m[0] * s.m[3] - s.m[1] * s.m[2])) || 1;
     const finitePt = p => Number.isFinite(p[0]) && Number.isFinite(p[1]);
-
-    function blendPixel(x, y, r, g, b, a) {
-      if (a <= 0 || x < s.clip[0] || x >= s.clip[2] || y < s.clip[1] || y >= s.clip[3]) return;
-      const px = y * W + x;
-      if (s.clipMask && !s.clipMask[px]) return;
-      const i = px << 2;
-      if (a >= 255) {
-        buf[i] = r; buf[i + 1] = g; buf[i + 2] = b; buf[i + 3] = 255;
-        return;
-      }
-      const sa = a / 255, da = buf[i + 3] / 255, outA = sa + da * (1 - sa);
-      if (outA <= 0) return;
-      const inv = 1 / outA;
-      buf[i] = Math.round((r * sa + buf[i] * da * (1 - sa)) * inv);
-      buf[i + 1] = Math.round((g * sa + buf[i + 1] * da * (1 - sa)) * inv);
-      buf[i + 2] = Math.round((b * sa + buf[i + 2] * da * (1 - sa)) * inv);
-      buf[i + 3] = Math.round(outA * 255);
-    }
 
     function blendSpan(y, x0, x1, r, g, b, a) {
       if (a <= 0 || y < s.clip[1] || y >= s.clip[3]) return;
@@ -273,7 +229,8 @@ globalThis.WaffleRasterCanvas = (() => {
       const steps = Math.max(1, Math.min(W + H + 4, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)))));
       const ix = dx / steps, iy = dy / steps;
       for (let i = 0; i <= steps; i++) {
-        blendPixel(Math.round(x0 + ix * i), Math.round(y0 + iy * i), r, g, b, a);
+        const px = Math.round(x0 + ix * i), py = Math.round(y0 + iy * i);
+        blendSpan(py, px, px + 1, r, g, b, a);
       }
     }
 
@@ -370,25 +327,38 @@ globalThis.WaffleRasterCanvas = (() => {
             const dx = c1[0] - c0[0], dy = c1[1] - c0[1], cLen = Math.hypot(dx, dy);
             let localPhase = (phase + clipped.t0 * fullLen) % dashPeriod;
             let dashIdx = 0;
-            while (dashIdx < dash.length - 1 && localPhase >= dash[dashIdx]) {
+            while (dashIdx < dash.length - 1 && localPhase > dash[dashIdx]) {
               localPhase -= dash[dashIdx];
               dashIdx++;
             }
-            let dashRem = Math.max(1e-4, dash[dashIdx] - localPhase);
+            let dashRem = dash[dashIdx] - localPhase;
             let drawOn = (dashIdx & 1) === 0;
             let pos = 0, guard = 0;
-            while (pos < cLen - 1e-4 && guard++ < 8192) {
-              const step = Math.min(dashRem, cLen - pos);
-              if (drawOn && step > 1e-4) {
-                const t0 = pos / cLen, t1 = (pos + step) / cLen;
-                strokeSegment([c0[0] + dx * t0, c0[1] + dy * t0], [c0[0] + dx * t1, c0[1] + dy * t1], halfW, cap, r, g, b, a);
+            const maxGuard = Math.max(8192, Math.ceil(cLen * 2) + dash.length);
+            while (pos < cLen - 1e-4 && guard++ < maxGuard) {
+              const step = Math.min(Math.max(0, dashRem), cLen - pos);
+              if (drawOn) {
+                if (step > 1e-4) {
+                  const t0 = pos / cLen, t1 = (pos + step) / cLen;
+                  strokeSegment([c0[0] + dx * t0, c0[1] + dy * t0], [c0[0] + dx * t1, c0[1] + dy * t1], halfW, cap, r, g, b, a);
+                } else if (cap === "round" || cap === "square") {
+                  const t0 = pos / cLen;
+                  fillDisk(c0[0] + dx * t0, c0[1] + dy * t0, Math.max(0.6, halfW), r, g, b, a);
+                }
               }
               pos += step;
               dashRem -= step;
               if (dashRem <= 1e-4) {
-                dashIdx = (dashIdx + 1) % dash.length;
-                dashRem = Math.max(0.5, dash[dashIdx]);
-                drawOn = (dashIdx & 1) === 0;
+                let advanced = 0;
+                do {
+                  dashIdx = (dashIdx + 1) % dash.length;
+                  dashRem = dash[dashIdx];
+                  drawOn = (dashIdx & 1) === 0;
+                  if (drawOn && dashRem <= 1e-4 && (cap === "round" || cap === "square")) {
+                    const t0 = pos / cLen;
+                    fillDisk(c0[0] + dx * t0, c0[1] + dy * t0, Math.max(0.6, halfW), r, g, b, a);
+                  }
+                } while (dashRem <= 1e-4 && ++advanced < dash.length);
               }
             }
           }
@@ -460,15 +430,7 @@ globalThis.WaffleRasterCanvas = (() => {
         const sign = cross > 0 ? 1 : -1;
         const ccx = t1x - u1y * r * sign, ccy = t1y + u1x * r * sign;
         line(t1x, t1y);
-        ellipse(ccx, ccy, r, r, 0, Math.atan2(t1y - ccy, t1x - ccx), Math.atan2(t2y - ccy, t2x - ccx), sign < 0);
-      },
-      quadraticCurveTo(qx, qy, x, y) {
-        if (!cur) move(cx, cy);
-        const x0 = cx, y0 = cy, steps = 10;
-        for (let i = 1; i <= steps; i++) {
-          const t = i / steps, mt = 1 - t;
-          line(mt * mt * x0 + 2 * mt * t * qx + t * t * x, mt * mt * y0 + 2 * mt * t * qy + t * t * y);
-        }
+        ellipse(ccx, ccy, r, r, 0, Math.atan2(t1y - ccy, t1x - ccx), Math.atan2(t2y - ccy, t2x - ccx), sign > 0);
       },
       bezierCurveTo(ax, ay, bx, by, x, y) {
         if (!cur) move(cx, cy);
@@ -500,14 +462,15 @@ globalThis.WaffleRasterCanvas = (() => {
       if (!str) return;
       const SF = globalThis.WaffleStrokeFont;
       if (!SF?.glyphs) return;
+      const chars = [...str];
       const size = fontSize(), scaleY = size / (SF.CAP || 6);
       const baseAdv = size * PITCH_RATIO;
-      const naturalW = str.length * baseAdv;
+      const naturalW = chars.length * baseAdv;
       const squeeze = (typeof maxWidth === "number" && Number.isFinite(maxWidth) && maxWidth > 0 && naturalW > maxWidth)
         ? maxWidth / naturalW : 1;
       const adv = baseAdv * squeeze;
       const scaleX = (adv / (SF.ADVANCE || 6));
-      const totalW = str.length * adv;
+      const totalW = chars.length * adv;
       let ox = x;
       if (s.textAlign === "center") ox -= totalW / 2;
       else if (s.textAlign === "right" || s.textAlign === "end") ox -= totalW;
@@ -522,9 +485,10 @@ globalThis.WaffleRasterCanvas = (() => {
       const halfW = kind === "stroke"
         ? Math.max(0.5, Math.min(4, (s.lineWidth * k) / 2))
         : Math.max(0.5, Math.min(2.5, size * k * 0.065));
-      for (let i = 0; i < str.length; i++) {
-        const ch = str[i];
-        const gl = SF.glyphs.get(ch) || EXTRA_GLYPHS[ch] || SF.glyphs.get(ch.toUpperCase());
+      const pcbGlyph = globalThis.WafflePCBText?.glyph;
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        const gl = SF.glyphs.get(ch) || pcbGlyph?.(ch) || SF.glyphs.get(ch.toUpperCase());
         if (gl) {
           for (const poly of gl) {
             for (let j = 1; j < poly.length; j++) {
@@ -540,15 +504,25 @@ globalThis.WaffleRasterCanvas = (() => {
 
     function isAxisAlignedRect(polys) {
       if (polys.length !== 1) return false;
-      const pts = polys[0].pts;
-      if (!pts || pts.length !== 4) return false;
-      const xs = new Set(pts.map(p => Math.round(p[0] * 100))), ys = new Set(pts.map(p => Math.round(p[1] * 100)));
+      const raw = polys[0].pts;
+      if (!raw || (raw.length !== 4 && raw.length !== 5)) return false;
+      const n = raw.length === 5 && Math.abs(raw[0][0] - raw[4][0]) < 1e-4 && Math.abs(raw[0][1] - raw[4][1]) < 1e-4 ? 4 : raw.length;
+      if (n !== 4) return false;
+      for (let i = 0; i < 4; i++) {
+        const a = raw[i], b = raw[(i + 1) & 3];
+        if (!finitePt(a) || !finitePt(b)) return false;
+        const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]);
+        if (dx > 1e-4 && dy > 1e-4) return false;
+        if (dx <= 1e-4 && dy <= 1e-4) return false;
+      }
+      const xs = new Set([0, 1, 2, 3].map(i => Math.round(raw[i][0] * 100)));
+      const ys = new Set([0, 1, 2, 3].map(i => Math.round(raw[i][1] * 100)));
       return xs.size === 2 && ys.size === 2;
     }
 
     const ctx = {
       get canvas() { return canvas; },
-      save() { stack.push({...s, m: s.m.slice(), dash: s.dash.slice(), clip: s.clip.slice(), clipMask: s.clipMask ? s.clipMask.slice() : null}); },
+      save() { stack.push({...s, m: s.m.slice(), dash: s.dash.slice(), clip: s.clip.slice()}); },
       restore() { if (stack.length) s = stack.pop(); },
       setTransform(a, b, c, d, e, f) { s.m = typeof a === "object" ? [a.a, a.b, a.c, a.d, a.e, a.f] : [a, b, c, d, e, f]; },
       resetTransform() { s.m = [1, 0, 0, 1, 0, 0]; },
@@ -640,25 +614,18 @@ globalThis.WaffleRasterCanvas = (() => {
         if (!d.every(v => typeof v === "number" && Number.isFinite(v) && v >= 0)) return;
         s.dash = d.slice();
       },
-      getLineDash() { return s.dash.slice(); },
-      createLinearGradient() { return {addColorStop() {}}; },
-      createRadialGradient() { return {addColorStop() {}}; },
-      createPattern() { return null; },
-      drawImage() {}, putImageData() {},
-      isPointInPath() { return false; }, isPointInStroke() { return false; }
+      getLineDash() { return s.dash.slice(); }
     };
 
     for (const k of ["fillStyle", "strokeStyle", "lineWidth", "lineCap", "lineJoin", "globalAlpha", "lineDashOffset", "font", "textAlign", "textBaseline"])
       Object.defineProperty(ctx, k, {get: () => s[k], set: v => { if (k === "fillStyle" || k === "strokeStyle") s[k] = typeof v === "string" ? v : "#808080"; else s[k] = v; }});
-    for (const k of ["globalCompositeOperation", "imageSmoothingEnabled", "shadowBlur", "shadowColor", "miterLimit", "filter", "direction", "letterSpacing"])
-      Object.defineProperty(ctx, k, {get: () => undefined, set: () => {}});
 
     const canvas = {width: W, height: H, style: {}, getContext: () => ctx, getBoundingClientRect: () => ({left: 0, top: 0, width: W, height: H, right: W, bottom: H, x: 0, y: 0})};
     return {
       canvas, ctx, width: W, height: H,
       get elements() { return elements; },
       rgba() { return buf; },
-      rgbaBase64() { return toBase64(buf); }
+      rgbaBase64() { return globalThis.WaffleBase64.encode(buf); }
     };
   }
 

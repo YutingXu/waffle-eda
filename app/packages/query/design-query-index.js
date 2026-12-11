@@ -269,15 +269,20 @@ globalThis.WaffleDesignQueryIndex = (() => {
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
     const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleUndoStore;
-    const seq=store?.documentVersions?.(doc,project,true)?.seq;
+    const ver=store?.documentVersions?.(doc,project,true), seq=ver?.seq;
+    const derivedNets=ctx.derivedNets && view.mode==="net";
+    const hierVer=derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined;
+    const libVer=store?.libraryVersion?.();
     const prior=view.job;
-    if(prior && prior.seq===seq && prior.revision===o.revision && prior.items===doc.items && prior.count===doc.items?.length &&
-        prior.occurrence===ctx.occurrence) {
+    if(prior && prior.seq===seq && prior.floor===ver?.floor && prior.outer===ver?.outer && prior.parameters===ver?.parameters &&
+        prior.library===libVer && prior.hierVer===hierVer && prior.revision===o.revision && prior.items===doc.items &&
+        prior.count===doc.items?.length && prior.occurrence===ctx.occurrence) {
       const result=await prior.promise;
       const bad=current(o);if(bad)return bad;
       if(!result.diagnostic || !["cancelled","denied","stale","budget"].includes(result.diagnostic.code))return result;
     }
-    const job={seq,revision:o.revision,items:doc.items,count:doc.items?.length,occurrence:ctx.occurrence};
+    const job={seq,floor:ver?.floor,outer:ver?.outer,parameters:ver?.parameters,library:libVer,hierVer,
+      revision:o.revision,items:doc.items,count:doc.items?.length,occurrence:ctx.occurrence};
     job.promise=buildIndex(project,doc,ctx,plan,o,view,store);
     view.job=job;
     try{return await job.promise;}finally{if(view.job===job)view.job=null;}
@@ -291,7 +296,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     // parameters and the hierarchy instance. A change of one builds the projection whole. An edit of
     // objects, parts included, changes the rows of those objects and the nets they stand under, which
     // the journal's summary names below.
-    const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.outer,version?.parameters,
+    const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.floor,version?.outer,version?.parameters,
       ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
     const sameSchema = view.signature && signature[0]===view.signature[0] && signature[2]===view.signature[2] &&
       signature[3]===view.signature[3] && signature[4]===view.signature[4] && signature.slice(5).every((v,i)=>v===view.signature[5+i]);
@@ -307,47 +312,52 @@ globalThis.WaffleDesignQueryIndex = (() => {
     let cache=useDelta ? view.cache : createCache(view,doc.id);
     let end=now()+6;
     const before=new Set(),changedNets=new Set();
-    if (useDelta) {
-      const projection=G.WaffleDesignQueryContext;
-      for (const [id,edit] of S.objects) {
-        if(view.mode==="net") {
-          // The owner leaves the nets it stood under: those of the object as it was.
-          if(!edit.was || ctx.authority?.canReadItem && !ctx.authority.canReadItem(id,doc.id))continue;
-          for(const name of projection.projectOwner(doc,edit.was.item,ctx,{nets:true})) {
-            changedNets.add(name);
-            const members=cache.netMembers.get(name);
-            if(members?.delete(id) && !members.size)cache.netMembers.delete(name);
+    try {
+      if (useDelta) {
+        const projection=G.WaffleDesignQueryContext;
+        for (const [id,edit] of S.objects) {
+          if(view.mode==="net") {
+            // The owner leaves the nets it stood under: those of the object as it was.
+            if(!edit.was || ctx.authority?.canReadItem && !ctx.authority.canReadItem(id,doc.id))continue;
+            for(const name of projection.projectOwner(doc,edit.was.item,ctx,{nets:true})) {
+              changedNets.add(name);
+              const members=cache.netMembers.get(name);
+              if(members?.delete(id) && !members.size)cache.netMembers.delete(name);
+            }
+            continue;
           }
-          continue;
+          for (const key of ownedRows(cache,id))if(cache.rows.has(key))before.add(key);
+          remove(cache,id);
         }
-        for (const key of ownedRows(cache,id))if(cache.rows.has(key))before.add(key);
-        remove(cache,id);
       }
-    }
-    const items=useDelta ? S.items.values() : doc.items || [];
-    let scanned=0;
-    for (const item of items) {
-      itemRows(cache,view,doc,item,ctx,useDelta ? changedNets : null);
-      // Incremental edits are committed atomically before yielding.
-      if (!useDelta && (++scanned & 127)===0 && (o.signal?.aborted || now()>=end)) {
-        const bad=current(o);
-        if(bad || serial!==view.serial)return bad || issue("stale","A newer query replaced this projection.");
-        if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
-        await (o.yieldTask || yieldTask)();
-        const interrupted=current(o);
-        if(interrupted || serial!==view.serial)return interrupted || issue("stale","A newer query replaced this projection.");
-        end=now()+6;
-      }
-    }
-    if (view.mode==="net") {
-      for (const name of useDelta ? changedNets : cache.netMembers.keys()) {
-        const row=G.WaffleDesignQueryContext.netSubject(doc,name,o.instanceId);
-        if(useDelta) {
-          before.add(idOf(row));remove(cache,row.id);
-          if(!cache.netMembers.has(name))continue;
+      const items=useDelta ? S.items.values() : doc.items || [];
+      let scanned=0;
+      for (const item of items) {
+        itemRows(cache,view,doc,item,ctx,useDelta ? changedNets : null);
+        // Incremental edits are committed atomically before yielding.
+        if (!useDelta && (++scanned & 127)===0 && (o.signal?.aborted || now()>=end)) {
+          const bad=current(o);
+          if(bad || serial!==view.serial)return bad || issue("stale","A newer query replaced this projection.");
+          if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
+          await (o.yieldTask || yieldTask)();
+          const interrupted=current(o);
+          if(interrupted || serial!==view.serial)return interrupted || issue("stale","A newer query replaced this projection.");
+          end=now()+6;
         }
-        insert(cache,row,row.id);
       }
+      if (view.mode==="net") {
+        for (const name of useDelta ? changedNets : cache.netMembers.keys()) {
+          const row=G.WaffleDesignQueryContext.netSubject(doc,name,o.instanceId);
+          if(useDelta) {
+            before.add(idOf(row));remove(cache,row.id);
+            if(!cache.netMembers.has(name))continue;
+          }
+          insert(cache,row,row.id);
+        }
+      }
+    } catch (err) {
+      if (useDelta) view.cache = null;
+      throw err;
     }
     const currentRevision=()=>doc.items===signature[0] && doc.items?.length===signature[1] &&
       (seq==null || store.documentVersions(doc,project,true)?.seq===seq) && signature[3]===store?.libraryVersion?.();

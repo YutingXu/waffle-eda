@@ -408,12 +408,27 @@ globalThis.WaffleQueryComplete = (() => {
 
     const prevAutocomplete = input.getAttribute("aria-autocomplete");
     const prevControls = input.getAttribute("aria-controls");
+    const prevExpanded = input.getAttribute("aria-expanded");
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", listId);
+    input.setAttribute("aria-expanded", "false");
 
-    let offer = null, chosen = 0, composing = false, disposed = false, debounceTimer = 0;
+    let offer = null, chosen = 0, composing = false, disposed = false, debounceTimer = 0, tracking = false;
     const debounceMs = options.debounceMs ?? 80;
     const cancelDebounce = () => { if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = 0; } };
+    const win = doc.defaultView || G;
+    const onViewport = () => {
+      if (!offer || list.hidden) return;
+      if (!input.isConnected || (input.checkVisibility && !input.checkVisibility())) { dismiss(); return; }
+      positionFloating();
+    };
+    const trackViewport = on => {
+      if (!floating || on === tracking) return;
+      tracking = on;
+      const fn = on ? "addEventListener" : "removeEventListener";
+      doc[fn]("scroll", onViewport, true);
+      win[fn]?.("resize", onViewport);
+    };
 
     function positionFloating() {
       if (!floating) return;
@@ -421,26 +436,31 @@ globalThis.WaffleQueryComplete = (() => {
       else if (!list.isConnected) doc.body.append(list);
       const r = input.getBoundingClientRect?.();
       if (!r) return;
-      const vw = doc.documentElement?.clientWidth || G.innerWidth || 1200;
-      const vh = doc.documentElement?.clientHeight || G.innerHeight || 800;
+      const vw = doc.documentElement?.clientWidth || win.innerWidth || 1200;
+      const vh = doc.documentElement?.clientHeight || win.innerHeight || 800;
+      const safeTop = 8 + (parseFloat(win.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--window-caption-height")) || 0);
+      if (r.bottom < safeTop || r.top > vh) { dismiss(); return; }
       list.style.position = "fixed";
       list.style.minWidth = Math.min(340, Math.max(200, Math.round(r.width))) + "px";
       list.style.maxWidth = Math.min(440, Math.max(240, Math.round(vw - 16))) + "px";
-      const below = vh - r.bottom - 10, above = r.top - 12;
+      const below = vh - r.bottom - 10, above = r.top - safeTop - 4;
       const openBelow = 180 <= below || below >= above;
       list.style.maxHeight = Math.max(84, Math.min(220, Math.floor(openBelow ? below : above))) + "px";
       const lw = list.offsetWidth || 260, lh = list.offsetHeight || 160;
       const x = Math.max(8, Math.min(r.left, vw - lw - 8));
-      const y = openBelow ? r.bottom + 2 : Math.max(8, r.top - 2 - lh);
+      const y = openBelow ? r.bottom + 2 : Math.max(safeTop, r.top - 2 - lh);
       if (G.WaffleLayer?.at) G.WaffleLayer.at(list, Math.round(x), Math.round(y));
       else { list.style.left = Math.round(x) + "px"; list.style.top = Math.round(y) + "px"; }
+      trackViewport(true);
     }
 
     function paint() {
       if (disposed) return;
       const open = !!(offer && offer.options.length);
       list.hidden = !open;
+      input.setAttribute("aria-expanded", String(open));
       if (!open) {
+        trackViewport(false);
         list.replaceChildren();
         input.removeAttribute("aria-activedescendant");
         return;
@@ -556,6 +576,7 @@ globalThis.WaffleQueryComplete = (() => {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
+        cancelDebounce();
         refresh({explicit: true});
         return;
       }
@@ -591,6 +612,7 @@ globalThis.WaffleQueryComplete = (() => {
       if (disposed) return;
       disposed = true;
       cancelDebounce();
+      trackViewport(false);
       if (activeAttachments.get(input) === api) activeAttachments.delete(input);
       ac.abort();
       offer = null;
@@ -600,6 +622,8 @@ globalThis.WaffleQueryComplete = (() => {
       else input.removeAttribute("aria-autocomplete");
       if (prevControls != null) input.setAttribute("aria-controls", prevControls);
       else input.removeAttribute("aria-controls");
+      if (prevExpanded != null) input.setAttribute("aria-expanded", prevExpanded);
+      else input.removeAttribute("aria-expanded");
     }
 
     const api = Object.freeze({

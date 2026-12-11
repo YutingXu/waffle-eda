@@ -154,16 +154,17 @@ globalThis.WaffleQueryFilter = (() => {
     });
   }
 
-  // Small bounded LRU cache keyed by project -> Map<key, {result, itemsRefs}>.
+  // Small bounded LRU cache keyed by project -> Map<key, {result, defs}>.
   const filterCache = new WeakMap();
   function cacheStamp(project, rawDocs, opts) {
     const rev = opts.revision ?? G.WaffleNavHost?.revision?.() ?? null;
     const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
     let hasVersion = rev != null;
-    const parts = [rev ?? ""];
+    const parts = [rev ?? "", store?.libraryVersion?.() ?? (project.library?.length || 0),
+      project.signals?.signals?.length || 0, project.signals?.tags?.length || 0, project.rules?.list?.length || 0];
     for (const d of rawDocs) {
       const v = store?.documentVersions?.(d, project);
-      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.library); }
+      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.floor, v.outer, v.parameters, v.library); }
       else parts.push(d.id, d.items?.length ?? 0);
     }
     if (!hasVersion) return null;
@@ -204,7 +205,7 @@ globalThis.WaffleQueryFilter = (() => {
     if (cacheKey) {
       const bucket = filterCache.get(project);
       const hit = bucket?.get(cacheKey);
-      if (hit) return hit;
+      if (hit && hit.defs === opts.defs) return hit.result;
     }
 
     const storeCache = result => {
@@ -212,7 +213,7 @@ globalThis.WaffleQueryFilter = (() => {
       let bucket = filterCache.get(project);
       if (!bucket) filterCache.set(project, bucket = new Map());
       if (bucket.size >= 16) bucket.delete(bucket.keys().next().value);
-      bucket.set(cacheKey, result);
+      bucket.set(cacheKey, {result, defs: opts.defs});
       return result;
     };
 
@@ -228,12 +229,13 @@ globalThis.WaffleQueryFilter = (() => {
     let sawSubsOnly = false;
     let anySucceeded = false;
 
+    const effectiveRevision = opts.revision ?? G.WaffleNavHost?.revision?.() ?? undefined;
     for (const d of rawDocs) {
       if (!d || d.kind === "panel") continue;
       try {
         const res = Q.run(project, d, expr, {
           defs: opts.defs,
-          revision: opts.revision,
+          revision: effectiveRevision,
           timeLimit: opts.timeLimit ?? 80,
           onMatch(row) {
             if (row.sub) return;
@@ -351,7 +353,8 @@ globalThis.WaffleQueryFilter = (() => {
         return !!netName && nets.has(lower(netName));
       },
       matchesPin(partId, pin, netName) {
-        if (sawSubsOnly && partId && pin != null) return subKeys.has(partId + "/" + String(pin));
+        if (partId && pin != null && subKeys.has(partId + "/" + String(pin))) return true;
+        if (sawSubsOnly && !ids.size && !sawNetQuery) return false;
         if (partId && ids.has(partId)) return true;
         if (netName && nets.has(lower(netName))) return true;
         return false;

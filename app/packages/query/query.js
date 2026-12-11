@@ -585,7 +585,8 @@ globalThis.WaffleQuery = (() => {
     const count=ids.length+subs.length, truncated=result.diagnostic?.code==="budget" || count<(result.count ?? 0);
     const diagnostics=Array.isArray(result.diagnostic?.span)
       ? [{...result.diagnostic,span:X.originalSpan(lowered.map,result.diagnostic.span)}] : [];
-    return {ok:true,ids,subs,count,kind:prepared.plan.kind,truncated,source:lowered.scope.source,complete:result.complete && !truncated,
+    const fatal=result.diagnostic?.code && ["denied","stale","cancelled"].includes(result.diagnostic.code);
+    return {ok:!fatal,ids,subs,count,kind:prepared.plan.kind,truncated,source:lowered.scope.source,complete:result.complete && !truncated,
       diagnostics,hints:X.translateResult(prepared,lowered.map).hints, unknown:result.unknown || 0,visited:result.checked,
       suggestions:suggestionsOf(text,lowered.map,result.suggestions)};
   }

@@ -259,7 +259,7 @@ globalThis.WaffleSheetOverview = (() => {
       connections();
     }
     search.addEventListener("input", () => filter(true));
-    G.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => h.project?.(), onReady: () => filter(true), onAccept: () => filter(true)});
+    const disposeQF = G.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => h.project?.(), onReady: () => filter(true), onAccept: () => filter(true)});
     const turn = (step, from, other) => {
       page += step; connections();
       if (from.disabled) other.focus();
@@ -378,7 +378,7 @@ globalThis.WaffleSheetOverview = (() => {
       if (e.key === "Escape") {e.preventDefault(); V.hide(id);}
       e.stopPropagation();
     });
-    return () => {loadRequest?.abort(); cancelAnimationFrame(frame); resize.disconnect(); showing.disconnect(); change(); owner(); replace();};
+    return () => {disposeQF?.(); loadRequest?.abort(); cancelAnimationFrame(frame); resize.disconnect(); showing.disconnect(); change(); owner(); replace();};
   }
 
   function open(host) {

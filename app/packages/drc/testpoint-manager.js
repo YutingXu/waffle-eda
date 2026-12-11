@@ -380,7 +380,7 @@ globalThis.WaffleTestpointManager = (() => {
     }
 
     const offs = [host?.on?.("change", () => { if (d.isConnected) paint(); }), host?.on?.("replace", () => { if (d.isConnected) d.close(); })];
-    d.addEventListener("close", () => { disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
+    d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
     document.body.append(d); openDialog = d;
     if (G.WaffleShell?.openDialog) G.WaffleShell.openDialog(d, {actions: footer, initialFocus: searchInput, defaultAction: false});
     else { G.WaffleShell?.adoptDialog?.(d, {actions: footer, initialFocus: searchInput}); d.showModal(); }

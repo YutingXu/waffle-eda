@@ -1772,15 +1772,11 @@ globalThis.WaffleECO = (() => {
       return {all:ch.filter(c=>!c.ignored).length,conflicts:ch.filter(c=>c.conflict).length,board:ch.filter(c=>c.origin==="board"||c.origin==="schematic").length,
         off:ch.filter(c=>!c.selected&&!c.ignored).length,ignored:ch.filter(c=>c.ignored).length,problems:ch.filter(c=>{const r=st.get(c.id);return r&&(r.state==="failed"||r.held);}).length};
     };
-    let ecoQueryFilter = null, ecoQueryFilterSrc = null, ecoQueryFilterSnap = null, searchTimer = 0;
+    let searchTimer = 0;
     function getEcoFilter(){
       const raw = String(query || "").trim();
-      if (!raw) return null;
-      const snap = current || board();
-      if (ecoQueryFilterSrc === raw && ecoQueryFilterSnap === snap) return ecoQueryFilter;
-      ecoQueryFilterSrc = raw; ecoQueryFilterSnap = snap;
-      ecoQueryFilter = globalThis.WaffleQueryFilter?.looksLikeQuery?.(raw) ? globalThis.WaffleQueryFilter.compile(raw, proj(), board()) : null;
-      return ecoQueryFilter;
+      if (!raw || !globalThis.WaffleQueryFilter?.looksLikeQuery?.(raw)) return null;
+      return globalThis.WaffleQueryFilter.compile(raw, proj(), board(), {revision: H?.revision?.()});
     }
     function visible(c,st){
       if(filter==="all"&&c.ignored)return false;
@@ -1792,7 +1788,11 @@ globalThis.WaffleECO = (() => {
       if(query){
         const qf=getEcoFilter();
         if(qf&&(qf.mode==="query"||qf.mode==="error")){
-          const hit = (c.component && qf.matchesPart(c.component)) || (c.object && (qf.matchesPart(c.object) || qf.matchesNet(c.object))) || (c.net && qf.matchesNet(c.net));
+          const hit = (c.component && qf.matchesPart(c.component))
+            || (c.object && (qf.matchesPart(c.object) || qf.matchesNet(c.object)))
+            || (c.net && qf.matchesNet(c.net))
+            || (c.pin != null && qf.matchesPin(c.targetId, c.pin, c.after || c.before))
+            || ((c.action === "padNet" || c.action === "renameNet") && ((c.before && qf.matchesNet(c.before)) || (c.after && qf.matchesNet(c.after))));
           if(!hit)return false;
         } else {
           const q=query.toLowerCase(),hay=(sentence(c)+" "+(c.component||"")+" "+(c.object||"")+" "+(ACTION_LABEL[c.action]||"")+" "+kindName(kindOf(c))).toLowerCase();
@@ -2061,6 +2061,8 @@ globalThis.WaffleECO = (() => {
     let offChange=null,offDoc=null,offReplace=null;
     const cleanup=()=>{
       closed=true;planToken++;diffToken++;
+      clearTimeout(searchTimer);searchTimer=0;
+      disposeQF?.();
       offChange?.();offChange=null;
       offDoc?.();offDoc=null;
       offReplace?.();offReplace=null;
@@ -2137,7 +2139,7 @@ globalThis.WaffleECO = (() => {
     footer.append(footStart,footEnd);
     dialog.append(head,controls,staleBox,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
     document.body.append(dialog);
-    dialog.onclose=()=>{disposeQF?.();cleanup();dialog.remove();};
+    dialog.onclose=()=>{cleanup();dialog.remove();};
     globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
     dialog.showModal();compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.

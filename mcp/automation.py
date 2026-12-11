@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,11 @@ import confined_files
 
 def _encode_png(width, height, rgba_bytes):
     """Encode raw 8-bit RGBA bytes into a standard PNG byte string using stdlib zlib."""
+    if isinstance(width, bool) or isinstance(height, bool):
+        raise ValueError("PNG dimensions must be integers.")
     w, h = int(width), int(height)
+    if w < 1 or h < 1 or w > 4096 or h > 4096:
+        raise ValueError(f"PNG dimensions out of range: {w}x{h}.")
     stride = w * 4
     if len(rgba_bytes) != stride * h:
         raise ValueError(f"Expected {stride * h} RGBA bytes for {w}x{h} image, got {len(rgba_bytes)}.")
@@ -40,7 +45,7 @@ def _encode_png(width, height, rgba_bytes):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
+    idat = zlib.compress(raw, level=6)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 STRING = {"type": "string", "maxLength": 512}
@@ -1231,7 +1236,13 @@ class Automation:
         if name == "run_command":
             cmd = args.get("command")
             if isinstance(cmd, str) and cmd.startswith("butter."):
-                return True
+                entry = self.butter_catalog().get(cmd)
+                if not entry:
+                    return False
+                kind = entry[1]["kind"]
+                if kind == "read":
+                    return "source_sha256" not in args
+                return kind == "state" and not self.server.foreign_source and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
             from commands import read_commands
             return cmd in read_commands(self) and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         if name == "run_extension_command":
@@ -1370,7 +1381,7 @@ class Automation:
         runner = self.runner()
         if self.calculation_documents and op in ("erc", "check", "waive", "waivers", "release_plan", "release_run", "list_notebook"):
             modules = (*modules, "calculations")
-        if op in ("render", "export_pdf", "kicad", "altium", "output_job_plan", "release_run"):
+        if (op == "render" and (args or {}).get("format") != "png" and (args or {}).get("style") != "assembly") or op in ("export_pdf", "kicad", "altium", "output_job_plan", "release_run"):
             probe = ("notebook-output",)
             if op in ("output_job_plan", "release_run"):
                 probe += ("output-jobs",)
@@ -1432,9 +1443,10 @@ class Automation:
         runner = self.sync(**scope)
         self.check_source(args)
         is_pure_query_read = (
-            name == "query" and args.get("action", "search") in ("search", "count", "plan", "lint", "list", "get", "applicability")
-        ) or (
-            butter_binding is not None and butter_binding[0] == "query" and butter_binding[2] in ("read", "plan")
+            butter_binding is not None
+            and isinstance(butter_binding[0], dict)
+            and butter_binding[0].get("feature") == "query"
+            and butter_binding[2] in ("read", "plan")
         )
         try:
             if butter_binding is not None:
@@ -1581,7 +1593,8 @@ class Automation:
             fields = row.get("fields")
             if isinstance(fields, dict):
                 row["fields"] = {k: {"magnitude": float("%.12g" % v["magnitude"]), "unit": v.get("unit", "")}
-                                 if isinstance(v, dict) and isinstance(v.get("magnitude"), (int, float)) else v for k, v in fields.items()}
+                                 if isinstance(v, dict) and isinstance(v.get("magnitude"), (int, float))
+                                 and not isinstance(v["magnitude"], bool) and math.isfinite(v["magnitude"]) else v for k, v in fields.items()}
         return result
 
     def call_step(self, name, args):
@@ -2686,10 +2699,13 @@ class Automation:
     def tool_render(self, a):
         fmt = a.get("format", "svg")
         inline = bool(a.get("inline", False))
-        modules = ("canvas", "raster-canvas", "fab-outputs") if fmt == "png" else ("canvas", "svg-canvas", "fab-outputs")
+        if a.get("style") == "assembly":
+            modules = ("fab-outputs",)
+        else:
+            modules = ("canvas", "raster-canvas", "fab-outputs") if fmt == "png" else ("canvas", "svg-canvas", "fab-outputs")
         head, body = self.js("render", {k: v for k, v in a.items() if k not in ("output_dir", "inline")}, modules=modules)
         if head.get("raw_rgba_base64"):
-            rgba = base64.b64decode(body)
+            rgba = base64.b64decode(body, validate=True)
             data = _encode_png(head["width"], head["height"], rgba)
         else:
             data = body.encode("utf-8", "replace")

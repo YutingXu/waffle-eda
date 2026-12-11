@@ -41,7 +41,14 @@ globalThis.WaffleQueryFields=(()=>{
   }
   function authorized(c,id) {
     const fields=c.allowedFields;
-    return !fields || (typeof fields.has==="function"?fields.has(id):Array.isArray(fields) && fields.includes(id));
+    if(!fields)return true;
+    const lk=lower(id);
+    if(typeof fields.has==="function") {
+      if(fields.has(id) || fields.has(lk))return true;
+      for(const f of fields)if(lower(f)===lk)return true;
+      return false;
+    }
+    return Array.isArray(fields) && fields.some(f=>f===id || lower(f)===lk);
   }
   function typed(row,unit,source,owner) {
     const info=unitInfo(unit);
@@ -50,9 +57,10 @@ globalThis.WaffleQueryFields=(()=>{
   }
   const defParamCache=new WeakMap();
   let declareVersion=0;
-  function indexDefinitions(defs) {
+  function indexDefinitions(project,defs) {
     if(!Array.isArray(defs) || !defs.length)return null;
-    const libVer=G.WaffleUndoStore?.libraryVersion?.();
+    const canCache=!!project && defs===project.library && G.WaffleUndoStore?.root?.()===project;
+    const libVer=canCache ? G.WaffleUndoStore.libraryVersion?.() : null;
     if(libVer!=null) {
       const cached=defParamCache.get(defs);
       if(cached && cached.len===defs.length && cached.libVer===libVer && cached.decVer===declareVersion)return cached.data;
@@ -96,7 +104,7 @@ globalThis.WaffleQueryFields=(()=>{
     if(def)take(def.parameters,"library",{definitionId:def.id});
     // Callers can supply their already authorized library slice for mixed catalogs.
     if(!def && Array.isArray(c.definitions)) {
-      const idx=c._defIndex || indexDefinitions(c.definitions);
+      const idx=c._defIndex || indexDefinitions(project,c.definitions);
       if(idx) {
         if(c.parameterId) {
           const hit=idx.byId.get(c.parameterId);
@@ -129,7 +137,7 @@ globalThis.WaffleQueryFields=(()=>{
     for(const f of catalogue.values())if(!kind || kind==="object" || !f.kinds || f.kinds.some(k=>lower(k)===kind))ids.add(f.id);
     for(const source of [c.item?.parameters,c.definition?.parameters,project?.parameters])
       for(const r of parameters(source))ids.add(r.name);
-    const _defIndex=Array.isArray(c.definitions) ? indexDefinitions(c.definitions) : null;
+    const _defIndex=Array.isArray(c.definitions) ? indexDefinitions(project,c.definitions) : null;
     if(_defIndex)for(const n of _defIndex.names)ids.add(n);
     const descCtx=_defIndex ? {...c,_defIndex} : c;
     return [...ids].filter(id=>authorized(c,id) && (!p || lower(id).startsWith(p))).map(field=>describe(project,{...descCtx,field}));

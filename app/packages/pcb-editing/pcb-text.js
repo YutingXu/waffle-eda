@@ -542,7 +542,7 @@ globalThis.WafflePCBText = (() => {
   let itemCache = new WeakMap();
   const projectViews = new WeakMap();
   const hasProjectText = item => typeof item?.text === "string" && /(?:^|[\s'"(\[{,;:=])\.[A-Za-z_]/.test(item.text);
-  const hasInlineField = item => typeof item?.text === "string" && item.text.includes(".") && /[A-Za-z0-9_]\.[A-Za-z_]/.test(item.text);
+  const hasInlineField = item => typeof item?.text === "string" && item.text.includes(".") && /(?:[A-Za-z0-9_]|["'])\.[A-Za-z_]/.test(item.text);
   const hasDynamicText = item => hasProjectText(item) || hasInlineField(item);
   // Only the display value changes. An inherited source box still belongs to the
   // expression it was saved with, not to an edited parameter value.
@@ -552,10 +552,11 @@ globalThis.WafflePCBText = (() => {
     const inlineField = !!globalThis.WaffleNoteFields?.resolveInlineText && hasInlineField(item);
     if (!projText && !inlineField) return item;
     // Inline fields (C1.Value) depend on part items, library, and other sheets, not just project.parameters.
-    let cacheKey = revision;
+    const hasNF = !!globalThis.WaffleNoteFields?.resolveInlineText;
+    let cacheKey = revision != null ? `${revision}:${hasNF ? 1 : 0}` : null;
     if (inlineField) {
       const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, project);
-      cacheKey = v ? `${v.items}:${v.others}:${v.library}:${v.parameters}:${v.project}` : null;
+      cacheKey = v ? `${v.items}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
     }
     const prior=projectViews.get(item);
     if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;

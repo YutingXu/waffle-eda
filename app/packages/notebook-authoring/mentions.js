@@ -519,6 +519,7 @@ globalThis.WaffleMentions = (() => {
     const resolveProject = () => typeof opts.project === "function" ? opts.project() : (opts.project || opts.host?.project?.() || G.WaffleNavHost?.project?.());
     const resolveDoc = () => typeof opts.doc === "function" ? opts.doc() : (opts.doc || opts.host?.doc?.() || G.WaffleNavHost?.doc?.());
 
+    const win = doc.defaultView || G;
     const onViewport = () => {
       if (list.hidden) return;
       if (!el.isConnected || (el.checkVisibility && !el.checkVisibility())) { hide(); return; }
@@ -529,7 +530,7 @@ globalThis.WaffleMentions = (() => {
       tracking = on;
       const fn = on ? "addEventListener" : "removeEventListener";
       doc[fn]("scroll", onViewport, true);
-      G[fn]?.("resize", onViewport);
+      win[fn]?.("resize", onViewport);
     };
 
     function hide() {
@@ -549,9 +550,9 @@ globalThis.WaffleMentions = (() => {
       else if (!list.isConnected) doc.body.append(list);
       const r = el.getBoundingClientRect?.();
       if (!r) return;
-      const vw = doc.documentElement?.clientWidth || G.innerWidth || 1200;
-      const vh = doc.documentElement?.clientHeight || G.innerHeight || 800;
-      const safeTop = 8 + (parseFloat(G.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--window-caption-height")) || 0);
+      const vw = doc.documentElement?.clientWidth || win.innerWidth || 1200;
+      const vh = doc.documentElement?.clientHeight || win.innerHeight || 800;
+      const safeTop = 8 + (parseFloat(win.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--window-caption-height")) || 0);
       if (r.bottom < safeTop || r.top > vh) { hide(); return; }
       list.style.minWidth = Math.min(260, Math.max(180, Math.round(r.width))) + "px";
       const below = vh - r.bottom - 10, above = r.top - safeTop - 4;
@@ -588,7 +589,7 @@ globalThis.WaffleMentions = (() => {
       if (typeof el.setSelectionRange === "function") el.setSelectionRange(caret, caret);
       hide();
       picking = true;
-      try { el.dispatchEvent(new Event("input", {bubbles: true})); }
+      try { const EventCtor = win.Event || Event; el.dispatchEvent(new EventCtor("input", {bubbles: true})); }
       finally { picking = false; }
       opts.onPick?.(row, el);
     }
@@ -677,6 +678,7 @@ globalThis.WaffleMentions = (() => {
     el.addEventListener("compositionend", onCompEnd);
     el.addEventListener("keydown", onKeyDown, true);
     el.addEventListener("blur", onBlur);
+    if (el.value && el.value.includes(".")) updateLint();
 
     const destroy = () => {
       if (disposed) return;
@@ -691,6 +693,8 @@ globalThis.WaffleMentions = (() => {
       el.removeAttribute("aria-autocomplete");
       el.removeAttribute("aria-controls");
       el.removeAttribute("aria-expanded");
+      delete el.dataset.fieldLint;
+      if (baseTitle == null) el.removeAttribute("title"); else el.title = baseTitle;
     };
     destroy.close = hide;
     destroy.sync = () => { hide(); updateLint(); };

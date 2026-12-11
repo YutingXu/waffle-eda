@@ -92,7 +92,8 @@ globalThis.WaffleDesignQuery = (() => {
     const parsed = parse(record.source);
     if (!parsed.ok) return {...parsed,hints:[]};
     const ctx = supplied.__nativeContext ? supplied : scopeContext(supplied);
-    const ver=ctx.store?.documentVersions?.(ctx.doc,ctx.project);
+    const activeStore=ctx.store || (G.WaffleUndoStore?.root?.()===ctx.project ? G.WaffleUndoStore : null);
+    const ver=activeStore?.documentVersions?.(ctx.doc,ctx.project);
     const seq=ver?.seq;
     const revision=typeof ctx.getRevision==="function" ? ctx.getRevision() : ctx.revision;
     const reusable=!ctx.customProviders && (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
@@ -100,17 +101,18 @@ globalThis.WaffleDesignQuery = (() => {
       !supplied.defs && !supplied.definitions && !supplied.store && !ctx.signal && !ctx.authority;
     let plans,cacheKey;
     if(reusable && (supplied.__nativeContext || ownerReusable)) {
+      const verTuple=ver ? [seq,ver.floor,ver.library,ver.outer,ver.parameters,ver.project,ver.others,
+        ctx.derivedNets ? activeStore?.hierarchyVersion?.(ctx.project) : undefined] : [seq];
       if(supplied.__nativeContext) {
         plans=plansByContext.get(ctx);
         if(!plans)plansByContext.set(ctx,plans=new Map());
-        cacheKey=JSON.stringify([record,revision,seq,ctx.schemaRevision,ctx.authority?.version]);
+        cacheKey=JSON.stringify([record,revision,verTuple,ctx.schemaRevision,ctx.authority?.version]);
       } else {
         let byDoc=plansByOwner.get(ctx.project);
         if(!byDoc)plansByOwner.set(ctx.project,byDoc=new WeakMap());
         plans=byDoc.get(ctx.doc);
         if(!plans)byDoc.set(ctx.doc,plans=new Map());
-        cacheKey=JSON.stringify([record,revision,seq,ver?.library,ver?.outer,ver?.parameters,ver?.project,
-          ctx.schemaRevision,ctx.domain,ctx.instanceId || "",ctx.definitionId || "",!!supplied.allowUnknown]);
+        cacheKey=JSON.stringify([record,revision,verTuple,ctx.schemaRevision,ctx.domain,ctx.instanceId || "",ctx.definitionId || "",!!supplied.allowUnknown]);
       }
       const hit=plans.get(cacheKey);
       if(hit && (!ownerReusable || hit.library===ctx.project.library) && hit.result.plan.authorized())return hit.result;
@@ -429,7 +431,12 @@ globalThis.WaffleDesignQuery = (() => {
           const bindings=(record.bindings || []).map(binding=>binding.span[0]>=b ?
             {...binding,span:binding.span.map(offset=>offset+delta)} : binding);
           const source=record.source.slice(0,a)+quoted+record.source.slice(b);
-          alternatives.set(key,compile(R.create(source,bindings),ctx).plan);
+          if(source.length>R.sourceLimit)return false;
+          try {
+            alternatives.set(key,compile(R.create(source,bindings),ctx).plan);
+          } catch {
+            alternatives.set(key,null);
+          }
         }
         return alternatives.get(key)?.matches(row)===true;
       };

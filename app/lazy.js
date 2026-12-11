@@ -1473,6 +1473,7 @@ globalThis.WaffleLazy = (() => {
   }
   function queryFilter(input, opts = {}) {
     if (!input) return () => {};
+    input.dataset.queryFilter = "pending";
     let handle = null, disposed = false, loading = false;
     const mount = () => {
       if (disposed || handle) return;
@@ -1489,7 +1490,12 @@ globalThis.WaffleLazy = (() => {
     const onFocus = () => mount();
     if (globalThis.WaffleQueryFilter?.attach || input.value) mount();
     else input.addEventListener("focus", onFocus, {once: true});
-    return () => { disposed = true; input.removeEventListener("focus", onFocus); handle?.dispose?.(); };
+    return () => {
+      disposed = true;
+      input.removeEventListener("focus", onFocus);
+      handle?.dispose?.();
+      delete input.dataset.queryFilter;
+    };
   }
   return Object.freeze({need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});

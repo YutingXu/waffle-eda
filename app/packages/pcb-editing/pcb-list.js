@@ -275,7 +275,7 @@ globalThis.WafflePCBList = (() => {
       docs: d.kind === "schematic" && state.scope === "all-sheets" && proj ? proj.documents : [d]
     }) : null;
     if (qf && (qf.mode === "query" || qf.mode === "error")) {
-      list = base.filter(r => qf.matchesItem({id: r.id, ref: r.cells.name, net: r.cells.net || r.cells.schNet, kind: r.kind}));
+      list = base.filter(r => r.kind === "part" ? qf.matchesPart(r.item || r.cells.name) : qf.matchesItem(r.item || {id: r.id, ref: r.cells.name, net: r.cells.net || r.cells.schNet, kind: r.kind}));
     } else {
       const q = rawQ.toLowerCase();
       list = q ? base.filter(r => {

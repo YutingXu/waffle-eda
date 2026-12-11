@@ -312,6 +312,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const queryStr = ui.search.value;
     const isDesignQuery = !!globalThis.WaffleQueryFilter?.looksLikeQuery?.(queryStr);
     if (usesWorker() && !isDesignQuery) return refreshWorker(keepActive);
+    if (viewRequest) { viewRequest.abort(); viewRequest = null; }
     if (!current || dirty) compute();
     if (!current) return;
     filteredQuery = queryStr;

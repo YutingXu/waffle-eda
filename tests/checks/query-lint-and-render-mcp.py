@@ -123,9 +123,19 @@ def main():
                 asm_err = mcp.call_raw("render", {"document_id": "analog", "style": "assembly", "format": "png", "inline": True})
                 assert asm_err.get("isError") is True, asm_err
 
-                # render with inverted region fails cleanly (DoS guard)
+                # render with inverted or extreme overflow region fails cleanly (DoS guard)
                 inv_err = mcp.call_raw("render", {"document_id": "analog", "region": [10, 10, 0, 0], "format": "png", "inline": True})
                 assert inv_err.get("isError") is True, inv_err
+                ovf_err = mcp.call_raw("render", {"document_id": "analog", "region": [-1e308, -1e308, 1e308, 1e308], "format": "png", "inline": True})
+                assert ovf_err.get("isError") is True, ovf_err
+
+                # render schematic document as inline PNG (exercises sch-objects arcTo/roundRect & text)
+                sch_docs = [d for d in mcp.tool("list_documents")["documents"] if d["kind"] == "schematic"]
+                if sch_docs:
+                    sch_res = mcp.call_raw("render", {"document_id": sch_docs[0]["id"], "format": "png", "inline": True, "width": 320})
+                    assert not sch_res.get("isError") and len(sch_res["content"]) == 2, sch_res
+                    sw, sh, _ = parse_png(base64.b64decode(sch_res["content"][1]["data"]))
+                    assert sw == 320 and sh > 16, (sw, sh)
 
                 # render(side="Bottom", format="png", inline=True) draws flipped view
                 bot_res = mcp.call_raw("render", {"document_id": "analog", "side": "Bottom", "format": "png", "inline": True, "width": 400})
@@ -133,11 +143,13 @@ def main():
                 assert bot_res["content"][1]["data"] != content[1]["data"], "Bottom render should differ from Top render"
 
                 if flags == ("--read-only",):
-                    # --read-only forbids non-inline render or output_dir
+                    # --read-only forbids non-inline render, output_dir, and butter write commands
                     ro_err = mcp.call_raw("render", {"document_id": "analog", "format": "png", "inline": False})
                     assert ro_err.get("isError") is True, ro_err
                     ro_dir_err = mcp.call_raw("render", {"document_id": "analog", "format": "png", "inline": True, "output_dir": "out"})
                     assert ro_dir_err.get("isError") is True, ro_dir_err
+                    ro_save_err = mcp.call_raw("query", {"action": "save_query", "name": "RoTest", "query": "track"})
+                    assert ro_save_err.get("isError") is True, ro_save_err
                 else:
                     # Non-inline PNG writes file to disk
                     file_res = mcp.tool("render", {"document_id": "analog", "format": "png", "width": 320})

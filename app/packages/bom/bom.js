@@ -1055,7 +1055,7 @@ globalThis.WaffleBOM = (() => {
     const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "ui-count bom-opt-count"); optCount.dataset.tone = "accent";
     optButton.append(optLabel, optCount); optButton.hidden = !O;
     tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), WaffleUI.searchField(search), dnpToggle, dnpHelp, optButton);
-    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: live, onReady: () => refilter(), onAccept: () => { search.dispatchEvent(new Event("input", {bubbles: true})); }});
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: live, onReady: () => refilter()});
 
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     table.append(colgroup, thead, tbody); table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Bill of materials lines");
@@ -2233,7 +2233,7 @@ globalThis.WaffleBOM = (() => {
       status.textContent = "";
       applyFilter();
     };
-    search.onkeydown = e => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); gridWrap.focus(); } };
+    search.onkeydown = e => { if (!e.defaultPrevented && (e.key === "ArrowDown" || e.key === "Enter")) { e.preventDefault(); gridWrap.focus(); } };
     format.onchange = () => { state.format = format.value; remember(); };
     titleCheck.onchange = () => { state.titleBlock = titleCheck.checked; remember(); };
     const offQueryPrefs = globalThis.WafflePrefs?.on("butter.query", () => { if (d.open) applyFilter(); });

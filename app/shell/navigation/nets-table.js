@@ -25,7 +25,9 @@ globalThis.WaffleNetsTable = (() => {
     const request = schematicRequest = {controller:new AbortController(), promise:null};
     const current = () => schematicRequest === request && !panel.hidden && host.doc() === d &&
       host.project() === project && host.revision() === revision && C.paletteInstance(host, d.id) === instanceId;
-    request.promise = globalThis.WaffleDesignWorker.run(host, "schematic-nets", {docId:d.id, instanceId, filter:{...state}},
+    const isDesignQuery = !!globalThis.WaffleQueryFilter?.looksLikeQuery?.(state.query);
+    const workerFilter = isDesignQuery ? {...state, query: ""} : {...state};
+    request.promise = globalThis.WaffleDesignWorker.run(host, "schematic-nets", {docId:d.id, instanceId, filter:workerFilter},
       {signal:request.controller.signal, isCurrent:current}).then(result => {
       if (!current()) return;
       schematicRequest = null;

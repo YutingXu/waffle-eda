@@ -361,4 +361,58 @@ test("WaffleQueryLint: zero false positives on SMD holeDiameter=0, near 0mm, mul
   assert.ok(!/Choose an object kind/i.test(badClassic.issues[0].message), JSON.stringify(badClassic.issues));
 });
 
+test("WaffleRasterCanvas: arcTo corner sweep, bowtie & 5-pt clip, dotted dashes, invalid hex & dimension guards", () => {
+  load("app/shared/encoding-crypto/base64.js");
+  load("app/shared/geometry-graphics/stroke-font.js");
+  load("mcp/raster-canvas.js");
+  const R = globalThis.WaffleRasterCanvas;
+  const px = (r, x, y) => {
+    const i = (y * r.width + x) * 4;
+    const b = r.rgba();
+    return [b[i], b[i + 1], b[i + 2], b[i + 3]];
+  };
+
+  // 1. arcTo draws the 90° outer rounded corner, NOT a 270° interior loop
+  const r1 = R.create(100, 100, "#000000");
+  r1.ctx.strokeStyle = "#00ff00";
+  r1.ctx.lineWidth = 2;
+  r1.ctx.beginPath();
+  r1.ctx.moveTo(20, 10);
+  r1.ctx.arcTo(90, 10, 90, 90, 10);
+  r1.ctx.stroke();
+  assert.strictEqual(px(r1, 87, 13)[1], 255, "arcTo corner midpoint must be lit");
+  assert.strictEqual(px(r1, 70, 20)[1], 0, "arcTo must not draw an inverted 270° interior loop");
+
+  // 2. Self-intersecting 4-pt bowtie clip must NOT trigger axis-aligned rect fast path
+  const r2 = R.create(30, 30, "#000000");
+  r2.ctx.save();
+  r2.ctx.beginPath();
+  r2.ctx.moveTo(0, 0); r2.ctx.lineTo(20, 20); r2.ctx.lineTo(20, 0); r2.ctx.lineTo(0, 20);
+  r2.ctx.closePath();
+  r2.ctx.clip();
+  r2.ctx.fillStyle = "#ff0000";
+  r2.ctx.fillRect(0, 0, 30, 30);
+  r2.ctx.restore();
+  assert.strictEqual(px(r2, 10, 2)[0], 0, "outside bowtie clip must stay unlit");
+
+  // 3. Zero-length round-cap dot dashes draw the initial dot
+  const r3 = R.create(40, 20, "#000000");
+  r3.ctx.strokeStyle = "#ffffff";
+  r3.ctx.lineWidth = 2;
+  r3.ctx.lineCap = "round";
+  r3.ctx.setLineDash([0, 6]);
+  r3.ctx.beginPath();
+  r3.ctx.moveTo(2, 10); r3.ctx.lineTo(30, 10);
+  r3.ctx.stroke();
+  assert.strictEqual(px(r3, 2, 10)[0], 255, "zero-length dash dot at start must be drawn");
+
+  // 4. Invalid hex falls back to neutral gray [128,128,128,255], not black
+  assert.deepStrictEqual(R.parseColor("#xyz"), [128, 128, 128, 255]);
+
+  // 5. Dimension bounds reject NaN / 0 / > 4096
+  assert.throws(() => R.create(NaN, 100), RangeError);
+  assert.throws(() => R.create(0, 100), RangeError);
+  assert.throws(() => R.create(5000, 100), RangeError);
+});
+
 console.log("All " + passed + " tests passed.");

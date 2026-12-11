@@ -103,14 +103,16 @@ globalThis.WaffleQueryService = (() => {
     if (!documents) contexts.set(project,documents = new WeakMap());
     let entries = documents.get(doc);
     if (!entries) documents.set(doc,entries = []);
-    const seq = store?.documentVersions?.(doc,project)?.seq;
+    const ver = store?.documentVersions?.(doc,project);
+    const seq = ver?.seq, floor = ver?.floor, outer = ver?.outer, params = ver?.parameters, proj = ver?.project, others = ver?.others;
     const library = store?.libraryVersion?.();
-    const match = entries.find(e => e.revision === revision && e.seq === seq && e.library === library &&
+    const match = entries.find(e => e.revision === revision && e.seq === seq && e.floor === floor && e.outer === outer &&
+      e.params === params && e.proj === proj && e.others === others && e.library === library &&
       e.authority === authority && e.stamp === stamp(authority) && e.occurrence === occurrence);
     if (match) return match.context;
     const context = make();
     if (entries.length >= 8) entries.shift();
-    entries.push({context,revision,seq,library,authority,stamp:stamp(authority),occurrence});
+    entries.push({context,revision,seq,floor,outer,params,proj,others,library,authority,stamp:stamp(authority),occurrence});
     return context;
   }
   function privateDependency(compiled, options, fields,doc) {

@@ -102,6 +102,14 @@ globalThis.WaffleQueryLint = (() => {
 
   // Cached per-project lazy entity index (keyed by project + doc/authority scope + revision/store stamp).
   const projectEntityCache = new WeakMap();
+  const authorityIds = new WeakMap();
+  let nextAuthorityId = 1;
+  function authorityKey(auth) {
+    if (!auth) return "";
+    let id = authorityIds.get(auth);
+    if (!id) authorityIds.set(auth, id = nextAuthorityId++);
+    return id + ":" + (auth.version ?? auth.revision ?? "");
+  }
 
   function canReadDocAuth(authority, docId) {
     if (!authority) return true;
@@ -137,7 +145,6 @@ globalThis.WaffleQueryLint = (() => {
       project.signals?.signals?.length || 0,
       project.signals?.tags?.length || 0,
       project.rules?.list?.length || 0,
-      opts.authority ? (opts.authority.version ?? opts.authority.revision ?? "auth") : "",
     );
     return parts.join("|");
   }
@@ -241,9 +248,12 @@ globalThis.WaffleQueryLint = (() => {
         bucket = {stamp, families: new Map()};
         projectEntityCache.set(project, bucket);
       }
-      const cacheKey = (doc?.id || "") + "\0" + key;
+      const authKey = authorityKey(opts.authority);
+      const allowedKey = opts.allowedDocumentIds ? [...opts.allowedDocumentIds].sort().join(",") : "";
+      const cacheKey = authKey + "\0" + allowedKey + "\0" + (doc?.id || "") + "\0" + key;
       let hit = bucket.families.get(cacheKey);
       if (!hit) {
+        if (bucket.families.size >= 64) bucket.families.delete(bucket.families.keys().next().value);
         hit = buildFamily(project, docs, doc, key, opts);
         bucket.families.set(cacheKey, hit);
       }
@@ -711,7 +721,8 @@ globalThis.WaffleQueryLint = (() => {
       if (/^net\s+/i.test(head)) {
         const sigName = parsed.signal ?? head.slice(4);
         const sigs = project.signals?.signals || [];
-        const sigMatch = sigs.find(s => s.id === sigName || lower(s.name) === lower(sigName));
+        const ln = lower(sigName);
+        const sigMatch = sigs.find(s => s.id === sigName || lower(s.name) === ln || s.legs?.some(l => l.nets?.some(v => lower(v) === ln)));
         if (sigMatch) {
           const avail = NF.ownerFields ? NF.ownerFields(project, doc, head, opts) : ["voltage", "Name"];
           const sug = suggestName(field, avail);
@@ -754,7 +765,7 @@ globalThis.WaffleQueryLint = (() => {
           code: "unknown-target",
           message: "Unknown component or reference \"" + head + "\"." + (sug.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""),
           span,
-          ...(sug.length ? {suggestions: sug.map(s => s + "." + (field || "Value"))} : {}),
+          ...(sug.length ? {suggestions: sug.map(s => (parsed.sheet ? parsed.sheet + "::" : "") + s + "." + (field || "Value"))} : {}),
         });
       }
     }

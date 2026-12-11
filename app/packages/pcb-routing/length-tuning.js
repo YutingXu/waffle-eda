@@ -3539,7 +3539,7 @@ globalThis.WaffleLength = (() => {
     const defs = ctx.defs;
     const d = el("dialog", null, "ui-dialog work-dialog length-dialog"); d.setAttribute("aria-label", "Length tuning");
     const opener = document.activeElement;
-    d.onclose = () => { disposeQF?.(); d.remove(); (opener?.getClientRects?.().length && opener !== document.body ? opener : globalThis.WaffleNavHost?.canvas?.())?.focus?.(); };
+    d.onclose = () => { clearTimeout(searchTimer); disposeQF?.(); d.remove(); (opener?.getClientRects?.().length && opener !== document.body ? opener : globalThis.WaffleNavHost?.canvas?.())?.focus?.(); };
     const head = el("div", null, "length-head"); head.append(el("h2", "Matched lengths", "ui-dialog-title"));
     const summary = el("p", null, "length-summary"); summary.setAttribute("role", "status");
     const tools = el("div", null, "length-tools");
