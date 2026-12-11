@@ -1547,7 +1547,7 @@ globalThis.WaffleECO = (() => {
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(WaffleUI.searchField(search),chips);
-    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {project: proj, doc: board, onReady: () => render(), onAccept: () => { query = search.value.trim(); render(); }});
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {project: proj, doc: () => board(), onReady: () => render(), onAccept: () => { query = search.value.trim(); render(); }});
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const staleBox=node("div",null,"ui-notice eco-stale");staleBox.dataset.tone="info";staleBox.hidden=true;
     const staleDot=node("span",null,"ui-dot");staleDot.dataset.tone="info";staleDot.setAttribute("aria-hidden","true");
@@ -1723,7 +1723,6 @@ globalThis.WaffleECO = (() => {
     globalThis.WaffleUI?.orderActions?.(footEnd);
     const memo=()=>loadMemo(memoKey(boardId,direction)),saveMemoNow=()=>saveMemo(memoKey(boardId,direction),memo());
     async function compare(){
-      ecoQueryFilterSrc=null;
       scope=source.value;boardId=target.value;direction=dir.value;
       stale=false;staleBox.hidden=true;
       const key=JSON.stringify([scope,boardId,direction]),token=++planToken;

@@ -301,6 +301,15 @@ test("WaffleDesignQuery: reference equality index/perms, displayKey like, revers
   assert.strictEqual(denied.ok, false);
   assert.strictEqual(denied.diagnostics[0].code, "denied");
 
+  // allowedFields allowlist is case-insensitive, matching WaffleQueryFields.authorized
+  assert.strictEqual(globalThis.WaffleDesignQuery.compile("track where width = 0.25 mm", {
+    project, doc: pcb, defs, authority: {allowedFields: new Set(["Width"])}
+  }).ok, true);
+  assert.strictEqual(globalThis.WaffleDesignQueryContext.fieldAllowed({allowedFields: ["HOLEDiameter"]}, "holeDiameter"), true);
+  assert.strictEqual(globalThis.WaffleDesignQuery.compile('track where signal = "SIG1"', {
+    project, doc: pcb, defs, authority: {allowedFields: new Set(["Net", "Signal"])}
+  }).ok, true);
+
   // Reference 'like' resolves displayKey for net, layer, component
   const likeNet = globalThis.WaffleQuery.run(project, pcb, 'track where net like "V*"', {defs});
   assert.deepStrictEqual(likeNet.ids, ["t-1"]);
@@ -415,4 +424,32 @@ test("WaffleRasterCanvas: arcTo corner sweep, bowtie & 5-pt clip, dotted dashes,
   assert.throws(() => R.create(5000, 100), RangeError);
 });
 
-console.log("All " + passed + " tests passed.");
+globalThis.__testDone = (async () => {
+  load("app/packages/query/design-query-worker.js");
+  const W = globalThis.WaffleDesignQueryWorker;
+  const project = sampleProject(), sch = project.documents[0], pcb = project.documents[1];
+
+  // Warms only the requested PCB document's part + net partitions
+  const res = await W.run("query-warm", {documentId: pcb.id}, {project, generation: 1});
+  assert.strictEqual(res.documentId, pcb.id);
+  assert.deepStrictEqual(res.warmed, ["part", "net"]);
+
+  // Warms a schematic sheet cleanly too
+  const schRes = await W.run("query-warm", {documentId: sch.id}, {project, generation: 1});
+  assert.strictEqual(schRes.documentId, sch.id);
+  assert.deepStrictEqual(schRes.warmed, ["part", "net"]);
+
+  // Aborted signal rejects with AbortError so client never caches a cancelled warm
+  const ac = new AbortController();
+  ac.abort();
+  let errName = null;
+  try {
+    await W.run("query-warm", {documentId: pcb.id}, {project, generation: 1, signal: ac.signal});
+  } catch (e) {
+    errName = e?.name;
+  }
+  assert.strictEqual(errName, "AbortError");
+  passed++;
+  console.log("  PASS WaffleDesignQueryWorker: query-warm per-document part+net & abort cancellation");
+  console.log("All " + passed + " tests passed.");
+})().catch(e => { console.error(e); process.exitCode = 1; });

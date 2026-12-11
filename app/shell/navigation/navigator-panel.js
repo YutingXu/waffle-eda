@@ -313,6 +313,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const isDesignQuery = !!globalThis.WaffleQueryFilter?.looksLikeQuery?.(queryStr);
     if (usesWorker() && !isDesignQuery) return refreshWorker(keepActive);
     if (viewRequest) { viewRequest.abort(); viewRequest = null; }
+    workerFirstMatch = undefined;
     if (!current || dirty) compute();
     if (!current) return;
     filteredQuery = queryStr;
@@ -594,8 +595,9 @@ globalThis.WaffleNavigatorPanel = (() => {
     const tools = el("div", null, "navp-tools");
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Search components, nets, pins, ports, frames"; search.setAttribute("aria-label", "Search the Navigator");
     const filter = () => {pendingProbe = probeRequest = null; ui.scroller.scrollTop = 0; refresh(false);};
+    const usesWorkerActive = () => usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "");
     const firstResult = () => {
-      const i = usesWorker() ? workerFirstMatch : rows.findIndex(x => x?.depth > 0);
+      const i = usesWorkerActive() ? workerFirstMatch : rows.findIndex(x => x?.depth > 0);
       if (i < 0 || i == null) return;
       choose(i);
       if (rows[i]) probe(rows[i]);
@@ -676,7 +678,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     document.body.classList.remove("hide-left");
     globalThis.WaffleNavCommon?.setChecked("navigator-panel", on);
     if (on) {
-      if (usesWorker()) {dirty = true; refreshWorker(true, true);}
+      if (usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "")) {dirty = true; refreshWorker(true, true);}
       else {compute(); refresh(); host.info("Navigator: " + (current.parts.length) + " components, " + current.nets.length + " nets");}
       ui.scroller.focus({preventScroll:true});
     }
@@ -689,7 +691,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const run = () => {
       cancelRefresh = null;
       if (panel.hidden || !dirty) return;
-      if (usesWorker()) {refreshWorker(true); return;}
+      if (usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "")) {refreshWorker(true); return;}
       if (host.drag?.()?.before || (phase === "rules" && !canRefreshAfterFrame())) {scheduleRefresh("idle"); return;}
       // The undo recorder may be queued separately. Certify this generation once
       // here so Navigator and the live check can share the compiled result.
@@ -713,7 +715,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     cancelView();
     dirty = true;
     if (preserveProbe !== true) pendingProbe = null;
-    if (panel && !panel.hidden && usesWorker() && canRequestWorker()) refreshWorker(true);
+    if (panel && !panel.hidden && usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "") && canRequestWorker()) refreshWorker(true);
     else scheduleRefresh();
   }
   function attach(h) {

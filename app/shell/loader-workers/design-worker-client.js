@@ -102,7 +102,7 @@ globalThis.WaffleDesignWorker = (() => {
   function client(host) {
     let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0;
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
-    const jobs=new Map();
+    const jobs=new Map(), warmedKeys=new Set();
     const current = where => same(where,position(host,epoch)) && !host.drag?.()?.before;
     function finish(job,error,result) {
       if (!jobs.delete(job.id)) return;
@@ -116,9 +116,17 @@ globalThis.WaffleDesignWorker = (() => {
       catch { /* The worker already stopped. */ }
       finish(job,error);
     }
+    let warmTimer=0, warmController=null, warmKey="";
+    const cancelWarm=()=>{
+      if (warmTimer) { clearTimeout(warmTimer); warmTimer=0; }
+      if (warmController) { warmController.abort(); warmController=null; }
+      warmKey="";
+    };
     function close(error=abort()) {
+      cancelWarm();
       worker?.terminate();
       worker=null;mirror=null;filling=null;
+      warmedKeys.clear();
       for (const job of jobs.values()) finish(job,error);
     }
     function open() {
@@ -191,9 +199,11 @@ globalThis.WaffleDesignWorker = (() => {
       })();
       return next.promise;
     }
-    host.on?.("replace",()=>{epoch++;close();});
-    host.on?.("folder-owner",()=>{epoch++;for (const job of jobs.values()) cancel(job);});
-    host.on?.("change",()=>{for (const job of jobs.values()) if (!current(job.where)) cancel(job);});
+    host.on?.("replace",()=>{epoch++;warmedKeys.clear();close();});
+    host.on?.("folder-owner",()=>{epoch++;cancelWarm();warmedKeys.clear();for (const job of jobs.values()) cancel(job);});
+    host.on?.("change",()=>{cancelWarm();warmedKeys.clear();for (const job of jobs.values()) if (!current(job.where)) cancel(job);});
+    host.on?.("document",()=>{cancelWarm();});
+    host.on?.("panes",()=>{cancelWarm();});
     function run(operation,args,{signal,isCurrent,onProgress,coalesce}={}) {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
@@ -213,12 +223,61 @@ globalThis.WaffleDesignWorker = (() => {
         }).catch(error=>finish(job,error));
       });
     }
-    return {run};
+    // Lazily warm only the opened sheet or PCB's lightweight part/net partitions on idle.
+    function warm(docId, {delayMs = 600} = {}) {
+      const targetDoc = docId ? host.project?.()?.documents?.find(d => d.id === docId) : host.doc?.();
+      if (!targetDoc || (targetDoc.kind !== "pcb" && targetDoc.kind !== "schematic") || !targetDoc.items?.length) {
+        cancelWarm();
+        return;
+      }
+      const where = position(host, epoch);
+      const instanceId = G.WaffleNavCommon?.paletteInstance?.(host, targetDoc.id) || undefined;
+      const key = `${epoch}:${where.revision ?? ""}:${where.disk ?? ""}:${where.recorded ?? ""}:${targetDoc.id}:${instanceId ?? ""}:${targetDoc.items.length}`;
+      if (warmedKeys.has(key)) return;
+      if (warmKey === key && (warmTimer || warmController)) return;
+      cancelWarm();
+      warmKey = key;
+      const isShown = doc => host.doc ? (host.doc() === doc || !!host.panes?.()?.some?.(p => p.docId === doc.id)) : !!host.project?.()?.documents?.includes(doc);
+      const fire = () => {
+        warmTimer = 0;
+        const live = docId ? host.project?.()?.documents?.find(d => d.id === docId) : host.doc?.();
+        if (!live || live !== targetDoc || !isShown(live) || host.drag?.()?.before) { warmKey = ""; return; }
+        const ctrl = warmController = new AbortController();
+        run("query-warm", {documentId: live.id, ...(instanceId && {instanceId}), kinds: ["part", "net"]}, {
+          signal: ctrl.signal,
+          coalesce: true,
+          isCurrent: () => warmController === ctrl && isShown(live) && !host.drag?.()?.before
+        }).then(res => {
+          if (warmController === ctrl) {
+            if (res?.warmed?.length) {
+              if (warmedKeys.size >= 32) warmedKeys.clear();
+              warmedKeys.add(key);
+            }
+            warmController = null;
+            warmKey = "";
+          }
+        }, () => {
+          if (warmController === ctrl) { warmController = null; warmKey = ""; }
+        });
+      };
+      warmTimer = setTimeout(fire, delayMs);
+    }
+    return {run, warm, cancelWarm};
   }
   function run(host,operation,args,options) {
     let c=clients.get(host);
     if (!c) { c=client(host);clients.set(host,c); }
     return c.run(operation,args,options);
   }
-  return Object.freeze({run});
+  function warm(host,docId,options) {
+    if (!host) return;
+    let c=clients.get(host);
+    if (!c) { c=client(host);clients.set(host,c); }
+    c.warm(docId,options);
+  }
+  function cancelWarm(host) {
+    if (!host) return;
+    clients.get(host)?.cancelWarm();
+  }
+  return Object.freeze({run,warm,cancelWarm});
 })();

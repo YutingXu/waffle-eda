@@ -8,6 +8,23 @@ globalThis.WaffleDesignQueryWorker = (() => {
     const {query,documentId,instanceId,fields,limit,cursor,preview} = args;
     // The editor revision can stay the same while native owners load or reconcile.
     const options = {project,revision:generation,signal,store,enabled:true,documentId,instanceId};
+    if (operation === "query-warm") {
+      const idx = store?.documentIndex?.(documentId);
+      const doc = Number.isInteger(idx) ? project?.documents?.[idx] : project?.documents?.find(d => d.id === documentId);
+      if (!doc || (doc.kind !== "pcb" && doc.kind !== "schematic") || !doc.items?.length) return {documentId:doc?.id ?? documentId,warmed:[]};
+      const warmed = [], defs = new Map((project.library || []).map(d => [d.id,d]));
+      const ctx = G.WaffleDesignQuery.context(project,doc,{defs,revision:generation,store,instanceId});
+      for (const kind of Array.isArray(args.kinds) && args.kinds.length ? args.kinds : ["part","net"]) {
+        if (typeof kind !== "string") continue;
+        if (signal?.aborted) throw Object.assign(new Error("The query was cancelled."), {name:"AbortError"});
+        const compiled = G.WaffleDesignQuery.compile(kind,ctx);
+        if (!compiled.ok) continue;
+        const built = await G.WaffleDesignQueryIndex.documentIndex(project,doc,ctx,compiled.plan,{revision:generation,store,signal,instanceId});
+        if (signal?.aborted) throw Object.assign(new Error("The query was cancelled."), {name:"AbortError"});
+        if (!built?.diagnostic) warmed.push(kind);
+      }
+      return {documentId:doc.id,warmed};
+    }
     if (operation === "query-fields") {
       const kind = args.kind, prefix = typeof args.prefix === "string" ? args.prefix : "", lower = prefix.toLowerCase();
       const options = G.WaffleQueryFields.complete(project,{kind,prefix})
