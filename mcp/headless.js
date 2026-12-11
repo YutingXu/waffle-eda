@@ -970,7 +970,7 @@ globalThis.WaffleHeadless = (() => {
   function notebookOutputModules(request) {
     const p=project(), a=request.args || {};
     let ids=a.document_id ? [a.document_id] : a.documents;
-    if (request.op==="render" && !a.document_id) return {modules:[]}; // the default rendering target is the board
+    if (request.op==="render" && (!a.document_id || a.format==="png" || a.style==="assembly")) return {modules:[]};
     if (["output_job_plan","release_run"].includes(request.op)) {
       const job=WaffleOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
       return {modules:WaffleNotebookOutput.job(p,job.outputs), gerber:job.outputs.some(o => o.enabled !== false &&
@@ -987,27 +987,44 @@ globalThis.WaffleHeadless = (() => {
 
   function render(a) {
     const p = variantOf(project(), a), doc = a.document_id != null ? documentFor(p, a.document_id, null) : board(p), defs = defsOf(p), name = doc.name.replace(/[\\/:*?"<>|]/g, "-");
+    const fmt = a.format || "svg";
     if (a.style === "assembly") {
+      if (fmt === "png") fail("style \"assembly\" only supports format \"svg\"; use style \"view\" (default) for PNG raster renders.");
       const F = need("WaffleFabOutputs", "packages/fab-outputs/fab-outputs.js"), side = a.side || "Top";
       if (doc.kind !== "pcb") fail("Choose a PCB document ID for an assembly view.");
       const r = F.assembly(F.analyse(p, doc.id), side, F.settle({date: dateOf(a.date)}));
-      return [{name: name + "-Assembly-" + side + ".svg", kind: "assembly", stats: r.stats || {}}, r.content];
+      return [{name: name + "-Assembly-" + side + ".svg", format: "svg", kind: "assembly", stats: r.stats || {}}, r.content];
     }
-    const C = need("WaffleCanvas", "shell/canvas-host/canvas.js"), SVG = need("WaffleSVGCanvas", "svg-canvas.js");
+    const C = need("WaffleCanvas", "shell/canvas-host/canvas.js");
     let b = a.region;
-    if (!b) {
+    if (b) {
+      if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === "number" && Number.isFinite(v))) fail("region must be [x0, y0, x1, y1] in finite millimetres.");
+      if (!(b[2] > b[0] && b[3] > b[1]) || !Number.isFinite(b[2] - b[0]) || !Number.isFinite(b[3] - b[1])) fail("region must have finite x1 > x0 and y1 > y0.");
+      if (b[2] - b[0] < 1e-3 || b[3] - b[1] < 1e-3) fail("region span must be at least 0.001 mm.");
+    } else {
       b = doc.kind === "pcb" && doc.outline?.length >= 3 ? Waffle.bounds(doc.outline) : Waffle.docBounds(doc, defs);
       if (!b) fail("This document is empty.");
       const m = Math.max(b[2] - b[0], b[3] - b[1]) * 0.03;
       b = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
     }
     const w = Math.max(1e-3, b[2] - b[0]), h = Math.max(1e-3, b[3] - b[1]);
-    const width = a.width || 1600, height = Math.max(16, Math.min(8000, Math.round(width * h / w)));
-    const notebook = doc.kind==="schematic" && globalThis.WaffleNotebookOutput?.roots(p,[doc.id]).length;
+    const maxDim = fmt === "png" ? 2400 : 8000;
+    const width = Math.min(maxDim, a.width || (fmt === "png" ? 1200 : 1600));
+    const height = Math.max(16, Math.min(maxDim, Math.round(width * h / w)));
+    const notebook = fmt !== "png" && doc.kind === "schematic" && globalThis.WaffleNotebookOutput?.roots(p, [doc.id]).length;
     if (notebook) globalThis.WaffleNotebookFonts?.registerPDF?.(WafflePDF);
-    const rec = notebook ? WafflePDF.recorder(width,height) : SVG.create(width,height);
+    let rec;
+    if (fmt === "png") {
+      const R = need("WaffleRasterCanvas", "raster-canvas.js");
+      rec = R.create(width, height, doc.kind === "pcb" ? "#1a1d24" : "#fffcf8");
+    } else if (notebook) {
+      rec = WafflePDF.recorder(width, height);
+    } else {
+      const SVG = need("WaffleSVGCanvas", "svg-canvas.js");
+      rec = SVG.create(width, height);
+    }
     const view = C.create(rec.canvas), scale = Math.min(width / w, height / h);
-    view.restoreCamera({cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, scale, referenceScale: scale});
+    view.restoreCamera({cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, scale, referenceScale: scale, flipped: doc.kind === "pcb" && a.side === "Bottom"});
     const hidden = new Set(a.hidden_layers || []);
     const V = globalThis.WaffleVariants, nf = V ? V.notFittedBoxes(p, doc) : [];
     const calculations = notebook && globalThis.WaffleCalculationRecords?.forOutput(p);
@@ -1015,7 +1032,10 @@ globalThis.WaffleHeadless = (() => {
       widgetViews:globalThis.WaffleSheetWidgets?.views(p,doc,{defs,purpose:"print",calculation:calculations?.lookup})} : {};
     view.render(doc, defs, {project: p, ...notebookProjection, grid: false, origin: false, hidden, showUnrouted: a.airwires !== false, selectedIds: new Set(a.highlight || []),
       overlay: nf.length ? [(ctx, o) => V.paint(ctx, nf, o.scale, doc.kind)] : undefined});
-    return [{name: name + (a.region ? "-region" : "") + ".svg", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: notebook ? rec.list.length : rec.elements}, notebook ? WafflePDF.svg(width,height,rec.list) : rec.svg()];
+    if (fmt === "png") {
+      return [{name: name + (a.region ? "-region" : "") + ".png", format: "png", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: rec.elements, raw_rgba_base64: true}, rec.rgbaBase64()];
+    }
+    return [{name: name + (a.region ? "-region" : "") + ".svg", format: "svg", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: notebook ? rec.list.length : rec.elements}, notebook ? WafflePDF.svg(width,height,rec.list) : rec.svg()];
   }
 
   // Printing and PDF (print.js): sheets and board layer sets as one vector PDF with

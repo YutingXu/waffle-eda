@@ -83,8 +83,12 @@ globalThis.WafflePCBTextInspector = (() => {
     ta.setAttribute("aria-label", "Text"); ta.spellcheck = false;
     ta.onchange = () => { if (!ta.value.trim()) { ta.value = item.text; return; } set(it => { it.text = ta.value; }); };
     ta.onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ta.blur(); } };
-    shows.push(() => { ta.rows = lines(); ta.value = item.text ?? ""; });
+    let disposeFields = null, disposed = false;
+    shows.push(() => { ta.rows = lines(); ta.value = item.text ?? ""; disposeFields?.sync?.(); });
     row("Text", ta);
+    globalThis.WaffleLazy?.need?.("WaffleMentions").then(M => {
+      if (!disposed && ta.isConnected) disposeFields = M.attachInput(ta, {mentions:false, fields:true, project:o.project, doc:o.doc, label:"Part fields"});
+    }, () => {});
     // Font type.
     const kinds = el("div", null, "pcbtext-segment ui-segmented"); kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Font type");
     for (const [k, t] of [["stroke", "Stroke"], ["truetype", "TrueType"], ["barcode", "BarCode"]]) {
@@ -174,7 +178,7 @@ globalThis.WafflePCBTextInspector = (() => {
       root.append(...made); said = made;
     };
     notes();
-    return {makeUp: makeUp(item, o), show(next) { item = next; p = props(next, next.layer); for (const f of shows) f(); notes(); }};
+    return {makeUp: makeUp(item, o), show(next) { item = next; p = props(next, next.layer); for (const f of shows) f(); notes(); }, dispose() { disposed = true; disposeFields?.(); }};
   }
 
   return {fill, makeUp};

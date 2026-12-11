@@ -242,6 +242,8 @@
     if (operation.startsWith("query-")) {
       if (operation==="query-fields") {
         load("packages/calculations/calculation-intent.js","packages/calculations/calculation-core.js","kernel/records/note-fields.js","packages/query/query-fields.js");
+      } else if (operation==="query-warm") {
+        loadModel(); loadCompiler();
       } else {
         loadRules();
         load("shared/encoding-crypto/sha256.js","kernel/format2/source-file.js","kernel/format2/format-2-codec.js","packages/pcb-routing/length-tuning.js",

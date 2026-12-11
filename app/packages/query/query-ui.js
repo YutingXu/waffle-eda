@@ -13,7 +13,7 @@ globalThis.WaffleQueryUI = (() => {
   const KEYWORDS = ["where", "and", "or", "not", "in net", "in class", "in component", "on layer", "near"];
   let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, builderButton, builderHost, builderCtrl = null, builderOpen = false, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
-  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false;
+  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false, lastLint = null;
   const needWorker = async () => G.WaffleDesignWorker ?? L.need("WaffleDesignWorker");
   async function compute(h,operation,args,options) {
     try {
@@ -288,6 +288,17 @@ globalThis.WaffleQueryUI = (() => {
       const d = s.result?.diagnostic;
       const title = {unit:"Unit mismatch", stale:"The design changed", missing:"Missing reference", scope:"Scope conflict"}[d?.code];
       out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.WaffleDesignQuery?.unavailable() || "The query is unavailable.")));
+    }
+    const trimmedSource = input.value.trim();
+    if (trimmedSource && s.kind !== "diagnostic" && s.kind !== "compiling" && s.kind !== "counting" && G.WaffleQueryLint?.lint) {
+      const h = host(), proj = h.project(), d = scope === "document" ? h.doc() : null, rev = h.revision();
+      if (!lastLint || lastLint.source !== trimmedSource || lastLint.project !== proj || lastLint.doc !== d || lastLint.revision !== rev) {
+        const lint = G.WaffleQueryLint.lint(trimmedSource, {project:proj, doc:d, revision:rev, context:"read"});
+        lastLint = {source:trimmedSource, project:proj, doc:d, revision:rev, warns:lint.issues.filter(i => i.severity === "warning" || i.severity === "info").slice(0, 2)};
+      }
+      for (const issue of lastLint.warns) {
+        out.push(K.notice({tone:issue.severity === "warning" ? "warning" : "info", text:issue.message}));
+      }
     }
     const units = (s.hints ?? []).filter(h => h.code === "inferred-unit" && h.unit)
       .map(h => (typeof h.field === "object" ? h.field.id : h.field) + " in " + h.unit);
@@ -600,7 +611,7 @@ globalThis.WaffleQueryUI = (() => {
       }),
       h.on("replace", () => {
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
-        completeFolder = undefined;
+        completeFolder = undefined; lastLint = null;
         clearMatches(); state = {kind:"empty"}; input.value = ""; syncBuilder(); render();
       })
     ];
@@ -635,7 +646,7 @@ globalThis.WaffleQueryUI = (() => {
     subscriptions = [];
     fieldHints?.dispose(); fieldHints = null; fieldHintsLoading = false;
     builderCtrl?.dispose(); builderCtrl = null; builderOpen = false; builderHost = null;
-    panel?.dispose(); panel = null; saved = null; scopedInstance = undefined;
+    panel?.dispose(); panel = null; saved = null; scopedInstance = undefined; lastLint = null;
     clearMatches(); paintedRows = []; paintedRequest = undefined; state = {kind:"empty"};
   }
   return Object.freeze({open, sync, run, setTab, state:() => state, rows:() => rows, set pageSize(n) { PAGE = n; }});

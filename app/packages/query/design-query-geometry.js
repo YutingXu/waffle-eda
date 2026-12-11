@@ -50,9 +50,21 @@ globalThis.WaffleDesignQueryGeometry = (() => {
           previous?.library === next?.library && sameLayers) return frame;
       const changes = sameSource && sameLayers && previous && next && previous.outer === next.outer && previous.library === next.library &&
         store.recordedChanges(doc, previous.seq);
+      const stackSafeLayer = l => !l || l === "Top" || l === "Bottom" || l === "Multi";
+      const stackUntouched = () => {
+        if (!owners || !changes?.ids) return false;
+        for (const id of changes.ids) {
+          const old = owners.get(id)?.item, nextItem = changes.items.get(id);
+          if (old && (old.kind === "via" || old.kind === "part" || old.kind === "pad" || old.kind === "polygon")) return false;
+          if (nextItem && (nextItem.kind === "via" || nextItem.kind === "part" || nextItem.kind === "pad" || nextItem.kind === "polygon")) return false;
+          if ((old && !stackSafeLayer(old.layer)) || (nextItem && !stackSafeLayer(nextItem.layer))) return false;
+        }
+        return true;
+      };
       const sameStack = !changes?.ids?.size || (!stackKeys.pad && !stackKeys.via) ||
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
-          a.toLayer === b.toLayer && a.def === b.def);
+          a.toLayer === b.toLayer && a.def === b.def) ||
+        stackUntouched();
       if (changes?.ids && sameStack) {
         for (const id of changes.ids) {
           projected.delete(id);
@@ -318,10 +330,9 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     }
 
     function boundsFor(item, unmeasured) {
-      const existing = projected.get(item.id);
-      const record = existing?.item === item ? existing : {item};
-      const geo = copperFor(record);
+      const record = projection(item);
       if (item.kind === "part" && record.part === undefined) record.part = partExtent(item);
+      const geo = copperFor(record);
       const holes = geo.holes.map(f => f.planeHole || f);
       if (item.cutout && record.cutout === undefined) record.cutout = boundary([item.points], "cutout");
       if (!geo.copper.length && !geo.holes.length && item.kind !== "part" && !item.cutout && record.shape === undefined)
@@ -425,18 +436,25 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       return value && {...value, item};
     }
 
-    function distance(subject, anchor) {
+    function distance(subject, anchor, limit = Infinity) {
       if (!anchor || !inScope(subject)) return null;
       const boardSide = (subject.kind === "board-edge" || subject.kind === "cutout") && boardBoundary(subject);
       const exact = isFeature(subject), item = exact || boardSide ? null : itemFor(subject);
       const from = exact ? [subject] : boardSide?.features || item && physical(item, subject)?.features;
       if (!from?.length) return null;
       let least = Infinity;
+      const hasLimit = Number.isFinite(limit);
       for (const a of from) for (const b of anchor.features) {
-        least = Math.min(least, K().pieceGap(a, b, Infinity).d);
+        const cap = Math.min(least, limit);
+        if (Number.isFinite(cap)) {
+          const dx = Math.max(0, a.box[0] - b.box[2], b.box[0] - a.box[2]);
+          const dy = Math.max(0, a.box[1] - b.box[3], b.box[1] - a.box[3]);
+          if (dx > cap || dy > cap || dx * dx + dy * dy > cap * cap) continue;
+        }
+        least = Math.min(least, K().pieceGap(a, b, cap).d);
         if (!least) return 0;
       }
-      return Number.isFinite(least) ? least : null;
+      return Number.isFinite(least) ? least : (hasLimit ? Infinity : null);
     }
 
     function distanceMm(subject, target, mode = "body") {
@@ -450,11 +468,14 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       if (!Number.isFinite(radius) || radius < 0)
         return {ok:false, diagnostic:{code:"geometry", message:"A nearby distance must be finite and nonnegative."}};
       const raw = featureBounds(anchor.features);
+      const cap = radius + radius * 2e-12 + 1e-12;
       return {ok:true, bounds:spatialBounds(raw, radius), basis:anchor.basis,
         dependencies:["item:" + doc.id + "/" + anchor.item.id, ...(anchor.item.def ? ["definition:" + anchor.item.def] : [])],
         matches(subject) {
-          const d = sync() === snapshot ? distance(subject, anchor) : null;
-          return d == null ? null : d <= radius || d - radius <= 1e-12 * Math.max(d, radius);
+          const d = sync() === snapshot ? distance(subject, anchor, cap) : null;
+          if (d == null) return null;
+          if (d === Infinity) return false;
+          return d <= radius || d - radius <= 1e-12 * Math.max(d, radius);
         }};
     }
 

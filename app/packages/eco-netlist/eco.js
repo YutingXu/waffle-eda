@@ -1547,7 +1547,7 @@ globalThis.WaffleECO = (() => {
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(WaffleUI.searchField(search),chips);
-    globalThis.WaffleUIKit?.adoptSearch?.(search);
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {project: proj, doc: () => board(), onReady: () => render(), onAccept: () => { query = search.value.trim(); render(); }});
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const staleBox=node("div",null,"ui-notice eco-stale");staleBox.dataset.tone="info";staleBox.hidden=true;
     const staleDot=node("span",null,"ui-dot");staleDot.dataset.tone="info";staleDot.setAttribute("aria-hidden","true");
@@ -1771,6 +1771,12 @@ globalThis.WaffleECO = (() => {
       return {all:ch.filter(c=>!c.ignored).length,conflicts:ch.filter(c=>c.conflict).length,board:ch.filter(c=>c.origin==="board"||c.origin==="schematic").length,
         off:ch.filter(c=>!c.selected&&!c.ignored).length,ignored:ch.filter(c=>c.ignored).length,problems:ch.filter(c=>{const r=st.get(c.id);return r&&(r.state==="failed"||r.held);}).length};
     };
+    let searchTimer = 0;
+    function getEcoFilter(){
+      const raw = String(query || "").trim();
+      if (!raw || !globalThis.WaffleQueryFilter?.looksLikeQuery?.(raw)) return null;
+      return globalThis.WaffleQueryFilter.compile(raw, proj(), board(), {revision: H?.revision?.()});
+    }
     function visible(c,st){
       if(filter==="all"&&c.ignored)return false;
       if(filter==="conflicts"&&!c.conflict)return false;
@@ -1778,7 +1784,20 @@ globalThis.WaffleECO = (() => {
       if(filter==="off"&&(c.selected||c.ignored))return false;
       if(filter==="ignored"&&!c.ignored)return false;
       if(filter==="problems"){const r=st.get(c.id);if(!r||!(r.state==="failed"||r.held))return false;}
-      if(query){const q=query.toLowerCase(),hay=(sentence(c)+" "+(c.component||"")+" "+(c.object||"")+" "+(ACTION_LABEL[c.action]||"")+" "+kindName(kindOf(c))).toLowerCase();if(!q.split(/\s+/).every(w=>hay.includes(w)))return false;}
+      if(query){
+        const qf=getEcoFilter();
+        if(qf&&(qf.mode==="query"||qf.mode==="error")){
+          const hit = (c.component && qf.matchesPart(c.component))
+            || (c.object && (qf.matchesPart(c.object) || qf.matchesNet(c.object)))
+            || (c.net && qf.matchesNet(c.net))
+            || (c.pin != null && qf.matchesPin(c.targetId, c.pin, c.after || c.before))
+            || ((c.action === "padNet" || c.action === "renameNet") && ((c.before && qf.matchesNet(c.before)) || (c.after && qf.matchesNet(c.after))));
+          if(!hit)return false;
+        } else {
+          const q=query.toLowerCase(),hay=(sentence(c)+" "+(c.component||"")+" "+(c.object||"")+" "+(ACTION_LABEL[c.action]||"")+" "+kindName(kindOf(c))).toLowerCase();
+          if(!q.split(/\s+/).every(w=>hay.includes(w)))return false;
+        }
+      }
       return true;
     }
     function renderChips(){
@@ -2028,7 +2047,12 @@ globalThis.WaffleECO = (() => {
       syncTotals();
     }
     all.onchange=()=>setMany((current?.changes||[]).filter(c=>!c.ignored),all.checked);
-    search.oninput=()=>{query=search.value.trim();render();};
+    search.oninput=()=>{
+      query=search.value.trim();
+      clearTimeout(searchTimer);
+      if(globalThis.WaffleQueryFilter?.looksLikeQuery?.(query)) searchTimer=setTimeout(render,90);
+      else render();
+    };
     dir.onchange=source.onchange=target.onchange=removeBox.onchange=compare;
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};
     arrangeBox.onchange=()=>setPref("arrange",arrangeBox.checked);
@@ -2036,6 +2060,8 @@ globalThis.WaffleECO = (() => {
     let offChange=null,offDoc=null,offReplace=null;
     const cleanup=()=>{
       closed=true;planToken++;diffToken++;
+      clearTimeout(searchTimer);searchTimer=0;
+      disposeQF?.();
       offChange?.();offChange=null;
       offDoc?.();offDoc=null;
       offReplace?.();offReplace=null;

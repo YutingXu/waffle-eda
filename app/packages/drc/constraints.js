@@ -1063,6 +1063,7 @@ globalThis.WaffleConstraints = (() => {
     const csvBtn = button("Export CSV", () => exportCsv(), null, "Export this sheet as CSV");
     const runBtn = button("Check clearance", () => runClearance(), null, "Run the clearance check and count violations per class pair");
     tools.append(WaffleUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, csvBtn);
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project, doc: board, onReady: () => repaint(), onAccept: () => { state.query = search.value; repaint(); }});
     const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0;
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     table.append(colgroup, thead, tbody); wrap.append(table);
@@ -1071,7 +1072,7 @@ globalThis.WaffleConstraints = (() => {
     body.append(wrap, matrix, side);
     const status = el("p", null, "cm-status"); status.setAttribute("aria-live", "polite");
     d.append(grip, head, tabs, tools, body, status);
-    d.addEventListener("close", () => { remember(); grid.dispose(); off.forEach(f => f?.()); openDialog = null; d.remove(); }, {once: true});
+    d.addEventListener("close", () => { clearTimeout(ft); clearTimeout(bgTimer); disposeQF?.(); remember(); grid.dispose(); off.forEach(f => f?.()); openDialog = null; d.remove(); }, {once: true});
     const say = (t, bad) => { status.textContent = t; status.classList.toggle("bad", !!bad); };
 
     // -------- writing
@@ -1164,9 +1165,23 @@ globalThis.WaffleConstraints = (() => {
 
     const value = (row, m, c) => c.key === "status" ? m.status : m.cells[c.key] ?? row[c.key];
     function sortedRows() {
-      const Mo = getModel(), p = per(state.tab), q = state.query.trim().toLowerCase();
+      const Mo = getModel(), p = per(state.tab), rawQ = state.query.trim(), q = rawQ.toLowerCase();
       let list = Mo.rows(state.tab);
-      if (q) list = list.filter(r => String(r.name).toLowerCase().includes(q) || String(r.classes || r.list || "").toLowerCase().includes(q));
+      if (rawQ) {
+        const qf = globalThis.WaffleQueryFilter?.compile?.(rawQ, project(), board(), {defs: defs(), domain: "nets"});
+        if (qf && (qf.mode === "query" || qf.mode === "error")) {
+          list = list.filter(r => {
+            const rowNets = Array.isArray(r.nets) ? r.nets
+              : Array.isArray(r.netList) ? r.netList
+              : r.group?.members ? r.group.members.flatMap(m => m.nets || [])
+              : r.positive || r.negative ? [r.positive, r.negative].filter(Boolean)
+              : [r.name];
+            return rowNets.some(n => qf.matchesNet(n));
+          });
+        } else {
+          list = list.filter(r => String(r.name).toLowerCase().includes(q) || String(r.classes || r.list || "").toLowerCase().includes(q));
+        }
+      }
       const filters = Object.entries(p.filters).map(([k, v]) => [COLUMNS[state.tab].find(c => c.key === k), v.trim().toLowerCase()]).filter(([c, v]) => c && v);
       // Sorting, filtering by a computed column or Failing only measure every row (cheap columns first; heavy ones on demand).
       const needs = state.failing || filters.some(([c]) => c.key !== "name") || p.sort.key !== "name";

@@ -246,6 +246,10 @@ globalThis.WaffleCalculationSheet = (() => {
     const formula = element("textarea"); formula.rows = 3; formula.value = record.source; formula.spellcheck = false;
     if (record.primaryAssertionId) formula.dataset.calculationClause = record.primaryAssertionId;
     label(dlg,"Expression",formula);
+    let disposeFields = null;
+    G.WaffleLazy?.need?.("WaffleMentions").then(M => {
+      if (dlg.open && formula.isConnected) disposeFields = M.attachInput(formula, {mentions:false, fields:true, project:() => project, doc:() => doc, label:"Part fields"});
+    }, () => {});
     const selected = selection.map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "part");
     const refs = element("div",null,"calculation-inputs"); dlg.append(refs);
     let draftBindings = record.bindings, draftSource = record.source;
@@ -314,7 +318,7 @@ globalThis.WaffleCalculationSheet = (() => {
       },100);
     };
     formula.addEventListener("input",previewNow);
-    dlg.addEventListener("close",() => {++ticket; clearTimeout(timer); controller?.abort();},{once:true});
+    dlg.addEventListener("close",() => {++ticket; clearTimeout(timer); controller?.abort(); disposeFields?.();},{once:true});
     const check = () => {
       if (!dlg.open || project !== host.project() || doc !== host.doc() || revision !== host.revision() ||
         instanceId !== actions().activeInstance(host,doc) ||

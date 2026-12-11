@@ -252,8 +252,15 @@ globalThis.WaffleTestpointManager = (() => {
 
     const searchInput = el("input", null, "ui-field");
     searchInput.type = "search"; searchInput.placeholder = "Filter nets"; searchInput.setAttribute("aria-label", "Filter nets");
-    searchInput.oninput = () => { state.query = searchInput.value.trim().toLowerCase(); paint(); };
+    let searchTimer = 0;
+    searchInput.oninput = () => {
+      state.query = searchInput.value;
+      clearTimeout(searchTimer);
+      if (G.WaffleQueryFilter?.looksLikeQuery?.(state.query)) searchTimer = setTimeout(paint, 90);
+      else paint();
+    };
     const searchWrap = G.WaffleUI?.searchField ? G.WaffleUI.searchField(searchInput, {cls: "tpm-search"}) : searchInput;
+    const disposeQF = G.WaffleLazy?.queryFilter?.(searchInput, {domain: "nets", project, doc: board, onReady: () => paint(), onAccept: () => { state.query = searchInput.value; paint(); }});
 
     const toolbar = el("div", null, "ui-toolbar tpm-toolbar"); toolbar.setAttribute("data-wrap", "");
     toolbar.append(kindSeg, sideSel, filterSel, searchWrap);
@@ -274,7 +281,8 @@ globalThis.WaffleTestpointManager = (() => {
         paintedDuringEdit = false;
         const ok = (ctx.edit || host?.edit)(() => { const out = fn(doc); touched = out.touched || []; msg = out.msg || label; }, label, () => [{doc, items: touched}], {documents: [doc.id]});
         if (ok === false) { setStatus("This board is read-only.", "warning"); return; }
-        if (!paintedDuringEdit) paint();
+        if (!paintedDuringEdit) paint(true);
+        else cachedRep = null;
         if (msg) setStatus(msg);
       } catch (e) { setStatus(e.message, "danger"); }
     };
@@ -299,20 +307,31 @@ globalThis.WaffleTestpointManager = (() => {
     footer.append(summary, csvBtn, clearBtn, btn("Close", () => d.close()), autoBtn);
     d.append(title, toolbar, wrap, footer);
 
-    function paint() {
+    let cachedRep = null, cachedDoc = null, cachedRev = null, cachedLen = -1;
+    function getReport(doc) {
+      const rev = host?.revision?.() ?? null, len = doc?.items?.length ?? -1;
+      if (cachedRep && cachedDoc === doc && ((rev != null && cachedRev === rev) || (rev == null && cachedLen === len))) return cachedRep;
+      cachedDoc = doc; cachedRev = rev; cachedLen = len;
+      return cachedRep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
+    }
+    function paint(forceAnalyze = false) {
+      if (forceAnalyze) cachedRep = null;
       paintedDuringEdit = true;
       fabBtn.setAttribute("aria-checked", String(state.kind === "fab")); fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
       assyBtn.setAttribute("aria-checked", String(state.kind === "assy")); assyBtn.tabIndex = state.kind === "assy" ? 0 : -1;
       autoBtn.textContent = state.selected.size ? "Auto-Assign Selected" : "Auto-Assign";
       clearBtn.textContent = state.selected.size ? "Clear Selected" : "Clear All";
 
-      const doc = board(), rep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
+      const doc = board(), rep = getReport(doc);
       const cov = state.kind === "assy" ? rep.summary.assyCovered : rep.summary.fabCovered;
       const pct = state.kind === "assy" ? rep.summary.assyPercent : rep.summary.fabPercent;
       setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
 
+      const rawQ = String(state.query || "").trim(), q = rawQ.toLowerCase();
+      const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, project(), doc, {defs: defs(), domain: "nets"}) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       const rows = rep.nets.filter(row => {
-        if (state.query && !row.net.toLowerCase().includes(state.query)) return false;
+        if (rawQ && (useQuery ? !qf.matchesNet(row.net) : !row.net.toLowerCase().includes(q))) return false;
         const list = state.kind === "assy" ? row.assy : row.fab;
         return state.filter === "missing" ? !list.length : state.filter === "covered" ? !!list.length : state.filter === "fail" ? !!row.issues.length : true;
       });
@@ -361,7 +380,7 @@ globalThis.WaffleTestpointManager = (() => {
     }
 
     const offs = [host?.on?.("change", () => { if (d.isConnected) paint(); }), host?.on?.("replace", () => { if (d.isConnected) d.close(); })];
-    d.addEventListener("close", () => { offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
+    d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
     document.body.append(d); openDialog = d;
     if (G.WaffleShell?.openDialog) G.WaffleShell.openDialog(d, {actions: footer, initialFocus: searchInput, defaultAction: false});
     else { G.WaffleShell?.adoptDialog?.(d, {actions: footer, initialFocus: searchInput}); d.showModal(); }

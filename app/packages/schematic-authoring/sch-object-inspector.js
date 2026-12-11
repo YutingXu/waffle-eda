@@ -293,7 +293,12 @@ globalThis.WaffleSchObjectInspector = (() => {
           break;
         }
         if(item.richText) s.append(button("Edit rich text",()=>globalThis.WaffleLazy.need("WaffleRichText").then(m=>m.edit(item))));
-        else field(s, "Text", item.text, v => edit(() => {item.text = v;}), {area:true});
+        else {
+          const tfInput = field(s, "Text", item.text, v => edit(() => {item.text = v;}), {area:true});
+          globalThis.WaffleLazy?.need?.("WaffleMentions").then(M => {
+            if (tfInput?.isConnected) M.attachInput(tfInput, {mentions:false, fields:true, project:() => c.project(), doc:() => c.doc(), label:"Part fields"});
+          }, () => {});
+        }
         len("Width", "w"); len("Height", "h");
         field(s, "Text height (" + c.unit() + ")", ...dim("size", 2.032));
         field(s, "Note style", ...flag("note"));

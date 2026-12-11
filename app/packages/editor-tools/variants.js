@@ -722,7 +722,7 @@ globalThis.WaffleVariants = (() => {
     const search = el("input", null, "ui-field");
     search.type = "search"; search.placeholder = "Filter designators…"; search.setAttribute("aria-label", "Filter designators");
     const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(search, {cls: "vr-search"}) : search;
-    globalThis.WaffleUIKit?.adoptSearch?.(search);
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: () => c.live(), onReady: () => paint_(), onAccept: () => { state.query = search.value; paint_(); }});
     const modChip = el("button", "Modified 0", "ui-chip"); modChip.type = "button"; modChip.setAttribute("aria-pressed", "false");
     modChip.onclick = () => { state.modOnly = !state.modOnly; state.selRows.clear(); paint_(); };
     const makeActiveBtn = btn("Make active", () => { activate(c, state.selectedId); paint_(); });
@@ -939,8 +939,8 @@ globalThis.WaffleVariants = (() => {
       emp.append(el("p", title, "ui-empty-title"), el("p", text));
       wrap.append(emp);
     };
-    function paint_() {
-      rebuild();
+    function paint_(skipRebuild = false) {
+      if (!skipRebuild || !model.rows.length) rebuild();
       const p = c.live(), active = find(p, p.activeVariant);
       activeBadge.textContent = "Active: " + (active ? active.name : "Base design");
       asmCount.textContent = String(1 + model.variants.length);
@@ -1012,9 +1012,11 @@ globalThis.WaffleVariants = (() => {
 
       // Table
       const res = curVar ? model.resolvedById.get(curVar.id) : model.resolvedBase;
-      const q = state.query.trim().toLowerCase();
+      const rawQ = state.query.trim(), q = rawQ.toLowerCase();
+      const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, p, null, {domain: "parts"}) : null;
+      const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       model.shown = model.rows.filter(r => {
-        if (q && !r.ref.toLowerCase().includes(q) && !r.comment.toLowerCase().includes(q) && !r.footprint.toLowerCase().includes(q)) return false;
+        if (rawQ && (useQuery ? !qf.matchesPart(r.ref) : (!r.ref.toLowerCase().includes(q) && !r.comment.toLowerCase().includes(q) && !r.footprint.toLowerCase().includes(q)))) return false;
         if (curVar && state.modOnly && !res[r.keys[0]]?.overridden) return false;
         return true;
       });
@@ -1131,7 +1133,13 @@ globalThis.WaffleVariants = (() => {
       tbl.append(tbody); cmpTableWrap.append(tbl);
     }
 
-    search.oninput = () => { state.query = search.value; paint_(); };
+    let searchTimer = 0;
+    search.oninput = () => {
+      state.query = search.value;
+      clearTimeout(searchTimer);
+      if (globalThis.WaffleQueryFilter?.looksLikeQuery?.(state.query)) searchTimer = setTimeout(() => paint_(true), 90);
+      else paint_(true);
+    };
     cmpA.onchange = () => { state.compareA = cmpA.value; paintCompare(); };
     cmpB.onchange = () => { state.compareB = cmpB.value; paintCompare(); };
     diffOnly.onchange = () => { state.diffOnly = diffOnly.checked; paintCompare(); };
@@ -1146,7 +1154,7 @@ globalThis.WaffleVariants = (() => {
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
     });
     d.oncancel = e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } };
-    d.onclose = () => d.remove();
+    d.onclose = () => { clearTimeout(searchTimer); disposeQF?.(); d.remove(); };
     document.body.append(d);
     globalThis.WaffleShell.adoptDialog(d, {title: heading, body: split, actions: footEnd, order: "provided", defaultAction: false});
     d.showModal();

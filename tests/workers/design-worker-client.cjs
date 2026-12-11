@@ -8,7 +8,8 @@ globalThis.WaffleWorkerPool={script() {
   return {postMessage(packet) {
     messages.push(packet);
     if (packet.type==="run") Promise.resolve().then(()=>this.onmessage({data:{
-      type:"result",id:packet.id,generation:packet.generation,result:packet.generation
+      type:"result",id:packet.id,generation:packet.generation,
+      result:packet.operation==="query-warm" ? {documentId:packet.args?.documentId,warmed:packet.args?.kinds || ["part","net"]} : packet.generation
     }}));
   }};
 }};
@@ -94,5 +95,74 @@ globalThis.__testDone=(async()=>{
   poured.project().documents[0]={...board};revision=5;
   await run(poured);
   assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
+  // Lazy per-document query-warm: warms only the opened sheet/PCB, deduplicates revisits, cancels on switch/edit.
+  {
+    const listeners = new Map();
+    const emit = (ev, detail) => { for (const fn of listeners.get(ev) || []) fn(detail); };
+    const sch = {id:"sch1", kind:"schematic", items:[{id:"p1", kind:"part", ref:"R1"}]};
+    const pcb = {id:"pcb1", kind:"pcb", items:[{id:"p2", kind:"part", ref:"R1"}]};
+    const panel = {id:"pan1", kind:"panel", items:[{id:"x1"}]};
+    let activeDoc = sch, rev = 1, dragging = false;
+    const project = {library:[], documents:[sch, pcb, panel]};
+    const h = {
+      revision: () => rev,
+      project: () => project,
+      doc: () => activeDoc,
+      drag: () => dragging ? {before: true} : null,
+      on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
+    };
+    messages.length = 0;
+    // Skips panel documents.
+    activeDoc = panel;
+    WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(messages.filter(m => m.type === "run").length, 0, "panel docs are not warmed");
+    // Skips during active drag.
+    activeDoc = sch; dragging = true;
+    WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(messages.filter(m => m.type === "run").length, 0, "active drags skip warm");
+    // Warms schematic sheet with only part + net partitions.
+    dragging = false;
+    WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
+    await new Promise(r => setTimeout(r, 35));
+    let runs = messages.filter(m => m.type === "run");
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].operation, "query-warm");
+    assert.equal(runs[0].args.documentId, "sch1");
+    assert.deepEqual(runs[0].args.kinds, ["part", "net"]);
+    // Switching to PCB warms PCB separately, then returning to unchanged sheet hits warmed cache (no extra run).
+    messages.length = 0;
+    activeDoc = pcb; emit("document");
+    WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
+    await new Promise(r => setTimeout(r, 35));
+    runs = messages.filter(m => m.type === "run");
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].args.documentId, "pcb1");
+    messages.length = 0;
+    activeDoc = sch; emit("document");
+    WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
+    await new Promise(r => setTimeout(r, 35));
+    assert.equal(messages.filter(m => m.type === "run").length, 0, "revisiting unchanged sheet skips duplicate warm");
+    // Cancels pending timer on document switch before firing.
+    messages.length = 0;
+    rev = 2; emit("change");
+    WaffleDesignWorker.warm(h, undefined, {delayMs: 30});
+    emit("document");
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(messages.filter(m => m.type === "run").length, 0, "document switch cancels pending warm");
+    // Explicit cancelWarm cancels pending timer; duplicate warm for same key does not restart/duplicate.
+    messages.length = 0;
+    WaffleDesignWorker.warm(h, sch.id, {delayMs: 30});
+    WaffleDesignWorker.cancelWarm(h);
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(messages.filter(m => m.type === "run").length, 0, "cancelWarm cancels pending warm");
+    WaffleDesignWorker.warm(h, sch.id, {delayMs: 10});
+    WaffleDesignWorker.warm(h, sch.id, {delayMs: 10});
+    await new Promise(r => setTimeout(r, 40));
+    runs = messages.filter(m => m.type === "run");
+    assert.equal(runs.length, 1, "duplicate warm for same key runs once");
+    assert.equal(runs[0].coalesce, true);
+  }
   console.log("PASS design worker discards unused cold streams and shares its seed with a newer live requester");
 })().catch(error=>{console.error(error);process.exitCode=1;});

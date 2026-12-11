@@ -13,15 +13,40 @@ from contextlib import contextmanager
 import datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import stat
+import struct
 import tempfile
 import time
 import zipfile
+import zlib
 from output_lock import save_lock
 import confined_files
+
+def _encode_png(width, height, rgba_bytes):
+    """Encode raw 8-bit RGBA bytes into a standard PNG byte string using stdlib zlib."""
+    if isinstance(width, bool) or isinstance(height, bool):
+        raise ValueError("PNG dimensions must be integers.")
+    w, h = int(width), int(height)
+    if w < 1 or h < 1 or w > 4096 or h > 4096:
+        raise ValueError(f"PNG dimensions out of range: {w}x{h}.")
+    stride = w * 4
+    if len(rgba_bytes) != stride * h:
+        raise ValueError(f"Expected {stride * h} RGBA bytes for {w}x{h} image, got {len(rgba_bytes)}.")
+    raw = bytearray((stride + 1) * h)
+    mv = memoryview(rgba_bytes)
+    for y in range(h):
+        dst = y * (stride + 1)
+        raw[dst] = 0  # PNG filter type 0 (None)
+        raw[dst + 1:dst + 1 + stride] = mv[y * stride:(y + 1) * stride]
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    idat = zlib.compress(raw, level=6)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 STRING = {"type": "string", "maxLength": 512}
 DOC = {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."}
@@ -153,6 +178,10 @@ def validate(schema, value, where="arguments", *, butter=False):
                  "array": lambda v: isinstance(v, list), "null": lambda v: v is None}
         if not any(tests[k](value) for k in kinds):
             raise ToolError(where + " must be " + " or ".join(kinds) + ".", "invalid_arguments")
+    if "const" in schema:
+        c = schema["const"]
+        if not (value == c and type(value) is type(c)):
+            raise ToolError(where + " must be " + json.dumps(c) + ".", "invalid_arguments")
     if "enum" in schema:
         equivalent = _butter_value(value) in map(_butter_value, schema["enum"]) if butter else any(
             value == e and type(value) is type(e) for e in schema["enum"])
@@ -267,13 +296,14 @@ class Automation:
             search_props = search[1]["properties"]
             save_props = (catalog.get("butter.query.save-query") or (None, {"properties": {}}))[1]["properties"]
             rule_props = (catalog.get("butter.query.rule-applicability") or (None, {"properties": {}}))[1]["properties"]
-            query_actions = ["search", "count", "plan", "rule_applicability", "list_saved", "get_saved", "save_query", "delete_saved"]
-            tool("query", "First-class Design Query Language tool: search, count, plan, inspect rule applicability, and manage saved queries across the design. "
+            query_actions = ["search", "count", "plan", "lint", "rule_applicability", "list_saved", "get_saved", "save_query", "delete_saved"]
+            tool("query", "First-class Design Query Language tool: search, count, plan, lint, inspect rule applicability, and manage saved queries across the design. "
                  "Examples: track where width < 0.2 mm; part where value = \"10k\"; resistor where value < 1k; via in net GND; "
                  "pad on layer Top near U3 within 2 mm; net where name = \"CLK\"; part where designator like \"C*\". "
                  "Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, polygon, …), then "
                  "where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field's unit. "
                  "action defaults to search (or count when count_only is true). plan compiles and diagnoses a query without executing; "
+                 "lint checks for contradictory bounds/layers/nets, unknown entities/fields with did-you-mean suggestions, redundant clauses, and classic-syntax tips; "
                  "rule_applicability previews what a design rule (rule_id) targets; list_saved / get_saved / save_query / delete_saved manage saved smart groups. "
                  "Each search match has its document, id and kind, plus the fields you name (a quantity comes as magnitude and unit). "
                  "Edit commands (run_command, delete_items) take the same expression as where, with a document_id." + UNTRUSTED_NOTE,
@@ -283,6 +313,7 @@ class Automation:
                       document_id={"type": "string", "minLength": 1, "maxLength": 256,
                                    "description": "Document ID or name to scope to (see project_summary / list_sheets). Defaults to every document."},
                       instance_id=dict(search_props["instanceId"], description="Optional schematic hierarchy instance ID."),
+                      context={"enum": ["read", "edit", "rule"], "description": "Lint context for action: \"lint\" (default: \"read\")."},
                       fields=dict(search_props["fields"], description="Fields to return for each match, e.g. [\"designator\", \"value\"] or [\"name\", \"length\"]."),
                       limit=dict(search_props["limit"], minimum=1, description="Matches per page (default 25; max 200)."),
                       cursor=dict(search_props["cursor"], description="Pagination cursor from the previous page."),
@@ -852,11 +883,14 @@ class Automation:
               "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
               "fold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Rigid-flex boards: 0 flat (default), 1 fully folded, or a point in the fold sequence."},
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE}, (), "output")
-        tool("render", "Render a board or schematic sheet, or a region of it, to SVG with the editor's own renderer, to see the layout. "
-             "style assembly draws the fabrication assembly view (pads, bodies, designators) instead.",
+        tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "
+             "Pass format \"png\" with inline true to return an MCP image/png content block directly (also allowed in --read-only mode without disk writes). "
+             "style assembly draws the fabrication assembly view (pads, bodies, designators) in SVG.",
              {"document_id": {"type": "string", "maxLength": 256, "description": "Document ID. Defaults to the first PCB layout."},
               "region": {"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm. Defaults to the board outline or the drawing extents."},
-              "width": {"type": "integer", "minimum": 200, "maximum": 4000, "description": "Image width in pixels (default 1600)."},
+              "width": {"type": "integer", "minimum": 200, "maximum": 4000, "description": "Image width in pixels (default 1600 for SVG, 1200 for PNG; PNG capped at 2400)."},
+              "format": {"enum": ["svg", "png"], "description": "Output format: \"svg\" (default, vector) or \"png\" (raster image)."},
+              "inline": {"type": "boolean", "description": "Return the rendered image inline in the MCP response (as an MCP image/png content block for PNG, or SVG string) without writing files unless output_dir is also given."},
               "hidden_layers": {"type": "array", "items": {"type": "string", "maxLength": 64}, "maxItems": 64, "uniqueItems": True},
               "highlight": NAMES, "airwires": BOOL, "style": {"enum": ["view", "assembly"]}, "side": {"enum": ["Top", "Bottom"]},
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE}, (), "output")
@@ -1141,10 +1175,10 @@ class Automation:
 
     READ_ONLY_ACTIONS = {
         "query": (
-            ("search", "count", "plan", "rule_applicability", "list_saved", "get_saved"),
+            ("search", "count", "plan", "lint", "rule_applicability", "list_saved", "get_saved"),
             {"name", "columns", "mode", "source_sha256"},
             lambda props, req: ({**{k: v for k, v in props.items() if k not in ("name", "columns", "mode", "source_sha256")},
-                                 "action": {"enum": ["search", "count", "plan", "rule_applicability", "list_saved", "get_saved"],
+                                 "action": {"enum": ["search", "count", "plan", "lint", "rule_applicability", "list_saved", "get_saved"],
                                             "description": props["action"]["description"]}}, []),
         ),
         "pour_polygons": (
@@ -1197,10 +1231,18 @@ class Automation:
     def read_only_allows(self, name, args):
         if name == "import_design":
             return args.get("mode") == "preview" and not {"output_dir", "target_format", "destination", "edition"}.intersection(args)
+        if name == "render":
+            return args.get("inline") is True and "output_dir" not in args
         if name == "run_command":
             cmd = args.get("command")
             if isinstance(cmd, str) and cmd.startswith("butter."):
-                return True
+                entry = self.butter_catalog().get(cmd)
+                if not entry:
+                    return False
+                kind = entry[1]["kind"]
+                if kind == "read":
+                    return "source_sha256" not in args
+                return kind == "state" and not self.server.foreign_source and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
             from commands import read_commands
             return cmd in read_commands(self) and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         if name == "run_extension_command":
@@ -1237,6 +1279,10 @@ class Automation:
             for key in ("destination", "target_format", "output_dir", "edition"):
                 props.pop(key, None)
             required = [*required, "mode"]
+        elif self.server.read_only and name == "render":
+            props = {k: v for k, v in props.items() if k != "output_dir"}
+            props["inline"] = {"const": True, "description": "Must be true in --read-only mode (returns image inline without writing files)."}
+            required = [*required, "inline"]
         schema = {"type": "object", "properties": props, "required": required, "additionalProperties": False}
         if name == "calculate":
             schema["oneOf"] = [{"required": [key]} for key in ("calculator", "expression", "block_id")]
@@ -1262,7 +1308,7 @@ class Automation:
             if self.server.foreign_source and kind == "edit" and name != "query":
                 continue
             read_only_exposed = (
-                (self.server.read_only and name in ("import_design", "run_command", *self.READ_ONLY_ACTIONS))
+                (self.server.read_only and name in ("import_design", "run_command", "render", *self.READ_ONLY_ACTIONS))
                 or (self.server.foreign_source and name == "query")
             )
             if self.server.read_only and kind != "read" and not read_only_exposed:
@@ -1273,7 +1319,7 @@ class Automation:
                 description = "Preview selected inputs and return the import fidelity report. Use mode preview."
             elif read_only_exposed and name == "query":
                 description = (
-                    "First-class Design Query Language tool (read-only): search, count, plan, inspect rule_applicability, "
+                    "First-class Design Query Language tool (read-only): search, count, plan, lint, inspect rule_applicability, "
                     "and read saved queries (list_saved / get_saved) across the design." + UNTRUSTED_NOTE
                 )
             out.append({"name": name, "description": description, "inputSchema": schema,
@@ -1335,7 +1381,7 @@ class Automation:
         runner = self.runner()
         if self.calculation_documents and op in ("erc", "check", "waive", "waivers", "release_plan", "release_run", "list_notebook"):
             modules = (*modules, "calculations")
-        if op in ("render", "export_pdf", "kicad", "altium", "output_job_plan", "release_run"):
+        if (op == "render" and (args or {}).get("format") != "png" and (args or {}).get("style") != "assembly") or op in ("export_pdf", "kicad", "altium", "output_job_plan", "release_run"):
             probe = ("notebook-output",)
             if op in ("output_job_plan", "release_run"):
                 probe += ("output-jobs",)
@@ -1396,12 +1442,18 @@ class Automation:
         scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
         self.check_source(args)
+        is_pure_query_read = (
+            butter_binding is not None
+            and isinstance(butter_binding[0], dict)
+            and butter_binding[0].get("feature") == "query"
+            and butter_binding[2] in ("read", "plan")
+        )
         try:
             if butter_binding is not None:
                 return __import__("butter_commands").run(self, args, butter_binding)
             return self.call_step(name, args)
         finally:
-            if self.pipeline is None and runner.alive():
+            if self.pipeline is None and runner.alive() and not is_pure_query_read:
                 runner.headless("reset")
                 self.settle()
 
@@ -1429,7 +1481,7 @@ class Automation:
                 raise ToolError("Provide either query or saved_query_id for action " + action + ".", "invalid_arguments")
             if action != "search" and any(k in a for k in ("fields", "limit", "cursor", "suggestions")):
                 raise ToolError(action + " does not accept fields, limit, cursor or suggestions.", "invalid_arguments")
-            forbidden = {"rule_id", "id", "name", "columns", "mode", "source_sha256"} & set(a)
+            forbidden = {"rule_id", "id", "name", "columns", "mode", "source_sha256", "context"} & set(a)
             if action == "plan" and "count_only" in a:
                 forbidden.add("count_only")
             if forbidden:
@@ -1444,11 +1496,23 @@ class Automation:
                     if k in a:
                         args[k] = a[k]
             return {"command": "butter.query." + action, "args": args, "mode": "read"}
+        if action == "lint":
+            if "query" not in a:
+                raise ToolError("lint requires query.", "invalid_arguments")
+            forbidden = (set(a) - {"action", "query", "document_id", "context"})
+            if forbidden:
+                raise ToolError("Unexpected arguments for query lint: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
+            args = {"source": a["query"]}
+            if "document_id" in a:
+                args["documentId"] = self._resolve_query_doc(a["document_id"])
+            if "context" in a:
+                args["context"] = a["context"]
+            return {"command": "butter.query.lint", "args": args, "mode": "read"}
         if action == "rule_applicability":
             rule_id = a.get("rule_id")
             if not rule_id:
                 raise ToolError("rule_applicability requires rule_id.", "invalid_arguments")
-            forbidden = {"id", "query", "saved_query_id", "instance_id", "fields", "cursor", "suggestions", "count_only", "name", "columns", "mode", "source_sha256"} & set(a)
+            forbidden = {"id", "query", "saved_query_id", "instance_id", "fields", "cursor", "suggestions", "count_only", "name", "columns", "mode", "source_sha256", "context"} & set(a)
             if forbidden:
                 raise ToolError("Unexpected arguments for rule_applicability: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
             args = {"id": rule_id}
@@ -1472,7 +1536,7 @@ class Automation:
                 raise ToolError("Unexpected arguments for get_saved: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
             return {"command": "butter.query.get-saved", "args": {"id": a["id"]}, "mode": "read"}
         if action == "save_query":
-            forbidden = {"saved_query_id", "fields", "limit", "cursor", "suggestions", "count_only", "rule_id"} & set(a)
+            forbidden = {"saved_query_id", "fields", "limit", "cursor", "suggestions", "count_only", "rule_id", "context"} & set(a)
             if forbidden:
                 raise ToolError("Unexpected arguments for save_query: " + ", ".join(sorted(forbidden)) + ".", "invalid_arguments")
             if "instance_id" in a and "document_id" not in a:
@@ -1529,7 +1593,8 @@ class Automation:
             fields = row.get("fields")
             if isinstance(fields, dict):
                 row["fields"] = {k: {"magnitude": float("%.12g" % v["magnitude"]), "unit": v.get("unit", "")}
-                                 if isinstance(v, dict) and isinstance(v.get("magnitude"), (int, float)) else v for k, v in fields.items()}
+                                 if isinstance(v, dict) and isinstance(v.get("magnitude"), (int, float))
+                                 and not isinstance(v["magnitude"], bool) and math.isfinite(v["magnitude"]) else v for k, v in fields.items()}
         return result
 
     def call_step(self, name, args):
@@ -2632,10 +2697,35 @@ class Automation:
         return {"recorded": recorded, "on_disk": on_disk, "output_dir": str(base), "file_revision": self.server.digest}
 
     def tool_render(self, a):
-        head, body = self.js("render", {k: v for k, v in a.items() if k != "output_dir"}, modules=("canvas", "svg-canvas", "fab-outputs"))
+        fmt = a.get("format", "svg")
+        inline = bool(a.get("inline", False))
+        if a.get("style") == "assembly":
+            modules = ("fab-outputs",)
+        else:
+            modules = ("canvas", "raster-canvas", "fab-outputs") if fmt == "png" else ("canvas", "svg-canvas", "fab-outputs")
+        head, body = self.js("render", {k: v for k, v in a.items() if k not in ("output_dir", "inline")}, modules=modules)
+        if head.get("raw_rgba_base64"):
+            rgba = base64.b64decode(body, validate=True)
+            data = _encode_png(head["width"], head["height"], rgba)
+        else:
+            data = body.encode("utf-8", "replace")
+        meta = {k: v for k, v in head.items() if k not in ("name", "raw_rgba_base64")}
+        meta["format"] = head.get("format", fmt)
+        meta["file_revision"] = self.server.digest
+        if inline:
+            saved = self.save_file(self.output_dir(a, "render"), head["name"], data) if "output_dir" in a and not self.server.read_only else None
+            out = dict(meta, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), inline=True)
+            if saved:
+                out["path"] = saved["path"]
+            if meta["format"] == "png":
+                out["mime_type"] = "image/png"
+                out["_mcp_content"] = [{"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/png"}]
+            else:
+                out["mime_type"] = "image/svg+xml"
+                out["svg"] = body
+            return out
         folder = self.output_dir(a, "render")
-        return dict(self.save_file(folder, head["name"], body.encode("utf-8", "replace")), **{k: v for k, v in head.items() if k != "name"},
-                    file_revision=self.server.digest)
+        return dict(self.save_file(folder, head["name"], data), **meta)
 
     def tool_export_drawing(self, a):
         head, body = self.js("export_drawing", {k: v for k, v in a.items() if k != "output_dir"}, modules=("drawing",))
@@ -3007,6 +3097,7 @@ class Automation:
         self.check_source(a)
         self.pipeline = []
         results = []
+        extra_content = []
         started = time.perf_counter()
         try:
             for i, step in enumerate(steps):
@@ -3028,11 +3119,18 @@ class Automation:
                 except ValueError as error:
                     raise ToolError("Step %d (%s) failed: %s Nothing was changed." % (i + 1, step["tool"], error),
                                     getattr(error, "code", "invalid_arguments")) from None
+                if isinstance(out, dict) and "_mcp_content" in out:
+                    step_blocks = out.pop("_mcp_content")
+                    if isinstance(step_blocks, list):
+                        extra_content.extend(step_blocks)
                 results.append({"tool": step["tool"], "ms": round((time.perf_counter() - begin) * 1000), "result": out, **({"id": step["id"]} if "id" in step else {})})
             edits = list(self.pipeline)
             self.pipeline = None
             final = self.finish("pipeline", a, {"steps": [r["tool"] for r in results], "edits": edits}) if edits else {"changes": 0}
-            return dict(final, steps=results, ms=round((time.perf_counter() - started) * 1000))
+            out_dict = dict(final, steps=results, ms=round((time.perf_counter() - started) * 1000))
+            if extra_content:
+                out_dict["_mcp_content"] = extra_content
+            return out_dict
         finally:
             self.pipeline = None
             if runner.alive():

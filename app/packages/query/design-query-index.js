@@ -76,7 +76,10 @@ globalThis.WaffleDesignQueryIndex = (() => {
       keys:new Map(),sorted:new Map(),sortedAll:null,
       netMembers:new Map()};
   }
-  const exactKeys=new Set(["kind","designator","component.designator","net.name","name","layer","pin.number"]);
+  const exactKeys=new Set(["kind","designator","component.designator","ref","net.name","name","layer","layer.name","pin.number","sheet.name","footprint","side"]);
+  const rangePostingFields={__proto__:null,width:["width","mm"],diameter:["diameter","mm"],holediameter:["holediameter","mm"],
+    hole:["holediameter","mm"],drill:["holediameter","mm"],holesize:["holediameter","mm"],height:["height","mm"],
+    rotation:["rotation","deg"],angle:["rotation","deg"]};
   const schematicNetField=key=>["net","net.name","hasnet"].includes(key.toLowerCase());
   function post(cache,id,row,{read,values}) {
     const key=read(row);
@@ -142,8 +145,10 @@ globalThis.WaffleDesignQueryIndex = (() => {
       }
       return index.values;
     }
-    const exact=(key,plan)=>posting("field:"+key,row=>{
-      const input=raw(row,key), value=input && typeof input==="object" ? plan.caseValue(row,key) : input;
+    const doc=ctx.doc, defs=ctx.defs;
+    const exact=key=>posting("field:"+key,row=>{
+      const input=raw(row,key,doc,defs);
+      const value=input && typeof input==="object" ? (input.text ?? input.raw ?? input.name ?? (typeof input.value==="string" ? input.value : null)) : input;
       return typeof value==="string" ? value : null;
     });
     function union(groups) {
@@ -152,28 +157,33 @@ globalThis.WaffleDesignQueryIndex = (() => {
       for(const rows of groups)for(const id of rows || empty)ids.add(id);
       return ids;
     }
-    function selection(plan,spatial) {
+    function selection(plan,spatial,ordered=true) {
       const sources=[],add=(hits=empty,absent=empty)=>sources.push({hits,absent});
       const {kind,indexTerms:terms}=plan;
       if(kind!==cache.mode)add(posting("part-kind",row=>row.kind==="part" ? ctx.partType(row) ?? undefined : row.kind).get(kind));
       if(!plan.customFields)for(const term of terms) {
         const key=term.key?.toLowerCase();
         if(term.type==="exact" && exactKeys.has(key) && ctx.canReadField(key) && !(ctx.derivedNets && schematicNetField(key))) {
-          const values=exact(key,plan);
+          const values=exact(key);
           add(values.get(term.value),values.get(null));
         }
-        if(term.type==="range" && kind==="track" && key==="width" && term.unit==="mm") {
-          const widths=posting("track-width",row=>Number.isFinite(row.item?.width) ? row.item.width : null);
-          const groups=[...widths].filter(([width])=>width==null || plan.rangeAccepts(term,width));
-          if(groups.length!==widths.size)add(union(groups.map(([,ids])=>ids)));
+        const rangeSpec=term.type==="range" && rangePostingFields[key];
+        if(rangeSpec && term.unit===rangeSpec[1] && ctx.canReadField(key)) {
+          const [canonKey]=rangeSpec;
+          const buckets=posting("num:"+canonKey,row=>{
+            const v=raw(row,canonKey,doc,defs);
+            return typeof v==="number" && Number.isFinite(v) ? v : null;
+          });
+          const groups=[...buckets].filter(([val])=>val==null || plan.rangeAccepts(term,val));
+          if(groups.length!==buckets.size)add(union(groups.map(([,ids])=>ids)));
         }
         const request=term.type==="relation" && plan.posting(term);
         if(request && ctx.canReadField(request.key)) {
-          const values=exact(request.key,plan);
+          const values=exact(request.key);
           add(union([...request.values].map(name=>values.get(name))));
         }
         if(term.family==="layer" && !plan.customRelations && ctx.canReadField("layer")) {
-          const name=term.target.name,copper=G.WaffleDesignQueryContext.copper(name),groups=[exact("layer",plan).get(name)];
+          const name=term.target.name,copper=G.WaffleDesignQueryContext.copper(name),groups=[exact("layer").get(name)];
           if(copper!=null)for(const [pair,ids] of posting("layer-span",row=>G.WaffleDesignQueryContext.layerRange(row)?.join(","))) {
             const [a,b]=pair.split(",").map(Number);
             if(a<=copper && copper<=b)groups.push(ids);
@@ -192,33 +202,65 @@ globalThis.WaffleDesignQueryIndex = (() => {
         add(ids);
       }
       const [first,...rest]=sources.sort((a,b)=>a.hits.size-b.hits.size);
-      const sorted=first ? sortedIds(rest.length ? [...first.hits].filter(id=>rest.every(s=>s.hits.has(id))) : first.hits) :
-        (cache.sortedAll ??= sortedIds(cache.rows.keys()));
+      let hitIds;
+      if (!first) hitIds = ordered ? (cache.sortedAll ??= sortedIds(cache.rows.keys())) : cache.rows.keys();
+      else if (!rest.length) hitIds = ordered ? sortedIds(first.hits) : first.hits;
+      else {
+        const matched = [];
+        for (const id of first.hits) if (rest.every(s => s.hits.has(id))) matched.push(id);
+        hitIds = ordered ? sortedIds(matched) : matched;
+      }
       // Missing exact fields cannot match a positive conjunct, but other conjuncts can
       // turn unavailable into false. Evaluate this tail after streaming the ordered hits.
       return function*() {
-        for(const id of sorted)yield cache.rows.get(id);
-        if(sources.some(s=>!s.hits.size && !s.absent.size))return;
-        const seen=new Set();
-        for(const {absent} of sources)for(const id of absent) {
-          if(seen.has(id) || !sources.every(s=>s.hits.has(id) || s.absent.has(id)))continue;
-          seen.add(id);
-          yield cache.rows.get(id);
+        for(const id of hitIds)yield cache.rows.get(id);
+        if(!sources.length || sources.some(s=>!s.hits.size && !s.absent.size))return;
+        if(sources.length===1) {
+          for(const id of sources[0].absent)yield cache.rows.get(id);
+          return;
+        }
+        let smallest=sources[0], smallestSize=smallest.hits.size+smallest.absent.size;
+        for(let i=1;i<sources.length;i++) {
+          const sz=sources[i].hits.size+sources[i].absent.size;
+          if(sz<smallestSize){smallest=sources[i];smallestSize=sz;}
+        }
+        const others=sources.filter(s=>s!==smallest);
+        for(const id of smallest.absent) {
+          if(others.every(s=>s.hits.has(id) || s.absent.has(id)))yield cache.rows.get(id);
+        }
+        for(const id of smallest.hits) {
+          if(others.some(s=>s.absent.has(id)) && others.every(s=>s.hits.has(id) || s.absent.has(id)))
+            yield cache.rows.get(id);
         }
       };
     }
     return {version,previous,changed,owner,isCurrent,derivedNets:ctx.derivedNets,lookup:id=>cache.rows.get(id),prepare(plan,options) {
       return plan.indexTerms.some(t=>t.type==="spatial") ? plan.prepareSpatial(options) : true;
-    },candidates(plan) {
+    },candidates(plan,options={}) {
+      const ordered=options.ordered!==false;
       const allowed=plan.indexTerms, spatial=allowed.find(t=>t.type==="spatial");
-      const share=!spatial && !plan.customProviders && !allowed.some(t=>t.type==="relation");
-      const cacheKey=JSON.stringify([plan.kind,allowed.filter(t=>t.type==="exact" || t.type==="range").map(t=>[t.type,t.key,t.op,t.value])]);
+      const share=ordered && !spatial && !plan.customProviders && !allowed.some(t=>t.type==="relation");
+      const cacheKey=share ? JSON.stringify([plan.kind,allowed.filter(t=>t.type==="exact" || t.type==="range").map(t=>[t.type,t.key,t.op,t.value])]) : null;
       const cached=share && cache.sorted.get(cacheKey);
       if(cached)return cached();
-      const choose=selection(plan,spatial);
+      const choose=selection(plan,spatial,ordered);
       if(share && cache.sorted.size<32)cache.sorted.set(cacheKey,choose);
       return choose();
     },suggestCase(plan) {
+      const choices=plan.comparisons.filter(c=>["text","polymorphic","undeclared"].includes(c.fieldType) && c.op==="=" &&
+        plan.indexTerms.some(t=>t.type==="exact" && t.key===c.sourceKey));
+      if(choices.length===1 && !plan.customFields) {
+        const posted=cache.postings.get("field:"+choices[0].sourceKey.toLowerCase());
+        if(posted) {
+          const sought=G.WaffleDesignQuery.fold(choices[0].value), rows=[];
+          for(const [val,ids] of posted.values) {
+            if(typeof val==="string" && val!==choices[0].value && G.WaffleDesignQuery.fold(val)===sought) {
+              for(const id of ids)rows.push(cache.rows.get(id));
+            }
+          }
+          return rows.length ? G.WaffleDesignQuery.caseSuggestions(plan,rows) : [];
+        }
+      }
       return G.WaffleDesignQuery.caseSuggestions(plan,cache.rows.values());
     }};
   }
@@ -227,15 +269,20 @@ globalThis.WaffleDesignQueryIndex = (() => {
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
     const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleUndoStore;
-    const seq=store?.documentVersions?.(doc,project,true)?.seq;
+    const ver=store?.documentVersions?.(doc,project,true), seq=ver?.seq;
+    const derivedNets=ctx.derivedNets && view.mode==="net";
+    const hierVer=derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined;
+    const libVer=store?.libraryVersion?.();
     const prior=view.job;
-    if(prior && prior.seq===seq && prior.revision===o.revision && prior.items===doc.items && prior.count===doc.items?.length &&
-        prior.occurrence===ctx.occurrence) {
+    if(prior && prior.seq===seq && prior.floor===ver?.floor && prior.outer===ver?.outer && prior.parameters===ver?.parameters &&
+        prior.library===libVer && prior.hierVer===hierVer && prior.revision===o.revision && prior.items===doc.items &&
+        prior.count===doc.items?.length && prior.occurrence===ctx.occurrence) {
       const result=await prior.promise;
       const bad=current(o);if(bad)return bad;
       if(!result.diagnostic || !["cancelled","denied","stale","budget"].includes(result.diagnostic.code))return result;
     }
-    const job={seq,revision:o.revision,items:doc.items,count:doc.items?.length,occurrence:ctx.occurrence};
+    const job={seq,floor:ver?.floor,outer:ver?.outer,parameters:ver?.parameters,library:libVer,hierVer,
+      revision:o.revision,items:doc.items,count:doc.items?.length,occurrence:ctx.occurrence};
     job.promise=buildIndex(project,doc,ctx,plan,o,view,store);
     view.job=job;
     try{return await job.promise;}finally{if(view.job===job)view.job=null;}
@@ -249,7 +296,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     // parameters and the hierarchy instance. A change of one builds the projection whole. An edit of
     // objects, parts included, changes the rows of those objects and the nets they stand under, which
     // the journal's summary names below.
-    const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.outer,version?.parameters,
+    const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.floor,version?.outer,version?.parameters,
       ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
     const sameSchema = view.signature && signature[0]===view.signature[0] && signature[2]===view.signature[2] &&
       signature[3]===view.signature[3] && signature[4]===view.signature[4] && signature.slice(5).every((v,i)=>v===view.signature[5+i]);
@@ -265,47 +312,52 @@ globalThis.WaffleDesignQueryIndex = (() => {
     let cache=useDelta ? view.cache : createCache(view,doc.id);
     let end=now()+6;
     const before=new Set(),changedNets=new Set();
-    if (useDelta) {
-      const projection=G.WaffleDesignQueryContext;
-      for (const [id,edit] of S.objects) {
-        if(view.mode==="net") {
-          // The owner leaves the nets it stood under: those of the object as it was.
-          if(!edit.was || ctx.authority?.canReadItem && !ctx.authority.canReadItem(id,doc.id))continue;
-          for(const name of projection.projectOwner(doc,edit.was.item,ctx,{nets:true})) {
-            changedNets.add(name);
-            const members=cache.netMembers.get(name);
-            if(members?.delete(id) && !members.size)cache.netMembers.delete(name);
+    try {
+      if (useDelta) {
+        const projection=G.WaffleDesignQueryContext;
+        for (const [id,edit] of S.objects) {
+          if(view.mode==="net") {
+            // The owner leaves the nets it stood under: those of the object as it was.
+            if(!edit.was || ctx.authority?.canReadItem && !ctx.authority.canReadItem(id,doc.id))continue;
+            for(const name of projection.projectOwner(doc,edit.was.item,ctx,{nets:true})) {
+              changedNets.add(name);
+              const members=cache.netMembers.get(name);
+              if(members?.delete(id) && !members.size)cache.netMembers.delete(name);
+            }
+            continue;
           }
-          continue;
+          for (const key of ownedRows(cache,id))if(cache.rows.has(key))before.add(key);
+          remove(cache,id);
         }
-        for (const key of ownedRows(cache,id))if(cache.rows.has(key))before.add(key);
-        remove(cache,id);
       }
-    }
-    const items=useDelta ? S.items.values() : doc.items || [];
-    let scanned=0;
-    for (const item of items) {
-      itemRows(cache,view,doc,item,ctx,useDelta ? changedNets : null);
-      // Incremental edits are committed atomically before yielding.
-      if (!useDelta && (++scanned & 127)===0 && (o.signal?.aborted || now()>=end)) {
-        const bad=current(o);
-        if(bad || serial!==view.serial)return bad || issue("stale","A newer query replaced this projection.");
-        if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
-        await (o.yieldTask || yieldTask)();
-        const interrupted=current(o);
-        if(interrupted || serial!==view.serial)return interrupted || issue("stale","A newer query replaced this projection.");
-        end=now()+6;
-      }
-    }
-    if (view.mode==="net") {
-      for (const name of useDelta ? changedNets : cache.netMembers.keys()) {
-        const row=G.WaffleDesignQueryContext.netSubject(doc,name,o.instanceId);
-        if(useDelta) {
-          before.add(idOf(row));remove(cache,row.id);
-          if(!cache.netMembers.has(name))continue;
+      const items=useDelta ? S.items.values() : doc.items || [];
+      let scanned=0;
+      for (const item of items) {
+        itemRows(cache,view,doc,item,ctx,useDelta ? changedNets : null);
+        // Incremental edits are committed atomically before yielding.
+        if (!useDelta && (++scanned & 127)===0 && (o.signal?.aborted || now()>=end)) {
+          const bad=current(o);
+          if(bad || serial!==view.serial)return bad || issue("stale","A newer query replaced this projection.");
+          if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
+          await (o.yieldTask || yieldTask)();
+          const interrupted=current(o);
+          if(interrupted || serial!==view.serial)return interrupted || issue("stale","A newer query replaced this projection.");
+          end=now()+6;
         }
-        insert(cache,row,row.id);
       }
+      if (view.mode==="net") {
+        for (const name of useDelta ? changedNets : cache.netMembers.keys()) {
+          const row=G.WaffleDesignQueryContext.netSubject(doc,name,o.instanceId);
+          if(useDelta) {
+            before.add(idOf(row));remove(cache,row.id);
+            if(!cache.netMembers.has(name))continue;
+          }
+          insert(cache,row,row.id);
+        }
+      }
+    } catch (err) {
+      if (useDelta) view.cache = null;
+      throw err;
     }
     const currentRevision=()=>doc.items===signature[0] && doc.items?.length===signature[1] &&
       (seq==null || store.documentVersions(doc,project,true)?.seq===seq) && signature[3]===store?.libraryVersion?.();
@@ -326,8 +378,10 @@ globalThis.WaffleDesignQueryIndex = (() => {
     return view.index;
   }
   const stableResults = new WeakMap();
+  const localRelations = new Set(["relation:layer","relation:component","relation:pad","relation:polygon"]);
   const localMembership = (plan,derivedNets) => !plan.customProviders && plan.dependencies.every(key =>
-    key.startsWith("kind:") || key.startsWith("field:") && (!derivedNets || !schematicNetField(key.slice(6))));
+    key.startsWith("kind:") || localRelations.has(key) || key === "relation:net" && !derivedNets ||
+    key.startsWith("field:") && (!derivedNets || !schematicNetField(key.slice(6))));
   // A consumer may keep a projected result across revisions if the journal can
   // still certify every field's source. Derived values and occurrences need their own proofs.
   function localProjectionCurrent(project,doc,plan,fields,context,{store = G.WaffleUndoStore} = {}) {
@@ -365,7 +419,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
       if(!cache)stableResults.set(index.owner,cache=new Map());
       prior=cache.get(plan.signature);
     }
-    const unchanged=prior && prior.version===index.version;
+    const unchanged=prior && prior.version===index.version && (!o.budget || o.budget.remaining>=prior.hits.size+prior.misses.size);
     const incremental=prior && index.changed && prior.version===index.previous;
     function remember(hits,misses,sorted,missing) {
       const value={version:index.version,hits,misses,sorted,missing};
@@ -447,7 +501,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
       o.onPage({rows:pending,count:hits.size,complete,snapshotId:o.revision});pending=[];published=true;
     }
     let source;
-    if(typeof index.candidates==="function")source=index.candidates(plan);
+    if(typeof index.candidates==="function")source=index.candidates(plan,{ordered:limit>0});
     else {
       const spatial=plan.indexTerms.find(t=>t.type==="spatial");
       if(spatial)source=index.spatial?.(spatial.bounds);
@@ -485,7 +539,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     }
     if(budget.remaining<0 || now()>budget.deadline)return exhausted();
     const result=finish(hits,rows,unknown,firstMissing);
-    if(result.complete || result.diagnostic?.code==="measurement")remember(hits,misses,index.owner ? [...hits] : null,reasons);
+    if(result.complete || result.diagnostic?.code==="measurement")remember(hits,misses,index.owner && limit>0 ? [...hits] : null,reasons);
     if(result.complete)publish(true);
     return access() || result;
   }

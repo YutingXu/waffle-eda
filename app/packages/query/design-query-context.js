@@ -4,7 +4,13 @@ globalThis.WaffleDesignQueryContext = (() => {
   const G = globalThis;
   const own = (o,k) => o != null && Object.prototype.hasOwnProperty.call(o,k);
   const folded = value => String(value ?? "").trim().toLowerCase();
-  const member = (collection,key) => !collection || (collection.has?.(key) ?? collection.includes(key));
+  function member(collection,key) {
+    if (!collection) return true;
+    if (collection.has ? collection.has(key) : collection.includes(key)) return true;
+    const fk = folded(key);
+    for (const entry of collection) if (folded(entry) === fk) return true;
+    return false;
+  }
   const fieldDenyGroups = {
     __proto__:null,
     net:["net","net.name","hasNet","hasnet"],

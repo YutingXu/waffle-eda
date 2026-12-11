@@ -161,12 +161,15 @@ globalThis.WaffleRichTextEditor = (() => {
     s.list.replaceChildren();s.rows=[];s.choice=0;hideSuggestions(s);
     if(!t || insideMath(t.before))return;
     const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u.exec(t.before);
-    if(!field && !at)return;
-    const rows=field ? Fields.complete(s.project,s.doc,field[1],8) : (globalThis.WaffleMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
-    const replaceLen=field ? field[0].length : at[1].length+1;
+    const dot=!field && !at && Fields.dotTrigger?.(t.before);
+    if(!field && !at && !dot)return;
+    const rows=field ? Fields.complete(s.project,s.doc,field[1],10)
+      : dot ? Fields.completeForOwner(s.project,s.doc,dot.owner,dot.fieldPrefix,12)
+      : (globalThis.WaffleMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
+    const replaceLen=field ? field[0].length : dot ? dot.length : at[1].length+1;
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
       let node;
-      if(field) node=atom({type:"field",expression:row.expression,binding:row.binding});
+      if(field || dot) node=atom({type:"field",expression:row.expression,binding:row.binding});
       else if(row.binding) node=atom({type:"field",expression:row.insert,binding:row.binding});
       else if((row.kind==="view"||row.kind==="slide")&&row.href) node=atom({type:"text",text:row.insert,href:row.href});
       else node=el("span",row.insert,"ui-mention");
@@ -289,7 +292,8 @@ globalThis.WaffleRichTextEditor = (() => {
     s.root.addEventListener("copy",rememberText,{signal});s.root.addEventListener("cut",rememberText,{signal});
     s.root.addEventListener("paste",e=>{e.preventDefault();document.execCommand("insertText",false,e.clipboardData?.getData("text/plain") || "");},{signal});
     s.root.addEventListener("keydown",e=>{
-      if(!s.list.hidden && s.rows.length && ["ArrowUp","ArrowDown","Enter","Tab","Escape"].includes(e.key)) {
+      if(!s.list.hidden && s.rows.length && ["ArrowUp","ArrowDown","Enter","Tab","Escape"].includes(e.key) &&
+         ((e.key!=="Enter" && e.key!=="Tab") || (!e.ctrlKey && !e.metaKey && !e.altKey))) {
         e.preventDefault();e.stopPropagation();
         if(e.key==="Escape"){hideSuggestions(s);return;}
         if(e.key==="Enter"||e.key==="Tab"){s.pick(s.choice);return;}

@@ -5,6 +5,8 @@
 globalThis.WaffleQueryService = (() => {
   const G = globalThis, Q = G.WaffleDesignQuery, I = G.WaffleDesignQueryIndex, R = G.WaffleDesignQueryRecord;
   const contexts = new WeakMap();
+  const PCB_ONLY_KINDS = new Set(["track", "via", "pad", "polygon", "region", "fill", "keepout", "room", "hole"]);
+  const SCH_ONLY_KINDS = new Set(["wire", "bus", "busentry", "netlabel", "port", "offsheet", "power", "powerport", "sheetsymbol", "junction", "pin"]);
   const stamp = a => a?.version ?? a?.revision;
   const now = () => G.performance?.now?.() ?? Date.now();
   const copy = R.copy;
@@ -66,7 +68,7 @@ globalThis.WaffleQueryService = (() => {
     const all = project.documents ?? [];
     const document = where.documentId == null ? null : all.find(doc => doc.id === where.documentId);
     if (where.documentId != null && !document) return denial();
-    const docs = document ? [document] : all.slice();
+    let docs = document ? [document] : all.slice();
     if (authority && docs.some(doc => !readDoc(authority,doc.id))) return denial();
     const occurrence = where.instanceId == null ? undefined : G.WaffleDesignQueryContext.instance(project,docs[0],where.instanceId);
     if (where.instanceId != null && !occurrence)
@@ -78,6 +80,17 @@ globalThis.WaffleQueryService = (() => {
     if (typeof query === "string") query = {languageVersion:R.languageVersion,source:query};
     if (R.isFuture(query)) return failure("language-version","This saved query uses a newer expression language.");
     if (!R.valid(query,{allowUnknown:true})) return failure("record","Invalid native query scope.");
+    // Skip documents whose kind cannot contain the queried object kind when scanning a whole project.
+    if (!document && docs.length > 1) {
+      const parsedKind = G.WaffleDesignQueryParser?.parse?.(query.source)?.kind;
+      if (parsedKind && PCB_ONLY_KINDS.has(parsedKind)) {
+        const pcbDocs = docs.filter(d => d.kind === "pcb");
+        if (pcbDocs.length) docs = pcbDocs;
+      } else if (parsedKind && SCH_ONLY_KINDS.has(parsedKind)) {
+        const schDocs = docs.filter(d => d.kind === "schematic");
+        if (schDocs.length) docs = schDocs;
+      }
+    }
     return {query,docs:document ? docs : docs.sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
   }
   function contextFor(doc, selected, options) {
@@ -90,14 +103,16 @@ globalThis.WaffleQueryService = (() => {
     if (!documents) contexts.set(project,documents = new WeakMap());
     let entries = documents.get(doc);
     if (!entries) documents.set(doc,entries = []);
-    const seq = store?.documentVersions?.(doc,project)?.seq;
+    const ver = store?.documentVersions?.(doc,project);
+    const seq = ver?.seq, floor = ver?.floor, outer = ver?.outer, params = ver?.parameters, proj = ver?.project, others = ver?.others;
     const library = store?.libraryVersion?.();
-    const match = entries.find(e => e.revision === revision && e.seq === seq && e.library === library &&
+    const match = entries.find(e => e.revision === revision && e.seq === seq && e.floor === floor && e.outer === outer &&
+      e.params === params && e.proj === proj && e.others === others && e.library === library &&
       e.authority === authority && e.stamp === stamp(authority) && e.occurrence === occurrence);
     if (match) return match.context;
     const context = make();
     if (entries.length >= 8) entries.shift();
-    entries.push({context,revision,seq,library,authority,stamp:stamp(authority),occurrence});
+    entries.push({context,revision,seq,floor,outer,params,proj,others,library,authority,stamp:stamp(authority),occurrence});
     return context;
   }
   function privateDependency(compiled, options, fields,doc) {
@@ -520,9 +535,35 @@ globalThis.WaffleQueryService = (() => {
       pairs:{rows:items(pairs),count:pairs.size},violations,diagnostics};
     return result;
   }
+  function lint(source, opts = {}) {
+    const req = request(opts);
+    const bad = req.check();
+    if (bad) return bad;
+    const {project, authority, documentId} = req;
+    const all = project.documents ?? [];
+    let doc = null;
+    if (documentId != null) {
+      if (!textKey(documentId)) return failure("document", "Provide a document ID.");
+      doc = all.find(d => d.id === documentId);
+      if (!doc || (authority && !readDoc(authority, doc.id))) return denial();
+    }
+    const allowedDocumentIds = authority
+      ? all.filter(d => readDoc(authority, d.id)).map(d => d.id)
+      : undefined;
+    if (!G.WaffleQueryLint?.lint) return failure("unavailable", "The query linter is unavailable.");
+    return G.WaffleQueryLint.lint(source, {
+      project,
+      doc,
+      context: opts.context || "read",
+      allowedDocumentIds,
+      authority,
+      revision: req.revision,
+      store: req.store,
+    });
+  }
   return Object.freeze({plan,search:(input,opts) => search(input,opts),
     // Worker messages already copy their payload at the thread boundary.
     searchInWorker:(input,opts) => search(input,opts,200,value => value),
     count:(input,opts) => search(input,{...opts,limit:0}),materialize:(input,opts) => materialize(input,opts),
-    selection:(input,opts) => materialize(input,{...opts,limit:50000,fields:[]},50000),list,get,save,remove,references,applicability});
+    selection:(input,opts) => materialize(input,{...opts,limit:50000,fields:[]},50000),list,get,save,remove,references,applicability,lint});
 })();

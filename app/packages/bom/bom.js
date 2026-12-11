@@ -1055,6 +1055,7 @@ globalThis.WaffleBOM = (() => {
     const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "ui-count bom-opt-count"); optCount.dataset.tone = "accent";
     optButton.append(optLabel, optCount); optButton.hidden = !O;
     tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), WaffleUI.searchField(search), dnpToggle, dnpHelp, optButton);
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: live, onReady: () => refilter()});
 
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     table.append(colgroup, thead, tbody); table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Bill of materials lines");
@@ -1132,11 +1133,27 @@ globalThis.WaffleBOM = (() => {
         variant: state.variant};
     }
     const baseName = () => { const n = live().name; return state.tab === "optimise" ? n + "-optimised" : n; };
+    function localQueryMatches(snapshot) {
+      const rawQ = String(state.query || "").trim();
+      if (!rawQ) return null;
+      const qf = globalThis.WaffleQueryFilter?.compile?.(rawQ, live(), null, {domain: "parts"});
+      if (!qf || (qf.mode !== "query" && qf.mode !== "error")) return null;
+      const ids = new Set();
+      for (const part of [...(snapshot?.parts || []), ...(snapshot?.dnp || [])]) {
+        for (const member of part.instances || [part]) {
+          if (qf.matchesPart(member) || (part.ref && qf.matchesPart(part.ref))) {
+            ids.add(queryKey(member.docId, member.instanceId, member.id));
+          }
+        }
+      }
+      return ids;
+    }
     async function currentReport() {
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
-      const matches = await request?.promise;
+      let matches = await request?.promise;
       if (source !== collected || request && !request.current()) throw Error("The bill of materials changed. Try again.");
+      if (!request) matches = localQueryMatches(source);
       return report(live(), options, source, matches);
     }
     async function exportNow() {
@@ -1254,7 +1271,8 @@ globalThis.WaffleBOM = (() => {
       const request = designMatches();
       if (!request) {
         gridWrap.removeAttribute("aria-busy");
-        displayRows(searchIndex.filter(state),keepId);
+        const localMatches = localQueryMatches(collected);
+        displayRows(searchIndex.filter(state, localMatches), keepId);
         return;
       }
       gridWrap.setAttribute("aria-busy","true");
@@ -2215,12 +2233,12 @@ globalThis.WaffleBOM = (() => {
       status.textContent = "";
       applyFilter();
     };
-    search.onkeydown = e => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); gridWrap.focus(); } };
+    search.onkeydown = e => { if (!e.defaultPrevented && (e.key === "ArrowDown" || e.key === "Enter")) { e.preventDefault(); gridWrap.focus(); } };
     format.onchange = () => { state.format = format.value; remember(); };
     titleCheck.onchange = () => { state.titleBlock = titleCheck.checked; remember(); };
     const offQueryPrefs = globalThis.WafflePrefs?.on("butter.query", () => { if (d.open) applyFilter(); });
     d.onclose = () => {
-      searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints();
+      disposeQF?.(); searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints();
       resizeObserver?.disconnect();
       if (typeof cancelAnimationFrame === "function") {
         if (measureFrame) { cancelAnimationFrame(measureFrame); measureFrame = 0; }

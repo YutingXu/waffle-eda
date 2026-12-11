@@ -41,12 +41,44 @@ globalThis.WaffleQueryFields=(()=>{
   }
   function authorized(c,id) {
     const fields=c.allowedFields;
-    return !fields || (typeof fields.has==="function"?fields.has(id):Array.isArray(fields) && fields.includes(id));
+    if(!fields)return true;
+    const lk=lower(id);
+    if(typeof fields.has==="function") {
+      if(fields.has(id) || fields.has(lk))return true;
+      for(const f of fields)if(lower(f)===lk)return true;
+      return false;
+    }
+    return Array.isArray(fields) && fields.some(f=>f===id || lower(f)===lk);
   }
   function typed(row,unit,source,owner) {
     const info=unitInfo(unit);
     return info?{...row,type:"quantity",unit,dimension:info.dimensions,dimensions:info.dimensions,tag:info.tag || "",source,owner} :
       {...row,type:"invalid",source,owner,diagnostic:issue("unit","Unknown declared unit "+unit+".",[0,0],owner)};
+  }
+  const defParamCache=new WeakMap();
+  let declareVersion=0;
+  function indexDefinitions(project,defs) {
+    if(!Array.isArray(defs) || !defs.length)return null;
+    const canCache=!!project && defs===project.library && G.WaffleUndoStore?.root?.()===project;
+    const libVer=canCache ? G.WaffleUndoStore.libraryVersion?.() : null;
+    if(libVer!=null) {
+      const cached=defParamCache.get(defs);
+      if(cached && cached.len===defs.length && cached.libVer===libVer && cached.decVer===declareVersion)return cached.data;
+    }
+    const byName=new Map(), byId=new Map(), names=[];
+    for(const d of defs) {
+      if(!d?.parameters)continue;
+      for(const p of parameters(d.parameters)) {
+        const entry={p,owner:{scope:"library",definitionId:d.id,name:p.name,...(p.id?{parameterId:p.id}:{})}};
+        const k=lower(p.name);
+        if(!byName.has(k)){byName.set(k,[]);names.push(p.name);}
+        byName.get(k).push(entry);
+        if(p.id)byId.set(p.id,entry);
+      }
+    }
+    const data={byName,byId,names};
+    if(libVer!=null)defParamCache.set(defs,{len:defs.length,libVer,decVer:declareVersion,data});
+    return data;
   }
   function describe(project,c={}) {
     const raw=c.field ?? c.key, name=lower(raw);
@@ -71,7 +103,18 @@ globalThis.WaffleQueryFields=(()=>{
     if(item)take(item.parameters,"placement",{documentId:c.documentId,itemId:item.id});
     if(def)take(def.parameters,"library",{definitionId:def.id});
     // Callers can supply their already authorized library slice for mixed catalogs.
-    if(!def && Array.isArray(c.definitions))for(const d of c.definitions)take(d.parameters,"library",{definitionId:d.id});
+    if(!def && Array.isArray(c.definitions)) {
+      const idx=c._defIndex || indexDefinitions(project,c.definitions);
+      if(idx) {
+        if(c.parameterId) {
+          const hit=idx.byId.get(c.parameterId);
+          if(hit)declarations.push(hit);
+        } else {
+          const hits=idx.byName.get(name);
+          if(hits)for(const h of hits)declarations.push(h);
+        }
+      }
+    }
     take(project?.parameters,"project",{});
     if(c.parameterId && !declarations.length)return {...row,type:"invalid",diagnostic:issue("missing","The declared parameter is unavailable.",[0,0],{parameterId:c.parameterId})};
     const match=declarations.find(x=>typeof x.p.unit==="string" && x.p.unit.trim());
@@ -92,9 +135,12 @@ globalThis.WaffleQueryFields=(()=>{
   function complete(project,c={}) {
     const kind=lower(c.kind),p=lower(c.prefix), ids=new Set();
     for(const f of catalogue.values())if(!kind || kind==="object" || !f.kinds || f.kinds.some(k=>lower(k)===kind))ids.add(f.id);
-    for(const source of [c.item?.parameters,c.definition?.parameters,project?.parameters,...(c.definitions || []).map(d=>d.parameters)])
+    for(const source of [c.item?.parameters,c.definition?.parameters,project?.parameters])
       for(const r of parameters(source))ids.add(r.name);
-    return [...ids].filter(id=>authorized(c,id) && (!p || lower(id).startsWith(p))).map(field=>describe(project,{...c,field}));
+    const _defIndex=Array.isArray(c.definitions) ? indexDefinitions(project,c.definitions) : null;
+    if(_defIndex)for(const n of _defIndex.names)ids.add(n);
+    const descCtx=_defIndex ? {...c,_defIndex} : c;
+    return [...ids].filter(id=>authorized(c,id) && (!p || lower(id).startsWith(p))).map(field=>describe(project,{...descCtx,field}));
   }
   function at(object,key) {
     if(own(object,key))return object[key];
@@ -186,6 +232,7 @@ globalThis.WaffleQueryFields=(()=>{
       const next={...meta,name,id,unit};entity.parameters=previous?entity.parameters.map(r=>r===previous.row?next:r):[...entity.parameters,next];
     }
     else entity.parameters={...entity.parameters,[name]:{...meta,id,unit}};
+    declareVersion++;
     return {...owner,name,parameterId:id};
   }
   return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters});

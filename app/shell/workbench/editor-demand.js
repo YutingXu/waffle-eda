@@ -28,7 +28,7 @@ globalThis.WaffleEditorDemand = (() => {
     };
     keys?.onChange(menuShortcuts);
     menuShortcuts();
-    let lastDoc, lastProject, stopHint;
+    let lastDoc, lastProject, warmedDoc, warmedProject, warmToken = 0, stopHint;
     const geometry = new WeakMap();
     function prepareCanvasGeometry(project) {
       const idle = globalThis.WaffleIdle;
@@ -52,8 +52,35 @@ globalThis.WaffleEditorDemand = (() => {
         }));
       }
     }
+    function stopQueryWarm() {
+      warmToken++;
+      globalThis.WaffleDesignWorker?.cancelWarm?.(host);
+    }
+    function warmQueryIndex(project, view) {
+      if (!visible() || host.isStarter?.() || globalThis.WafflePower?.efficient?.()) {
+        stopQueryWarm();
+        return;
+      }
+      if (!view || (view.kind !== "pcb" && view.kind !== "schematic") || !view.items?.length) return;
+      if (view === warmedDoc && project === warmedProject) return;
+      const token = ++warmToken;
+      const eligible = () => token === warmToken && visible() && !host.isStarter?.() && !globalThis.WafflePower?.efficient?.() &&
+        host.project() === project && host.doc() === view;
+      const trigger = () => {
+        if (!eligible()) return;
+        loader.need("WaffleDesignWorker").then(w => {
+          if (!eligible()) return;
+          warmedDoc = view;
+          warmedProject = project;
+          w.warm?.(host, view.id);
+        }).catch(() => {});
+      };
+      const idle = globalThis.WaffleIdle;
+      if (idle?.afterFrame) idle.afterFrame(() => idle.idle(trigger));
+      else trigger();
+    }
     function currentView() {
-      if (!visible()) return;
+      if (!visible()) { stopQueryWarm(); return; }
       const p = host.project(), view = host.doc();
       if (!view || !p) return;
       prepareCanvasGeometry(p);
@@ -71,6 +98,7 @@ globalThis.WaffleEditorDemand = (() => {
       if (!requested.has("WaffleCanvasFast") && visibleKind("schematic")) demand("WaffleCanvasFast");
       if (visibleKind("schematic")) demand("WaffleConnectionPreview");
       if (!requested.has("WaffleDrawing") && visibleKind("drawing")) demand("WaffleDrawing");
+      warmQueryIndex(p, view);
       if (view === lastDoc && p === lastProject) return;
       if (p !== lastProject && !requested.has("WaffleMultichannel") && p.documents.some(s => s.kind === "schematic" && s.items?.some(i => i.kind === "sheetsymbol")))
         demand("WaffleMultichannel");

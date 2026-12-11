@@ -31,16 +31,23 @@ globalThis.WaffleDesignReview = (() => {
       line.append(names,buttons);list.append(line);
     }
     function paint(){
-      list.replaceChildren();const q=search.value.trim().toLowerCase();let found=0;
-      function match(values){return values.join(" ").toLowerCase().includes(q);}
-      for(const s of result.shorts){if(match([...s.nets,s.fromLabel,s.toLabel])&&++found<=100)pair(s,"Short · "+s.nets.join(" / "));}
-      for(const a of result.airwires){if(match([a.net,a.fromLabel,a.toLabel])&&++found<=100)pair(a,a.net+" · "+Number(a.distance.toFixed(2))+" mm");}
+      list.replaceChildren();const rawQ=search.value.trim(),q=rawQ.toLowerCase();let found=0;
+      const qf=rawQ?globalThis.WaffleQueryFilter?.compile?.(rawQ,ctx.project||globalThis.WaffleNavHost?.project?.(),ctx.doc,{domain:"nets"}):null;
+      const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
+      function match(values,nets){
+        if(!rawQ)return true;
+        if(useQuery)return nets.some(n=>qf.matchesNet(n));
+        return values.join(" ").toLowerCase().includes(q);
+      }
+      for(const s of result.shorts){if(match([...s.nets,s.fromLabel,s.toLabel],s.nets)&&++found<=100)pair(s,"Short · "+s.nets.join(" / "));}
+      for(const a of result.airwires){if(match([a.net,a.fromLabel,a.toLabel],[a.net])&&++found<=100)pair(a,a.net+" · "+Number(a.distance.toFixed(2))+" mm");}
       if(!found)list.append(el("p",q?"No matching connections.":"All named copper is connected within the checked geometry."));
       if(found>100)list.append(el("p","Showing 100 of "+found+" connections. Search to narrow the list."));
     }
     body.append(WaffleUI.searchField(search),list,coverage);actions.append(show,button("Done",()=>d.close(),"primary"));
+    const disposeQF=globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:()=>ctx.project||globalThis.WaffleNavHost?.project?.(),doc:()=>ctx.doc,onReady:paint,onAccept:paint});
     search.oninput=paint;showText();paint();
-    globalThis.WaffleShell.openDialog(d,{title:heading,body,actions,initialFocus:search});
+    globalThis.WaffleShell.openDialog(d,{title:heading,body,actions,initialFocus:search,onClose:()=>disposeQF?.()});
   }
   function exportDesign(ctx){
     const d=el("dialog",null,"ui-dialog ui-split-dialog exp-dialog");
