@@ -789,4 +789,34 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
   assert.ok(separate(), "Reset leaves no junction shorting the bare crossing");
 }
 
+// Repeat finishes the copies' wires: a copy whose wire ends on a wire already on the sheet gets the
+// T-junction any other edit would place; with no such contact the nets are the same as without defs.
+{
+  const {p, sch, defs} = makeChannelFixture(), g = 2.54;
+  const W = {id: A.id(), kind: "wire", points: [[60 * g, 40 * g], [64 * g, 40 * g]]};
+  sch.items.push(W);
+  const plan = C.buildPlan(p, sch, defs, [W.id], {count: 2, prefix: "CH", layout: "row"});
+  const ch2 = plan.channels[1], end = [64 * g + ch2.dx, 40 * g + ch2.dy];
+  const E = {id: A.id(), kind: "wire", points: [[end[0], end[1] - 5 * g], [end[0], end[1] + 5 * g]]};
+  sch.items.push(E);
+  const res = C.applyPlan(p, sch, plan, {defs});
+  assert.deepEqual(res.wired.map(i => i.kind), ["junction"], "the copy ending on a wire gets its T-junction");
+  assert.ok(A.same([res.wired[0].x, res.wired[0].y], end));
+  // Nets as groups of designator.pin, so two fixtures with different item ids compare.
+  const nets = (q, d) => {
+    const c = A.connectivity(q, d), byNet = new Map();
+    for (const i of q.items) if (i.kind === "part") for (const pin of A.pins(i, d.get(i.def), "schematic")) {
+      const n = c.byPin.get(i.id + "/" + pin.number);
+      if (n != null) byNet.set(n, [...(byNet.get(n) || []), i.ref + "." + pin.number]);
+    }
+    return [...byNet.values()].map(v => v.sort().join(" ")).sort();
+  };
+  const a = makeChannelFixture(), b = makeChannelFixture();
+  for (const [f, o] of [[a, {}], [b, {defs: b.defs}]]) {
+    const ids = f.sch.items.map(i => i.id);
+    C.applyPlan(f.p, f.sch, C.buildPlan(f.p, f.sch, f.defs, ids, {count: 3, prefix: "CH", layout: "row"}), o);
+  }
+  assert.deepEqual(nets(b.sch, b.defs), nets(a.sch, a.defs), "finishing the copies leaves the fixture's nets as they were");
+}
+
 console.log("Channeled schematics headless tests passed.");

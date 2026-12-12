@@ -7,7 +7,7 @@
 //   collectSelection(doc, defs, seedIds, opts)
 //   analyzeSelection(doc, defs, items)
 //   buildPlan(project, doc, defs, seedIds, opts)
-//   applyPlan(project, doc, plan)
+//   applyPlan(project, doc, plan, {defs})  (defs: finish the copies' wires; result.wired lists what that changed)
 //
 // Interactive UI & animation:
 //   - Region Picker when invoked with empty selection (drag or click two corners)
@@ -545,8 +545,8 @@ globalThis.WaffleSchChannels = (() => {
     };
   }
 
-  function applyPlan(_project, doc, plan) {
-    if (!doc || !plan) return {addedIds: [], allIds: []};
+  function applyPlan(_project, doc, plan, {defs} = {}) {
+    if (!doc || !plan) return {addedIds: [], allIds: [], wired: []};
     for (const {item, patch} of plan.sourceUpdates) {
       if ("ref" in patch) item.ref = patch.ref;
       if ("sourceLink" in patch) item.sourceLink = patch.sourceLink;
@@ -585,9 +585,10 @@ globalThis.WaffleSchChannels = (() => {
       }))
     };
     doc.channelGroups = [...(doc.channelGroups || []), group];
+    const wired = defs ? finishWires(doc, defs, [], plan.additions) : [];
     captureGroupBaseline(doc, group);
     const sourceIds = plan.channels[0]?.items.map(i => i.id) || [];
-    return {addedIds, allIds: [...sourceIds, ...addedIds], group};
+    return {addedIds, allIds: [...sourceIds, ...addedIds], group, wired};
   }
 
   // ------------------------------------------------------------------ first-class channel groups, live sync & overrides
@@ -3154,8 +3155,8 @@ globalThis.WaffleSchChannels = (() => {
 
       let result;
       const ok = HOST.edit(() => {
-        result = applyPlan(HOST.project(), HOST.doc(), plan);
-      }, "Repeat " + plan.count + " channels", touched);
+        result = applyPlan(HOST.project(), HOST.doc(), plan, {defs: HOST.defs()});
+      }, "Repeat " + plan.count + " channels", () => [...touched, ...(result?.wired || [])]);
       if (ok === false) return;
       closeSession(true);
 
