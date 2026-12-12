@@ -4,7 +4,7 @@
 // net isolation vs shared power/toggled nets, row/col/grid layout on grid, frames,
 // ERC/connectivity/ECO compatibility, and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "component-match", "channels"]) {
+for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "component-match", "channels", "wire-edit"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
@@ -765,6 +765,28 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
     C.settle(p, sch, defs);
     assert.deepEqual([c.ref, c.value], [after, "33k"], mode + ": a later Master change keeps the override and syncs the rest");
   }
+}
+
+// Channel edits finish the wires (#364): resetting a channel wire that ended on a bare crossing
+// takes away the junction it left there, so the crossing wires do not short.
+{
+  const {p, sch, defs} = makeChannelFixture(), g = 2.54;
+  const X = {id: A.id(), kind: "wire", points: [[60 * g, 40 * g], [66 * g, 40 * g]]}, Y = {id: A.id(), kind: "wire", points: [[63 * g, 37 * g], [63 * g, 43 * g]]};
+  const W = {id: A.id(), kind: "wire", points: [[60 * g, 46 * g], [66 * g, 46 * g]]};
+  sch.items.push(X, Y, W);
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 2, prefix: "CH", layout: "row"}));
+  const ch2 = group.channels[1], byId = id => sch.items.find(i => i.id === id);
+  const [Xc, Yc, Wc] = [X, Y, W].map(w => byId(ch2.members[w.id]));
+  const separate = () => { const c = A.connectivity(sch, defs); return c.byWire.get(Xc.id) !== c.byWire.get(Yc.id); };
+  assert.ok(separate());
+  C.prepareSettle(sch);
+  Wc.points = [[60 * g + ch2.dx, 46 * g + ch2.dy], [63 * g + ch2.dx, 46 * g + ch2.dy], [63 * g + ch2.dx, 40 * g + ch2.dy]];
+  WaffleWireEdit.finish(sch, defs, [Wc]);
+  C.settle(p, sch, defs);
+  assert.equal(ch2.role, "linked");
+  assert.ok(!separate(), "the channel wire ending on the crossing joins both");
+  C.resetOverride(p, sch, defs, Wc.id, "points");
+  assert.ok(separate(), "Reset leaves no junction shorting the bare crossing");
 }
 
 console.log("Channeled schematics headless tests passed.");

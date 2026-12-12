@@ -568,10 +568,13 @@ globalThis.WaffleWireEdit = (() => {
       }
       return dirs.length;
     };
+    // A wire must end or bend here: two wires that only pass through cross unconnected (Altium
+    // generates a junction only where a wire ends on another), so their junction goes.
+    const endsAt=(p,items)=>(allWires||items).some(w=>w.kind==="wire"&&!A.isImplicitWire?.(w)&&w.points?.length>=2&&A.wireVertices(w.points).some(q=>same(q,p)));
     const drop=new Set();
     for(const item of candidates){
       const p=[item.x,item.y], items=nearItems(p);
-      if(hasTerminal(p,items)||rayCount(p,items)>=3)continue;
+      if(hasTerminal(p,items)||rayCount(p,items)>=3&&endsAt(p,items))continue;
       drop.add(item);removed.push(item);
     }
     if(drop.size){

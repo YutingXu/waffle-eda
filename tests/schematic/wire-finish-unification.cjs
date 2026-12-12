@@ -100,6 +100,20 @@ function rAt(p, x, y, angle = 0) {
 // 2. Orphaned auto-placed junction pruning on delete (sch-author & wireSnapshot+finish)
 // ============================================================================
 {
+  // A wire ending on a bare crossing joins both wires through its junction; deleting it leaves two
+  // wires that only cross, so the junction goes (Altium generates junctions only where a wire ends).
+  const {p, sch, defs} = makeSheet("CrossPrune");
+  const x = SA.addWire(p, {sheet: sch.id, points: [[0, 0], [10.16, 0]], allowJoin: true});
+  const y = SA.addWire(p, {sheet: sch.id, points: [[5.08, -5.08], [5.08, 5.08]], allowJoin: true});
+  const w = SA.addWire(p, {sheet: sch.id, points: [[10.16, 5.08], [7.62, 2.54], [5.08, 0]], allowJoin: true});
+  assert.equal(w.junctions.length, 1, "the wire ending on the crossing gets its junction");
+  const net = () => A.connectivity(sch, defs).byWire;
+  assert.equal(net().get(x.id), net().get(y.id));
+  SA.deleteItems(p, {document: sch.id, ids: [w.id]});
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 0, "the junction left on a bare crossing is pruned");
+  assert.notEqual(net().get(x.id), net().get(y.id), "the crossing wires are separate again");
+}
+{
   const {p, sch, defs} = makeSheet("DeletePrune");
   const w1 = SA.addWire(p, {sheet: sch.id, points: [[0, 0], [10.16, 0]], allowJoin: true});
   const w2 = SA.addWire(p, {sheet: sch.id, points: [[5.08, 0], [5.08, 5.08]], allowJoin: true});
