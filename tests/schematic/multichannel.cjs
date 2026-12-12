@@ -811,5 +811,64 @@ if (integrated) {
   assert.ok(Number.isFinite(plan.add[0].x) && Number.isFinite(plan.add[0].y), "missing channel part gets finite fallback coordinates");
 }
 
+// 12. Inline channel groups (channels.js, repeated on one sheet) on the board: ECO rooms named after
+// the sheet, Copy Room Formats pairs the channels, PCB annotation back-annotates each copy, and a
+// channel's room outlives it as a reported, untargeted room and is found again by its channel.
+if (integrated) {
+  for (const m of ["placement", "component-match", "pcb-annotate", "channels"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const C = WaffleSchChannels, E = WaffleECO;
+  const inline = (count = 3) => {
+    const p = WaffleParts.example(), sch = p.documents[0], board = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+    board.items = []; board.rooms = [];
+    C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count, prefix:"CH"}));
+    return {p, sch, board, defs, group:sch.channelGroups[0]};
+  };
+  const eco = (p, board, o = {}) => {const plan = E.plan(p, {board:board.id, rooms:true, ...o}), r = E.execute(p, plan); assert.equal(r.failed, 0); return plan;};
+  {
+    const {p, sch, board, defs, group} = inline();
+    eco(p, board);
+    const rooms = RM.list(board), name = l => sch.name + " " + l;
+    assert.deepEqual(rooms.map(r => r.name), ["CH1", "CH2", "CH3"].map(name));
+    assert.ok(rooms.every(r => r.channelGroup === group.id && !r.members));
+    assert.ok(parts(board).every(bp => bp.channelGroup === group.id && bp.channel && !bp.sourceLink && !/@/.test(bp.link)), "inline footprints keep plain links");
+    const rep = M.replicatePlan(p, board.id, defs, {reference:name("CH1")});
+    assert.deepEqual(rep.rooms.map(r => [r.name, r.placed, r.unmatched.length]), [[name("CH2"), 7, 0], [name("CH3"), 7, 0]], "Copy Room Formats pairs every footprint through the master part");
+    // PCB re-annotation back-annotates each copy's own schematic part.
+    const ann = WafflePCBAnnotate.planPCB(p, board.id, {action:"annotate", startIndex:1});
+    assert.ok(ann.changes.length > 0);
+    assert.equal(ann.backAnnotation.schematic.length, ann.changes.length);
+    assert.ok(!ann.issues.some(t => /channel instance not found/.test(t)), ann.issues.join(" | "));
+    // A removed channel's room is reported, left out of Copy Room Formats, and taken back by the channel.
+    const gone = group.channels[2];
+    C.setChannelCount(p, sch, defs, group.id, 2);
+    const shrink = eco(p, board, {removeExtras:true});
+    assert.ok([...shrink.issues].includes("Room " + name("CH3") + " belongs to a channel that is no longer in the schematic."));
+    assert.deepEqual(M.replicatePlan(p, board.id, defs, {reference:name("CH1")}).rooms.map(r => r.name), [name("CH2")]);
+    assert.equal(parts(board).length, 14);
+    C.setChannelCount(p, sch, defs, group.id, 3);
+    const back = group.channels[2];
+    for (const i of sch.items) if (i.channel === back.id) i.channel = gone.id;
+    back.id = gone.id;
+    const regrow = eco(p, board);
+    assert.equal(regrow.changes.filter(c => c.action === "room").length, 0, "the channel's old room is found by its ID");
+    assert.deepEqual(RM.list(board).map(r => [r.name, RM.members(board, r).length]), [[name("CH1"), 7], [name("CH2"), 7], [name("CH3"), 7]]);
+  }
+  {
+    // Two groups with one prefix, and a group beside a Repeat sheet, never share a room name.
+    const {p, sch, board, defs} = inline(1), ps = parts(sch);
+    sch.channelGroups = []; for (const i of ps) {delete i.channel; delete i.channelGroup; delete i.sourceLink;}
+    C.applyPlan(p, sch, C.buildPlan(p, sch, defs, ps.slice(0, 3).map(i => i.id), {count:2, prefix:"CH"}));
+    C.applyPlan(p, sch, C.buildPlan(p, sch, defs, ps.slice(3).map(i => i.id), {count:2, prefix:"CH", layout:"col"}));
+    eco(p, board);
+    assert.deepEqual(RM.list(board).map(r => r.name).sort(), ["CH1", "CH1 (group 2)", "CH2", "CH2 (group 2)"].map(l => sch.name + " " + l));
+    const h = fourChannels(), src = A.clone(byRef(h.child, "R1"));
+    h.board.items = []; h.board.rooms = [];
+    Object.assign(src, {id:A.id(), link:A.id(), ref:"R90"}); h.top.items.push(src);
+    C.applyPlan(h.p, h.top, C.buildPlan(h.p, h.top, h.defs, [src.id], {count:2, prefix:"CH"}));
+    eco(h.p, h.board);
+    assert.deepEqual(RM.list(h.board).map(r => r.name), ["CH1", "CH2", "CH3", "CH4", "Top CH1", "Top CH2"], "Repeat sheet rooms keep their names");
+  }
+}
+
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
-  ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation.");
+  ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation, inline channel groups on the board.");

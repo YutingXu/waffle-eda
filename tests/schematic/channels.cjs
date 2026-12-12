@@ -270,8 +270,8 @@ function makeChannelFixture() {
   assert.equal(ecoRes.failed, 0, "ECO executes cleanly on fresh board");
   A.validate(p);
 
-  const rooms = WaffleRooms.list(board);
-  assert.deepEqual(rooms.map(r => r.name), ["CH1", "CH2", "CH3", "CH4"]);
+  const rooms = WaffleRooms.list(board), room = label => sch.name + " " + label;
+  assert.deepEqual(rooms.map(r => r.name), ["CH1", "CH2", "CH3", "CH4"].map(room), "inline channel rooms are named after the sheet and the channel");
   assert.ok(rooms.every(r => r.sheet === sch.id && r.channelGroup === sch.channelGroups[0].id), "every PCB room keeps the real sheet ID and shares the channelGroup ID");
   assert.equal(WaffleRooms.check(board, defs).length, 0, "all packed channel parts sit inside their rooms");
   for (const r of rooms) assert.equal(WaffleRooms.members(board, r).length, origPartCount, r.name + " owns all channel footprints");
@@ -284,7 +284,7 @@ function makeChannelFixture() {
   const ch1Room = rooms[0];
   const ch1Origin = WaffleRooms.origin(ch1Room);
   const r1Ch1 = board.items.find(i => i.kind === "part" && i.ref === "R1_CH1");
-  assert.ok(r1Ch1 && r1Ch1.sourceLink && r1Ch1.channel, "CH1 board footprint keeps sourceLink and channel");
+  assert.ok(r1Ch1 && r1Ch1.channel && r1Ch1.channelGroup && !r1Ch1.sourceLink, "CH1 board footprint carries its channel and group, and no hierarchical sourceLink");
   const movedX = +(ch1Origin[0] + 3.2).toFixed(2), movedY = +(ch1Origin[1] + 2.8).toFixed(2);
   r1Ch1.x = movedX; r1Ch1.y = movedY;
   const localNet = Object.values(r1Ch1.pinNets || {}).find(n => /_CH1$/.test(n)) || "VIN_CH1";
@@ -293,14 +293,14 @@ function makeChannelFixture() {
     {id: A.id(), kind: "via", x: movedX, y: movedY, diameter: 0.8, hole: 0.4, net: localNet}
   );
 
-  const repPlan = WaffleMultichannel.replicatePlan(p, board.id, defs, {reference: "CH1"});
+  const repPlan = WaffleMultichannel.replicatePlan(p, board.id, defs, {reference: room("CH1")});
   assert.equal(WaffleMultichannel.replicateIssues(repPlan).filter(t => !/other turns fit/.test(t)).length, 0, "Copy Room Formats has no unmatched/footprint issues");
   WaffleMultichannel.applyReplicate(p, repPlan, defs);
   A.validate(p);
   assert.equal(WaffleRooms.check(board, defs).length, 0, "all replicated footprints remain inside their rooms");
 
   for (const k of [2, 3, 4]) {
-    const tkRoom = rooms.find(r => r.name === "CH" + k);
+    const tkRoom = rooms.find(r => r.name === room("CH" + k));
     const tkOrigin = WaffleRooms.origin(tkRoom);
     const rk = board.items.find(i => i.kind === "part" && i.ref === "R1_CH" + k);
     assert.ok(Math.abs((rk.x - tkOrigin[0]) - (movedX - ch1Origin[0])) < 0.05, "R1_CH" + k + " replicated X offset");
@@ -337,18 +337,18 @@ function makeChannelFixture() {
   // Original R1 kept its board position while receiving CH1 room & channel tag
   assert.equal(origR1.x, origX, "pre-placed CH1 R1 keeps its board X");
   assert.equal(origR1.y, origY, "pre-placed CH1 R1 keeps its board Y");
-  assert.ok(origR1.channel && origR1.sourceLink, "pre-placed CH1 R1 tagged with channel and sourceLink");
-  const rooms = WaffleRooms.list(board);
-  assert.deepEqual(rooms.map(r => r.name), ["CH1", "CH2", "CH3"]);
+  assert.ok(origR1.channel && origR1.channelGroup, "pre-placed CH1 R1 tagged with channel and group");
+  const rooms = WaffleRooms.list(board), room = label => sch.name + " " + label;
+  assert.deepEqual(rooms.map(r => r.name), ["CH1", "CH2", "CH3"].map(room));
 
   // Add a routed trace inside CH1 and replicate CH1's layout + copper into CH2 and CH3
   const ch1Room = rooms[0], o1 = WaffleRooms.origin(ch1Room);
   board.items.push({id: A.id(), kind: "track", layer: "Top", width: 0.25, net: Object.values(origR1.pinNets || {})[0] || "VIN", points: [[origX, origY], [o1[0] + 2, o1[1] + 2]]});
-  const repPlan = WaffleMultichannel.replicatePlan(p, board.id, defs, {reference: "CH1"});
+  const repPlan = WaffleMultichannel.replicatePlan(p, board.id, defs, {reference: room("CH1")});
   assert.equal(WaffleMultichannel.replicateIssues(repPlan).filter(t => !/other turns fit/.test(t)).length, 0);
   WaffleMultichannel.applyReplicate(p, repPlan, defs);
   A.validate(p);
-  for (const name of ["CH2", "CH3"]) {
+  for (const name of ["CH2", "CH3"].map(room)) {
     const r = rooms.find(x => x.name === name);
     assert.ok(WaffleRooms.copperIn(board, r).length > 0, name + " cloned copper from pre-routed CH1");
   }
@@ -489,8 +489,8 @@ function makeChannelFixture() {
   board.items = []; board.rooms = [];
   const ecoPlan = WaffleECO.plan(p, {board: board.id, scope: sch.id, rooms: true});
   WaffleECO.execute(p, ecoPlan);
-  const repPlan = WaffleMultichannel.replicatePlan(p, board.id, defs, {reference: "CH1"});
-  assert.ok(!repPlan.rooms.some(r => r.name === "CH3"), "Copy Room Formats auto-targets skip unlinked CH3");
+  const repPlan = WaffleMultichannel.replicatePlan(p, board.id, defs, {reference: sch.name + " CH1"});
+  assert.ok(!repPlan.rooms.some(r => r.name === sch.name + " CH3"), "Copy Room Formats auto-targets skip unlinked CH3");
   assert.equal(repPlan.rooms.length, 2, "Copy Room Formats targets linked CH2 and CH4");
 }
 
