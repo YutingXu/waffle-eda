@@ -9,7 +9,14 @@ function readExact(size, allowEnd = false, incomplete = "Incomplete request.") {
   const buffer = Buffer.allocUnsafe(size);
   let offset = 0;
   while (offset < size) {
-    const length = fs.readSync(0, buffer, offset, size - offset);
+    let length;
+    try {
+      length = fs.readSync(0, buffer, offset, size - offset);
+    } catch (error) {
+      if (error && error.code === "EOF") length = 0;
+      else if (error && error.code === "EAGAIN") continue;
+      else throw error;
+    }
     if (!length) { if (allowEnd && !offset) return null; throw Error(incomplete); }
     offset += length;
   }

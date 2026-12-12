@@ -494,16 +494,26 @@ globalThis.WaffleWelcome = (() => {
       if (need.length) L().need(need).then(() => sync(), () => {});
     }
   }
+  function isWin() { return /Win/i.test((G.navigator?.platform || "") + " " + (G.navigator?.userAgent || "")); }
   function mcpPath() {
-    let p = "/absolute/path/to/Waffle/mcp/server.py";
-    try { if (G.location?.protocol === "file:") p = decodeURIComponent(new URL("../mcp/server.py", G.location.href).pathname); } catch {}
+    let p = isWin() ? "C:\\path\\to\\Waffle\\mcp\\server.py" : "/absolute/path/to/Waffle/mcp/server.py";
+    try {
+      if (G.location?.protocol === "file:") {
+        p = decodeURIComponent(new URL("../mcp/server.py", G.location.href).pathname);
+        if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1).replace(/\//g, "\\");
+      }
+    } catch {}
     return G.WaffleHost?.mcpServerPath || p;
   }
   function bodyAI(b) {
-    const server = mcpPath(), project = G.WaffleHost?.projectPath || "/absolute/path/to/Design.waffle";
-    const q = a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");
-    const texts = {cli: "claude mcp add waffle-eda -- " + ["python3", server, "--project", project].map(q).join(" "),
-      json: JSON.stringify({mcpServers: {"waffle-eda": {command: "python3", args: [server, "--project", project]}}}, null, 2)};
+    const win = isWin(), cmd = win ? "python" : "python3";
+    const server = mcpPath(), project = G.WaffleHost?.projectPath || (win ? "C:\\path\\to\\Design.waffle" : "/absolute/path/to/Design.waffle");
+    const q = win
+      ? a => (/^[\w@+=:,./\\-]+$/.test(a) ? a : '"' + String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"')
+      : a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");
+    const args = [server, "--project", project, "--read-only"];
+    const texts = {cli: "claude mcp add waffle-eda -- " + [cmd, ...args].map(q).join(" "),
+      json: JSON.stringify({mcpServers: {"waffle-eda": {command: cmd, args}}}, null, 2)};
     b.append(el("p", "wl-text", "Waffle includes an MCP server, so an AI client (Claude, Cursor, VS Code, Codex…) can read a saved project, check it and propose edits that you review here before anything changes."));
     let which = "cli";
     const pre = el("pre", "wl-code"), code = el("code");

@@ -35,10 +35,15 @@ namespace Waffle.Windows
             foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
             {
                 var dir = folder.Trim().Trim('"');
-                if (dir.Length < 3 || !Path.IsPathRooted(dir) || dir.StartsWith(store, StringComparison.OrdinalIgnoreCase)) continue;
-                candidates.Add(Path.Combine(dir, "py.exe"));
-                candidates.Add(Path.Combine(dir, "python.exe"));
-                candidates.Add(Path.Combine(dir, "python3.exe"));
+                if (dir.Length < 3 || dir.StartsWith(store, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    if (!Path.IsPathRooted(dir)) continue;
+                    candidates.Add(Path.Combine(dir, "py.exe"));
+                    candidates.Add(Path.Combine(dir, "python.exe"));
+                    candidates.Add(Path.Combine(dir, "python3.exe"));
+                }
+                catch (ArgumentException) { continue; }
             }
             foreach (var c in candidates)
                 if (File.Exists(c)) { launcher = Path.GetFileName(c).Equals("py.exe", StringComparison.OrdinalIgnoreCase); return c; }
@@ -95,7 +100,8 @@ namespace Waffle.Windows
             if (python == null) throw new HostError("Revision review needs Python 3 and Git. Install Python from python.org, then try again.");
             var all = new List<string>();
             if (launcher) all.Add("-3");
-            all.AddRange(new[] { "-I", "-B", program });
+            // -I ignores PYTHONUTF8/PYTHONIOENCODING, so pass -X utf8 for UTF-8 stdin/stderr on Windows.
+            all.AddRange(new[] { "-X", "utf8", "-I", "-B", program });
             all.AddRange(arguments);
             var parts = new List<string>();
             foreach (var a in all) parts.Add(Quote(a));
@@ -111,20 +117,31 @@ namespace Waffle.Windows
         {
             using (var child = Process.Start(StartInfo(program, arguments)))
             {
-                if(input!=null){
-                    var bytes=Utf8.GetBytes(input);
-                    child.StandardInput.BaseStream.Write(bytes,0,bytes.Length);
-                }
-                child.StandardInput.Close();
                 var errors = child.StandardError.ReadToEndAsync();
-                byte[] output;
-                using (var memory = new MemoryStream())
+                var outputTask = Task.Run(() =>
                 {
-                    child.StandardOutput.BaseStream.CopyTo(memory);
-                    output = memory.ToArray();
+                    using (var memory = new MemoryStream())
+                    {
+                        child.StandardOutput.BaseStream.CopyTo(memory);
+                        return memory.ToArray();
+                    }
+                });
+                try
+                {
+                    if (input != null)
+                    {
+                        var bytes = Utf8.GetBytes(input);
+                        child.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                    }
                 }
+                catch (IOException) { /* child exited early; WaitForExit and errors carry the failure */ }
+                finally
+                {
+                    try { child.StandardInput.Close(); } catch (IOException) { }
+                }
+                var output = outputTask.GetAwaiter().GetResult();
                 child.WaitForExit();
-                return new GitResult { ExitCode = child.ExitCode, Output = output, Errors = errors.Result };
+                return new GitResult { ExitCode = child.ExitCode, Output = output, Errors = errors.GetAwaiter().GetResult() };
             }
         }
 

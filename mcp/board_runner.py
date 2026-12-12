@@ -732,7 +732,7 @@ class CliWorker:
         try:
             for index, part in enumerate(parts):
                 name = os.path.join(self.dir, "%d-%d" % (self.seq, index))
-                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                 with os.fdopen(fd, "wb") as fp:
                     fp.write(part)
                 names.append(name)
@@ -775,17 +775,43 @@ class CliWorker:
         return reply["text"]
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _safe_path_dirs(raw_path=None):
+    raw = os.environ.get("PATH", "") if raw_path is None else raw_path
+    dirs = []
+    for entry in raw.split(os.pathsep):
+        cleaned = entry.strip()
+        if os.name == "nt":
+            cleaned = cleaned.strip('"')
+        if cleaned and os.path.isabs(cleaned):
+            dirs.append(cleaned)
+    return dirs
+
+
 def safe_which(name):
     """Find an executable on PATH using absolute PATH entries only.
 
     Windows searches the current folder first, and the MCP server or the Git merge driver may be
     started inside a project repository, so a committed node.exe there must never be picked.
     """
-    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.isabs(d)]
+    dirs = _safe_path_dirs()
+    if not dirs:
+        return None
+    if os.name == "nt":
+        pathext = [ext for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if ext]
+        names = [name] if Path(name).suffix else [name + ext for ext in pathext] + [name]
+        for folder in dirs:
+            for candidate in names:
+                path = os.path.join(folder, candidate)
+                if os.path.isfile(path):
+                    return os.path.abspath(path)
+        return None
     old = os.environ.get("NoDefaultCurrentDirectoryInExePath")
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
     try:
-        found = shutil.which(name, path=os.pathsep.join(dirs)) if dirs else None
+        found = shutil.which(name, path=os.pathsep.join(dirs))
     finally:
         if old is None: os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
         else: os.environ["NoDefaultCurrentDirectoryInExePath"] = old
@@ -946,7 +972,7 @@ class BoardRunner:
             if not retry:
                 raise WorkerStopped("The design inspection process stopped.")
             self.worker = subprocess.Popen([self.node, "--expose-gc", str(MODULES["headless"][0]), "--stdio"], stdin=subprocess.PIPE,
-                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=_NO_WINDOW)
             self.generation += 1
         header = json.dumps(dict(payload, entry=entry, modules=files), ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         reply = self._exchange(self.worker, (header, *parts), timeout)
@@ -1170,7 +1196,7 @@ class TranslationCancelled(ValueError):
 def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None, env=None):
     """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
-                               start_new_session=True, env=env)
+                               start_new_session=True, env=env, creationflags=_NO_WINDOW)
 
     def kill_tree():
         try:
@@ -1183,7 +1209,6 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
                 process.kill()
             except ProcessLookupError:
                 pass
-
     finished = None
     oom = None
     if cancel_event is not None or memory is not None:
@@ -1233,11 +1258,32 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
     return text
 
 
+def _node_permission_flag(version_text):
+    """Return Node's permission flag for version_text (--permission landed in 22.13.0 and 23.5.0)."""
+    parts = version_text.strip().lstrip("v").split(".")
+    major = int(parts[0])
+    minor = int(parts[1]) if len(parts) > 1 else 0
+    if major >= 24 or (major == 23 and minor >= 5) or (major == 22 and minor >= 13):
+        return "--permission"
+    if major >= 20:
+        return "--experimental-permission"
+    return None
+
+
 @lru_cache(maxsize=8)
-def _node_major(node):
+def _node_version(node):
     try:
-        return int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
+        return subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10,
+                              creationflags=_NO_WINDOW).stdout.strip()
     except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _node_major(node):
+    version = _node_version(node)
+    try:
+        return int(version.lstrip("v").split(".")[0]) if version else None
+    except ValueError:
         return None
 
 
@@ -1245,9 +1291,10 @@ def _node_major(node):
 def _node_sandbox_flags(node, memory=SCRIPT_MEMORY, allow_child_process=False):
     """Node's permission model: no child processes (unless opted in), workers, native addons or writes; reads only the app."""
     flags = ["--max-old-space-size=%d" % (memory >> 20)]
-    major = _node_major(node)
-    if major is not None and major >= 20:
-        flags += ["--permission" if major >= 22 else "--experimental-permission", "--allow-fs-read=" + str(APP), "--allow-fs-read=" + str(HERE)]
+    version = _node_version(node)
+    permission = _node_permission_flag(version) if version else None
+    if permission:
+        flags += [permission, "--allow-fs-read=" + str(APP), "--allow-fs-read=" + str(HERE)]
         if allow_child_process:
             flags.append("--allow-child-process")
     return flags

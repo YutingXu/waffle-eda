@@ -81,7 +81,7 @@ class Git:
 
     def root(self, directory):
         result = self.run(directory, ["rev-parse", "--show-toplevel"])
-        return None if not result else Path(os.fsdecode(result.removesuffix(b"\n"))).resolve(strict=True)
+        return None if not result else Path(os.fsdecode(result.rstrip(b"\r\n"))).resolve(strict=True)
 
     def blob(self, root, commit, path, length):
         # ls-tree verifies the exact path, regular mode and immutable blob, not a symlink or submodule.

@@ -563,6 +563,22 @@ class ScriptSandboxTests(unittest.TestCase):
             self.assertIn("time limit", error)
             self.assertLess(elapsed, 1 + 2.5)
 
+    def test_node_permission_flag_and_safe_path_dirs(self):
+        from board_runner import _node_permission_flag, _safe_path_dirs
+
+        self.assertIsNone(_node_permission_flag("18.20.4"))
+        self.assertEqual(_node_permission_flag("20.11.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("22.0.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("22.12.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("22.13.0"), "--permission")
+        self.assertEqual(_node_permission_flag("23.4.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("23.5.0"), "--permission")
+        self.assertEqual(_node_permission_flag("24.0.0"), "--permission")
+        with patch.object(os, "name", "nt"), patch.object(os, "pathsep", ";"), patch.object(
+                os.path, "isabs", side_effect=lambda p: len(p) >= 3 and p[1:3] == ":\\"):
+            self.assertEqual(_safe_path_dirs('.;relative;"C:\\Program Files\\nodejs";C:\\Tools'),
+                             ["C:\\Program Files\\nodejs", "C:\\Tools"])
+
 
 if __name__ == "__main__":
     unittest.main()

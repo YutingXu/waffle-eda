@@ -249,20 +249,28 @@ const done = (async () => {
 
   // ------------------------------------------------------------ one-click MCP setup texts
   for (const os of ["mac", "windows", "linux"]) {
-    const list = WaffleAI.clients({serverPath: "/Apps/Waffle/mcp/server.py", projectPath: "/Users/me/My Board/board.atrium", os});
+    const win = os === "windows";
+    const serverPath = win ? "C:\\Apps\\Waffle\\mcp\\server.py" : "/Apps/Waffle/mcp/server.py";
+    const projectPath = win ? "C:\\Users\\me\\My Board\\board.waffle" : "/Users/me/My Board/board.atrium";
+    const cmd = win ? "python" : "python3";
+    const list = WaffleAI.clients({serverPath, projectPath, os});
     assert.deepEqual(list.map(c => c.id), ["claude-desktop", "claude-code", "cursor", "vscode", "codex", "chatgpt"]);
     const by = Object.fromEntries(list.map(c => [c.id, c]));
-    const args = ["/Apps/Waffle/mcp/server.py", "--project", "/Users/me/My Board/board.atrium"];
-    assert.deepEqual(JSON.parse(by["claude-desktop"].text), {mcpServers: {"waffle-eda": {command: "python3", args}}});
+    const args = [serverPath, "--project", projectPath];
+    assert.deepEqual(JSON.parse(by["claude-desktop"].text), {mcpServers: {"waffle-eda": {command: cmd, args}}});
     assert.match(by["claude-desktop"].file, {mac: /Library\/Application Support\/Claude\/claude_desktop_config\.json$/, windows: /%APPDATA%\\Claude\\claude_desktop_config\.json/, linux: /\.config\/Claude/}[os]);
-    assert.equal(by["claude-code"].text, "claude mcp add waffle-eda -- python3 /Apps/Waffle/mcp/server.py --project '/Users/me/My Board/board.atrium'");
+    const quotedProject = win ? '"C:\\Users\\me\\My Board\\board.waffle"' : "'/Users/me/My Board/board.atrium'";
+    assert.equal(by["claude-code"].text, `claude mcp add waffle-eda -- ${cmd} ${serverPath} --project ${quotedProject}`);
     assert.deepEqual(JSON.parse(by["claude-code"].alternate.text).mcpServers["waffle-eda"].args, args);
     assert.deepEqual(JSON.parse(by.cursor.text).mcpServers["waffle-eda"].args, args);
-    assert.deepEqual(JSON.parse(by.vscode.text), {servers: {"waffle-eda": {type: "stdio", command: "python3", args}}});
-    assert.equal(by.codex.text, '[mcp_servers.waffle-eda]\ncommand = "python3"\nargs = ["/Apps/Waffle/mcp/server.py", "--project", "/Users/me/My Board/board.atrium"]\n');
+    assert.match(by.cursor.file, win ? /%USERPROFILE%\\\.cursor\\mcp\.json/ : /~\/\.cursor\/mcp\.json/);
+    assert.deepEqual(JSON.parse(by.vscode.text), {servers: {"waffle-eda": {type: "stdio", command: cmd, args}}});
+    assert.equal(by.codex.text, `[mcp_servers.waffle-eda]\ncommand = ${JSON.stringify(cmd)}\nargs = ${JSON.stringify(args).replace(/","/g, '", "')}\n`);
+    assert.match(by.codex.file, win ? /%USERPROFILE%\\\.codex\\config\.toml/ : /~\/\.codex\/config\.toml/);
     assert.match(by.chatgpt.note, /Uncertain/);
   }
   assert.match(WaffleAI.clients({serverPath: "/s.py", projectPath: "/a/it's.waffle", os: "mac"})[1].text, /'\/a\/it'\\''s\.waffle'$/, "shell quoting");
+  assert.match(WaffleAI.clients({serverPath: "C:\\s.py", projectPath: "C:\\Users\\O'Brien\\My %Board%\\b.waffle", os: "windows"})[1].text, /"C:\\Users\\O'Brien\\My %Board%\\b\.waffle"$/, "Windows quoting wraps spaces and %");
 
   // ================================================================ the extension in the host
   // Binary-safe JSON across the realm boundary (the host streams response bodies as ArrayBuffers).

@@ -138,12 +138,50 @@ class _Budget:
             return self.left >= 0
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _safe_path_dirs(raw_path=None):
+    raw = os.environ.get("PATH", "") if raw_path is None else raw_path
+    dirs = []
+    for entry in raw.split(os.pathsep):
+        cleaned = entry.strip()
+        if os.name == "nt":
+            cleaned = cleaned.strip('"')
+        if cleaned and cleaned != "." and os.path.isabs(cleaned):
+            dirs.append(cleaned)
+    return dirs
+
+
+def _safe_which(name, folders):
+    if not folders:
+        return None
+    if os.name == "nt":
+        pathext = [ext for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if ext]
+        names = [name] if Path(name).suffix else [name + ext for ext in pathext] + [name]
+        for folder in folders:
+            for candidate in names:
+                path = os.path.join(folder, candidate)
+                if os.path.isfile(path):
+                    return os.path.abspath(path)
+        return None
+    import shutil
+    found = shutil.which(name, path=os.pathsep.join(folders))
+    return os.path.abspath(found) if found else None
+
+
 def _run_git(command, env, timeout, max_output, output=None, budget=None, input=None, prefix=False):
     """Run Git, reading at most max_output bytes (and no more than the shared budget allows). The
     child is killed as soon as either is exceeded, so memory never holds more than the limit plus one
     block. Returns (returncode, stdout or None, over)."""
+    if os.name == "nt" and command and command[0] == "git":
+        resolved = _safe_which("git", _safe_path_dirs(env.get("PATH") if env else None))
+        if not resolved:
+            raise FileNotFoundError("git")
+        command = [resolved, *command[1:]]
     proc = subprocess.Popen(command, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
-                            stdout=output if output is not None else subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+                            stdout=output if output is not None else subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                            creationflags=_NO_WINDOW)
     if input is not None:
         def feed():
             try:
@@ -217,7 +255,8 @@ class ProjectHistory:
         data = self.git(["rev-parse", "--show-toplevel", "--is-inside-work-tree", "--revs-only", "HEAD^{commit}"],
                         OutsideWorktree("The saved project is outside a Git worktree."), cwd=project.parent)
         # The worktree flag separates the optional object ID even when the root contains newlines.
-        root, _, field = data.removesuffix(b"\n").rpartition(b"\n")
+        root, _, field = data.rstrip(b"\r\n").rpartition(b"\n")
+        root = root.rstrip(b"\r")
         head = field if OBJECT_ID.fullmatch(field) else None
         if head is not None:
             root, _, field = root.rpartition(b"\n")
@@ -425,7 +464,7 @@ class ProjectHistory:
         if size > limit:
             raise BaselineError("The Git LFS design exceeds the comparison size limit.")
         common = self.git(["rev-parse", "--path-format=absolute", "--git-common-dir"], "Cannot locate local Git LFS objects.")
-        directory = Path(os.fsdecode(common.rstrip(b"\n"))).resolve(strict=True)
+        directory = Path(os.fsdecode(common.rstrip(b"\r\n"))).resolve(strict=True)
         path = directory / "lfs" / "objects" / digest[:2] / digest[2:4] / digest
         try:
             if path.resolve(strict=True) != path or not path.is_file():
@@ -1376,8 +1415,8 @@ COMMIT_WRITE = frozenset({"read-tree", "update-index", "write-tree", "commit-tre
 def _worktree_git_paths(history, origin):
     """Accept an ordinary .git directory or an actual linked worktree of one."""
     git = history.git
-    git_dir = Path(os.fsdecode(git(["rev-parse", "--absolute-git-dir"], "Unable to locate Git.", cwd=origin).removesuffix(b"\n")))
-    common = Path(os.fsdecode(git(["rev-parse", "--git-common-dir"], "Unable to locate Git.", cwd=origin).removesuffix(b"\n")))
+    git_dir = Path(os.fsdecode(git(["rev-parse", "--absolute-git-dir"], "Unable to locate Git.", cwd=origin).rstrip(b"\r\n")))
+    common = Path(os.fsdecode(git(["rev-parse", "--git-common-dir"], "Unable to locate Git.", cwd=origin).rstrip(b"\r\n")))
     git_dir, common = (Path(os.path.abspath(origin / path)) for path in (git_dir, common))
     dot = history.root / ".git"
     nearest = next((p / ".git" for p in (origin, *origin.parents)
@@ -1410,7 +1449,7 @@ def _git_commit_branch(history):
     if history.git(["ls-files", "--unmerged", "-z"], "Unable to inspect the Git index.", max_output=1, prefix=True):
         raise BaselineError("Resolve the Git conflicts before committing project files.")
     branch = os.fsdecode(history.git(["symbolic-ref", "--quiet", "HEAD"], "Check out a local branch before committing.",
-                                      allow=COMMIT_INSPECT).removesuffix(b"\n"))
+                                      allow=COMMIT_INSPECT).rstrip(b"\r\n"))
     if not branch.startswith("refs/heads/"):
         raise BaselineError("Check out a local branch before committing.")
     history.git(["check-ref-format", branch], "The current Git branch is invalid.", allow=COMMIT_INSPECT)
@@ -1725,19 +1764,14 @@ LFS_EXEC_KEYS = re.compile(r"(core\.(sshcommand|gitproxy|askpass|fsmonitor|hooks
 
 def _git_lfs_binary(root):
     """git-lfs's absolute path from PATH (absolute folders outside the repository), or None."""
-    import shutil
-
-    root = os.path.realpath(os.fspath(root))
+    root_norm = os.path.normcase(os.path.realpath(os.fspath(root)))
     folders = []
-    for folder in os.environ.get("PATH", "").split(os.pathsep):
-        if not folder or not os.path.isabs(folder):
-            continue
-        real = os.path.realpath(folder)
-        if real == root or real.startswith(root + os.sep):
+    for folder in _safe_path_dirs():
+        real = os.path.normcase(os.path.realpath(folder))
+        if real == root_norm or real.startswith(root_norm + os.sep):
             continue
         folders.append(folder)
-    found = shutil.which("git-lfs", path=os.pathsep.join(folders)) if folders else None
-    return os.path.abspath(found) if found else None
+    return _safe_which("git-lfs", folders)
 
 
 def _lfs_env(history):
@@ -1749,7 +1783,7 @@ def _lfs_env(history):
 def _lfs_tool(binary, args, cwd, env, network):
     try:
         result = subprocess.run([binary, *args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env=env, timeout=LFS_TIMEOUT, check=False)
+                                env=env, timeout=LFS_TIMEOUT, check=False, creationflags=_NO_WINDOW)
     except (FileNotFoundError, PermissionError):
         raise BaselineError("Git LFS could not be started.") from None
     except subprocess.TimeoutExpired:
@@ -1877,7 +1911,7 @@ def _repository(project=None, repo=None):
     history = ProjectHistory.__new__(ProjectHistory)
     history.env, history.until, history._refs = _clean_env(), time.monotonic() + TIMEOUT, None
     top = history.git(["rev-parse", "--show-toplevel"], "That folder is not a Git worktree.", cwd=Path(repo).resolve())
-    history.root = Path(os.fsdecode(top.removesuffix(b"\n"))).resolve(strict=True)
+    history.root = Path(os.fsdecode(top.rstrip(b"\r\n"))).resolve(strict=True)
     history.origin = Path(repo).resolve()
     return history
 
@@ -1924,7 +1958,7 @@ def merge_driver_plan(project=None, repo=None):
 
 
 def _read_attributes(path):
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:
@@ -1939,7 +1973,7 @@ def _read_attributes(path):
 
 
 def _append_attribute(path, text):
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o644)
     with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
@@ -1986,7 +2020,7 @@ def _safe_program_lookup():
     directory first unless NoDefaultCurrentDirectoryInExePath is set) (F3)."""
     os.chdir(Path(__file__).resolve().parent)
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
-    os.environ["PATH"] = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if p and p != "." and os.path.isabs(p))
+    os.environ["PATH"] = os.pathsep.join(_safe_path_dirs())
 
 
 def merge_driver(base_path, ours_path, theirs_path, name=None):
@@ -2021,7 +2055,7 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     try:
         # U+001E cannot occur unescaped in canonical JSON. Keep large inputs out of the options JSON.
         reply = runner.call("WaffleFormat2MergeDriver", ("format-2-git",), options, b"\x1e".join(inputs),
-                            retry=True, timeout=120 if os.name != "nt" else None, memory=2 << 30)
+                            retry=True, timeout=120, memory=2 << 30)
     finally:
         runner.close()
     header, _, merged = reply.partition("\n")
@@ -2078,6 +2112,11 @@ def read_session(project, source, output):
 
 def main():
     import argparse
+
+    for name, err in (("stdout", "strict"), ("stderr", "replace")):
+        stream = getattr(sys, name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=err)
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--project", type=Path)

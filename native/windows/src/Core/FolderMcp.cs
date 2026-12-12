@@ -11,9 +11,10 @@ namespace Waffle.Windows
 
     internal static class FolderMcp
     {
-        static void Reply(TextWriter output, object packet)
+        static bool Reply(TextWriter output, object packet)
         {
-            output.WriteLine(Json.Write(packet)); output.Flush();
+            try { output.WriteLine(Json.Write(packet)); output.Flush(); return true; }
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException) { return false; }
         }
         static string Line(TextReader input)
         {
@@ -33,10 +34,17 @@ namespace Waffle.Windows
             {
                 string path = Path.GetFullPath(selection);
                 bool directory = Directory.Exists(path);
+                string root = directory ? path : Path.GetDirectoryName(path);
                 string name = directory ? FolderProject.SelectedManifest(fs, path) : Path.GetFileName(path);
-                p = new FolderProject(fs, directory ? path : Path.GetDirectoryName(path), name);
-                if (!p.Detect() && !directory) throw FolderFormat.Invalid("selected manifest");
-                Reply(output, new Map { ["manifest"] = name });
+                p = new FolderProject(fs, root, name);
+                if (!p.Detect() && !directory)
+                {
+                    // A committed first save may not have installed its manifest on disk yet; accept it when
+                    // the active journal descriptor selects this exact manifest so recovery can run.
+                    if (File.Exists(path) || !string.Equals(FolderProject.SelectedManifest(fs, root), name, StringComparison.OrdinalIgnoreCase))
+                        throw FolderFormat.Invalid("selected manifest");
+                }
+                if (!Reply(output, new Map { ["manifest"] = name })) return 0;
                 for (string line; (line = Line(input)) != null;)
                 {
                     try
@@ -56,24 +64,26 @@ namespace Waffle.Windows
                                 if (r.ContainsKey("readSet") && !(r["readSet"] is Map)) throw FolderFormat.Invalid("read set");
                                 result = p.Commit(request, out var apply, FolderFormat.Get(r, "readSet") as Map);
                                 // The receipt precedes apply. The next command waits for installation.
-                                Reply(output, new Map { ["result"] = result }); apply(); continue;
+                                bool sent = Reply(output, new Map { ["result"] = result }); apply();
+                                if (!sent) return 0;
+                                continue;
                             default: throw FolderFormat.Invalid("MCP operation");
                         }
-                        Reply(output, new Map { ["result"] = result });
+                        if (!Reply(output, new Map { ["result"] = result })) return 0;
                     }
-                    catch (Exception ex) { Error(p, ex, output); }
+                    catch (Exception ex) { if (!Error(p, ex, output)) return 0; }
                 }
                 return 0;
             }
             catch (Exception e) { Error(p, e, output); return 1; }
             finally { p?.Dispose(); }
         }
-        static void Error(FolderProject project, Exception e, TextWriter output)
+        static bool Error(FolderProject project, Exception e, TextWriter output)
         {
             var status = project?.Status() as Map ?? new Map { ["state"] = "recoveryPending", ["paths"] = Array.Empty<string>() };
             if (e is FolderConflict c) { status["state"] = "conflict"; status["paths"] = new[] { c.Target }; }
             status["message"] = e is HostError || e is IOException || e is JsonException ? e.Message : "The project operation failed.";
-            Reply(output, new Map { ["error"] = status });
+            return Reply(output, new Map { ["error"] = status });
         }
     }
 }

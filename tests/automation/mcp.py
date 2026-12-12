@@ -2634,6 +2634,70 @@ class ProposalPublishTests(unittest.TestCase):
         finally:
             automation.Automation.write_fd = saved
 
+    def test_stdio_utf8_on_legacy_codepages_and_malformed_input(self):
+        """MCP startup, tools/list, Unicode tool replies and --cli list succeed even when the OS stdio codepage is cp1252/cp932."""
+        import io
+        import server as mcp_server
+
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "Board.waffle"
+            write_design(project, {
+                "format": "atrium", "version": 1, "id": "utf8-stdio-board", "name": "Board",
+                "documents": [{"id": "board", "kind": "pcb", "name": "Top", "items": [
+                    {"kind": "part", "id": "p1", "ref": "R1", "value": "10 k\u03a9", "x": 0, "y": 0, "angle": 0,
+                     "def": "r", "pinNets": {"1": "GND"}}
+                ]}],
+                "library": [{"id": "r", "name": "Resistor", "footprint": {"name": "0603"}}]
+            })
+            requests = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                 "params": {"name": "propose_component_edits",
+                            "arguments": {"changes": [{"component_id": "p1", "field": "value", "value": "47 k\u03a9 \u2192 \u03bc"}]}}},
+                {"jsonrpc": "2.0", "id": "req-\u2192", "method": "ping"},
+            ]
+            wire = ("\n".join(json.dumps(r, ensure_ascii=False) for r in requests) + "\n").encode("utf-8")
+            for encoding in ("cp1252", "cp932", "ascii"):
+                env = dict(os.environ, PYTHONIOENCODING=encoding)
+                proc = subprocess.Popen([sys.executable, str(SERVER), "--project", str(project)],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                out, err = proc.communicate(wire, timeout=30)
+                self.assertEqual(proc.returncode, 0, (encoding, err))
+                self.assertNotIn(b"\r\n", out)
+                replies = [json.loads(line) for line in out.decode("utf-8").splitlines()]
+                self.assertEqual(len(replies), 4, encoding)
+                self.assertIn("tools", replies[1]["result"], (encoding, replies[1]))
+                self.assertGreater(len(replies[1]["result"]["tools"]), 100)
+                self.assertFalse(replies[2]["result"]["isError"], replies[2])
+                proposal = json.loads(replies[2]["result"]["content"][0]["text"])
+                self.assertIn("\u2192", proposal["review"])
+                self.assertEqual(replies[3], {"jsonrpc": "2.0", "id": "req-\u2192", "result": {}})
+                cli_list = subprocess.run([sys.executable, str(SERVER), "--project", str(project), "--cli", "list"],
+                                          capture_output=True, env=env, timeout=30)
+                self.assertEqual(cli_list.returncode, 0, (encoding, cli_list.stderr))
+
+            # Direct serve() with a non-UTF-8 output stream falls back to ASCII-escaped JSON instead of -32603,
+            # and invalid UTF-8 bytes on stdin produce a JSON-RPC Parse error (-32700) instead of silent exit.
+            srv = mcp_server.Server(project)
+            try:
+                raw_out = io.BytesIO()
+                out_stream = io.TextIOWrapper(raw_out, encoding="cp1252")
+                in_stream = io.StringIO("\n".join(json.dumps(r, ensure_ascii=False) for r in requests[:3]) + "\n")
+                mcp_server.serve(srv, in_stream, out_stream)
+                out_stream.flush()
+                direct = [json.loads(line) for line in raw_out.getvalue().decode("cp1252").splitlines()]
+                self.assertIn("tools", direct[1]["result"])
+
+                bad_out = io.StringIO()
+                bad_in = io.TextIOWrapper(io.BytesIO(b"\xff\xfe\n"), encoding="utf-8", errors="strict")
+                mcp_server.serve(srv, bad_in, bad_out)
+                self.assertEqual(json.loads(bad_out.getvalue().strip())["error"]["code"], -32700)
+            finally:
+                srv.close()
+
 
 
 class UsabilityAndInspectionTests(Client, unittest.TestCase):
