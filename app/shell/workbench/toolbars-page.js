@@ -4,9 +4,19 @@
 // UI kit; the button list is K.reorderable (keyboard, mouse, pen and touch). Each edit is stored in
 // "workbench.bars" at once, so the real bar follows while Preferences stays open.
 globalThis.WaffleToolbarsPage = (() => {
-  const G = globalThis, D = G.document, K = G.WaffleUIKit, B = () => G.WaffleBars, SEP = "|";
+  const G = globalThis, D = G.document, K = G.WaffleUIKit, B = () => G.WaffleBars, S = () => G.WaffleStatusBar, SEP = "|";
   const t = G.WaffleI18n.define({
     "toolbars.bar": "Active Bar",
+    "toolbars.status_bar": "Status Bar",
+    "toolbars.views": "Bar to customise",
+    "toolbars.side": "Status bar side",
+    "toolbars.side_left": "Left",
+    "toolbars.side_right": "Right",
+    "toolbars.status_items": "Status Bar items",
+    "toolbars.status_shown": "{shown} of {total} shown",
+    "toolbars.status_reset_title": "Put the status bar back to the default",
+    "toolbars.status_toggle": "Show {name}",
+    "toolbars.status_help": "Drag an item by its handle, or select it and press {up} or {down}. Right-click the status bar to toggle items quickly.",
     "toolbars.kind": "Document kind",
     "toolbars.kind_schematic": "Schematic",
     "toolbars.kind_pcb": "PCB",
@@ -39,14 +49,100 @@ globalThis.WaffleToolbarsPage = (() => {
   const clone = x => JSON.parse(JSON.stringify(x));
   const kinds = () => [["schematic", t("toolbars.kind_schematic")], ["pcb", t("toolbars.kind_pcb")], ["drawing", t("toolbars.kind_drawing")]];
   let kind = (D.body.dataset.kind && kinds().some(([k]) => k === D.body.dataset.kind)) ? D.body.dataset.kind : "schematic";
+  let activeTab = "active", statusSide = "left", switchTabFn = null;
   // Expanded groups, by the item's face id: a move or an edit above keeps the same group expanded.
   const open = new Set();
 
+  // Reset disables its own button and Preferences redraws the page for a reset key, so focus goes to the first
+  // row of whichever list is on the page once it has settled, not to the dialog body.
+  const focusFirstRow = () => requestAnimationFrame(() => /** @type {HTMLElement} */ (D.querySelector(".prf-page :is([role=listbox],[role=tree]) > .ui-row"))?.focus());
+
+  function selectTab(tab) {
+    if (tab !== "active" && tab !== "status") return;
+    activeTab = tab;
+    switchTabFn?.(tab);
+  }
+
   function render(into, api) {
-    const card = api.group(into, t("toolbars.bar"));
+    if (S()?.consumePendingTab?.()) activeTab = "status";
+    const host = K.el("div");
+    const tabs = K.tabs([["active", t("toolbars.bar")], ["status", t("toolbars.status_bar")]], {
+      value: activeTab, strip: true, label: t("toolbars.views"), panel: host, onChange: v => mountTab(v)
+    });
+    let cleanup = null;
+    function mountTab(next) {
+      activeTab = next;
+      tabs.select(next);
+      cleanup?.(); cleanup = null;
+      host.replaceChildren();
+      cleanup = next === "status" ? renderStatusBar(host, api) : renderActiveBar(host, api);
+    }
+    switchTabFn = tab => { if (tabs.isConnected) mountTab(tab); };
+    into.append(tabs, host);
+    mountTab(activeTab);
+  }
+
+  function renderStatusBar(into, api) {
+    const card = api.group(into);
+    const sides = [["left", t("toolbars.side_left")], ["right", t("toolbars.side_right")]];
+    const seg = K.segmented(sides, {value: statusSide, label: t("toolbars.side"), onChange: v => { statusSide = v; draw(); }});
+    const reset = K.button(t("toolbars.reset"), {variant: "quiet", size: "sm", title: t("toolbars.status_reset_title"), run: () => { S().reset(); draw(); focusFirstRow(); }});
+    const count = K.el("span", "prf-help");
+    const list = K.list([], {label: t("toolbars.status_items")});
+    const help = K.el("p", "prf-help", t("toolbars.status_help", {
+      up: G.WaffleKeymap?.display("Alt+Up") || "Alt+↑",
+      down: G.WaffleKeymap?.display("Alt+Down") || "Alt+↓"
+    }));
+    card.append(K.toolbar([seg, "->", count, reset], {label: t("toolbars.status_bar"), wrap: true}), list, help);
+    card.dataset.search = (t("toolbars.status_bar") + " status bar coordinates grid snap zoom problems variant revision git branch").toLowerCase();
+
+    function move(from, to) {
+      const eff = S().effective(), items = eff[statusSide].slice();
+      if (from < 0 || to < 0 || from >= items.length || to >= items.length || from === to) return undefined;
+      const [moved] = items.splice(from, 1);
+      items.splice(to, 0, moved);
+      S().setOrder(statusSide, items);
+      draw();
+      return to;
+    }
+    K.reorderable(list, {canMove: (from, to) => from !== to, onMove: move});
+
+    function draw() {
+      const eff = S().effective(), ids = eff[statusSide];
+      for (const [value] of sides) seg.querySelector('[value="' + value + '"]')?.setAttribute("aria-pressed", String(value === statusSide));
+      const shown = ids.filter(id => !eff.hidden.has(id)).length;
+      count.textContent = t("toolbars.status_shown", {shown, total: ids.length});
+      reset.disabled = !eff.customized;
+      const rows = ids.map((id, i) => {
+        const title = S().labelOf(id), detail = S().detailOf(id), visible = !eff.hidden.has(id);
+        const toggleWrap = K.switchRow(t("toolbars.status_toggle", {name: title}), {checked: visible, hideLabel: true, onChange: on => { S().setVisible(id, on); draw(); }});
+        toggleWrap.addEventListener("click", e => e.stopPropagation());
+        const menu = K.iconButton("more", t("toolbars.more", {name: title}), {size: "sm"});
+        G.WaffleNavCommon.actionMenu(menu, () => [
+          {label: t("toolbars.move_up"), enabled: i > 0, run: () => move(i, i - 1)},
+          {label: t("toolbars.move_down"), enabled: i < ids.length - 1, run: () => move(i, i + 1)}
+        ]);
+        return K.row({title, detail, meta: toggleWrap, actions: [menu]});
+      });
+      // A redraw keeps focus on the same row, and on its switch when the switch had it (Space toggles again).
+      const active = /** @type {Element} */ (D.activeElement), onSwitch = !!active?.matches?.(".ui-switch");
+      const focus = list.contains(active) ? [...list.children].indexOf(active.closest(".ui-row")) : -1;
+      list.replaceChildren(...rows);
+      if (focus >= 0) queueMicrotask(() => {
+        const row = list.children[Math.min(focus, list.children.length - 1)];
+        /** @type {HTMLElement} */ ((onSwitch && row?.querySelector(".ui-switch")) || row)?.focus();
+      });
+    }
+    const off = G.WafflePrefs?.on?.(S().PREF, () => { if (card.isConnected) draw(); else off?.(); });
+    draw();
+    return () => off?.();
+  }
+
+  function renderActiveBar(into, api) {
+    const card = api.group(into);
     const status = K.el("p", "prf-help"); status.setAttribute("role", "status");
     const seg = K.segmented(kinds(), {value:kind, label:t("toolbars.kind"), onChange:v => { kind = v; draw(); }});
-    const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); }});
+    const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); focusFirstRow(); }});
     const addSep = K.button(t("toolbars.add_separator"), {variant:"quiet", size:"sm", run:() => edit(list => list.push(SEP))});
     const count = K.el("span", "prf-help");
     const list = K.list([], {label:t("toolbars.buttons"), role:"tree"});
@@ -219,6 +315,7 @@ globalThis.WaffleToolbarsPage = (() => {
     const offs = [B().PREF, B().FACES].map(key => G.WafflePrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
     draw();
     B().loadIcons?.().then(() => { if (card.isConnected) draw(); });
+    return () => { for (const off of offs) off?.(); };
   }
-  return Object.freeze({render});
+  return Object.freeze({render, selectTab});
 })();

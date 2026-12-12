@@ -43,7 +43,8 @@ globalThis.WaffleLazy = (() => {
     WaffleSchClusters: {scripts: ["packages/schematic-authoring/sch-clusters.js"]},
     WaffleCanvasInput: {scripts: ["shell/canvas-host/canvas-input.js"], deps:["WaffleWireEdit"]},
     WaffleActiveBarMenu: {scripts: ["shell/workbench/active-bar-menu.js", "shell/workbench/bars.js"], deps:["WaffleLayer"]},
-    WaffleToolbarsPage: {scripts: ["shell/workbench/toolbars-page.js"], deps: ["WaffleUIKit", "WaffleActiveBarMenu"]},
+    WaffleStatusBar: {scripts: ["shell/workbench/status-bar.js"]},
+    WaffleToolbarsPage: {scripts: ["shell/workbench/toolbars-page.js"], deps: ["WaffleUIKit", "WaffleActiveBarMenu", "WaffleStatusBar"]},
     WaffleAdaptive: {scripts: ["shared/adaptive/adaptive-stats.js", "kernel/runtime/adaptive.js"]},
     WaffleAdaptiveSensors: {scripts: ["shell/workbench/adaptive-sensors.js"], deps: ["WaffleAdaptive"]},
     WaffleAdaptivePrefs: {scripts: ["shell/prefs-theme-i18n/adaptive-prefs.js"], deps: ["WaffleAdaptive"]},
@@ -234,6 +235,7 @@ globalThis.WaffleLazy = (() => {
     // the board sync. Loaded before a hierarchical project is opened (validatorsFor) and when a
     // sheet symbol appears (watchProject); its menu items and keys are stubbed below.
     WaffleMultichannel: {scripts: ["packages/schematic-authoring/multichannel.js"]},
+    WaffleSchChannels: {scripts: ["packages/schematic-authoring/channels.js"], css: ["packages/schematic-authoring/channels.css"], deps: ["WafflePlacement", "WaffleUIKit", "WaffleMotion", "WaffleSurfaceMotion"]},
     // Assembly variants (variants.js): loaded before a project with variants is opened, and when
     // the editor is idle (the status-bar switcher). Its menu item is stubbed below.
     WaffleVariants: {scripts: ["packages/editor-tools/variants.js"], css: ["packages/editor-tools/variants.css"]},
@@ -397,6 +399,7 @@ globalThis.WaffleLazy = (() => {
   const on = (names, ...actions) => { builtinEntries.add(names); for (const a of actions) ACTIONS[a] = names; };
   on(["WaffleAbout"], "about", "licenses");
   on(["WaffleActiveBarMenu"], "customise-active-bar");
+  on(["WaffleStatusBar"], "customise-status-bar");
   on(["WaffleCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["WaffleNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["WaffleWireEdit"]}, "junction", "split-wire");
@@ -634,6 +637,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleGenericPartsUI", {scripts: ["packages/library/generic-parts.js", "packages/library/connector-gen.js", "packages/library/placeholder-parts.js", "packages/library/generic-parts-ui.js", "packages/library/placeholder-ui.js"], css: ["packages/library/generic-parts.css"], deps: ["WaffleLibrary", "WaffleDynamicSymbol", "WaffleSymbolWizard"]}, [..."resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector bind placeholder".split(" ").map(a => "generic-" + a), "placeholder-resolve", "dynamic-connector-finalise", "dynamic-connector-add-part"]); // generic parts
   on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete", "mc-sync", "multichannel");
   on(["WaffleRooms", "WafflePCBEdit", "WaffleStackup"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack
+  on(["WaffleSchChannels"], "sch-repeat-channels");
   on(["WaffleECO", "WaffleRooms"], "eco");
   // Lazy-dispatch audit (round 3, bug 4): every action whose handler reaches a lazy module is
   // listed here, so the editor's gate loads it before the handler runs. scripts/click-through.sh
@@ -902,6 +906,7 @@ globalThis.WaffleLazy = (() => {
         d.items?.some?.(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null))) out.push("WaffleCalculationRecords");
     if (project?.revision != null || project?.revisions != null || project?.revisionStore != null) out.push("WaffleRevisions");
     if (project?.multichannel != null || hierarchical(project)) out.push("WaffleMultichannel");
+    if (documents.some(d => d?.kind === "schematic" && d.channelGroups?.length)) out.push("WaffleSchChannels");
     if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "harnessconnector" || i?.kind === "signalharness" || i?.harnessType || i?.entries?.some?.(e => e?.harnessType)))) out.push("WaffleSchHarness");
     // Rule sets are validated by WaffleRules; boards also want the rest of the board core.
     if (project?.rules != null || documents.some(d => d?.kind === "pcb" || d?.rules != null)) out.push("WaffleRules");
@@ -938,6 +943,7 @@ globalThis.WaffleLazy = (() => {
       ["library-sources", "Library sources (.atrlib files)…", "Tools", null]].map(([id, t, c, k]) => ["library:" + id, id, t, c, k]),
     WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
       ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
+    WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"]],
     WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb"],
       ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb"]],
     WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
@@ -979,6 +985,7 @@ globalThis.WaffleLazy = (() => {
       ["edit", "goto-location", "Jump to Location…", {after: "goto-object"}]],
     WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],
+    WaffleSchChannels: [["edit", "sch-repeat-channels", "Repeat as Channels…", {after: "duplicate", scope: "schematic"}]],
     WaffleRooms: [["design", "room-move", "Rooms: Move Room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit Rooms to Components", {after: "room-move", scope: "pcb"}],
       ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
       ["design", "room-delete", "Rooms: Delete Room", {after: "rooms-show", scope: "pcb"}]],

@@ -67,7 +67,6 @@
 .ann-hint {position:absolute;left:0;top:0;z-index:var(--z-float);padding:var(--s-2) var(--s-8);border:1px solid var(--line);border-radius:var(--r-pill);background:var(--overlay);color:var(--ink);
   box-shadow:var(--elev-1);font-size:var(--fs-11);white-space:nowrap;pointer-events:none;opacity:0;transition:opacity var(--motion) var(--ease)}
 .ann-hint.is-shown {opacity:1}
-.ann-chip-dot {width:6px;height:6px;border-radius:var(--r-pill);background:var(--accent)}
 /* Reduced motion: the dot stays lit instead of breathing (an infinite animation keeps compositing). */
 @media (prefers-reduced-motion:reduce) {:root:not([data-motion=full]) .ann-chip-dot {animation:none}}
 :root[data-motion=reduce] .ann-chip-dot {animation:none}

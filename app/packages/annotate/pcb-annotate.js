@@ -134,7 +134,8 @@ globalThis.WafflePCBAnnotate = (() => {
       const bp = ch.item, link = bp.link;
       if (!link) continue;
       const at = typeof link === "string" ? link.indexOf("@") : -1;
-      if (at >= 0 || bp.channel) {
+      // A Repeat sheet's channel footprint; an inline channel's (channelGroup) has its own schematic part, found by link below.
+      if (at >= 0 || bp.channel && !bp.channelGroup) {
         const base = bp.sourceLink || (at >= 0 ? link.slice(0, at) : link), inst = instById.get(at >= 0 ? link.slice(at + 1) : bp.channel);
         const matches = schByLink.get(base) || [];
         if (!inst || !matches.length) { issues.add(bp.ref + ": channel instance not found in schematic; board-only rename."); continue; }

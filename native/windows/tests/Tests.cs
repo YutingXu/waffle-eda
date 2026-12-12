@@ -261,6 +261,8 @@ namespace Waffle.Windows.Tests
             Check(need != null && need.Program && !need.Command, "the first run asks for the program");
             Check(need != null && need.Detail.Contains(ExternalTools.CommandLine(prog, first.Args)) && need.Detail.Contains("-b -r --out={output}"), "it shows the full command and the declared arguments");
             tools.RecordApproval(first, need);
+            var storeBytes = File.ReadAllBytes(Path.Combine(scratch, "external-support", "external-tools.json"));
+            Check(!(storeBytes.Length >= 3 && storeBytes[0] == 0xEF && storeBytes[1] == 0xBB && storeBytes[2] == 0xBF), "external-tools.json is written without a UTF-8 BOM");
             Check(tools.ApprovalNeeded(first, prog) == null, "then it runs");
             foreach (var args in new[] { new object[] { "deck.cir" }, new object[] { "-r", "tran.raw", "-b", "deck.cir" }, new object[] { "--out=x.raw" } })
                 Check(tools.ApprovalNeeded(Req(args), prog) == null, "within the template: " + string.Join(" ", args));

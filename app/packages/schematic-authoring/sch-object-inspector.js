@@ -278,6 +278,9 @@ globalThis.WaffleSchObjectInspector = (() => {
           });
           name.maxLength = 300;
           len("Width", "w"); len("Height", "h");
+          const chOwn = globalThis.WaffleSchChannels?.findOwner?.(c.doc(), item.id);
+          if (chOwn) s.append(button("Manage channel group…", () => globalThis.WaffleSchChannels.openGroupPopover(chOwn.group.id, chOwn.channel.id)));
+          else s.append(button("Repeat frame as channels…", () => globalThis.WaffleNavHost?.act?.("sch-repeat-channels")));
           s.append(el("p", "Drag the border to move the frame and its contents. Ctrl-drag (⌘-drag on Mac) moves just the frame.", "side-note"));
           break;
         }

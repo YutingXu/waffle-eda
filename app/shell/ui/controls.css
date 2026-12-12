@@ -96,6 +96,7 @@
 }
 :where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))) {
   appearance:none;
+  -webkit-appearance:none;
   border-radius:var(--chrome-control-radius);
   padding-block:1px 0;
   padding-inline-end:calc(var(--s-12) + 2 * var(--s-8));
@@ -105,6 +106,11 @@
   background-size:var(--s-4) var(--s-4);
   background-repeat:no-repeat;
   background-position:right var(--s-16) center,right var(--s-12) center;
+}
+/* A select of the field's height centres its one line in the box (WebKit puts it at the top otherwise). The
+   20 px compact field keeps the font's own line. */
+:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:not(.ui-compact-field)) {
+  line-height:calc(var(--field-height) - 3px);
 }
 :where(.statusbar select.status-action) {appearance:none}
 :where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:dir(rtl)) {
@@ -600,7 +606,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 :root[data-ui-surface-motion] .ui-popover[hidden] {opacity:0;pointer-events:none}
 :where(.work-menu > .menu-items,.nav-menu,.ui-popover) {transform-origin:top left}
 :where([dir=rtl] .work-menu > .menu-items,.ui-popover[data-anchor=right]) {transform-origin:top right}
-:where(.statusbar .work-menu > .menu-items) {transform-origin:bottom right}
+:where(.statusbar .work-menu > .menu-items) {transform-origin:bottom left}
+:where(.statusbar .work-menu > .menu-items:dir(rtl)) {transform-origin:bottom right}
 :where(.ui-popover[data-anchor=bottom]) {transform-origin:bottom left}
 :where(.ui-sheet,.message-dialog) {--ui-dialog-width:min(470px,calc(100vw - 40px));--ui-dialog-max-height:75vh}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
@@ -636,9 +643,11 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   font-size:var(--fs-12);
   line-height:var(--s-16);
 }
-/* Keep the last action row available in a scrolling, standard-padded dialog. */
-:where(.work-dialog) > :where(.work-actions:last-child),
-:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:last-child) {
+/* Keep the last action row available in a scrolling, standard-padded dialog. An open select list
+   (shell/ui/select-popup.js) is appended to the dialog after it; without :has() the row stays sticky only
+   while it is the last child. */
+:where(.work-dialog) > :where(.work-actions:is(:last-child,:has(+ #ui-select-list:last-child))),
+:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:has(+ #ui-select-list:last-child))) {
   position:sticky;
   bottom:calc(-1 * var(--s-16));
   z-index:var(--z-sticky);

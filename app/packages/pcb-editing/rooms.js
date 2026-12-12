@@ -30,7 +30,7 @@ globalThis.WaffleRooms = (() => {
       if (!r || typeof r !== "object" || !str(r.id) || !r.id || ids.has(r.id) || !str(r.name) || r.name.length > 200) invalid();
       ids.add(r.id);
       if (!Array.isArray(r.points) || r.points.length < 3 || r.points.length > 4096 || !r.points.every(point)) invalid();
-      if (r.channel != null && !str(r.channel) || r.sheet != null && !str(r.sheet)) invalid();
+      if (r.channel != null && !str(r.channel) || r.sheet != null && !str(r.sheet) || r.channelGroup != null && !str(r.channelGroup)) invalid();
       if (r.members != null && (!Array.isArray(r.members) || !r.members.every(str))) invalid();
       if (r.locked != null && typeof r.locked !== "boolean") invalid();
       if (r.componentClass != null && !(str(r.componentClass) && r.componentClass.length <= 200)) invalid();
@@ -62,9 +62,9 @@ globalThis.WaffleRooms = (() => {
     }
     return hit;
   }
-  const make = ({id, name, points, channel, sheet, members, componentClass, color}) => {
+  const make = ({id, name, points, channel, channelGroup, sheet, members, componentClass, color}) => {
     const r = {id:id || A().id(), name:String(name || "Room"), points:points.map(p => [p[0], p[1]])};
-    if (channel) r.channel = channel; if (sheet) r.sheet = sheet; if (members) r.members = [...members]; if (componentClass) r.componentClass = componentClass; if (color) r.color = color;
+    if (channel) r.channel = channel; if (channelGroup) r.channelGroup = channelGroup; if (sheet) r.sheet = sheet; if (members) r.members = [...members]; if (componentClass) r.componentClass = componentClass; if (color) r.color = color;
     return r;
   };
   // The channel a board part belongs to: part.channel, else the deepest room channel that
@@ -84,10 +84,11 @@ globalThis.WaffleRooms = (() => {
     if (!room.componentClass) return null;
     return globalThis.WaffleComponentClasses?.map(doc, projectOf(doc), {rooms:false}).get(room.componentClass);
   }
+  // A part's room: its channel's, before any room that lists it or its class (a sheet's room from before
+  // the sheet became channels can still list it).
   function roomOf(doc, part) {
-    const ch = channelOf(doc, part);
-    for (const r of list(doc)) if ((ch && r.channel === ch) || r.members?.includes(part.id) || classMembers(doc, r)?.has(part.ref)) return r;
-    return null;
+    const ch = channelOf(doc, part), rooms = list(doc);
+    return (ch && rooms.find(r => r.channel === ch)) || rooms.find(r => r.members?.includes(part.id) || classMembers(doc, r)?.has(part.ref)) || null;
   }
   function members(doc, room, refs = classMembers(doc, room)) {
     const ids = room.members ? new Set(room.members) : null;
@@ -108,16 +109,17 @@ globalThis.WaffleRooms = (() => {
   }
   // ECO "Create a room per sheet" (eco.js): rooms around the footprints it just added. The
   // footprints of a multichannel sheet are packed into one block per channel, each with its
-  // own room; any others get one room named after the sheet.
-  function ecoRoom(board, {name, sheet, bounds, components = [], project} = {}) {
+  // own room; an inline channel (channelGroup) gets one room bound to its channel; any others
+  // get one room named after the sheet.
+  function ecoRoom(board, {name, sheet, channel, channelGroup, bounds, components = [], project} = {}) {
     const M = globalThis.WaffleMultichannel;
-    const made = M && project ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
+    const made = M && project && !channelGroup ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
     if (made) return made;
     const ids = new Set(components), parts = board.items.filter(i => i.kind === "part" && ids.has(i.id));
     const defs = new Map((project?.library || []).map(d => [d.id, d]));
     const points = Array.isArray(bounds) && bounds.length === 4 && bounds.every(finite) ? rectPoints(...bounds) : around(parts, defs, 1);
     if (!points) return [];
-    const room = make({name:uniqueName(board, name || "Room"), points, sheet, members:[...ids]});
+    const room = make({name:uniqueName(board, name || "Room"), points, sheet, ...(channelGroup ? {channel, channelGroup} : {members:[...ids]})});
     (board.rooms ||= []).push(room);
     return [room];
   }
@@ -158,10 +160,13 @@ globalThis.WaffleRooms = (() => {
     let classes = null; if (componentClass && CC?.names) try {classes = CC.names(doc, project, {rooms:false});} catch {/* cannot tell */}
     if (classes && !classes.includes(componentClass)) throw Error("This board has no component class " + componentClass + ".");
     let chans = null; if (channel && project && M?.channels) try {chans = M.channels(project);} catch {/* no hierarchy */}
+    // An inline channel (channels.js) binds by its channel and group, as ECO's channel rooms do.
+    const inline = channel ? M?.inlineChannels?.(project).find(e => e.channel.id === channel) : null;
     const ch = chans?.find(c => c.id === channel);
-    if (chans && !ch) throw Error("The project has no channel " + channel + ".");
+    if (chans && !ch && !inline) throw Error("The project has no channel " + channel + ".");
     if (members == null && !componentClass && !channel) members = partsInside(doc, points).map(p => p.id);
-    const room = make({name:uniqueName(doc, String(name || "Room").slice(0, 200)), points:cleanShape(points), members:members?.length ? members : null, componentClass, channel, sheet:ch?.sheet, color});
+    const room = make({name:uniqueName(doc, String(name || "Room").slice(0, 200)), points:cleanShape(points), members:members?.length ? members : null, componentClass, channel,
+      channelGroup:inline?.group.id, sheet:ch?.sheet ?? inline?.doc.id, color});
     (doc.rooms ||= []).push(room);
     return room;
   }

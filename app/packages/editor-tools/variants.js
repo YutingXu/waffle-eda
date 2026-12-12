@@ -1184,10 +1184,13 @@ globalThis.WaffleVariants = (() => {
   function installSwitcher() {
     const bar = document.querySelector("footer.statusbar");
     if (!bar || bar.querySelector(".variant-switch")) return;
-    const root = el("label", null, "variant-switch");
+    const root = el("label", null, "variant-switch"); root.dataset.sbItem = "variant";
     const select = el("select", null, "status-action"); select.setAttribute("aria-label", "Active assembly variant");
+    const arrow = globalThis.WaffleNavCommon?.icon?.("chevron");
+    if (arrow) arrow.classList.add("status-chevron");
     root.append(el("span", "Variant", "variant-switch-label"), select);
-    const anchor = bar.querySelector("#doc-kind");
+    if (arrow) root.append(arrow);
+    const anchor = bar.querySelector(".hv-status") || bar.querySelector(".status-sep-project") || bar.querySelector("#doc-kind");
     if (anchor) anchor.after(root); else bar.append(root);
     switcher = {root, select};
     select.onchange = () => {
