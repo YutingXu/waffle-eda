@@ -3560,7 +3560,7 @@ globalThis.WaffleLength = (() => {
     phase.title = "Static phase matching: compensate each pair's skew near the bend that creates it";
     tools.append(labelled("Pattern", style), labelled("Sides", sided), labelled("Amplitude (mm)", amp), labelled("Gap (mm)", gap), labelled("Miter (%)", miter), labelled("Rounding", rounding));
     const filters = el("div", null, "length-options"); filters.append(WaffleUI.searchField(search), vias, phase);
-    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => ctx.project?.() || globalThis.WaffleNavHost?.project?.(), doc: () => board, onReady: () => paint(), onAccept: () => paint()});
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => ctx.project || globalThis.WaffleNavHost?.project?.(), doc: () => board, onReady: () => paint(), onAccept: () => paint()});
     const list = el("div", null, "length-list ui-dialog-body");
     const report = el("div", null, "length-report"); report.setAttribute("aria-live", "polite");
     const foot = el("div", null, "work-actions ui-dialog-actions");
@@ -3581,7 +3581,7 @@ globalThis.WaffleLength = (() => {
       const action = document.activeElement?.getAttribute("data-group-action");
       const focusGroup = action && document.activeElement.closest(".length-group")?.getAttribute("data-group");
       const rawQ = search.value.trim(), q = rawQ.toLowerCase(); list.replaceChildren();
-      const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, ctx.project?.() || globalThis.WaffleNavHost?.project?.(), board, {defs, domain: "nets"}) : null;
+      const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, ctx.project || globalThis.WaffleNavHost?.project?.(), board, {defs, domain: "nets"}) : null;
       const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       let visible = 0, members = 0, fails = 0;
       for (const g of evaluated) {
