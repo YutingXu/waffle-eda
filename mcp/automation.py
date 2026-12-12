@@ -1105,7 +1105,7 @@ class Automation:
         gref = dict(designator={"type": "string", "maxLength": 64}, part_id={"type": "string", "maxLength": 256})
         tool("place_generic_part", "Place a generic part on a schematic without a library part: resistor, capacitor (polarised, electrolytic), inductor, ferrite, diode, LED, "
              "crystal, fuse, test point, jumper, or a parametric connector (header, socket, box/IDC, JST-style, terminal block, card edge: pitch, rows, cols, numbering, gender, "
-             "orientation, mount, shrouded, key, pegs, split). The symbol is generic (IEC or ANSI), the footprint comes from the IPC-7351B generator with a 3D height; parts with "
+             "orientation, mount, shrouded, key, pegs, split). Positions in mm snap to the sheet grid unless the sheet's snap is off. The symbol is generic (IEC or ANSI), the footprint comes from the IPC-7351B generator with a 3D height; parts with "
              "the same family and package share one regenerable definition. Value and ratings are stored on the part. No manufacturer part number is assigned. "
              "Placeholder families (opamp, comparator, bjt, mosfet, ldo, logic, memory, mcu, switch) take params; their pins carry function tags and their footprint "
              "is provisional or none until the part is resolved (edit_generic_part resolve_def_id).",
