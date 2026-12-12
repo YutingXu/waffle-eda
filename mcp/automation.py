@@ -56,6 +56,7 @@ LIMIT = {"type": "integer", "minimum": 1, "maximum": 200}
 OUTPUT = {"type": "string", "maxLength": 1024, "description": "Relative subdirectory inside <project>-outputs/ (defaults to <kind>, e.g. fabrication, bom, render). Must be a relative path with no '..' or leading '.'."}
 DATE = {"type": "string", "maxLength": 40, "description": "ISO 8601 timestamp written into the outputs, for reproducible builds. Defaults to now."}
 BOOL = {"type": "boolean"}
+SNAP = {"type": "boolean", "description": "true snaps to the sheet grid even when the sheet's snap is off; false keeps exact mm. Default: follow the sheet."}
 NUMBER = {"type": "number"}
 NAMES = {"type": "array", "items": STRING, "minItems": 1, "maxItems": 5000, "uniqueItems": True}
 POINT = {"type": "object", "additionalProperties": False, "properties": {
@@ -920,29 +921,29 @@ class Automation:
         ids_note = (" Returns the new object's stable ID. Writes a reviewable proposal unless mode is write; each call is its own proposal,"
                     " so chain authoring steps with pipeline." + UNTRUSTED_NOTE)
         tool("place_part", "Place a component on a schematic sheet from the project library (definition ID or name) or the built-in starter parts "
-             "(std-r, std-c, std-opamp, std-j2, std-j3, std-tp). Positions in mm snap to the sheet grid. Reusing a multi-gate part's designator places its next gate. "
+             "(std-r, std-c, std-opamp, std-j2, std-j3, std-tp). Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator places its next gate. "
              "Returns the designator and every pin's position." + ids_note,
              dict(sheet=SHEET, **{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, x=NUMBER, y=NUMBER, rotation={"enum": [0, 90, 180, 270]},
                   mirror=BOOL, ref_at=XY, value_at=XY, link={"type": "string", "maxLength": 256},
                   designator={"type": "string", "maxLength": 64}, value={"type": "string", "maxLength": 256}, unit={"type": "integer", "minimum": 1, "maximum": 64},
                   parameters={"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "maxLength": 512}},
-                  snap=BOOL, **author), ["def", "x", "y"], "edit")
+                  snap=SNAP, **author), ["def", "x", "y"], "edit")
         tool("add_wire", "Draw a schematic wire through points, or from pin to pin (orthogonal, with optional via corners). "
              "Junctions are added where a wire ends on another wire. A route that would pass over another pin, wire end, label or port "
              "tries the other elbow, else is refused with what it would hit." + ids_note,
              dict(sheet=SHEET, points={"type": "array", "items": XY, "minItems": 2, "maxItems": 1000}, **{"from": WIRE_END, "to": WIRE_END},
                   via={"type": "array", "items": XY, "maxItems": 100}, net={"type": "string", "maxLength": 256},
-                  width={"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Optional wire stroke width in mm."}, snap=BOOL,
+                  width={"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Optional wire stroke width in mm."}, snap=SNAP,
                   allow_join={"type": "boolean", "description": "Connect pins, wire ends, labels or ports the route passes over (refused by default)."}, **author), (), "edit")
         tool("add_net_label", "Place a net label at a point or on a pin. Signal directives act on the board at once (no update_pcb): signal names the signal "
              "this net belongs to (with polarity 1 or -1 for a differential leg; no naming rule, polarity is guessed from the names and reported when it can't be), "
              "tags are labels that follow the signal across series parts (they replace net classes); net_class and diff_pair are the older directives." + ids_note,
              dict(sheet=SHEET, text={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF, rotation={"enum": [0, 90, 180, 270]},
                   net_class={"type": "string", "maxLength": 128}, diff_pair={"type": "string", "maxLength": 128}, signal={"type": "string", "maxLength": 256},
-                  polarity={"enum": [1, -1]}, tags={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 64}, snap=BOOL, **author), ["text"], "edit")
+                  polarity={"enum": [1, -1]}, tags={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 64}, snap=SNAP, **author), ["text"], "edit")
         tool("add_power_port", "Place a power port (GND, +3V3, ...) at a point or on a pin. Ground-like names get the ground symbol." + ids_note,
              dict(sheet=SHEET, net={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF,
-                  style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=BOOL, **author), ["net"], "edit")
+                  style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=SNAP, **author), ["net"], "edit")
         seg_item = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
             "kind": {"enum": ["line", "arc"]}, "a": XY, "b": XY, "c": XY,
             "r": {"type": "number", "exclusiveMinimum": 0}, "start": NUMBER, "end": NUMBER, "ccw": BOOL}}
