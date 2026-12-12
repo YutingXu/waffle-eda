@@ -571,7 +571,7 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
-  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived=false}={}){
+  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
@@ -591,7 +591,7 @@
     if(source==="pours")editPipeline?.suspend();else editPipeline?.supersede();
     if(!undoRecorded){
       const store=(UNDO||=globalThis.WaffleUndoStore);
-      folderDerived=!!folder()&&source==="pours"&&!persistDerived;
+      folderDerived=!!folder()&&!(persistDerived??source!=="pours");
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
         // the next action, or whatever reads it first.
@@ -608,7 +608,7 @@
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
     refreshDefs(false,source!=="pours");followAsked=markAsked=true;
     const markDirty=!derived||wasDirty;
-    if(markDirty)autosaveAsked=true;
+    if(markDirty||persistDerived)autosaveAsked=true;
     refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
@@ -3246,8 +3246,9 @@
     /* annotate: pointer-only overlay frame */redrawOverlay:()=>drawPointer(),
     // Derived data (live pours): change the document without an undo checkpoint and without
     // clearing redo; history keeps the copper that matched each snapshot. A clean project stays clean.
-    // In a folder the journal is synced first, so the change reaches the folder session and Save; but
-    // live pour copper does not (Save reads it), unless persistDerived (interruptedRefill's marker).
+    // persistDerived: whether Save keeps the change (default: all but live pour copper, which Save reads);
+    // true also asks an autosave (interruptedRefill's marker, a collaborator's edit). In a folder the journal
+    // is synced first, so a kept change reaches the folder session even right after the folder opened.
     derive(fn,{source,touched,persistDerived}={}){if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched,derived:true,persistDerived});},
     // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
     // or a draft restored): every document with all its objects and fields, the library and the
@@ -3274,7 +3275,7 @@
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
-    isDirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
+    isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
     moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);inspectorHost.withBackground(lazy,()=>refresh(lazy,!lazy||name==="WaffleMultichannel"));},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});
