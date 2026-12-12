@@ -1,5 +1,6 @@
 /* The channel repeater and channel group cards (app/packages/schematic-authoring/channels.js): .ui-popover cards
-   in the canvas stage, built from library sections and property rows. channels.js sets left and top. */
+   in the canvas stage, built from library sections and property rows. channels.js sets left, top and the
+   block size left below them, so a card that does not fit scrolls its body. */
 .sch-channels-card {
   position:absolute;
   z-index:var(--z-float);
@@ -9,5 +10,14 @@
   overflow:auto;
   overscroll-behavior:contain;
   padding:var(--s-8) var(--s-12) var(--s-12);
+  container-type:inline-size;
 }
-.sch-channels-card > .ui-dialog-actions {margin-block-start:var(--s-8)}
+/* A narrow card puts a segmented control on its own row under its caption, as a stacked property row does,
+   so every segment keeps room for its label. */
+@container (width < 290px) {
+  .sch-channels-card .ui-prop-row:has(> .ui-segmented) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
+}
+/* The repeater: the body scrolls; its status lines and action row stay below it. */
+.sch-channels-card:has(> .sch-channels-body) {display:flex;flex-direction:column;overflow:hidden}
+.sch-channels-body {flex:0 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
+.sch-channels-card > .ui-dialog-actions {flex:none;margin-block-start:var(--s-8)}

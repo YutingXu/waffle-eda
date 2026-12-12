@@ -2632,6 +2632,7 @@
   "menu.lock_unlock_rooms": "Lock / Unlock Rooms",
   "menu.make_column_at_pitch_more": "Make Column at Pitch…",
   "menu.make_row_at_pitch_more": "Make Row at Pitch…",
+  "menu.manage_channel_group_more": "Manage Channel Group…",
   "menu.manage_more": "Manage…",
   "menu.marker_hidden_until_the_next_design_rule_check": "Marker hidden until the next design rule check.",
   "menu.mcad": "MCAD",

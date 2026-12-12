@@ -394,7 +394,7 @@ globalThis.WaffleInspectorHost = (() => {
         else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
         else {
           pcbEdit?.inspectMulti(panel, s);
-          if (!pcb) s.append(inspectorButton("Repeat as channels…", "sch-repeat-channels"));
+          if (!pcb) s.append(inspectorButton(G.WaffleSchChannels?.managesGroup?.(d, h.defs(), [...selectedIds]) ? "Manage channel group…" : "Repeat as channels…", "sch-repeat-channels"));
         }
         return;
       }
