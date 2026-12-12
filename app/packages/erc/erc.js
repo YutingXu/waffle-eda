@@ -726,10 +726,7 @@ globalThis.WaffleERC = (() => {
       }
     }
     for (const g of graphs) {
-      const doc = g.doc, e = options.entries.get(doc), rawGrid = doc.grid ?? 1.27;
-      // Cycling G to 100 mil (2.54 mm) or coarser multiples of 50 mil should not falsely flag
-      // standard 50 mil (1.27 mm) pins, while custom metric grids (> 1.27 mm, e.g. 2 mm / 2.5 mm) keep their own pitch.
-      const grid = options.grid ?? (rawGrid > 1.27 && Math.abs(rawGrid / 1.27 - Math.round(rawGrid / 1.27)) < 1e-6 ? 1.27 : rawGrid), physSig = cfgSig + "|" + grid;
+      const doc = g.doc, e = options.entries.get(doc), grid = doc.grid ?? 1.27, physSig = cfgSig + "|" + grid;
       if (reusableScopes && e?.phys && e.physSig === physSig) reuse(e.phys);
       else {
       const start = messages.length;
