@@ -892,6 +892,45 @@ globalThis.Waffle = (() => {
   const isAutoNetName=(name,pins)=>typeof name==="string"&&(AUTO_NET_NAME.test(name)||(pins?.autoNames instanceof Set?pins.autoNames.has(name):
     Array.isArray(pins)&&/^Net/.test(name)&&pins.some(p=>Array.isArray(p)&&(name==="Net-"+p[0]+"-"+p[1]||name==="Net"+p[0]+"_"+p[1]))));
   const wireContactTolerance = 0.00011;
+  // Connection-bearing vertices of a wire polyline: endpoints and non-collinear bends/reversals.
+  // Redundant collinear interior pass-through vertices are omitted so a bare perpendicular
+  // crossing at an invisible mid-segment vertex cannot silently short two wires.
+  function wireVertices(points) {
+    const len = points ? points.length : 0;
+    if (len <= 2) return points || [];
+    const samePt = (a, b) => Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4;
+    let out = null, prev = points[0];
+    for (let i = 1; i < len - 1; i++) {
+      const p = points[i];
+      if (samePt(p, prev)) {
+        if (!out) out = points.slice(0, i);
+        continue;
+      }
+      let next = points[i + 1];
+      if (samePt(p, next)) {
+        next = null;
+        for (let j = i + 2; j < len; j++) if (!samePt(p, points[j])) { next = points[j]; break; }
+        if (!next) { if (!out) out = points.slice(0, i); continue; }
+      }
+      const ax = p[0] - prev[0], ay = p[1] - prev[1], bx = next[0] - p[0], by = next[1] - p[1];
+      if (ax * bx + ay * by > 0) {
+        const cross = Math.abs(ax * by - ay * bx);
+        if (cross <= 1e-6 * (Math.abs(ax) + Math.abs(ay)) * (Math.abs(bx) + Math.abs(by))) {
+          const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by), lc = Math.hypot(next[0] - prev[0], next[1] - prev[1]);
+          if (la > 0 && lb > 0 && lc > 0 && cross <= 1e-6 * la * lb && cross / lc < wireContactTolerance * 0.5) {
+            if (!out) out = points.slice(0, i);
+            continue;
+          }
+        }
+      }
+      if (out) out.push(p);
+      prev = p;
+    }
+    const last = points[len - 1];
+    if (!out) return samePt(last, prev) && len > 2 ? points.slice(0, len - 1) : points;
+    if (!samePt(last, out[out.length - 1]) || out.length === 1) out.push(last);
+    return out;
+  }
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
   function connectivity(doc, defs) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
@@ -907,7 +946,7 @@ globalThis.Waffle = (() => {
       if (masked?.has(i.id)) continue;
       if (i.kind==="part") for (const pin of pins(i,defs.get(i.def),"schematic")) contacts.push({i,pin,key:node(pin.at)});
       if (i.kind==="wire" && i.points.length>1) {
-        const keys=i.points.map(node); for(const k of keys.slice(1))join(keys[0],k);
+        const keys=wireVertices(i.points).map(node); for(const k of keys.slice(1))join(keys[0],k);
         wires.push([i,keys[0]]); if(i.net)names.push([keys[0],i.net]);
       }
       if (i.kind==="junction") node([i.x,i.y]);
@@ -1994,5 +2033,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
 })();

@@ -57,7 +57,7 @@ globalThis.WaffleHierarchy = (() => {
       if (i.kind === "part") {
         for (const pin of A.pins(i, defs.get(i.def), "schematic")) contacts.push({i, pin, key: node(pin.at), order: order++});
       } else if (i.kind === "wire" && i.points.length > 1) {
-        const keys = i.points.map(node);
+        const keys = (A.wireVertices ? A.wireVertices(i.points) : i.points).map(node);
         for (let n = 1; n < keys.length; n++) join(keys[0], keys[n]);
         wires.push([i, keys[0]]);
         if (i.net) sources.push({key: keys[0], name: i.net, type: "label", item: i, order: order++});

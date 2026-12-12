@@ -434,13 +434,6 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
-  function resizeLinkedBox(doc, defs, i, key, val) {
-    const isSym = i.kind === "sheetsymbol", mod = /** @type {any} */ (isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness);
-    const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
-    i[key] = val; mod?.reflow?.(i);
-    wires?.apply(); wires?.finish();
-    return wires?.affected || null;
-  }
   /**
    * Set `key` to `value` on every selected object of the shared kind (call inside edit()).
    * o.values: per-object values (from ruleCheck) that replace `value`. o.library: a list that
@@ -457,6 +450,9 @@ globalThis.WafflePCBEdit = (() => {
       o.library?.push(...plan.library);
       return flipped;
     }
+    const WE = doc?.kind === "schematic" && ["angle", "mirror", "x", "y"].includes(key) ? globalThis.WaffleWireEdit : null;
+    const beforePolys = WE?.wireSnapshot ? WE.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) : [];
+    const schMoved = [];
     for (const i of items) {
       value = o.values?.has(i.id) ? o.values.get(i.id) : base;
       if (key === "locked") { if (value) i.locked = true; else delete i.locked; n++; continue; }
@@ -474,6 +470,7 @@ globalThis.WafflePCBEdit = (() => {
         if (!Number.isFinite(num)) continue;
         const deg = doc?.kind === "schematic" ? norm(Math.round(num / 90) * 90) : norm(num);
         const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
+        if (WE) schMoved.push(...moved);
         if (o.touched) for (const obj of moved) o.touched.add(obj);
         n++; continue;
       }
@@ -487,10 +484,9 @@ globalThis.WafflePCBEdit = (() => {
         }
         if (key === "direction" && i.kind === "power") {const d = Number(value); if ([0, 1, 2, 3].includes(d)) {i.direction = d; n++;} continue;}
         if (key === "mirror" && i.kind === "part") {
-          let moved = A().transformPart(doc, i, defs.get(i.def), {mirror: !!value}, undefined, {defs, avoidPinShorts: true});
+          const moved = A().transformPart(doc, i, defs.get(i.def), {mirror: !!value}, undefined, {defs, avoidPinShorts: true});
           if (!i.mirror) delete i.mirror;
-          const ws = moved.filter(obj => obj.kind === "wire");
-          if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(doc, ws)];
+          if (WE) schMoved.push(...moved);
           if (o.touched) for (const obj of moved) o.touched.add(obj);
           n++; continue;
         }
@@ -498,6 +494,7 @@ globalThis.WafflePCBEdit = (() => {
           if (!Number.isFinite(value)) continue;
           if (i.kind === "part") {
             const moved = A().transformPart(doc, i, defs.get(i.def), {[key]: value}, undefined, {defs});
+            if (WE) schMoved.push(...moved);
             if (o.touched) for (const obj of moved) o.touched.add(obj);
           } else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) {
             const dx = key === "x" ? value - (i.x || 0) : 0, dy = key === "y" ? value - (i.y || 0) : 0;
@@ -507,8 +504,8 @@ globalThis.WafflePCBEdit = (() => {
         }
         if ((key === "w" || key === "h") && (i.kind === "sheetsymbol" || i.kind === "harnessconnector")) {
           if (!(value > 0)) continue;
-          const affected = resizeLinkedBox(doc, defs, i, key, value);
-          if (o.touched && affected) for (const obj of affected) o.touched.add(obj);
+          const affected = globalThis.WaffleSchObjects?.resizeBox?.(doc, defs, i, key, value) || (i[key] = value, [i]);
+          if (o.touched) for (const obj of affected) o.touched.add(obj);
           n++; continue;
         }
         if (key === "showRef" || key === "showValue" || key === "showName" || key === "border" || key === "enabled") {
@@ -543,6 +540,10 @@ globalThis.WafflePCBEdit = (() => {
       const PP = key === "layer" && i.kind === "polygon" && i.powerPlane ? globalThis.WafflePolygonPour : null;
       if (PP) { const plane = PP.planeOnLayer(doc, i, value, defs); if (plane) i.powerPlane = plane; else delete i.powerPlane; }
       i[key] = value; n++;
+    }
+    if (WE?.finish && (schMoved.length || beforePolys.length)) {
+      const wired = WE.finish(doc, defs, schMoved, {allowSplit: s.size === 1, beforePolys});
+      if (o.touched) for (const obj of wired) o.touched.add(obj);
     }
     return n;
   }

@@ -160,13 +160,13 @@ globalThis.WaffleSchObjectInspector = (() => {
   // c: {edit, info, project(), doc(), units:{parse,value,unit}, selectDocument, choose}
   function inspector(s, item, c, {el, button, field = defaultField, descend, grid}) {
     const A = globalThis.Waffle;
-    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, entryWires} = globalThis.WaffleSchObjects;
+    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, withEntryWires, resizeBox} = globalThis.WaffleSchObjects;
     // An edit of this inspector changes the inspected object, unless it says what else (touched).
     const edit = (fn, touched) => c.edit(fn, undefined, touched ?? [item]), project = c.project();
     const uLabel = label => label + " (" + c.unit() + ")";
-    const editWires = (wireFn, fn) => {
+    const editWires = fn => {
       let touched;
-      edit(() => { const w = wireFn?.(c.doc(), c.defs?.(), item); fn(); w?.apply(); w?.finish(); touched = [item, ...(w?.affected || [])]; }, () => touched);
+      edit(() => { touched = withEntryWires(c.doc(), c.defs?.(), item, fn); }, () => touched);
     };
     const dim = (key, fallback) => [item[key] ? A.units.value(item[key], c.unit()) : fallback ? A.units.value(fallback, c.unit()) : "", v => {
       const n = A.units.parse(v, c.unit());
@@ -184,9 +184,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       edit(() => {
         if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;}
         else if (obj.kind === "sheetsymbol" || obj.kind === "harnessconnector") {
-          const isSym = obj.kind === "sheetsymbol", mod = isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness;
-          const wires = isSym ? entryWires(c.doc(), c.defs?.(), obj) : globalThis.WaffleSchHarness?.connectorWires?.(c.doc(), c.defs?.(), obj);
-          obj[key] = n; mod?.reflow?.(obj); wires?.apply(); wires?.finish(); touched = [obj, ...(wires?.affected || [])];
+          touched = resizeBox(c.doc(), c.defs?.(), obj, key, n);
         } else obj[key]=n;
       }, () => touched || [obj]);
     });
@@ -194,15 +192,23 @@ globalThis.WaffleSchObjectInspector = (() => {
         locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,c.doc().id),
         target:obj===item?{scope:"item",documentId:c.doc().id,itemId:item.id,path:[key]}:undefined});return input;
     };
-    const entryList = (title, entries, {label, wireFn, onReflow, withIO = false}) => {
+    const entryList = (title, entries, {label, onReflow, withIO = false}) => {
       if (!entries?.length) return;
       const list = el("div", null, "sch-entries");
       for (const e of entries) {
         const r = el("div", null, "sch-entry-row");
         const name = el("input"); name.value = e.name; name.setAttribute("aria-label", label + " name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
         const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", label + " side");
-        side.onchange = () => editWires(wireFn, () => {e.side = side.value; onReflow?.();});
-        const rm = button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove");
+        side.onchange = () => editWires(() => {e.side = side.value; onReflow?.();});
+        const rm = button("×", () => {
+          let touched = [item];
+          edit(() => {
+            const d = c.doc(), defs = c.defs?.(), WE = globalThis.WaffleWireEdit;
+            const bp = WE?.wireSnapshot?.(d, defs, [item]) || [];
+            item.entries = item.entries.filter(x => x !== e);
+            if (WE?.finish && bp.length) touched = [item, ...WE.finish(d, defs, [], {beforePolys: bp})];
+          }, () => touched);
+        }, "sch-entry-remove");
         rm.setAttribute("aria-label", "Remove " + label.toLowerCase() + " " + (e.name || "")); rm.title = "Remove " + label.toLowerCase();
         if (withIO) {
           const io = el("select"); for (const v of IO) io.add(new Option(v, v)); io.value = e.io; io.setAttribute("aria-label", label + " I/O type");
@@ -246,20 +252,20 @@ globalThis.WaffleSchObjectInspector = (() => {
           item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:entryPort(e.name), io:e.io})));
           edit(() => {c.project().documents.push(d); item.sheet = d.id;}, [{doc:c.doc(), items:[item]}, {doc:d, items:[], fields:true}]);
         }));
-        if (item.entries.length) actions.append(button("Fit to entries", () => editWires(entryWires, () => fitSymbol(item, {snug:true}))));
+        if (item.entries.length) actions.append(button("Fit to entries", () => editWires(() => fitSymbol(item, {snug:true}))));
         s.append(actions);
-        entryList("Sheet entries", item.entries, {label:"Entry", wireFn:entryWires, onReflow:() => reflow(item), withIO:true});
+        entryList("Sheet entries", item.entries, {label:"Entry", onReflow:() => reflow(item), withIO:true});
         break;
       }
       case "harnessconnector": {
-        const H = globalThis.WaffleSchHarness, hcWires = H?.connectorWires;
+        const H = globalThis.WaffleSchHarness;
         field(s, "Harness type", item.harnessType || "", v => v.trim() && edit(() => { item.harnessType = v.trim(); }));
-        field(s, "Pin side", item.side || "right", v => editWires(hcWires, () => { item.side = v; H?.fitConnector(item); }),
+        field(s, "Pin side", item.side || "right", v => editWires(() => { item.side = v; H?.fitConnector(item); }),
           {options: SIDES.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
         len("Width", "w"); len("Height", "h");
         const actions = el("div", null, "inspect-actions");
-        if (H && item.entries?.length) actions.append(button("Fit to entries", () => editWires(hcWires, () => H.fitConnector(item, {snug: true}))));
-        actions.append(button("Add entry", () => editWires(hcWires, () => {
+        if (H && item.entries?.length) actions.append(button("Fit to entries", () => editWires(() => H.fitConnector(item, {snug: true}))));
+        actions.append(button("Add entry", () => editWires(() => {
           const side = H ? H.oppositeSide(item.side || "right") : "left";
           const used = (item.entries || []).filter(e => e.side === side).map(e => e.offset);
           let offset = grid; while (used.includes(offset)) offset += grid;
@@ -267,7 +273,7 @@ globalThis.WaffleSchObjectInspector = (() => {
           H?.fitConnector(item);
         })));
         s.append(actions);
-        entryList("Harness entries", item.entries, {label:"Harness entry", wireFn:hcWires, onReflow:() => H?.reflow(item)});
+        entryList("Harness entries", item.entries, {label:"Harness entry", onReflow:() => H?.reflow(item)});
         break;
       }
       case "textframe":
@@ -437,10 +443,11 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Mirrored", !!item.mirror, v => {
           let moved = [item];
           edit(() => {
-            moved = A.transformPart(c.doc(), item, def, {mirror: !!v}, undefined, {defs: c.defs?.(), avoidPinShorts: true});
+            const d = c.doc(), defs = c.defs?.(), WE = globalThis.WaffleWireEdit;
+            const bp = WE?.wireSnapshot?.(d, defs, [item]) || [];
+            moved = A.transformPart(d, item, def, {mirror: !!v}, undefined, {defs, avoidPinShorts: true});
             if (!item.mirror) delete item.mirror;
-            const ws = moved.filter(o => o.kind === "wire");
-            if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(c.doc(), ws)];
+            if (WE?.finish) moved = [...moved, ...WE.finish(d, defs, moved, {allowSplit: true, beforePolys: bp})];
           }, () => moved);
         }, {check:true});
         field(s, "Show designator", ...flag("showRef", true));

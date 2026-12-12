@@ -28,9 +28,9 @@ def _mod(name, *deps, optional=True):
 
 
 for _name, _spec in {
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects"),
-    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
+    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
+    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance", "wire-edit"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
@@ -47,14 +47,14 @@ for _name, _spec in {
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "query": _mod("packages/query/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
-    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "legacy-command-contract", optional=False),
+    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
     "generic-definitions": _mod("packages/library/generic-definitions"),  # hashing and digests generic-parts.js reads
-    "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
+    "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "wire-edit", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp

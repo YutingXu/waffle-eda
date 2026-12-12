@@ -72,7 +72,7 @@ globalThis.WaffleDropEditor = (() => {
   function place(host,doc,point,definition,library) {
     const A = G.Waffle, project = host.project();
     if (!isPlaceableDef(definition, project)) throw Error(obsoleteMessage(definition, project));
-    let instance, def;
+    let instance, def, wired = [];
     const accepted = host.edit(()=>{
       def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
       if (!isPlaceableDef(def, project)) throw Error(obsoleteMessage(def, project));
@@ -80,8 +80,9 @@ globalThis.WaffleDropEditor = (() => {
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,doc.grid)));
       if (doc.kind === "schematic" && (A.unitCount(def) || 1) > 1) instance.unit = 1;
       doc.items.push(instance);
+      if (doc.kind === "schematic") wired = G.WaffleWireEdit?.finishForHost?.(doc, host, [instance], {allowSplit: true}) || [];
     // The placed part and, for a component taken from a library source, its definition and what comes with it.
-    },"Place library component",()=>library?[{doc,items:[instance]},{library:[def]},{fields:["blobs","componentFamilies"]}]:[{doc,items:[instance]}],{documents:[doc.id],items:[]});
+    },"Place library component",()=>library?[{doc,items:[instance,...wired]},{library:[def]},{fields:["blobs","componentFamilies"]}]:[{doc,items:[instance,...wired]}],{documents:[doc.id],items:[]});
     if (accepted && host.doc()===doc && doc.items.includes(instance)) host.select([instance.id]);
     return !!accepted;
   }

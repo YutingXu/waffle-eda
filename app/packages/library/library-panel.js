@@ -657,11 +657,17 @@ globalThis.WaffleLibrary = (() => {
     const origin = k => o.froms?.get(k) || k.split(",").map(Number);
     for (const k of moved.keys()) if (!stationary.has(k)) terminals.push(origin(k));
     const edges = terminals.length ? A.schematicAttachments(doc, defs, terminals, skip) : null;
-    const before = new Set(doc.items), endsBefore = new Map();
+    const before = new Set(doc.items), endsBefore = new Map(), touchedItems = [];
+    const WE = o.finish !== false ? globalThis.WaffleWireEdit : null;
+    const beforePolys = WE ? [
+      ...(edges && WE.wireSnapshot ? WE.wireSnapshot(doc, defs, edges.affected) : []),
+      ...[...moved.keys()].map(k => { const pt = origin(k); return [pt.slice(), pt.slice()]; })
+    ] : [];
     if (edges) {
       for (const item of edges.affected) if (item.kind === "wire" && !A.isImplicitWire?.(item)) endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
       edges.apply(at => { const p = moved.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null; });
       edges.finish();
+      touchedItems.push(...edges.affected);
       o.touched?.push(...edges.affected);
     }
     let n = 0, stubs = 0;
@@ -674,8 +680,12 @@ globalThis.WaffleLibrary = (() => {
       const from = origin(k), to = moved.get(k);
       if (!from || !to || A.same(from, to)) continue;
       const stub = {id: A.id(), kind: "wire", points: A.pathBetween(from, to)};
-      doc.items.push(stub); o.touched?.push(stub);
+      doc.items.push(stub); touchedItems.push(stub); o.touched?.push(stub);
       stubs++;
+    }
+    if (o.finish !== false && WE?.finish && (touchedItems.length || beforePolys.length)) {
+      const wired = WE.finish(doc, o.afterDefs || defs, touchedItems, {beforePolys});
+      if (wired.length) o.touched?.push(...wired);
     }
     return o.detail ? {wires: n, stubs} : n;
   }
@@ -784,13 +794,26 @@ globalThis.WaffleLibrary = (() => {
           }
         }
       }
+      const WE = d.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+      const beforePolys = WE ? [
+        ...WE.wireSnapshot(d, beforeDefs(), parts),
+        ...droppedPins.map(at => [at.slice(), at.slice()])
+      ] : [];
+      const finishedItems = [];
       if (moved.size) {
-        const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs(), detail: true, touched: changed});
+        const rewired = [];
+        const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs(), finish: false, detail: true, touched: rewired});
+        finishedItems.push(...rewired);
+        changed?.push(...rewired);
         report.rewired += r.wires; report.stubs += r.stubs;
         for (const [from, to] of branches.values()) {
           const stub = {id: A.id(), kind: "wire", points: A.pathBetween(from, to)};
-          d.items.push(stub); changed?.push(stub); report.stubs++;
+          d.items.push(stub); finishedItems.push(stub); changed?.push(stub); report.stubs++;
         }
+      }
+      if (WE?.finish && (finishedItems.length || beforePolys.length)) {
+        const wired = WE.finish(d, defsById(), finishedItems, {beforePolys});
+        if (wired.length) changed?.push(...wired);
       }
       if (changed?.length) o.touched.push({doc: d, items: changed});
       if (before) {

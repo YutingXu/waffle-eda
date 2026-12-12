@@ -140,8 +140,17 @@ globalThis.WaffleTouchPrecision = (() => {
     const requested = () => current() && (released || h.drag()?.copy === gesture);
     function place() {
       if (!plan || !current()) return;
-      let placed;
-      h.edit(() => { placed = plan.commit(at); }, undefined, () => globalThis.WafflePastePlan?.touched(doc, placed, plan));
+      let placed, wired = [];
+      h.edit(() => {
+        placed = plan.commit(at);
+        if (doc.kind === "schematic" && placed?.length && globalThis.WaffleWireEdit?.finishForHost) {
+          const idSet = new Set(placed);
+          wired = WaffleWireEdit.finishForHost(doc, h, doc.items.filter(i => idSet.has(i.id)), {allowSplit: true});
+        }
+      }, undefined, () => {
+        const t = globalThis.WafflePastePlan?.touched(doc, placed, plan) || [];
+        return wired.length ? [...t, {doc, items: wired}] : t;
+      });
       h.select(placed);
     }
     const gesture = {

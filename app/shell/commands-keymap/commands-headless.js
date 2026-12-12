@@ -150,14 +150,18 @@ globalThis.WaffleCommandsHeadless = (() => {
     make_array: {run: guided((G, doc, defs, a) => G.array(doc, defs, targets(doc, a, {min: 2}), a.axis, a.pitch, {ref: a.ref || "origin", align: a.align !== false}))},
     rotate: {run(p, a) {
       const doc = docOf(p, a), defs = defsOf(p), ids = new Set(targets(doc, a)), step = a.angle ?? 90;
-      const PE = globalThis.WafflePCBEdit, rotated = [], skipped = [];
+      const PE = globalThis.WafflePCBEdit, WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+      const rotated = [], skipped = [], movedAll = [];
+      const candidates = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && (i.locked !== true || a.include_locked));
+      const beforePolys = WE?.wireSnapshot?.(doc, defs, candidates) || [];
       for (const i of doc.items) {
         if (!ids.has(i.id)) continue;
         if (i.kind !== "part") { skipped.push(i.id); continue; }
         if (i.locked === true && !a.include_locked) { skipped.push(i.id); continue; }
-        A().transformPart(doc, i, defs.get(i.def), {angle: ((((i.angle || 0) + step) % 360) + 360) % 360}, undefined, {defs});
+        movedAll.push(...A().transformPart(doc, i, defs.get(i.def), {angle: ((((i.angle || 0) + step) % 360) + 360) % 360}, undefined, {defs}));
         rotated.push(i.id);
       }
+      if (WE?.finish && rotated.length) WE.finish(doc, defs, movedAll, {allowSplit: rotated.length === 1, beforePolys});
       if (doc.kind === "pcb" && PE?.settle && rotated.length) try { PE.settle(doc, p, defs); } catch { /* teardrops stay for DRC to report */ }
       return {document_id: doc.id, rotated, skipped, angle: step};
     }},
@@ -199,12 +203,15 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
         }
       }
+      const curDefs = defsOf(p), schPlaced = [];
       for (let n = 1; n <= count; n++) {
-        const plan = E.prepare(p, doc, clip, defsOf(p));
+        const plan = E.prepare(p, doc, clip, curDefs);
         plan.commit([clip.origin[0] + dx * n, clip.origin[1] + dy * n]);
+        if (doc.kind === "schematic") schPlaced.push(...plan.items);
         const shown = plan.items.filter(i => !A()?.isImplicitWire?.(i));
         for (const i of shown.length ? shown : plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
       }
+      if (schPlaced.length) globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), schPlaced, {allowSplit: count === 1});
       return {document_id: doc.id, added: added.length, items: added.slice(0, 500)};
     }},
 
@@ -339,7 +346,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
       const fallbackDoc = scopedDoc || docOf(p, a);
-      const defs = defsOf(p), PE = globalThis.WafflePCBEdit, updated = [];
+      const defs = defsOf(p), PE = globalThis.WafflePCBEdit, updated = [], schBatches = new Map();
       const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt"];
       // Every where is resolved against the design as it was read, before the first change applies.
       const selected = a.changes.map(c => {
@@ -389,8 +396,13 @@ globalThis.WaffleCommandsHeadless = (() => {
           if (c.angle != null) pos.angle = ((((c.angle % 360) + 360) % 360) + 0);
           if (c.mirror != null) pos.mirror = !!c.mirror;
           if (Object.keys(pos).length) {
-            A().transformPart(targetDoc, item, defs.get(item.def), pos, undefined, {defs});
+            const WE = targetDoc.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+            let batch = WE ? schBatches.get(targetDoc) : null;
+            if (WE && !batch) schBatches.set(targetDoc, batch = {moved: [], beforePolys: [], single: matches.length === 1 && a.changes.length === 1});
+            if (batch) batch.beforePolys.push(...WE.wireSnapshot(targetDoc, defs, [item]));
+            const moved = A().transformPart(targetDoc, item, defs.get(item.def), pos, undefined, {defs});
             if (c.mirror === false) delete item.mirror;
+            if (batch) batch.moved.push(...moved);
           }
           if (c.ref != null) {
             const r = String(c.ref).trim();
@@ -423,6 +435,9 @@ globalThis.WaffleCommandsHeadless = (() => {
         }
       }
       const touchedDocs = new Set(updated.map(u => u.document_id));
+      for (const [sd, batch] of schBatches) {
+        globalThis.WaffleWireEdit?.finish?.(sd, defs, batch.moved, {allowSplit: batch.single, beforePolys: batch.beforePolys});
+      }
       for (const docId of touchedDocs) {
         const d = p.documents.find(x => x.id === docId);
         if (d?.kind === "pcb" && PE?.settle) try { PE.settle(d, p, defs); } catch {}

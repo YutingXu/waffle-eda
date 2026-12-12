@@ -211,22 +211,11 @@ globalThis.WafflePrefs = (() => {
     "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"],
     "adaptive.enabled": RA, "adaptive.timing": RA, "adaptive.prewarm": RA, "adaptive.suppression": RA, "adaptive.namingPrior": RA, "adaptive.contextualSearch": RA
   });
-  // Auto-junctions: delegates to WaffleWireEdit.autoJunctions when loaded (handles single or multiple wires).
+  // Auto-junctions: delegates to the single WaffleWireEdit owner.
   function junctions(doc, wire, opts = {}) {
     if (!get("schematic.autoJunctions") && !opts.force) return [];
-    if (globalThis.WaffleWireEdit?.autoJunctions) return WaffleWireEdit.autoJunctions(doc, wire, {...opts, force: true});
-    const A = globalThis.Waffle, out = [];
-    if (!A?.nearSegment || doc?.kind !== "schematic" || wire?.kind !== "wire" || A.isImplicitWire?.(wire)) return out;
-    const inside = (p, w) => w.points.some((q, n) => n > 0 && A.nearSegment(p, w.points[n - 1], q) < 1e-4 && !A.same(p, w.points[n - 1]) && !A.same(p, q));
-    const ends = w => [w.points[0], w.points[w.points.length - 1]];
-    const at = new Set(doc.items.filter(i => i.kind === "junction").map(i => A.pointKey([i.x, i.y])));
-    const add = p => { const k = A.pointKey(p); if (at.has(k)) return; at.add(k); const j = {id: A.id(), kind: "junction", x: p[0], y: p[1]}; doc.items.push(j); out.push(j); };
-    for (const w of doc.items) {
-      if (w.kind !== "wire" || w === wire || !w.points?.length || A.isImplicitWire?.(w)) continue;
-      for (const p of ends(wire)) if (inside(p, w)) add(p);
-      for (const p of ends(w)) if (inside(p, wire)) add(p);
-    }
-    return out;
+    if (!globalThis.WaffleWireEdit && typeof require === "function") try { require("../../packages/schematic-authoring/wire-edit.js"); } catch {}
+    return globalThis.WaffleWireEdit?.autoJunctions ? WaffleWireEdit.autoJunctions(doc, wire, {...opts, force: true}) : [];
   }
   on(e => apply(e.key, e.value));
   // Dynamic re-route on drag: Off here and the PCB page's (and the menu's) re-route toggle are the same switch.
