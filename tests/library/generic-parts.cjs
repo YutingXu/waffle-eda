@@ -15,7 +15,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "pcb-appearance", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io",
-  "library-panel", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "altium-export",
+  "library-panel", "wire-edit", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "altium-export",
   "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, GP = WaffleGenericParts, CG = WaffleConnectorGen, DS = WaffleDynamicSymbol, B = WaffleBOM, F = WaffleFabOutputs;
 {
@@ -416,4 +416,31 @@ function board() {
     U.reset();
   }
   console.log("PASS a generic part's edit reads its component from the undo journal");
+}
+{
+  // A retarget whose rerouted wires would change the part's nets is refused and falls back to net
+  // labels. The wire finish runs before that check (it added a junction where pin A's rerouted
+  // wire met wc); the refusal undoes it, so every object that was there before is as it was.
+  const box = {type: "rect", x: -5.08, y: -5.08, w: 10.16, h: 10.16};
+  const symDef = (id, pins) => ({id, name: id, prefix: "U", value: id, symbol: {shapes: [box], pins}});
+  const oldDef = symDef("sw-old", [{number: "1", name: "A", x: -7.62, y: 0, orientation: "left"}, {number: "2", name: "B", x: 7.62, y: 0, orientation: "right"}]);
+  const newDef = symDef("sw-new", [{number: "1", name: "A", x: 7.62, y: 2.54, orientation: "right"}, {number: "2", name: "B", x: -7.62, y: 2.54, orientation: "left"}]);
+  const p = A.project("Refused", [oldDef]), d = p.documents[0], u = A.instantiate(p, oldDef, [25.4, 25.4]);
+  const pin = n => A.pins(u, oldDef, "schematic").find(q => q.number === n).at, a = pin("1"), b = pin("2");
+  d.items.push(u, {id: "wa", kind: "wire", points: [[a[0] - 12.7, a[1]], a]}, {id: "wb", kind: "wire", points: [b, [b[0] + 12.7, b[1]]]},
+    {id: "wc", kind: "wire", points: [[33.02, 26.67], [33.02, 30.48]]},
+    {id: "la", kind: "netlabel", text: "SIG_A", x: a[0] - 12.7, y: a[1]}, {id: "lb", kind: "netlabel", text: "SIG_B", x: b[0] + 12.7, y: b[1]});
+  const before = JSON.parse(JSON.stringify(d.items.filter(i => i !== u))), ids = new Set(before.map(i => i.id));
+  const finish = WaffleWireEdit.finish, finished = [];
+  WaffleWireEdit.finish = (...args) => { const r = finish(...args); finished.push(...r); return r; };
+  let r;
+  try { r = GP.retarget(p, u, newDef); } finally { WaffleWireEdit.finish = finish; }
+  assert.deepEqual(finished.map(x => x.kind), ["junction"], "the finish ran before the net check");
+  assert.equal(r.rewired, 0); assert.equal(r.labelled, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(d.items.filter(i => ids.has(i.id)))), before, "the objects that were there are as they were");
+  assert.ok(d.items.every(i => i === u || ids.has(i.id) || i.kind === "netlabel" || i.kind === "wire"), "only the label fallback adds objects");
+  assert.ok(!d.items.some(i => i.kind === "junction"), "the finish's junction is undone");
+  const conn = A.connectivity(d, new Map(p.library.map(x => [x.id, x]))).byPin;
+  assert.deepEqual([conn.get(u.id + "/1"), conn.get(u.id + "/2")], ["SIG_A", "SIG_B"]);
+  console.log("PASS a refused retarget undoes its wire finish and keeps the nets by label");
 }
