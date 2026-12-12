@@ -1312,7 +1312,7 @@
     notifyGitBindingChanged(false);
   }
   const boxOf=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
-  const pastePoint=p=>{if(touchFree())return p;const g=A.snapStep(doc());return g>0?p.map(v=>A.snap(v,g)):p;};
+  const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,A.snapStep(doc())));
   function selectable(i,opts=lineOpts()){return view.selectable(i,doc(),opts,defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
@@ -2290,7 +2290,7 @@
     if(drag?.sticky){const moved=!!drag.before;endDrag(false);if(!drag?.finishing)info(moved?"Moved.":"Ready");return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||space){beginPan(e,false);return;}
     pcbEdit?.pointerDown(p);
-    if(globalThis.WaffleBlocks?.canvasClick((g=>g>0?p.map(n=>A.snap(n,g)):p)(A.snapStep(doc())))){draw();return;}
+    if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,A.snapStep(doc()))))){draw();return;}
     if(tool!=="select"){clickCtrl=e.ctrlKey||e.metaKey;clickTool(tool==="paste"?pastePoint(p):snapAt(p));clickCtrl=false;return;}
     globalThis.WaffleCollabLive?.flush?.();
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.

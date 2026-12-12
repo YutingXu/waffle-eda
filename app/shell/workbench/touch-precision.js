@@ -160,8 +160,7 @@ globalThis.WaffleTouchPrecision = (() => {
           else prepare();
         }
         const target = p.map((v,k) => copy.origin[k] + v - start[k]);
-        const g = free(h.canvas()) ? 0 : Waffle.snapStep(doc);
-        at = g > 0 ? target.map(v => Waffle.snap(v, g)) : target;
+        at = free(h.canvas()) ? target : target.map(v => Waffle.snap(v,Waffle.snapStep(doc)));
       },
       commit() { if (!released) { released = true; place(); } }
     };
