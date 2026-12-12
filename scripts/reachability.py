@@ -105,7 +105,10 @@ STATEFUL = {
     "sch-smart-paste": "Smart Paste dialog, with ports, net labels, off-sheet connectors or a sheet symbol copied",
     "sch-sync-entries": "Synchronize Sheet Entries and Ports dialog, when a sheet symbol links to a child sheet",
     "board-channel-overrides": "Board-Level Channel Designators dialog, when the project has multichannel instances",
+    "sch-repeat-channels": "Repeat as Channels dialog, with objects selected or once a region is picked (channels.js starts the region picker when nothing is selected)",
 }
+# Actions whose other control is drawn on the canvas, which the scan cannot see. Checked by hand.
+CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)"}
 # Context-menu entries that run their own function rather than the action (custom:true from
 # WaffleContextMenu.labels); the label describes that function. Checked by hand.
 CUSTOM_DIALOG = {"Pour Properties…": "the pour's properties dialog"}
@@ -384,7 +387,7 @@ def analyse(data, actions):
                     r["issues"].append("toggle without a check mark")
             if a in pal and "..." in pal[a]["label"]:
                 r["issues"].append("palette title has “...”")
-            if a in pal and not any(k[x] for x in ("menu", "shortcut", "context", "panel", "toolbar")) and not SESSION.search(a) and "." not in a and not a.startswith(("theme-", "library:", "rooms:", "multichannel:", "power:", "doc-tab-")):
+            if a in pal and not any(k[x] for x in ("menu", "shortcut", "context", "panel", "toolbar")) and not SESSION.search(a) and a not in CANVAS_CONTROLS and "." not in a and not a.startswith(("theme-", "library:", "rooms:", "multichannel:", "power:", "doc-tab-")):
                 r["issues"].append(kind + ": palette only")
         # "…" only where a dialog opens (runtime scans only: the static scan cannot run actions).
         if d.get("dialogs") is not None:
@@ -423,7 +426,7 @@ def counts(rows):
     for kind in KINDS:
         user = [r for r in rows.values() if r["user"] and kind in r["kinds"] and any(r["kinds"][kind].values())]
         out[kind] = {"actions": len(user), **{s: sum(1 for r in user if r["kinds"][kind][s]) for s in SURFACES},
-                     "palette only": sum(1 for r in user if r["kinds"][kind]["palette"] and not any(r["kinds"][kind][s] for s in ("menu", "shortcut", "context", "panel", "toolbar")) and "." not in r["action"] and not r["action"].startswith("power:")),
+                     "palette only": sum(1 for r in user if r["kinds"][kind]["palette"] and not any(r["kinds"][kind][s] for s in ("menu", "shortcut", "context", "panel", "toolbar")) and r["action"] not in CANVAS_CONTROLS and "." not in r["action"] and not r["action"].startswith("power:")),
                      "Altium key missing": sum(1 for r in user if ALTIUM_KEYS.get(r["action"]) and not r["kinds"][kind]["shortcut"] and r["kinds"][kind]["menu"])}
     return out
 
