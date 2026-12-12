@@ -63,7 +63,9 @@
   border:0;text-align:start;font-size:var(--fs-13);transition:none;
 }
 .prf-nav-item .icon {flex:none;inline-size:16px;block-size:16px;color:var(--muted)}
-.prf-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* The library trims button labels to cap height (text-box), so an ellipsis label would clip its descenders at the
+   trimmed box: symmetric padding gives them room and keeps the label optically centred. */
+.prf-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-block:calc((1lh - 1cap) / 2)}
 .prf-nav-item[aria-current=page] .icon {color:inherit}
 .prf-page {flex:1;min-width:0;overflow:auto;background:var(--prf-content);padding:28px 32px 32px}
 /* No cards: headings and hairlines group the rows on the page background. Every heading,
