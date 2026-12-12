@@ -107,10 +107,12 @@ globalThis.WaffleHistoryEntry = (() => {
     if (right) {
       status = document.createElement("button");
       status.type = "button"; status.className = "status-action hv-status"; status.dataset.action = "history-working";
-      const dot = document.createElement("span"); dot.className = "ui-dot"; dot.dataset.tone = "accent"; dot.hidden = true;
+      const dot = document.createElement("span"); dot.className = "ui-dot"; dot.dataset.tone = "accent"; dot.dataset.size = "sm"; dot.setAttribute("aria-hidden", "true"); dot.hidden = true;
       const label = document.createElement("span"); label.className = "hv-status-label";
       status.append(G.WaffleNavCommon.icon("branch"), label, dot);
-      right.prepend(status); paintStatus();
+      const anchor = right.querySelector(".status-sep-project") || right.querySelector("#doc-kind");
+      if (anchor) anchor.after(status); else right.prepend(status);
+      paintStatus();
     }
     for (const id of ["history", "project-history"]) h.registerAction?.(id, () => open());
     h.registerAction?.("history-working", () => open({select:"working"}));

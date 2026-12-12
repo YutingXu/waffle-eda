@@ -70,7 +70,7 @@ globalThis.WaffleRevisionsUI = (() => {
     chip = bar.querySelector(".revision-chip") || el("button", "", "revision-chip status-action", {type:"button"});
     if (!chip.isConnected) {
       chip.onclick = () => open({});
-      const anchor = bar.querySelector(".variant-switch") || bar.querySelector("#doc-kind");
+      const anchor = bar.querySelector(".variant-switch") || bar.querySelector(".hv-status") || bar.querySelector(".status-sep-project") || bar.querySelector("#doc-kind");
       if (anchor) anchor.after(chip); else bar.append(chip);
     }
   }

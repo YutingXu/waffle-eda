@@ -99,10 +99,11 @@ globalThis.WaffleUIKit = (() => {
     if (label) c.setAttribute("aria-label", label);
     return c;
   }
-  /** A status dot; pulse adds a still halo for a live state (recording, connecting). */
-  function dot(toneName, {pulse, label, doc: targetDoc = doc} = {}) {
+  /** A status dot; pulse adds a still halo for a live state (recording, connecting), size "sm" is 6 px. */
+  function dot(toneName, {pulse, size, label, doc: targetDoc = doc} = {}) {
     const d = tone(el("span", "ui-dot", null, targetDoc || doc), toneName);
     if (pulse) d.dataset.pulse = "";
+    if (size) d.dataset.size = size;
     if (label) { d.setAttribute("role", "img"); d.setAttribute("aria-label", label); } else d.setAttribute("aria-hidden", "true");
     return d;
   }

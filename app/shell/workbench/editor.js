@@ -555,7 +555,7 @@
     if(!u){const st=document.getElementById("status");if(st){
       const chrome=globalThis.WaffleNavCommon;
       u=chrome.elWithAttributes("button",null,"status-unsaved status-action",{id:"unsaved",type:"button","aria-label":"Save unsaved changes"});
-      u.append(chrome.elWithAttributes("span","●","",{"aria-hidden":"true"}),chrome.el("span","Unsaved","status-unsaved-label"));
+      u.append(chrome.elWithAttributes("span",null,"ui-dot",{"data-tone":"warning","data-size":"sm","aria-hidden":"true"}),chrome.el("span","Unsaved","status-unsaved-label"));
       u.onclick=()=>save();st.before(u);
     }}
     if(u){chromeFlag(u,"hidden",!dirty);syncUnsavedTitle();}
@@ -3134,7 +3134,7 @@
     hiddenLayers:()=>hidden,selectable:i=>selectable(i),liveRoute:()=>routeSession?{preview:routePreview,net:routeSession.state?.net??null,pair:routeSession.state?.pair??null}:null,
     liveTune:()=>lengthSession?{net:lengthSession.net,mode:lengthSession.mode,overlay:lengthSession.overlay?.()||null}:null,
     exportFile:(name,text)=>WaffleIO.exportFile(name,text),
-    canvas:()=>canvas,view:()=>view,panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
+    canvas:()=>canvas,view:()=>view,zoomPercent(pct){const target=(+pct/100)*(96/25.4),cur=view?.scale?.();if(!(target>0&&cur>0))return;glide(()=>view.zoom(target/cur),{relative:true});draw();},panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
     cameraPanSize(){const kind=doc().kind;return kind==="schematic"||kind==="drawing"?activePane.size:undefined;},
     viewportDiagnostics(){
       const kind=starter?"home":in3D(activePane)?"3d":doc().kind;

@@ -301,6 +301,11 @@ body[data-kind="drawing"] #tools .tool[data-hide-kind~="drawing"] {display:none}
   padding-inline:var(--s-6);background:var(--chrome);box-shadow:var(--chrome-rule-top) var(--divider)}
 .layer-tabs {display:flex;align-items:center;align-self:stretch;gap:var(--s-4);min-width:0;overflow-x:auto;scrollbar-width:none}
 .layer-tabs::-webkit-scrollbar {display:none}
+.layer-tabs[data-overflow=end] {mask-image:linear-gradient(to right,currentColor calc(100% - var(--s-24)),transparent)}
+.layer-tabs[data-overflow=start] {mask-image:linear-gradient(to right,transparent,currentColor var(--s-24))}
+.layer-tabs[data-overflow="start end"] {mask-image:linear-gradient(to right,transparent,currentColor var(--s-24),currentColor calc(100% - var(--s-24)),transparent)}
+.layer-tabs:dir(rtl)[data-overflow=end] {mask-image:linear-gradient(to left,currentColor calc(100% - var(--s-24)),transparent)}
+.layer-tabs:dir(rtl)[data-overflow=start] {mask-image:linear-gradient(to left,transparent,currentColor var(--s-24))}
 .layer-menu-button,.layer-tab {display:flex;align-items:center;gap:var(--s-4);flex:none;height:var(--chrome-pill-height);
   padding-inline:var(--s-8);font-size:var(--fs-11);white-space:nowrap}
 .layer-menu-arrow {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted)}
@@ -316,32 +321,50 @@ body[data-kind="drawing"] #tools .tool[data-hide-kind~="drawing"] {display:none}
 /* Status bar */
 body > .statusbar {order:2}
 .statusbar {display:flex;align-items:center;gap:var(--s-4);height:var(--chrome-row-height,var(--s-24));padding-inline:var(--s-8) var(--s-4);
-  flex:none;box-shadow:var(--chrome-rule-top) var(--divider);background:var(--chrome);color:var(--dim-ink);font-size:var(--fs-11)}
+  flex:none;box-shadow:var(--chrome-rule-top) var(--divider);background:var(--chrome);color:var(--dim-ink);font-size:var(--fs-11);line-height:var(--lh-tight)}
+.statusbar [data-sb-hidden] {display:none!important}
+.status-sep {display:block;flex:none;inline-size:1px;block-size:var(--s-12);margin-inline:var(--s-2);background:var(--line)}
+.status-sep-project {display:none}
+.statusbar:has(> #coords[data-sb-hidden]) > .status-sep-coords,
+.statusbar:has(> #status-grid-menu[data-sb-hidden]):not(:has(> .status-snap:not([hidden],[data-sb-hidden]))) > .status-sep-canvas,
+.statusbar[data-sb-custom-order~=left] > :is(.status-sep-coords,.status-sep-canvas),
+.statusbar[data-sb-custom-order~=right] .status-right > :is(.status-sep-project,.status-sep-view),
+.status-right:has(> .view-palette[data-sb-hidden]) > .status-sep-view,
+.status-right:not(:has(> :is(#status-problems,.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden]))) > .status-sep-view {display:none}
+@media (min-width:1001px) {
+  .statusbar:not([data-sb-custom-order~=right]) .status-right:not(:has(> #status-problems[data-sb-hidden])):has(> :is(.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden])) > .status-sep-project {display:block}
+}
 #coords {display:flex;align-items:center;gap:var(--s-12);flex:none;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--coords-ink)}
-.status-axis {display:grid;grid-template-columns:var(--s-8) 64px;column-gap:var(--s-4);line-height:var(--s-16);text-align:start}
+.status-axis {display:grid;grid-template-columns:var(--s-8) 64px;column-gap:var(--s-4);align-items:center;block-size:var(--s-16);line-height:var(--lh-tight);text-align:start}
+.status-axis > :first-child {color:var(--muted);font-weight:var(--fw-medium)}
 .status-axis > :last-child {overflow:hidden;text-overflow:ellipsis}
-#status {min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#status {min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:var(--lh-tight)}
 /* Opening progress (editor-files.js): the library bar (.ui-progress), 64 px wide, before the status text.
    Determinate fills to whole pixels; without counts it sweeps (still under reduced motion). */
 .statusbar .status-progress {inline-size:64px;pointer-events:none}
 .status-right,.view-palette {display:flex;align-items:center;gap:var(--s-2);height:100%;flex:none;white-space:nowrap}
 .status-right {margin-inline-start:auto}
-.statusbar .status-action {display:inline-flex;align-items:center;justify-content:center;gap:var(--s-4);height:100%;min-height:0;padding-inline:var(--s-4);
-  border:0;border-radius:var(--chrome-control-radius);background:transparent;color:inherit;font:inherit;line-height:var(--lh-tight);white-space:nowrap}
+.statusbar .status-action {display:inline-flex;align-items:center;justify-content:center;gap:var(--s-4);block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-height:0;padding-inline:var(--s-6);
+  border:0;border-radius:var(--r-md);background:transparent;color:inherit;font:inherit;line-height:var(--lh-tight);white-space:nowrap}
+/* Text-only buttons become block containers so text-box trims their line box identically to wrapped spans. */
+.statusbar .status-action:is(button):not(:has(> *)) {display:inline-block;align-content:center;text-align:center}
 .statusbar .status-action:where(button,summary) {inline-size:calc-size(max-content, round(up,size,1px))}
 .statusbar .status-action[hidden] {display:none}
-.statusbar #status-more {display:none;inline-size:var(--s-24);padding:0;flex:none}
+.statusbar #status-more {display:none;inline-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));padding:0;flex:none}
+.statusbar #status-more .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
 .statusbar .status-action:focus-visible {outline-offset:-2px}
 @media (hover:hover) and (pointer:fine) {.statusbar .status-action:hover:not(:disabled) {background:var(--hover)}}
-#status-grid-menu {block-size:100%;flex:none}
+.statusbar .status-action:is(:active:not(:disabled),[aria-expanded=true]) {background:var(--pressed)}
+#status-grid-menu {display:flex;align-items:center;block-size:100%;flex:none}
 #status-grid-menu > .menu-items {inset-block-start:auto;inset-block-end:calc(100% + var(--s-2))}
-.statusbar .status-grid {block-size:100%;color:var(--ink)}
+.statusbar .status-grid {color:var(--ink)}
 #status-grid-menu:has([aria-checked=false]) .status-grid {color:var(--muted)}
-.status-grid .icon {width:var(--chrome-glyph-dense);height:var(--chrome-glyph-dense);transform:rotate(-90deg)}
-.statusbar .status-zoom {inline-size:var(--s-24);block-size:var(--s-24);min-inline-size:0;flex:none;padding:0}
-.status-zoom .icon {width:var(--s-16);height:var(--s-16)}
-.status-snap::before {content:"";width:var(--s-4);height:var(--s-4);border-radius:var(--r-pill);background:var(--faint)}
-.status-snap:is([aria-pressed=true],[data-snap=on])::before {background:var(--accent)}
+.statusbar .status-chevron {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);transform:rotate(-90deg)}
+.statusbar .status-zoom {inline-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-inline-size:0;flex:none;padding:0}
+.status-zoom .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
+.status-snap-dot {--ui-tone:var(--faint)}
+.status-snap:is([aria-pressed=true],[data-snap=on]) {color:var(--accent-text)}
+.status-snap:is([aria-pressed=true],[data-snap=on]) .status-snap-dot {--ui-tone:var(--accent)}
 #status-problems[data-state=ok] {color:var(--ok-ink)}
 #status-problems[data-state=bad] {color:var(--error-ink)}
 @media (hover:hover) and (pointer:fine) {
@@ -349,19 +372,29 @@ body > .statusbar {order:2}
 }
 #status-problems[data-state=warning] {color:var(--warning)}
 #grid-value,#zoom-value {white-space:nowrap;font-variant-numeric:tabular-nums}
-#zoom-value {inline-size:40px;text-align:center}
+.statusbar #zoom-value {inline-size:44px;padding-inline:var(--s-4);text-align:center}
+.statusbar .ui-recording > .ui-dot {inline-size:var(--s-6);block-size:var(--s-6)}
+@media (pointer:coarse) {
+  .statusbar .status-action {position:relative}
+  /* Include the spare 2 px strip margin in the tap target without reaching the layer bar above. */
+  .statusbar .status-action::after {content:"";position:absolute;inset-inline:calc(-1 * var(--s-2));inset-block:calc(-1 * var(--s-2))}
+}
 
 @container (max-width:450px) {.active-bar .tool-divider {display:none}}
 /* Optional project controls share a menu when their labels compete with the view controls. */
 @media (max-width:1000px) {
-  .statusbar :is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden]) {display:none}
-  .statusbar:has(:is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden])) #status-more {display:inline-flex}
+  .statusbar :is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden]),
+  .statusbar .status-sep-project {display:none}
+  .statusbar:has(:is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden])) #status-more {display:inline-flex}
 }
 @media(max-width:960px) {:root {--sidebar:170px;--properties:200px}}
 @media(max-width:740px) {
   :root {--sidebar:150px;--properties:176px}
   .work-menu > summary {padding-inline:6px}
   .statusbar {gap:var(--s-2);padding-inline:var(--s-4)}
+  .statusbar .status-action {padding-inline:var(--s-4)}
+  .statusbar #zoom-value {inline-size:40px;padding-inline:var(--s-2)}
+  .statusbar .status-sep {display:none}
 }
 @media(max-width:620px) {
   #workbench {position:relative;grid-template-columns:minmax(0,1fr)}
@@ -372,14 +405,14 @@ body > .statusbar {order:2}
   .brand-wordmark {display:none}
   .work-menu > summary {font-size:var(--fs-11);padding-inline:4px}
   .appbar .work-menu:nth-last-child(-n+3) .menu-items {left:auto;right:0}
-  #coords {display:none}
+  #coords,.status-sep-coords {display:none}
 }
 @media (max-width:420px) {.statusbar :is(.status-tool,.status-unsaved-label) {display:none}}
 @media (max-width:380px) {
-  .statusbar :is(.status-grid,.status-snap,#status-problems) {padding-inline:0}
+  .statusbar :is(.status-grid,.status-snap,#status-problems,#unsaved) {padding-inline:0}
   .statusbar .status-action {gap:var(--s-2)}
   .statusbar #grid-value {max-inline-size:6ch;overflow:hidden;text-overflow:ellipsis}
-  .statusbar #zoom-value {inline-size:calc(2 * var(--s-16))}
+  .statusbar #zoom-value {inline-size:calc(2 * var(--s-16));padding-inline:0}
 }
 
 /* Properties panel */

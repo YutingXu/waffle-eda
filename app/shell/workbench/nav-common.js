@@ -357,6 +357,8 @@ globalThis.WaffleNavCommon = (() => {
 
   const statusMore = hasDOM() && document.getElementById("status-more");
   if (statusMore) actionMenu(statusMore, () => WaffleContextMenu.statusItems(statusMore), {above:true});
+  const zoomButton = hasDOM() && document.getElementById("zoom-value");
+  if (zoomButton && zoomButton.tagName === "BUTTON") actionMenu(zoomButton, () => WaffleContextMenu.zoomItems(), {above:true});
 
   // Read the saved Cross Select mode before Cross Probe loads, so the first menu shows it.
   function crossSelectEnabled() {

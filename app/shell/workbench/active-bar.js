@@ -36,8 +36,21 @@ globalThis.WaffleActiveBar = (() => {
     if (hold) bar.dataset.pending = "";
     load().then(() => G.WaffleBars.sync(), () => {}).finally(() => delete bar.dataset.pending);
   }
+  function statusBar() {
+    if (G.WaffleStatusBar) { G.WaffleStatusBar.apply(); return; }
+    let has = false;
+    try { has = !!G.WafflePref?.get("workbench.statusBar"); } catch {}
+    if (has) G.WaffleLazy.need("WaffleStatusBar").then(S => S.apply(), () => {});
+  }
   function attach() {
-    const bar = D.getElementById("tools");
+    const bar = D.getElementById("tools"), foot = D.querySelector("footer.statusbar");
+    if (foot) {
+      statusBar();
+      foot.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        G.WaffleLazy.need("WaffleStatusBar").then(S => S.menu(e), () => {});
+      });
+    }
     if (!bar) return;
     titles(); bars();
     G.WaffleKeymap?.onChange?.(titles);
@@ -45,9 +58,10 @@ globalThis.WaffleActiveBar = (() => {
     // import or Reset all that changes the bar or its faces redraws it, also before the bar code loads.
     const t = G.WaffleI18n?.define?.({"bars.toolbars": "Toolbars"}) || (() => "Toolbars");
     G.WaffleLazy.need("WafflePrefs").then(P => {
-      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar customise customize buttons tools flyout overflow macros",
-        resetKeys:["workbench.bars", "workbench.barFaces"], render(c, api) { G.WaffleLazy.appendOnLoad("WaffleToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
+      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar status bar customise customize buttons tools flyout overflow macros coordinates grid snap zoom problems",
+        resetKeys:["workbench.bars", "workbench.barFaces", "workbench.statusBar"], render(c, api) { G.WaffleLazy.appendOnLoad("WaffleToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
       for (const key of ["workbench.bars", "workbench.barFaces"]) P.on?.(key, () => queueMicrotask(() => bars()));
+      P.on?.("workbench.statusBar", () => queueMicrotask(() => statusBar()));
     }, () => {});
     new MutationObserver(() => { titles(); bars(); }).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
     new ResizeObserver(() => { if (bar.scrollWidth > bar.clientWidth + 1) bars(true); }).observe(bar);

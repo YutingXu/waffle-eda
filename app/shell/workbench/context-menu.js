@@ -1080,7 +1080,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   function statusItems(statusMore) {
     const bar = statusMore.closest(".statusbar"), items = [];
-    for (const control of bar.querySelectorAll(":is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden])")) {
+    for (const control of bar.querySelectorAll(":is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden])")) {
       if (control.matches(".variant-switch")) {
         const select = control.querySelector("select");
         items.push({sub:"Assembly variant", items:[...select.options].filter(option => !option.disabled).map(option => ({
@@ -1101,6 +1101,18 @@ globalThis.WaffleContextMenu = (() => {
     }
     return items;
   }
+  function zoomItems() {
+    const h = globalThis.WaffleNavHost, cur = h?.view?.()?.scale?.();
+    const pct = cur ? Math.round(cur / (96 / 25.4) * 100) : null;
+    const preset = (n, label = n + "%") => ({label:tx(label), checked:pct === n, radio:true, enabled:true, run:() => h?.zoomPercent?.(n)});
+    return [
+      preset(50), preset(100, "100% (Actual Size)"), preset(200), preset(400), preset(800),
+      "-",
+      {label:tx("Fit Document"), action:"fit-document"},
+      {label:tx("Fit All Objects"), action:"fit-objects"},
+      {label:tx("Zoom to Selection"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
+    ];
+  }
   NC()?.ready?.(attach);
 
   // A panel's own context menu at [x, y], headed `heading`; focus returns to `focus` when it closes.
@@ -1108,5 +1120,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, false, pointer);
-  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, close, isOpen:() => !!root, table, labels, context, TYPES, attach, fitMenu});
+  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, TYPES, attach, fitMenu});
 })();

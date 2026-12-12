@@ -250,7 +250,7 @@ globalThis.WaffleUIGallery = (() => {
       family("badge", "Badges, counts and dots", "Status ink on its tint. Counts use tabular figures.",
         specimen("Badges", k.badge("Draft"), k.badge("Ready", "success"), k.badge("Stale", "warning"), k.badge("Failed", "danger"), k.badge("Beta", "info"), k.badge("Linked", "accent"), WaffleNavCommon.elWithAttributes("span", "Applied", "ui-badge", {"data-outline": ""})),
         specimen("Counts", k.count(3), k.count(128, {tone: "warning"}), k.count(2, {tone: "danger", strong: true})),
-        specimen("Dots", k.dot("success", {label: "Connected"}), k.dot("warning", {label: "Partial"}), k.dot("danger", {label: "Offline"}), k.dot("accent", {pulse: true, label: "Live"}))),
+        specimen("Dots", k.dot("success", {label: "Connected"}), k.dot("warning", {label: "Partial"}), k.dot("danger", {label: "Offline"}), k.dot("accent", {pulse: true, label: "Live"}), k.dot("accent", {size: "sm", label: "Compact"}))),
       family("avatar", "Avatars", "Initials for a person, a monogram for an extension. The hue is an identity colour, not a status.",
         specimen("Presence", ...[0, 1, 2, 3, 4].map(hue => k.avatar("YX".slice(0, 1 + hue % 2), {hue, label: "Collaborator " + (hue + 1)})), k.avatar("+3")),
         specimen("States", k.avatar("A", {hue: 0, state: "active", label: "Editing"}), k.avatar("B", {hue: 1, state: "away", label: "Viewing"}), k.avatar("C", {hue: 2, state: "stale", label: "Stale lock"}),

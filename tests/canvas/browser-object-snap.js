@@ -37,7 +37,7 @@ async function state(page, label) {
       preference:WafflePref.get("pcb.snapObjects", true), gridPreference:WafflePref.get("pcb.snapGrid", true),
       distancePreference:WafflePref.get("pcb.snapRadius", 8),
       menu:menu.getAttribute("aria-checked"), status:status.getAttribute("aria-pressed"),
-      checkmark:getComputedStyle(menu, "::before").content.includes("✓"), dot:getComputedStyle(status, "::before").backgroundColor,
+      checkmark:getComputedStyle(menu, "::before").content.includes("✓"), dot:getComputedStyle(status.querySelector(".status-snap-dot") || status, status.querySelector(".status-snap-dot") ? null : "::before").backgroundColor,
       viaSnap:sample(via, 9.5), padSnap:sample(pad, 9.5), farViaSnap:sample(via, 11)};
   }, {via, pad, label});
 }
