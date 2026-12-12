@@ -86,6 +86,7 @@ def uses_where(args):
 BOOL = {"type": "boolean"}
 MM = lambda lo=0, hi=1000, **k: dict({"type": "number", "minimum": lo, "maximum": hi}, **k)  # noqa: E731
 LOCKED = {"type": "boolean", "description": "Also move locked objects (refused by default, as the editor asks first)."}
+SPLIT_WIRE = {"type": "boolean", "default": False, "description": "cut a wire a pin newly lands on, like dropping a part onto a wire"}  # honoured by one two-pin part
 PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
 ITEM_KINDS = ["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad", "polygon", "power", "port", "offsheet",
               "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
@@ -142,9 +143,9 @@ COMMANDS = {
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch"]),
     "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops"),
-                  dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED)),
+                  dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, splitWire=SPLIT_WIRE)),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
-                  dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}), ["axis"]),
+                  dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, splitWire=SPLIT_WIRE), ["axis"]),
     "flip_side": cmd("Flip components to the other board side (mirrored footprints).", "edit", ("pcb-edit",), dict(SEL, include_locked=LOCKED)),
     "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked"]),
     "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("pcb-edit",),
@@ -180,7 +181,7 @@ COMMANDS = {
                               dict(document_id=DOC, id=S()), ["id"]),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
                            "edit", ("pcb-edit", "teardrops"),
-                           dict(document_id=DOC, include_locked=LOCKED, changes={
+                           dict(document_id=DOC, include_locked=LOCKED, splitWire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
                                    "type": "object", "additionalProperties": False, "minProperties": 2,

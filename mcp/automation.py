@@ -927,7 +927,7 @@ class Automation:
                   mirror=BOOL, ref_at=XY, value_at=XY, link={"type": "string", "maxLength": 256},
                   designator={"type": "string", "maxLength": 64}, value={"type": "string", "maxLength": 256}, unit={"type": "integer", "minimum": 1, "maximum": 64},
                   parameters={"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "maxLength": 512}},
-                  snap=SNAP, **author), ["def", "x", "y"], "edit")
+                  snap=SNAP, splitWire=__import__("commands").SPLIT_WIRE, **author), ["def", "x", "y"], "edit")
         tool("add_wire", "Draw a schematic wire through points, or from pin to pin (orthogonal, with optional via corners). "
              "Junctions are added where a wire ends on another wire. A route that would pass over another pin, wire end, label or port "
              "tries the other elbow, else is refused with what it would hit." + ids_note,
@@ -1109,7 +1109,7 @@ class Automation:
              "the same family and package share one regenerable definition. Value and ratings are stored on the part. No manufacturer part number is assigned. "
              "Placeholder families (opamp, comparator, bjt, mosfet, ldo, logic, memory, mcu, switch) take params; their pins carry function tags and their footprint "
              "is provisional or none until the part is resolved (edit_generic_part resolve_def_id).",
-             dict(family=gfamily, document_id=SHEET, x=NUMBER, y=NUMBER, angle={"enum": [0, 90, 180, 270]}, **gref, **gshape, **edit), ["family"], "edit")
+             dict(family=gfamily, document_id=SHEET, x=NUMBER, y=NUMBER, angle={"enum": [0, 90, 180, 270]}, splitWire=__import__("commands").SPLIT_WIRE, **gref, **gshape, **edit), ["family"], "edit")
         tool("edit_generic_part", "Edit a placed generic part (by designator or part_id): value, ratings (parameters), package, style, subtype or connector parameters. "
              "A package or connector change regenerates the definition and keeps connections by pin number; it is refused when connected pins would be removed unless force. "
              "bind_def_id binds the part to a library part from list_generic_parts candidates (copying that part's own MPN and manufacturer fields); unbind, detach "
