@@ -4632,6 +4632,7 @@
   "statusbar.item_zoom_detail": "Zoom controls and presets",
   "statusbar.menu_title": "Status Bar",
   "statusbar.reset": "Reset Status Bar",
+  "statusbar.zoom_level": "Zoom level",
   "tabs.closed": "Closed {name}",
   "tabs.closed_n": "Closed {count} documents",
   "tabs.confirm_n": "Save changes to {count} documents before closing?",

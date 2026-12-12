@@ -231,6 +231,15 @@ async function statusBarCustomization(page) {
   await page.keyboard.press("Escape");
   await menu.waitFor({state:"hidden"});
   assert.equal(await page.evaluate(() => document.activeElement.id), "status-problems");
+  // Inside the bar's own open Grid menu the key stays with that menu.
+  await bar.locator("#status-grid-menu > summary").click();
+  const gridItem = page.locator("#status-grid-menu .menu-items [role=menuitemcheckbox], #status-grid-menu .menu-items button").first();
+  await gridItem.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.waitForTimeout(150);
+  assert.equal(await menu.count(), 0, "no Status Bar menu from inside the Grid menu");
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest("#status-grid-menu")), true, "focus stays in the Grid menu");
+  await page.keyboard.press("Escape");
 
   // 6a. Below 1000 px the project items fold into ⋯ and no longer hold the view separator up.
   const size = page.viewportSize();

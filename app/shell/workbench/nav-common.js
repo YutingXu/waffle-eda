@@ -358,7 +358,8 @@ globalThis.WaffleNavCommon = (() => {
   const statusMore = hasDOM() && document.getElementById("status-more");
   if (statusMore) actionMenu(statusMore, () => WaffleContextMenu.statusItems(statusMore), {above:true});
   const zoomButton = hasDOM() && document.getElementById("zoom-value");
-  if (zoomButton && zoomButton.tagName === "BUTTON") actionMenu(zoomButton, () => WaffleContextMenu.zoomItems(), {above:true, heading:"Zoom level"});
+  const zoomHeading = globalThis.WaffleI18n?.define?.({"statusbar.zoom_level": "Zoom level"})?.("statusbar.zoom_level") ?? "Zoom level";
+  if (zoomButton && zoomButton.tagName === "BUTTON") actionMenu(zoomButton, () => WaffleContextMenu.zoomItems(), {above:true, heading:zoomHeading});
   // The status bar's saved hidden items before first paint, and its context menu (right-click, Shift+F10,
   // the menu key). A saved order holds the items back until WaffleStatusBar (lazy) has placed them.
   const statusBar = hasDOM() && document.querySelector("footer.statusbar");
@@ -378,6 +379,8 @@ globalThis.WaffleNavCommon = (() => {
       P.on?.("workbench.statusBar", () => load().then(S => S.apply(), () => {})), () => {}), {once:true});
     statusBar.addEventListener("contextmenu", menu);
     statusBar.addEventListener("keydown", e => {
+      // Inside an open menu of the bar (Grid) the key belongs to that menu, as before.
+      if (/** @type {Element} */ (e.target).closest?.(".menu-items,[role=menu]")) return;
       if (!e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) menu(e);
     });
   }
