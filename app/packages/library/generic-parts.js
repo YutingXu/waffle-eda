@@ -623,7 +623,7 @@ globalThis.WaffleGenericParts = (() => {
     const family = def.generic.family;
     const value = o.value != null ? valueText(family, o.value) : (EXTRA[family]?.value?.(def) ?? FAMILIES[family]?.value ?? def.value);
     if (value == null) fail("Can't read the value " + JSON.stringify(String(o.value)).slice(0, 40) + ". " + hint(o.value, family).message);
-    const p = [A().snap(+at?.[0] || 0, G), A().snap(+at?.[1] || 0, G)];
+    const g = A().snapStep(doc), p = [A().snap(+at?.[0] || 0, g), A().snap(+at?.[1] || 0, g)];
     const part = A().instantiate(project, def, p, o.angle || 0);
     if (o.designator) part.ref = String(o.designator).slice(0, 64);
     applyValues(part, def, value, {...defaults(def.generic), ...(o.parameters || {})});
