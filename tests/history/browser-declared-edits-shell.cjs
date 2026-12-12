@@ -45,6 +45,11 @@ async function documentSettings(page) {
   await step(page, "document name", () => settings(() => field(page, "Name", "Main board")));
   await step(page, "document grid", () => settings(() => field(page, "Grid", "0.5mm")));
   await show(page, "sheet");
+  await step(page, "visible grid", () => settings(() => field(page, "Visible grid", "2.54mm")));
+  // A blank visible grid deletes doc.visibleGrid, so the sheet matches its snap grid again.
+  await step(page, "visible grid matches the snap grid", () => settings(() => field(page, "Visible grid", "")));
+  assert.equal(await page.evaluate(() => "visibleGrid" in WaffleNavHost.doc()), false);
+  assert.equal(await page.locator('#inspector input[aria-label^="Visible grid ("]').getAttribute("placeholder"), "Match snap grid");
   await step(page, "hop-overs switch", () => settings(() => page.locator("#inspector").getByRole("switch", {name: /hop-over/i}).click()));
   await step(page, "hop-overs preference", () => page.evaluate(() => { WaffleNavHost.setPref("schematic.hopOvers", !WaffleNavHost.doc().hopOvers); }));
   await step(page, "rename document", async () => {

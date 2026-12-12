@@ -3776,6 +3776,7 @@
   "props.land": "Land ·",
   "props.layer": "Layer",
   "props.layers": "Layers",
+  "props.match_snap_grid": "Match snap grid",
   "props.mirrored": "Mirrored",
   "props.mode": "Mode",
   "props.name": "Name",
