@@ -139,8 +139,11 @@ def linked_input(server, identity):
             try:
                 path = cache() / digest
                 data = read_regular(path)
-                os.utime(path, None, follow_symlinks=False)
-            except OSError:
+                if os.utime in os.supports_follow_symlinks:
+                    os.utime(path, None, follow_symlinks=False)
+                else:
+                    os.utime(path, None)
+            except (OSError, NotImplementedError):
                 raise ToolError("The PDF is absent from the private cache. Grant the original PDF.", "missing_datasheet") from None
     if len(data) != ref["byteLength"] or hashlib.sha256(data).hexdigest() != digest:
         raise ToolError("The PDF no longer matches this reference.", "source_changed")
@@ -149,7 +152,8 @@ def linked_input(server, identity):
 
 def extract(op, args, raw, *, timeout=20):
     from automation import ToolError
-    node = shutil.which("node")
+    from board_runner import safe_which
+    node = safe_which("node")
     if not node:
         raise ToolError("Headless PDF.js needs Node.js 24 or newer.", "pdf_unavailable")
     here = Path(__file__).resolve().parent
@@ -167,7 +171,8 @@ def extract(op, args, raw, *, timeout=20):
     if canvas_root:
         runtime_env.update(WAFFLE_PDF_CANVAS_ROOT=str(canvas_root), DISABLE_SYSTEM_FONTS_LOAD="1")
     try:
-        result = subprocess.run(command, input=raw, capture_output=True, env=runtime_env, timeout=timeout)
+        result = subprocess.run(command, input=raw, capture_output=True, env=runtime_env, timeout=timeout,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         data = json.loads(result.stdout)
         if not isinstance(data, dict):
             raise ValueError("Invalid PDF worker reply.")

@@ -1107,7 +1107,14 @@ def incoming_requests(stream):
 
     def receive():
         try:
-            for line in stream:
+            while True:
+                try:
+                    line = stream.readline()
+                except UnicodeDecodeError:
+                    received.put(("Parse error", None, None, None))
+                    break
+                if not line:
+                    break
                 if len(line) > 8_000_000:
                     received.put(("Request too large", None, None, None))
                     continue
@@ -1144,6 +1151,27 @@ def incoming_requests(stream):
                     if pending.get(key) is token: del pending[key]
 
 
+def configure_stdio():
+    """Force UTF-8 (and LF on stdout) for MCP stdio and CLI streams on all platforms."""
+    for name, kwargs in (
+        ("stdin", {"encoding": "utf-8", "errors": "strict"}),
+        ("stdout", {"encoding": "utf-8", "errors": "strict", "newline": "\n"}),
+        ("stderr", {"encoding": "utf-8", "errors": "replace"}),
+    ):
+        stream = getattr(sys, name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(**kwargs)
+
+
+def _write_json_line(output, obj, *, indent=None):
+    text = json.dumps(obj, ensure_ascii=False, indent=indent, allow_nan=False) + "\n"
+    try:
+        output.write(text)
+    except UnicodeEncodeError:
+        output.write(json.dumps(obj, ensure_ascii=True, indent=indent, allow_nan=False) + "\n")
+    output.flush()
+
+
 def serve(server, stream, output):
     client_supports_roots = False
     roots_req_seq = 0
@@ -1156,14 +1184,12 @@ def serve(server, stream, output):
         roots_req_seq += 1
         rid = f"waffle-roots-{roots_req_seq}"
         pending_roots_ids.add(rid)
-        output.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "roots/list", "params": {}}, ensure_ascii=False) + "\n")
-        output.flush()
+        _write_json_line(output, {"jsonrpc": "2.0", "id": rid, "method": "roots/list", "params": {}})
 
     for parse_error, req, cancellation in incoming_requests(stream):
         request_id = None
         def reply(**kwargs):
-            output.write(json.dumps({"jsonrpc":"2.0","id":request_id,**kwargs},ensure_ascii=False,allow_nan=False)+"\n")
-            output.flush()
+            _write_json_line(output, {"jsonrpc":"2.0","id":request_id,**kwargs})
         try:
             if parse_error:
                 reply(error={"code":-32700,"message":parse_error});continue
@@ -1248,10 +1274,14 @@ def serve(server, stream, output):
             reply(result=result)
             if isinstance(server, Server) and server._tools_changed:
                 server._tools_changed = False
-                output.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}, ensure_ascii=False) + "\n")
-                output.flush()
+                _write_json_line(output, {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        except BrokenPipeError:
+            break
         except Exception:  # no tool or protocol error may end the stdio loop
-            reply(error={"code":-32603,"message":"Unable to read project or complete the request"})
+            try:
+                reply(error={"code":-32603,"message":"Unable to read project or complete the request"})
+            except OSError:
+                break
 
 def cli(server, tool, raw):
     """Run one tool and print its JSON result. Exit status 1 reports a failed tool."""
@@ -1274,10 +1304,11 @@ def cli(server, tool, raw):
     except (ValueError, TypeError, KeyError, OSError) as error:
         sys.stderr.write("waffle: " + str(error) + "\n")
         return 1
-    sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+    _write_json_line(sys.stdout, result, indent=2)
     return 0
 
 if __name__=="__main__":
+    configure_stdio()
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project",type=Path,help="Path to a native Waffle folder/.waffle manifest or supported EDA source. Optional with --workspace-root, --trust full, or an MCP harness supplying roots.")
     parser.add_argument("--source-file", action="append", default=[], metavar="RELATIVE_PATH",

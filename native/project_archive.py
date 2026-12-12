@@ -540,9 +540,11 @@ def command(op, arg):
 if __name__=="__main__":
     # Native hosts run Python in isolated mode. Only the installed program directory supplies
     # our companion and the existing Git policy module; the selected project is always data.
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     try:
-        value=json.load(sys.stdin)
+        value=json.loads(sys.stdin.buffer.read().decode("utf-8"))
         print(json.dumps(command(sys.argv[1],value),separators=(",",":")))
     except ParentNotWritable:
         print("WAFFLE-PARENT-READ-ONLY",file=sys.stderr)

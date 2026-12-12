@@ -570,8 +570,10 @@ namespace Waffle.Windows
 
             core.SetVirtualHostNameToFolderMapping(Policy.VirtualHost, Path.Combine(root, "app"), CoreWebView2HostResourceAccessKind.Deny);
             if (Native.GetSystemPowerStatus(out var status)) power.StatusFlag(status.SystemStatusFlag);
+            var mcpServer = Path.Combine(root, "mcp", "server.py");
+            var mcpSnippet = File.Exists(mcpServer) ? ";window.__waffleMcpServerPath=" + Json.Write(mcpServer) : "";
             var bridge = "if(window.top===window){window.__waffleLaunchSettle=true;window.__waffleHostAccent=" + Json.Write(SystemAccent()) +
-                         ";window.__wafflePowerState=" + power.State() + ";}\n" +
+                         ";window.__wafflePowerState=" + power.State() + mcpSnippet + ";}\n" +
                          File.ReadAllText(Path.Combine(root, "bridge.js"), Encoding.UTF8);
             if (OpeningDetached)
                 bridge = "if(window.top===window)window.__waffleWorkspaceLaunch=true;\n" + bridge;

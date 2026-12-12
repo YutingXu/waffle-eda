@@ -99,10 +99,11 @@ globalThis.WaffleUIKit = (() => {
     if (label) c.setAttribute("aria-label", label);
     return c;
   }
-  /** A status dot; pulse adds a still halo for a live state (recording, connecting). */
-  function dot(toneName, {pulse, label, doc: targetDoc = doc} = {}) {
+  /** A status dot; pulse adds a still halo for a live state (recording, connecting), size "sm" is 6 px. */
+  function dot(toneName, {pulse, size, label, doc: targetDoc = doc} = {}) {
     const d = tone(el("span", "ui-dot", null, targetDoc || doc), toneName);
     if (pulse) d.dataset.pulse = "";
+    if (size) d.dataset.size = size;
     if (label) { d.setAttribute("role", "img"); d.setAttribute("aria-label", label); } else d.setAttribute("aria-hidden", "true");
     return d;
   }
@@ -276,15 +277,16 @@ globalThis.WaffleUIKit = (() => {
     if (onChange) s.addEventListener("change", () => onChange(s.value, s));
     return s;
   }
-  /** label.ui-switch-row > input.ui-switch[role=switch]. The knob animates over --motion-toggle. */
-  function switchRow(label, {checked, onChange, disabled, locked} = {}) {
+  /** label.ui-switch-row > text + input.ui-switch[role=switch]. The knob animates over --motion-toggle.
+   *  hideLabel names the switch by aria-label only, for a switch beside its caption (a row's meta). */
+  function switchRow(label, {checked, onChange, disabled, locked, hideLabel} = {}) {
     const row = el("label", "ui-switch-row"), input = /** @type {HTMLInputElement} */ (el("input", "ui-switch"));
     input.type = "checkbox"; input.setAttribute("role", "switch"); input.checked = !!checked;
     if (disabled || locked) input.disabled = true;
     // locked: a reason string (or true) for a setting something else controls; the knob shows a lock.
     if (locked) { row.dataset.locked = ""; if (typeof locked === "string") { row.title = locked; input.setAttribute("aria-description", locked); } }
     if (onChange) input.addEventListener("change", () => onChange(input.checked, input));
-    row.append(el("span", null, label), input);
+    if (hideLabel) { input.setAttribute("aria-label", label); row.append(input); } else row.append(el("span", null, label), input);
     return row;
   }
   /** label.ui-checkbox-row > input.ui-checkbox + text. */
@@ -354,25 +356,36 @@ globalThis.WaffleUIKit = (() => {
     g.append(...buttons);
     return g;
   }
-  /** Tabs: a .ui-tabs tablist of .ui-tab buttons with a roving tabindex. strip: the filled band with a hairline. */
-  function tabs(items, {value, label, onChange, strip, boxed} = {}) {
-    const list = el("div", "ui-tabs");
+  /** Tabs: a .ui-tabs tablist of .ui-tab buttons with a roving tabindex. strip: the filled band with a hairline.
+   *  The node's select(value) selects a tab from code. */
+  let tabIds = 0;
+  function tabs(items, {value, label, onChange, strip, boxed, panel} = {}) {
+    const list = el("div", "ui-tabs"), base = "ui-tabs-" + ++tabIds;
     if (strip) list.dataset.strip = "";
     if (boxed) list.dataset.boxed = "";
     list.setAttribute("role", "tablist"); if (label) list.setAttribute("aria-label", label);
-    const buttons = items.map(o => {
+    const buttons = items.map((o, i) => {
       const [v, text] = Array.isArray(o) ? o : [o, o];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-tab", String(text)));
       b.type = "button"; b.value = String(v); b.setAttribute("role", "tab");
+      if (panel) { b.id = base + "-" + i; b.setAttribute("aria-controls", panel.id ||= base + "-panel"); }
       const on = String(v) === String(value);
       b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
       b.addEventListener("click", () => {
-        for (const other of buttons) { other.setAttribute("aria-selected", String(other === b)); other.tabIndex = other === b ? 0 : -1; }
+        list.select(b.value);
         onChange?.(b.value, b);
       });
       return b;
     });
     list.append(...buttons);
+    // From code (another view opens the page on a tab): no onChange.
+    list.select = value => {
+      for (const b of buttons) {
+        const on = b.value === String(value); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+        if (on && panel) panel.setAttribute("aria-labelledby", b.id);
+      }
+    };
+    if (panel) { panel.setAttribute("role", "tabpanel"); list.select(value); }
     return list;
   }
   /** A search field: magnifier, native search input, optional match count and a clear button.
@@ -806,10 +819,10 @@ globalThis.WaffleUIKit = (() => {
     c.setAttribute("aria-label", label || "Source " + n); if (run) c.addEventListener("click", run);
     return c;
   }
-  /** The recording indicator: a danger dot with a halo and a short state. */
-  function recording(text = "Recording") {
+  /** The recording indicator: a danger dot with a halo and a short state; size "sm" is the status-bar dot. */
+  function recording(text = "Recording", {size} = {}) {
     const r = el("span", "ui-recording"); r.setAttribute("role", "status");
-    r.append(dot("danger", {pulse: true}), el("span", null, text));
+    r.append(dot("danger", {pulse: true, size}), el("span", null, text));
     return r;
   }
   /** A panel: heading (title + actions), scrolling body and optional footer. */

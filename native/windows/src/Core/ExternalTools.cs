@@ -75,9 +75,7 @@ namespace Waffle.Windows
         void Write(Dictionary<string, object> s)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(storePath));
-            var tmp = storePath + ".tmp";
-            File.WriteAllText(tmp, Json.Write(s), Encoding.UTF8);
-            if (File.Exists(storePath)) File.Replace(tmp, storePath, null); else File.Move(tmp, storePath);
+            fs.AtomicWrite(storePath, Encoding.UTF8.GetBytes(Json.Write(s)), privateFile: true);
         }
 
         public Dictionary<string, object> Listing()
@@ -319,7 +317,8 @@ namespace Waffle.Windows
         }
         static void Kill(Process p)
         {
-            try { if (!p.HasExited) Process.Start(new ProcessStartInfo("taskkill.exe", "/T /F /PID " + p.Id) { UseShellExecute = false, CreateNoWindow = true })?.WaitForExit(5000); } catch (Exception) { }
+            var taskkill = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe");
+            try { if (!p.HasExited) Process.Start(new ProcessStartInfo(taskkill, "/T /F /PID " + p.Id) { UseShellExecute = false, CreateNoWindow = true })?.WaitForExit(5000); } catch (Exception) { }
             try { if (!p.HasExited) p.Kill(); } catch (Exception) { }
         }
 
@@ -354,12 +353,14 @@ namespace Waffle.Windows
                     }
                     p.StandardInput.Close();
                     byte[] stdout = null, stderr = null;
-                    var outT = new Thread(() => stdout = Drain(p.StandardOutput.BaseStream, req.Cap, ref truncated));
-                    var errT = new Thread(() => stderr = Drain(p.StandardError.BaseStream, req.Cap, ref truncated));
+                    bool outTrunc = false, errTrunc = false;
+                    var outT = new Thread(() => stdout = Drain(p.StandardOutput.BaseStream, req.Cap, ref outTrunc));
+                    var errT = new Thread(() => stderr = Drain(p.StandardError.BaseStream, req.Cap, ref errTrunc));
                     outT.Start(); errT.Start();
                     bool timedOut = !p.WaitForExit(req.TimeoutMs);
                     if (timedOut) { Kill(p); p.WaitForExit(5000); }
                     outT.Join(5000); errT.Join(5000);
+                    truncated = outTrunc || errTrunc;
                     var files = new List<object>(); long budget = req.Cap;
                     if (req.Outputs.Count > 0)
                     {

@@ -75,7 +75,6 @@ button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:
 @keyframes atrium-theme-out {from{opacity:1}to{opacity:0}}
 
 /* Keep contextual status notices from pushing the controls out of the row. */
-.statusbar .status-tool {flex:0 1 auto;max-width:14em}
 .statusbar :is(.route-feel-chip,.status-sync) {flex:0 1 auto;min-width:0;overflow:hidden}
 .statusbar :is(.route-feel-text,.sync-text) {min-width:0;overflow:hidden;text-overflow:ellipsis}
 .statusbar .sync-dot {flex:none}

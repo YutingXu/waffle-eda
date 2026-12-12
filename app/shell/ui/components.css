@@ -134,6 +134,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 }
 :is(.ui-count)[data-tone=danger][data-strong] {--ui-tone:var(--on-danger);--ui-tone-fill:var(--danger-fill)}
 :is(.ui-dot) {--ui-tone:var(--muted);display:inline-block;flex:none;inline-size:var(--s-8);block-size:var(--s-8);border-radius:var(--r-pill);background:var(--ui-tone)}
+:is(.ui-dot)[data-size=sm] {inline-size:var(--s-6);block-size:var(--s-6)}
 :is(.ui-notice) > :is(.ui-dot):not([data-tone]) {--ui-tone:inherit}
 :is(.ui-dot)[data-pulse] {outline:var(--s-2) solid color-mix(in srgb,var(--ui-tone) 30%,transparent)}
 

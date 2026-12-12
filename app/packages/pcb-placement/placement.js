@@ -12,6 +12,9 @@ globalThis.WafflePlacement = (() => {
     delete item.kicadPath;
     delete item.kicadPaths;
     delete item.kicadUuid;
+    delete item.channel;
+    delete item.channelGroup;
+    delete item.sourceLink;
     if (item.kind === "part") item.link = A.id();
   }
 

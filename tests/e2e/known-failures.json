@@ -54,9 +54,11 @@
   {
    "project": "midas-communication",
    "check": "pnp",
-   "bug": "T1: Pick-and-place centre differs from Altium's Center-X/Y for parts whose origin is not their centre (midas J2/J6 ~4 mm, esp32 J1 0.4 mm): needs triage",
+   "bug": "T1: Pick-and-place centre differs from Altium's Center-X/Y for parts whose origin is not their centre (worst today: midas J6 0.63 mm, esp32 U4 0.2 mm): needs triage",
    "limit": {
     "wrong": 10,
+    "maxOffsetMm": 0.632,
+    "maxRotDeg": 0,
     "missing": 0,
     "extra": 0
    }
@@ -64,9 +66,11 @@
   {
    "project": "esp32c3-haptic",
    "check": "pnp",
-   "bug": "T1: Pick-and-place centre differs from Altium's Center-X/Y for parts whose origin is not their centre (midas J2/J6 ~4 mm, esp32 J1 0.4 mm): needs triage",
+   "bug": "T1: Pick-and-place centre differs from Altium's Center-X/Y for parts whose origin is not their centre (worst today: midas J6 0.63 mm, esp32 U4 0.2 mm): needs triage",
    "limit": {
     "wrong": 14,
+    "maxOffsetMm": 0.2,
+    "maxRotDeg": 0,
     "missing": 0,
     "extra": 0
    }

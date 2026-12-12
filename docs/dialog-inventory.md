@@ -21,6 +21,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/bom/bom.js | modal | 1 | Bill of Materials |
 | app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
+| app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
@@ -140,6 +141,7 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/schematic-authoring/altium-tools.js | shell | 1 | Align Objects |
+| app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/packages/slides-views/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |

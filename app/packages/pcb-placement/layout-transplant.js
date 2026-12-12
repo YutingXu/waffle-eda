@@ -99,6 +99,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     delete item.schSource;
     delete item.sourcePour;
     delete item.channel;
+    delete item.channelGroup;
     delete item.sourceLink;
   }
 

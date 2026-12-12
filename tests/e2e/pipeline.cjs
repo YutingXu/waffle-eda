@@ -473,17 +473,20 @@ function pnpCheck(gen, referenceText) {
   const median = xs => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
   const dx = median(validPairs.map(([r, o]) => r.x - o.x)), dy = median(validPairs.map(([r, o]) => r.y - o.y));
   const bad = [];
+  let maxOffsetMm = 0, maxRotDeg = 0;  // how far the worst part is off, so a limit bounds more than the count
   for (const [r, o] of pairs) {
     if (!finite(r, o)) {
       bad.push(r.ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
       continue;
     }
     const d = Math.hypot(o.x + dx - r.x, o.y + dy - r.y), rot = Math.abs(mod(o.rot - r.rot + 180, 360) - 180);
+    maxOffsetMm = Math.max(maxOffsetMm, d); maxRotDeg = Math.max(maxRotDeg, rot);
     if (d > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) bad.push(r.ref + " " + round(d, 3) + " mm " + round(rot, 2) + " deg " + r.side + "/" + o.side);
   }
   const missing = ref.filter(r => !out.has(r.ref)).map(r => r.ref), extra = [...out.keys()].filter(k => !ref.some(r => r.ref === k));
   return check("pnp", !bad.length && !missing.length && !extra.length,
-    {reference:ref.length, generated:out.size, frameOffsetMm:[round(dx, 4), round(dy, 4)], wrong:bad.length, missing:missing.length, extra:extra.length},
+    {reference:ref.length, generated:out.size, frameOffsetMm:[round(dx, 4), round(dy, 4)], wrong:bad.length,
+      maxOffsetMm:round(maxOffsetMm, 3), maxRotDeg:round(maxRotDeg, 2), missing:missing.length, extra:extra.length},
     [...bad, ...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r)]);
 }
 
@@ -801,15 +804,17 @@ function ipc2581Check(model, board, fixture = {}, ipcMod = globalThis.WaffleIPC2
 
 function gerberX2Check(fab) {
   const gerberFiles = (fab?.files || []).filter(f => f.kind === "gerber");
-  const issues = [];
+  const issues = [], kinds = new Set();
   let errors = 0;  // every defect, not only the (capped) listed messages, so the bound can see growth
   for (const f of gerberFiles) {
     const r = GerberCheck.check(f.content, {x2:true});
     errors += r.total;
+    for (const k in r.kinds) kinds.add(k);
     for (const issue of r.issues) issues.push(f.name + ": " + issue);
   }
+  // errorKinds lets a limit refuse a different defect at the same count.
   return check("outputs.gerber-x2", gerberFiles.length > 0 && errors === 0,
-    {files:gerberFiles.length, errors}, issues);
+    {files:gerberFiles.length, errors, errorKinds:[...kinds].sort()}, issues);
 }
 
 // ------------------------------------------------------------------ project runner
@@ -950,14 +955,19 @@ const MUTATIONS = {
   },
 };
 // Checks a mutation made red, or (for a check already failing) measurably worse.
-const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors"];
+const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors",
+  "maxOffsetMm", "maxRotDeg", "errorKinds"];  // numbers are worse when higher, lists (kinds) when they gain an entry
 function newlyRed(clean, mutated) {
   const before = new Map(clean.results.map(r => [r.id, r]));
   return mutated.results.filter(r => {
     if (!r.gating || r.pass) return false;
     const old = before.get(r.id);
     if (!old || old.pass) return true;
-    return WORSE.some(k => typeof r.metric[k] === "number" && typeof old.metric[k] === "number" && r.metric[k] > old.metric[k] + (/Mm2$/.test(k) ? 0.05 : 0));
+    return WORSE.some(k => {
+      const v = r.metric[k], was = old.metric[k];
+      if (Array.isArray(v) && Array.isArray(was)) return v.some(x => !was.includes(x));
+      return typeof v === "number" && typeof was === "number" && v > was + (/Mm2$/.test(k) ? 0.05 : 0);
+    });
   }).map(r => r.id);
 }
 
@@ -981,4 +991,4 @@ function applySourceMutation(name, readText) {
 function altiumModelChecks(src, model) { return primitiveChecks(altiumCopper(src), waffleCopper(model)); }
 
 module.exports = {oracleBoard, sourceChecks, waffleCopper, generate, check, match, describe, mod, boardOf,
-  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, protelGroups, expandRefs, compareNets, bomCheck, bomHeader, ipc2581Check, gerberX2Check};
+  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, pnpCheck, protelGroups, expandRefs, compareNets, bomCheck, bomHeader, ipc2581Check, gerberX2Check};

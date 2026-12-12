@@ -58,7 +58,7 @@ async function run() {
     "    if access and list(Path(sys.argv[1]).parent.glob('*.waffle-ai')):",
     "        raise AssertionError('The read-only connection created a proposal file.')"
   ].join("\n");
-  const result = spawnSync("python3", ["-B", "-c", runner, source], {
+  const result = spawnSync(process.platform === "win32" ? "python" : "python3", ["-B", "-c", runner, source], {
     cwd: path.join(__dirname, "../support"), encoding: "utf8", timeout: 60000,
     input: requests.map(r => JSON.stringify({jsonrpc: "2.0", ...r})).join("\n") + "\n"
   });

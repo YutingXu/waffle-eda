@@ -696,6 +696,7 @@
     if (ev && typeof ev === "object") globalThis.WaffleToolWindow?.onNativeEvent?.(ev);
   };
   const host = Object.freeze({
+    ...(typeof window.__waffleMcpServerPath === "string" ? {mcpServerPath: window.__waffleMcpServerPath} : {}),
     capabilities: Object.freeze({ toolWindows: true }),
     toolWindow(payload){return request("toolWindow", payload);},
     workspaceWindow(payload){return request("workspaceWindow", payload);},

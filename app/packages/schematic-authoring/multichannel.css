@@ -2,7 +2,7 @@
 .work-dialog.mc-dialog {width:min(640px, calc(100vw - 32px))}
 .mc-dialog .mc-form {display:grid;grid-template-columns:1fr;gap:6px}
 .mc-dialog .mc-form label {display:grid;grid-template-columns:140px 1fr;align-items:center;gap:8px}
-.mc-dialog .mc-form label[hidden] {display:none}
+.mc-dialog .mc-form[hidden],.mc-dialog .mc-form label[hidden] {display:none}
 .mc-dialog .mc-preview {font-variant-numeric:tabular-nums;color:var(--ink)}
 .mc-dialog .mc-table {border:1px solid var(--line);border-radius:var(--r-sm);max-height:240px;overflow:auto;margin:6px 0}
 .mc-dialog .mc-row {display:grid;grid-template-columns:1.4fr 1.4fr .6fr .8fr 1fr;gap:8px;padding:4px 8px;border-top:1px solid var(--line);

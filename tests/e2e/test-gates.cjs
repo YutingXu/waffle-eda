@@ -53,6 +53,7 @@ const P = require("./pipeline.cjs");
   assert.equal(ok.pass, true);
   assert.ok(ok.metric.files > 0);
   assert.equal(ok.metric.errors, 0);
+  assert.deepEqual(ok.metric.errorKinds, []);
 
   // Stripping TF.* file attributes must fail {x2: true}.
   const stripped = {
@@ -64,6 +65,7 @@ const P = require("./pipeline.cjs");
   assert.equal(missingX2.pass, false);
   assert.ok(missingX2.metric.errors > 0);
   assert.ok(missingX2.detail.some(d => /missing TF\.FileFunction/.test(d)));
+  assert.ok(missingX2.metric.errorKinds.includes("missing TF.FileFunction"));
 
   // Bad TO.P attribute without pin must fail.
   const badTop = {
@@ -74,8 +76,27 @@ const P = require("./pipeline.cjs");
   const badTopRes = P.gerberX2Check(badTop);
   assert.equal(badTopRes.pass, false);
   assert.ok(badTopRes.detail.some(d => /TO\.P/.test(d)));
+  assert.deepEqual(badTopRes.metric.errorKinds, ["TO.P without a designator and pin"]);
 
   assert.equal(P.gerberX2Check({files: []}).pass, false);
+}
+
+// 2b. pnp magnitude and the mutation gate (issue 220): the wrong-count stays 1 while one part's
+// offset grows from 4 mm to 40 mm, so only maxOffsetMm shows it; a new error kind is worse too.
+{
+  const table = parts => "Designator,Center-X(mm),Center-Y(mm),Rotation,Layer\n" + parts.map(p => p.join(",")).join("\n") + "\n";
+  const ref = [["R1", 0, 0, 0, "TopLayer"], ["R2", 10, 0, 90, "TopLayer"], ["R3", 0, 10, 0, "TopLayer"], ["U1", 10, 10, 0, "TopLayer"]];
+  const pnp = (dx, rot = 0) => P.pnpCheck({fab: {files: [{kind: "pnp", content: table(ref.map(p => p[0] === "U1" ? [p[0], p[1] + dx, p[2], rot, p[4]] : p))}]}}, table(ref));
+  const near = pnp(4), far = pnp(40), turned = pnp(0, 45);
+  assert.equal(near.metric.wrong, 1); assert.equal(far.metric.wrong, 1);
+  assert.equal(near.metric.maxOffsetMm, 4); assert.equal(far.metric.maxOffsetMm, 40);
+  assert.equal(turned.metric.maxRotDeg, 45); assert.equal(turned.metric.maxOffsetMm, 0);
+  const report = result => ({results: [{...result, gating: true}]});
+  assert.deepEqual(P.newlyRed(report(near), report(far)), ["pnp"]);
+  assert.deepEqual(P.newlyRed(report(far), report(near)), []);
+  const x2 = kinds => report({id: "outputs.gerber-x2", pass: false, metric: {files: 1, errors: 1, errorKinds: kinds}});
+  assert.deepEqual(P.newlyRed(x2(["bad AD"]), x2(["bad MO"])), ["outputs.gerber-x2"]);
+  assert.deepEqual(P.newlyRed(x2(["bad AD", "bad MO"]), x2(["bad MO"])), []);
 }
 
 // 3. bomCheck (quantities, DNI, and MPN)
@@ -282,6 +303,46 @@ assert k[1] == entries[1] and len(f) == 3 and t == [], (t, f)
 k = copy.deepcopy(entries)
 t, f = run.tighten_limits(rep("new", {"errors": 3}), k, "p")
 assert k[3]["limit"] == {"errors": 3} and f == [], (t, f)
+# Magnitude and kind bounds (issue 220): a count cannot hide a part that moved further or a
+# defect swapped for another. maxOffsetMm/maxRotDeg are plain numbers (no slack); errorKinds may
+# only shrink. --update-limits records them with a first limit and tightens them after.
+pnp = {"wrong": 10, "maxOffsetMm": 0.632, "maxRotDeg": 0, "missing": 0, "extra": 0}
+assert run.extract_limit({**pnp, "reference": 10, "frameOffsetMm": [0.1, 0]}) == pnp
+assert run.worse(pnp, pnp) == []
+assert run.worse({**pnp, "maxOffsetMm": 40.0}, pnp) == ["maxOffsetMm 40.0 > 0.632"]  # same count, the part moved further
+assert run.worse({**pnp, "maxRotDeg": 90}, pnp) == ["maxRotDeg 90 > 0"]
+assert run.worse(pnp, {"wrong": 10, "missing": 0, "extra": 0}) == ["maxOffsetMm 0.632 > 0"]  # an unrecorded bound is 0
+for e in known:
+    if e["check"] == "pnp":
+        assert "maxOffsetMm" in e["limit"] and "maxRotDeg" in e["limit"], e
+x2 = {"files": 8, "errors": 2, "errorKinds": ["bad AD", "bad MO"]}
+assert run.extract_limit(x2) == {"errors": 2, "errorKinds": ["bad AD", "bad MO"]}
+assert run.worse({"files": 8, "errors": 2, "errorKinds": ["bad MO", "bad AD"]}, run.extract_limit(x2)) == []
+assert run.worse({"files": 8, "errors": 2, "errorKinds": ["bad AD", "bad FS"]}, run.extract_limit(x2)) == ["errorKinds new ['bad FS']"]  # swapped at the same count
+assert run.worse({"files": 8, "errors": 1, "errorKinds": ["bad MO"]}, run.extract_limit(x2)) == []
+assert run.worse({"files": 8, "errors": 1, "errorKinds": ["bad MO"]}, {"errors": 2}) == ["errorKinds new ['bad MO']"]  # an unrecorded list is empty
+assert "errorKinds missing/null (limit ['bad MO'])" in run.worse({"error": "crash"}, {"errors": 2, "errorKinds": ["bad MO"]})
+k = copy.deepcopy(entries)
+k[0]["limit"] = {"wrong": 10, "maxOffsetMm": 4.1, "maxRotDeg": 0}
+t, f = run.tighten_limits(rep("drill", {"wrong": 10, "maxOffsetMm": 0.632, "maxRotDeg": 0}), k, "p")
+assert k[0]["limit"] == {"wrong": 10, "maxOffsetMm": 0.632, "maxRotDeg": 0} and t == ["drill: maxOffsetMm 4.1 -> 0.632"] and f == [], (t, f)
+t, f = run.tighten_limits(rep("drill", {"wrong": 10, "maxOffsetMm": 40.0, "maxRotDeg": 0}), k, "p")
+assert k[0]["limit"]["maxOffsetMm"] == 0.632 and f == ["drill: maxOffsetMm 40.0 > 0.632"], (t, f)
+k[0]["limit"] = {"errors": 2, "errorKinds": ["bad AD", "bad MO"]}
+t, f = run.tighten_limits(rep("drill", {"errors": 2, "errorKinds": ["bad MO", "bad FS"]}), k, "p")
+assert k[0]["limit"] == {"errors": 2, "errorKinds": ["bad MO"]}, k[0]  # drops the kind that went, never adds the new one
+assert t == ["drill: errorKinds ['bad AD', 'bad MO'] -> ['bad MO']"] and f == ["drill: errorKinds new ['bad FS']"], (t, f)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("drill", {"missing": 0, "extra": 4, "wrongSize": 0, "maxOffsetMm": 0.632, "errorKinds": ["bad MO"]}), k, "p")
+assert k[0] == entries[0] and t == [] and f == ["drill: maxOffsetMm 0.632 > 0 (not in the limit: add it by hand to accept)",
+                                                "drill: errorKinds new ['bad MO'] (not in the limit: add it by hand to accept)"], (t, f)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("new", {"errors": 1, "errorKinds": ["bad MO"]}), k, "p")
+assert k[3]["limit"] == {"errors": 1, "errorKinds": ["bad MO"]} and f == [], (t, f)
+clean, moved = rep("pnp", pnp), rep("pnp", {**pnp, "maxOffsetMm": 40.0})
+assert run.newly_red(clean, moved) == ["pnp"] and run.newly_red(moved, clean) == []
+assert run.newly_red(rep("x2", x2), rep("x2", {**x2, "errorKinds": ["bad FS"]})) == ["x2"]
+assert run.newly_red(rep("x2", x2), rep("x2", {**x2, "errorKinds": ["bad MO"]})) == []
 k = copy.deepcopy(entries)
 assert run.tighten_limits(rep("wild", {"errors": 1}), k, "p") == ([], []) and k == entries  # wildcard entries are left alone
 assert run.tighten_limits(rep("drill", {"missing": 0, "extra": 0, "wrongSize": 0}, ok=True), k, "p") == ([], []) and k == entries

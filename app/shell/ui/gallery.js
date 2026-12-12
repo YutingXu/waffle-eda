@@ -250,7 +250,7 @@ globalThis.WaffleUIGallery = (() => {
       family("badge", "Badges, counts and dots", "Status ink on its tint. Counts use tabular figures.",
         specimen("Badges", k.badge("Draft"), k.badge("Ready", "success"), k.badge("Stale", "warning"), k.badge("Failed", "danger"), k.badge("Beta", "info"), k.badge("Linked", "accent"), WaffleNavCommon.elWithAttributes("span", "Applied", "ui-badge", {"data-outline": ""})),
         specimen("Counts", k.count(3), k.count(128, {tone: "warning"}), k.count(2, {tone: "danger", strong: true})),
-        specimen("Dots", k.dot("success", {label: "Connected"}), k.dot("warning", {label: "Partial"}), k.dot("danger", {label: "Offline"}), k.dot("accent", {pulse: true, label: "Live"}))),
+        specimen("Dots", k.dot("success", {label: "Connected"}), k.dot("warning", {label: "Partial"}), k.dot("danger", {label: "Offline"}), k.dot("accent", {pulse: true, label: "Live"}), k.dot("accent", {size: "sm", label: "Compact"}))),
       family("avatar", "Avatars", "Initials for a person, a monogram for an extension. The hue is an identity colour, not a status.",
         specimen("Presence", ...[0, 1, 2, 3, 4].map(hue => k.avatar("YX".slice(0, 1 + hue % 2), {hue, label: "Collaborator " + (hue + 1)})), k.avatar("+3")),
         specimen("States", k.avatar("A", {hue: 0, state: "active", label: "Editing"}), k.avatar("B", {hue: 1, state: "away", label: "Viewing"}), k.avatar("C", {hue: 2, state: "stale", label: "Stale lock"}),
@@ -283,7 +283,7 @@ globalThis.WaffleUIGallery = (() => {
           k.propRow("Gap", k.field({value: "0.2", unit: "mm", disabled: true, label: "Gap (mm)"}))),
         specimen("Segmented", k.propRow("Side", k.segmented(["Top", "Bottom"], {value: "Top", label: "Side"}))),
         specimen("Switch at column start", ...[["Designator", true], ["Comment", false]].map(([caption, checked]) => {
-          const row = k.switchRow("", {checked}); row.querySelector("input").setAttribute("aria-label", "Show " + caption.toLowerCase()); row.firstElementChild.remove();
+          const row = k.switchRow("Show " + caption.toLowerCase(), {checked, hideLabel: true});
           return k.propRow(caption, row);
         })),
         specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true}))),
@@ -379,7 +379,7 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Person or unresolved", k.el("span", "ui-mention", "@alice"))),
       family("transcript", "Transcript", "AI requests, answers with citations and tool evidence.",
         specimen("Turns", k.el("div", "ui-transcript ui-gallery-transcript"))),
-      family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"))),
+      family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"), k.recording("Recording · 4 steps", {size: "sm"}))),
       family("splitter", "Splitters", "1 px divider, 4 px hit area (16 px on touch), lit on hover, drag and keyboard focus.",
         specimen("Vertical", (() => { const w = k.el("div", "ui-gallery-split"); w.append(k.el("div", null, "List"), k.splitter({label: "Resize list"}), k.el("div", null, "Detail")); return w; })()),
         specimen("Horizontal", (() => { const w = k.el("div", "ui-split ui-gallery-split"); w.dataset.orientation = "vertical"; w.append(k.el("div", null, "List"), k.splitter({orientation: "horizontal", label: "Resize detail"}), k.el("div", null, "Detail")); return w; })())),

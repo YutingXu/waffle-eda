@@ -344,6 +344,53 @@ namespace Waffle.Windows.Tests
                 p.Recover();
                 Check(name == ManifestName && p.Detect() && File.Exists(Path.Combine(root, SheetName)), "choosing a first-save folder can recover before a manifest is installed");
             }
+            FolderMcpTests(fs, scratch);
+        }
+        sealed class BrokenWriter : TextWriter
+        {
+            public override Encoding Encoding => new UTF8Encoding(false);
+            public override void WriteLine(string value) => throw new IOException("broken pipe");
+        }
+        static void FolderMcpTests(PortableFs fs, string scratch)
+        {
+            // Un-installed first-save manifest path recovers cleanly through FolderMcp.Run.
+            var recoverRoot = Path.Combine(scratch, "mcp-first-save"); Directory.CreateDirectory(recoverRoot);
+            using (var p = new FolderProject(fs, recoverRoot, ManifestName, point => { if (point == "after-commit-sync") throw new IOException("stop"); }))
+            {
+                var doc = new Map { ["path"] = SheetName, ["expected"] = null, ["text"] = Head("schematic", SheetId) };
+                var manifest = new Map { ["path"] = ManifestName, ["expected"] = null, ["text"] = SheetManifest() };
+                Throws(() => p.Commit(new Map { ["manifest"] = ManifestName, ["projectId"] = "p1", ["plan"] = new List<object> { doc, manifest } }, out _), "stop", "MCP first save stopped before manifest install");
+            }
+            var missingManifest = Path.Combine(recoverRoot, ManifestName);
+            Check(!File.Exists(missingManifest), "manifest is not yet installed before MCP recovery");
+            using (var input = new StringReader("{\"op\":\"recover\"}\n"))
+            using (var output = new StringWriter { NewLine = "\n" })
+            {
+                // Pass lower-cased manifest name to verify FolderMcp adopts the journal's exact casing before recovery.
+                Check(FolderMcp.Run(fs, Path.Combine(recoverRoot, ManifestName.ToLowerInvariant()), input, output) == 0, "FolderMcp accepts un-installed first-save manifest path regardless of case");
+                var lines = output.ToString().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                Check(lines.Length == 2 && Equals(((Map)Json.Parse(lines[0]))["manifest"], ManifestName) && File.Exists(missingManifest), "FolderMcp recovers first-save manifest with exact journal basename");
+            }
+
+            // Non-ASCII manifest round-trips as UTF-8 without BOM and LF line endings, and a broken stdout pipe exits cleanly.
+            var uniRoot = Path.Combine(scratch, "mcp-unicode"); Directory.CreateDirectory(uniRoot);
+            const string uniName = "M\u00fcller-\u03a9.waffle";
+            File.WriteAllText(Path.Combine(uniRoot, uniName), SheetManifest(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(uniRoot, SheetName), Head("schematic", SheetId), new UTF8Encoding(false));
+            using (var mem = new MemoryStream())
+            {
+                var utf8 = new UTF8Encoding(false);
+                using (var input = new StringReader(""))
+                using (var output = new StreamWriter(mem, utf8, 1024, leaveOpen: true) { NewLine = "\n" })
+                    Check(FolderMcp.Run(fs, Path.Combine(uniRoot, uniName), input, output) == 0, "FolderMcp handles non-ASCII manifest");
+                var bytes = mem.ToArray();
+                Check(!(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF), "FolderMcp writes no UTF-8 BOM");
+                Check(!bytes.Contains((byte)'\r'), "FolderMcp writes LF line endings");
+                Check(Equals(((Map)Json.Parse(utf8.GetString(bytes).Trim()))["manifest"], uniName), "FolderMcp preserves non-ASCII manifest in UTF-8 JSON");
+            }
+            using (var input = new StringReader(""))
+            using (var broken = new BrokenWriter())
+                Check(FolderMcp.Run(fs, Path.Combine(uniRoot, uniName), input, broken) == 0, "FolderMcp exits cleanly when stdout breaks");
         }
     }
 }

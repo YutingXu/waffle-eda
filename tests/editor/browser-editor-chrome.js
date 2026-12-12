@@ -127,9 +127,7 @@ async function measure(page,{peers = 0} = {}) {
       strong:rgba(resolve("var(--accent-strong,var(--primary))"))
     };
     const snap = one(".statusbar .status-snap");
-    const snapDot = snap?.querySelector(".status-snap-dot,.snap-dot");
-    const snapInk = snapDot ? getComputedStyle(snapDot).backgroundColor :
-      styles(snap,["background-color"],"::before")["background-color"];
+    const snapInk = getComputedStyle(snap.querySelector(".status-snap-dot")).backgroundColor;
     const zero = one('#status-problems[data-state="ok"]');
     // Keycaps are measured on the palette's footer (the app bar has no Search field since 2026-11-23).
     const search = one(".nav-palette[open] .nav-palette-foot-btn:has(.ui-shortcut)"), share = one(top.share), shortcut = search?.querySelector(".ui-shortcut");
@@ -141,7 +139,7 @@ async function measure(page,{peers = 0} = {}) {
         text:node.textContent.trim()};
     };
     const snapColors = {snap:rgba(snapInk),zero:zero && rgba(getComputedStyle(zero).color),
-      accent:colors["--accent"],success:rgba(resolve("var(--ok-ink)"))};
+      accent:rgba(resolve("var(--accent-text)")),success:rgba(resolve("var(--ok-ink)"))};
     const caps = !search ? [] : [...search.querySelectorAll(".ui-shortcut-cap")].map(cap=>{
       const css = getComputedStyle(cap);
       const glyph = cap.querySelector(".native-shortcut-ink") || cap.querySelector(".ui-shortcut-visual");
@@ -433,7 +431,7 @@ function geometryProblems(m) {
     check(layer?.active && (parseFloat(layer.active["outline-width"])===1 ||
       parseFloat(layer.active["border-top-width"])===1 || /\b1px\b/.test(layer.active["box-shadow"])),
     "active layer has a one-pixel outline",layer?.active);
-    check(equalPaletteColor(m.snapColors.snap,m.snapColors.accent),"Snap on dot uses accent",m.snapColors);
+    check(equalPaletteColor(m.snapColors.snap,m.snapColors.accent),"Snap on dot is the library accent dot",m.snapColors);
     if (m.snapColors.zero) check(equalPaletteColor(m.snapColors.zero,m.snapColors.success),"zero problems has its success color",m.snapColors.zero);
   } else check(!m.layer?.bar,"layer strip is hidden on schematics");
   if (m.coarse) {

@@ -3,9 +3,10 @@
 // output tests. When run directly it checks every Gerber of the sample board
 // and of a 4-layer board with knockout text, pours and via stacks.
 //
-// check(text, {legacy, x2}) -> {issues, total, fs, mo, regions, cutIns}
+// check(text, {legacy, x2}) -> {issues, total, kinds, fs, mo, regions, cutIns}
 //  issues lists the first 50 messages; total counts every defect found,
-//  including those past that cap and contour defects summarised as one line.
+//  including those past that cap and contour defects summarised as one line;
+//  kinds counts them by kind (the message without its data).
 //  - format: FS present before coordinates, 6 decimal digits (unless
 //    legacy), MO, every D code and macro defined before use, G75 before arcs
 //  - regions: no D03, LP or other non-attribute commands inside G36/G37,
@@ -44,33 +45,33 @@ const X2_NAMES = {
     ".CFtp": [1, 1], ".CPgN": [1, 1], ".CPgD": [1, 1], ".CHgt": [1, 1], ".CLbN": [1, 1], ".CLbD": [1, 1], ".CSup": [2, Infinity]}};
 function x2Command(body, warn, st) {
   if (!/^T[FAOD]/.test(body)) return false;
-  if (!body.endsWith("*") || body.indexOf("*") !== body.length - 1) { warn("X2 attribute not closed by a single *: " + body.slice(0, 30)); return true; }
+  if (!body.endsWith("*") || body.indexOf("*") !== body.length - 1) { warn("X2 attribute not closed by a single *: " + body.slice(0, 30), "X2 attribute not closed by a single *"); return true; }
   const kind = body[1], text = body.slice(2, -1);
-  if (!/^[\x20-\x7e]*$/.test(text)) warn("X2 attribute with characters outside printable ASCII: " + text.slice(0, 30));
-  if (/\\(?!u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})/.test(text)) warn("X2 attribute with a bad escape: " + text.slice(0, 30));
+  if (!/^[\x20-\x7e]*$/.test(text)) warn("X2 attribute with characters outside printable ASCII: " + text.slice(0, 30), "X2 attribute outside printable ASCII");
+  if (/\\(?!u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})/.test(text)) warn("X2 attribute with a bad escape: " + text.slice(0, 30), "X2 attribute with a bad escape");
   if (kind === "D") {
-    if (text && !/^\.?[A-Za-z_$][\w.$]*$/.test(text)) warn("bad TD " + body);
-    if (text.startsWith(".") && !Object.values(X2_NAMES).some(n => n[text])) warn("TD of an unknown standard attribute " + text);
+    if (text && !/^\.?[A-Za-z_$][\w.$]*$/.test(text)) warn("bad TD " + body, "bad TD");
+    if (text.startsWith(".") && !Object.values(X2_NAMES).some(n => n[text])) warn("TD of an unknown standard attribute " + text, "TD of an unknown standard attribute");
     if (!text) st.object = {}; else delete st.object[text];
     return true;
   }
   const comma = text.indexOf(","), name = comma < 0 ? text : text.slice(0, comma), fields = comma < 0 ? [] : text.slice(comma + 1).split(",");
-  if (!/^\.?[A-Za-z_$][\w.$]*$/.test(name)) { warn("bad X2 attribute name " + name); return true; }
+  if (!/^\.?[A-Za-z_$][\w.$]*$/.test(name)) { warn("bad X2 attribute name " + name, "bad X2 attribute name"); return true; }
   if (name.startsWith(".")) {
     const range = X2_NAMES[kind][name];
-    if (!range) { warn("unknown standard T" + kind + " attribute " + name); return true; }
-    if (fields.length < range[0] || fields.length > range[1]) warn("T" + kind + name + " has " + fields.length + " fields");
+    if (!range) { warn("unknown standard T" + kind + " attribute " + name, "unknown standard T" + kind + " attribute"); return true; }
+    if (fields.length < range[0] || fields.length > range[1]) warn("T" + kind + name + " has " + fields.length + " fields", "T" + kind + name + " field count");
     const v = fields.join(",");
-    if (name === ".FileFunction" && !X2_FILE_FUNCTION.test(v)) warn("bad .FileFunction " + v);
-    if (name === ".FilePolarity" && !/^(Positive|Negative)$/.test(v)) warn("bad .FilePolarity " + v);
-    if (name === ".Part" && !/^(Single|Array|FabricationPanel|Coupon|Other,[^,]+)$/.test(v)) warn("bad .Part " + v);
-    if (name === ".CreationDate" && !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$/.test(v)) warn("bad .CreationDate " + v);
-    if (name === ".MD5" && !/^[0-9a-f]{32}$/.test(v)) warn("bad .MD5 " + v);
-    if (name === ".AperFunction" && !X2_APER_FUNCTION.test(v)) warn("bad .AperFunction " + v);
+    if (name === ".FileFunction" && !X2_FILE_FUNCTION.test(v)) warn("bad .FileFunction " + v, "bad .FileFunction");
+    if (name === ".FilePolarity" && !/^(Positive|Negative)$/.test(v)) warn("bad .FilePolarity " + v, "bad .FilePolarity");
+    if (name === ".Part" && !/^(Single|Array|FabricationPanel|Coupon|Other,[^,]+)$/.test(v)) warn("bad .Part " + v, "bad .Part");
+    if (name === ".CreationDate" && !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$/.test(v)) warn("bad .CreationDate " + v, "bad .CreationDate");
+    if (name === ".MD5" && !/^[0-9a-f]{32}$/.test(v)) warn("bad .MD5 " + v, "bad .MD5");
+    if (name === ".AperFunction" && !X2_APER_FUNCTION.test(v)) warn("bad .AperFunction " + v, "bad .AperFunction");
     if (name === ".P" && (!fields[0] || !fields[1])) warn("TO.P without a designator and pin");
     if (name === ".C" && !fields[0]) warn("TO.C without a designator");
   }
-  if (kind === "F") { if (st.coords) warn("file attribute " + name + " after the first object"); st.file.set(name, fields.join(",")); }
+  if (kind === "F") { if (st.coords) warn("file attribute " + name + " after the first object", "file attribute after the first object"); st.file.set(name, fields.join(",")); }
   if (kind === "O") { st.object[name] = fields.join(","); st.objects.push(name); }
   return true;
 }
@@ -79,8 +80,14 @@ function x2Required(st, warn) {
 }
 function check(text, options = {}) {
   const issues = [];
+  const kinds = {};
   let total = 0;
-  const warn = m => { total++; if (issues.length < 50) issues.push(m); };
+  // kind names the defect without its data (defaults to the message); a null kind is a summary line,
+  // listed but not counted; listed false counts a defect without listing it.
+  const warn = (m, kind = m, listed = true) => {
+    if (kind != null) { total++; kinds[kind] = (kinds[kind] || 0) + 1; }
+    if (listed && issues.length < 50) issues.push(m);
+  };
   if (/NaN|undefined|Infinity/.test(text)) warn("contains NaN, undefined or Infinity");
   if (!/M02\*\n?$/.test(text)) warn("does not end with M02");
   let fs = null, mo = null, g75 = false, interp = "G01", pos = [0, 0], region = false, contour = null, cur = null;
@@ -88,8 +95,8 @@ function check(text, options = {}) {
   const closeContour = () => {
     if (!contour) return;
     const a = contour[0], b = contour.at(-1);
-    if (a[0] !== b[0] || a[1] !== b[1]) warn("unclosed contour at " + a);
-    if (contour.length < 4) warn("contour with fewer than three edges at " + a);
+    if (a[0] !== b[0] || a[1] !== b[1]) warn("unclosed contour at " + a, "unclosed contour");
+    if (contour.length < 4) warn("contour with fewer than three edges at " + a, "contour with fewer than three edges");
     contours.push(contour); contour = null;
   };
   let i = 0;
@@ -99,21 +106,21 @@ function check(text, options = {}) {
       const end = text.indexOf("%", i + 1);
       if (end < 0) { warn("unterminated extended command"); break; }
       const body = text.slice(i + 1, end).replace(/\n/g, ""); i = end + 1;
-      if (region && !/^T[AOD]/.test(body)) warn("extended command inside a region: " + body.slice(0, 20));
+      if (region && !/^T[AOD]/.test(body)) warn("extended command inside a region: " + body.slice(0, 20), "extended command inside a region");
       if (body.startsWith("FS")) {
         const m = /^FSLAX([1-6])(\d)Y\1\2\*$/.exec(body);
-        if (!m) warn("bad FS " + body); else { fs = [+m[1], +m[2]]; if (fs[1] !== 6 && !options.legacy) warn("FS has " + fs[1] + " decimals; the spec requires 6"); }
-      } else if (body.startsWith("MO")) { mo = body.slice(2, 4); if (!["MM", "IN"].includes(mo)) warn("bad MO " + body); }
+        if (!m) warn("bad FS " + body, "bad FS"); else { fs = [+m[1], +m[2]]; if (fs[1] !== 6 && !options.legacy) warn("FS has " + fs[1] + " decimals; the spec requires 6", "FS decimals not 6"); }
+      } else if (body.startsWith("MO")) { mo = body.slice(2, 4); if (!["MM", "IN"].includes(mo)) warn("bad MO " + body, "bad MO"); }
       else if (body.startsWith("AM")) macros.add(body.slice(2, body.indexOf("*")));
       else if (body.startsWith("AD")) {
         const m = /^ADD(\d+)([A-Za-z_.$][\w.$]*)(?:,([^*]*))?\*$/.exec(body);
-        if (!m) warn("bad AD " + body);
+        if (!m) warn("bad AD " + body, "bad AD");
         else {
           if (+m[1] < 10) warn("D code below 10");
-          if (!["C", "R", "O", "P"].includes(m[2]) && !macros.has(m[2])) warn("macro " + m[2] + " used before definition");
+          if (!["C", "R", "O", "P"].includes(m[2]) && !macros.has(m[2])) warn("macro " + m[2] + " used before definition", "macro used before definition");
           apertures.add(+m[1]);
         }
-      } else if (!x2Command(body, warn, x2) && !/^LP[DC]/.test(body)) warn("unknown extended command " + body.slice(0, 20));
+      } else if (!x2Command(body, warn, x2) && !/^LP[DC]/.test(body)) warn("unknown extended command " + body.slice(0, 20), "unknown extended command");
       continue;
     }
     const end = text.indexOf("*", i);
@@ -126,9 +133,9 @@ function check(text, options = {}) {
     if (w === "G37") { if (!region) warn("G37 without G36"); closeContour(); region = false; continue; }
     if (w === "M02") break;
     let m = /^D(\d+)$/.exec(w);
-    if (m) { if (region) warn("aperture selected inside a region"); if (!apertures.has(+m[1])) warn("D" + m[1] + " used before definition"); cur = +m[1]; continue; }
+    if (m) { if (region) warn("aperture selected inside a region"); if (!apertures.has(+m[1])) warn("D" + m[1] + " used before definition", "D code used before definition"); cur = +m[1]; continue; }
     m = /^(G0[123])?(?:X(-?\d+))?(?:Y(-?\d+))?(?:I(-?\d+))?(?:J(-?\d+))?D0([123])$/.exec(w);
-    if (!m) { warn("bad word " + w); continue; }
+    if (!m) { warn("bad word " + w, "bad word"); continue; }
     if (!fs || !mo) warn("coordinates before FS and MO");
     if (m[6] !== "2") x2.coords++;
     if (m[1]) interp = m[1];
@@ -136,7 +143,7 @@ function check(text, options = {}) {
     if (m[6] === "1" && interp !== "G01") {
       if (!g75) warn("arc without G75");
       const c = [pos[0] + (+m[4] || 0), pos[1] + (+m[5] || 0)];
-      if (Math.abs(Math.hypot(pos[0] - c[0], pos[1] - c[1]) - Math.hypot(p[0] - c[0], p[1] - c[1])) > 2) warn("arc radius mismatch at " + w);
+      if (Math.abs(Math.hypot(pos[0] - c[0], pos[1] - c[1]) - Math.hypot(p[0] - c[0], p[1] - c[1])) > 2) warn("arc radius mismatch at " + w, "arc radius mismatch");
     }
     if (region) {
       if (m[6] === "3") warn("D03 inside a region");
@@ -160,12 +167,9 @@ function check(text, options = {}) {
   if (region) warn("unterminated region");
   if (!fs || !mo) warn("missing FS or MO");
   let cutIns = 0;
-  for (const c of contours) {
-    const r = contourIssues(c, warn);
-    cutIns += r.cutIns; total += r.unlisted;
-  }
+  for (const c of contours) cutIns += contourIssues(c, warn);
   if (options.x2) x2Required(x2, warn);
-  return {issues, total, fs, mo, regions: contours.length, cutIns, x2};
+  return {issues, total, kinds, fs, mo, regions: contours.length, cutIns, x2};
 }
 
 const orient = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
@@ -186,16 +190,16 @@ function contourIssues(pts, warn) {
     if (r < k) return;
     count++;
     const dir = s[0][1] === s[1][1] ? "h" : s[0][0] === s[1][0] ? "v" : "d";
-    if (dir === "d") warn("diagonal cut-in " + JSON.stringify(s));
+    if (dir === "d") warn("diagonal cut-in " + JSON.stringify(s), "diagonal cut-in");
     dirs.add(dir);
     for (const p of s) cutEnds.set(key(p), (cutEnds.get(key(p)) || 0) + 1);
   });
   if (dirs.size > 1) warn("cut-ins in one contour run in different directions");
-  for (const [p, c] of cutEnds) if (c > 1) warn("point " + p + " ends " + c + " cut-ins");
+  for (const [p, c] of cutEnds) if (c > 1) warn("point " + p + " ends " + c + " cut-ins", "point ends several cut-ins");
   // Points visited more than once must be cut-in ends.
   const visits = new Map();
   for (const s of segs) visits.set(key(s[0]), (visits.get(key(s[0])) || 0) + 1);
-  for (const [p, c] of visits) if (c > 1 && !cutEnds.has(p)) warn("contour touches itself at " + p);
+  for (const [p, c] of visits) if (c > 1 && !cutEnds.has(p)) warn("contour touches itself at " + p, "contour touches itself");
   // Crossings, touching and overlaps.
   let bad = 0;
   for (let a = 0; a < n; a++) {
@@ -216,12 +220,11 @@ function contourIssues(pts, warn) {
         for (const [p, s, d] of [[p1, segs[b], d1], [p2, segs[b], d2], [p3, segs[a], d3], [p4, segs[a], d4]])
           if (d === 0 && between(s[0], s[1], p) && !same(p, s[0]) && !same(p, s[1])) what = "vertex on another segment";
       }
-      if (what && ++bad <= 3) warn(what + ": " + JSON.stringify(segs[a]) + " / " + JSON.stringify(segs[b]));
+      if (what) warn(what + ": " + JSON.stringify(segs[a]) + " / " + JSON.stringify(segs[b]), what, ++bad <= 3);
     }
   }
-  if (bad > 3) warn(bad + " contour defects in total");
-  // Defects past the three listed ones are counted, less the summary line already counted.
-  return {cutIns: count, unlisted: Math.max(0, bad - 4)};
+  if (bad > 3) warn(bad + " contour defects in total", null);  // past the three listed, each is counted but not listed
+  return count;
 }
 module.exports = {check};
 
@@ -256,6 +259,10 @@ if (require.main === module) {
   const zigzag = [[0, 0]]; for (let k = 1; k <= 8; k++) zigzag.push([k * 10, k % 2 ? 50 : -50]); zigzag.push([90, 0], [45, 60], [0, 0]);
   const zz = check(region(zigzag)); assert.ok(zz.issues.some(m => /contour defects in total/.test(m)));
   assert.ok(zz.total > zz.issues.length, "contour defects past the listed three are counted");
+  // kinds name each defect without its data and add up to total (the e2e error-kind bound relies on it).
+  const sum = r => Object.values(r.kinds).reduce((a, b) => a + b, 0);
+  assert.equal(sum(zz), zz.total); assert.equal(sum(many), 70); assert.deepEqual(Object.keys(many.kinds), ["bad word"]);
+  assert.deepEqual(check(head + "D11*\nD12*\nM02*\n").kinds, {"D code used before definition": 2});
   // X2 attribute syntax.
   const tf = "%TF.GenerationSoftware,Waffle,Waffle,1.0*%\n%TF.CreationDate,2026-11-18T10:30:00+01:00*%\n%TF.FileFunction,Copper,L1,Top*%\n%TF.FilePolarity,Positive*%\n";
   const x2ok = tf + head + "%TA.AperFunction,SMDPad,CuDef*%\n%ADD10C,0.5*%\n%TD.AperFunction*%\n%TO.N,V\\u2212*%\n%TO.P,U1,2,V\\u2212*%\n%TO.C,U1*%\nD10*\nX0Y0D03*\n%TD*%\nM02*\n";

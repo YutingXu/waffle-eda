@@ -478,7 +478,8 @@ globalThis.WaffleBars = (() => {
     } catch (e) { host?.info?.(e.message); }
   }
   function customise() {
-    return G.WaffleLazy.need("WafflePrefs").then(P => P.open("toolbars"), e => G.WaffleNavHost?.info?.(e.message));
+    G.WaffleToolbarsPage?.selectTab?.("active");
+    return G.WaffleLazy.need("WafflePrefs").then(P => { P.open("toolbars"); G.WaffleToolbarsPage?.selectTab?.("active"); }, e => G.WaffleNavHost?.info?.(e.message));
   }
   // The bar's context menu on empty space.
   function menu() {

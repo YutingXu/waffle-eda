@@ -59,7 +59,8 @@ def _write_line(stream, payload):
 class PipeFolder:
     def __init__(self, host, path):
         self.process = subprocess.Popen([str(host), "--folder-mcp", str(path)], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             self.manifest = self.response()["manifest"]
         except BaseException:
@@ -90,7 +91,7 @@ class PipeFolder:
         return self.response()["result"]
 
     def close(self):
-        with suppress(BrokenPipeError):
+        with suppress(OSError):
             self.process.stdin.close()
         try:
             self.process.wait(timeout=2)

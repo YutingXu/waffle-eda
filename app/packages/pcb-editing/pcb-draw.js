@@ -1185,6 +1185,7 @@ globalThis.WafflePCBDraw = (() => {
     const out = [["", s?.members?.length ? "Selected components (" + s.members.length + ")" : "Components inside the shape"]];
     try { for (const n of globalThis.WaffleComponentClasses?.names?.(H.doc(), H.project(), {rooms: false}) || []) out.push(["class:" + n, "Component class " + n]); } catch {}
     try { for (const c of globalThis.WaffleMultichannel?.channels?.(H.project()) || []) out.push(["channel:" + c.id, "Channel " + c.label]); } catch {}
+    for (const e of globalThis.WaffleMultichannel?.inlineChannels?.(H.project()) || []) out.push(["channel:" + e.channel.id, "Channel " + e.name]);
     return out;
   }
   function placeRoom(s, pts) {

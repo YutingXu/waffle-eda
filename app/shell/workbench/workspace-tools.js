@@ -296,7 +296,7 @@ globalThis.WaffleIntelUI = (() => {
     const text = state.full ? "Recording · " + state.count + " steps · full" : "Recording · " + state.count + (state.count === 1 ? " step" : " steps");
     const stop = K.button("Stop", {variant:"quiet", size:"sm", run:() => view("macros").then(ui => ui.stopRecording())});
     stop.title = "Stop recording and edit the macro";
-    recorder.replaceChildren(K.recording(text), stop);
+    recorder.replaceChildren(K.recording(text, {size: "sm"}), stop);
     recorder.dataset.full = String(!!state.full);
   }
 

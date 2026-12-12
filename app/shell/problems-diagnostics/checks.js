@@ -1345,6 +1345,9 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined") {
       const status = document.getElementById("status-problems");
       if (status) {
+        const dot = status.querySelector?.(".status-problems-dot");
+        const textNode = status.querySelector?.(".status-problems-label") || status;
+        const TONES = {ok: "success", warning: "warning", bad: "danger", checking: "info"};
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
           const cold = !G.WaffleDRCView && G.WaffleLazy?.pending?.("WaffleDRCView");
@@ -1355,9 +1358,14 @@ globalThis.WaffleChecks = (() => {
           if (status.dataset.state !== state) {
             status.dataset.state = state;
             status.setAttribute("aria-busy", String(busy));
+            if (dot) {
+              const tone = TONES[state];
+              if (tone) dot.dataset.tone = tone; else delete dot.dataset.tone;
+              if (busy) dot.dataset.pulse = ""; else delete dot.dataset.pulse;
+            }
           }
-          if (status.textContent !== label) {
-            status.textContent = label;
+          if (textNode.textContent !== label) {
+            textNode.textContent = label;
             status.setAttribute("aria-label", t("checks.status.open", {summary:label}));
           }
         };
