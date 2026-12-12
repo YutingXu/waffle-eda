@@ -816,6 +816,10 @@ globalThis.WaffleMultichannel = (() => {
       tRow.hidden = inlineOnly || state.naming !== "custom";
       dRow.hidden = inlineOnly || state.naming !== "index";
       tokensNote.hidden = inlineOnly || state.naming !== "custom";
+      // Channels repeated on a sheet get their rooms from the ECO, not from this dialog.
+      let roomsNote = d.querySelector(".mc-rooms-note");
+      if (!roomsNote && inlineOnly) preview.after(roomsNote = el("p", "Design › Update PCB Document creates a room for each channel.", "work-note mc-rooms-note"));
+      if (roomsNote) roomsNote.hidden = !inlineOnly;
       const first = insts.find(i => i.suffix && i.doc.items.some(isPart));
       const sample = first ? first.doc.items.find(isPart) : null;
       preview.textContent = sample

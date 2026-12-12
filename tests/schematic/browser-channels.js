@@ -8,6 +8,8 @@
 //    sheet in one undo step, and passes model validation.
 // 4. The channel group card stacks and expands; the delete guard is a dialog with Cancel focused;
 //    the undo chain reverts everything; multi-selection Properties and the touch stepper still work.
+// 5. In a 1024×600 window the repeater fits with its actions in view, shows one warning to a line (net
+//    conflicts first), is modal only while it has the focus, and repeats a typed count with one Enter.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -303,6 +305,84 @@ async function browserChannels(browser) {
       await touch.close();
     }
     await settleUndo(browser);
+    // A small window: the repeater fits the stage with Cancel and Repeat in view, puts each warning on a
+    // line of its own (nets the channels would join first), leaves its modal state when Tab leaves it, and
+    // repeats a typed count with one Enter.
+    const small = await browser.newContext({viewport: {width: 1024, height: 600}});
+    const spage = await small.newPage();
+    try {
+      const serrors = [];
+      spage.on("pageerror", err => serrors.push(err.message));
+      await spage.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+      await spage.waitForFunction(() => !!globalThis.WaffleNavHost?.doc?.());
+      const start = spage.locator("dialog.sp-dialog[open] [data-start-action=demo]");
+      if (await start.count()) {
+        await start.click();
+        await spage.locator("#doc-name").filter({hasText: "Sensor board"}).waitFor();
+      }
+      const conflict = await spage.evaluate(async () => {
+        await WaffleLazy.need("WaffleSchChannels");
+        const H = WaffleNavHost, sch = H.project().documents.find(d => d.kind === "schematic");
+        if (H.doc().id !== sch.id) H.selectDocument(sch.id);
+        H.act("fit");
+        const d = H.doc(), items = H.view().enclosed(d, H.defs(), [96, 55, 150, 96], {hidden: new Set()});
+        const nets = WaffleSchChannels.analyzeSelection(d, H.defs(), WaffleSchChannels.collectSelection(d, H.defs(), items.map(i => i.id), {}).items).nets;
+        const name = nets[0].name + "_CH2";
+        H.edit(() => { d.items.push({id: "test-conflict", kind: "netlabel", text: name, x: 20, y: 20}); }, "Net label");
+        H.select(items.map(i => i.id), items[0].id);
+        H.act("sch-repeat-channels");
+        return name;
+      });
+      const scard = spage.locator(".sch-channels-card");
+      await scard.waitFor({state: "visible"});
+      await spage.waitForTimeout(300);
+      const fit = await scard.evaluate(card => {
+        const st = card.parentElement.getBoundingClientRect(), r = card.getBoundingClientRect();
+        const buttons = [...card.querySelectorAll(".ui-dialog-actions button")].map(b => {
+          const q = b.getBoundingClientRect(), hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+          return {text: b.textContent, inStage: q.top >= st.top && q.bottom <= st.bottom && q.bottom <= innerHeight, hit: !!hit && b.contains(hit)};
+        });
+        return {inside: r.top >= st.top && r.bottom <= st.bottom + 0.5, buttons, submitButtons: card.querySelectorAll("button:not([type=button])").length};
+      });
+      assert.ok(fit.inside, "the repeater stays inside a short stage");
+      assert.equal(fit.buttons.length, 2);
+      for (const b of fit.buttons) assert.ok(b.inStage && b.hit, b.text + " is in view and clickable at 1024×600");
+      assert.equal(fit.submitButtons, 0, "no button in the repeater form submits it");
+      const warnings = await scard.locator('.ui-status-line[data-tone="warning"]').allTextContents();
+      assert.ok(warnings.length >= 2, "each warning has a line of its own: " + warnings.join(" | "));
+      assert.ok(warnings[0].includes(conflict) && warnings[0].includes("already used on this sheet"), "the net conflict comes first: " + warnings[0]);
+      for (const w of warnings) assert.ok(!w.includes(" · "), "one note to a line: " + w);
+
+      // Tab out of the card drops its modal state, so the shortcuts of what has the focus work; back in, it returns.
+      assert.equal(await scard.getAttribute("data-modal"), "true", "the card is modal while it has the focus");
+      let left = false;
+      for (let k = 0; k < 40 && !left; k++) {
+        await spage.keyboard.press("Tab");
+        left = await spage.evaluate(() => !!document.activeElement && document.activeElement !== document.body && !document.activeElement.closest(".sch-channels-card"));
+      }
+      assert.ok(left, "Tab leaves the card");
+      assert.equal(await scard.getAttribute("data-modal"), null, "a card without the focus is not modal");
+      const countField = scard.locator(".ui-stepper input").first();
+      await countField.focus();
+      assert.equal(await scard.getAttribute("data-modal"), "true", "focus back in the card makes it modal again");
+
+      // One Enter after typing a count repeats that count.
+      await countField.fill("3");
+      await countField.press("Enter");
+      await scard.waitFor({state: "hidden"});
+      await spage.waitForFunction(() => !globalThis.WaffleSchChannels?.exploding?.(), {timeout: 4000});
+      assert.equal(await spage.evaluate(() => WaffleNavHost.doc().channelGroups?.[0]?.channels.length), 3, "one Enter repeats the typed count");
+
+      // Repeat on objects of a channel group manages that group, and says so.
+      await spage.evaluate(() => {
+        const ids = WaffleNavHost.doc().channelGroups[0].channels[1].members, list = Object.values(ids).slice(0, 2);
+        WaffleNavHost.select(list, list[0]);
+      });
+      await spage.locator("#inspector button", {hasText: "Manage channel group…"}).waitFor();
+      assert.deepEqual(serrors, [], "no page errors: " + serrors.join("; "));
+    } finally {
+      await small.close();
+    }
     console.log("Channeled schematics browser test passed.");
   } finally {
     await page.close();
