@@ -670,7 +670,7 @@ globalThis.WaffleCollabPresence = (() => {
       }));
       // Saved: compare the whole project once (audit). A folder project reports each save, also of
       // one document while others stay unsaved; any save that leaves the editor clean counts too. A
-      // derived change marks a clean project unsaved and clean again in one task: not a save.
+      // transient dirty -> clean bounce in the same task is not a save.
       let blip = false;
       S.offs.push(host.on("dirty", dirty => {
         if (dirty) { blip = true; queueMicrotask(() => { blip = false; }); } else if (!blip && S === session) auditSoon();

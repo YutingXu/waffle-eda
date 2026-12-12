@@ -508,13 +508,13 @@
         if(!fromSave&&!replacingStarter&&!nativeReplaces){
           const nextEntry=makeProjectEntry(session.project,session.activeId,{starter:false,dirty:session.dirty,fileSession:{folder:session,close,nativeHost}});
           enterNewProjectEntry(nextEntry,{verifiedProject:session.dirty?null:session.project});
-          showProject(session.project,session.activeId,false,true,false);importSessionChanged();
+          showProject(session.project,session.activeId,{clean:true});importSessionChanged();
           FUI().restoreView?.(session,documentViews);if(restoreDocumentView(false))draw();
           notifyGitBindingChanged(false);
           return;
         }
         closeSplit(true,false);leaveFolder();setFileSession({folder:session,close,nativeHost});resetHistory(session.dirty?null:session.project);
-        showProject(session.project,session.activeId,false,true,fromSave);importSessionChanged();
+        showProject(session.project,session.activeId,{clean:true,same:fromSave});importSessionChanged();
         FUI().restoreView?.(session,documentViews);if(restoreDocumentView(false))draw();
         notifyGitBindingChanged(fromSave);}
     };
@@ -571,7 +571,7 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
-  function applyChange({undoRecorded=false,source,touched,persistDerived=false,derived=false}={}){
+  function applyChange({undoRecorded=false,source,touched,derived=false}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
@@ -584,18 +584,20 @@
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
-    revision++;if(source!=="pours")authoredRevision++;if(!derived||persistDerived)starter=false;
+    revision++;if(source!=="pours")authoredRevision++;if(!derived){starter=false;if(activeEntry)activeEntry.starter=false;}
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
     if(source==="pours")editPipeline?.suspend();else editPipeline?.supersede();
     if(!undoRecorded){
       const store=(UNDO||=globalThis.WaffleUndoStore);
-      folderDerived=!!folder()&&!persistDerived&&(source==="pours"||(derived&&!wasDirty));
+      // Only live pours bypass folder session recording (folder-project.js reads pours live on Save);
+      // all other derive() callers record into the folder session so Save never drops library/field changes.
+      folderDerived=!!folder()&&derived&&source==="pours";
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
-        // the next action, or whatever reads it first. Derived folder edits record synchronously so folderDerived
-        // is still active when onAuthored fires.
+        // the next action, or whatever reads it first. Derived pour edits on folder projects record synchronously
+        // so folderDerived is active when onAuthored fires.
         if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo"){if(touched&&store.recordLater&&!folderDerived)store.recordLater(project,touched);else store.record(project,touched);}
         else{
           store?.touch?.(project,touched,source==="undo");
@@ -608,9 +610,9 @@
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
     refreshDefs(false,source!=="pours");followAsked=markAsked=true;
-    if(!derived||persistDerived||wasDirty)autosaveAsked=true;
-    const nextDirty=folder()?folder().dirty:(derived&&!persistDerived&&!wasDirty?false:true);
-    refreshEdited(!source||source==="undo");dirtyState(nextDirty);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
+    const markDirty=!derived||wasDirty;
+    if(markDirty)autosaveAsked=true;
+    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -1285,6 +1287,7 @@
   // notes, notebook editors, foreign drafts, then this prompt, asked in order and again just before the commit.
   const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty,save:()=>save({all:true})}));
   const leave=(o={})=>globalThis.WaffleLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
+  const targetDocId=(p,o)=>(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id;
   // The commit of replaceProject, in one task after the transaction's last check. mirror: the same project again.
   function switchProject(p,o,mirror){
     if(drag)endDrag(true);if(!mirror)closeSplit(true,!!o.closeProject);
@@ -1298,21 +1301,19 @@
     // Close Project or replacing Starter: drop any prior Undo journal and start from a clean baseline.
     if(o.closeProject||wasStarter)resetHistory();
     const clean=!!(o.clean||o.dirty===false||o.starter);
-    starter=false;showProject(p,(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id,false,clean,mirror,!!o.starter);
+    showProject(p,targetDocId(p,o),{clean,same:mirror,nextStarter:!!o.starter});
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
   function attachNewProject(p,o={}){
     const replacingStarter=workspaceProjects.length===1&&starter&&!o.forceNewSlot;
     if(replacingStarter){switchProject(p,o,false);return;}
-    const docId=(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id;
-    const nextEntry=makeProjectEntry(p,docId,{starter:!!o.starter,dirty:o.dirty!==false&&!o.starter,fileSession:o.importFileSession||{}});
+    const docId=targetDocId(p,o),clean=!!(o.clean||o.dirty===false||o.starter);
+    const nextEntry=makeProjectEntry(p,docId,{starter:!!o.starter,dirty:!clean,fileSession:o.importFileSession||{}});
     enterNewProjectEntry(nextEntry,{verifiedProject:o.verifiedProject||null});
     if(o.copy||!o.keepAutosave)globalThis.WaffleAutosave?.detach?.(p);
     if((o.copy||o.importFileSession)&&!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();
-    const clean=!!(o.clean||o.dirty===false||o.starter);
-    starter=false;
-    showProject(p,docId,!!o.deferFit,clean,false,!!o.starter);
+    showProject(p,docId,{deferFit:!!o.deferFit,clean,nextStarter:!!o.starter});
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
@@ -1806,7 +1807,7 @@
           enterNewProjectEntry(nextEntry);
           globalThis.WaffleAutosave?.detach?.(after);
         }
-        showProject(after,newDoc,true);if(!imported)importSessionChanged();
+        showProject(after,newDoc,{deferFit:true});if(!imported)importSessionChanged();
         notifyGitBindingChanged(false);
         // The views show the adopted project when adopt returns, as replaceProject's do when it settles: the
         // reader then shows the Import Report and closes the new project's tabs (import-reports.js showImport)
@@ -1822,21 +1823,23 @@
   }
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
   // document views stay (doc-views.js).
-  function showProject(p,id,deferFit=false,clean=false,same=false,nextStarter=false){
+  function showProject(p,id,{deferFit=false,clean=false,same=false,nextStarter=false}={}){
+    clean||=nextStarter;
     const oldProject=project, replacement=p!==project;
-    project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
+    project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
     if(replacement){
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
       if(oldProject&&!workspaceProjects.some(e=>e.project===oldProject))evictProjectViews(oldProject);
     }
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
+    if(clean)dirtyState(false,starter);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
     if(clean){
-      revision++;starter=!!nextStarter;if(activeEntry)activeEntry.starter=starter;
+      revision++;
       editPipeline?.supersede();
-      if(!folder()&&UNDO&&UNDO.root?.()!==project)UNDO.touch?.(project);
-      dirtyState(false,!!nextStarter);refreshDefs(true);refresh();
+      if(!starter&&!folder()&&UNDO&&UNDO.root?.()!==project)UNDO.touch?.(project);
+      refreshDefs(true);refresh();
       globalThis.WaffleExtensions?.notify("documentChanged");
     }else change();
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
@@ -3249,7 +3252,7 @@
     // Derived data (live pours): change the document without an undo checkpoint and without
     // clearing redo; history keeps the copper that matched each snapshot. A clean project stays clean
     // (unless persistDerived requests folder/dirty persistence for markers such as interruptedRefill).
-    derive(fn,{source,touched,persistDerived=false}={}){if(persistDerived&&folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched,persistDerived,derived:true});},
+    derive(fn,{source,touched,persistDerived=false}={}){if(persistDerived)(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched,derived:!persistDerived});},
     // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
     // or a draft restored): every document with all its objects and fields, the library and the
     // project's fields. Pass the function itself, so that it names the documents the edit leaves. library: the
