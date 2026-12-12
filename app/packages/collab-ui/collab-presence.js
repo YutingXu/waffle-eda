@@ -741,7 +741,7 @@ globalThis.WaffleCollabPresence = (() => {
           plan.apply();
           const docs = host.project().documents;
           if (!host.docById(host.currentId()) && docs.length) host.selectDocument(docs[0].id);
-        }, {touched: plan.scopes, persistDerived: true});
+        }, {touched: plan.scopes});
         if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleUndoStore?.peerPatch) G.WaffleUndoStore.peerPatch(project, apply); else apply();
         rememberCursor(session);
         outcome = "completed";
