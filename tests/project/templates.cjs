@@ -26,6 +26,13 @@ const run = async () => {
     if (!starter) built[id] = p;
   }
 
+  // ---- New-sheet preferences reach every template's schematic sheet (base()).
+  const tuned = await T.build("blank", {name: "G", prefs: {"schematic.grid": 2.54, "schematic.visibleGrid": 5.08, "schematic.visibleGridStyle": "dots",
+    "schematic.electricalGrid": 2.032, "schematic.electricalGridOn": false, "schematic.hopOvers": true}});
+  const ts = tuned.documents.find(d => d.kind === "schematic");
+  assert.deepEqual([ts.grid, ts.visibleGrid, ts.visibleGridStyle, ts.electricalGrid, ts.electricalGridOn, ts.hopOvers], [2.54, 5.08, "dots", 2.032, false, true]);
+  A.validate(JSON.parse(JSON.stringify(tuned)));
+
   // ---- Rigid-flex: the bend meets the IPC-2223 minimum for its flex build-up (bug 5: 1.5 < 1.95 mm).
   const rf = built["rigid-flex"].documents[1], bend = rf.stackup.bends[0];
   const flex = S.substacks(S.stored(rf)).find(s => s.flex), thick = flex.layers.reduce((t, l) => t + (l.thickness || 0), 0);
