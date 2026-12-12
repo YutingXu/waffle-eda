@@ -766,8 +766,11 @@
     const target=openFit;openFit=null;
     if(target.view===view&&target.doc===doc())fitLayout();
   }
-  // Keeps a sheet's channel copies in step after a placement or drag on it; a channel unlinked by the edit is announced after the path's own status.
-  function chSettle(){const r=pcb()?null:globalThis.WaffleSchChannels?.settle?.(project,doc(),defs);if(r?.message)queueMicrotask(()=>info(r.message));return r||[];}
+  // Keeps a sheet's channel copies in step after a placement or drag on it (channels.js). What settling changed joins
+  // the edit's undo hint: its items, and the sheet's channel groups when they changed. Returns the items.
+  function chSettle(hint){const r=pcb()?null:globalThis.WaffleSchChannels?.settle?.(project,doc(),defs);if(!r)return [];chNote(r.message);if(hint){hint.items.push(...r);if(r.fields)hint.fields=[...(hint.fields||[]),...r.fields];}return r;}
+  // Which channels an edit unlinked: shown after the edit's own message, which follows it synchronously.
+  function chNote(m){if(m)queueMicrotask(()=>info(m));}
   function resetTools(){globalThis.WaffleCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;pcbEdit?.reset();}
   function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
@@ -989,7 +992,7 @@
           if(settle!==null)settle=s&&{library:settle?[...settle.library,...s.library]:s.library};
         }
       }
-      for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length)chExtra.push({doc:d,items:ch});if(ch.message)chNotes.push(ch.message);}
+      for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length||ch.fields)chExtra.push({doc:d,items:ch,...(ch.fields?{fields:ch.fields}:null)});if(ch.message)chNotes.push(ch.message);}
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
       const gone=globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
       if(gone?.length&&settle!==null)settle={library:[...(settle?.library||[]),...gone]};
@@ -999,7 +1002,7 @@
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,prunedMeanderDocs,chExtra)});
-    if(chNotes.length)info(chNotes.join(" "));
+    chNote(chNotes.join(" "));
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
   // What the settling after an edit changed in the library (mirrored footprints, dynamic connectors' pins), or
@@ -1014,8 +1017,9 @@
     const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||Array.isArray(h.library)||h.fields));
     const pruned=prunedDocs?.length&&(!Array.isArray(t)||t.length)?prunedDocs.map(x=>({doc:x,items:[],fields:["lengthTuning"]})):null;
     if(scopes)return [...t,...(extra||[]),...(pruned||[]),...(library?[{library}]:[])];
-    const items=extra?.length?[...t,...extra.flatMap(e=>e.doc===d?e.items:[])]:t;
-    const otherDocs=(extra||[]).filter(e=>e.doc!==d);
+    // Settling that changed a sheet's own fields (its channel groups) keeps them in its own entry.
+    const items=extra?.length?[...t,...extra.flatMap(e=>e.doc===d&&!e.fields?e.items:[])]:t;
+    const otherDocs=(extra||[]).filter(e=>e.doc!==d||e.fields);
     if(pruned||otherDocs.length)return [{doc:d,items},...otherDocs,...(pruned||[]),...(library?[{library}]:[])];
     return {doc:d,items,library};
   }
@@ -1505,10 +1509,11 @@
     const made=pcb()?{id:uid(),kind:"track",points:chain,width:routeWidth,layer,net:routeNet}:{id:uid(),kind:"wire",points:chain};
     doc().items.push(made);
     // (A wire may gain junctions where it meets others: they are added with it.)
-    const added=[made,...(pcb()?[]:globalThis.WafflePrefs?.junctions?.(doc(),made)||[]),...chSettle()];
+    const added={doc:doc(),items:[made,...(pcb()?[]:globalThis.WafflePrefs?.junctions?.(doc(),made)||[])]};
+    chSettle(added);
     chain=[];routeNet="";
     if(wireAtCursor){const at=pointer;resetTools();pointer=at;}
-    change({touched:{doc:doc(),items:added}});
+    change({touched:added});
     info(pcb()?"Track placed":"Wire placed");
   }
   function clickTool(p,opts){
@@ -1551,7 +1556,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),ch=chSettle(),placed={doc:doc(),items:[part,...wired,...(ch||[])],library:pcbEdit?.commitGhost(part)||false};if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=WaffleSchPlace.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcbEdit?.commitGhost(part)||false};chSettle(placed);if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=WaffleSchPlace.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -2603,8 +2608,12 @@
       const hint={doc:doc(),items:[d.item]};drag=null;
       if(d.before){
         if(cancel){project=revive(d.before,hint);refreshDefs();invalidateViews(doc());refresh();if(fieldSel)fieldSel={...fieldSel};}
-        else if(typeof UNDO?.unchanged==="function"&&d.before.pos!=null&&UNDO.unchanged(d.before,project,hint))info("No change");
-        else{const ch=chSettle();if(ch?.length)hint.items.push(...ch);checkpoint(d.before);change({undoRecorded:typeof UNDO?.unchanged==="function"&&d.before.pos!=null,touched:hint});info((d.t.key?SF().label(d.t.key):"Label")+" moved.");}
+        else{
+          // Settled first, so the check for no change (which records the step) sees what settling changed.
+          chSettle(hint);const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
+          if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
+          else{checkpoint(d.before);change({undoRecorded,touched:hint});info((d.t.key?SF().label(d.t.key):"Label")+" moved.");}
+        }
       }
       navEmit("move-end");syncTools();inspect();draw();return;
     }
@@ -2637,16 +2646,16 @@
           if(d.translation.finish())invalidateViews(doc());
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
-        const ch=chSettle();
-        if(ch?.length)invalidateViews(doc(),ch);
-        const moved=[...follow,...schAuto,...(ch||[])];
+        const moved=[...follow,...schAuto];
         const named=routed===false?undefined:dragHint(routed,moved,{},d);
         const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
+        const ch=chSettle(hint);
+        if(ch.length)invalidateViews(doc(),ch);
         // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
         const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
         // A pointer move names its own step.
         if(d.kind==="move"&&!d.sticky)UNDO?.action(d.segment?"drag-object":"move-selection");
-        if(undoRecorded&&(!ch?.length)&&UNDO.unchanged(d.before,project,hint))info("No change");else{checkpoint(d.before);change({undoRecorded,touched:hint});}
+        if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");else{checkpoint(d.before);change({undoRecorded,touched:hint});}
       }
     }
     if(d?.reroute&&cancel)d.reroute.cancel();

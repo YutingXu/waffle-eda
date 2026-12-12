@@ -873,11 +873,11 @@ globalThis.WaffleMultichannel = (() => {
     const rooms = R().list(board);
     if (!rooms.length) {h.info("This board has no rooms. Use Design → Update Board from Channels to create channel rooms."); return;}
     const d = dialog("Copy Room Formats", "mc-replicate");
-    const sel = new Set(h.selection()), picked = rooms.find(r => R().members(board, r).some(p => sel.has(p.id)));
+    const picked = R().roomFor(board, {selection: h.selection()});
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
     for (const r of rooms) refSel.add(new Option(r.name + " (" + R().members(board, r).length + " parts, " + R().copperIn(board, r).length + " copper)", r.id));
     const idle = idleWhy(h.project());
-    refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.sheet && !idle(r))) || rooms[0]).id;
+    refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.channel && !idle(r))) || rooms[0]).id;
     const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);
     const targetsBox = el("fieldset", null, "mc-targets"); targetsBox.append(el("legend", "Apply to")); d.append(targetsBox);
     const opts = el("fieldset", null, "mc-options"); opts.append(el("legend", "Copy"));

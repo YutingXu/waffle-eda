@@ -76,7 +76,7 @@ globalThis.WaffleSchChannels = (() => {
       } else if (i.kind === "wire" && i.points?.length) {
         wires.push(i);
         for (const p of i.points) notePt(p);
-      } else if (i.kind === "junction") {
+      } else if (i.kind === "junction" || i.kind === "netlabel") {
         notePt([i.x, i.y]);
       } else if (S()?.hotspots) {
         for (const p of S().hotspots(i)) notePt(p);
@@ -593,6 +593,8 @@ globalThis.WaffleSchChannels = (() => {
   // ------------------------------------------------------------------ first-class channel groups, live sync & overrides
   const ROLES = new Set(["master", "linked", "unlinked"]);
   const groupBaselines = new Map(); // groupId -> { masterFrame, masterItems: Map, channelItems: Map<chId, Map> }
+  const groupsBefore = new WeakMap(); // doc -> its channelGroups as JSON when prepareSettle() ran
+  const groupsText = doc => JSON.stringify(doc.channelGroups ?? null);
 
   // A channel's id: its group's id and ordinal, as WaffleHierarchy names a sheet symbol's channel
   // instances, so a channel removed and added again is the same channel to the board.
@@ -804,6 +806,7 @@ globalThis.WaffleSchChannels = (() => {
   // groups claim stays with the first.
   function prepareSettle(doc) {
     if (!doc || doc.kind !== "schematic") return;
+    groupsBefore.set(doc, groupsText(doc));
     const claimed = new Set();
     for (const group of channelGroupsOf(doc)) {
       for (const ch of group.channels) {
@@ -853,11 +856,18 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   // Brings the linked channels in line with what an edit did to the sheet, against the state
-  // prepareSettle() recorded before it. Returns the items it changed; `message`, when set, says
-  // which channels the edit unlinked.
+  // prepareSettle() recorded before it. Returns the items it changed; `fields`, when set, is
+  // ["channelGroups"] (the edit, or settling, changed the groups: the undo journal's hint for them);
+  // `message`, when set, says which channels the edit unlinked.
   function settle(project, doc, defs) {
     const touched = [], notes = [];
-    if (!doc || doc.kind !== "schematic" || !doc.channelGroups?.length) return touched;
+    if (!doc || doc.kind !== "schematic") return touched;
+    const before = groupsBefore.get(doc) ?? groupsText(doc);
+    groupsBefore.delete(doc);
+    if (!doc.channelGroups?.length) {
+      if (before !== groupsText(doc)) touched.fields = ["channelGroups"];
+      return touched;
+    }
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
     let itemById = new Map(doc.items.map(i => [i.id, i]));
     const ownedIds = new Set();
@@ -963,6 +973,27 @@ globalThis.WaffleSchChannels = (() => {
       const diverged = new Set(linked.filter(ch => Object.values(ch.members || {}).some(id => !itemById.has(id) && base.itemIds.has(id))));
       const masterBox = box(curMF);
       const newMasterItems = [];
+      // The wires and junctions the editor added to keep a channel's moved members connected (a
+      // rubber-band stub): they stay as the channel's own items, and the move is an override.
+      const joined = new Map();
+      const joinedTo = ch => {
+        if (joined.has(ch)) return joined.get(ch);
+        const set = new Set(), bItems = base.channelItems.get(ch.id);
+        joined.set(ch, set);
+        const own = Object.entries(ch.members || {}).map(([mId, id]) => [bItems?.get(mId), itemById.get(id)]).filter(([, it]) => it);
+        const geo = b => "points" in b ? "points" : "pos";
+        if (!own.some(([b, it]) => b && !sameVal(readField(it, geo(b)), b[geo(b)]))) return set;
+        const anchors = own.map(([, it]) => it);
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const id of findAttachedIds(doc, defs, anchors)) {
+            const it = itemById.get(id);
+            if (set.has(id) || base.itemIds.has(id) || ownedIds.has(id) || (it.kind !== "wire" && it.kind !== "junction")) continue;
+            set.add(id); anchors.push(it); grew = true;
+          }
+        }
+        return set;
+      };
       for (const item of doc.items) {
         if (base.itemIds.has(item.id) || ownedIds.has(item.id) || isFrame(item) || item.kind === "imageMarkup") continue;
         const b = itemBox(doc, defs, item);
@@ -971,7 +1002,7 @@ globalThis.WaffleSchChannels = (() => {
         if (inside(masterBox, cx, cy)) newMasterItems.push(item);
         else {
           const ch = linked.find(c => inside(box(itemById.get(c.frameId)), cx, cy));
-          if (ch) diverged.add(ch);
+          if (ch && !joinedTo(ch).has(item.id)) diverged.add(ch);
         }
       }
       for (const ch of diverged) {
@@ -1033,17 +1064,20 @@ globalThis.WaffleSchChannels = (() => {
           const bCh = base.channelItems.get(ch.id)?.get(mId);
           const ovrSet = new Set(ch.overrides?.[mId] || []);
 
+          // A field this edit set in the channel itself is the channel's (an override, unless it is
+          // what Master gives), also when the same edit changed Master's: board-led designators
+          // (PCB Annotate, Update Schematic from PCB) rename Master and its copies together.
           for (const f of fields) {
-            const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs);
             const cur = readField(cItem, f);
-            if (masterChanged.has(f)) {
-              if (!ovrSet.has(f) && !sameVal(cur, exp)) {
+            if (bCh && !sameVal(cur, bCh[f])) {
+              if (sameVal(cur, deriveExpected(project, doc, defs, group, ch, mItem, f, cItem))) ovrSet.delete(f);
+              else ovrSet.add(f);
+            } else if (masterChanged.has(f) && !ovrSet.has(f)) {
+              const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs);
+              if (!sameVal(cur, exp)) {
                 writeField(cItem, f, exp);
                 markTouched(cItem);
               }
-            } else if (bCh && !sameVal(cur, bCh[f])) {
-              if (sameVal(cur, exp)) ovrSet.delete(f);
-              else ovrSet.add(f);
             }
           }
 
@@ -1063,6 +1097,7 @@ globalThis.WaffleSchChannels = (() => {
       for (const id of emptyGroups) groupBaselines.delete(id);
     }
     if (notes.length) touched.message = notes.join(" ");
+    if (before !== groupsText(doc)) touched.fields = ["channelGroups"];
     return touched;
   }
 
@@ -2557,7 +2592,6 @@ globalThis.WaffleSchChannels = (() => {
                 if (own.isFrame && own.channel.frameId && targetIds.has(own.channel.frameId)) delete own.channel.frameId;
               }
               doc.items = doc.items.filter(i => !targetIds.has(i.id));
-              captureBaselines(doc);
             }, "Unlink " + chLabel + " and " + verb.toLowerCase());
             HOST.select?.([], null);
           };

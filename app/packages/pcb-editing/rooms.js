@@ -84,10 +84,11 @@ globalThis.WaffleRooms = (() => {
     if (!room.componentClass) return null;
     return globalThis.WaffleComponentClasses?.map(doc, projectOf(doc), {rooms:false}).get(room.componentClass);
   }
+  // A part's room: its channel's, before any room that lists it or its class (a sheet's room from before
+  // the sheet became channels can still list it).
   function roomOf(doc, part) {
-    const ch = channelOf(doc, part);
-    for (const r of list(doc)) if ((ch && r.channel === ch) || r.members?.includes(part.id) || classMembers(doc, r)?.has(part.ref)) return r;
-    return null;
+    const ch = channelOf(doc, part), rooms = list(doc);
+    return (ch && rooms.find(r => r.channel === ch)) || rooms.find(r => r.members?.includes(part.id) || classMembers(doc, r)?.has(part.ref)) || null;
   }
   function members(doc, room, refs = classMembers(doc, room)) {
     const ids = room.members ? new Set(room.members) : null;
@@ -159,10 +160,13 @@ globalThis.WaffleRooms = (() => {
     let classes = null; if (componentClass && CC?.names) try {classes = CC.names(doc, project, {rooms:false});} catch {/* cannot tell */}
     if (classes && !classes.includes(componentClass)) throw Error("This board has no component class " + componentClass + ".");
     let chans = null; if (channel && project && M?.channels) try {chans = M.channels(project);} catch {/* no hierarchy */}
+    // An inline channel (channels.js) binds by its channel and group, as ECO's channel rooms do.
+    const inline = channel ? M?.inlineChannels?.(project).find(e => e.channel.id === channel) : null;
     const ch = chans?.find(c => c.id === channel);
-    if (chans && !ch) throw Error("The project has no channel " + channel + ".");
+    if (chans && !ch && !inline) throw Error("The project has no channel " + channel + ".");
     if (members == null && !componentClass && !channel) members = partsInside(doc, points).map(p => p.id);
-    const room = make({name:uniqueName(doc, String(name || "Room").slice(0, 200)), points:cleanShape(points), members:members?.length ? members : null, componentClass, channel, sheet:ch?.sheet, color});
+    const room = make({name:uniqueName(doc, String(name || "Room").slice(0, 200)), points:cleanShape(points), members:members?.length ? members : null, componentClass, channel,
+      channelGroup:inline?.group.id, sheet:ch?.sheet ?? inline?.doc.id, color});
     (doc.rooms ||= []).push(room);
     return room;
   }

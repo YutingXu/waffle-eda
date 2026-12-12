@@ -700,4 +700,71 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
   assert.throws(() => A.validate(bad), /Invalid/, "a lenient open still checks the shape");
 }
 
+// 9. Re-review of #373: what settling tells the undo journal, editor-made stubs, board-led designators
+{
+  // A. settle() names the sheet's channel groups (its `fields`) exactly when it, or the edit, changed them.
+  const {p, sch, defs} = makeChannelFixture();
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3}));
+  const ref = r => parts(sch).find(i => i.ref === r);
+  C.prepareSettle(sch);
+  ref("R1_CH1").value = "47k";
+  const synced = C.settle(p, sch, defs);
+  assert.ok(synced.includes(ref("R1_CH2")) && !synced.fields, "a Master value that only syncs leaves the groups alone");
+  C.prepareSettle(sch);
+  ref("R1_CH2").value = "1M";
+  assert.deepEqual(C.settle(p, sch, defs).fields, ["channelGroups"], "a new override changes the groups");
+  C.prepareSettle(sch);
+  sch.items = sch.items.filter(i => i !== ref("R2_CH1"));
+  assert.deepEqual(C.settle(p, sch, defs).fields, ["channelGroups"], "a Master delete changes every channel's members");
+  C.prepareSettle(sch);
+  sch.items.push({id: A.id(), kind: "label", x: -500, y: -500, text: "note"});
+  assert.equal(C.settle(p, sch, defs).fields, undefined, "an unrelated edit does not");
+  assert.equal(group.channels[1].role, "linked");
+}
+
+{
+  // B. A wire the editor adds to keep a moved linked member connected (a rubber-band stub) keeps the
+  //    channel linked: the move is an override. The same wire drawn without a move unlinks it.
+  const stubCase = moved => {
+    const {p, sch, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, layout: "col", includeAttached: true}));
+    const c1 = parts(sch).find(i => i.ref === "C1_CH3"), lower = A.pins(c1, defs.get(c1.def), "schematic").map(q => q.at).sort((a, b) => b[1] - a[1])[0];
+    const stub = {id: A.id(), kind: "wire", points: [lower.slice(), [lower[0], lower[1] + 5.08]]};
+    C.prepareSettle(sch);
+    if (moved) A.moveItem(c1, 0, 5.08);
+    sch.items.push(stub);
+    return {res: C.settle(p, sch, defs), ch3: group.channels[2], sch, c1, stub};
+  };
+  const {res, ch3, sch, c1, stub} = stubCase(true);
+  assert.equal(ch3.role, "linked", "the stub of a moved member keeps the channel linked");
+  assert.equal(res.message, undefined);
+  assert.deepEqual(C.itemOverrides(sch, c1.id), ["pos"], "the move is the channel's override");
+  assert.ok(!C.findOwner(sch, stub.id) && sch.items.includes(stub), "the stub stays on the sheet as the channel's own wire");
+  assert.deepEqual(res.fields, ["channelGroups"]);
+  const drawn = stubCase(false);
+  assert.equal(drawn.ch3.role, "unlinked", "a wire drawn in a linked channel unlinks it");
+  assert.match(drawn.res.message, /CH3 unlinked/);
+}
+
+{
+  // C. A designator set in a copy in the same edit as its Master's (PCB Annotate, Update Schematic from
+  //    PCB) is the copy's override, not rewritten from Master; sequence mode keeps its own numbers.
+  for (const [mode, before, after] of [["suffix", "R1_CH2", "R2"], ["index", "R201", "R2"], ["sequence", null, "R2"]]) {
+    const {p, sch, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 2, designatorMode: mode}));
+    const masterId = Object.entries(group.channels[0].members).find(([, id]) => sch.items.find(i => i.id === id)?.ref?.startsWith("R1"))[0];
+    const m = sch.items.find(i => i.id === group.channels[0].members[masterId]), c = sch.items.find(i => i.id === group.channels[1].members[masterId]);
+    if (before) assert.equal(c.ref, before);
+    C.prepareSettle(sch);
+    m.ref = "R1"; c.ref = after;
+    C.settle(p, sch, defs);
+    assert.deepEqual([m.ref, c.ref], ["R1", after], mode + ": board-led designators stay");
+    assert.deepEqual(C.itemOverrides(sch, c.id), mode === "sequence" ? [] : ["ref"], mode + ": the copy's designator is an override where Master would derive another");
+    C.prepareSettle(sch);
+    m.value = "33k";
+    C.settle(p, sch, defs);
+    assert.deepEqual([c.ref, c.value], [after, "33k"], mode + ": a later Master change keeps the override and syncs the rest");
+  }
+}
+
 console.log("Channeled schematics headless tests passed.");

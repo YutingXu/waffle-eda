@@ -302,10 +302,125 @@ async function browserChannels(browser) {
     } finally {
       await touch.close();
     }
+    await settleUndo(browser);
     console.log("Channeled schematics browser test passed.");
   } finally {
     await page.close();
     if (ownBrowser) await browser.close();
+  }
+}
+
+// What settling changes in the channel groups is in the same undo step as the edit (every path: a hinted
+// edit, Delete, a drag); a drag's rubber-band stub keeps a linked channel linked; "Unlink and delete
+// here" on a mixed selection still deletes the Master's copies in the linked channels; the unlink
+// message outlasts the paste's own.
+async function settleUndo(browser) {
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}});
+  const errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  try {
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost?.doc?.());
+    const start = page.locator("dialog.sp-dialog[open] [data-start-action=demo]");
+    if (await start.count()) {
+      await start.click();
+      await page.locator("#doc-name").filter({hasText: "Sensor board"}).waitFor();
+    }
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, sch = H.project().documents.find(d => d.kind === "schematic");
+      if (H.doc().id !== sch.id) H.selectDocument(sch.id);
+      await WaffleLazy.need("WaffleSchChannels");
+      const d = H.doc(), C = WaffleSchChannels;
+      H.edit(() => C.applyPlan(H.project(), d, C.buildPlan(H.project(), d, H.defs(), d.items.map(i => i.id), {count: 3, includeAttached: true, layout: "col"})), "Repeat");
+    });
+    const state = () => page.evaluate(() => {
+      const d = WaffleNavHost.doc(), g = d.channelGroups[0], v = r => d.items.find(i => i.ref === r)?.value ?? null;
+      return {n: d.items.length, roles: g.channels.map(c => c.role), members: g.channels.map(c => Object.keys(c.members).length),
+        overrides: g.channels.map(c => Object.keys(c.overrides || {}).length), dx: g.channels.map(c => c.dx), R1: ["R1_CH1", "R1_CH2", "R1_CH3"].map(v)};
+    });
+    const undo = () => page.evaluate(() => WaffleNavHost.act("undo"));
+    const s0 = await state();
+    assert.deepEqual(s0.roles, ["master", "linked", "linked"]);
+
+    // An override made by a hinted edit (the Properties panel) goes with its undo.
+    await page.evaluate(() => { const H = WaffleNavHost, it = H.doc().items.find(i => i.ref === "R1_CH2"); H.edit(() => { it.value = "99k"; }, "Value", [it]); });
+    assert.deepEqual((await state()).overrides, [0, 1, 0]);
+    await undo();
+    assert.deepEqual((await state()).overrides, [0, 0, 0], "undo takes the override back");
+
+    // Adding inside a linked channel unlinks it; undo links it again.
+    await page.evaluate(() => {
+      const H = WaffleNavHost, d = H.doc(), f = d.items.find(i => i.id === d.channelGroups[0].channels[1].frameId);
+      const part = {...JSON.parse(JSON.stringify(d.items.find(i => i.ref === "R1_CH2"))), id: Waffle.id(), ref: "R99", x: f.x + f.w / 2, y: f.y + f.h / 2};
+      delete part.channel; delete part.channelGroup; delete part.sourceLink;
+      H.edit(() => { d.items.push(part); }, "Add", [part]);
+    });
+    assert.deepEqual((await state()).roles, ["master", "unlinked", "linked"]);
+    await undo();
+    assert.deepEqual((await state()).roles, s0.roles, "undo relinks the channel");
+
+    // Deleting a Master part removes its copies; undo brings back the parts and their membership.
+    await page.evaluate(() => { const H = WaffleNavHost; H.select([H.doc().items.find(i => i.ref === "R1_CH1").id]); H.act("delete"); });
+    assert.deepEqual((await state()).R1, [null, null, null]);
+    await undo();
+    assert.deepEqual((await state()).members, s0.members, "undo restores every channel's members");
+    await page.evaluate(() => { const H = WaffleNavHost, it = H.doc().items.find(i => i.ref === "R1_CH1"); H.edit(() => { it.value = "47k"; }, "Value", [it]); });
+    assert.deepEqual((await state()).R1, ["47k", "47k", "47k"], "the restored copies follow Master again");
+    await undo();
+
+    // Moving the Master frame with its contents keeps the channels where they are; undo restores the offsets.
+    await page.evaluate(() => {
+      const H = WaffleNavHost, g = H.doc().channelGroups[0], ids = new Set([g.channels[0].frameId, ...Object.values(g.channels[0].members)]);
+      const moved = H.doc().items.filter(i => ids.has(i.id));
+      H.edit(() => { for (const i of moved) Waffle.moveItem(i, 10.16, 0); }, "Nudge", () => moved);
+    });
+    assert.notDeepEqual((await state()).dx, s0.dx);
+    await undo();
+    assert.deepEqual((await state()).dx, s0.dx, "undo restores the channel offsets");
+
+    // Dragging a linked part adds a rubber-band stub: the channel stays linked with the move as an override.
+    await page.evaluate(() => WaffleNavHost.act("fit"));
+    await page.waitForTimeout(300);
+    const drag = await page.evaluate(() => {
+      const H = WaffleNavHost, it = H.doc().items.find(i => i.ref === "C1_CH3"), b = Waffle.bounds(Waffle.itemPoints(it, H.defs().get(it.def), "schematic"));
+      const w = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], r = H.canvas().getBoundingClientRect(), a = H.view().worldToScreen(w), z = H.view().worldToScreen([w[0], w[1] + 5.08]);
+      H.setTool("select"); H.select([it.id]);
+      return {a: [r.left + a[0], r.top + a[1]], b: [r.left + z[0], r.top + z[1]]};
+    });
+    await page.mouse.move(...drag.a);
+    await page.mouse.down();
+    for (let k = 1; k <= 8; k++) await page.mouse.move(drag.a[0], drag.a[1] + (drag.b[1] - drag.a[1]) * k / 8);
+    await page.mouse.up();
+    const dragged = await state();
+    assert.equal(dragged.n, s0.n + 1, "the drag added a stub wire");
+    assert.deepEqual(dragged.roles, s0.roles, "the stub does not unlink the channel");
+    assert.ok(dragged.overrides[2] > 0, "the move is an override");
+    await undo();
+    const undragged = await state();
+    assert.deepEqual([undragged.n, undragged.overrides], [s0.n, [0, 0, 0]], "one undo takes back the drag, the stub and the override");
+
+    // Pasting into a linked channel unlinks it, and the message stays after the paste's own.
+    await page.evaluate(() => { const H = WaffleNavHost; H.select([H.doc().items.find(i => i.ref === "J1_CH1").id]); H.act("copy"); H.act("paste"); });
+    const at = await page.evaluate(() => {
+      const H = WaffleNavHost, d = H.doc(), f = d.items.find(i => i.id === d.channelGroups[0].channels[1].frameId), r = H.canvas().getBoundingClientRect(), q = H.view().worldToScreen([f.x + f.w - 12, f.y + 6]);
+      return [r.left + q[0], r.top + q[1]];
+    });
+    await page.mouse.move(at[0] - 5, at[1]);
+    await page.mouse.move(...at);
+    await page.mouse.click(...at);
+    await page.waitForFunction(() => /CH2 unlinked/.test(document.getElementById("status").textContent));
+    await undo();
+
+    // "Unlink and delete here" with the Master's part and a linked channel's part.
+    await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.select(["R1_CH1", "R2_CH2"].map(r => d.items.find(i => i.ref === r).id)); H.act("delete"); });
+    await page.locator("dialog[open] button", {hasText: "Unlink and delete here"}).click();
+    await page.locator("dialog[open]").waitFor({state: "hidden"});
+    const guarded = await state();
+    assert.deepEqual(guarded.roles, ["master", "unlinked", "linked"]);
+    assert.equal(guarded.R1[2], null, "the linked channel loses the Master's deleted part too");
+    assert.deepEqual(errors, [], "no page errors: " + errors.join("; "));
+  } finally {
+    await page.close();
   }
 }
 

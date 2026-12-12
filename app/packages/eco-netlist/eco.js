@@ -562,7 +562,7 @@ globalThis.WaffleECO = (() => {
       const want=c.inlineChannel;
       if(want)groupInto(matchedInline,want.channel.id,bp.id);
       if(want?bp.channel!==want.channel.id||bp.channelGroup!==want.group.id:bp.channelGroup&&!c.channel)
-        add({...t,action:"channel",id:changeId("channel",bp.id),object:c.ref,before:cx.inline.get(bp.channel)?.channel.label||bp.channel||"",
+        add({...t,action:"channel",id:changeId("channel",bp.id),object:c.ref,before:bp.channel?cx.inline.get(bp.channel)?.channel.label||(bp.channelGroup?"(removed channel)":bp.channel):"",
           after:want?.channel.label||"",channel:want?.channel.id||"",channelGroup:want?.group.id||""});
       if(c.ref!==bp.ref)add({...t,action:"ref",id:changeId("ref",bp.id),object:bp.ref,before:bp.ref,after:c.ref});
       if(c.value!==(bp.value??""))add({...t,action:"value",id:changeId("value",bp.id),object:c.ref,before:bp.value??"",after:c.value});
@@ -636,6 +636,9 @@ globalThis.WaffleECO = (() => {
     directives(cx,add);
     // An inline channel's room outlives its channel until removed by hand, as mc-sync reports for Repeat sheets.
     for(const r of globalThis.WaffleMultichannel?.staleRooms?.(cx.project,board)||[])issues.add("Room "+r.name+" belongs to a channel that is no longer in the schematic.");
+    // A sheet's room from before the sheet became inline channels still lists footprints that now have their channel's room.
+    const inlineParts=new Set([...matchedInline.values()].flat());
+    for(const r of board.rooms||[])if(!r.channel&&r.members?.some(id=>inlineParts.has(id)))issues.add("Room "+r.name+" holds footprints of inline channels, which have their own rooms now. Delete it or remove them from it.");
     if(opts.rooms){
       const byId=new Map(fresh.map(f=>[f.change.id,f.change]));
       // An inline channel's room is found by its channel ID, so a channel that returns keeps its room.

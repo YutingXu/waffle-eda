@@ -868,6 +868,58 @@ if (integrated) {
     eco(h.p, h.board);
     assert.deepEqual(RM.list(h.board).map(r => r.name), ["CH1", "CH2", "CH3", "CH4", "Top CH1", "Top CH2"], "Repeat sheet rooms keep their names");
   }
+  {
+    // Board-led designators (PCB Annotate, Update Schematic from PCB) stay on the channel copies: the
+    // settle in the same edit keeps them as overrides, so the next ECO has nothing to rename back.
+    const chRefs = d => parts(d).filter(x => x.channelGroup).map(x => x.ref).sort().join();
+    for (const mode of ["suffix", "index", "sequence"]) {
+      const p = WaffleParts.example(), sch = p.documents[0], board = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+      board.items = []; board.rooms = [];
+      C.applyPlan(p, sch, C.buildPlan(p, sch, defs, parts(sch).slice(0, 2).map(i => i.id), {count:2, prefix:"CH", designatorMode:mode}));
+      eco(p, board);
+      C.prepareSettle(sch);
+      WafflePCBAnnotate.preparePCB(p, WafflePCBAnnotate.planPCB(p, board.id, {action:"annotate", startIndex:1}), {}).execute();
+      C.settle(p, sch, defs);
+      assert.equal(chRefs(sch), chRefs(board), mode + ": the schematic keeps the board's designators");
+      assert.deepEqual(E.plan(p, {board:board.id}).changes.filter(c => c.action === "ref"), [], mode + ": nothing to rename back");
+    }
+    const {p, sch, board, defs} = inline(2);
+    eco(p, board);
+    const bp = r => parts(board).find(x => x.ref === r);
+    bp("R1_CH1").ref = "R50"; bp("R1_CH2").ref = "R51";
+    C.prepareSettle(sch);
+    E.execute(p, E.plan(p, {board:board.id, direction:"sch"}));
+    C.settle(p, sch, defs);
+    assert.ok(["R50", "R51"].every(r => parts(sch).some(x => x.ref === r)), "Update Schematic from PCB keeps the copy's designator");
+    assert.deepEqual(E.plan(p, {board:board.id}).changes.filter(c => c.action === "ref"), []);
+  }
+  {
+    // A sheet laid out with its plain room before it became inline channels: its parts' room is their
+    // channel's, Copy Room Formats starts from it, and ECO reports the old room. A hand-drawn room binds
+    // to an inline channel. A footprint whose group is gone names no raw channel ID.
+    const p = WaffleParts.example(), sch = p.documents[0], board = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+    board.items = []; board.rooms = [];
+    eco(p, board);
+    const plain = RM.list(board)[0];
+    C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count:2, prefix:"CH"}));
+    A.validate(p);
+    const plan = eco(p, board);
+    assert.ok([...plan.issues].some(t => t.startsWith("Room " + plain.name + " holds footprints of inline channels")), [...plan.issues].join(" | "));
+    const r1 = parts(board).find(x => x.ref === "R1_CH1"), own = RM.list(board).find(r => r.channel === r1.channel);
+    assert.ok(plain.members.includes(r1.id), "the old room still lists the footprint");
+    assert.equal(RM.roomOf(board, r1), own, "its room is its channel's");
+    assert.equal(RM.roomFor(board, {selection:[r1.id]}), own);
+    assert.equal(M.replicatePlan(p, board.id, defs, {reference:own.id}).rooms.length, 1);
+    const ch = M.inlineChannels(p)[1];
+    const hand = RM.add(board, {points:[[0, 0], [5, 0], [5, 5], [0, 5]], name:"Hand", channel:ch.channel.id, project:p});
+    assert.deepEqual([hand.channel, hand.channelGroup, hand.sheet], [ch.channel.id, ch.group.id, sch.id]);
+    assert.equal(RM.members(board, hand).length, 7, "a hand-drawn room bound to an inline channel holds its footprints");
+    assert.throws(() => RM.add(board, {points:[[0, 0], [5, 0], [5, 5]], channel:"nope", project:p}), /no channel nope/);
+    sch.channelGroups = []; for (const i of parts(sch)) {delete i.channel; delete i.channelGroup; delete i.sourceLink;}
+    A.validate(p);
+    const left = E.plan(p, {board:board.id}).changes.filter(c => c.action === "channel");
+    assert.ok(left.length && left.every(c => c.before === "(removed channel)"), left.map(c => c.before).join());
+  }
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
