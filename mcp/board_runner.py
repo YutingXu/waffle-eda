@@ -10,6 +10,7 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import struct
@@ -785,6 +786,8 @@ def _safe_path_dirs(raw_path=None):
         cleaned = entry.strip()
         if os.name == "nt":
             cleaned = cleaned.strip('"')
+            if not cleaned or not os.path.splitdrive(cleaned)[0]:
+                continue
         if cleaned and os.path.isabs(cleaned):
             dirs.append(cleaned)
     return dirs
@@ -800,8 +803,9 @@ def safe_which(name):
     if not dirs:
         return None
     if os.name == "nt":
-        pathext = [ext for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if ext]
-        names = [name] if Path(name).suffix else [name + ext for ext in pathext] + [name]
+        pathext = [ext for ext in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if ext]
+        has_ext = any(name.lower().endswith(ext.lower()) for ext in pathext)
+        names = [name] if has_ext else [name + ext for ext in pathext]
         for folder in dirs:
             for candidate in names:
                 path = os.path.join(folder, candidate)
@@ -1260,10 +1264,11 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
 
 def _node_permission_flag(version_text):
     """Return Node's permission flag for version_text (--permission landed in 22.13.0 and 23.5.0)."""
-    parts = version_text.strip().lstrip("v").split(".")
-    major = int(parts[0])
-    minor = int(parts[1]) if len(parts) > 1 else 0
-    if major >= 24 or (major == 23 and minor >= 5) or (major == 22 and minor >= 13):
+    match = re.match(r"^v?(\d+)(?:\.(\d+))?", version_text.strip())
+    if not match:
+        return None
+    major, minor = int(match.group(1)), int(match.group(2) or 0)
+    if (major, minor) >= (23, 5) or (major == 22 and minor >= 13):
         return "--permission"
     if major >= 20:
         return "--experimental-permission"
@@ -1275,7 +1280,7 @@ def _node_version(node):
     try:
         return subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10,
                               creationflags=_NO_WINDOW).stdout.strip()
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError):
         return None
 
 

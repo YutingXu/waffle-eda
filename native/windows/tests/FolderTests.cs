@@ -366,9 +366,10 @@ namespace Waffle.Windows.Tests
             using (var input = new StringReader("{\"op\":\"recover\"}\n"))
             using (var output = new StringWriter { NewLine = "\n" })
             {
-                Check(FolderMcp.Run(fs, missingManifest, input, output) == 0, "FolderMcp accepts un-installed first-save manifest path");
+                // Pass lower-cased manifest name to verify FolderMcp adopts the journal's exact casing before recovery.
+                Check(FolderMcp.Run(fs, Path.Combine(recoverRoot, ManifestName.ToLowerInvariant()), input, output) == 0, "FolderMcp accepts un-installed first-save manifest path regardless of case");
                 var lines = output.ToString().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                Check(lines.Length == 2 && Equals(((Map)Json.Parse(lines[0]))["manifest"], ManifestName) && File.Exists(missingManifest), "FolderMcp recovers first-save manifest");
+                Check(lines.Length == 2 && Equals(((Map)Json.Parse(lines[0]))["manifest"], ManifestName) && File.Exists(missingManifest), "FolderMcp recovers first-save manifest with exact journal basename");
             }
 
             // Non-ASCII manifest round-trips as UTF-8 without BOM and LF line endings, and a broken stdout pipe exits cleanly.

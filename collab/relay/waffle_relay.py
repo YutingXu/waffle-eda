@@ -429,7 +429,7 @@ class Relay:
         hosts = {}
         if self.hosts_file:
             try:
-                for line in Path(self.hosts_file).read_text(encoding="utf-8").splitlines():
+                for line in Path(self.hosts_file).read_text().splitlines():
                     parts = line.split(None, 1)
                     if parts and HEX64.match(parts[0]):
                         hosts[parts[0]] = parts[1].strip() if len(parts) > 1 else ""
@@ -838,10 +838,6 @@ def read_secret(path):
 
 
 def main(argv=None):
-    for name in ("stdout", "stderr"):
-        stream = getattr(sys, name, None)
-        if stream is not None and hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Waffle collaboration relay: signalling, fallback relaying and TURN credentials.")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 for the local network)")
     parser.add_argument("--port", type=int, default=8765)

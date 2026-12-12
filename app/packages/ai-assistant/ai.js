@@ -70,11 +70,11 @@ globalThis.WaffleAI=(()=>{
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how
   // to add it. Waffle never edits another app's files: it copies the text and says where it goes.
   const quotePosix=a=>/^[\w@%+=:,./-]+$/.test(a)?a:"'"+String(a).replace(/'/g,"'\\''")+"'";
-  const quoteWin=a=>/^[\w@+=:,./\\-]+$/.test(a)?a:'"'+String(a).replace(/(\\*)"/g,'$1$1\\"').replace(/(\\+)$/,'$1$1')+'"';
+  const quoteWin=a=>/^[\w:./\\-]+$/.test(a)?a:'"'+String(a).replace(/(\\*)"/g,'$1$1\\"').replace(/(\\+)$/,'$1$1')+'"';
   const pythonFor=os=>os==="windows"?"python":"python3";
-  const quoteFor=os=>os==="windows"?quoteWin:quotePosix;
+  const placeholderFor=os=>os==="windows"?"C:\\path\\to\\Design.waffle":"/absolute/path/to/Design.waffle";
   const fileUrlPath=url=>{let p=decodeURIComponent(new URL("../mcp/server.py",url).pathname);return /^\/[A-Za-z]:\//.test(p)?p.slice(1).replace(/\//g,"\\"):p;};
-  const validProjectPath=p=>/^(?:\/|[A-Za-z]:[\\/]|\\\\)[^\0\r\n]+$/.test(p);
+  const validProjectPath=p=>/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/\0\r\n]+[\\/])[^\0\r\n]+$/.test(p);
   function platform(){const p=(globalThis.navigator?.platform||"")+" "+(globalThis.navigator?.userAgent||"");return /Mac/i.test(p)?"mac":/Win/i.test(p)?"windows":"linux";}
   const serverArgs=(script,path,access,workspaceRoot="")=>{
     const args=[script];
@@ -124,14 +124,15 @@ globalThis.WaffleAI=(()=>{
     };
   }
   function clients({serverPath,projectPath,workspaceRoot="",os=platform(),access="proposal"}){
-    const cmd=pythonFor(os),quote=quoteFor(os),placeholder=os==="windows"?"C:\\path\\to\\Design.waffle":"/absolute/path/to/Design.waffle";
-    const project=projectPath||(workspaceRoot?"":placeholder);
+    const win=os==="windows",cmd=pythonFor(os),quote=win?quoteWin:quotePosix;
+    const project=projectPath||(workspaceRoot?"":placeholderFor(os));
     const args=serverArgs(serverPath,project,access,workspaceRoot);
     const entry={command:cmd,args},json=o=>JSON.stringify(o,null,2),mcp={mcpServers:{"waffle-eda":entry}};
     const desktop={mac:"~/Library/Application Support/Claude/claude_desktop_config.json",windows:"%APPDATA%\\Claude\\claude_desktop_config.json",linux:"~/.config/Claude/claude_desktop_config.json"}[os];
-    const cursorFile=os==="windows"?"%USERPROFILE%\\.cursor\\mcp.json (all projects) or .cursor\\mcp.json in the project folder":"~/.cursor/mcp.json (all projects) or .cursor/mcp.json in the project folder";
-    const codexFile=os==="windows"?"%USERPROFILE%\\.codex\\config.toml":"~/.codex/config.toml";
-    const folder=projectPath?(projectPath.replace(/[\\/][^\\/]*$/,"")||(os==="windows"?projectPath.slice(0,3):"/")).replace(/^([A-Za-z]:)$/,"$1\\"):"<project folder>";
+    const cursorGlobal=win?"%USERPROFILE%\\.cursor\\mcp.json":"~/.cursor/mcp.json";
+    const cursorFile=cursorGlobal+(win?" (all projects) or .cursor\\mcp.json in the project folder":" (all projects) or .cursor/mcp.json in the project folder");
+    const codexFile=win?"%USERPROFILE%\\.codex\\config.toml":"~/.codex/config.toml";
+    const folder=projectPath?projectPath.replace(/[\\/][^\\/]*$/,"").replace(/^([A-Za-z]:)$/,"$1\\")||"/":"<project folder>";
     return [
       {id:"claude-desktop",name:"Claude Desktop",file:desktop,text:json(mcp),
         steps:["In Claude Desktop open Settings › Developer › Edit Config (it opens "+desktop+").","Add the \"waffle-eda\" entry under \"mcpServers\", keeping any servers already there, and save.","Quit and reopen Claude Desktop."],
@@ -140,7 +141,7 @@ globalThis.WaffleAI=(()=>{
         steps:["Run this command in a terminal. It adds Waffle EDA for you in the current folder.","To share it with everyone working on the project, add --scope project: Claude Code then writes .mcp.json in that folder.","Check with: claude mcp list"],
         alternate:{label:".mcp.json",text:json(mcp)}},
       {id:"cursor",name:"Cursor",file:cursorFile,text:json(mcp),
-        steps:["Open Cursor Settings › MCP › Add new global MCP server (it opens "+(os==="windows"?"%USERPROFILE%\\.cursor\\mcp.json":"~/.cursor/mcp.json")+").","Add the \"waffle-eda\" entry under \"mcpServers\" and save. Cursor reloads it."]},
+        steps:["Open Cursor Settings › MCP › Add new global MCP server (it opens "+cursorGlobal+").","Add the \"waffle-eda\" entry under \"mcpServers\" and save. Cursor reloads it."]},
       {id:"vscode",name:"VS Code",file:".vscode/mcp.json in the workspace folder",text:json({servers:{"waffle-eda":{type:"stdio",...entry}}}),
         steps:["Create or open .vscode/mcp.json in the workspace (or run MCP: Add Server… from the Command Palette).","Add the \"waffle-eda\" entry under \"servers\" and save, then start it from the file's Start button.","Use it from Copilot Chat in Agent mode."]},
       {id:"codex",name:"OpenAI Codex",file:codexFile,text:"[mcp_servers.waffle-eda]\ncommand = "+JSON.stringify(cmd)+"\nargs = ["+args.map(a=>JSON.stringify(a)).join(", ")+"]\n",
@@ -169,7 +170,7 @@ globalThis.WaffleAI=(()=>{
     const close=button("Close",()=>dlg.close());msg.setAttribute("role","alert");content.append(body,msg);dlg.append(title,content,footer);
     dlg.onclose=()=>dlg.remove();
     body.append(mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here.","ui-settings-note"));
-    const os=platform(),cmd=pythonFor(os),placeholder=os==="windows"?"C:\\path\\to\\Design.waffle":"/absolute/path/to/Design.waffle";
+    const os=platform(),cmd=pythonFor(os),placeholder=placeholderFor(os);
     let pythonScript=os==="windows"?"C:\\path\\to\\Waffle\\mcp\\server.py":"/absolute/path/to/Waffle/mcp/server.py";
     if(globalThis.location?.protocol==="file:"){try{pythonScript=fileUrlPath(location.href);}catch{}}
     pythonScript=globalThis.WaffleHost?.mcpServerPath||pythonScript;

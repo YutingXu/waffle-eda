@@ -271,6 +271,8 @@ const done = (async () => {
   }
   assert.match(WaffleAI.clients({serverPath: "/s.py", projectPath: "/a/it's.waffle", os: "mac"})[1].text, /'\/a\/it'\\''s\.waffle'$/, "shell quoting");
   assert.match(WaffleAI.clients({serverPath: "C:\\s.py", projectPath: "C:\\Users\\O'Brien\\My %Board%\\b.waffle", os: "windows"})[1].text, /"C:\\Users\\O'Brien\\My %Board%\\b\.waffle"$/, "Windows quoting wraps spaces and %");
+  assert.match(WaffleAI.clients({serverPath: "C:\\s.py", projectPath: "C:\\a,b=c\\@board.waffle", os: "windows"})[1].text, /"C:\\a,b=c\\@board\.waffle"$/, "Windows quoting wraps comma, equals, and @");
+  assert.match(WaffleAI.clients({serverPath: "C:\\s.py", projectPath: "C:\\board.waffle", os: "windows"})[1].file, /in C:\\\)$/, "Windows drive-root folder keeps trailing backslash");
 
   // ================================================================ the extension in the host
   // Binary-safe JSON across the realm boundary (the host streams response bodies as ArrayBuffers).

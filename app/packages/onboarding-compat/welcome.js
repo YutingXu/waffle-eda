@@ -509,9 +509,9 @@ globalThis.WaffleWelcome = (() => {
     const win = isWin(), cmd = win ? "python" : "python3";
     const server = mcpPath(), project = G.WaffleHost?.projectPath || (win ? "C:\\path\\to\\Design.waffle" : "/absolute/path/to/Design.waffle");
     const q = win
-      ? a => (/^[\w@+=:,./\\-]+$/.test(a) ? a : '"' + String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"')
+      ? a => (/^[\w:./\\-]+$/.test(a) ? a : '"' + String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"')
       : a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");
-    const args = [server, "--project", project, "--read-only"];
+    const args = [server, "--project", project];
     const texts = {cli: "claude mcp add waffle-eda -- " + [cmd, ...args].map(q).join(" "),
       json: JSON.stringify({mcpServers: {"waffle-eda": {command: cmd, args}}}, null, 2)};
     b.append(el("p", "wl-text", "Waffle includes an MCP server, so an AI client (Claude, Cursor, VS Code, Codex…) can read a saved project, check it and propose edits that you review here before anything changes."));

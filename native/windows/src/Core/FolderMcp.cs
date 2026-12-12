@@ -40,9 +40,18 @@ namespace Waffle.Windows
                 if (!p.Detect() && !directory)
                 {
                     // A committed first save may not have installed its manifest on disk yet; accept it when
-                    // the active journal descriptor selects this exact manifest so recovery can run.
-                    if (File.Exists(path) || !string.Equals(FolderProject.SelectedManifest(fs, root), name, StringComparison.OrdinalIgnoreCase))
+                    // the active journal descriptor selects this exact manifest (matching case-insensitively on
+                    // Windows, then adopting the journal's exact basename so ordinal recovery checks match).
+                    if (File.Exists(path)) throw FolderFormat.Invalid("selected manifest");
+                    string selected = FolderProject.SelectedManifest(fs, root);
+                    if (!string.Equals(selected, name, StringComparison.OrdinalIgnoreCase))
                         throw FolderFormat.Invalid("selected manifest");
+                    if (!string.Equals(selected, name, StringComparison.Ordinal))
+                    {
+                        p.Dispose();
+                        name = selected;
+                        p = new FolderProject(fs, root, name);
+                    }
                 }
                 if (!Reply(output, new Map { ["manifest"] = name })) return 0;
                 for (string line; (line = Line(input)) != null;)

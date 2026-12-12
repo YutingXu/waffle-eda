@@ -540,10 +540,8 @@ def command(op, arg):
 if __name__=="__main__":
     # Native hosts run Python in isolated mode. Only the installed program directory supplies
     # our companion and the existing Git policy module; the selected project is always data.
-    for _name, _err in (("stdout", "strict"), ("stderr", "replace")):
-        _stream = getattr(sys, _name, None)
-        if _stream is not None and hasattr(_stream, "reconfigure"):
-            _stream.reconfigure(encoding="utf-8", errors=_err)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     try:
         value=json.loads(sys.stdin.buffer.read().decode("utf-8"))

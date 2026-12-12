@@ -148,7 +148,9 @@ def _safe_path_dirs(raw_path=None):
         cleaned = entry.strip()
         if os.name == "nt":
             cleaned = cleaned.strip('"')
-        if cleaned and cleaned != "." and os.path.isabs(cleaned):
+            if not cleaned or not os.path.splitdrive(cleaned)[0]:
+                continue
+        if cleaned and os.path.isabs(cleaned):
             dirs.append(cleaned)
     return dirs
 
@@ -157,8 +159,9 @@ def _safe_which(name, folders):
     if not folders:
         return None
     if os.name == "nt":
-        pathext = [ext for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if ext]
-        names = [name] if Path(name).suffix else [name + ext for ext in pathext] + [name]
+        pathext = [ext for ext in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if ext]
+        has_ext = any(name.lower().endswith(ext.lower()) for ext in pathext)
+        names = [name] if has_ext else [name + ext for ext in pathext]
         for folder in folders:
             for candidate in names:
                 path = os.path.join(folder, candidate)
@@ -256,10 +259,10 @@ class ProjectHistory:
                         OutsideWorktree("The saved project is outside a Git worktree."), cwd=project.parent)
         # The worktree flag separates the optional object ID even when the root contains newlines.
         root, _, field = data.rstrip(b"\r\n").rpartition(b"\n")
-        root = root.rstrip(b"\r")
         head = field if OBJECT_ID.fullmatch(field) else None
         if head is not None:
-            root, _, field = root.rpartition(b"\n")
+            root, _, field = root.removesuffix(b"\r").rpartition(b"\n")
+        root = root.removesuffix(b"\r")
         if not root or field not in (b"true", b"false"):
             raise BaselineError("Git returned an invalid worktree.")
         self.root = Path(os.fsdecode(root)).resolve(strict=True)
@@ -2113,10 +2116,8 @@ def read_session(project, source, output):
 def main():
     import argparse
 
-    for name, err in (("stdout", "strict"), ("stderr", "replace")):
-        stream = getattr(sys, name, None)
-        if stream is not None and hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors=err)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--project", type=Path)

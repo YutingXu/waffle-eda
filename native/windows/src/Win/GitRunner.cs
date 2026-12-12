@@ -115,6 +115,7 @@ namespace Waffle.Windows
 
         GitResult Execute(string program,IList<string> arguments,string input)
         {
+            var inputBytes = input == null ? null : Utf8.GetBytes(input);
             using (var child = Process.Start(StartInfo(program, arguments)))
             {
                 var errors = child.StandardError.ReadToEndAsync();
@@ -128,11 +129,8 @@ namespace Waffle.Windows
                 });
                 try
                 {
-                    if (input != null)
-                    {
-                        var bytes = Utf8.GetBytes(input);
-                        child.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
-                    }
+                    if (inputBytes != null)
+                        child.StandardInput.BaseStream.Write(inputBytes, 0, inputBytes.Length);
                 }
                 catch (IOException) { /* child exited early; WaitForExit and errors carry the failure */ }
                 finally
