@@ -12,7 +12,7 @@
 .teardrop-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:var(--s-8)}
 .teardrop-field > select{inline-size:100%;min-inline-size:0}
 .pcb-edit-overlay{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
-.status-snap[aria-pressed="true"]{color:var(--accent-text)}
+.status-snap[data-scope=pcb][aria-pressed="true"]{color:var(--accent-text)}
 .pcb-flip-badge {color:var(--accent);white-space:nowrap}
 /* Selection filter stays independent of the multi-selection kind chips; its chips are the library .ui-chip. */
 .pcb-edit-filter-section .pcb-edit-filter{display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center;padding:var(--s-4) 0 var(--s-8)}
