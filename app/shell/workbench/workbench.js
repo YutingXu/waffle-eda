@@ -337,11 +337,12 @@ globalThis.WaffleWorkbench = (() => {
   function tabEntry(doc){
     const tab=document.createElement("button"),label=document.createElement("span"),close=document.createElement("span");
     tab.type="button";tab.className="document-tab ui-document-tab ui-tab editor-chrome-tab";tab.setAttribute("role","tab");tab.setAttribute("aria-controls","canvas-stage");
-    tab.setAttribute("aria-keyshortcuts","Delete");
-    tab.setAttribute("aria-description","Use " + (globalThis.WaffleKeymap?.display("Delete",true)||"Delete") + " to close this tab.");
+    const closeKey=globalThis.WaffleKeymap?.mac?"Backspace":"Delete";
+    tab.setAttribute("aria-keyshortcuts","Delete Backspace");
+    tab.setAttribute("aria-description","Use " + (globalThis.WaffleKeymap?.display(closeKey,true)||"Delete") + " to close this tab.");
     tab.dataset.tab=doc.id;tab.draggable=true;
     close.className="document-tab-close ui-chrome-action ui-dismiss-glyph";close.setAttribute("aria-hidden","true");
-    globalThis.WaffleNavCommon?.shortcutTitle(close,"Close tab","Delete");
+    close.title="Close tab";
     const {svg,use}=documentIcon();
     tab.append(svg,label,close);wholePixels(tab,label);
     tab.onclick=event=>{
@@ -357,7 +358,7 @@ globalThis.WaffleWorkbench = (() => {
     if(!selected)return;
     const options=Array.from(tablist.querySelectorAll(':scope > [role="tab"]:not([hidden])')),at=options.indexOf(selected);
     if(at<0)return;
-    if(event.key==="Delete"){event.preventDefault();event.stopPropagation();closeDocumentTab(selected);return;}
+    if(event.key==="Delete"||event.key==="Backspace"){event.preventDefault();event.stopPropagation();closeDocumentTab(selected);return;}
     const index=event.key==="Home"?0:event.key==="End"?options.length-1:event.key==="ArrowRight"?(at+1)%options.length:event.key==="ArrowLeft"?(at-1+options.length)%options.length:-1;
     if(index<0)return;
     event.preventDefault();event.stopPropagation();const next=options[index];

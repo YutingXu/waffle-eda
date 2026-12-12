@@ -145,7 +145,7 @@ globalThis.Waffle = (() => {
     }
     const lists = {
       pcb: {mil:[1,2,5,10,20,25,50,100], mm:[.01,.025,.05,.1,.25,.5,1,2.5]},
-      schematic: {mil:[10,25,50,100], mm:[.25,.5,1,1.27,2.5,2.54]}
+      schematic: {mil:[10,50,100], mm:[.254,1.27,2.54]}
     };
     // Limits apply only to newly authored grids.
     const gridLimits = kind => ({min:kind === "pcb" ? .001 : MIL,max:1e7});
@@ -1145,6 +1145,31 @@ globalThis.Waffle = (() => {
       return cache.get(k);
     });
   }
+  // A stationary contact touched by a stretched excursion needs no keep-out stop if a
+  // stationary wire already bridges it back to the authored path.
+  function filterBridgedStops(wire, stops, localWires, seeds = []) {
+    const old = wireStretchState(wire);
+    if (!old || !localWires.length) return;
+    const onBase = [], offBase = [];
+    for (const p of stops.values()) (onWirePath(p, old.base) ? onBase : offBase).push(p);
+    for (const p of seeds) if (p && onWirePath(p, old.base)) onBase.push(p);
+    if (!onBase.length || !offBase.length) return;
+    const reached = new Map(onBase.map(p => [pointKey(p), p]));
+    const queue = [...onBase], remaining = new Set(localWires);
+    for (let i = 0; i < queue.length; i++) {
+      const q = queue[i];
+      for (const w of remaining) {
+        if (!onWirePath(q, w.points)) continue;
+        remaining.delete(w);
+        for (const v of w.points) if (!reached.has(pointKey(v))) { reached.set(pointKey(v), v); queue.push(v); }
+        for (const p of offBase) if (!reached.has(pointKey(p)) && onWirePath(p, w.points)) { reached.set(pointKey(p), p); queue.push(p); }
+        for (const w2 of remaining) for (const v2 of w2.points) if (!reached.has(pointKey(v2)) && onWirePath(v2, w.points)) {
+          reached.set(pointKey(v2), v2); queue.push(v2);
+        }
+      }
+    }
+    for (const p of offBase) if (reached.has(pointKey(p))) stops.delete(pointKey(p));
+  }
   /** @param {SchematicAttachmentOptions & {junctionCopies?: Map<string, JunctionItem>}} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
     const {query, existingOnly = false, junctionCopies} = options;
@@ -1199,12 +1224,19 @@ globalThis.Waffle = (() => {
       const add = p => {
         if (!r.ends.some(end => end && same(p, end)) && onWirePath(p, points)) stops.set(pointKey(p), p);
       };
-      for (const item of around(bounds(points))) if (item !== r.wire && stationary(item)) {
+      const box = bounds(points), ε = wireContactTolerance, localWires = [], old = wireStretchState(r.wire);
+      const overlaps = w => {
+        const b = w.points?.length >= 2 && bounds(w.points);
+        return !!b && b[2] >= box[0] - ε && b[0] <= box[2] + ε && b[3] >= box[1] - ε && b[1] <= box[3] + ε;
+      };
+      for (const item of around(box)) if (item !== r.wire && stationary(item)) {
         if (item.kind === "wire") {
+          if (old && !routed.has(item) && !isZeroLengthWire(item) && overlaps(item)) localWires.push(item);
           item.points.forEach(add);
           for (const p of points) if (onWirePath(p, item.points)) add(p);
         } else of(item).forEach(add);
       }
+      filterBridgedStops(r.wire, stops, localWires);
       r.session = wireStretch(r.wire, [...stops.values()]);
     }
     const affected = [...routed.keys(), ...dots.map(d => d.dot), ...implicits.map(w => w.wire)];
@@ -1239,7 +1271,7 @@ globalThis.Waffle = (() => {
       return structural ? null : affected;
     }, finish() {
       const collapsed = new Set();
-      for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
+      for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
       if (collapsed.size) {
         let next = 0;
         for (const item of doc.items) if (!collapsed.has(item)) doc.items[next++] = item;
@@ -1268,19 +1300,22 @@ globalThis.Waffle = (() => {
   }
   const sameGroups = (a, b) => [...a].every(([pin, first]) => (b.get(pin) ?? pin) === first) && [...b].every(([pin, first]) => (a.get(pin) ?? pin) === first);
   // Contacts of stationary objects along a wire, other than its ends, that a stretch must keep.
-  function wireTaps(items, defs, wire, moving) {
+  function wireTaps(items, defs, wire, moving, routed = null, fixedEnds = null) {
     const points = wire.points, ends = [points[0], points.at(-1)], stops = new Map(), box = bounds(points);
-    const ε = wireContactTolerance;
+    if (!box) return [];
+    const ε = wireContactTolerance, localWires = [], old = wireStretchState(wire);
     const add = p => {if (!ends.some(end => same(p, end)) && onWirePath(p, points)) stops.set(pointKey(p), p);};
     for (const o of items) {
       if (o.id === wire.id || moving.has(o.id)) continue;
       if (o.kind === "wire") {
-        const b = bounds(o.points);
+        const b = o.points?.length >= 2 && bounds(o.points);
         if (!b || b[0] > box[2] + ε || b[2] < box[0] - ε || b[1] > box[3] + ε || b[3] < box[1] - ε) continue;
+        if (old && !routed?.has(o.id) && !isZeroLengthWire(o)) localWires.push(o);
         o.points.forEach(add);
         for (const p of points) if (onWirePath(p, o.points)) add(p);
       } else if (o.kind === "part" || o.kind === "junction" || tagKinds.has(o.kind) || globalThis.WaffleSchObjects?.KINDS.has(o.kind)) terminalContacts(o, defs).forEach(add);
     }
+    filterBridgedStops(wire, stops, localWires, fixedEnds ?? ends);
     return [...stops.values()];
   }
   // avoidPinShorts keeps pin nets through a turn: leads avoid other pins, pin tags follow
@@ -1332,7 +1367,11 @@ globalThis.Waffle = (() => {
     }
     // Pin nets before the turn (copies stand for the objects they replace, unchanged so far).
     const groups = turns && (tags.length || edges?.linked || sessions.length || implicitMoves.length) ? pinGroups(doc.items, defs) : null;
-    for (const s of sessions) s.session = wireStretch(s.wire, wireTaps(doc.items, defs, s.wire, moving));
+    const routedIds = new Set(sessions.map(s => s.wire.id));
+    for (const s of sessions) {
+      const fixedEnds = [...(!s.start ? [s.old[0]] : []), ...(!s.end ? [s.old.at(-1)] : [])];
+      s.session = wireStretch(s.wire, wireTaps(doc.items, defs, s.wire, moving, routedIds, fixedEnds));
+    }
     tags.forEach(carry);
     const carried = new Set((wires || []).filter(t => tagKinds.has(t.kind) && carry(t)));
     for (const m of implicitMoves) m.wire.points = [m.to.slice(), m.to.slice()];

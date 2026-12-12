@@ -106,7 +106,7 @@ globalThis.WaffleWelcome = (() => {
   const FROM_ORDER = ["altium", "kicad", "allegro", "eagle", "new"];
   const UNITS = ["mm", "mil"];
   const PCB_GRIDS = {mm: [.05, .1, .25, .5, 1], mil: [.0254, .127, .254, .635, 1.27]};
-  const SCH_GRIDS = [.635, 1.27, 2.54];
+  const SCH_GRIDS = () => G.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54];
   const MOTIONS = ["system", "full", "reduce", "off"];
   const STEPS = [
     {id: "from", available: () => !!K()?.setPreset},
@@ -328,8 +328,13 @@ globalThis.WaffleWelcome = (() => {
       if (!list.some(([g]) => Math.abs(g - cur) < 1e-9)) list.push([cur, gridText(cur, u) + " (current)"]);
       return list.sort((a, c) => a[0] - c[0]);
     };
+    const schGrids = () => {
+      const cur = +value("units", "schGrid"), list = SCH_GRIDS().map(g => [g, fmt(g / .0254) + " mil (" + fmt(g) + " mm)"]);
+      if (cur > 0 && !list.some(([g]) => Math.abs(g - cur) < 1e-9)) list.push([cur, fmt(cur / .0254) + " mil (" + fmt(cur) + " mm) (current)"]);
+      return list.sort((a, c) => a[0] - c[0]);
+    };
     const f = el("div", "wl-fields");
-    f.append(select("units", "pcbGrid", "Board grid", grids), select("units", "schGrid", "Schematic grid", SCH_GRIDS.map(g => [g, fmt(g / .0254) + " mil (" + fmt(g) + " mm)"])));
+    f.append(select("units", "pcbGrid", "Board grid", grids), select("units", "schGrid", "Schematic grid", schGrids));
     b.append(f, el("p", "wl-note", "For new projects and sheets. Q switches the units of an open project."));
     const svgNS = "http://www.w3.org/2000/svg", s = doc.createElementNS(svgNS, "svg"), cap = el("figcaption");
     s.setAttribute("viewBox", "0 0 160 60"); s.setAttribute("class", "wl-gridpic"); s.setAttribute("aria-hidden", "true");
@@ -494,16 +499,26 @@ globalThis.WaffleWelcome = (() => {
       if (need.length) L().need(need).then(() => sync(), () => {});
     }
   }
+  function isWin() { return /Win/i.test((G.navigator?.platform || "") + " " + (G.navigator?.userAgent || "")); }
   function mcpPath() {
-    let p = "/absolute/path/to/Waffle/mcp/server.py";
-    try { if (G.location?.protocol === "file:") p = decodeURIComponent(new URL("../mcp/server.py", G.location.href).pathname); } catch {}
+    let p = isWin() ? "C:\\path\\to\\Waffle\\mcp\\server.py" : "/absolute/path/to/Waffle/mcp/server.py";
+    try {
+      if (G.location?.protocol === "file:") {
+        p = decodeURIComponent(new URL("../mcp/server.py", G.location.href).pathname);
+        if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1).replace(/\//g, "\\");
+      }
+    } catch {}
     return G.WaffleHost?.mcpServerPath || p;
   }
   function bodyAI(b) {
-    const server = mcpPath(), project = G.WaffleHost?.projectPath || "/absolute/path/to/Design.waffle";
-    const q = a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");
-    const texts = {cli: "claude mcp add waffle-eda -- " + ["python3", server, "--project", project].map(q).join(" "),
-      json: JSON.stringify({mcpServers: {"waffle-eda": {command: "python3", args: [server, "--project", project]}}}, null, 2)};
+    const win = isWin(), cmd = win ? "python" : "python3";
+    const server = mcpPath(), project = G.WaffleHost?.projectPath || (win ? "C:\\path\\to\\Design.waffle" : "/absolute/path/to/Design.waffle");
+    const q = win
+      ? a => (/^[\w:./\\-]+$/.test(a) ? a : '"' + String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"')
+      : a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");
+    const args = [server, "--project", project];
+    const texts = {cli: "claude mcp add waffle-eda -- " + [cmd, ...args].map(q).join(" "),
+      json: JSON.stringify({mcpServers: {"waffle-eda": {command: cmd, args}}}, null, 2)};
     b.append(el("p", "wl-text", "Waffle includes an MCP server, so an AI client (Claude, Cursor, VS Code, Codex…) can read a saved project, check it and propose edits that you review here before anything changes."));
     let which = "cli";
     const pre = el("pre", "wl-code"), code = el("code");

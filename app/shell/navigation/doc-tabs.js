@@ -56,31 +56,45 @@ globalThis.WaffleDocTabs = (() => {
   // (savedView). null, or a moment the journal no longer holds: unknown, so every document counts as
   // changed while the project is unsaved.
   let host = null, base = null, baseFor = null, pending = 0, pendingIdle = false, captureGen = 0;
-  const bases = new WeakMap(), U = () => globalThis.WaffleUndoStore;
+  const bases = new WeakMap(), pendingImports = new WeakMap(), U = () => globalThis.WaffleUndoStore;
   function cancelCapture() {
     if (!pending) return;
     if (pendingIdle) globalThis.WaffleIdle?.cancel?.(pending);
     else clearTimeout(pending);
     pending = 0; pendingIdle = false;
   }
-  function capture(gen = captureGen) {
+  function capture(gen = captureGen, freshImport = false) {
     pending = 0; pendingIdle = false;
     if (gen !== captureGen) return;
-    if (!host || host.folderProject?.() || host.isDirty?.()) {
-      if (baseFor !== host?.project?.()) { base = null; baseFor = null; }
+    const p = host?.project?.();
+    const allowImport = freshImport && !!p && !bases.has(p) && !!host.importSession?.() && !host.fileSession?.()?.imported?.restored;
+    if (!host || host.folderProject?.() || (host.isDirty?.() && !allowImport)) {
+      if (baseFor !== p) { base = null; baseFor = null; }
       return;
     }
-    const p = host.project(), J = U();
+    const J = U();
     if (!J?.savedMark) {
       // The journal loads with the tabs (editor-demand.js); the moment is taken when it is there.
-      globalThis.WaffleLazy?.need?.("WaffleUndoStore").then(() => { if (gen === captureGen && !pending) capture(gen); }, () => {});
+      const authRev = host.authoredRevision?.();
+      if (allowImport) pendingImports.set(p, authRev);
+      globalThis.WaffleLazy?.need?.("WaffleUndoStore").then(() => {
+        if (gen === captureGen && !pending && host?.project?.() === p && host.authoredRevision?.() === authRev) capture(gen, allowImport);
+      }, () => {});
       return;
     }
+    if (allowImport) pendingImports.delete(p);
     // (the journal records the open project; one it does not record yet starts with this state)
     const r = J.root?.();
-    const mark = r == null || r === p ? J.savedMark(p) : null;
+    const mark = (allowImport || r == null || r === p) ? J.savedMark(p) : null;
     base = mark ? {mark} : null; baseFor = base ? p : null;
     if (base) bases.set(p, base);
+  }
+  function captureImport(h = host) {
+    if (h) attach(h);
+    const p = host?.project?.();
+    if (!host || !p || bases.has(p) || host.folderProject?.() || !host.importSession?.() || host.fileSession?.()?.imported?.restored) return;
+    captureGen++; cancelCapture();
+    capture(captureGen, true);
   }
   const later = () => {
     if (pending) return;
@@ -228,9 +242,18 @@ globalThis.WaffleDocTabs = (() => {
     if (host === h) return;
     host = h;
     h.on?.("dirty", v => { captureGen++; cancelCapture(); if (!v) later(); });
-    h.on?.("replace", () => { captureGen++; cancelCapture(); const p = h.project(); base = bases.get(p) || null; baseFor = base ? p : null; if (!base && !h.isDirty?.()) later(); });
+    h.on?.("change", d => { if (d?.source !== "pours") { pendingImports.delete(h.project()); captureGen++; cancelCapture(); } });
+    h.on?.("replace", () => {
+      captureGen++; cancelCapture();
+      const p = h.project();
+      base = bases.get(p) || null; baseFor = base ? p : null;
+      if (!base && p && pendingImports.has(p)) {
+        if (h.authoredRevision?.() === pendingImports.get(p)) capture(captureGen, true);
+        else pendingImports.delete(p);
+      } else if (!base && !h.isDirty?.()) later();
+    });
     capture();
   }
   if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({pick, run, modified, kindName, capture, attach});
+  return Object.freeze({pick, run, modified, kindName, capture, captureImport, attach});
 })();

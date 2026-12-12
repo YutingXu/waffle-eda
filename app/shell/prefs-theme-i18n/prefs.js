@@ -370,7 +370,11 @@ globalThis.WafflePrefs = (() => {
     row(group(c, "General"), "schematic.singleNegation", "Single “\\” negation", "Draw \\RESET overlined without renaming the net.", {keywords: "overline active low bar backslash"});
     row(group(c, "General"), "schematic.convertSpecialStrings", "Convert special strings on canvas", "Display =Title, =Revision and sheet parameters live on the schematic.", {keywords: "special strings parameters title block"});
     const g = group(c, "New sheets");
-    row(g, "schematic.grid", "Snap grid", null, {options: [[.635, "25 mil (0.635 mm)"], [1.27, "50 mil (1.27 mm)"], [2.54, "100 mil (2.54 mm)"]]});
+    const schGrids = (globalThis.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54]).slice();
+    const curSchGrid = +get("schematic.grid");
+    if (curSchGrid > 0 && !schGrids.some(v => Math.abs(v - curSchGrid) < 1e-9)) schGrids.push(curSchGrid);
+    schGrids.sort((a, b) => a - b);
+    row(g, "schematic.grid", "Snap grid", null, {options: schGrids.map(v => [v, Math.round(v / .0254 * 100) / 100 + " mil (" + +v.toFixed(3) + " mm)"])});
     row(g, "schematic.visibleGrid", "Visible grid", null, {options: [[1.27, "50 mil (1.27 mm)"], [2.54, "100 mil (2.54 mm)"], [5.08, "200 mil (5.08 mm)"]]});
     row(g, "schematic.visibleGridStyle", "Visible grid style", null, {options: [["lines", "Lines"], ["dots", "Dots"]]});
     row(g, "schematic.electricalGridOn", "Electrical grid", "Magnetically snap to pins and wire hotspots within the capture range.");
