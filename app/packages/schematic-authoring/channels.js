@@ -2214,7 +2214,7 @@ globalThis.WaffleSchChannels = (() => {
     if (!p) return;
     picker = null;
     p.followStop?.();
-    for (const pane of HOST.panes?.() || []) pane.canvas.style.cursor = "";
+    HOST.clearCursor?.("sch-channels");
     const hits = apply && p.docId === HOST.currentId() ? (p.hits || []) : [];
     HOST.redrawOverlay?.();
     if (apply) {
@@ -2237,7 +2237,7 @@ globalThis.WaffleSchChannels = (() => {
     ensureRenderer();
     picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
     const pane = activePane();
-    if (pane) pane.canvas.style.cursor = "crosshair";
+    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
     HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
   }
