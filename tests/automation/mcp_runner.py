@@ -563,6 +563,37 @@ class ScriptSandboxTests(unittest.TestCase):
             self.assertIn("time limit", error)
             self.assertLess(elapsed, 1 + 2.5)
 
+    def test_node_permission_flag_and_safe_path_dirs(self):
+        from board_runner import _node_permission_flag, _safe_path_dirs, safe_which
+
+        self.assertIsNone(_node_permission_flag("18.20.4"))
+        self.assertIsNone(_node_permission_flag("not-a-version"))
+        self.assertEqual(_node_permission_flag("20.11.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("22.0.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("22.12.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("22.13.0"), "--permission")
+        self.assertEqual(_node_permission_flag("v22.13-rc1"), "--permission")
+        self.assertEqual(_node_permission_flag("23.4.0"), "--experimental-permission")
+        self.assertEqual(_node_permission_flag("23.5.0"), "--permission")
+        self.assertEqual(_node_permission_flag("24.0.0"), "--permission")
+        with patch.object(os, "name", "nt"), patch.object(os, "pathsep", ";"), patch.object(
+                os.path, "splitdrive", side_effect=lambda p: (p[:2], p[2:]) if len(p) >= 2 and p[1] == ":" else ("", p)), patch.object(
+                os.path, "isabs", side_effect=lambda p: p.startswith(("\\", "/")) or (len(p) >= 3 and p[1:3] in (":\\", ":/"))):
+            self.assertEqual(_safe_path_dirs('.;relative;\\DriveRel;"C:\\Program Files\\nodejs";C:\\Tools'),
+                             ["C:\\Program Files\\nodejs", "C:\\Tools"])
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            (Path(first) / "node").write_text("posix shim", encoding="utf-8")
+            (Path(second) / "node.EXE").write_text("exe", encoding="utf-8")
+            (Path(second) / "python3.12.EXE").write_text("py", encoding="utf-8")
+            fake_path = f'"{first}";{second}'
+            with patch.object(os, "name", "nt"), patch.object(os, "pathsep", ";"), patch.dict(
+                    os.environ, {"PATH": fake_path, "PATHEXT": ""}), patch.object(
+                    os.path, "splitdrive", return_value=("C:", "")), patch.object(
+                    os.path, "isabs", return_value=True):
+                # Ignores extensionless POSIX shim in `first` and resolves dotted executable via fallback PATHEXT.
+                self.assertEqual(safe_which("node"), os.path.abspath(os.path.join(second, "node.EXE")))
+                self.assertEqual(safe_which("python3.12"), os.path.abspath(os.path.join(second, "python3.12.EXE")))
+
 
 if __name__ == "__main__":
     unittest.main()

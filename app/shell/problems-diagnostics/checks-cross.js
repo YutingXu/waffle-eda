@@ -277,20 +277,40 @@ globalThis.WaffleChecksCross = (() => {
   // A document's parts by designator, read when a problem first asks for one: with no problem to
   // show, which is the usual case after an edit, the document's items are not read at all.
   const partsByRef = d => { let map = null; return () => map ??= new Map(partsOf(d).map(i => [up(i.ref), i])); };
+  function visibleSchematicBadges(d, list) {
+    if (d?.kind !== "schematic" || !list.length) return list;
+    const hidden = G.WaffleSchChannels?.hiddenIds?.(d);
+    if (!hidden?.size) return list;
+    const out = [];
+    for (const b of list) {
+      if (b._partId) {
+        if (!hidden.has(b._partId)) out.push(b);
+        continue;
+      }
+      if (b._netSpots?.length) {
+        const spot = b._netSpots.find(x => !x.id || !hidden.has(x.id));
+        if (!spot) continue;
+        out.push(spot.at === b.at ? b : {...b, at: spot.at});
+        continue;
+      }
+      out.push(b);
+    }
+    return out;
+  }
   // Badges to draw on document d: {at, count, text, problems, severity}.
   function projected(h, d) {
     const C = K(), p = h.project?.();
     if (!C || !p || !d) return [];
     if (cache.rev !== C.revision() || cache.project !== p) cache = {rev: C.revision(), project: p, byDoc: new Map()};
-    if (cache.byDoc.has(d.id)) return cache.byDoc.get(d.id);
+    if (cache.byDoc.has(d.id)) return visibleSchematicBadges(d, cache.byDoc.get(d.id));
     byIdOf = new WeakMap();
     // at: a point, or a function giving it (evaluated once per badge).
-    const badges = new Map(), add = (key, at, v, label) => {
+    const badges = new Map(), add = (key, at, v, label, meta) => {
       let b = badges.get(key);
       if (!b) {
         if (typeof at === "function") at = at();
         if (!at) return;
-        badges.set(key, b = {at, problems: [], label, severity: v.severity});
+        badges.set(key, b = {at, problems: [], label, severity: v.severity, ...meta});
       } else if (!at) return;
       b.problems.push(v);
       if ((C.SEV_RANK[v.severity] ?? 9) < (C.SEV_RANK[b.severity] ?? 9)) b.severity = v.severity;
@@ -309,7 +329,7 @@ globalThis.WaffleChecksCross = (() => {
           const it = itemsById(board).get(o.id);
           if (it?.kind !== "part") continue;
           const s = byRef().get(up(it.ref));
-          if (s) { add("part:" + s.id, () => corner(h, d, s), v, it.ref); placed = true; }
+          if (s) { add("part:" + s.id, () => corner(h, d, s), v, it.ref, {_partId: s.id}); placed = true; }
         }
         if (placed || !graph) continue;
         // Problems on a net: at the net's labels on this sheet (else its first pin).
@@ -317,7 +337,11 @@ globalThis.WaffleChecksCross = (() => {
           const g = graph.nets.find(n => n.name === net || n.names?.has?.(net));
           if (!g) continue;
           const src = g.sources?.[0]?.item, at = g.at ?? (src && Number.isFinite(src.x) ? [src.x, src.y] : g.pins?.[0]?.pin?.at);
-          add("net:" + net, at, v, net);
+          const _netSpots = [
+            ...(g.sources || []).map(x => ({id: x.item?.id || null, at: g.at ?? (Number.isFinite(x.item?.x) ? [x.item.x, x.item.y] : null)})).filter(x => x.at),
+            ...(g.pins || []).map(x => ({id: x.part?.id || x.pin?.part?.id || null, at: x.pin?.at || null})).filter(x => x.at)
+          ];
+          add("net:" + net, at, v, net, _netSpots.length ? {_netSpots} : null);
         }
       }
     } else if (d.kind === "pcb") {
@@ -341,7 +365,7 @@ globalThis.WaffleChecksCross = (() => {
       return {...b, count: b.problems.length, text: b.label + ": " + b.problems.length + " problem" + (b.problems.length === 1 ? "" : "s") + " " + where + " (" + [...new Set(b.problems.map(v => C.title(v.check)))].slice(0, 3).join(", ") + ")"};
     });
     cache.byDoc.set(d.id, list);
-    return list;
+    return visibleSchematicBadges(d, list);
   }
   // Board badges (schematic problems of a component); sheets draw theirs in sch-markers.js.
   let planFor;

@@ -993,6 +993,7 @@ declare var WaffleSaveCache: WaffleGen<"WaffleSaveCache">; // app/save-cache.js
 declare var WaffleSCH: WaffleGen<"WaffleSCH">; // app/sch-import.js
 declare var WaffleSHA256: WaffleGen<"WaffleSHA256">; // app/sha256.js
 declare var WaffleSchAppearance: WaffleGen<"WaffleSchAppearance">; // app/sch-appearance.js
+declare var WaffleSchChannels: WaffleGen<"WaffleSchChannels">; // app/packages/schematic-authoring/channels.js
 declare var WaffleSchClusters: WaffleGen<"WaffleSchClusters">; // app/packages/schematic-authoring/sch-clusters.js
 declare var WaffleSchCurves: WaffleGen<"WaffleSchCurves">; // app/packages/schematic-authoring/sch-curves.js
 declare var WaffleSchAuthor: WaffleGen<"WaffleSchAuthor">; // app/sch-author.js

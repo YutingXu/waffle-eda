@@ -125,13 +125,24 @@ globalThis.WaffleSchMarkers = (() => {
   }
   // Board problems projected onto the sheet (checks-cross.js): one badge per net or component, the
   // severity glyph drawn hollow on a stacked outline (problem-marks.js).
+  function hiddenSet(d) {
+    return d?.kind === "schematic" ? G.WaffleSchChannels?.hiddenIds?.(d) || null : null;
+  }
+  function visibleRows(d, rows) {
+    const h = hiddenSet(d);
+    if (!h?.size) return rows;
+    return rows.filter(v => {
+      const onSheet = v.objects?.filter(o => o.doc == null || o.doc === d.id) || [];
+      return !(onSheet.length && onSheet.every(o => h.has(o.id)));
+    });
+  }
   function badges(d) { try { return G.WaffleChecksCross?.projected?.(host, d) || []; } catch { return []; } }
   function drawBadges(ctx, a, list) {
     P().paintBadges(ctx, a, list, "schematic", colours());
   }
   function render(d) {
     if (d?.kind !== "schematic") return null;
-    const rows = list(d.id), proj = badges(d);
+    const rows = visibleRows(d, list(d.id)), proj = badges(d);
     if (!rows.length && !proj.length) return null;
     const own = rows.length ? overlay(d, rows) : null;
     return {overlay: (ctx, a) => { own?.(ctx, a); if (proj.length) drawBadges(ctx, a, proj); }};
@@ -140,7 +151,7 @@ globalThis.WaffleSchMarkers = (() => {
   function groupAt(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc();
     if (d?.kind !== "schematic") return null;
-    const rows = list(d.id);
+    const rows = visibleRows(d, list(d.id));
     if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = P();
     return M.pick(markerPlan(d, rows, M.paneFrame(pane, b)), x - b.left, y - b.top);

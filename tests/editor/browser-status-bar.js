@@ -153,6 +153,164 @@ async function snapGrid(page) {
   assert.equal(await state(),original.sheet);
 }
 
+async function statusBarCustomization(page) {
+  const bar = page.locator("footer.statusbar");
+  // 1. Right-click opens the Status Bar context menu with toggleable items and Customise / Reset.
+  await bar.click({button:"right", position:{x:120, y:12}});
+  const menu = page.getByRole("menu", {name:"Status Bar", exact:true});
+  await menu.waitFor();
+  assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "true");
+  assert.equal(await menu.getByRole("menuitem", {name:"Reset Status Bar", exact:true}).isDisabled(), true);
+  // Project items this project lacks are left out of the quick menu (Preferences lists every item).
+  for (const [name, sel] of [["Git Branch", ".hv-status"], ["Assembly Variant", ".variant-switch"], ["Board Revision", ".revision-chip"]]) {
+    const present = await page.evaluate(sel => [...document.querySelectorAll("footer.statusbar " + sel)].some(n => !n.hidden), sel);
+    assert.equal(await menu.getByRole("menuitemcheckbox", {name, exact:true}).count(), present ? 1 : 0, name + " is listed only when present");
+  }
+  // Hide Coordinates via context menu; #coords and its separator both hide.
+  await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).click();
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display === "none");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-coords")).display), "none");
+  assert.deepEqual(await page.evaluate(() => WafflePrefs.get("workbench.statusBar")), {version:1, hidden:["coords"]});
+
+  // 2. Open Preferences › Toolbars directly on the Status Bar tab from the context menu.
+  await bar.click({button:"right", position:{x:120, y:12}});
+  await menu.waitFor();
+  assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "false");
+  assert.equal(await menu.getByRole("menuitem", {name:"Reset Status Bar", exact:true}).isDisabled(), false);
+  await menu.getByRole("menuitem", {name:"Customise Status Bar…", exact:true}).click();
+  const statusTab = page.locator('.prf-page [role="tab"]', {hasText:"Status Bar"});
+  await statusTab.waitFor();
+  assert.equal(await statusTab.getAttribute("aria-selected"), "true");
+
+  // 3. Toggle Coordinates back on and reorder Grid & Units to first via Alt+ArrowUp and row menu.
+  const coordsSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Coordinates"]');
+  await coordsSwitch.waitFor();
+  assert.equal(await coordsSwitch.isChecked(), false);
+  await coordsSwitch.focus();
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display !== "none");
+  await page.waitForFunction(() => document.activeElement?.matches('[role="switch"][aria-label="Show Coordinates"]'));
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display === "none");
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display !== "none");
+  const gridRow = page.locator(".prf-page .ui-row", {hasText:"Grid & Units"});
+  await gridRow.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  const leftOrder = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll("footer.statusbar > :is(#coords,#status-grid-menu)")].map(n => n.id);
+    return {ids, stored:WafflePrefs.get("workbench.statusBar")?.order?.left};
+  });
+  assert.deepEqual(leftOrder.ids, ["status-grid-menu", "coords"], "reordering updates live DOM order");
+  assert.deepEqual(leftOrder.stored.slice(0, 2), ["grid", "coords"]);
+
+  // 4. Switch to Right side and hide Zoom & Fit, then Reset restores default order and clears preference.
+  await page.locator(".prf-page .ui-segment", {hasText:"Right"}).click();
+  const zoomSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Zoom & Fit"]');
+  await zoomSwitch.waitFor();
+  await zoomSwitch.click();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".view-palette")).display === "none");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-view")).display), "none");
+  await page.locator(".prf-page button", {hasText:"Reset"}).first().click();
+  await page.waitForFunction(() => (WafflePrefs.get("workbench.statusBar") ?? null) === null);
+  await page.waitForFunction(() => !!document.activeElement?.closest(".prf-page .ui-row"), null, {timeout:2000}); // Reset hands focus to the first row
+  assert.equal(await page.locator('.prf-page [role="tabpanel"]').count(), 1, "the tab strip controls a labelled tab panel");
+  assert.deepEqual(await page.evaluate(() => ({
+    coords:getComputedStyle(document.getElementById("coords")).display !== "none",
+    zoom:getComputedStyle(document.querySelector(".view-palette")).display !== "none",
+    order:[...document.querySelectorAll("footer.statusbar > :is(#coords,#status-grid-menu)")].map(n => n.id)
+  })), {coords:true, zoom:true, order:["coords", "status-grid-menu"]});
+  await page.keyboard.press("Escape");
+
+  // 5. Shift+F10 on a focused status-bar item opens the same menu, and Escape returns to the item.
+  await bar.locator("#status-problems").focus();
+  await page.keyboard.press("Shift+F10");
+  await menu.waitFor();
+  const [menuBox, barBox] = [await menu.boundingBox(), await bar.boundingBox()];
+  assert.ok(menuBox.y + menuBox.height <= barBox.y, "the keyboard menu opens above the bar, clear of the focused item");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state:"hidden"});
+  assert.equal(await page.evaluate(() => document.activeElement.id), "status-problems");
+  // Inside the bar's own open Grid menu the key stays with that menu.
+  await bar.locator("#status-grid-menu > summary").click();
+  const gridItem = page.locator("#status-grid-menu .menu-items [role=menuitemcheckbox], #status-grid-menu .menu-items button").first();
+  await gridItem.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.waitForTimeout(150);
+  assert.equal(await menu.count(), 0, "no Status Bar menu from inside the Grid menu");
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest("#status-grid-menu")), true, "focus stays in the Grid menu");
+  await page.keyboard.press("Escape");
+
+  // 6a. Below 1000 px the project items fold into ⋯ and no longer hold the view separator up.
+  const size = page.viewportSize();
+  await page.setViewportSize({width:900, height:size.height});
+  await page.evaluate(() => WaffleStatusBar.setVisible("problems", false));
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-view")).display), "none");
+  await page.evaluate(() => WaffleStatusBar.reset());
+  await page.setViewportSize(size);
+
+  // 6. Separators bound fixed groups: none is left over beside an empty group.
+  const seps = () => page.evaluate(() => [".status-sep-coords", ".status-sep-canvas"].map(s => getComputedStyle(document.querySelector(s)).display));
+  await page.evaluate(() => { WaffleStatusBar.setVisible("tool", false); WaffleStatusBar.setVisible("status", false); });
+  assert.deepEqual(await seps(), ["block", "none"], "no separator after Snap once the tool and message are hidden");
+  await page.evaluate(() => { WaffleStatusBar.reset(); WaffleStatusBar.setVisible("grid", false); WaffleStatusBar.setVisible("snap", false); });
+  assert.deepEqual(await seps(), ["none", "block"], "one separator between Coordinates and the tool");
+  await page.evaluate(() => WaffleStatusBar.reset());
+
+  // 7. Under a custom order the chips other modules add travel with the status message, also through Reset,
+  // a moved message keeps the items after it beside it, and focus survives the bar changing.
+  const left = () => page.evaluate(() => [...document.querySelector("footer.statusbar").children]
+    .map(n => n.dataset.sbItem || (n.matches("[data-probe]") ? "probe" : n.matches(".status-right") ? "right" : null)).filter(Boolean));
+  await page.evaluate(() => WaffleStatusBar.setOrder("left", ["status", "coords", "grid", "snap", "tool"]));
+  await page.evaluate(() => {
+    const bar = document.querySelector("footer.statusbar"), sync = document.createElement("button");
+    sync.className = "status-sync status-action"; sync.dataset.probe = ""; sync.textContent = "Sync";
+    bar.insertBefore(sync, bar.querySelector(".status-right"));
+  });
+  assert.deepEqual(await left(), ["status", "probe", "coords", "grid", "snap", "snap", "tool", "right"]);
+  assert.ok(await page.evaluate(() => document.getElementById("coords").getBoundingClientRect().left - document.querySelector("[data-probe]").getBoundingClientRect().right < 24),
+    "items after a moved status message sit beside it");
+  const focusKept = await page.evaluate(async () => {
+    const grid = document.querySelector("#status-grid-menu > summary"); grid.focus();
+    const note = document.createElement("span"); note.className = "status-drc-hover"; note.textContent = "Probe";
+    document.getElementById("status").before(note);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    note.remove();
+    return document.activeElement === grid;
+  });
+  assert.equal(focusKept, true, "the focused item keeps focus while the bar changes");
+  // A chip first created beside the moved message (the DRC hover line, Unsaved…) goes back with it on Reset.
+  await page.evaluate(() => { const chip = document.createElement("span"); chip.className = "status-drc-hover"; chip.dataset.chip = ""; chip.textContent = "Clearance"; document.getElementById("status").before(chip); });
+  await page.evaluate(() => WaffleStatusBar.reset());
+  assert.deepEqual(await left(), ["coords", "grid", "snap", "snap", "tool", "status", "probe", "right"]);
+  assert.equal(await page.evaluate(() => document.getElementById("status").previousElementSibling?.matches("[data-chip]")), true,
+    "a chip made beside the moved message returns with it");
+  await page.evaluate(() => document.querySelector("[data-chip]").remove());
+  await page.evaluate(() => document.querySelector(".status-sync[data-probe]").remove());
+}
+
+// A saved customisation shows from the first frame: hidden items never paint, and the items wait for their order.
+async function statusBarReload(page) {
+  await page.evaluate(() => { WaffleStatusBar.setVisible("coords", false); WaffleStatusBar.setOrder("left", ["coords", "snap", "grid", "tool", "status"]); });
+  await page.addInitScript(() => {
+    const frames = globalThis.__statusFrames = [];
+    const tick = () => {
+      const bar = document.querySelector("footer.statusbar"), grid = document.getElementById("status-grid-menu");
+      if (bar && grid) frames.push({coords:!!document.getElementById("coords").getClientRects().length, gridShown:getComputedStyle(grid).visibility === "visible",
+        ordered:!!(bar.querySelector(".status-snap").compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING)});
+      if (frames.length < 120) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.reload();
+  await page.waitForFunction(() => globalThis.WaffleStatusBar && __statusFrames.length > 20);
+  const frames = await page.evaluate(() => __statusFrames);
+  assert.ok(frames.length && frames.every(f => !f.coords), "a hidden item never paints after a reload");
+  assert.ok(frames.every(f => f.ordered || !f.gridShown), "no frame shows the default order");
+  assert.ok(frames.at(-1).ordered && frames.at(-1).gridShown);
+  await page.evaluate(() => WaffleStatusBar.reset());
+}
+
 module.exports = async function statusBar(browser) {
   const page = await browser.newPage({viewport:{width:1280,height:840}}), errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -203,6 +361,24 @@ module.exports = async function statusBar(browser) {
         assert.equal(await coords.textContent(), "X 20.70 mm Y 10.20 mm");
         assert.equal(await bar.locator("#grid-value").textContent(), "Grid 0.25 mm");
         assert.match(await page.locator("#inspector").textContent(), /36 × 22 mm/);
+        // Layer bar overflow fade updates when layer tabs clip horizontally and scrolls with the wheel.
+        const layerOverflow = await page.evaluate(async () => {
+          const tabs = document.getElementById("layer-tabs");
+          if (!tabs || tabs.scrollWidth <= tabs.clientWidth) return {clipped:false};
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const initial = tabs.dataset.overflow || "";
+          tabs.dispatchEvent(new WheelEvent("wheel", {deltaY:40, cancelable:true}));
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const scrolled = tabs.scrollLeft;
+          const after = tabs.dataset.overflow || "";
+          tabs.scrollLeft = 0;
+          return {clipped:true, initial, scrolled, after};
+        });
+        if (layerOverflow.clipped) {
+          assert.equal(layerOverflow.initial, "end", "clipped layer bar fades at the end edge");
+          assert.ok(layerOverflow.scrolled > 0, "vertical wheel scrolls overflowing layer tabs horizontally");
+          assert.ok(layerOverflow.after.includes("start"), "scrolled layer bar fades at the start edge");
+        }
       }
       const position = () => coords.evaluate(node => ({
         text:node.textContent, numeric:getComputedStyle(node).fontVariantNumeric,
@@ -251,7 +427,7 @@ module.exports = async function statusBar(browser) {
       assert.equal(await grid.evaluate(n => document.activeElement === n),true);
 
       const snap = bar.locator(".status-snap:visible");
-      const dot = () => snap.evaluate(n => getComputedStyle(n,"::before").backgroundColor);
+      const dot = () => snap.locator(".status-snap-dot").evaluate(n => getComputedStyle(n).backgroundColor);
       if (kind === "pcb") {
         const oldSnap = await snap.getAttribute("aria-pressed"), oldDot = await dot();
         await snap.click();
@@ -271,17 +447,33 @@ module.exports = async function statusBar(browser) {
         await dialog.waitFor({state:"hidden"});
       }
       const zoom = bar.locator("#zoom-value"), initial = await zoom.textContent();
+      // The visible percentage is the zoom button's accessible name.
+      assert.equal(await bar.getByRole("button",{name:initial,exact:true}).evaluate(n => n.id), "zoom-value");
       const zoomIn = bar.getByRole("button",{name:"Zoom in",exact:true}), zoomOut = bar.getByRole("button",{name:"Zoom out",exact:true});
       for (const control of [zoomIn,zoomOut]) {
         const {width,height,x,y} = await control.boundingBox();
-        assert.deepEqual([width,height],[24,24]);
+        assert.deepEqual([width,height],[20,20]);
         assert.ok(Number.isInteger(x) && Number.isInteger(y), "zoom targets sit on whole pixels");
         assert.equal(await control.locator("svg").getAttribute("aria-hidden"), "true");
+        // A 20 px face with the chrome control radius; its target is the bar's full 24 px height (WCAG 2.5.8).
+        assert.deepEqual(await control.evaluate(n => {
+          const r = n.getBoundingClientRect(), b = n.closest(".statusbar").getBoundingClientRect(), x = r.left + r.width / 2;
+          return {radius:getComputedStyle(n).borderRadius, bar:b.height, top:document.elementFromPoint(x, b.top) === n, bottom:document.elementFromPoint(x, b.bottom - 1) === n,
+            above:document.elementFromPoint(x, b.top - 1) === n};
+        }), {radius:"6px", bar:24, top:true, bottom:true, above:false});
       }
       await zoomIn.click();
       await page.waitForFunction(old => document.getElementById("zoom-value").textContent !== old, initial);
       await zoomOut.press("Enter");
       await page.waitForFunction(old => document.getElementById("zoom-value").textContent === old, initial);
+      await zoom.click();
+      const zoomMenu = page.getByRole("menu",{name:"Zoom level",exact:true});
+      await zoomMenu.waitFor();
+      await page.waitForFunction(() => !document.querySelector(".nav-menu")?.getAnimations().length);
+      const menuBox = await zoomMenu.boundingBox();
+      assert.ok(menuBox.y + menuBox.height <= (await bar.boundingBox()).y, "the zoom preset menu clears the bar's top edge");
+      await zoomMenu.getByRole("menuitemradio",{name:"100% (Actual Size)",exact:true}).click();
+      await page.waitForFunction(() => document.getElementById("zoom-value").textContent === "100%");
       await bar.getByRole("button",{name:"Fit design",exact:true}).press("Enter");
       const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open Board Revisions/});
       const variantId = await page.evaluate(() => {
@@ -300,6 +492,25 @@ module.exports = async function statusBar(browser) {
       assert.equal(await variant.locator("option:checked").textContent(), "Bench");
       await revision.waitFor();
       assert.equal(await revision.textContent(), "Rev A · Draft");
+      // Every visible text run in the status bar shares one optical horizontal line (within 0.25 px).
+      const alignment = await bar.evaluate(node => {
+        const mids = [];
+        for (const el of node.querySelectorAll("*")) {
+          if (el.closest(".menu-items") || el.classList.contains("visually-hidden")) continue;
+          const r = el.getBoundingClientRect();
+          if (!r.width || !r.height) continue;
+          for (const child of el.childNodes) {
+            if (child.nodeType !== 3 || !child.textContent.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(child);
+            const tr = range.getBoundingClientRect();
+            if (tr.width && tr.height) mids.push({text:child.textContent.trim(), mid:(tr.top + tr.bottom) / 2});
+          }
+        }
+        return {mids, spread:Math.max(...mids.map(m => m.mid)) - Math.min(...mids.map(m => m.mid))};
+      });
+      assert.ok(alignment.mids.length >= 9, "measured status bar text runs");
+      assert.ok(alignment.spread <= 0.25, "all status bar text runs share one baseline " + JSON.stringify(alignment));
       await page.evaluate(() => {
         const h = WaffleNavHost;
         h.edit(() => {
@@ -395,9 +606,11 @@ module.exports = async function statusBar(browser) {
     assert.equal(parseInt(await problems.textContent(),10), await page.evaluate(() => WaffleMessages.problems().length));
     await problems.click();
     await page.waitForFunction(() => !WaffleMessages.isOpen());
+    await statusBarCustomization(page);
     await checkRenderedMarkers(page);
+    await statusBarReload(page);
     assert.deepEqual(errors, []);
-    console.log("PASS spaced units and fixed coordinates, Grid and 24px zoom controls, conditional project status, and live Problems states");
+    console.log("PASS spaced units and fixed coordinates, Grid and 20px zoom controls, status bar customisation, conditional project status, and live Problems states");
   } finally { await page.close(); }
 };
 

@@ -922,6 +922,7 @@ async function main(){
   async function editorInterfaceChecks(){
     await require("./schematic/browser-sch-fields.js")(browser);
     await require("./schematic/browser-part-links.js")(browser);
+    await require("./schematic/browser-channels.js")(browser);
     await require("./notebook/browser-infinite-frames.js")(browser);
     await require("./pcb/browser-pcb-text.js")(browser);
     await require("./project/browser-welcome-open.js")(browser);
