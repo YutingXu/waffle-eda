@@ -201,7 +201,7 @@ async function meanderGrip(page) {
     window.meanderTest = {real, tuning: d.lengthTuning, armed: false};
     globalThis.WaffleLength = {...real, meanderItems: () => [],
       resizeAt: () => window.meanderTest.armed ? {meanderId: "cursor-meander", handle: "amplitude", def: {id: "cursor-meander"}} : null,
-      beginResize: () => ({meanderId: "cursor-meander", move: () => null, commit: () => null, cancel() {}})};
+      beginResize: () => ({meanderId: "cursor-meander", overlay: () => null, move: () => null, commit: () => null, cancel() {}})};
     d.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "cursor-meander"}]};
     h.setTool("select"); h.select([d.items[0].id]);
   });
