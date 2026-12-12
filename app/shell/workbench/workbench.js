@@ -10,7 +10,7 @@ globalThis.WaffleWorkbench = (() => {
     if (G.document) fn({type: "attach", doc: G.document, win: G.window || G});
     return () => {};
   };
-  const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator");
+  const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator"),gridReadout=document.getElementById("grid-value"),schSnap=document.querySelector('.status-snap[data-scope="schematic"]');
   let initialProjectEntry=document.getElementById("documents")?.closest(".project-entry")||null;
   const projectsBody=initialProjectEntry?.parentElement||null, projectOwners=new WeakMap();
   const projectEntryTemplate=initialProjectEntry?.cloneNode(true)||null;
@@ -633,7 +633,7 @@ globalThis.WaffleWorkbench = (() => {
         attributeFilter:["hidden","data-scope","data-dynamic","class"]});
     }
   }
-  function sync(documents,id,select,grid,unit){
+  function sync(documents,id,select,grid,unit,snapOn){
     selectDocument=select;
     const priorKind=document.body.dataset.kind;
     syncTabs(documents,id);
@@ -647,18 +647,16 @@ globalThis.WaffleWorkbench = (() => {
     // The model grid is millimetres. Display it in the same unit as the coordinates.
     const U=globalThis.Waffle?.units,I=globalThis.WaffleI18n;
     const value=U?U.format(grid,unit):Number(grid.toPrecision(5))+" mm";
-    const readout=document.getElementById("grid-value"),label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
-    if(readout.textContent!==label)readout.textContent=label;
-    const activeDoc=documents.find(d=>d.id===id);
-    const schSnap=document.querySelector('.status-snap[data-scope="schematic"]');
-    if(schSnap&&activeDoc?.kind==="schematic"){
-      const nextSnap=activeDoc.snapGridOn!==false?"on":"off";
-      if(schSnap.dataset.snap!==nextSnap){
-        schSnap.dataset.snap=nextSnap;
-        schSnap.title=nextSnap==="on"
-          ?(I?I.t("status.snap_on"):"Schematic points snap to the grid. Change grid spacing.")
-          :(I?I.t("status.snap_off"):"Schematic snap grid is off. Change grid spacing."); // i18n: status.snap_on, status.snap_off
-      }
+    const label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
+    if(gridReadout&&gridReadout.textContent!==label)gridReadout.textContent=label;
+    if(schSnap&&kind==="schematic"){
+      const on=snapOn??(documents.find(d=>d.id===id)?.snapGridOn!==false);
+      const nextSnap=on?"on":"off";
+      if(schSnap.dataset.snap!==nextSnap)schSnap.dataset.snap=nextSnap;
+      const nextTitle=on
+        ?(I?I.t("status.snap_on"):"Schematic points snap to the grid. Change grid spacing.")
+        :(I?I.t("status.snap_off"):"Schematic snap grid is off. Change grid spacing."); // i18n: status.snap_on, status.snap_off
+      if(schSnap.title!==nextTitle)schSnap.title=nextTitle;
     }
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).

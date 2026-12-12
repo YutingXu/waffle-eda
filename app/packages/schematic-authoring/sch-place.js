@@ -691,7 +691,7 @@ globalThis.WaffleSchPlace = (() => {
       drag.translation = makeTranslation(drag.frameOnly, drag.detach);
       const nextPolys = drag.translation.affected.filter(i => i.kind === "wire" && i.points?.length >= 2).map(w => w.points.map(p => p.slice()));
       drag.beforePolys = drag.beforePolys ? [...drag.beforePolys, ...nextPolys] : nextPolys;
-      if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],Waffle.snapStep(doc()))-v));
+      if (pointer) { const step = Waffle.snapStep(doc()); drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],step)-v)); }
       invalidateViews(doc());
       info("Mirrored " + word + ".");
       draw();
