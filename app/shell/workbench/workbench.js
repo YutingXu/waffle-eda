@@ -2,7 +2,7 @@
 
 globalThis.WaffleWorkbench = (() => {
   const G = globalThis;
-  G.WaffleI18n?.define({"status.grid": "Grid {value}", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
+  G.WaffleI18n?.define({"status.grid": "Grid {value}", "status.snap_on": "Schematic points snap to the grid. Change grid spacing.", "status.snap_off": "Schematic snap grid is off. Change grid spacing.", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
   const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
   const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
   const onDoc = fn => {
@@ -649,6 +649,17 @@ globalThis.WaffleWorkbench = (() => {
     const value=U?U.format(grid,unit):Number(grid.toPrecision(5))+" mm";
     const readout=document.getElementById("grid-value"),label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
     if(readout.textContent!==label)readout.textContent=label;
+    const activeDoc=documents.find(d=>d.id===id);
+    const schSnap=document.querySelector('.status-snap[data-scope="schematic"]');
+    if(schSnap&&activeDoc?.kind==="schematic"){
+      const nextSnap=activeDoc.snapGridOn!==false?"on":"off";
+      if(schSnap.dataset.snap!==nextSnap){
+        schSnap.dataset.snap=nextSnap;
+        schSnap.title=nextSnap==="on"
+          ?(I?I.t("status.snap_on"):"Schematic points snap to the grid. Change grid spacing.")
+          :(I?I.t("status.snap_off"):"Schematic snap grid is off. Change grid spacing."); // i18n: status.snap_on, status.snap_off
+      }
+    }
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
   // Show a panel for a command that needs it (the Properties menu item, F2 rename, the DRC inspector, Focus Projects): one

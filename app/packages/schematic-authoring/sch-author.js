@@ -11,7 +11,7 @@ globalThis.WaffleSchAuthor = (() => {
   const pt2 = (q, msg) => isPt(q) ? [Number(q[0]), Number(q[1])] : fail(msg);
   const defsOf = p => new Map((p.library || []).map(d => [d.id, d]));
   const unitOf = i => A.unitOf(i) || 1;
-  const snapPt = (doc, x, y, snap) => snap === false ? [x, y] : [A.snap(x, doc.grid), A.snap(y, doc.grid)];
+  const snapPt = (doc, x, y, snap) => snap === false ? [x, y] : [A.snap(x, A.snapStep(doc)), A.snap(y, A.snapStep(doc))];
   const dedupe = pts => pts.filter((q, i) => !i || !A.same(q, pts[i - 1]));
   const angleOf = r => {
     const a = ((Math.round(Number(r || 0)) % 360) + 360) % 360;

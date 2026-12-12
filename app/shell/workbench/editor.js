@@ -1312,7 +1312,7 @@
     notifyGitBindingChanged(false);
   }
   const boxOf=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
-  const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
+  const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,A.snapStep(doc())));
   function selectable(i,opts=lineOpts()){return view.selectable(i,doc(),opts,defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
@@ -2290,7 +2290,7 @@
     if(drag?.sticky){const moved=!!drag.before;endDrag(false);if(!drag?.finishing)info(moved?"Moved.":"Ready");return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||space){beginPan(e,false);return;}
     pcbEdit?.pointerDown(p);
-    if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,doc().grid)))){draw();return;}
+    if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,A.snapStep(doc()))))){draw();return;}
     if(tool!=="select"){clickCtrl=e.ctrlKey||e.metaKey;clickTool(tool==="paste"?pastePoint(p):snapAt(p));clickCtrl=false;return;}
     globalThis.WaffleCollabLive?.flush?.();
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
@@ -2416,7 +2416,7 @@
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       if(!drag.before)drag.before=snapshot();
       const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
-      const step=touchFree()||(smoothCard&&!e.shiftKey)?0:doc().grid;
+      const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
       drag.resize.move(p,step);
       const boxKey=drag.item.x+","+drag.item.y+","+drag.item.w+","+drag.item.h;
       if(boxKey!==drag.lastBox){
@@ -2428,8 +2428,8 @@
     if(drag?.kind==="text"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       if(!drag.before){drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}navEmit("move-intent",drag);}
       // Snaps to the grid like Altium; Ctrl/⌘ or Shift (or the touch modifier) places it freely.
-      const free=touchFree()||e.ctrlKey||e.metaKey||e.shiftKey||pcb()&&pcbEdit&&!pcbEdit.snapPrefs.grid;
-      const at=drag.session.anchor.map((v,k)=>free?v+p[k]-drag.origin[k]:A.snap(v+p[k]-drag.origin[k],doc().grid));
+      const free=touchFree()||e.ctrlKey||e.metaKey||e.shiftKey||(pcb()?pcbEdit&&!pcbEdit.snapPrefs.grid:doc().snapGridOn===false);
+      const at=drag.session.anchor.map((v,k)=>free?v+p[k]-drag.origin[k]:A.snap(v+p[k]-drag.origin[k],A.snapStep(doc())));
       if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);navEmit("move-preview",drag);}
     }
     else if(!drag&&!space&&tool==="select"&&e.pointerType!=="touch"){
@@ -2468,17 +2468,17 @@
         navEmit("move-intent",drag);
       }
       if(drag.segment){
-        const step=touchFree()?0:doc().grid;
+        const step=touchFree()?0:A.snapStep(doc());
         drag.item.points=drag.segment.pointsAt(p,step);
         const F=drag.segment.followers||[];for(const f of F)f.wire.points=f.session.pointsAt(p,step);
         invalidateViews(doc(),[drag.item,...F.map(f=>f.wire)]);
         navEmit("move-preview",drag);
       }else{
         const freeCards=!pcb()&&!e.shiftKey&&drag.translation.affected.length>0&&drag.translation.affected.every(x=>x.kind==="textframe"||x.kind==="image");
-        const snapGrid=freeCards?0:doc().grid;
-        let d=drag.anchor.map((v,k)=>{const raw=v+p[k]-drag.origin[k];return (touchFree()||freeCards||pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid?raw:A.snap(raw,snapGrid))-v;});
+        const snapGrid=freeCards?0:A.snapStep(doc());
+        let d=drag.anchor.map((v,k)=>{const raw=v+p[k]-drag.origin[k];return (touchFree()||freeCards||!snapGrid||pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid?raw:A.snap(raw,snapGrid))-v;});
         // Smart guides override the grid on the axis they snap; Ctrl/Cmd suspends them.
-        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:snapGrid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
+        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:snapGrid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards&&snapGrid>0}):null;
         const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:selectedIds}):null;
         if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
         else if(guideResult)d=guideResult.delta;
@@ -2925,7 +2925,7 @@
         if(routeSession){if(!routeSession.back()){routeSession.cancel();routeSession=null;routePreview=null;}routePointer=null;const bl=routeSession?.state?.layer;if(bl&&bl!==layer){layer=bl;syncTools();inspect();}draw();return;}
         if(routeStops.length){routeStops.pop();chain.length=routeStops.at(-1)||0;if(!chain.length)routeNet="";draw();}return;
       case "cursor-step":{
-        pointer=pointerHere().map((v,n)=>A.snap(v+(n||!view.flipped?.()?1:-1)*param[n]*doc().grid,doc().grid));keyboardPoint=true;
+        pointer=pointerHere().map((v,n)=>A.snap(v+(n||!view.flipped?.()?1:-1)*param[n]*doc().grid,A.snapStep(doc())));keyboardPoint=true;
         showCoords(pointer);
         draw();return;}
       case "nudge":nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid);return;

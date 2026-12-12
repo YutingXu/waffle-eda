@@ -29,7 +29,7 @@ globalThis.WaffleDocumentInspector = (() => {
       field(s,unitLabel(pcb?"Grid":"Snap grid"),d.grid,v=>edit(()=>d.grid=v,fields("grid")),{length:true,min,minMessage:"The snap grid must be at least "+minimum+"."});
       if(!pcb){
         WaffleNavCommon.appendSwitchRow(s,"Snap to grid",d.snapGridOn!==false,on=>edit(()=>{if(on)delete d.snapGridOn;else d.snapGridOn=false;},fields("snapGridOn")));
-        field(s,unitLabel("Visible grid"),d.visibleGrid??Math.max(2.54,d.grid),v=>edit(()=>d.visibleGrid=v,fields("visibleGrid")),{length:true,min,minMessage:"The visible grid must be at least "+minimum+"."});
+        field(s,unitLabel("Visible grid"),d.visibleGrid??(d.schDrawing||d.schRestored?.sheet)?.grid??d.grid??2.54,v=>edit(()=>d.visibleGrid=v,fields("visibleGrid")),{length:true,min,minMessage:"The visible grid must be at least "+minimum+"."});
         field(s,"Visible grid style",d.visibleGridStyle==="dots"?"dots":"lines",v=>edit(()=>{if(v==="dots")d.visibleGridStyle="dots";else delete d.visibleGridStyle;},fields("visibleGridStyle")),{values:["lines","dots"]});
         WaffleNavCommon.appendSwitchRow(s,"Electrical grid",d.electricalGridOn!==false,on=>edit(()=>{if(on)delete d.electricalGridOn;else d.electricalGridOn=false;},fields("electricalGridOn")));
         field(s,unitLabel("Electrical range"),d.electricalGrid??1.016,v=>edit(()=>d.electricalGrid=v,fields("electricalGrid")),{length:true,min,minMessage:"The electrical grid range must be at least "+minimum+"."});

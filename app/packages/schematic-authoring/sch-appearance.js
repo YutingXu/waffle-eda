@@ -195,13 +195,17 @@ globalThis.WaffleSchAppearance = (() => {
   }
   function sheetGrid(ctx,rect,step,scale,viewport,style="lines"){
     if(!(step>0 && scale>0))return;
+    // Coarsen 10 mil (0.254 mm) ×5 to 50 mil (1.27 mm) so visible lines stay aligned
+    // with the 50/100 mil pin grid; every other pitch doubles.
+    const nextFactor=s=>Math.abs(s-.254)<1e-6?5:2;
     let spacing=step;
-    while(spacing*scale<8)spacing*=2;
+    while(spacing*scale<8)spacing*=nextFactor(spacing);
+    const factor=nextFactor(spacing);
     const [x0,y0,x1,y1]=viewport?[Math.max(rect[0],viewport[0]),Math.max(rect[1],viewport[1]),Math.min(rect[2],viewport[2]),Math.min(rect[3],viewport[3])]:rect;
     if(!(x1>x0 && y1>y0) || (x1-x0)/spacing+(y1-y0)/spacing>4000)return;
     const t=ctx.getTransform?.(),pixels=t?.a>0 && t.d>0 && t.b===0 && t.c===0;
     if(style==="dots"){
-      const r=Math.max(1/scale,.12);
+      const r=Math.max(1/scale,Math.min(.12,spacing*.2));
       ctx.fillStyle=palette.grid;
       if(pixels && typeof ctx.createPattern==="function" && typeof DOMMatrix==="function"){
         const tilePx=Math.max(8,Math.min(256,Math.ceil(spacing*Math.max(t.a,t.d))));
@@ -227,13 +231,14 @@ globalThis.WaffleSchAppearance = (() => {
     }
     // Snap a hairline to backing-pixel centres on screen, including Retina canvases.
     const align=(v,k,offset)=>(Math.round(v*k+offset)+.5-offset)/k;
-    // Odd lines fade out before the pitch doubles (nothing pops while zooming).
+    // Minor lines fade out before the pitch coarsens (nothing pops while zooming).
     const fade=Math.min(1,(spacing*scale-8)/8);
+    const isMinor=k=>((k%factor)+factor)%factor!==0;
     ctx.lineCap="butt";ctx.strokeStyle=palette.grid;ctx.lineWidth=1/(pixels?t.a:scale);
-    for(const odd of [1,0])if(!odd||fade>0){
-      ctx.beginPath();ctx.globalAlpha=odd?fade:1;
-      for(let k=Math.ceil(x0/spacing),v;(v=k*spacing)<=x1;k++)if((k&1)==odd){v=pixels?align(v,t.a,t.e):v;ctx.moveTo(v,y0);ctx.lineTo(v,y1);}
-      for(let k=Math.ceil(y0/spacing),v;(v=k*spacing)<=y1;k++)if((k&1)==odd){v=pixels?align(v,t.d,t.f):v;ctx.moveTo(x0,v);ctx.lineTo(x1,v);}
+    for(const minor of [true,false])if(!minor||fade>0){
+      ctx.beginPath();ctx.globalAlpha=minor?fade:1;
+      for(let k=Math.ceil(x0/spacing),v;(v=k*spacing)<=x1;k++)if(isMinor(k)===minor){v=pixels?align(v,t.a,t.e):v;ctx.moveTo(v,y0);ctx.lineTo(v,y1);}
+      for(let k=Math.ceil(y0/spacing),v;(v=k*spacing)<=y1;k++)if(isMinor(k)===minor){v=pixels?align(v,t.d,t.f):v;ctx.moveTo(x0,v);ctx.lineTo(x1,v);}
       ctx.stroke();
     }
     ctx.globalAlpha=1;
@@ -451,7 +456,7 @@ globalThis.WaffleSchAppearance = (() => {
       const b = extent || ((!viewport || title) && drawingBounds(doc)), area = viewport || b;
       ctx.save(); ctx.fillStyle = palette.paper;
       ctx.fillRect(area[0], area[1], area[2]-area[0], area[3]-area[1]);
-      if (drawGrid) sheetGrid(ctx, area, doc.visibleGrid || Math.max(2.54,doc.grid||0), scale, null, doc.visibleGridStyle || "lines");
+      if (drawGrid) sheetGrid(ctx, area, doc.visibleGrid || doc.grid || 2.54, scale, null, doc.visibleGridStyle || "lines");
       if (title && area[2] >= b[2]-title.width && area[3] >= b[3]-title.height && area[0] <= b[2] && area[1] <= b[3])
         titleBlock(ctx, doc, project, style, b[2], b[3], scale, 1, projectParameters);
       ctx.restore(); return;
@@ -460,7 +465,7 @@ globalThis.WaffleSchAppearance = (() => {
     const sheet=p?null:sheetOf(doc);
     ctx.save();ctx.fillStyle=p?.paper||palette.paper;ctx.fillRect(left,top,w,h);
     // A drawGrid callback means the visible grid is on. The sheet draws its own lines (or dots).
-    if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],doc.visibleGrid||p?.grid||Math.max(2.54,doc.grid||0),scale,viewport,doc.visibleGridStyle||"lines");
+    if(drawGrid && p?.showGrid!==false)sheetGrid(ctx,[left,top,right,bottom],doc.visibleGrid||p?.grid||doc.grid||2.54,scale,viewport,doc.visibleGridStyle||"lines");
     ctx.strokeStyle=border;ctx.lineWidth=1/scale;ctx.strokeRect(left,top,w,h);
     const zl=zoneLayout(p,sheet,[left,top,right,bottom]),inner=zl?zl.inner:[left,top,right,bottom];
     if(zl){

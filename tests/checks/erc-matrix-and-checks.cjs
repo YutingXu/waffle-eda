@@ -100,6 +100,18 @@ const byCheck = (res, chk) => res.messages.filter(f => f.check === chk);
   const sNoGrid = {id: "s-ng", kind: "schematic", name: "NoGrid", outline: [], notes: [], items: [nl("nl-on", 1.27, 0, "ON"), nl("nl-off", 1.0, 0, "OFF")]};
   const og = byCheck(E.run(makeProject([sNoGrid])), "offGrid");
   assert.deepEqual(og.map(f => f.objectId), ["nl-off"]);
+
+  // Cycling G to 100 mil (2.54 mm) does not falsely flag standard 50 mil (1.27 mm) objects as off-grid.
+  const sCoarse = sheet("s-coarse", "CoarseGrid", [
+    part("p3", "d-r", "R3", 1.27, 2.54), nl("nl-50", 1.27, 0, "OK50"), nl("nl-bad", 1.0, 0, "BAD")
+  ], {grid: 2.54});
+  assert.deepEqual(byCheck(E.run(makeProject([sCoarse], [rDef])), "offGrid").map(f => f.objectId), ["nl-bad"]);
+
+  // Custom metric grids (> 1.27 mm, e.g. 2.0 mm / 2.5 mm) keep their own pitch and do not falsely flag on-grid objects.
+  const sMetric = sheet("s-metric", "MetricGrid", [
+    nl("nl-2mm", 2.0, 4.0, "OK2"), nl("nl-off2", 1.27, 0, "OFF2")
+  ], {grid: 2.0});
+  assert.deepEqual(byCheck(E.run(makeProject([sMetric])), "offGrid").map(f => f.objectId), ["nl-off2"]);
 }
 
 // 2b. unplacedGate vs missingPowerGate & 2c. mismatchedPartParams
