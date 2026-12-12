@@ -70,6 +70,13 @@ globalThis.WaffleWireEdit = (() => {
       const result=[copy(target)],add=p=>{if(!same(result.at(-1),p))result.push(copy(p));};
       if(along!==null){const bend=fixed.slice();bend[along]=target[along];add(bend);}
       add(fixed);points.slice(1).forEach(add);
+      if(result.length>=3 && same(fixed,next) && same(result[1],next) && A.nearSegment(result[0],result[1],result[2])<contact){
+        const blocked=anchors(doc,wire,defs,result[0],result[1],query).some(p=>!same(p,result[0]));
+        if(!blocked){
+          result.splice(1,1);
+          if(result.length>=2 && same(result[0],result[1]))result.splice(1,1);
+        }
+      }
       if(result.length<2)return original.map(copy);
       return index===0?result:result.reverse();
     }};
@@ -273,7 +280,12 @@ globalThis.WaffleWireEdit = (() => {
       return {changed:true,added,removed,modified,touched};
     };
     // Check whether any stationary contact lies strictly inside the sub-polyline between aLoc and bLoc.
-    function hasInteriorTap(wire,aLoc,bLoc){
+    // For co-splitting wires in splitPlans, only their surviving halves (outside their removed span) count as taps.
+    const polyList=(w,splitPlans)=>{
+      const halves=splitPlans?.get(w);
+      return halves||[w.points];
+    };
+    function hasInteriorTap(wire,aLoc,bLoc,splitPlans=null){
       const spanPts=[aLoc.at,...wire.points.slice(aLoc.index+1,bLoc.index+1),bLoc.at],sb=A.bounds(spanPts);
       const near=query?query([sb[0]-contact,sb[1]-contact,sb[2]+contact,sb[3]+contact]):doc.items;
       const strictlyBetween=pt=>{
@@ -281,62 +293,96 @@ globalThis.WaffleWireEdit = (() => {
         const loc=locateOnWire(wire,pt);
         return !!loc && loc.distAlong>aLoc.distAlong+contact && loc.distAlong<bLoc.distAlong-contact;
       };
-      return near.some(item=>item!==wire && item!==part && contactsOf(item,strictlyBetween,w=>{
-        if(w.points.some(strictlyBetween))return true;
-        for(let k=1;k<spanPts.length;k++)for(let j=1;j<w.points.length;j++){
-          const c=segmentCrossing(spanPts[k-1],spanPts[k],w.points[j-1],w.points[j]);
-          if(c && strictlyBetween(c))return true;
-        }
-        return false;
-      }));
+      const interiorVerts=wire.points.slice(aLoc.index+1,bLoc.index+1).filter(v=>!same(v,aLoc.at)&&!same(v,bLoc.at));
+      const touchesPoly=pts=>pts.length>=2&&(pts.some(strictlyBetween)||interiorVerts.some(v=>pts.some((q,n)=>n>0&&on(v,pts[n-1],q))));
+      const wireTaps=w=>polyList(w,splitPlans).some(touchesPoly);
+      return near.some(item=>item!==wire && item!==part && contactsOf(item,strictlyBetween,wireTaps));
     }
-    const on0=[],on1=[];
+    function hasJointTap(joint,w0,w1,splitPlans){
+      const nearJoint=query?query(around(joint,joint,contact)):doc.items;
+      const touchesJoint=pts=>pts.length>=2&&pts.some((q,n)=>same(q,joint)||n>0&&on(joint,pts[n-1],q));
+      return nearJoint.some(it=>it!==w0 && it!==w1 && it!==part && contactsOf(it,q=>same(q,joint),w=>polyList(w,splitPlans).some(touchesJoint)));
+    }
+    const exclude=opts.exclude;
+    const on0=[],on1=[],added=[],removed=[],modified=[],plans=[];
+    const planByWire=new Map();
     for(const wire of candidates){
+      if(exclude?.has(wire))continue;
       const l0=locateOnWire(wire,p0),l1=locateOnWire(wire,p1);
       if(l0)on0.push([wire,l0]);
       if(l1)on1.push([wire,l1]);
       if(!l0 || !l1 || Math.abs(l0.distAlong-l1.distAlong)<contact)continue;
       const [aLoc,bLoc]=l0.distAlong<l1.distAlong?[l0,l1]:[l1,l0];
-      if(hasInteriorTap(wire,aLoc,bLoc))continue;
-      const left=half(wire,aLoc,true),right=half(wire,bLoc,false),idx=doc.items.indexOf(wire);
-      if(idx<0)continue;
-      const added=[],removed=[],modified=[];
-      if(left.length>=2 && right.length>=2){
-        const other={...wire,id:A.id(),points:right};
-        delete other.schSource;delete other.sourceRecord;
-        wire.points=left;doc.items.splice(idx+1,0,other);
-        modified.push(wire);added.push(other);
-      }else if(left.length>=2 || right.length>=2){
-        wire.points=left.length>=2?left:right;modified.push(wire);
-      }else{
-        doc.items.splice(idx,1);removed.push(wire);
-      }
-      return finish(added,removed,modified);
+      const left=half(wire,aLoc,true),right=half(wire,bLoc,false);
+      const halves=[];if(left.length>=2)halves.push(left);if(right.length>=2)halves.push(right);
+      plans.push({kind:"single",wire,aLoc,bLoc,left,right});
+      planByWire.set(wire,halves);
     }
-    // Also handle two separate wires meeting end-to-end strictly between the two pins with no other tap.
-    for(const [w0,loc0] of on0)for(const [w1,loc1] of on1){
-      if(w0===w1)continue;
-      const ends0=[w0.points[0],w0.points.at(-1)],ends1=[w1.points[0],w1.points.at(-1)];
-      let joint=null,e0=-1,e1=-1;
-      for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(same(ends0[i],ends1[j])){joint=ends0[i];e0=i;e1=j;}
-      if(!joint || same(joint,p0) || same(joint,p1))continue;
-      const nearJoint=query?query(around(joint,joint,contact)):doc.items;
-      if(nearJoint.some(it=>it!==w0 && it!==w1 && it!==part && contactsOf(it,q=>same(q,joint),w=>w.points.some((q,n)=>same(q,joint)||n>0&&on(joint,w.points[n-1],q)))))continue;
-      const j0=locateOnWire(w0,joint),j1=locateOnWire(w1,joint);
-      if(!j0 || !j1)continue;
-      const [a0,b0]=loc0.distAlong<j0.distAlong?[loc0,j0]:[j0,loc0];
-      const [a1,b1]=loc1.distAlong<j1.distAlong?[loc1,j1]:[j1,loc1];
-      if(hasInteriorTap(w0,a0,b0) || hasInteriorTap(w1,a1,b1))continue;
-      const modified=[],removed=[];
-      for(const [w,loc,endIdx] of [[w0,loc0,e0],[w1,loc1,e1]]){
-        const pts=half(w,loc,endIdx===1);
-        if(pts.length>=2){w.points=pts;modified.push(w);}
-        else{const k=doc.items.indexOf(w);if(k>=0)doc.items.splice(k,1);removed.push(w);}
+    // Also collect two separate wires meeting end-to-end strictly between the two pins.
+    for(const [w0,loc0] of on0){
+      if(planByWire.has(w0))continue;
+      const ends0=[w0.points[0],w0.points.at(-1)];
+      for(const [w1,loc1] of on1){
+        if(w0===w1 || planByWire.has(w1))continue;
+        const ends1=[w1.points[0],w1.points.at(-1)];
+        let joint=null,e0=-1,e1=-1;
+        for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(same(ends0[i],ends1[j])){joint=ends0[i];e0=i;e1=j;}
+        if(!joint || same(joint,p0) || same(joint,p1))continue;
+        const j0=locateOnWire(w0,joint),j1=locateOnWire(w1,joint);
+        if(!j0 || !j1)continue;
+        const [a0,b0]=loc0.distAlong<j0.distAlong?[loc0,j0]:[j0,loc0];
+        const [a1,b1]=loc1.distAlong<j1.distAlong?[loc1,j1]:[j1,loc1];
+        const keep0=half(w0,loc0,e0===1),keep1=half(w1,loc1,e1===1);
+        plans.push({kind:"pair",w0,w1,joint,a0,b0,a1,b1,keep0,keep1});
+        planByWire.set(w0,keep0.length>=2?[keep0]:[]);
+        planByWire.set(w1,keep1.length>=2?[keep1]:[]);
+        break;
       }
-      return finish([],removed,modified);
     }
+    if(plans.length){
+      const active=new Set(plans);
+      let pruned=true;
+      while(pruned){
+        pruned=false;
+        for(const s of active){
+          const blocked=s.kind==="single"
+            ? hasInteriorTap(s.wire,s.aLoc,s.bLoc,planByWire)
+            : hasJointTap(s.joint,s.w0,s.w1,planByWire) || hasInteriorTap(s.w0,s.a0,s.b0,planByWire) || hasInteriorTap(s.w1,s.a1,s.b1,planByWire);
+          if(blocked){
+            active.delete(s);
+            if(s.kind==="single")planByWire.delete(s.wire);
+            else{planByWire.delete(s.w0);planByWire.delete(s.w1);}
+            pruned=true;
+          }
+        }
+      }
+      for(const s of plans){
+        if(!active.has(s))continue;
+        if(s.kind==="single"){
+          const {wire,left,right}=s,idx=doc.items.indexOf(wire);
+          if(idx<0)continue;
+          if(left.length>=2 && right.length>=2){
+            const other={...wire,id:A.id(),points:right};
+            delete other.schSource;delete other.sourceRecord;delete other.net;
+            wire.points=left;doc.items.splice(idx+1,0,other);
+            modified.push(wire);added.push(other);
+          }else if(left.length>=2 || right.length>=2){
+            wire.points=left.length>=2?left:right;modified.push(wire);
+          }else{
+            doc.items.splice(idx,1);removed.push(wire);
+          }
+        }else{
+          for(const [w,pts] of [[s.w0,s.keep0],[s.w1,s.keep1]]){
+            if(pts.length>=2){w.points=pts;modified.push(w);}
+            else{const k=doc.items.indexOf(w);if(k>=0){doc.items.splice(k,1);removed.push(w);}}
+          }
+        }
+      }
+    }
+    if(added.length || removed.length || modified.length)return finish(added,removed,modified);
     return empty;
   }
+  const autoPlacedIds=new Set();
   // Automatic junctions for any touched schematic wires (route commit, wire drag, part move/rotate/mirror,
   // paste). Places a junction where a wire end or corner lands strictly on another wire's interior (T-join),
   // or where 3+ wire arms meet at a vertex. Bare 4-way crossings of continuous segments never get a dot.
@@ -346,11 +392,22 @@ globalThis.WaffleWireEdit = (() => {
     if(!opts.force && globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return out;
     const all=doc.items.filter(i=>i.kind==="wire" && !A.isImplicitWire?.(i) && i.points?.length>=2);
     if(all.length<2)return out;
-    const inside=(p,w,b)=>{
+    const nonCollinear=(src,idx,a,b)=>{
+      const p=src.points[idx],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+      if(!len)return false;
+      for(const j of [idx-1,idx+1]){
+        const q=src.points[j];if(!q||same(p,q))continue;
+        const qx=q[0]-p[0],qy=q[1]-p[1],ql=Math.hypot(qx,qy);
+        if(Math.abs(dx*qy-dy*qx)>1e-6*len*ql)return true;
+      }
+      return false;
+    };
+    const inside=(src,idx,w,b)=>{
+      const p=src.points[idx];
       if(p[0]<b[0]||p[0]>b[2]||p[1]<b[1]||p[1]>b[3])return false;
       const pts=w.points;
       for(let n=1;n<pts.length;n++){
-        if(A.nearSegment(p,pts[n-1],pts[n])<contact && !same(p,pts[n-1]) && !same(p,pts[n]))return true;
+        if(A.nearSegment(p,pts[n-1],pts[n])<contact && !same(p,pts[n-1]) && !same(p,pts[n]) && nonCollinear(src,idx,pts[n-1],pts[n]))return true;
       }
       return false;
     };
@@ -359,6 +416,7 @@ globalThis.WaffleWireEdit = (() => {
       const k=A.pointKey(p);if(at.has(k))return;
       at.add(k);
       const j={id:A.id(),kind:"junction",x:p[0],y:p[1]};
+      autoPlacedIds.add(j.id);
       doc.items.push(j);out.push(j);
       if(Array.isArray(opts.touched))opts.touched.push(j);
     };
@@ -369,6 +427,14 @@ globalThis.WaffleWireEdit = (() => {
       for(let gx=gx0;gx<=gx1;gx++)for(let gy=gy0;gy<=gy1;gy++)fn(gx+","+gy);
       return true;
     };
+    const addRay=(k,p,q)=>{
+      if(!q||same(p,q))return;
+      const dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy);if(!len)return;
+      const ux=dx/len,uy=dy/len;
+      let cur=arms.get(k);
+      if(!cur){cur={dirs:[],p};arms.set(k,cur);}
+      if(!cur.dirs.some(([vx,vy])=>Math.abs(ux*vy-uy*vx)<=1e-6 && ux*vx+uy*vy>0))cur.dirs.push([ux,uy]);
+    };
     for(let idx=0;idx<all.length;idx++){
       const w=all[idx],pts=w.points;
       indexOf.set(w,idx);
@@ -376,8 +442,8 @@ globalThis.WaffleWireEdit = (() => {
       for(let i=0;i<pts.length;i++){
         const p=pts[i],k=A.pointKey(p);
         if(p[0]<x0)x0=p[0];if(p[0]>x1)x1=p[0];if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1];
-        const n=(i>0 && !same(pts[i-1],p)?1:0)+(i+1<pts.length && !same(pts[i+1],p)?1:0);
-        if(n){const cur=arms.get(k);arms.set(k,[cur?cur[0]+n:n,p]);}
+        if(i>0)addRay(k,p,pts[i-1]);
+        if(i+1<pts.length)addRay(k,p,pts[i+1]);
       }
       const b=boxes[idx]=[x0-contact,y0-contact,x1+contact,y1+contact];
       if(!forCells(b,ck=>{let arr=buckets.get(ck);if(!arr)buckets.set(ck,arr=[]);arr.push(idx);}))large.push(idx);
@@ -387,7 +453,7 @@ globalThis.WaffleWireEdit = (() => {
     const seen=new Uint32Array(all.length);
     let stamp=0;
     for(const wire of new Set(list)){
-      for(const p of wire.points){const entry=arms.get(A.pointKey(p));if(entry?.[0]>=3)add(entry[1]);}
+      for(const p of wire.points){const entry=arms.get(A.pointKey(p));if(entry?.dirs.length>=3)add(entry.p);}
       const wi=indexOf.get(wire),bw=boxes[wi];
       seen[wi]=++stamp;
       const testPair=oi=>{
@@ -396,8 +462,8 @@ globalThis.WaffleWireEdit = (() => {
         const bo=boxes[oi];
         if(bw[2]<bo[0]||bw[0]>bo[2]||bw[3]<bo[1]||bw[1]>bo[3])return;
         const other=all[oi];
-        for(const p of wire.points)if(inside(p,other,bo))add(p);
-        for(const p of other.points)if(inside(p,wire,bw))add(p);
+        for(let i=0;i<wire.points.length;i++)if(inside(wire,i,other,bo))add(wire.points[i]);
+        for(let i=0;i<other.points.length;i++)if(inside(other,i,wire,bw))add(other.points[i]);
       };
       if(!forCells(bw,ck=>{const arr=buckets.get(ck);if(arr)for(const oi of arr)testPair(oi);})){
         for(let oi=0;oi<all.length;oi++)testPair(oi);
@@ -407,5 +473,82 @@ globalThis.WaffleWireEdit = (() => {
     }
     return out;
   }
-  return {begin,place,endpointAt,splitForPart,autoJunctions};
+  // Remove auto-placed (non-imported, non-manual) junctions left orphaned on touched wire paths when no
+  // non-wire terminal sits on the dot and fewer than 3 distinct outgoing wire directions remain.
+  function pruneJunctions(doc,defs,wires,extraPolys=[],opts={}){
+    const removed=[];
+    if(doc?.kind!=="schematic")return removed;
+    if(!opts.force && globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return removed;
+    const polys=[];
+    for(const pts of extraPolys)if(pts?.length>=2)polys.push(pts);
+    for(const w of wires||[])if(w?.points?.length>=2)polys.push(w.points);
+    if(!polys.length)return removed;
+    const polyBoxes=polys.map(pts=>A.bounds(pts));
+    const onTouched=p=>polys.some((pts,idx)=>{
+      const b=polyBoxes[idx];
+      if(!b||p[0]<b[0]-contact||p[0]>b[2]+contact||p[1]<b[1]-contact||p[1]>b[3]+contact)return false;
+      for(let n=1;n<pts.length;n++)if(A.nearSegment(p,pts[n-1],pts[n])<contact)return true;
+      return false;
+    });
+    const candidates=[];
+    for(const item of doc.items){
+      if(item.kind!=="junction"||item.schSource||!autoPlacedIds.has(item.id))continue;
+      if(onTouched([item.x,item.y]))candidates.push(item);
+    }
+    if(!candidates.length)return removed;
+    const query=opts.query, extra=opts.extraItems||wires||[];
+    const liveIds=query?new Set(doc.items.map(i=>i.id)):null;
+    const nearItems=p=>{
+      if(!query)return doc.items;
+      const seen=new Set(), list=[];
+      for(const i of query(around(p,p,contact)))if(liveIds.has(i.id)&&!seen.has(i)){seen.add(i);list.push(i);}
+      for(const i of extra)if(i&&liveIds.has(i.id)&&!seen.has(i)){seen.add(i);list.push(i);}
+      return list;
+    };
+    const allWires=query?null:doc.items.filter(i=>i.kind==="wire"&&!A.isImplicitWire?.(i)&&i.points?.length>=2);
+    const wireBoxes=allWires?allWires.map(w=>A.bounds(w.points)):null;
+    const defOf=id=>defs?.get?defs.get(id):defs?.[id];
+    const hasTerminal=(p,items)=>items.some(i=>{
+      if(i.kind==="wire"||i.kind==="junction")return false;
+      if(i.kind==="part")return A.pins(i,defOf(i.def),"schematic").some(pin=>same(pin.at,p));
+      if(i.kind==="netlabel")return same([i.x,i.y],p);
+      return (globalThis.WaffleSchObjects?.netSources?.(i)||[]).some(([q])=>same(q,p));
+    });
+    const rayCount=(p,items)=>{
+      const dirs=[];
+      const push=(dx,dy)=>{
+        const len=Math.hypot(dx,dy);if(!len)return;
+        const ux=dx/len,uy=dy/len;
+        if(!dirs.some(([vx,vy])=>Math.abs(ux*vy-uy*vx)<=1e-6&&ux*vx+uy*vy>0))dirs.push([ux,uy]);
+      };
+      const scanWire=(pts,b)=>{
+        if(b&&(p[0]<b[0]-contact||p[0]>b[2]+contact||p[1]<b[1]-contact||p[1]>b[3]+contact))return;
+        for(let n=1;n<pts.length;n++){
+          const a=pts[n-1],c=pts[n];
+          if(same(a,c)||A.nearSegment(p,a,c)>=contact)continue;
+          if(!same(p,a))push(a[0]-p[0],a[1]-p[1]);
+          if(!same(p,c))push(c[0]-p[0],c[1]-p[1]);
+        }
+      };
+      if(allWires){
+        for(let idx=0;idx<allWires.length;idx++)scanWire(allWires[idx].points,wireBoxes[idx]);
+      }else{
+        for(const i of items)if(i.kind==="wire"&&!A.isImplicitWire?.(i)&&i.points?.length>=2)scanWire(i.points,null);
+      }
+      return dirs.length;
+    };
+    const drop=new Set();
+    for(const item of candidates){
+      const p=[item.x,item.y], items=nearItems(p);
+      if(hasTerminal(p,items)||rayCount(p,items)>=3)continue;
+      drop.add(item);removed.push(item);
+    }
+    if(drop.size){
+      let next=0;
+      for(const item of doc.items)if(!drop.has(item))doc.items[next++]=item;
+      doc.items.length=next;
+    }
+    return removed;
+  }
+  return {begin,place,endpointAt,splitForPart,autoJunctions,pruneJunctions};
 })();

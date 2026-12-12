@@ -111,8 +111,9 @@ globalThis.WaffleDocViews = (() => {
     if (v.tab) return v.tab;
     const t = el("button", null, "document-tab ui-document-tab view-tab ui-tab");
     t.type = "button"; t.id = "doc-view-tab-" + v.id; t.setAttribute("role", "tab");
-    t.setAttribute("aria-controls", v.el.id); t.setAttribute("aria-keyshortcuts", "Delete");
-    t.setAttribute("aria-description", "Press " + (G.WaffleKeymap?.display("Delete", true) || "Delete") + " to close this tab.");
+    const closeKey = G.WaffleKeymap?.mac ? "Backspace" : "Delete";
+    t.setAttribute("aria-controls", v.el.id); t.setAttribute("aria-keyshortcuts", "Delete Backspace");
+    t.setAttribute("aria-description", "Press " + (G.WaffleKeymap?.display(closeKey, true) || "Delete") + " to close this tab.");
     t.dataset.view = v.id; t.title = v.tip; t.draggable = true;
     t.addEventListener("dragstart", event => {
       if (!event.dataTransfer) return;
@@ -121,11 +122,11 @@ globalThis.WaffleDocViews = (() => {
     });
     const x = el("span", null, "view-tab-close ui-chrome-action ui-chrome-action-compact");
     x.setAttribute("aria-hidden", "true");
-    G.WaffleNavCommon?.shortcutTitle?.(x, "Close", "Delete");
+    x.title = "Close";
     t.append(G.WaffleNavCommon.icon(v.icon), el("span", v.title), x);
     t.addEventListener("click", e => { e.stopPropagation(); if (e.target.closest(".view-tab-close")) ask(v); else show(v.id); });
     t.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); ask(v); } });
-    t.addEventListener("keydown", e => { if (e.key === "Delete") { e.preventDefault(); e.stopPropagation(); ask(v); } });
+    t.addEventListener("keydown", e => { if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); e.stopPropagation(); ask(v); } });
     return v.tab = t;
   }
   // Each view's tab in its strip: the document strip, or its pane's strip while split.

@@ -106,7 +106,7 @@ globalThis.WaffleWelcome = (() => {
   const FROM_ORDER = ["altium", "kicad", "allegro", "eagle", "new"];
   const UNITS = ["mm", "mil"];
   const PCB_GRIDS = {mm: [.05, .1, .25, .5, 1], mil: [.0254, .127, .254, .635, 1.27]};
-  const SCH_GRIDS = [.635, 1.27, 2.54];
+  const SCH_GRIDS = () => G.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54];
   const MOTIONS = ["system", "full", "reduce", "off"];
   const STEPS = [
     {id: "from", available: () => !!K()?.setPreset},
@@ -328,8 +328,13 @@ globalThis.WaffleWelcome = (() => {
       if (!list.some(([g]) => Math.abs(g - cur) < 1e-9)) list.push([cur, gridText(cur, u) + " (current)"]);
       return list.sort((a, c) => a[0] - c[0]);
     };
+    const schGrids = () => {
+      const cur = +value("units", "schGrid"), list = SCH_GRIDS().map(g => [g, fmt(g / .0254) + " mil (" + fmt(g) + " mm)"]);
+      if (cur > 0 && !list.some(([g]) => Math.abs(g - cur) < 1e-9)) list.push([cur, fmt(cur / .0254) + " mil (" + fmt(cur) + " mm) (current)"]);
+      return list.sort((a, c) => a[0] - c[0]);
+    };
     const f = el("div", "wl-fields");
-    f.append(select("units", "pcbGrid", "Board grid", grids), select("units", "schGrid", "Schematic grid", SCH_GRIDS.map(g => [g, fmt(g / .0254) + " mil (" + fmt(g) + " mm)"])));
+    f.append(select("units", "pcbGrid", "Board grid", grids), select("units", "schGrid", "Schematic grid", schGrids));
     b.append(f, el("p", "wl-note", "For new projects and sheets. Q switches the units of an open project."));
     const svgNS = "http://www.w3.org/2000/svg", s = doc.createElementNS(svgNS, "svg"), cap = el("figcaption");
     s.setAttribute("viewBox", "0 0 160 60"); s.setAttribute("class", "wl-gridpic"); s.setAttribute("aria-hidden", "true");

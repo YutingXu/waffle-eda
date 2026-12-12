@@ -211,14 +211,14 @@ globalThis.WaffleDesignReader = (() => {
       if (!unchanged()) throw Error("The project changed. Open the files again.");
     }
     const plan = await assemble(input, current, host.currentId(), options);
-    await prepare(plan.after, input.files, work, host.info);
     // A replaced project opens on its report alone (import-reports.js showImport): Close Document's list
-    // loads first, so the document tabs close in the same task that adopts the project.
+    // and WaffleDocTabs load first, so tabs close and the import baseline is captured in the adoption task.
     const replacing = !plan.openLib && !options.into;
-    const [reports, keys] = await WaffleLazy.need(replacing ? ["WaffleImportReports", "WaffleVSKeys"] : ["WaffleImportReports"]);
+    const prepared = await prepare(plan.after, input.files, work, host.info, {read: input, replacing});
+    const [reports, keys] = await WaffleLazy.need(replacing ? ["WaffleImportReports", "WaffleVSKeys", "WaffleDocTabs"] : ["WaffleImportReports"]);
     work.check();
     if ((options.into || plan.openLib) && !unchanged()) throw Error("The project changed. Open the files again.");
-    return {read:input, reports, keys, designOpen, unchanged, ...plan};
+    return {read:input, reports, keys, designOpen, unchanged, preRules: prepared?.preRules || null, preRulesError: prepared?.preRulesError || null, ...plan};
   }
 
   // Replacing the project is one leave-project transaction (shell/project-io-staging/leave-project.js): asked before the design
@@ -265,7 +265,15 @@ globalThis.WaffleDesignReader = (() => {
       } finally { if (replacing) fitOpened(); bar?.end(); }
       host.info((replacing ? "Imported " : "Added ") + names.join(", "));
       const boards = read.model.documents.filter(d => d.kind === "pcb" && reports.sourceDocument(d).sourceRules?.length);
-      if (boards.length) try {
+      if (plan.preRules?.done?.length) try {
+        const rules = await WaffleLazy.need("WaffleImportRules");
+        if (reports.recent(plan.preRules.done[0].doc.id) === entry) await rules.notifyUsed?.(host, plan.preRules);
+      } catch (error) { host.info("Imported design. Source rules could not be opened. " + error.message); }
+      else if (plan.preRules?.failed?.length) {
+        host.info("Imported design. Source rules could not be opened. " + plan.preRules.failed.map(f => f.error.message).join("; "));
+      } else if (plan.preRulesError) {
+        host.info("Imported design. Source rules could not be opened. " + plan.preRulesError.message);
+      } else if (!plan.preRules && boards.length) try {
         const rules = await WaffleLazy.need("WaffleImportRules");
         if (reports.recent(boards[0].id) === entry) await rules.offer(host, boards.map(d => d.id));
       } catch (error) { host.info("Imported design. Source rules could not be opened. " + error.message); }
@@ -277,7 +285,7 @@ globalThis.WaffleDesignReader = (() => {
     } finally {t?.cancel(); work.close(); globalThis.WaffleHost?.finishedOpening?.(opened);}
   }
 
-  async function prepare(project, files, work, info) {
+  async function prepare(project, files, work, info, {read, replacing} = {}) {
     const L = globalThis.WaffleLazy, modules = L?.validatorsFor(project);
     work.bar?.stage?.(.55, .65, 0, "Preparing the design…");
     if (L) await L.need(modules);
@@ -289,10 +297,30 @@ globalThis.WaffleDesignReader = (() => {
       throw new Error(reason ? files.map(f => f.name).join(", ") + " — " + reason : error.message);
     }
     if (modules?.includes("WaffleMath")) await globalThis.WaffleMath?.prepareSheet(project.documents[0], work.check);
-    if (!globalThis.WafflePolygonPour?.adoptAsync) return;
+    let preRules = null, preRulesError = null;
+    if (replacing && read) {
+      const provFields = new Map();
+      for (const f of read.provenance?.fields || []) if (f.type === "document") provFields.set(f.id, {...provFields.get(f.id), ...f.values});
+      const preSource = d => {
+        const raw = provFields.get(d.id);
+        return raw ? Object.assign(Object.create(d), raw, d.sourceRuleLayers ? {sourceRuleLayers: d.sourceRuleLayers} : null) : d;
+      };
+      const ruleBoards = project.documents.filter(d => d.kind === "pcb" && preSource(d).sourceRules?.length);
+      if (ruleBoards.length && L?.need) {
+        try {
+          const rules = await L.need("WaffleImportRules");
+          preRules = await rules.applyPreAdopt?.(project, ruleBoards.map(d => d.id), preSource, {deferRepour: true, check: work.check});
+        } catch (error) {
+          if (work.cancelled || error?.name === "AbortError") throw error;
+          preRulesError = error;
+        }
+        work.check();
+      }
+    }
+    if (!globalThis.WafflePolygonPour?.adoptAsync) return {preRules, preRulesError};
     const P = globalThis.WafflePolygonPour;
     const boards = project.documents.filter(d => d.kind === "pcb" && (d.pcbDrawing?.sourceFill || P.pendingPlanes?.(d)?.length));
-    if (!boards.length) return;
+    if (!boards.length) return {preRules, preRulesError};
     info("Pouring polygons…");
     const defs = new Map(project.library.map(d => [d.id, d]));
     for (const [i, board] of boards.entries()) {
@@ -305,6 +333,7 @@ globalThis.WaffleDesignReader = (() => {
       }else await P.adoptAsync(board, defs, {project, signal: work.signal});
     }
     work.bar?.stage?.(.92, .92);
+    return {preRules, preRulesError};
   }
   return {open, read, readLibrary, assemble, prepare, progress};
 })();

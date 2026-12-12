@@ -263,6 +263,7 @@ globalThis.WaffleEditorFiles = (() => {
     const state = anchor.imported;
     bindSource(state);
     host.importSessionChanged();
+    globalThis.WaffleDocTabs?.captureImport?.(host);
   }
   async function restoreImported({pending:stored,model,entries},host) {
     const [reports,registry] = await WaffleLazy.need(["WaffleImportReports","WaffleTranslatorRegistry"]);

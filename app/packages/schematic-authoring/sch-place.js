@@ -229,7 +229,7 @@ globalThis.WaffleSchPlace = (() => {
   // that are not mirrored themselves keep their ends on the moved pins, and a power port, port
   // or net label sitting on a pin alone (Waffle.pinTags) goes with it; avoidPinShorts: false
   // leaves both to the plain wire stretch.
-  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true} = {}) {
+  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true, detach = false} = {}) {
     const A = Waffle, set = ids instanceof Set ? ids : new Set(ids);
     const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
     if (!items.length) return 0;
@@ -237,9 +237,9 @@ globalThis.WaffleSchPlace = (() => {
     const c = pivot || pivotOf(doc, defs, items), fx = axis === "x";
     const m = v => +(2 * (fx ? c[0] : c[1]) - v).toFixed(6);
     const P = ([x, y]) => fx ? [m(x), y] : [x, m(y)];
-    const regularWires = doc.items.filter(i => i.kind === "wire" && !set.has(i.id) && !A.isImplicitWire?.(i));
+    const regularWires = detach ? [] : doc.items.filter(i => i.kind === "wire" && !set.has(i.id) && !A.isImplicitWire?.(i));
     const tagsPlan = new Map(), partTags = new Set();
-    if (avoidPinShorts) {
+    if (avoidPinShorts && !detach) {
       for (const i of items) if (i.kind === "part") {
         const list = A.pinTags(doc, defs, i, set);
         tagsPlan.set(i, list);
@@ -247,7 +247,7 @@ globalThis.WaffleSchPlace = (() => {
       }
     }
     const implicitPlan = new Map();
-    const allImplicit = doc.items.filter(i => A.isImplicitWire?.(i) && !set.has(i.id));
+    const allImplicit = detach ? [] : doc.items.filter(i => A.isImplicitWire?.(i) && !set.has(i.id));
     if (allImplicit.length) {
       const pinTargets = new Map();
       for (const i of items) if (i.kind === "part") {
@@ -314,7 +314,7 @@ globalThis.WaffleSchPlace = (() => {
         case "sheetsymbol": {
           // Wires that are not mirrored themselves keep their ends on the moved entries, unless
           // their new routes would join or split nets; then they stay where they were.
-          const follow = globalThis.WaffleSchObjects?.entryWires(doc, defs, i, set);
+          const follow = detach ? null : globalThis.WaffleSchObjects?.entryWires(doc, defs, i, set);
           const held = (follow?.affected || []).map(o => [o, o.points, o.x, o.y]);
           const nets = () => {const c = A.connectivity({kind:"schematic", items:doc.items}, defs); return held.map(([o]) => c.byWire.get(o.id) || "");};
           const before = held.length ? {nets:nets(), pins:A.pinGroups(doc.items, defs)} : null;
@@ -685,10 +685,12 @@ globalThis.WaffleSchPlace = (() => {
       for (const item of drag.translation.affected) touched.add(item);
       drag.translation.apply(0,0);
       drag.translation.finish();
-      mirrorItems(doc(),defs(),selection,axis,drag.anchor,touched,{avoidPinShorts:true});
+      mirrorItems(doc(),defs(),selection,axis,drag.anchor,touched,{avoidPinShorts:true,detach:!!drag.detach});
       invalidateViews(doc());
       drag.lastDelta = null;
-      drag.translation = makeTranslation(drag.frameOnly);
+      drag.translation = makeTranslation(drag.frameOnly, drag.detach);
+      const nextPolys = drag.translation.affected.filter(i => i.kind === "wire" && i.points?.length >= 2).map(w => w.points.map(p => p.slice()));
+      drag.beforePolys = drag.beforePolys ? [...drag.beforePolys, ...nextPolys] : nextPolys;
       if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],doc().grid)-v));
       invalidateViews(doc());
       info("Mirrored " + word + ".");

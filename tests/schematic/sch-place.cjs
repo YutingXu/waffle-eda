@@ -331,6 +331,22 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     assert.ok(A.sameGroups(before, A.pinGroups(sch.items, defs)),
       count + "-pin mirror " + axis + " keeps all pin nets isolated");
   }
+  // 9b. detach: true mirrors only the selected part and leaves attached wires and pin tags stationary.
+  {
+    const def = mkIc("ic-detach", 4);
+    const p = A.project("DetachMirror", [def]), sch = p.documents[0], defs = defsFor(p);
+    const u = A.instantiate(p, def, [20, 20]); sch.items.push(u);
+    const pins = A.pins(u, def, "schematic");
+    const w = {id:A.id(), kind:"wire", points:[pins[0].at.slice(), [pins[0].at[0] - 10.16, pins[0].at[1]]]};
+    const lbl = {id:A.id(), kind:"netlabel", name:"SIG", x:pins[1].at[0], y:pins[1].at[1]};
+    sch.items.push(w, lbl);
+    const wBefore = JSON.stringify(w.points), lBefore = [lbl.x, lbl.y], touched = new Set();
+    assert.equal(P.mirrorItems(sch, defs, [u.id], "x", [20, 20], touched, {avoidPinShorts:true, detach:true}), 1);
+    assert.equal(u.mirror, true);
+    assert.equal(JSON.stringify(w.points), wBefore, "detach mirror leaves attached wires untouched");
+    assert.deepEqual([lbl.x, lbl.y], lBefore, "detach mirror leaves pin netlabel untouched");
+    assert.deepEqual([...touched].map(i => i.id), [u.id]);
+  }
 }
 // 10. Interactive multi-part package completion (ghostPart, decorate, sheet preference, collisions, templates).
 {

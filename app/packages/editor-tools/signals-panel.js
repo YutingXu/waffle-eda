@@ -578,7 +578,7 @@ globalThis.WaffleSignalsPanel = (() => {
     const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
     if (step) { e.preventDefault(); items[Math.max(0, Math.min(items.length - 1, i + step))]?.click(); }
     else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && sel?.type === "signal") { e.preventDefault(); if (e.key === "ArrowRight") state.open.add(sel.id); else state.open.delete(sel.id); paint(); }
-    else if (e.key === "Delete" && sel?.type === "signal" && !sel.derived) { e.preventDefault(); run((p, b) => actions.remove(p, b, {id: sel.id})); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && sel?.type === "signal" && !sel.derived) { e.preventDefault(); run((p, b) => actions.remove(p, b, {id: sel.id})); }
   }
   function schedule() { if (!panel || panel.hidden || timer) return; timer = setTimeout(paint, 120); }
   function toggle(show) {

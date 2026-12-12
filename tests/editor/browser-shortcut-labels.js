@@ -301,8 +301,13 @@ module.exports = async function shortcutLabels(browser) {
       assert.equal(await summary("reports").evaluate(node => node === document.activeElement), true, "keyboard traversal skips the hidden PCB Route menu");
       await split.click();
       await assertTitle(split, "Close split", "split-toggle");
+      const paneTab = page.locator(".pane-tab").first();
+      const paneDesc = await paneTab.getAttribute("aria-description") || "";
+      assert.match(paneDesc, /Delete/);
+      assert.doesNotMatch(paneDesc, /Forward Delete/);
       const closeTab = page.locator(".pane-tab-close").first();
-      assert.equal(await closeTab.getAttribute("aria-description"), platform === "MacIntel" ? "Forward Delete" : "Delete");
+      assert.equal(await closeTab.getAttribute("aria-description"), null);
+      assert.equal(await closeTab.getAttribute("data-tooltip-shortcut"), null);
       await page.keyboard.press(platform === "MacIntel" ? "Meta+F9" : "Control+F9");
       await split.waitFor();
 

@@ -1261,9 +1261,9 @@ globalThis.__uiProbes = (() => {
     await cleanup();
   }
   // Touch input in the real WKWebView host (main.swift EditorWebView, DirectTouchRecognizer). A touch display
-  // (macOS 27) hands direct touches to gesture recognizers and emulates a mouse from one finger; other digitisers
-  // send a mouse stream with NSEvent subtype touch. Each one-finger drag on blank canvas must pan 1:1 and draw no
-  // selection box; a real mouse drag (subtype 0, a button down) must still box-select. Sheet and board, Select tool.
+  // (macOS 27) hands direct touches to gesture recognizers and emulates a mouse (subtype 0, no button down);
+  // Apple trackpads and Magic Mouse send NSEvent subtype 3 (NX_SUBTYPE_MOUSE_TOUCH), which must always box-select
+  // like a mouse, even on a touch-display Mac. Sheet and board, Select tool.
   async function touchBridge(){
     const h=host(),out={},bad=[];
     const inspect=operation=>post("inputDiagnostics",{operation});
@@ -1300,7 +1300,10 @@ globalThis.__uiProbes = (() => {
     for(const kind of ["schematic","pcb"]){
       await toKind(kind);await cleanup();act("fit");h.setTool("select");await wait(300);
       await run(kind+" real mouse drag",drag(0,false),"box");
-      await run(kind+" mouse subtype touch",drag(3,false),"pan");
+      await run(kind+" trackpad mouse subtype without touch display",drag(3,false),"box");
+      await run(kind+" trackpad mouse subtype on touch display",drag(3,true),"box");
+      if(document.documentElement.dataset.pointer==="touch"||document.documentElement.classList.contains("touch-controls")||visible(document.querySelector(".touch-modifiers")))
+        bad.push(kind+" trackpad subtype leaked touch mode");
       await run(kind+" touch display emulated mouse",drag(0,true),"pan");
       await run(kind+" direct touch",fingers(false),"pan");
       await run(kind+" direct touch with emulated mouse",fingers(true),"pan");
@@ -1328,7 +1331,7 @@ globalThis.__uiProbes = (() => {
     out.diagnostics={routes:[...routes],sources:[...new Set((diag?.rows||[]).map(r=>r.source))]};
     await inspect("stop");
     note("touch bridge "+JSON.stringify(out));
-    log(!bad.length,"Touch display fingers, emulated mouse and subtype-touch mouse streams pan 1:1 with no selection box; two fingers zoom; a real mouse drag still box-selects; a finger on chrome still clicks (sheet and board)",bad.length?{bad,out}:out);
+    log(!bad.length,"Touch display fingers and emulated mouse pan 1:1 with no selection box; two fingers zoom; real mouse and trackpad subtype-touch drags still box-select; a finger on chrome still clicks (sheet and board)",bad.length?{bad,out}:out);
     // Help › Troubleshooting › Input Diagnostics lists the host's events and what the touch scheme took.
     act("input-diagnostics");
     const panel=await until(4000,()=>document.querySelector("dialog.input-diagnostics-dialog[open]"));
@@ -1340,8 +1343,16 @@ globalThis.__uiProbes = (() => {
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
     log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input Diagnostics clears the native ring and leaves collection off");
     // Harness mouse events carry no physical button state, so within the host's half-second after a finger
-    // they would read as that finger's emulated mouse: let it pass before the next probe clicks.
+    // they would read as that finger's emulated mouse: let it pass before moving the mouse to clear touch mode.
     await wait(700);
+    const resetAt=emptyPoint();
+    if(resetAt){
+      await post("mouse",{x:resetAt[0],y:resetAt[1],kind:"move"});
+      await post("mouse",{x:resetAt[0]+12,y:resetAt[1]+6,kind:"move"});
+      await wait(60);
+      log(document.documentElement.dataset.pointer!=="touch"&&!document.documentElement.classList.contains("touch-controls"),
+        "moving a mouse after touch clears both data-pointer and touch-controls");
+    }
   }
   async function step(name, f) {
     try {await f();} catch (e) {log(false, name + " probe ran", String(e?.stack || e).slice(0, 400));}

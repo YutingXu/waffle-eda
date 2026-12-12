@@ -107,7 +107,7 @@ globalThis.WaffleSplitTabs = (() => {
       if (go != null) {e.preventDefault(); e.stopPropagation(); list[(go + list.length) % list.length]?.focus(); return;}
       if (!t.matches(".pane-tab")) return;
       if (e.key === "Enter" || e.key === " ") {e.preventDefault(); e.stopPropagation(); show(k, t.dataset.tab);}
-      else if (e.key === "Delete") {e.preventDefault(); e.stopPropagation(); closeTab(k, t.dataset.tab);}
+      else if (e.key === "Delete" || e.key === "Backspace") {e.preventDefault(); e.stopPropagation(); closeTab(k, t.dataset.tab);}
     });
     s.addEventListener("dragstart", e => {
       const t = e.target.closest?.(".pane-tab"); if (!t || !e.dataTransfer) return;
@@ -162,11 +162,12 @@ globalThis.WaffleSplitTabs = (() => {
             const doc = host.docById(id); if (!doc) continue;
             const t = el("button", null, "document-tab ui-document-tab pane-tab ui-tab editor-chrome-tab");
             t.type = "button"; t.id = "pane-tab-" + k + "-" + index; t.setAttribute("role", "tab");
-            t.setAttribute("aria-controls", stage.id); t.setAttribute("aria-keyshortcuts", "Delete");
-            t.setAttribute("aria-description", "Press " + (globalThis.WaffleKeymap?.display("Delete", true) || "Delete") + " to close this tab.");
+            const closeKey = globalThis.WaffleKeymap?.mac ? "Backspace" : "Delete";
+            t.setAttribute("aria-controls", stage.id); t.setAttribute("aria-keyshortcuts", "Delete Backspace");
+            t.setAttribute("aria-description", "Press " + (globalThis.WaffleKeymap?.display(closeKey, true) || "Delete") + " to close this tab.");
             t.dataset.tab = id; t.draggable = true;
             const close = el("span", null, "pane-tab-close document-tab-close ui-chrome-action ui-dismiss-glyph"); close.setAttribute("aria-hidden", "true");
-            globalThis.WaffleNavCommon?.shortcutTitle(close, "Close", "Delete");
+            close.title = "Close";
             t.append(WaffleNavCommon.icon(doc.kind === "pcb" ? "board" : "schematic"), el("span", doc.name), close);
             s.append(t);
           }
