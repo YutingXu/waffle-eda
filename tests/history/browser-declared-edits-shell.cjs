@@ -50,6 +50,14 @@ async function documentSettings(page) {
   await step(page, "visible grid matches the snap grid", () => settings(() => field(page, "Visible grid", "")));
   assert.equal(await page.evaluate(() => "visibleGrid" in WaffleNavHost.doc()), false);
   assert.equal(await page.locator('#inspector input[aria-label^="Visible grid ("]').getAttribute("placeholder"), "Match snap grid");
+  // An imported sheet draws its own grid (Altium VISIBLEGRIDSIZE, KiCad 2.54 mm): the blank field says which.
+  const sheetDrawing = drawing => page.evaluate(drawing => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { if (drawing) d.schDrawing = drawing; else delete d.schDrawing; }, undefined, [{doc: d, items: [], fields: ["schDrawing"]}]); h.flushChrome?.(); }, drawing);
+  await sheetDrawing({width: 297, height: 210, grid: 5.08, border: false, frame: []});
+  await disclose(page, "Document settings");
+  await page.waitForFunction(() => document.querySelector('#inspector input[aria-label^="Visible grid ("]')?.placeholder === "5.08");
+  await sheetDrawing(null);
+  await disclose(page, "Document settings");
+  await page.waitForFunction(() => document.querySelector('#inspector input[aria-label^="Visible grid ("]')?.placeholder === "Match snap grid");
   await step(page, "hop-overs switch", () => settings(() => page.locator("#inspector").getByRole("switch", {name: /hop-over/i}).click()));
   await step(page, "hop-overs preference", () => page.evaluate(() => { WaffleNavHost.setPref("schematic.hopOvers", !WaffleNavHost.doc().hopOvers); }));
   await step(page, "rename document", async () => {

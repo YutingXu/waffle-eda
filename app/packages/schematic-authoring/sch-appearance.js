@@ -195,7 +195,9 @@ globalThis.WaffleSchAppearance = (() => {
     g.fillStyle=color;g.fillRect(0,0,dotPx,dotPx);
     return (dotTileCache={tilePx,dotPx,color,canvas:c}).canvas;
   }
-  const visibleGrid=doc=>doc?.visibleGrid||(doc?.schDrawing||doc?.schRestored?.sheet)?.grid||doc?.grid||2.54;
+  // An imported or restored sheet draws its own grid until the user sets one; otherwise the visible grid is the snap grid.
+  const importedGrid=doc=>(doc?.schDrawing||doc?.schRestored?.sheet)?.grid;
+  const visibleGrid=doc=>doc?.visibleGrid||importedGrid(doc)||doc?.grid||2.54;
   function sheetGrid(ctx,rect,step,scale,viewport,style="lines"){
     if(!(step>0 && scale>0))return;
     // Coarsen 10 mil (0.254 mm) ×5 to 50 mil (1.27 mm) so visible lines stay aligned
@@ -825,5 +827,5 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();
