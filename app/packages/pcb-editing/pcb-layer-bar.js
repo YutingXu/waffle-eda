@@ -2,8 +2,40 @@
 
 // The active board's copper tabs, layer visibility and named sets.
 globalThis.WafflePCBLayerBar = (() => {
-  const groupSize = 16;
+  const groupSize = 16, overflowBars = new WeakMap();
   let group = "auto", renderedDoc, menuTrigger;
+  function paintOverflow(bar) {
+    if (!bar?.isConnected) return;
+    const max = bar.scrollWidth - bar.clientWidth, x = Math.abs(bar.scrollLeft);
+    const sides = max >= 1 ? [x >= 1 && "start", x <= max - 1 && "end"].filter(Boolean).join(" ") : "";
+    if ((bar.dataset.overflow || "") !== sides) { if (sides) bar.dataset.overflow = sides; else delete bar.dataset.overflow; }
+  }
+  function watchOverflow(bar) {
+    if (!bar || overflowBars.has(bar) || typeof bar.addEventListener !== "function") {
+      overflowBars.get(bar)?.();
+      return;
+    }
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      if (typeof requestAnimationFrame !== "function") { paintOverflow(bar); return; }
+      frame = requestAnimationFrame(() => { frame = 0; paintOverflow(bar); });
+    };
+    bar.addEventListener("scroll", schedule, {passive: true});
+    bar.addEventListener("wheel", e => {
+      if (e.ctrlKey || e.deltaX || !e.deltaY || bar.scrollWidth - bar.clientWidth < 1) return;
+      e.preventDefault();
+      // Down scrolls toward the end; in RTL scrollLeft runs from 0 to negative.
+      const dir = getComputedStyle(bar).direction === "rtl" ? -1 : 1;
+      bar.scrollLeft += dir * (e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY);
+    }, {passive: false});
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(schedule);
+      ro.observe(bar);
+    }
+    overflowBars.set(bar, schedule);
+    schedule();
+  }
   globalThis.WaffleI18n?.define({
     "pcb_layers.display": "Layer display · {mode}",
     "pcb_layers.all": "All layers",
@@ -258,6 +290,7 @@ globalThis.WafflePCBLayerBar = (() => {
       bindMenu(trigger, bar, host, actions);
     }
     layerModeShortcut(parent);
+    watchOverflow(bar);
     return layer;
   }
 
@@ -279,6 +312,7 @@ globalThis.WafflePCBLayerBar = (() => {
     if (bar) {
       bar.replaceChildren();
       delete bar.dataset.layers;
+      delete bar.dataset.overflow;
     }
   }
   return {otherLayers, copperTabs, sync, controls, release};

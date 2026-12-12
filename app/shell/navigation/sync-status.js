@@ -299,7 +299,7 @@ globalThis.WaffleSyncStatus = (() => {
     const bar = document.querySelector(".statusbar");
     if (bar && !bar.querySelector(".status-sync")) {
       btn = el("button", null, "status-sync status-action"); btn.type = "button"; btn.hidden = true;
-      btn.append(el("span", null, "ui-dot sync-dot", {"data-tone": "info"}), el("span", "", "sync-text"));
+      btn.append(el("span", null, "ui-dot sync-dot", {"data-tone": "info", "data-size": "sm", "aria-hidden": "true"}), el("span", "", "sync-text"));
       btn.onclick = () => { const only = state.reverse && !state.forward && !state.conflicts; if (state.board && H.currentId() !== state.board && H.doc()?.kind === "pcb") H.selectDocument(state.board); H.act(only ? "eco-reverse" : "eco"); };
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }

@@ -689,7 +689,7 @@ globalThis.WaffleReviewAnnotate = (() => {
       const label = "Annotate mode: click an object or drag an area to comment. Click to exit.";
       if (globalThis.WaffleKeymap) NC()?.shortcutTitle?.(chip, label, "Escape");
       else chip.title = label;
-      chip.append(el("span", null, "ann-chip-dot"), el("span", "Annotating", "ann-chip-text"), WaffleShortcut.render("Escape", {variant:"inline"}));
+      chip.append(el("span", null, "ui-dot ann-chip-dot", {"data-tone": "accent", "data-size": "sm", "aria-hidden": "true"}), el("span", "Annotating", "ann-chip-text"), WaffleShortcut.render("Escape", {variant:"inline"}));
       chip.onclick = () => exit();
       const status = document.getElementById("status");
       if (status) status.before(chip); else document.querySelector(".statusbar")?.append(chip);
