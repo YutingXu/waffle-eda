@@ -358,7 +358,10 @@ globalThis.WaffleAPI = (() => {
     };
     // Draft on copies of the wires, junctions and pin tags (power ports, ports, off sheet
     // connectors and net labels: Waffle.pinTags) the shared transform can move.
-    const isolated = new Set(), movable = new Set(["wire", "junction", "power", "port", "offsheet", "netlabel"]);
+    // Schematic transforms and removals finish their wires once all operations are applied (WaffleWireEdit.finish).
+    const isolated = new Set(), movable = new Set(["wire", "junction", "power", "port", "offsheet", "netlabel"]), wired = new Map();
+    const WE = globalThis.WaffleWireEdit;
+    const finishing = d => { let w = wired.get(d); if (!w) wired.set(d, w = {moved: [], before: []}); return w; };
     function transform(d, item, change) {
       if (copyOnWrite && d.kind === "schematic" && !isolated.has(d)) {
         for (const [at, item] of d.items.entries()) if (movable.has(item.kind))
@@ -366,7 +369,10 @@ globalThis.WaffleAPI = (() => {
         isolated.add(d);
       }
       const deleted = removed.get(d), contacts = deleted && d.items.filter(i => !deleted.has(i.id));
-      A.transformPart(d, item, defs.get(item.def), change, undefined, {defs, query: contacts && (() => contacts)});
+      const w = d.kind === "schematic" && WE ? finishing(d) : null;
+      if (w) w.before.push(...WE.wireSnapshot(d, defs, [item]));
+      const moved = A.transformPart(d, item, defs.get(item.def), change, undefined, {defs, query: contacts && (() => contacts)});
+      if (w) w.moved.push(...moved);
     }
     // A one-item project validates a single object with the real rules, cheaply.
     const checkItem = (d, item, n) => {
@@ -480,8 +486,10 @@ globalThis.WaffleAPI = (() => {
         const gone = d.items.filter(i => ids.has(i.id));
         for (const w of A.implicitPinWires(d, defs, gone, {selected: ids})) drop.add(w.id);
       }
+      if (d.kind === "schematic" && WE) finishing(d).before.push(...WE.wireSnapshot(d, defs, d.items.filter(i => drop.has(i.id))));
       d.items = d.items.filter(i => !drop.has(i.id));
     }
+    for (const [d, w] of wired) { const kept = new Set(d.items); WE.finish(d, defs, w.moved.filter(i => kept.has(i)), {beforePolys: w.before}); }
     try { if (!copyOnWrite) A.validate(project); }
     catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }
     return {added, removed: [...removed.values()].reduce((n, s) => n + s.size, 0)};

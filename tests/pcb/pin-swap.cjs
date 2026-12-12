@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "altium-export"]) require(appFile(m + ".js"));
+for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "altium-export"]) require(appFile(m + ".js"));
 const A = Waffle, E = WaffleECO, W = WaffleSchAuthor, PS = WafflePinSwap;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -189,6 +189,22 @@ test("routed pads are left alone unless asked", () => {
   assert.ok(!free || free.pairs.every(pr => !pr.includes("1")));
   const all = PS.optimise(pcb, defs, {includeRouted: true}).find(x => x.ref === "J1");
   assert.ok(all && all.pairs.some(pr => pr.includes("1")));
+});
+
+test("a schematic pin swap that cannot be re-wired leaves the sheet exactly as it was", () => {
+  // A labelled wire passing straight through J1.1 is not a wire end, so it stays on pin 1 while
+  // the end wire moves to pin 2: the nets would change, the back-annotation refuses, and the
+  // sheet, including the wire finish run before the check, is put back.
+  const {p, sch, pcb, part} = project(), defs = defsOf(p), J1 = schPart(p, "J1", 1);
+  const at = A.pins(J1, defs.get(J1.def), "schematic").find(q => String(q.number) === "1").at;
+  sch.items.push({id: "through", kind: "wire", points: [[at[0], at[1] - 1.27], [at[0], at[1] + 1.27]]},
+    {id: "through-label", kind: "netlabel", text: "THRU", x: at[0], y: at[1] - 1.27});
+  const items = sch.items, before = JSON.parse(JSON.stringify(sch.items));
+  const r = PS.applyPlans(p, pcb, defs, [PS.planPin(pcb, defs, part("J1").id, "1", "2")]);
+  assert.equal(r.back.applied, 0, JSON.stringify(r.back));
+  assert.match(r.back.messages.join(" "), /could not be re-wired automatically/);
+  assert.deepEqual(JSON.parse(JSON.stringify(sch.items)), before);
+  assert.equal(sch.items, items, "the original item list is restored, not a rewired copy");
 });
 
 let failed = 0;

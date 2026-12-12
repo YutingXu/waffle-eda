@@ -299,6 +299,66 @@ class Authoring(unittest.TestCase):
         self.assertEqual((parts["R1"]["x"], parts["R1"]["y"]), (10.3, 0.4))
         self.assertEqual((parts["R2"]["x"], parts["R2"]["y"]), (20.32, 0))
 
+    def test_split_wire_opt_in_is_declared_and_cuts(self):
+        # split_wire is opt-in on every tool that can land a lone two-pin part on a wire (issue #364).
+        path = self.dir / "SplitWire.waffle"
+        empty_project(path, board=False)
+        s = self.server(path)
+        t = s.tool
+        schemas = {x["name"]: x["inputSchema"] for x in s.request("tools/list", {})["tools"]}
+        schemas.update((c["command"], c["schema"]) for c in t("list_commands", {"detail": "full"})["commands"])
+        for name in ("place_part", "place_generic_part", "rotate", "mirror", "edit_components"):
+            self.assertEqual(schemas[name]["properties"]["split_wire"]["type"], "boolean", name)
+
+        def command(name, args):
+            return t("run_command", {"command": name, "args": args, "mode": "write"})
+
+        def pins(placed):
+            return sorted(tuple(p["at"]) for p in placed["pins"])
+
+        def wire_through(a, b):  # a wire on the pin axis, reaching 10.16 mm past both pins
+            d = [(b[0] - a[0]) / max(abs(b[0] - a[0]), abs(b[1] - a[1])), (b[1] - a[1]) / max(abs(b[0] - a[0]), abs(b[1] - a[1]))]
+            t("add_wire", {"points": [[a[0] - 10.16 * d[0], a[1] - 10.16 * d[1]], [b[0] + 10.16 * d[0], b[1] + 10.16 * d[1]]], "snap": False, "mode": "write"})
+
+        def wires():
+            return sum(1 for i in read_design(path)["documents"][0]["items"] if i["kind"] == "wire")
+
+        # Pin offsets of a resistor at 0 and 90 degrees, learned from parts placed clear of any wire.
+        flat = pins(t("place_part", {"def": "std-r", "x": 0, "y": 0, "designator": "R1", "mode": "write"}))
+        turned = pins(t("place_part", {"def": "std-r", "x": 0, "y": 50.8, "rotation": 90, "designator": "R2", "mode": "write"}))
+        at = lambda offs, x, y, oy=0: [(o[0] + x, o[1] - oy + y) for o in offs]  # noqa: E731
+
+        # place_part onto a wire.
+        wire_through(*at(flat, 101.6, 0))
+        n = wires()
+        self.assertTrue(t("place_part", {"def": "std-r", "x": 101.6, "y": 0, "designator": "R3", "split_wire": True, "mode": "write"}).get("split_wire"))
+        self.assertGreater(wires(), n)
+        # edit_components moves a lone part onto a wire.
+        t("place_part", {"def": "std-r", "x": 203.2, "y": 0, "designator": "R4", "mode": "write"})
+        wire_through(*at(flat, 203.2, 50.8))
+        n = wires()
+        self.assertTrue(command("edit_components", {"split_wire": True, "changes": [{"designator": "R4", "y": 50.8}]}).get("split_wire"))
+        self.assertGreater(wires(), n)
+        # rotate turns a lone part onto a wire.
+        t("place_part", {"def": "std-r", "x": 304.8, "y": 0, "designator": "R5", "mode": "write"})
+        wire_through(*at(turned, 304.8, 0, 50.8))
+        n = wires()
+        self.assertTrue(command("rotate", {"designators": ["R5"], "angle": 90, "split_wire": True}).get("split_wire"))
+        self.assertGreater(wires(), n)
+        # mirror about a pivot flips a lone part onto a wire.
+        t("place_part", {"def": "std-r", "x": 406.4, "y": 0, "designator": "R6", "mode": "write"})
+        wire_through(*[(x, 50.8 - y) for x, y in at(flat, 406.4, 0)])
+        n = wires()
+        self.assertTrue(command("mirror", {"designators": ["R6"], "axis": "y", "pivot": [406.4, 25.4], "split_wire": True}).get("split_wire"))
+        self.assertGreater(wires(), n)
+        # place_generic_part onto a wire.
+        gdef = t("place_generic_part", {"family": "resistor", "x": 0, "y": 152.4, "mode": "write"})["def_id"]
+        g = sorted((q["x"], q["y"]) for q in next(d for d in read_design(path)["library"] if d["id"] == gdef)["symbol"]["pins"])  # offsets at 0 degrees
+        wire_through(*at(g, 101.6, 152.4))
+        n = wires()
+        self.assertTrue(t("place_generic_part", {"family": "resistor", "x": 101.6, "y": 152.4, "split_wire": True, "mode": "write"}).get("split_wire"))
+        self.assertGreater(wires(), n)
+
     def test_empty_documents_project_clear_error(self):
         path = self.dir / "ZeroDocs.waffle"
         write_design(path, {"name": "ZeroDocs", "library": [], "documents": []})

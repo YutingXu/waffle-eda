@@ -374,7 +374,7 @@ globalThis.WaffleNumericFields = (() => {
           const points=i.points;
           if(!points.length || !(terminals.has(A.pointKey(points[0])) || terminals.has(A.pointKey(points.at(-1))) ||
             points.some((p,n)=>n>0&&A.same(p,points[n-1]))))continue;
-          wires.push({...i}); originals.set(i.id,i);
+          wires.push({...i,points:i.points.map(p=>p.slice())}); originals.set(i.id,i);
         } else if(i.kind==="junction" && terminals.has(A.pointKey([i.x,i.y]))){
           junctionCopies.set(i.id,{...i}); originals.set(i.id,i);
         }
@@ -392,7 +392,7 @@ globalThis.WaffleNumericFields = (() => {
     const tool=G.WaffleEditSelection;
     if (!tool) throw Error("The frame movement engine is unavailable.");
     const originals=new Map(doc.items.map(i=>[i.id,i]));
-    const source={...doc, items:doc.items.map(i=>({...i}))};
+    const source={...doc, items:doc.items.map(i=>i.points?{...i,points:i.points.map(p=>p.slice()),...(i.arc?{arc:{...i.arc,c:i.arc.c?.slice()}}:null)}:{...i})};
     const item=source.items.find(i=>i.id===owner.id), defs=new Map(project.library.map(d=>[d.id,d]));
     // Expression plans update fields on an existing set of objects.
     const move=tool.translation(source,defs,[item],{existingOnly:true});
@@ -407,8 +407,13 @@ globalThis.WaffleNumericFields = (() => {
     const move=planGeometryMove(project,at,value);
     if (move) {
       if (move.some(({original})=>!writeAllowed(project,original,doc,host))) return null;
+      const defs=doc.kind==="schematic"?new Map((project.library||[]).map(d=>[d.id,d])):null;
+      const WE=doc.kind==="schematic"?G.WaffleWireEdit:null;
+      const beforePolys=WE?.wireSnapshot?WE.wireSnapshot(doc,defs,move.map(r=>r.original)):[];
       for (const {original,next,fields} of move) for (const key of fields) {if(own(next,key))original[key]=next[key];else delete original[key];}
-      return move.map(r=>r.original);
+      const moved=move.map(r=>r.original);
+      if (WE?.finishForHost) moved.push(...WE.finishForHost(doc,host,moved,{defs,allowSplit:owner.kind==="part"&&["x","y","angle"].includes(field),beforePolys}));
+      return moved;
     }
     if (entry.omitZero && value===0) delete object[field];
     else object[field]=entry.textValue ? String(value) : value;

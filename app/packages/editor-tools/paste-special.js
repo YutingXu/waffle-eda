@@ -175,12 +175,13 @@ globalThis.WafflePasteSpecial = (() => {
       return {
         items: [], defs, bounds: null, entries, symbol: sym,
         apply() {
-          const wires = S?.entryWires?.(doc, defs, sym);
-          const added = S.layoutEntries(entries, sym.entries);
-          sym.entries.push(...added);
-          S.fitSymbol(sym);
-          wires?.apply(); wires?.finish();
-          return {added: added.map(e => e.name), touched: [sym, ...(wires?.affected || [])]};
+          let added = [];
+          const touched = S.withEntryWires(doc, defs, sym, () => {
+            added = S.layoutEntries(entries, sym.entries);
+            sym.entries.push(...added);
+            S.fitSymbol(sym);
+          });
+          return {added: added.map(e => e.name), touched};
         }
       };
     }

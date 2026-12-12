@@ -28,9 +28,9 @@ def _mod(name, *deps, optional=True):
 
 
 for _name, _spec in {
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects"),
-    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
+    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
+    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance", "wire-edit"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
@@ -47,14 +47,14 @@ for _name, _spec in {
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "query": _mod("packages/query/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
-    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "legacy-command-contract", optional=False),
+    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
     "generic-definitions": _mod("packages/library/generic-definitions"),  # hashing and digests generic-parts.js reads
-    "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
+    "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "wire-edit", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
@@ -86,6 +86,7 @@ def uses_where(args):
 BOOL = {"type": "boolean"}
 MM = lambda lo=0, hi=1000, **k: dict({"type": "number", "minimum": lo, "maximum": hi}, **k)  # noqa: E731
 LOCKED = {"type": "boolean", "description": "Also move locked objects (refused by default, as the editor asks first)."}
+SPLIT_WIRE = {"type": "boolean", "default": False, "description": "cut a wire a pin newly lands on, like dropping a part onto a wire"}  # honoured by one two-pin part
 PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
 ITEM_KINDS = ["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad", "polygon", "power", "port", "offsheet",
               "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
@@ -142,9 +143,9 @@ COMMANDS = {
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch"]),
     "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops"),
-                  dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED)),
+                  dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE)),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
-                  dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}), ["axis"]),
+                  dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis"]),
     "flip_side": cmd("Flip components to the other board side (mirrored footprints).", "edit", ("pcb-edit",), dict(SEL, include_locked=LOCKED)),
     "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked"]),
     "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("pcb-edit",),
@@ -180,7 +181,7 @@ COMMANDS = {
                               dict(document_id=DOC, id=S()), ["id"]),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
                            "edit", ("pcb-edit", "teardrops"),
-                           dict(document_id=DOC, include_locked=LOCKED, changes={
+                           dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
                                    "type": "object", "additionalProperties": False, "minProperties": 2,

@@ -252,7 +252,7 @@ globalThis.WaffleAutoWire = (() => {
     let touched = [wire];
     host.edit(() => {
       d.items.push(wire);
-      touched = [wire, ...(globalThis.WaffleWireEdit?.autoJunctions?.(d, wire) || globalThis.WafflePrefs?.junctions?.(d, wire) || [])];
+      touched = [wire, ...(globalThis.WaffleWireEdit?.finish?.(d, host.defs(), [wire]) || [])];
     }, "Auto-Wire", () => touched);
     host.info?.("Auto-wired (" + (pts.length - 1) + " segment" + (pts.length === 2 ? "" : "s") + ").");
   }

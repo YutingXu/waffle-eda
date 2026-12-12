@@ -442,8 +442,8 @@ globalThis.WaffleClipHistory = (() => {
         try {
           if(host.doc()!==d || host.project()!==owner)return false;
           plan=WaffleEditSelection.prepare(owner,d,clip,host.defs());
-          let ids=[];
-          if(host.edit(()=>{ids=plan.commit(at);},undefined,()=>globalThis.WafflePastePlan?.touched(d,ids,plan))===false)return false;
+          let ids=[],wired=[];
+          if(host.edit(()=>{ids=plan.commit(at);wired=globalThis.WafflePastePlan?.finish(d,host,ids)||[];},undefined,()=>globalThis.WafflePastePlan?.touched(d,ids,plan,wired))===false)return false;
           host.select?.(ids);
           currentId=e.id;paint();
           say("Pasted " + quote(e) + " (" + describe(e.counts, 2) + ").");

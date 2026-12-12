@@ -5,7 +5,7 @@
 //   WaffleGenericParts.parseValue("4k7", "resistor")   -> {value: 4700, unit: "Ω", text: "4.7 kΩ", rkm: "4k7"}
 //   WaffleGenericParts.series("E24") / nearest(v, "E24") / hint(text, family, tolerance)
 //   WaffleGenericParts.make({family, package, style, subtype})  -> library def (deterministic)
-//   WaffleGenericParts.place(project, doc, at, o)       -> {def, part}; o: {family, package, value, parameters}
+//   WaffleGenericParts.place(project, doc, at, o)       -> {def, part, wired?}; o: {family, package, value, parameters, splitWire}
 //   WaffleGenericParts.edit(project, part, change)      -> report; value, parameters, package, style, subtype
 //   WaffleGenericParts.candidates(project, part) / bind(project, part, defId) / unbind(project, part)
 //   WaffleGenericParts.check(project)                   -> per generic def: current, customised or out of date
@@ -628,7 +628,9 @@ globalThis.WaffleGenericParts = (() => {
     if (o.designator) part.ref = String(o.designator).slice(0, 64);
     applyValues(part, def, value, {...defaults(def.generic), ...(o.parameters || {})});
     doc.items.push(part);
-    return {def, part};
+    // Like WaffleSchAuthor.placePart: a wire under a two-pin part is cut only when asked.
+    const wired = o.splitWire ? globalThis.WaffleWireEdit?.finish?.(doc, new Map(project.library.map(d => [d.id, d])), [part], {allowSplit: true, forceSplit: true}) || [] : [];
+    return {def, part, ...(wired.length ? {wired} : {})};
   }
   // Parts that are one component with `part`: itself, its gates (same designator) and its board copies (same link).
   // left (optional, inside an edit): the definitions the edit has moved the component away from so far.
@@ -703,6 +705,11 @@ globalThis.WaffleGenericParts = (() => {
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
         touched.add(i.id); report.parts++;
       }
+      const WE = d.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+      const dropPolys = WE ? [
+        ...WE.wireSnapshot(d, beforeDefs, removedGates),
+        ...droppedPins.map(at => [at.slice(), at.slice()])
+      ] : [];
       if (removedGates.length) {
         const drop = new Set(removedGates.map(i => i.id));
         if (A().implicitPinWires) for (const w of A().implicitPinWires(d, beforeDefs, removedGates, {selected: drop})) {
@@ -727,13 +734,24 @@ globalThis.WaffleGenericParts = (() => {
           if (dropWires.size) d.items = d.items.filter(i => !dropWires.has(i.id));
         }
       }
+      // What the wire finish runs on: rerouted wires and the paths they and dropped gates left.
+      const afterDefs = new Map(project.library.map(x => [x.id, x]));
+      let rewired = [], finished = false;
       if (moved.size && Lib?.rewire) {
-        const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});
-        const afterDefs = new Map(project.library.map(x => [x.id, x]));
+        const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true, touched: rewired});
         // Rerouted wire ends can run over other pins (a pin that moved to the other side). When any
         // net of the part changed, undo the reroute and join each moved pin by net label instead.
-        if (sameNets(netBefore, A().connectivity(d, afterDefs).byPin, list)) { report.rewired += r.wires; report.stubs += r.stubs; }
+        // The nets are compared after the wire finish, which can prune a junction.
+        const ends = w => [w[1][0], w[1].at(-1)].some(p => froms.has(A().pointKey(p)));
+        const items = d.items.slice();
+        WE?.finish(d, afterDefs, rewired, {beforePolys: [...dropPolys, ...wiresBefore.filter(w => !A().isImplicitWire?.(w[0]) && ends(w)).map(w => w[1]), ...[...froms.values()].map(pt => [pt, pt])]});
+        if (sameNets(netBefore, A().connectivity(d, afterDefs).byPin, list)) {
+          finished = true;
+          report.rewired += r.wires; report.stubs += r.stubs;
+        }
         else {
+          d.items = items;
+          rewired = [];
           const kept = new Set(wiresBefore.map(([w]) => w));
           d.items = d.items.filter(i => i.kind !== "wire" || kept.has(i));
           const movedImplicitFrom = new Set(), movedImplicitTo = new Set();
@@ -750,6 +768,7 @@ globalThis.WaffleGenericParts = (() => {
           report.labelled = (report.labelled || 0) + labelMoved(d, labelPins, connBefore, def);
         }
       }
+      if (WE && !finished && dropPolys.length) WE.finish(d, afterDefs, [], {beforePolys: dropPolys});
     }
     return report;
   }
@@ -989,9 +1008,9 @@ globalThis.WaffleGenericParts = (() => {
       if (!doc) fail("The project has no schematic" + (a.document_id != null ? " " + clip(a.document_id, 64) : "") + ".");
       if (a.designator && p.documents.some(d => d.items.some(i => i.kind === "part" && i.ref === a.designator))) fail("Designator " + clip(a.designator, 64) + " is already used.");
       const spec = {...(a.parameters_of_family || {}), ...a};
-      const {def, part} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters});
+      const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters, splitWire: a.split_wire === true});
       ctx.touched();
-      return {document_id: doc.id, ...row(p, def, [part]), untrusted_design_text: partRow(part, def)};
+      return {document_id: doc.id, ...row(p, def, [part]), ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
     }
     if (op === "edit") {
       const part = findPart(p, a);

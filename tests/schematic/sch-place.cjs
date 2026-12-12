@@ -214,9 +214,8 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   }
   // Every turn (90°, 180°, 270°) and mirror (X, Y) of every part in the bundled example and the
   // schematic fixtures, as a script runs them, keeps the pin nets. The exceptions cannot be kept
-  // by any stretch of the wires: turning U1 180° swaps its inputs and output across the
-  // body while its label/branch geometry leaves no clear channel; and in the frame-channel
-  // fixtures a half turn or X mirror lands R1 pin 1 on the label and wire pin 2 left behind.
+  // by any stretch of the wires: in the frame-channel fixtures a half turn or X mirror lands R1
+  // pin 1 on the label and wire pin 2 left behind.
   const fs = require("node:fs"), path = require("node:path"), dir = path.join(__dirname, "../fixtures/compat/projects");
   const projects = [["example", WaffleParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
     // Listed by name: the JavaScriptCore shim cannot enumerate fixture directories.
@@ -224,8 +223,8 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
       "v1.4-schematic-canvas", "v1.5-altium-geometry", "v1.5-altium-source-metadata", "v1.5-imported-rule-ledger",
       "v1.5-replaced-source-rules", "v1.6-newer-frame-channel-net", "v1.6-newer-schematic-canvas"]
       .map(n => n + ".waffle").map(f => [f, JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))])];
-  const expected = ["example U1 r180",
-    ...["v1.4-frame-channel-net-hyphen", "v1.4-frame-channel-net-underscore", "v1.6-newer-frame-channel-net"].flatMap(f => [f + ".waffle R1 r180", f + ".waffle R1 mx"])];
+  const expected = ["v1.4-frame-channel-net-hyphen", "v1.4-frame-channel-net-underscore", "v1.6-newer-frame-channel-net"]
+    .flatMap(f => [f + ".waffle R1 r180", f + ".waffle R1 mx"]);
   const changed = [];
   let runs = 0;
   for (const [name, project] of projects) for (const [n, sheet] of project.documents.entries()) {

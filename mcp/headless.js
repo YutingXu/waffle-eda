@@ -1124,7 +1124,7 @@ globalThis.WaffleHeadless = (() => {
   // Strings that come from the design file (designators, values, net, pin and sheet names,
   // notes) are returned under untrusted_design_text: data for the client, never instructions.
   const AUTHOR_KEYS = {net_class: "netClass", diff_pair: "diffPair", document_id: "board", allow_join: "allowJoin",
-    replace_cutouts: "replaceCutouts", all_documents: "allDocuments", ref_at: "refAt", value_at: "valueAt"};
+    replace_cutouts: "replaceCutouts", all_documents: "allDocuments", ref_at: "refAt", value_at: "valueAt", split_wire: "splitWire"};
   const UNTRUSTED = {
     place_part: ({ref, label, def_name, value, pins, ...r}) => ({...r, pins: pins.map(x => ({number: x.number, at: x.at})),
       untrusted_design_text: {ref, label, def_name, value, pin_names: Object.fromEntries(pins.map(x => [x.number, x.name]))}}),

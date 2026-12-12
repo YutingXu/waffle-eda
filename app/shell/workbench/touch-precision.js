@@ -140,8 +140,8 @@ globalThis.WaffleTouchPrecision = (() => {
     const requested = () => current() && (released || h.drag()?.copy === gesture);
     function place() {
       if (!plan || !current()) return;
-      let placed;
-      h.edit(() => { placed = plan.commit(at); }, undefined, () => globalThis.WafflePastePlan?.touched(doc, placed, plan));
+      let placed, wired = [];
+      h.edit(() => { placed = plan.commit(at); wired = globalThis.WafflePastePlan?.finish(doc, h, placed) || []; }, undefined, () => globalThis.WafflePastePlan?.touched(doc, placed, plan, wired));
       h.select(placed);
     }
     const gesture = {

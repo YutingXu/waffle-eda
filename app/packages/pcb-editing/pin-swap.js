@@ -399,8 +399,14 @@ globalThis.WafflePinSwap = (() => {
       // What each pin is connected to (other pins, and the net name unless it is automatic).
       const peersOf = (g, k) => { const n = g.byPin.get(k); if (n == null) return ""; const o = [...g.byPin].filter(([q, m]) => m === n && q !== kx && q !== ky).map(([q]) => q).sort(); return (A().isAutoNetName(n, g) ? "" : n) + "|" + o.join(","); };
       const before = A().connectivity(sheet, env.lib), bx = peersOf(before, kx), by = peersOf(before, ky);
-      const saved = sheet.items;
+      const saved = sheet.items, WE = globalThis.WaffleWireEdit;
+      const beforePolys = WE?.wireSnapshot?.(sheet, env.lib, [part]) || [];
       const moved = rewire(sheet, part, px, py, env.lib);
+      // The swap is checked after the wire finish, which can prune a junction.
+      if (WE?.finish) {
+        const savedSet = new Set(saved);
+        WE.finish(sheet, env.lib, sheet.items.filter(i => !savedSet.has(i)), {beforePolys});
+      }
       const after = A().connectivity(sheet, env.lib);
       const ok = moved > 0 && peersOf(after, ky) === bx && peersOf(after, kx) === by;
       if (!ok) { sheet.items = saved; fail("Pins " + x + " and " + y + " of " + part.ref + " could not be re-wired automatically; swap their wires by hand."); }

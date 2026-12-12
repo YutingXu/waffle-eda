@@ -62,8 +62,9 @@ globalThis.WaffleSchHarness = (() => {
   }
   function fitConnector(c, o = {}) {
     if (o.doc) {
-      const w = connectorWires(o.doc, o.defs, c);
-      fitConnector(c, {snug: o.snug}); w.apply(); w.finish(); return c;
+      const t = SO().withEntryWires(o.doc, o.defs, c, () => fitConnector(c, {snug: o.snug}));
+      o.touched?.push(...t);
+      return c;
     }
     const side = k => (c.entries || []).filter(e => k.includes(e.side));
     const rows = Math.max(0, ...side(["left", "right"]).map(e => e.offset));

@@ -7,7 +7,7 @@
 //   collectSelection(doc, defs, seedIds, opts)
 //   analyzeSelection(doc, defs, items)
 //   buildPlan(project, doc, defs, seedIds, opts)
-//   applyPlan(project, doc, plan)
+//   applyPlan(project, doc, plan, {defs})  (defs: finish the copies' wires; result.wired lists what that changed)
 //
 // Interactive UI & animation:
 //   - Region Picker when invoked with empty selection (drag or click two corners)
@@ -545,8 +545,8 @@ globalThis.WaffleSchChannels = (() => {
     };
   }
 
-  function applyPlan(_project, doc, plan) {
-    if (!doc || !plan) return {addedIds: [], allIds: []};
+  function applyPlan(_project, doc, plan, {defs} = {}) {
+    if (!doc || !plan) return {addedIds: [], allIds: [], wired: []};
     for (const {item, patch} of plan.sourceUpdates) {
       if ("ref" in patch) item.ref = patch.ref;
       if ("sourceLink" in patch) item.sourceLink = patch.sourceLink;
@@ -585,9 +585,10 @@ globalThis.WaffleSchChannels = (() => {
       }))
     };
     doc.channelGroups = [...(doc.channelGroups || []), group];
+    const wired = defs ? finishWires(doc, defs, [], plan.additions) : [];
     captureGroupBaseline(doc, group);
     const sourceIds = plan.channels[0]?.items.map(i => i.id) || [];
-    return {addedIds, allIds: [...sourceIds, ...addedIds], group};
+    return {addedIds, allIds: [...sourceIds, ...addedIds], group, wired};
   }
 
   // ------------------------------------------------------------------ first-class channel groups, live sync & overrides
@@ -617,6 +618,16 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   const channelGroupsOf = doc => Array.isArray(doc?.channelGroups) ? doc.channelGroups : [];
+  // Channel edits that move, reset or drop sheet items finish the wires as every other schematic edit
+  // does (WaffleWireEdit.finish, #364): a junction left on a bare crossing goes and a wire end on a wire
+  // gets its junction. No wire is cut. `before` is wiresBefore() taken ahead of the change.
+  const wiresBefore = (doc, defs, items) => G.WaffleWireEdit?.wireSnapshot(doc, defs, items) || [];
+  function finishWires(doc, defs, before, items) {
+    const WE = G.WaffleWireEdit;
+    if (!WE || !before.length && !items.length) return [];
+    const kept = new Set(doc.items);
+    return WE.finish(doc, defs, items.filter(i => kept.has(i)), {beforePolys: before});
+  }
 
   function findOwner(doc, itemId) {
     if (!doc || !itemId) return null;
@@ -869,6 +880,7 @@ globalThis.WaffleSchChannels = (() => {
       return touched;
     }
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
+    const wireBefore = [], moved = new Set();
     let itemById = new Map(doc.items.map(i => [i.id, i]));
     const ownedIds = new Set();
     for (const g of doc.channelGroups) {
@@ -954,6 +966,7 @@ globalThis.WaffleSchChannels = (() => {
         }
         if (dropIds.size) {
           for (const id of dropIds) { const dit = itemById.get(id); if (dit) markTouched(dit); }
+          wireBefore.push(...wiresBefore(doc, defs, doc.items.filter(i => dropIds.has(i.id))));
           doc.items = doc.items.filter(i => !dropIds.has(i.id));
           itemById = new Map(doc.items.map(i => [i.id, i]));
         }
@@ -1038,6 +1051,7 @@ globalThis.WaffleSchChannels = (() => {
             itemById.set(clone.id, clone);
             ownedIds.add(clone.id);
             ch.members[srcId] = clone.id;
+            moved.add(clone);
             markTouched(clone);
           }
         }
@@ -1075,6 +1089,7 @@ globalThis.WaffleSchChannels = (() => {
             } else if (masterChanged.has(f) && !ovrSet.has(f)) {
               const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs);
               if (!sameVal(cur, exp)) {
+                if (f === "pos" || f === "points") { wireBefore.push(...wiresBefore(doc, defs, [cItem])); moved.add(cItem); }
                 writeField(cItem, f, exp);
                 markTouched(cItem);
               }
@@ -1090,6 +1105,11 @@ globalThis.WaffleSchChannels = (() => {
       }
 
       captureGroupBaseline(doc, group);
+    }
+    const wired = finishWires(doc, defs, wireBefore, [...moved]);
+    if (wired.length) {
+      wired.forEach(markTouched);
+      for (const group of doc.channelGroups) captureGroupBaseline(doc, group);
     }
     if (emptyGroups.size) {
       doc.channelGroups = doc.channelGroups.filter(g => !emptyGroups.has(g.id));
@@ -1109,7 +1129,7 @@ globalThis.WaffleSchChannels = (() => {
     const mItem = doc.items.find(i => i.id === master?.members?.[masterId]);
     const cItem = doc.items.find(i => i.id === itemId);
     if (!mItem || !cItem) return false;
-    const fields = field ? [field] : [...(channel.overrides?.[masterId] || [])];
+    const fields = field ? [field] : [...(channel.overrides?.[masterId] || [])], before = wiresBefore(doc, defs, [cItem]);
     for (const f of fields) {
       const exp = deriveExpected(project, doc, defs, group, channel, mItem, f, cItem);
       writeField(cItem, f, exp);
@@ -1121,6 +1141,7 @@ globalThis.WaffleSchChannels = (() => {
       }
     }
     if (channel.overrides && !Object.keys(channel.overrides).length) delete channel.overrides;
+    finishWires(doc, defs, before, [cItem]);
     captureGroupBaseline(doc, group);
     return true;
   }
@@ -1133,6 +1154,8 @@ globalThis.WaffleSchChannels = (() => {
     const mItem = doc.items.find(i => i.id === master?.members?.[masterId]);
     const cItem = doc.items.find(i => i.id === itemId);
     if (!mItem || !cItem) return false;
+    const copies = group.channels.map(ch => ch.role === "linked" && doc.items.find(i => i.id === ch.members?.[masterId])).filter(Boolean);
+    const before = wiresBefore(doc, defs, [mItem, ...copies]);
     if (field === "pos") {
       writeField(mItem, "pos", [(cItem.x ?? 0) - channel.dx, (cItem.y ?? 0) - channel.dy]);
     } else if (field === "points") {
@@ -1160,6 +1183,7 @@ globalThis.WaffleSchChannels = (() => {
       if (ch.overrides?.[masterId]?.includes(field)) continue;
       writeField(target, field, deriveExpected(project, doc, defs, group, ch, mItem, field, target));
     }
+    finishWires(doc, defs, before, [mItem, ...copies]);
     captureGroupBaseline(doc, group);
     return true;
   }
@@ -1187,6 +1211,7 @@ globalThis.WaffleSchChannels = (() => {
     }
     ch.role = "linked";
     delete ch.overrides;
+    const own = Object.values(ch.members || {}).map(id => itemById.get(id)).filter(Boolean), before = wiresBefore(doc, defs, own);
     const nextMembers = {}, missing = [];
     for (const [mId, masterItemId] of Object.entries(master.members || {})) {
       const mItem = itemById.get(masterItemId);
@@ -1206,9 +1231,11 @@ globalThis.WaffleSchChannels = (() => {
     }
     for (const [mId, cItem] of cloneIntoChannel(missing, group, ch, defs, collectUsedRefs(project, doc))) {
       doc.items.push(cItem);
+      own.push(cItem);
       nextMembers[mId] = cItem.id;
     }
     ch.members = nextMembers;
+    finishWires(doc, defs, before, own);
     captureGroupBaseline(doc, group);
     return true;
   }
@@ -1241,6 +1268,9 @@ globalThis.WaffleSchChannels = (() => {
     const mf = master.frameId ? itemById.get(master.frameId) : null;
     const fallbackBox = unionBox(Object.values(master.members || {}).map(id => itemBox(doc, null, itemById.get(id))));
     const frameMetrics = mf || (fallbackBox ? {x: fallbackBox[0], y: fallbackBox[1], w: fallbackBox[2] - fallbackBox[0], h: fallbackBox[3] - fallbackBox[1]} : {x: 0, y: 0, w: 20, h: 20});
+    // opts.defs: finish the wires of the channels that moved.
+    const moved = opts.defs ? group.channels.slice(1).filter(ch => ch.role !== "unlinked").flatMap(ch => Object.values(ch.members || {}).map(id => itemById.get(id)).filter(Boolean)) : [];
+    const before = moved.length ? wiresBefore(doc, opts.defs, moved) : [];
     group.channels.forEach((ch, idx) => {
       if (idx === 0 || ch.role === "unlinked") return;
       const [ndx, ndy] = channelOffsetFor(doc, group, frameMetrics, idx, group.channels.length);
@@ -1254,6 +1284,7 @@ globalThis.WaffleSchChannels = (() => {
       ch.dx = ndx;
       ch.dy = ndy;
     });
+    if (moved.length) finishWires(doc, opts.defs, before, moved);
     captureGroupBaseline(doc, group);
     return true;
   }
@@ -1277,9 +1308,11 @@ globalThis.WaffleSchChannels = (() => {
         return {added: [], message: labels + (own.length > 1 ? " have" : " has") + " channel-specific changes. Reset the overrides or relink before removing " + (own.length > 1 ? "them." : "it.")};
       }
       const dropIds = new Set(dropped.flatMap(ch => [...Object.values(ch.members || {}), ...(ch.frameId ? [ch.frameId] : [])]));
+      const before = wiresBefore(doc, defs, doc.items.filter(i => dropIds.has(i.id)));
       doc.items = doc.items.filter(i => !dropIds.has(i.id));
+      finishWires(doc, defs, before, []);
       group.channels = group.channels.slice(0, count);
-      if (group.layout === "grid") relayoutGroup(doc, group.id, {columns: Math.ceil(Math.sqrt(count))});
+      if (group.layout === "grid") relayoutGroup(doc, group.id, {columns: Math.ceil(Math.sqrt(count)), defs});
       else captureGroupBaseline(doc, group);
       return {added: [], removedCount: cur - count};
     }
@@ -1324,7 +1357,8 @@ globalThis.WaffleSchChannels = (() => {
         items: frameItem ? [frameItem, ...clones.values()] : [...clones.values()]
       });
     }
-    if (group.layout === "grid") relayoutGroup(doc, group.id, {columns: Math.ceil(Math.sqrt(count))});
+    if (group.layout === "grid") relayoutGroup(doc, group.id, {columns: Math.ceil(Math.sqrt(count)), defs});
+    finishWires(doc, defs, [], addedGroups.flatMap(g => g.items));
     captureGroupBaseline(doc, group);
     const newIds = new Set(addedGroups.flatMap(g => g.items.map(i => i.id)));
     return {added: addedGroups, masterCenter: [frameMetrics.x + frameMetrics.w / 2, frameMetrics.y + frameMetrics.h / 2], frameMetrics,
@@ -2556,7 +2590,7 @@ globalThis.WaffleSchChannels = (() => {
         if ((liveGroup.layout || "row") === v && !liveGroup.collapsed) return;
         const wasCollapsed = !!liveGroup.collapsed;
         HOST.edit(() => {
-          relayoutGroup(HOST.doc(), liveGroup.id, {layout: v});
+          relayoutGroup(HOST.doc(), liveGroup.id, {layout: v, defs: HOST.defs()});
           if (wasCollapsed) setGroupCollapsed(HOST.doc(), liveGroup.id, false);
         }, "Change channel layout");
         HOST.invalidate?.();
@@ -2665,7 +2699,9 @@ globalThis.WaffleSchChannels = (() => {
                 unlinkChannel(doc, own.group.id, own.channel.id);
                 if (own.isFrame && own.channel.frameId && targetIds.has(own.channel.frameId)) delete own.channel.frameId;
               }
+              const before = wiresBefore(doc, HOST.defs(), targets);
               doc.items = doc.items.filter(i => !targetIds.has(i.id));
+              finishWires(doc, HOST.defs(), before, []);
             }, "Unlink " + chLabel + " and " + verb.toLowerCase());
             HOST.select?.([], null);
           };
@@ -2685,7 +2721,9 @@ globalThis.WaffleSchChannels = (() => {
               if (!o?.channel || o.channel.role !== "linked") dropIds.add(t.id);
             }
             HOST.edit(() => {
+              const before = wiresBefore(doc, HOST.defs(), doc.items.filter(i => dropIds.has(i.id)));
               doc.items = doc.items.filter(i => !dropIds.has(i.id));
+              finishWires(doc, HOST.defs(), before, []);
               settle(HOST.project(), doc, HOST.defs());
             }, verb + " across linked channels");
             HOST.select?.([], null);
@@ -3117,8 +3155,8 @@ globalThis.WaffleSchChannels = (() => {
 
       let result;
       const ok = HOST.edit(() => {
-        result = applyPlan(HOST.project(), HOST.doc(), plan);
-      }, "Repeat " + plan.count + " channels", touched);
+        result = applyPlan(HOST.project(), HOST.doc(), plan, {defs: HOST.defs()});
+      }, "Repeat " + plan.count + " channels", () => [...touched, ...(result?.wired || [])]);
       if (ok === false) return;
       closeSession(true);
 
