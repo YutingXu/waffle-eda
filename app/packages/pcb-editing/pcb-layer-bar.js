@@ -25,7 +25,9 @@ globalThis.WafflePCBLayerBar = (() => {
     bar.addEventListener("wheel", e => {
       if (e.ctrlKey || e.deltaX || !e.deltaY || bar.scrollWidth - bar.clientWidth < 1) return;
       e.preventDefault();
-      bar.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      // Down scrolls toward the end; in RTL scrollLeft runs from 0 to negative.
+      const dir = getComputedStyle(bar).direction === "rtl" ? -1 : 1;
+      bar.scrollLeft += dir * (e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY);
     }, {passive: false});
     if (typeof ResizeObserver === "function") {
       const ro = new ResizeObserver(schedule);

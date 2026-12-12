@@ -753,9 +753,13 @@
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
     if(viewportVisible&&folder())FUI().present(folder(),current);
     const zoom=$("zoom-value");
-    if(zoom){const z=view.scale()/(96/25.4)*100,label=(z>=10?Math.round(z):+z.toFixed(1))+"%";if(zoom.textContent!==label)zoom.textContent=label;}
+    if(zoom){const z=zoomPercent(),label=(z>=10?Math.round(z):+z.toFixed(1))+"%";if(zoom.textContent!==label)zoom.textContent=label;}
     return reused;
   }
+  // Zoom relative to real size (96 px per inch); null in 3D, whose camera has no absolute zoom.
+  const REAL=96/25.4;
+  function zoomPercent(){return in3D(activePane)?null:view.scale()/REAL*100;}
+  function setZoomPercent(pct){const target=+pct/100*REAL,cur=view?.scale?.();if(in3D(activePane)||!(target>0&&cur>0))return;glide(()=>view.zoom(target/cur),{relative:true});draw();}
   const glide=(f,options)=>globalThis.WaffleCamera?.glideTo?WaffleCamera.glideTo(view,f,options):f();
   function fit(measured){homeFit=openFit=null;const d=doc();/* draftsman: a drawing fits all its sheets (sheet 1 until drawing.js loads) */if(d.kind==="drawing"){const b=globalThis.WaffleDrawing?.fitBox?.(d),N=globalThis.WaffleNavCommon;if(b&&N?.cameraFor){view.restoreCamera(N.cameraFor(b,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),{margin:.06}));refScale=view.scale()||1;draw();return;}view.fit({...d,kind:"schematic"},defs,"document");refScale=view.scale()||1;draw();return;}/* newfix F3: nothing to fit -> the sheet frame (or the board outline) */view.fit(d,defs,d.kind!=="panel"&&!d.items.length?"document":undefined,measured);refScale=view.scale()||1;draw();}
   function fitLayout(){const rect=canvas.getBoundingClientRect();view.resized(rect);fit(rect);}
@@ -3134,7 +3138,7 @@
     hiddenLayers:()=>hidden,selectable:i=>selectable(i),liveRoute:()=>routeSession?{preview:routePreview,net:routeSession.state?.net??null,pair:routeSession.state?.pair??null}:null,
     liveTune:()=>lengthSession?{net:lengthSession.net,mode:lengthSession.mode,overlay:lengthSession.overlay?.()||null}:null,
     exportFile:(name,text)=>WaffleIO.exportFile(name,text),
-    canvas:()=>canvas,view:()=>view,zoomPercent(pct){const target=(+pct/100)*(96/25.4),cur=view?.scale?.();if(!(target>0&&cur>0))return;glide(()=>view.zoom(target/cur),{relative:true});draw();},panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
+    canvas:()=>canvas,view:()=>view,zoomPercent,setZoomPercent,panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
     cameraPanSize(){const kind=doc().kind;return kind==="schematic"||kind==="drawing"?activePane.size:undefined;},
     viewportDiagnostics(){
       const kind=starter?"home":in3D(activePane)?"3d":doc().kind;

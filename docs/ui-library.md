@@ -152,7 +152,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 ![Switches](ui-library/switch.png)
 
 - **Use** for a setting that applies immediately. Use a checkbox for a choice that is applied with a form.
-- **Markup** `<label class="ui-switch-row"><span>Snap to grid</span><input class="ui-switch" type="checkbox" role="switch"></label>`, or `K.switchRow(label, {checked, onChange, disabled, locked})`.
+- **Markup** `<label class="ui-switch-row"><span>Snap to grid</span><input class="ui-switch" type="checkbox" role="switch"></label>`, or `K.switchRow(label, {checked, onChange, disabled, locked, hideLabel})`; `hideLabel` makes the label the switch's `aria-label` only, for a switch beside its visible caption (a row's meta).
 - **States** off, on (`--primary` track), `disabled` (the track fades toward the field, the knob loses its lift, the caption mutes), locked (`data-locked` on the row, `K.switchRow({locked: reason})`: disabled plus a lock on the knob, with the reason as the row's tooltip and accessible description). Use locked only when something else controls the setting. The knob slides over `--motion-toggle`. With Reduced or Off, the switch changes at once.
 - **In a property row** the switch has no text of its own and starts at the value column: `<div class="ui-prop-row"><span>Locked</span><label class="ui-switch-row"><input class="ui-switch" type="checkbox" role="switch" aria-label="Locked"></label></div>`. Never nest the switch's label in a label row. On touch its hit area reaches 44 px; the painted switch keeps its size.
 
@@ -214,7 +214,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 ![Tabs](ui-library/tabs.png)
 
 - **Use** to switch between views of the same object. Do not use tabs for steps in a process.
-- **Markup** `.ui-tabs[role=tablist]` containing `.ui-tab[role=tab]` with `aria-selected` and a roving `tabindex`. Use `.ui-tab-wrap` when a tab has a close button. `K.tabs(items, {value, onChange})`.
+- **Markup** `.ui-tabs[role=tablist]` containing `.ui-tab[role=tab]` with `aria-selected` and a roving `tabindex`. Use `.ui-tab-wrap` when a tab has a close button. `K.tabs(items, {value, onChange})`; the returned node's `select(value)` selects a tab from code without calling `onChange`.
 - **States** selected (ink and one 2 px `--accent` indicator), hover, keyboard focus.
 - **Underlined** `data-underline` on `.ui-tabs` shares the existing unfilled hairline band used for result tabs and the Symbol Editor.
 - **Strip** `data-strip` on `.ui-tabs` (`K.tabs(items, {strip:true})`) puts the tabs on a `--panel-head` band with a hairline under it. It is the standard tab strip (approved 2026-11-23): use it for a panel's or a dialog's view switcher. The band is 32 px (`--chrome-tab-height`), and it scrolls sideways when the tabs overflow. A feature does not paint its own band.
@@ -517,7 +517,7 @@ Inline `@reference` chips for design objects (`<button type="button" class="ui-m
 
 ![Recording](ui-library/recording.png)
 
-- **Use** while a macro or capture records. `.ui-recording` contains a danger `.ui-dot` with a halo and a short state, such as "Recording · 4 steps". `K.recording(text)`. Put it in the status bar.
+- **Use** while a macro or capture records. `.ui-recording` contains a danger `.ui-dot` with a halo and a short state, such as "Recording · 4 steps". `K.recording(text, {size})`; `size:"sm"` gives the compact status-bar dot. Put it in the status bar.
 
 <a id="viewport"></a>
 ### Design viewport

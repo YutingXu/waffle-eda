@@ -72,6 +72,8 @@
 .prf-page-body,.prf-page-section,.prf-group,.prf-card,.prf-links {display:grid;grid-template-columns:minmax(0,1fr)}
 :is(.prf-page-body,.prf-page-section) > :not(:first-child) {margin-block-start:var(--prf-section-gap)}
 .prf-page-body > .prf-content-head + * {margin-block-start:var(--s-24)}
+/* A page's tab strip (Toolbars) keeps its view right under it, with no heading between. */
+:is(.prf-page-body,.prf-page-section) > .ui-tabs[data-strip] + * {margin-block-start:var(--s-16)}
 .prf-page-body > .prf-content-head + :not(.prf-group,.prf-page-section,.prf-appearance) {margin-block-start:var(--s-16)}
 /* Rows that follow a list without a heading continue that list. */
 :is(.prf-group,.prf-links,.prf-row) + :is(.prf-links,.prf-row) {margin-block-start:0}

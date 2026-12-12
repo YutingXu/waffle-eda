@@ -358,7 +358,29 @@ globalThis.WaffleNavCommon = (() => {
   const statusMore = hasDOM() && document.getElementById("status-more");
   if (statusMore) actionMenu(statusMore, () => WaffleContextMenu.statusItems(statusMore), {above:true});
   const zoomButton = hasDOM() && document.getElementById("zoom-value");
-  if (zoomButton && zoomButton.tagName === "BUTTON") actionMenu(zoomButton, () => WaffleContextMenu.zoomItems(), {above:true});
+  if (zoomButton && zoomButton.tagName === "BUTTON") actionMenu(zoomButton, () => WaffleContextMenu.zoomItems(), {above:true, heading:"Zoom level"});
+  // The status bar's saved hidden items before first paint, and its context menu (right-click, Shift+F10,
+  // the menu key). A saved order holds the items back until WaffleStatusBar (lazy) has placed them.
+  const statusBar = hasDOM() && document.querySelector("footer.statusbar");
+  if (statusBar) {
+    const load = () => globalThis.WaffleLazy.need("WaffleStatusBar");
+    const menu = e => { e.preventDefault(); load().then(S => S.menu(e), err => globalThis.WaffleNavHost?.info(err.message)); };
+    let saved = null;
+    try { saved = globalThis.WafflePref.get("workbench.statusBar"); } catch {}
+    if (saved) {
+      const hidden = Array.isArray(saved.hidden) ? saved.hidden : [];
+      for (const n of statusBar.querySelectorAll("[data-sb-item]")) n.toggleAttribute("data-sb-hidden", hidden.includes(n.dataset.sbItem));
+      if (saved.order) statusBar.dataset.sbPending = "";
+      load().then(S => S.apply(), () => delete statusBar.dataset.sbPending);
+    }
+    // A settings import or Reset all applies too; Preferences loads once the page has parsed (active-bar.js).
+    document.addEventListener("DOMContentLoaded", () => globalThis.WaffleLazy.need("WafflePrefs").then(P =>
+      P.on?.("workbench.statusBar", () => load().then(S => S.apply(), () => {})), () => {}), {once:true});
+    statusBar.addEventListener("contextmenu", menu);
+    statusBar.addEventListener("keydown", e => {
+      if (!e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) menu(e);
+    });
+  }
 
   // Read the saved Cross Select mode before Cross Probe loads, so the first menu shows it.
   function crossSelectEnabled() {

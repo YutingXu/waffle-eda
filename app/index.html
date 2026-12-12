@@ -205,28 +205,28 @@
 </main>
 
 <footer class="statusbar">
-  <span id="coords" title="Pointer position in document coordinates"><span class="status-axis"><span>X</span> <span id="coord-x">—</span></span> <span class="status-axis"><span>Y</span> <span id="coord-y">—</span></span></span>
+  <span id="coords" data-sb-item="coords" title="Pointer position in document coordinates"><span class="status-axis"><span>X</span> <span id="coord-x">—</span></span> <span class="status-axis"><span>Y</span> <span id="coord-y">—</span></span></span>
   <span class="status-sep status-sep-coords" aria-hidden="true"></span>
-  <details class="work-menu" id="status-grid-menu" data-menu="grid">
+  <details class="work-menu" id="status-grid-menu" data-menu="grid" data-sb-item="grid">
     <summary class="status-action status-grid ui-chrome-action" data-hover="raised" aria-haspopup="menu"><span id="grid-value">Grid</span><svg class="icon status-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
     <div class="menu-items" role="menu" aria-label="Grid">
       <button type="button" role="menuitemcheckbox" data-action="grid" aria-checked="true" aria-labelledby="show-grid-label"><span id="show-grid-label">Show Grid</span></button>
       <button type="button" role="menuitem" id="unit-toggle" data-action="toggle-units"><span id="unit-toggle-label">Switch to mil</span></button>
     </div>
   </details>
-  <button type="button" class="status-action status-snap" data-action="snap-options" data-shortcut-action="snap-object" data-scope="pcb" title="Snap options" aria-label="Snap options" aria-pressed="true"><span class="ui-dot status-snap-dot" data-size="sm" aria-hidden="true"></span><span>Snap</span></button>
-  <button type="button" class="status-action status-snap" data-action="grid-picker" data-scope="schematic" data-snap="on" aria-label="Schematic snap grid" title="Schematic points snap to the grid. Change grid spacing."><span class="ui-dot status-snap-dot" data-size="sm" aria-hidden="true"></span><span>Snap</span></button>
+  <button type="button" class="status-action status-snap" data-sb-item="snap" data-action="snap-options" data-shortcut-action="snap-object" data-scope="pcb" title="Snap options" aria-label="Snap options" aria-pressed="true"><span class="ui-dot status-snap-dot" data-size="sm" aria-hidden="true"></span><span>Snap</span></button>
+  <button type="button" class="status-action status-snap" data-sb-item="snap" data-action="grid-picker" data-scope="schematic" data-snap="on" aria-label="Schematic snap grid" title="Schematic points snap to the grid. Change grid spacing."><span class="ui-dot status-snap-dot" data-size="sm" aria-hidden="true"></span><span>Snap</span></button>
   <span class="status-sep status-sep-canvas" aria-hidden="true"></span>
-  <span id="tool-value" class="status-tool" title="Active tool"></span>
-  <span id="status" role="status" aria-live="polite">Ready</span>
+  <span id="tool-value" class="status-tool" data-sb-item="tool" title="Active tool"></span>
+  <span id="status" data-sb-item="status" role="status" aria-live="polite">Ready</span>
   <div class="status-right">
-    <button type="button" id="status-problems" class="status-action" data-action="show-problems" aria-label="Open Problems"><span class="ui-dot status-problems-dot" data-size="sm" aria-hidden="true"></span><span class="status-problems-label">Problems</span></button>
+    <button type="button" id="status-problems" class="status-action" data-sb-item="problems" data-action="show-problems" aria-label="Open Problems"><span class="ui-dot status-problems-dot" data-size="sm" aria-hidden="true"></span><span class="status-problems-label">Problems</span></button>
     <span id="doc-kind" class="visually-hidden">Board layout</span>
     <span class="status-sep status-sep-project" aria-hidden="true"></span>
     <span class="status-sep status-sep-view" aria-hidden="true"></span>
-    <div class="view-palette" role="group" aria-label="View controls">
+    <div class="view-palette" data-sb-item="zoom" role="group" aria-label="View controls">
       <button type="button" class="status-action status-zoom" data-action="zoom-out" aria-label="Zoom out" title="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
-      <button type="button" id="zoom-value" class="status-action status-zoom-value" data-menu-indicator="custom" aria-label="Zoom level" title="Zoom relative to real size">100%</button>
+      <button type="button" id="zoom-value" class="status-action status-zoom-value" data-menu-indicator="custom" title="Zoom relative to real size">100%</button>
       <button type="button" class="status-action status-zoom" data-action="zoom-in" aria-label="Zoom in" title="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
       <button type="button" class="status-action" data-action="fit" aria-label="Fit design" title="Fit design">Fit</button>
     </div>

@@ -325,27 +325,32 @@ body > .statusbar {order:2}
 .statusbar [data-sb-hidden] {display:none!important}
 .status-sep {display:block;flex:none;inline-size:1px;block-size:var(--s-12);margin-inline:var(--s-2);background:var(--line)}
 .status-sep-project {display:none}
-.statusbar:has(> #coords[data-sb-hidden]) > .status-sep-coords,
-.statusbar:has(> #status-grid-menu[data-sb-hidden]):not(:has(> .status-snap:not([hidden],[data-sb-hidden]))) > .status-sep-canvas,
-.statusbar[data-sb-custom-order~=left] > :is(.status-sep-coords,.status-sep-canvas),
-.statusbar[data-sb-custom-order~=right] .status-right > :is(.status-sep-project,.status-sep-view),
-.status-right:has(> .view-palette[data-sb-hidden]) > .status-sep-view,
-.status-right:not(:has(> :is(#status-problems,.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden]))) > .status-sep-view {display:none}
+/* The separators are fixed group boundaries (status-bar.js moves only the items between them). One shows
+   while a visible item is before it and one is in the group after it; the last one needs any item before it. */
+.statusbar:not(:has(> [data-sb-item]:not([hidden],[data-sb-hidden],.status-tool:empty) ~ .status-sep-coords)) > .status-sep-coords,
+.statusbar:not(:has(> .status-sep-coords ~ [data-sb-item]:not([hidden],[data-sb-hidden],.status-tool:empty) ~ .status-sep-canvas)) > .status-sep-coords,
+.statusbar:not(:has(> [data-sb-item]:not([hidden],[data-sb-hidden],.status-tool:empty) ~ .status-sep-canvas)) > .status-sep-canvas,
+.statusbar:not(:has(> .status-sep-canvas ~ [data-sb-item]:not([hidden],[data-sb-hidden],.status-tool:empty))) > .status-sep-canvas,
+.status-right:not(:has(> [data-sb-item]:not([hidden],[data-sb-hidden]) ~ .status-sep-view)) > .status-sep-view,
+.status-right:not(:has(> .status-sep-view ~ [data-sb-item]:not([hidden],[data-sb-hidden]))) > .status-sep-view {display:none}
 @media (min-width:1001px) {
-  .statusbar:not([data-sb-custom-order~=right]) .status-right:not(:has(> #status-problems[data-sb-hidden])):has(> :is(.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden])) > .status-sep-project {display:block}
+  .status-right:where(:has(> [data-sb-item]:not([hidden],[data-sb-hidden]) ~ .status-sep-project):has(> .status-sep-project ~ [data-sb-item]:not([hidden],[data-sb-hidden]) ~ .status-sep-view)) > .status-sep-project {display:block}
 }
+/* A saved order holds the items back for the frame before status-bar.js places them (nav-common.js). */
+.statusbar[data-sb-pending] [data-sb-item] {visibility:hidden}
 #coords {display:flex;align-items:center;gap:var(--s-12);flex:none;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--coords-ink)}
 .status-axis {display:grid;grid-template-columns:var(--s-8) 64px;column-gap:var(--s-4);align-items:center;block-size:var(--s-16);line-height:var(--lh-tight);text-align:start}
 .status-axis > :first-child {color:var(--muted);font-weight:var(--fw-medium)}
 .status-axis > :last-child {overflow:hidden;text-overflow:ellipsis}
-#status {min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:var(--lh-tight)}
+#status {min-width:0;flex:1 10000 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:var(--lh-tight)}
+.statusbar:has(> #status ~ [data-sb-item]:not([hidden],[data-sb-hidden],.status-tool:empty)) > #status {flex-grow:0}
 /* Opening progress (editor-files.js): the library bar (.ui-progress), 64 px wide, before the status text.
    Determinate fills to whole pixels; without counts it sweeps (still under reduced motion). */
 .statusbar .status-progress {inline-size:64px;pointer-events:none}
 .status-right,.view-palette {display:flex;align-items:center;gap:var(--s-2);height:100%;flex:none;white-space:nowrap}
 .status-right {margin-inline-start:auto}
 .statusbar .status-action {display:inline-flex;align-items:center;justify-content:center;gap:var(--s-4);block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-height:0;padding-inline:var(--s-6);
-  border:0;border-radius:var(--r-md);background:transparent;color:inherit;font:inherit;line-height:var(--lh-tight);white-space:nowrap}
+  border:0;border-radius:var(--chrome-control-radius);background:transparent;color:inherit;font:inherit;line-height:var(--lh-tight);white-space:nowrap}
 /* Text-only buttons become block containers so text-box trims their line box identically to wrapped spans. */
 .statusbar .status-action:is(button):not(:has(> *)) {display:inline-block;align-content:center;text-align:center}
 .statusbar .status-action:where(button,summary) {inline-size:calc-size(max-content, round(up,size,1px))}
@@ -362,6 +367,7 @@ body > .statusbar {order:2}
 .statusbar .status-chevron {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);transform:rotate(-90deg)}
 .statusbar .status-zoom {inline-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-inline-size:0;flex:none;padding:0}
 .status-zoom .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
+/* The on dot is --accent; the library's accent dot tone is --accent-text (lighter in dark themes). */
 .status-snap-dot {--ui-tone:var(--faint)}
 .status-snap:is([aria-pressed=true],[data-snap=on]) {color:var(--accent-text)}
 .status-snap:is([aria-pressed=true],[data-snap=on]) .status-snap-dot {--ui-tone:var(--accent)}
@@ -373,13 +379,29 @@ body > .statusbar {order:2}
 #status-problems[data-state=warning] {color:var(--warning)}
 #grid-value,#zoom-value {white-space:nowrap;font-variant-numeric:tabular-nums}
 .statusbar #zoom-value {inline-size:44px;padding-inline:var(--s-4);text-align:center}
-.statusbar .ui-recording > .ui-dot {inline-size:var(--s-6);block-size:var(--s-6)}
-@media (pointer:coarse) {
-  .statusbar .status-action {position:relative}
-  /* Include the spare 2 px strip margin in the tap target without reaching the layer bar above. */
-  .statusbar .status-action::after {content:"";position:absolute;inset-inline:calc(-1 * var(--s-2));inset-block:calc(-1 * var(--s-2))}
-}
+/* The 20 px face takes the bar's full 24 px height as its target (WCAG 2.5.8); touch adds the 2 px gaps beside it. */
+.statusbar .status-action {position:relative}
+.statusbar .status-action::after {content:"";position:absolute;inset-inline:0;inset-block:calc(-1 * var(--s-2))}
+@media (pointer:coarse) {.statusbar .status-action::after {inset-inline:calc(-1 * var(--s-2))}}
 
+/* Status-bar labels sit optically on one line, on their cap height (as the library's controls, shell/ui/controls.css). */
+@supports (text-box: trim-both cap alphabetic) {
+  :where(.statusbar .status-action:not(select),
+    .statusbar .status-action > :where(span:not(.ui-dot)),
+    .statusbar .status-axis > :where(span:first-child),
+    .statusbar .pcb-flip-badge,
+    .statusbar .ext-status,
+    .statusbar .ui-recording > :where(span:not(.ui-dot))) {text-box:trim-both cap alphabetic}
+  /* Clipping status-bar labels keep symmetric vertical padding so descenders stay inside the overflow box. */
+  :where(.statusbar .status-axis > :where(:last-child),
+    .statusbar #tool-value,
+    .statusbar #status,
+    .statusbar .status-drc-hover,
+    .statusbar .hv-status-label,
+    .statusbar .sync-text,
+    .statusbar .route-feel-text,
+    .statusbar .drop-status .ui-status-text) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+}
 @container (max-width:450px) {.active-bar .tool-divider {display:none}}
 /* Optional project controls share a menu when their labels compete with the view controls. */
 @media (max-width:1000px) {

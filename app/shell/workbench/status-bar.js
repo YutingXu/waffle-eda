@@ -1,13 +1,13 @@
 "use strict";
 // Customisable status bar (workbench.statusBar preference, Preferences › Toolbars › Status Bar,
-// and right-click context menu on footer.statusbar). Lazy: active-bar.js loads this when
-// workbench.statusBar is set, on right-click on the status bar, or when opening Preferences › Toolbars.
+// and the status bar's context menu). Lazy: nav-common.js loads it when workbench.statusBar is set or
+// changes, for the context menu, and with Preferences › Toolbars.
 //
 //   "workbench.statusBar" (WafflePrefs):
 //     { version: 1, hidden?: [id…], order?: { left?: [id…], right?: [id…] } }
 //   Only stored when customized; null or equal to default removes the preference.
-//   Visibility uses data-sb-hidden so user customization never fights with data-scope or lazy
-//   module .hidden toggles (variants, revisions, git branch).
+//   An item is every node with its data-sb-item. Visibility uses data-sb-hidden so user customization
+//   never fights with data-scope or lazy module .hidden toggles (variants, revisions, git branch).
 globalThis.WaffleStatusBar = (() => {
   const G = globalThis, D = G.document, PREF = "workbench.statusBar", VERSION = 1;
   const t = G.WaffleI18n?.define?.({
@@ -37,16 +37,16 @@ globalThis.WaffleStatusBar = (() => {
   }) || (k => k);
 
   const ITEMS = Object.freeze([
-    Object.freeze({id:"coords", side:"left", selector:"#coords", labelKey:"statusbar.item_coords", detailKey:"statusbar.item_coords_detail"}),
-    Object.freeze({id:"grid", side:"left", selector:"#status-grid-menu", labelKey:"statusbar.item_grid", detailKey:"statusbar.item_grid_detail"}),
-    Object.freeze({id:"snap", side:"left", selector:".status-snap", labelKey:"statusbar.item_snap", detailKey:"statusbar.item_snap_detail"}),
-    Object.freeze({id:"tool", side:"left", selector:"#tool-value", labelKey:"statusbar.item_tool", detailKey:"statusbar.item_tool_detail"}),
-    Object.freeze({id:"status", side:"left", selector:"#status", labelKey:"statusbar.item_status", detailKey:"statusbar.item_status_detail"}),
-    Object.freeze({id:"problems", side:"right", selector:"#status-problems", labelKey:"statusbar.item_problems", detailKey:"statusbar.item_problems_detail"}),
-    Object.freeze({id:"history", side:"right", selector:".hv-status", labelKey:"statusbar.item_history", detailKey:"statusbar.item_history_detail"}),
-    Object.freeze({id:"variant", side:"right", selector:".variant-switch", labelKey:"statusbar.item_variant", detailKey:"statusbar.item_variant_detail"}),
-    Object.freeze({id:"revision", side:"right", selector:".revision-chip", labelKey:"statusbar.item_revision", detailKey:"statusbar.item_revision_detail"}),
-    Object.freeze({id:"zoom", side:"right", selector:".view-palette", labelKey:"statusbar.item_zoom", detailKey:"statusbar.item_zoom_detail"})
+    Object.freeze({id:"coords", side:"left", labelKey:"statusbar.item_coords", detailKey:"statusbar.item_coords_detail"}),
+    Object.freeze({id:"grid", side:"left", labelKey:"statusbar.item_grid", detailKey:"statusbar.item_grid_detail"}),
+    Object.freeze({id:"snap", side:"left", labelKey:"statusbar.item_snap", detailKey:"statusbar.item_snap_detail"}),
+    Object.freeze({id:"tool", side:"left", labelKey:"statusbar.item_tool", detailKey:"statusbar.item_tool_detail"}),
+    Object.freeze({id:"status", side:"left", labelKey:"statusbar.item_status", detailKey:"statusbar.item_status_detail"}),
+    Object.freeze({id:"problems", side:"right", labelKey:"statusbar.item_problems", detailKey:"statusbar.item_problems_detail"}),
+    Object.freeze({id:"history", side:"right", after:".status-sep-project", labelKey:"statusbar.item_history", detailKey:"statusbar.item_history_detail"}),
+    Object.freeze({id:"variant", side:"right", after:".status-sep-project", labelKey:"statusbar.item_variant", detailKey:"statusbar.item_variant_detail"}),
+    Object.freeze({id:"revision", side:"right", after:".status-sep-project", labelKey:"statusbar.item_revision", detailKey:"statusbar.item_revision_detail"}),
+    Object.freeze({id:"zoom", side:"right", labelKey:"statusbar.item_zoom", detailKey:"statusbar.item_zoom_detail"})
   ]);
   const BY_ID = new Map(ITEMS.map(item => [item.id, item]));
   const DEFAULT_ORDER = Object.freeze({
@@ -98,7 +98,7 @@ globalThis.WaffleStatusBar = (() => {
     const hidden = new Set(norm?.hidden || []);
     const left = norm?.order?.left ? norm.order.left.slice() : DEFAULT_ORDER.left.slice();
     const right = norm?.order?.right ? norm.order.right.slice() : DEFAULT_ORDER.right.slice();
-    return {hidden, left, right, customLeft: !same(left, DEFAULT_ORDER.left), customRight: !same(right, DEFAULT_ORDER.right), customized: !!norm};
+    return {hidden, left, right, customized: !!norm};
   }
 
   const labelOf = id => { const item = BY_ID.get(id); return item ? t(item.labelKey) : id; };
@@ -135,95 +135,52 @@ globalThis.WaffleStatusBar = (() => {
   }
 
   // ------------------------------------------------------------------ DOM application
-  let observer = null, applying = false, pendingTab = false;
+  // Each item's default position is a slot, marked by a comment. Slot k of a side holds the k-th id of the
+  // effective order, so a reset is the identity and nothing but the items ever moves: separators stay as
+  // group boundaries, and chips or extension nodes stay where their owners put them.
+  let observer = null, applying = false, pendingTab = false, slots = null;
   const barEl = () => D.querySelector("footer.statusbar");
+  const nodesOf = (parent, id) => [...parent.querySelectorAll(':scope > [data-sb-item="' + id + '"]')];
 
-  function setHiddenFlag(node, hidden) {
-    if (hidden) node.setAttribute("data-sb-hidden", "");
-    else node.removeAttribute("data-sb-hidden");
+  function mark(bar, right) {
+    const out = {left: [], right: []};
+    let chain = null;
+    for (const item of ITEMS) {
+      const parent = item.side === "left" ? bar : right, m = D.createComment("sb-slot");
+      // An item that its module adds later has its slot after the anchor, in default order.
+      const at = item.after ? chain || parent.querySelector(":scope > " + item.after) : nodesOf(parent, item.id)[0];
+      if (!at) parent.insertBefore(m, parent === bar ? right : null);
+      else if (item.after) at.after(m);
+      else at.before(m);
+      if (item.after) chain = m;
+      out[item.side].push(m);
+    }
+    return out;
   }
 
-  function applyOrder(bar, right, eff) {
-    const customSides = [eff.customLeft && "left", eff.customRight && "right"].filter(Boolean).join(" ");
-    if (customSides) bar.dataset.sbCustomOrder = customSides;
-    else delete bar.dataset.sbCustomOrder;
-
-    // Left side: restore default positions around the zone separators, or apply custom sequence.
-    if (eff.customLeft) {
-      const sepCoords = bar.querySelector(":scope > .status-sep-coords");
-      const sepCanvas = bar.querySelector(":scope > .status-sep-canvas");
-      const tail = right || null;
-      const beforeStatus = [...bar.children].filter(n => n.matches("#unsaved, .ann-chip, .pcb-flip-badge, .route-feel-chip, .route-pair-offer, .route-stitch-offer, .status-progress"));
-      for (const id of eff.left) {
-        const item = BY_ID.get(id);
-        const nodes = [...bar.querySelectorAll(":scope > " + item.selector)];
-        if (id === "status") {
-          for (const extra of beforeStatus) bar.insertBefore(extra, tail);
-        }
-        for (const n of nodes) bar.insertBefore(n, tail);
-      }
-      if (sepCoords) bar.insertBefore(sepCoords, tail);
-      if (sepCanvas) bar.insertBefore(sepCanvas, tail);
-    } else if (bar.dataset.sbWasCustomLeft) {
-      const sepCoords = bar.querySelector(":scope > .status-sep-coords");
-      const sepCanvas = bar.querySelector(":scope > .status-sep-canvas");
-      const tail = right || null;
-      const beforeStatus = [...bar.children].filter(n => n.matches("#unsaved, .ann-chip, .pcb-flip-badge, .route-feel-chip, .route-pair-offer, .route-stitch-offer, .status-progress"));
-      const place = sel => { for (const n of bar.querySelectorAll(":scope > " + sel)) bar.insertBefore(n, tail); };
-      place("#coords");
-      if (sepCoords) bar.insertBefore(sepCoords, tail);
-      place("#status-grid-menu");
-      place(".status-snap");
-      if (sepCanvas) bar.insertBefore(sepCanvas, tail);
-      place("#tool-value");
-      for (const extra of beforeStatus) bar.insertBefore(extra, tail);
-      place("#status");
-    }
-    if (eff.customLeft) bar.dataset.sbWasCustomLeft = "1";
-    else delete bar.dataset.sbWasCustomLeft;
-
-    // Right side: restore default positions around .status-sep-project / .status-sep-view, or apply custom sequence.
-    if (right) {
-      const more = right.querySelector(":scope > #status-more");
-      const docKind = right.querySelector(":scope > #doc-kind");
-      const sepProject = right.querySelector(":scope > .status-sep-project");
-      const sepView = right.querySelector(":scope > .status-sep-view");
-      if (eff.customRight) {
-        for (const id of eff.right) {
-          const item = BY_ID.get(id);
-          for (const n of right.querySelectorAll(":scope > " + item.selector)) right.insertBefore(n, more);
-        }
-        if (docKind) right.insertBefore(docKind, more);
-        if (sepProject) right.insertBefore(sepProject, more);
-        if (sepView) right.insertBefore(sepView, more);
-      } else if (right.dataset.sbWasCustomRight) {
-        const place = sel => { for (const n of right.querySelectorAll(":scope > " + sel)) right.insertBefore(n, more); };
-        place("#status-problems");
-        if (docKind) right.insertBefore(docKind, more);
-        if (sepProject) right.insertBefore(sepProject, more);
-        place(".hv-status");
-        place(".variant-switch");
-        place(".revision-chip");
-        if (sepView) right.insertBefore(sepView, more);
-        place(".view-palette");
-      }
-      if (eff.customRight) right.dataset.sbWasCustomRight = "1";
-      else delete right.dataset.sbWasCustomRight;
-    }
+  // Moves only the items outside their slot (between its marker and the next), keeping focus.
+  function place(parent, marks, ids) {
+    marks.forEach((m, k) => {
+      const nodes = nodesOf(parent, ids[k]), end = marks[k + 1];
+      const inSlot = n => (m.compareDocumentPosition(n) & 4) && (!end || (n.compareDocumentPosition(end) & 4));
+      if (nodes.every(inSlot)) return;
+      const focus = D.activeElement, held = focus && nodes.some(n => n.contains(focus));
+      m.after(...nodes);
+      if (held && D.activeElement !== focus) focus.focus({preventScroll: true});
+    });
   }
 
   function apply() {
-    const bar = barEl();
-    if (!bar) return;
-    const right = bar.querySelector(":scope > .status-right");
+    const bar = barEl(), right = bar?.querySelector(":scope > .status-right");
+    if (!right) return;
     const eff = effective();
     applying = true;
     try {
-      for (const item of ITEMS) {
-        const hide = eff.hidden.has(item.id);
-        for (const node of bar.querySelectorAll(item.selector)) setHiddenFlag(node, hide);
-      }
-      applyOrder(bar, right, eff);
+      for (const node of bar.querySelectorAll("[data-sb-item]")) node.toggleAttribute("data-sb-hidden", eff.hidden.has(node.dataset.sbItem));
+      if (!slots?.left[0].isConnected) slots = mark(bar, right);
+      place(bar, slots.left, eff.left);
+      place(right, slots.right, eff.right);
+      delete bar.dataset.sbPending;
     } finally {
       observer?.takeRecords();
       applying = false;
@@ -232,7 +189,7 @@ globalThis.WaffleStatusBar = (() => {
       if (!observer && typeof MutationObserver === "function") {
         observer = new MutationObserver(() => { if (!applying) apply(); });
         observer.observe(bar, {childList: true});
-        if (right) observer.observe(right, {childList: true});
+        observer.observe(right, {childList: true});
       }
     } else if (observer) {
       observer.disconnect();
@@ -284,10 +241,6 @@ globalThis.WaffleStatusBar = (() => {
     }, e => G.WaffleNavHost?.info?.(e.message));
   }
 
-  // Sync whenever workbench.statusBar changes (e.g., settings import or Restore Defaults).
-  const watchPrefs = P => P?.on?.(PREF, () => apply());
-  if (G.WafflePrefs) watchPrefs(G.WafflePrefs);
-  else G.WaffleLazy?.need?.("WafflePrefs").then(watchPrefs, () => {});
   G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-status-bar", customise));
   apply();
 

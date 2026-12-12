@@ -1071,11 +1071,15 @@ globalThis.WaffleContextMenu = (() => {
   const command = entry => isEl(entry) ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
-  function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false} = {}) {
+  // heading names a menu whose button is named by its value. A menu above a button in a bar (the status bar's
+  // inset pills) clears the bar's top edge by the gap a bar's menu keeps.
+  const MENU_GAP = 2; // var(--s-2), as the Grid menu (style.css #status-grid-menu)
+  function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false, heading} = {}) {
     if (root && back === trigger) {close(); return;}
-    const box = trigger.getBoundingClientRect(), label = trigger.getAttribute("aria-label") || trigger.textContent.trim();
-    const commands = entries.map(command);
-    popup({host, doc:host?.doc?.()}, commands, label, box.left, above ? box.top : box.bottom, trigger, true, above);
+    const box = trigger.getBoundingClientRect(), label = heading || trigger.getAttribute("aria-label") || trigger.textContent.trim();
+    const commands = entries.map(command), bar = above && trigger.closest("footer");
+    const y = !above ? box.bottom : bar ? Math.min(box.top, bar.getBoundingClientRect().top - MENU_GAP) : box.top;
+    popup({host, doc:host?.doc?.()}, commands, label, box.left, y, trigger, true, above);
     hang(trigger);
   }
   function statusItems(statusMore) {
@@ -1101,16 +1105,16 @@ globalThis.WaffleContextMenu = (() => {
     }
     return items;
   }
+  // The zoom level's menu: presets (off in 3D, which has no absolute zoom) and the View menu's commands, by its labels.
   function zoomItems() {
-    const h = globalThis.WaffleNavHost, cur = h?.view?.()?.scale?.();
-    const pct = cur ? Math.round(cur / (96 / 25.4) * 100) : null;
-    const preset = (n, label = n + "%") => ({label:tx(label), checked:pct === n, radio:true, enabled:true, run:() => h?.zoomPercent?.(n)});
+    const h = globalThis.WaffleNavHost, pct = h?.zoomPercent?.(), [fit, fitAction] = WaffleKeymap.documentFitEntry();
+    const preset = (n, label = n + "%") => ({label:tx(label), checked:pct != null && Math.round(pct) === n, radio:true, enabled:pct != null, run:() => h.setZoomPercent(n)});
     return [
       preset(50), preset(100, "100% (Actual Size)"), preset(200), preset(400), preset(800),
       "-",
-      {label:tx("Fit Document"), action:"fit-document"},
+      {label:tx(fit), action:fitAction},
       {label:tx("Fit All Objects"), action:"fit-objects"},
-      {label:tx("Zoom to Selection"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
+      {label:tx("Zoom to Selected Object"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
     ];
   }
   NC()?.ready?.(attach);

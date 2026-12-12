@@ -1184,7 +1184,7 @@ globalThis.WaffleVariants = (() => {
   function installSwitcher() {
     const bar = document.querySelector("footer.statusbar");
     if (!bar || bar.querySelector(".variant-switch")) return;
-    const root = el("label", null, "variant-switch");
+    const root = el("label", null, "variant-switch"); root.dataset.sbItem = "variant";
     const select = el("select", null, "status-action"); select.setAttribute("aria-label", "Active assembly variant");
     const arrow = globalThis.WaffleNavCommon?.icon?.("chevron");
     if (arrow) arrow.classList.add("status-chevron");

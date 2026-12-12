@@ -299,25 +299,10 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   @container not (max-width:620px) {
     :where(.prf-row:not(.prf-check,.prf-link,:has(> .prf-help)) > .prf-label) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
   }
-  /* Centre button, segment, tab and status-bar labels optically on their cap height so controls sit on one line. */
+  /* Centre button, segment and tab labels optically on their cap height so controls sit on the same line as adjacent text. */
   :where(.ui-button,.ui-segment,.ui-tab) {text-box:trim-both cap alphabetic}
   :where(.ui-button):is(button,a) {padding-block:calc(var(--s-2) + (1lh - 1cap) / 2)}
   :where(.ui-button,.ui-segment,.ui-layer-action) > :where(span) {text-box:trim-both cap alphabetic}
-  :where(.statusbar .status-action:not(select),
-    .statusbar .status-action > :where(span:not(.ui-dot)),
-    .statusbar .status-axis > :where(span:first-child),
-    .statusbar .pcb-flip-badge,
-    .statusbar .ext-status,
-    .statusbar .ui-recording > :where(span:not(.ui-dot))) {text-box:trim-both cap alphabetic}
-  /* Clipping status-bar labels keep symmetric vertical padding so descenders stay inside the overflow box. */
-  :where(.statusbar .status-axis > :where(:last-child),
-    .statusbar #tool-value,
-    .statusbar #status,
-    .statusbar .status-drc-hover,
-    .statusbar .hv-status-label,
-    .statusbar .sync-text,
-    .statusbar .route-feel-text,
-    .statusbar .drop-status .ui-status-text) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }
 /* Checkbox and radio: the library draws both (2026-11-27 prototype) instead of the platform's widget, so they
    share the field's line, the primary fill and the icon stroke. Inputs paint no pseudo-element in WebKit, so

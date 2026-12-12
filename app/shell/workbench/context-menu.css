@@ -21,7 +21,8 @@
 .nav-menu:has(> :is([role=menuitemcheckbox],[role=menuitemradio])) > .nav-sub > .nav-menu-item {position:relative;padding-inline-start:22px}
 .nav-menu .nav-menu-item[aria-checked=true]::before {content:"✓";content:"✓" / "";position:absolute;left:7px;font-size:var(--fs-11);color:currentColor}
 /* Status bar: the active tool, between the snap controls and the hint text. */
-.statusbar .status-tool {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding-inline:var(--s-4);color:var(--ink);font-weight:var(--fw-medium);line-height:var(--lh-tight);white-space:nowrap}
+/* It gives way only once the message (style.css #status, which shrinks far faster) has none left. */
+.statusbar .status-tool {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;margin-inline-end:var(--s-4);padding-inline:var(--s-4);color:var(--ink);line-height:var(--lh-tight);white-space:nowrap}
 .statusbar .status-tool:empty {display:none}
 /* Properties: what to do next on an empty sheet or board. */
 #inspector .empty-hint {margin:6px 0 4px;color:var(--muted)}

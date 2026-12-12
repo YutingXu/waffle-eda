@@ -68,11 +68,7 @@ globalThis.WaffleToolbarsPage = (() => {
     let cleanup = null;
     function mountTab(next) {
       activeTab = next;
-      for (const b of tabs.querySelectorAll("[role=tab]")) {
-        const on = b.value === next;
-        b.setAttribute("aria-selected", String(on));
-        b.tabIndex = on ? 0 : -1;
-      }
+      tabs.select(next);
       cleanup?.(); cleanup = null;
       host.replaceChildren();
       cleanup = next === "status" ? renderStatusBar(host, api) : renderActiveBar(host, api);
@@ -83,7 +79,7 @@ globalThis.WaffleToolbarsPage = (() => {
   }
 
   function renderStatusBar(into, api) {
-    const card = api.group(into, t("toolbars.status_bar"));
+    const card = api.group(into);
     const sides = [["left", t("toolbars.side_left")], ["right", t("toolbars.side_right")]];
     const seg = K.segmented(sides, {value: statusSide, label: t("toolbars.side"), onChange: v => { statusSide = v; draw(); }});
     const reset = K.button(t("toolbars.reset"), {variant: "quiet", size: "sm", title: t("toolbars.status_reset_title"), run: () => { S().reset(); draw(); }});
@@ -115,15 +111,8 @@ globalThis.WaffleToolbarsPage = (() => {
       reset.disabled = !eff.customized;
       const rows = ids.map((id, i) => {
         const title = S().labelOf(id), detail = S().detailOf(id), visible = !eff.hidden.has(id);
-        const toggleWrap = K.el("label", "ui-switch-row");
-        const toggle = K.el("input", "ui-switch");
-        toggle.type = "checkbox";
-        toggle.setAttribute("role", "switch");
-        toggle.checked = visible;
-        toggle.setAttribute("aria-label", t("toolbars.status_toggle", {name: title}));
-        toggle.addEventListener("change", () => { S().setVisible(id, toggle.checked); draw(); });
+        const toggleWrap = K.switchRow(t("toolbars.status_toggle", {name: title}), {checked: visible, hideLabel: true, onChange: on => { S().setVisible(id, on); draw(); }});
         toggleWrap.addEventListener("click", e => e.stopPropagation());
-        toggleWrap.append(toggle);
         const menu = K.iconButton("more", t("toolbars.more", {name: title}), {size: "sm"});
         G.WaffleNavCommon.actionMenu(menu, () => [
           {label: t("toolbars.move_up"), enabled: i > 0, run: () => move(i, i - 1)},
@@ -141,7 +130,7 @@ globalThis.WaffleToolbarsPage = (() => {
   }
 
   function renderActiveBar(into, api) {
-    const card = api.group(into, t("toolbars.bar"));
+    const card = api.group(into);
     const status = K.el("p", "prf-help"); status.setAttribute("role", "status");
     const seg = K.segmented(kinds(), {value:kind, label:t("toolbars.kind"), onChange:v => { kind = v; draw(); }});
     const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); }});

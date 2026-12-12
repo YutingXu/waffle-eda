@@ -2,7 +2,7 @@
 .statusbar .variant-switch {position:relative;display:inline-flex;align-items:center;block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4))}
 .statusbar .variant-switch[hidden] {display:none}
 .statusbar .variant-switch-label {display:none}
-.statusbar .variant-switch select {field-sizing:content;max-inline-size:112px;padding-inline:var(--s-6) calc(var(--s-12) + var(--s-6));text-overflow:ellipsis;cursor:default}
+.statusbar .variant-switch select {field-sizing:content;max-inline-size:calc(112px + var(--s-16));padding-inline:var(--s-6) calc(var(--s-12) + var(--s-6));text-overflow:ellipsis;cursor:default}
 .statusbar .variant-switch > .status-chevron {position:absolute;inset-inline-end:var(--s-4);color:var(--muted);pointer-events:none}
 .statusbar .variant-switch.has-variant select {color:var(--ink)}
 @media (max-width:620px) {.statusbar .variant-switch select {max-width:11ch}}

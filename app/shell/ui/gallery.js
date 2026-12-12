@@ -283,7 +283,7 @@ globalThis.WaffleUIGallery = (() => {
           k.propRow("Gap", k.field({value: "0.2", unit: "mm", disabled: true, label: "Gap (mm)"}))),
         specimen("Segmented", k.propRow("Side", k.segmented(["Top", "Bottom"], {value: "Top", label: "Side"}))),
         specimen("Switch at column start", ...[["Designator", true], ["Comment", false]].map(([caption, checked]) => {
-          const row = k.switchRow("", {checked}); row.querySelector("input").setAttribute("aria-label", "Show " + caption.toLowerCase()); row.firstElementChild.remove();
+          const row = k.switchRow("Show " + caption.toLowerCase(), {checked, hideLabel: true});
           return k.propRow(caption, row);
         })),
         specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true}))),

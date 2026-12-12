@@ -106,7 +106,7 @@ globalThis.WaffleHistoryEntry = (() => {
     const right = document.querySelector(".statusbar .status-right");
     if (right) {
       status = document.createElement("button");
-      status.type = "button"; status.className = "status-action hv-status"; status.dataset.action = "history-working";
+      status.type = "button"; status.className = "status-action hv-status"; status.dataset.action = "history-working"; status.dataset.sbItem = "history";
       const dot = document.createElement("span"); dot.className = "ui-dot"; dot.dataset.tone = "accent"; dot.dataset.size = "sm"; dot.setAttribute("aria-hidden", "true"); dot.hidden = true;
       const label = document.createElement("span"); label.className = "hv-status-label";
       status.append(G.WaffleNavCommon.icon("branch"), label, dot);
