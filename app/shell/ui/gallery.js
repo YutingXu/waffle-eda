@@ -379,7 +379,7 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Person or unresolved", k.el("span", "ui-mention", "@alice"))),
       family("transcript", "Transcript", "AI requests, answers with citations and tool evidence.",
         specimen("Turns", k.el("div", "ui-transcript ui-gallery-transcript"))),
-      family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"))),
+      family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"), k.recording("Recording · 4 steps", {size: "sm"}))),
       family("splitter", "Splitters", "1 px divider, 4 px hit area (16 px on touch), lit on hover, drag and keyboard focus.",
         specimen("Vertical", (() => { const w = k.el("div", "ui-gallery-split"); w.append(k.el("div", null, "List"), k.splitter({label: "Resize list"}), k.el("div", null, "Detail")); return w; })()),
         specimen("Horizontal", (() => { const w = k.el("div", "ui-split ui-gallery-split"); w.dataset.orientation = "vertical"; w.append(k.el("div", null, "List"), k.splitter({orientation: "horizontal", label: "Resize detail"}), k.el("div", null, "Detail")); return w; })())),

@@ -186,7 +186,13 @@ async function statusBarCustomization(page) {
   const coordsSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Coordinates"]');
   await coordsSwitch.waitFor();
   assert.equal(await coordsSwitch.isChecked(), false);
-  await coordsSwitch.click();
+  await coordsSwitch.focus();
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display !== "none");
+  await page.waitForFunction(() => document.activeElement?.matches('[role="switch"][aria-label="Show Coordinates"]'));
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display === "none");
+  await page.keyboard.press("Space");
   await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display !== "none");
   const gridRow = page.locator(".prf-page .ui-row", {hasText:"Grid & Units"});
   await gridRow.focus();
@@ -207,6 +213,8 @@ async function statusBarCustomization(page) {
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-view")).display), "none");
   await page.locator(".prf-page button", {hasText:"Reset"}).first().click();
   await page.waitForFunction(() => (WafflePrefs.get("workbench.statusBar") ?? null) === null);
+  await page.waitForFunction(() => !!document.activeElement?.closest(".prf-page .ui-row"), null, {timeout:2000}); // Reset hands focus to the first row
+  assert.equal(await page.locator('.prf-page [role="tabpanel"]').count(), 1, "the tab strip controls a labelled tab panel");
   assert.deepEqual(await page.evaluate(() => ({
     coords:getComputedStyle(document.getElementById("coords")).display !== "none",
     zoom:getComputedStyle(document.querySelector(".view-palette")).display !== "none",
@@ -218,9 +226,19 @@ async function statusBarCustomization(page) {
   await bar.locator("#status-problems").focus();
   await page.keyboard.press("Shift+F10");
   await menu.waitFor();
+  const [menuBox, barBox] = [await menu.boundingBox(), await bar.boundingBox()];
+  assert.ok(menuBox.y + menuBox.height <= barBox.y, "the keyboard menu opens above the bar, clear of the focused item");
   await page.keyboard.press("Escape");
   await menu.waitFor({state:"hidden"});
   assert.equal(await page.evaluate(() => document.activeElement.id), "status-problems");
+
+  // 6a. Below 1000 px the project items fold into ⋯ and no longer hold the view separator up.
+  const size = page.viewportSize();
+  await page.setViewportSize({width:900, height:size.height});
+  await page.evaluate(() => WaffleStatusBar.setVisible("problems", false));
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-view")).display), "none");
+  await page.evaluate(() => WaffleStatusBar.reset());
+  await page.setViewportSize(size);
 
   // 6. Separators bound fixed groups: none is left over beside an empty group.
   const seps = () => page.evaluate(() => [".status-sep-coords", ".status-sep-canvas"].map(s => getComputedStyle(document.querySelector(s)).display));

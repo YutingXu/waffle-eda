@@ -405,6 +405,9 @@ body > .statusbar {order:2}
   .statusbar :is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden]),
   .statusbar .status-sep-project {display:none}
   .statusbar:has(:is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden])) #status-more {display:inline-flex}
+  /* The folded project items no longer count as a group beside the view separator. */
+  .status-right:not(:has(> [data-sb-item]:not([hidden],[data-sb-hidden],.hv-status,.variant-switch,.revision-chip) ~ .status-sep-view)) > .status-sep-view,
+  .status-right:not(:has(> .status-sep-view ~ [data-sb-item]:not([hidden],[data-sb-hidden],.hv-status,.variant-switch,.revision-chip))) > .status-sep-view {display:none}
 }
 @media(max-width:960px) {:root {--sidebar:170px;--properties:200px}}
 @media(max-width:740px) {

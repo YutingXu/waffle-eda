@@ -358,15 +358,17 @@ globalThis.WaffleUIKit = (() => {
   }
   /** Tabs: a .ui-tabs tablist of .ui-tab buttons with a roving tabindex. strip: the filled band with a hairline.
    *  The node's select(value) selects a tab from code. */
-  function tabs(items, {value, label, onChange, strip, boxed} = {}) {
-    const list = el("div", "ui-tabs");
+  let tabIds = 0;
+  function tabs(items, {value, label, onChange, strip, boxed, panel} = {}) {
+    const list = el("div", "ui-tabs"), base = "ui-tabs-" + ++tabIds;
     if (strip) list.dataset.strip = "";
     if (boxed) list.dataset.boxed = "";
     list.setAttribute("role", "tablist"); if (label) list.setAttribute("aria-label", label);
-    const buttons = items.map(o => {
+    const buttons = items.map((o, i) => {
       const [v, text] = Array.isArray(o) ? o : [o, o];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-tab", String(text)));
       b.type = "button"; b.value = String(v); b.setAttribute("role", "tab");
+      if (panel) { b.id = base + "-" + i; b.setAttribute("aria-controls", panel.id ||= base + "-panel"); }
       const on = String(v) === String(value);
       b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
       b.addEventListener("click", () => {
@@ -377,7 +379,13 @@ globalThis.WaffleUIKit = (() => {
     });
     list.append(...buttons);
     // From code (another view opens the page on a tab): no onChange.
-    list.select = value => { for (const b of buttons) { const on = b.value === String(value); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; } };
+    list.select = value => {
+      for (const b of buttons) {
+        const on = b.value === String(value); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+        if (on && panel) panel.setAttribute("aria-labelledby", b.id);
+      }
+    };
+    if (panel) { panel.setAttribute("role", "tabpanel"); list.select(value); }
     return list;
   }
   /** A search field: magnifier, native search input, optional match count and a clear button.

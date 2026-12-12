@@ -53,6 +53,10 @@ globalThis.WaffleToolbarsPage = (() => {
   // Expanded groups, by the item's face id: a move or an edit above keeps the same group expanded.
   const open = new Set();
 
+  // Reset disables its own button and Preferences redraws the page for a reset key, so focus goes to the first
+  // row of whichever list is on the page once it has settled, not to the dialog body.
+  const focusFirstRow = () => requestAnimationFrame(() => /** @type {HTMLElement} */ (D.querySelector(".prf-page :is([role=listbox],[role=tree]) > .ui-row"))?.focus());
+
   function selectTab(tab) {
     if (tab !== "active" && tab !== "status") return;
     activeTab = tab;
@@ -63,7 +67,7 @@ globalThis.WaffleToolbarsPage = (() => {
     if (S()?.consumePendingTab?.()) activeTab = "status";
     const host = K.el("div");
     const tabs = K.tabs([["active", t("toolbars.bar")], ["status", t("toolbars.status_bar")]], {
-      value: activeTab, strip: true, label: t("toolbars.views"), onChange: v => mountTab(v)
+      value: activeTab, strip: true, label: t("toolbars.views"), panel: host, onChange: v => mountTab(v)
     });
     let cleanup = null;
     function mountTab(next) {
@@ -82,7 +86,7 @@ globalThis.WaffleToolbarsPage = (() => {
     const card = api.group(into);
     const sides = [["left", t("toolbars.side_left")], ["right", t("toolbars.side_right")]];
     const seg = K.segmented(sides, {value: statusSide, label: t("toolbars.side"), onChange: v => { statusSide = v; draw(); }});
-    const reset = K.button(t("toolbars.reset"), {variant: "quiet", size: "sm", title: t("toolbars.status_reset_title"), run: () => { S().reset(); draw(); }});
+    const reset = K.button(t("toolbars.reset"), {variant: "quiet", size: "sm", title: t("toolbars.status_reset_title"), run: () => { S().reset(); draw(); focusFirstRow(); }});
     const count = K.el("span", "prf-help");
     const list = K.list([], {label: t("toolbars.status_items")});
     const help = K.el("p", "prf-help", t("toolbars.status_help", {
@@ -120,9 +124,14 @@ globalThis.WaffleToolbarsPage = (() => {
         ]);
         return K.row({title, detail, meta: toggleWrap, actions: [menu]});
       });
-      const focus = list.contains(D.activeElement) ? [...list.children].indexOf(/** @type {Element} */ (D.activeElement).closest(".ui-row")) : -1;
+      // A redraw keeps focus on the same row, and on its switch when the switch had it (Space toggles again).
+      const active = /** @type {Element} */ (D.activeElement), onSwitch = !!active?.matches?.(".ui-switch");
+      const focus = list.contains(active) ? [...list.children].indexOf(active.closest(".ui-row")) : -1;
       list.replaceChildren(...rows);
-      if (focus >= 0) queueMicrotask(() => list.children[Math.min(focus, list.children.length - 1)]?.focus());
+      if (focus >= 0) queueMicrotask(() => {
+        const row = list.children[Math.min(focus, list.children.length - 1)];
+        /** @type {HTMLElement} */ ((onSwitch && row?.querySelector(".ui-switch")) || row)?.focus();
+      });
     }
     const off = G.WafflePrefs?.on?.(S().PREF, () => { if (card.isConnected) draw(); else off?.(); });
     draw();
@@ -133,7 +142,7 @@ globalThis.WaffleToolbarsPage = (() => {
     const card = api.group(into);
     const status = K.el("p", "prf-help"); status.setAttribute("role", "status");
     const seg = K.segmented(kinds(), {value:kind, label:t("toolbars.kind"), onChange:v => { kind = v; draw(); }});
-    const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); }});
+    const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); focusFirstRow(); }});
     const addSep = K.button(t("toolbars.add_separator"), {variant:"quiet", size:"sm", run:() => edit(list => list.push(SEP))});
     const count = K.el("span", "prf-help");
     const list = K.list([], {label:t("toolbars.buttons"), role:"tree"});

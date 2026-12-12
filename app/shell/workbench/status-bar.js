@@ -229,9 +229,11 @@ globalThis.WaffleStatusBar = (() => {
       enabled: true,
       run: () => setVisible(id, eff.hidden.has(id))
     });
-    // Git Branch, Variant and Revision exist only in some projects: the quick menu lists what this project has,
+    // Git Branch, Variant and Revision exist only in some projects: the quick menu lists what this project shows,
     // and Preferences lists every item.
-    const present = id => [...bar.querySelectorAll('[data-sb-item="' + id + '"]')].some(node => !node.hidden);
+    // An item hidden by the layout (Coordinates on a narrow window) is left out too; one the user hid stays listed.
+    const present = id => [...bar.querySelectorAll('[data-sb-item="' + id + '"]')]
+      .some(node => !node.hidden && (node.hasAttribute("data-sb-hidden") || node.getClientRects().length > 0));
     const entries = [
       ...DEFAULT_ORDER.left.filter(present).map(entry),
       "-",
@@ -243,10 +245,10 @@ globalThis.WaffleStatusBar = (() => {
     const target = event?.target?.closest?.(".status-action, summary, button, select") || bar;
     const box = target.getBoundingClientRect();
     const pointer = !!(event && (event.clientX || event.clientY));
-    const x = pointer ? event.clientX : box.left;
-    const y = pointer ? event.clientY : box.top;
+    // Like the bar's own menus, it opens above the bar and clears its top edge (2 px, the Grid menu's gap).
+    const x = pointer ? event.clientX : box.left, y = bar.getBoundingClientRect().top - 2;
     G.WaffleLazy.need("WaffleContextMenu").then(CM => {
-      CM.popup({host: G.WaffleNavHost}, entries, t("statusbar.menu_title"), x, y, target, {pointer});
+      CM.popup({host: G.WaffleNavHost}, entries, t("statusbar.menu_title"), x, y, target, {pointer, above: true});
     }, e => G.WaffleNavHost?.info?.(e.message));
   }
 

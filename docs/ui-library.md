@@ -214,7 +214,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 ![Tabs](ui-library/tabs.png)
 
 - **Use** to switch between views of the same object. Do not use tabs for steps in a process.
-- **Markup** `.ui-tabs[role=tablist]` containing `.ui-tab[role=tab]` with `aria-selected` and a roving `tabindex`. Use `.ui-tab-wrap` when a tab has a close button. `K.tabs(items, {value, onChange})`; the returned node's `select(value)` selects a tab from code without calling `onChange`.
+- **Markup** `.ui-tabs[role=tablist]` containing `.ui-tab[role=tab]` with `aria-selected` and a roving `tabindex`. Use `.ui-tab-wrap` when a tab has a close button. `K.tabs(items, {value, onChange})`; the returned node's `select(value)` selects a tab from code without calling `onChange`. Pass `panel` (the element that shows the selected view) to make it the `role=tabpanel`, labelled by the selected tab and named by each tab's `aria-controls`.
 - **States** selected (ink and one 2 px `--accent` indicator), hover, keyboard focus.
 - **Underlined** `data-underline` on `.ui-tabs` shares the existing unfilled hairline band used for result tabs and the Symbol Editor.
 - **Strip** `data-strip` on `.ui-tabs` (`K.tabs(items, {strip:true})`) puts the tabs on a `--panel-head` band with a hairline under it. It is the standard tab strip (approved 2026-11-23): use it for a panel's or a dialog's view switcher. The band is 32 px (`--chrome-tab-height`), and it scrolls sideways when the tabs overflow. A feature does not paint its own band.
