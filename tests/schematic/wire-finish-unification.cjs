@@ -229,8 +229,15 @@ function rAt(p, x, y, angle = 0) {
   SP.mirrorItems(sch, defs, new Set([r.id]), "x", undefined, new Set(), {split: false});
   assert.equal(sch.items.filter(i => i.kind === "wire").length, 1, "mid-drag mirror does not cut the wire");
   assert.equal(pins().get(r.id + "/1"), pins().get(r.id + "/2"));
+  // A wire is cut only where a pin newly lands on it: mirroring in place over the wire the part
+  // already sat on keeps the net whole; mirroring it onto another wire cuts that one.
   SP.mirrorItems(sch, defs, new Set([r.id]), "x");
-  assert.notEqual(pins().get(r.id + "/1"), pins().get(r.id + "/2"), "a mirror of a lone part at rest does");
+  assert.equal(pins().get(r.id + "/1"), pins().get(r.id + "/2"), "a mirror in place over the wire it sat on does not cut it");
+  const w2 = wire([0, 10.16], [30.48, 10.16]);
+  sch.items.push(w2);
+  SP.mirrorItems(sch, defs, new Set([r.id]), "y", [15.24, 5.08]);
+  assert.equal(r.y, 10.16);
+  assert.notEqual(pins().get(r.id + "/1"), pins().get(r.id + "/2"), "a mirror that lands the part across another wire cuts it");
 }
 
 // 3e. commands-headless edit_components & duplicate
@@ -239,9 +246,22 @@ function rAt(p, x, y, angle = 0) {
   const w = wire([0, 0], [30.48, 0]);
   const r = rAt(p, 15.24, 10.16);
   sch.items.push(w, r);
-  CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}]});
+  const pinNets = () => { const c = A.connectivity(sch, defs); return [c.byPin.get(r.id + "/1"), c.byPin.get(r.id + "/2")]; };
+  // Headless transforms cut a wire only when asked (splitWire, as place_part) and say so.
+  const kept = CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}]});
+  assert.equal(kept.splitWire, undefined);
+  assert.equal(new Set(pinNets()).size, 1, "edit_components leaves a wire under the part by default");
+  for (const [cmd, args] of [["rotate", {ids: [r.id], angle: 180, splitWire: true}], ["mirror", {ids: [r.id], axis: "x", splitWire: true}],
+    ["edit_components", {changes: [{component_id: r.id, angle: 0}], splitWire: true}]]) {
+    const res = CH.run(p, cmd, {document_id: sch.id, ...args});
+    assert.equal(res.splitWire, undefined, cmd + " in place over the wire it sat on does not cut it, even when asked");
+    assert.equal(new Set(pinNets()).size, 1, cmd + " in place keeps the net whole");
+  }
+  CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 10.16}]});
+  const cut = CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}], splitWire: true});
+  assert.equal(cut.splitWire, true);
   const conn = A.connectivity(sch, defs);
-  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "commands-headless edit_components splits wire under 2-pin part");
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "edit_components with splitWire cuts the wire a part newly lands on");
 
   // duplicate a resistor onto a second wire
   const w2 = wire([0, 12.7], [30.48, 12.7]);

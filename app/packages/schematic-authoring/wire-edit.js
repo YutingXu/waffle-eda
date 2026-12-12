@@ -270,6 +270,9 @@ globalThis.WaffleWireEdit = (() => {
     const pins=A.pins(part,def,"schematic").filter(p=>!p.hidden);
     if(pins.length!==2 || same(pins[0].at,pins[1].at))return empty;
     const [p0,p1]=[pins[0].at,pins[1].at],query=opts.query;
+    // opts.before: the pin positions before the edit. A wire is cut only where a pin newly landed on
+    // it, so rotating or mirroring a part in place over a wire it already sat on leaves the net whole.
+    if(opts.before?.has(A.pointKey(p0))&&opts.before.has(A.pointKey(p1)))return empty;
     const candidates=(query?query(around(p0,p1,contact)):doc.items).filter(i=>i.kind==="wire" && !A.isImplicitWire?.(i) && i.points?.length>=2);
     const contactsOf=(item,fn,wireFn)=>{
       if(item.kind==="part")return A.pins(item,defs?.get?defs.get(item.def):defs?.[item.def],"schematic").some(pin=>!pin.hidden && fn(pin.at));
@@ -648,7 +651,8 @@ globalThis.WaffleWireEdit = (() => {
         return !!globalThis.WaffleSchObjects?.KINDS?.has(x?.kind)&&(globalThis.WaffleSchObjects.netSources(x)||[]).some(([pt])=>pinKeys.has(A.pointKey(pt)));
       };
       if(list.every(x=>x===parts[0]||x?.kind==="wire"||x?.kind==="junction"||isCarriedTag(x))){
-        const sp=splitForPart(doc,defs,parts[0],{exclude:new Set(ws),query,force:forceSplit});
+        const before=new Set(beforePolys.filter(q=>q.length===2&&same(q[0],q[1])).map(q=>A.pointKey(q[0]))); // wireSnapshot's terminal points
+        const sp=splitForPart(doc,defs,parts[0],{exclude:new Set(ws),query,force:forceSplit,before});
         if(sp.changed){out.push(...sp.touched);invalidate?.(sp.touched);}
       }
     }

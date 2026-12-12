@@ -229,8 +229,8 @@ globalThis.WaffleSchPlace = (() => {
   // that are not mirrored themselves keep their ends on the moved pins, and a power port, port
   // or net label sitting on a pin alone (Waffle.pinTags) goes with it; avoidPinShorts: false
   // leaves both to the plain wire stretch. split: false (mid-drag) leaves cutting a wire under a lone
-  // part to the drop.
-  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true, detach = false, split = true} = {}) {
+  // part to the drop; wired collects what the wire finish changed.
+  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true, detach = false, split = true, wired = null} = {}) {
     const A = Waffle, set = ids instanceof Set ? ids : new Set(ids);
     const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
     if (!items.length) return 0;
@@ -357,6 +357,7 @@ globalThis.WaffleSchPlace = (() => {
     if (WE?.finish) {
       const finished = WE.finish(doc, defs, changed, {allowSplit: split && items.length === 1 && items[0].kind === "part", beforePolys});
       if (touched) for (const j of finished) touched.add(j);
+      wired?.push(...finished);
     }
     return items.length;
   }
