@@ -413,7 +413,8 @@ globalThis.WaffleQueryComplete = (() => {
     // announced as search fields) and describes its list with aria-autocomplete, aria-controls and the active option.
     const combobox = input.getAttribute("role") === "combobox";
     input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-controls", listId);
+    // aria-controls names the list only while it is shown (a floating list joins the page when it opens).
+    input.removeAttribute("aria-controls");
     if (combobox) input.setAttribute("aria-expanded", "false");
 
     let offer = null, chosen = 0, composing = false, disposed = false, debounceTimer = 0, tracking = false;
@@ -462,6 +463,8 @@ globalThis.WaffleQueryComplete = (() => {
       const open = !!(offer && offer.options.length);
       list.hidden = !open;
       if (combobox) input.setAttribute("aria-expanded", String(open));
+      if (open) input.setAttribute("aria-controls", listId);
+      else input.removeAttribute("aria-controls");
       if (!open) {
         trackViewport(false);
         list.replaceChildren();
