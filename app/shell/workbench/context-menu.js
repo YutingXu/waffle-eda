@@ -1073,16 +1073,20 @@ globalThis.WaffleContextMenu = (() => {
   const command = entry => isEl(entry) ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
-  function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false} = {}) {
+  // heading names a menu whose button is named by its value. A menu above a button in a bar (the status bar's
+  // inset pills) clears the bar's top edge by the gap a bar's menu keeps.
+  const MENU_GAP = 2; // var(--s-2), as the Grid menu (style.css #status-grid-menu)
+  function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false, heading} = {}) {
     if (root && back === trigger) {close(); return;}
-    const box = trigger.getBoundingClientRect(), label = trigger.getAttribute("aria-label") || trigger.textContent.trim();
-    const commands = entries.map(command);
-    popup({host, doc:host?.doc?.()}, commands, label, box.left, above ? box.top : box.bottom, trigger, true, above);
+    const box = trigger.getBoundingClientRect(), label = heading || trigger.getAttribute("aria-label") || trigger.textContent.trim();
+    const commands = entries.map(command), bar = above && trigger.closest("footer");
+    const y = !above ? box.bottom : bar ? Math.min(box.top, bar.getBoundingClientRect().top - MENU_GAP) : box.top;
+    popup({host, doc:host?.doc?.()}, commands, label, box.left, y, trigger, true, above);
     hang(trigger);
   }
   function statusItems(statusMore) {
     const bar = statusMore.closest(".statusbar"), items = [];
-    for (const control of bar.querySelectorAll(":is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden])")) {
+    for (const control of bar.querySelectorAll(":is(.status-sync,.hv-status,.variant-switch,.revision-chip):not([hidden],[data-sb-hidden])")) {
       if (control.matches(".variant-switch")) {
         const select = control.querySelector("select");
         items.push({sub:"Assembly variant", items:[...select.options].filter(option => !option.disabled).map(option => ({
@@ -1103,12 +1107,24 @@ globalThis.WaffleContextMenu = (() => {
     }
     return items;
   }
+  // The zoom level's menu: presets (off in 3D, which has no absolute zoom) and the View menu's commands, by its labels.
+  function zoomItems() {
+    const h = globalThis.WaffleNavHost, pct = h?.zoomPercent?.(), [fit, fitAction] = WaffleKeymap.documentFitEntry();
+    const preset = (n, label = n + "%") => ({label:tx(label), checked:pct != null && Math.round(pct) === n, radio:true, enabled:pct != null, run:() => h.setZoomPercent(n)});
+    return [
+      preset(50), preset(100, "100% (Actual Size)"), preset(200), preset(400), preset(800),
+      "-",
+      {label:tx(fit), action:fitAction},
+      {label:tx("Fit All Objects"), action:"fit-objects"},
+      {label:tx("Zoom to Selected Object"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
+    ];
+  }
   NC()?.ready?.(attach);
 
   // A panel's own context menu at [x, y], headed `heading`; focus returns to `focus` when it closes.
   // Entries as for dropdown() (docs/ui-library.md › Menus). opts.pointer: a right-click or touch hold
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
-  const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false} = {}) =>
-    popup(ctx, entries.map(command), heading, x, y, focus, false, false, pointer);
-  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, close, isOpen:() => !!root, table, labels, context, TYPES, attach, fitMenu});
+  const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
+    popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
+  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, TYPES, attach, fitMenu});
 })();

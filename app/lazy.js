@@ -43,7 +43,8 @@ globalThis.WaffleLazy = (() => {
     WaffleSchClusters: {scripts: ["packages/schematic-authoring/sch-clusters.js"]},
     WaffleCanvasInput: {scripts: ["shell/canvas-host/canvas-input.js"], deps:["WaffleWireEdit"]},
     WaffleActiveBarMenu: {scripts: ["shell/workbench/active-bar-menu.js", "shell/workbench/bars.js"], deps:["WaffleLayer"]},
-    WaffleToolbarsPage: {scripts: ["shell/workbench/toolbars-page.js"], deps: ["WaffleUIKit", "WaffleActiveBarMenu"]},
+    WaffleStatusBar: {scripts: ["shell/workbench/status-bar.js"]},
+    WaffleToolbarsPage: {scripts: ["shell/workbench/toolbars-page.js"], deps: ["WaffleUIKit", "WaffleActiveBarMenu", "WaffleStatusBar"]},
     WaffleAdaptive: {scripts: ["shared/adaptive/adaptive-stats.js", "kernel/runtime/adaptive.js"]},
     WaffleAdaptiveSensors: {scripts: ["shell/workbench/adaptive-sensors.js"], deps: ["WaffleAdaptive"]},
     WaffleAdaptivePrefs: {scripts: ["shell/prefs-theme-i18n/adaptive-prefs.js"], deps: ["WaffleAdaptive"]},
@@ -398,6 +399,7 @@ globalThis.WaffleLazy = (() => {
   const on = (names, ...actions) => { builtinEntries.add(names); for (const a of actions) ACTIONS[a] = names; };
   on(["WaffleAbout"], "about", "licenses");
   on(["WaffleActiveBarMenu"], "customise-active-bar");
+  on(["WaffleStatusBar"], "customise-status-bar");
   on(["WaffleCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["WaffleNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["WaffleWireEdit"]}, "junction", "split-wire");

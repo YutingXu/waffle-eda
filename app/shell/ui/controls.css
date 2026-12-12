@@ -606,7 +606,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 :root[data-ui-surface-motion] .ui-popover[hidden] {opacity:0;pointer-events:none}
 :where(.work-menu > .menu-items,.nav-menu,.ui-popover) {transform-origin:top left}
 :where([dir=rtl] .work-menu > .menu-items,.ui-popover[data-anchor=right]) {transform-origin:top right}
-:where(.statusbar .work-menu > .menu-items) {transform-origin:bottom right}
+:where(.statusbar .work-menu > .menu-items) {transform-origin:bottom left}
+:where(.statusbar .work-menu > .menu-items:dir(rtl)) {transform-origin:bottom right}
 :where(.ui-popover[data-anchor=bottom]) {transform-origin:bottom left}
 :where(.ui-sheet,.message-dialog) {--ui-dialog-width:min(470px,calc(100vw - 40px));--ui-dialog-max-height:75vh}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {

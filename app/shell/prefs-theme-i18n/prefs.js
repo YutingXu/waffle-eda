@@ -318,11 +318,16 @@ globalThis.WafflePrefs = (() => {
     try { set(key, value); status(""); delete input.dataset.editRejected; } catch (e) { status(e.message, true); input.dataset.editRejected = ""; }
   }
   let groupId = 0;
+  // A group without a title is the only one under a heading that already names it (a tab).
   function group(container, title) {
-    const section = el("section", "prf-group ui-settings-group"), heading = el("h3", "prf-heading ui-settings-group-title", title), card = el("div", "prf-card");
-    heading.id = "prf-group-" + ++groupId;
-    section.setAttribute("aria-labelledby", heading.id);
-    section.append(heading, card); container.append(section); return card;
+    const section = el("section", "prf-group ui-settings-group"), card = el("div", "prf-card");
+    if (title) {
+      const heading = el("h3", "prf-heading ui-settings-group-title", title);
+      heading.id = "prf-group-" + ++groupId;
+      section.setAttribute("aria-labelledby", heading.id);
+      section.append(heading);
+    }
+    section.append(card); container.append(section); return card;
   }
   function links(container, items) {
     const wrap = el("div", "prf-links");

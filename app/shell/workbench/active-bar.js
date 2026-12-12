@@ -45,8 +45,8 @@ globalThis.WaffleActiveBar = (() => {
     // import or Reset all that changes the bar or its faces redraws it, also before the bar code loads.
     const t = G.WaffleI18n?.define?.({"bars.toolbars": "Toolbars"}) || (() => "Toolbars");
     G.WaffleLazy.need("WafflePrefs").then(P => {
-      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar customise customize buttons tools flyout overflow macros",
-        resetKeys:["workbench.bars", "workbench.barFaces"], render(c, api) { G.WaffleLazy.appendOnLoad("WaffleToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
+      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar status bar customise customize buttons tools flyout overflow macros coordinates grid snap zoom problems",
+        resetKeys:["workbench.bars", "workbench.barFaces", "workbench.statusBar"], render(c, api) { G.WaffleLazy.appendOnLoad("WaffleToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
       for (const key of ["workbench.bars", "workbench.barFaces"]) P.on?.(key, () => queueMicrotask(() => bars()));
     }, () => {});
     new MutationObserver(() => { titles(); bars(); }).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
