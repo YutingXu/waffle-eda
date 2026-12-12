@@ -230,6 +230,14 @@ async function lasso(page) {
   await page.evaluate(() => WaffleLasso.start());
   await page.evaluate(() => WaffleLasso.cancel());
   assert.equal(await cursor(page), "default", "Lasso cancel gives the cursor back to Select");
+  // The schematic channel picker (Repeat as Channels) holds a mode slot the same way.
+  await go(page, "schematic");
+  await page.evaluate(() => WaffleLazy.need("WaffleSchChannels"));
+  await page.evaluate(() => WaffleSchChannels.startPicker());
+  assert.equal(await cursor(page), "crosshair", "the channel picker shows its crosshair");
+  await page.evaluate(() => WaffleSchChannels.cancel());
+  assert.equal(await cursor(page), "default", "the channel picker gives the cursor back");
+  await go(page, "pcb");
 }
 
 async function annotate(page) {
