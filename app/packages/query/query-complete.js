@@ -409,12 +409,12 @@ globalThis.WaffleQueryComplete = (() => {
     const prevAutocomplete = input.getAttribute("aria-autocomplete");
     const prevControls = input.getAttribute("aria-controls");
     const prevExpanded = input.getAttribute("aria-expanded");
-    const prevRole = input.getAttribute("role");
-    // aria-expanded and aria-controls belong to a combobox; a plain text or search field may not carry them.
-    if (!prevRole) input.setAttribute("role", "combobox");
+    // aria-expanded belongs to a combobox. A search or text field keeps its own role (filters are found and
+    // announced as search fields) and describes its list with aria-autocomplete, aria-controls and the active option.
+    const combobox = input.getAttribute("role") === "combobox";
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", listId);
-    input.setAttribute("aria-expanded", "false");
+    if (combobox) input.setAttribute("aria-expanded", "false");
 
     let offer = null, chosen = 0, composing = false, disposed = false, debounceTimer = 0, tracking = false;
     const debounceMs = options.debounceMs ?? 80;
@@ -461,7 +461,7 @@ globalThis.WaffleQueryComplete = (() => {
       if (disposed) return;
       const open = !!(offer && offer.options.length);
       list.hidden = !open;
-      input.setAttribute("aria-expanded", String(open));
+      if (combobox) input.setAttribute("aria-expanded", String(open));
       if (!open) {
         trackViewport(false);
         list.replaceChildren();
@@ -627,7 +627,6 @@ globalThis.WaffleQueryComplete = (() => {
       else input.removeAttribute("aria-controls");
       if (prevExpanded != null) input.setAttribute("aria-expanded", prevExpanded);
       else input.removeAttribute("aria-expanded");
-      if (!prevRole) input.removeAttribute("role");
     }
 
     const api = Object.freeze({
