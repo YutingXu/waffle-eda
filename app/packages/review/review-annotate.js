@@ -760,7 +760,12 @@ globalThis.WaffleReviewAnnotate = (() => {
       else setCursor(host.canvas?.(), "crosshair");
     };
     host.on?.("document", syncAnnotatePane);
-    host.on?.("panes", syncAnnotatePane);
+    host.on?.("panes", () => {
+      if (!on) return;
+      const d = host.doc();
+      if (d.kind !== "pcb" && d.kind !== "schematic") exit();
+      else setCursor(host.canvas?.(), "crosshair");
+    });
     host.on?.("replace", () => { if (on) exit(); });
     host.on?.("tool", t => { if (on && t !== "select") exit(); });
     host.on?.("change", () => { if (on && !S.locked) { S.key = ""; S.near = null; } });

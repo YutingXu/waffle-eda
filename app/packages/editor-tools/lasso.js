@@ -73,6 +73,7 @@ globalThis.WaffleLasso = (() => {
   }
   function refresh() { if (session) session.hits = preview(); hint(); host.redraw(); }
   function start() {
+    if (host.tool?.() !== "select") host.setTool?.("select");
     if (session) stop(false);
     session = {points: [], cursor: null, dragging: false, down: null, mode: "replace", hits: [], doc: host.currentId()};
     const pane = activePane();

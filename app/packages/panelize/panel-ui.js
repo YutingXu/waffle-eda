@@ -244,21 +244,21 @@ globalThis.WafflePanelUI = (() => {
     H.redraw();
     syncDialog();
   }
+  function clearHover() { if (!state.hover) return; state.hover = null; H?.clearCursor?.("panel-ui"); H?.redraw?.(); }
   function cancel() { H?.clearCursor?.("panel-ui-drag"); if (!state.drag) return; state.drag = null; state.draft = null; H.redraw(); }
   function onMove(e) {
     if (!H || !liveDoc()) return;
     if (state.drag) { if(state.drag.pointerId===e.pointerId){e.stopPropagation();dragTo(e);} return; }
-    if (H.tool?.() !== "select") { if (state.hover) { state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); } return; }
+    const c = H.canvas?.();
+    if (H.tool?.() !== "select" || (H.allowsHover && !H.allowsHover(c))) { clearHover(); return; }
     if (e.buttons) return;
-    if (e.target !== H.canvas?.()) { if (state.hover) { state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); } return; }
+    if (e.target !== c) { clearHover(); return; }
     const G = layoutOf(liveDoc());
     if (!G) return;
     const {p, tol} = world(e), hit = hitAt(G, p, tol);
+    H.setCursor?.("panel-ui", cursorFor(hit), {canvas: c});
     if (!sameHit(hit, state.hover)) {
       state.hover = hit;
-      const next = cursorFor(hit);
-      if (next && next !== "default") H.setCursor?.("panel-ui", next, {canvas: H.canvas?.(), layer: "hover"});
-      else H.clearCursor?.("panel-ui");
       H.redraw();
     }
   }

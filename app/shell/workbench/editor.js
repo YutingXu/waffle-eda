@@ -766,7 +766,7 @@
     const target=openFit;openFit=null;
     if(target.view===view&&target.doc===doc())fitLayout();
   }
-  function resetTools(){globalThis.WaffleCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearCursorLayer("hover");clearCursorLayer("gesture");pcbEdit?.reset();}
+  function resetTools(){globalThis.WaffleCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearCursorLayer("hover");clearCursorLayer("gesture");syncToolCursor();pcbEdit?.reset();}
   function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,pickFrom=null;
@@ -803,9 +803,14 @@
   }
   // Central canvas cursor ownership: layered per-canvas slots (gesture > mode > hover > tool)
   // so tools, handle hovers, modal overlays and active drags never overwrite each other.
-  const cursorSlots=new WeakMap(),CURSOR_RANK={tool:1,hover:2,mode:3,gesture:4};
+  const cursorSlots=new WeakMap(),activeCursorOwners=new Set(),CURSOR_RANK={hover:1,mode:2,gesture:3};
   let cursorSeq=0;
   const baseToolCursor=()=>(tool==="pan"||space)?"var(--ui-cursor-pan)":tool==="select"?"default":"crosshair";
+  function eachCursorCanvas(fn){
+    let seen=false;
+    for(const p of panes){if(p.canvas===canvas)seen=true;fn(p.canvas);}
+    if(canvas&&!seen)fn(canvas);
+  }
   function applyCanvasCursor(c=canvas){
     if(!c)return;
     let best=null,rank=0;
@@ -818,45 +823,41 @@
     const next=best?best.value:baseToolCursor();
     if(c.style.cursor!==next)c.style.cursor=next;
   }
+  function dropCursorSlot(c,owner){
+    const slots=cursorSlots.get(c);
+    if(!slots?.delete(owner))return false;
+    if(!slots.size)cursorSlots.delete(c);
+    applyCanvasCursor(c);
+    return true;
+  }
   function setCursor(owner,value,{canvas:c=canvas,layer="hover"}={}){
+    if(!value){clearCursor(owner);return;}
     if(!c)return;
-    for(const p of panes)if(p.canvas!==c){
-      const other=cursorSlots.get(p.canvas);
-      if(other?.delete(owner)){if(!other.size)cursorSlots.delete(p.canvas);applyCanvasCursor(p.canvas);}
-    }
     let slots=cursorSlots.get(c);
-    if(value){
-      if(!slots)cursorSlots.set(c,slots=new Map());
-      slots.set(owner,{layer,value,seq:++cursorSeq});
-    }else if(slots){
-      slots.delete(owner);
-      if(!slots.size)cursorSlots.delete(c);
-    }
+    const cur=slots?.get(owner);
+    if(cur&&cur.layer===layer&&cur.value===value)return;
+    if(activeCursorOwners.has(owner))eachCursorCanvas(node=>{if(node!==c)dropCursorSlot(node,owner);});
+    if(!slots)cursorSlots.set(c,slots=new Map());
+    slots.set(owner,{layer,value,seq:++cursorSeq});
+    activeCursorOwners.add(owner);
     applyCanvasCursor(c);
   }
-  function clearCursor(owner,c=null){
-    if(c){setCursor(owner,"",{canvas:c});return;}
-    for(const p of panes){
-      const slots=cursorSlots.get(p.canvas);
-      if(slots?.delete(owner)){if(!slots.size)cursorSlots.delete(p.canvas);applyCanvasCursor(p.canvas);}
-    }
-    if(canvas&&!panes.some(p=>p.canvas===canvas))setCursor(owner,"",{canvas});
+  function clearCursor(owner){
+    if(!activeCursorOwners.delete(owner))return;
+    eachCursorCanvas(node=>dropCursorSlot(node,owner));
   }
   function clearCursorLayer(layer,c=null){
-    const list=c?[c]:[...panes.map(p=>p.canvas),...(canvas&&!panes.some(p=>p.canvas===canvas)?[canvas]:[])];
-    for(const node of list){
+    const clearNode=node=>{
       const slots=cursorSlots.get(node);
-      if(!slots)continue;
+      if(!slots)return;
       let changed=false;
-      for(const [k,s] of slots)if(s.layer===layer){slots.delete(k);changed=true;}
+      for(const [k,s] of slots)if(s.layer===layer){slots.delete(k);activeCursorOwners.delete(k);changed=true;}
       if(!slots.size)cursorSlots.delete(node);
       if(changed)applyCanvasCursor(node);
-    }
+    };
+    if(c)clearNode(c);else eachCursorCanvas(clearNode);
   }
-  function syncToolCursor(){
-    for(const p of panes)applyCanvasCursor(p.canvas);
-    if(canvas&&!panes.some(p=>p.canvas===canvas))applyCanvasCursor(canvas);
-  }
+  const syncToolCursor=()=>eachCursorCanvas(applyCanvasCursor);
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,layerState=null,checkState=null,checkNodes=null;
@@ -1237,7 +1238,7 @@
         ready.then(resume,resume);
       }
     }
-    tool="place";canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+". Space rotates.");draw();
+    tool="place";navEmit("tool",tool);canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+". Space rotates.");draw();
   }
   function placeDefinition(def,kind=doc().kind,close=false){
     if(!def&&!close)return false;
@@ -1428,7 +1429,7 @@
   function placePlan(plan){
     if(!plan)return;
     const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
-    resetTools();single(null);paste=plan;pointer=at;tool="paste";
+    resetTools();single(null);paste=plan;pointer=at;tool="paste";navEmit("tool",tool);
     if(document.activeElement!==canvas)canvas.focus();
     syncTools();if(refreshProperties)inspect();drawPointer();
   }
@@ -1721,7 +1722,7 @@
       sess=WaffleLength.begin(d,defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project});
     }catch(e){info(e.message);return;}
     resetTools();
-    tool=kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune";
+    tool=kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune";navEmit("tool",tool);
     lengthSession=sess;lengthPointer=null;syncTools();inspect();draw();
     info("Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.");
   }
@@ -2490,16 +2491,17 @@
       if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);navEmit("move-preview",drag);}
     }
     else if(!drag&&!space&&tool==="select"&&e.pointerType!=="touch"){
-      if(!pcb()){
+      const kind=doc().kind;
+      if(kind==="schematic"){
         const selItem=selectedIds.size===1?active():null;
         const g=selItem&&globalThis.WaffleSchObjects?.grips?.(selItem).find(q=>Math.hypot(q.at[0]-p[0],q.at[1]-p[1])<=7/view.scale());
         const gCur=gripCursor(g);
         const f=!gCur?textAt(p):null,was=fieldHover;fieldHover=f?{id:f.item.id,key:f.key}:null;
-        setCursor("editor-hover",gCur||(fieldHover?"move":""),{layer:"hover"});
+        setCursor("editor-hover",gCur||(fieldHover?"move":""));
         if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key)drawPointer();
-      }else{
+      }else if(kind==="pcb"){
         const mg=selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
-        setCursor("editor-hover",mg?meanderGripCursor(mg):"",{layer:"hover"});
+        setCursor("editor-hover",mg?meanderGripCursor(mg):"");
       }
     }
     if(drag?.kind==="move"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){

@@ -2461,8 +2461,8 @@ globalThis.WafflePCBDraw = (() => {
       window.addEventListener("pointermove", e => { onPointerMove(e); const k = !vdrag && !H.drag?.() && e.target === H.canvas?.() && active()?.def.kind; if (k === "board") boardHover(worldOf(e), e); else if (k === "room") roomHover(worldOf(e), e); }, true);
       window.addEventListener("pointerup", onPointerUp, true);
       const cancelDraw = e => {
-        if (vdrag && e.target === H.canvas()) { vdrag = null; hover = null; clearHandleCursor(); H.redraw(); }
-        else clearHandleCursor();
+        if (vdrag && e.target === H.canvas?.()) { vdrag = null; hover = null; clearHandleCursor(); H.redraw(); }
+        else if (e.type === "pointercancel" && e.target === H.canvas?.()) clearHandleCursor();
       };
       window.addEventListener("pointercancel", cancelDraw, true);
       window.addEventListener("lostpointercapture", cancelDraw, true);
