@@ -72,11 +72,11 @@ globalThis.WaffleLasso = (() => {
       : "Lasso select: drag around objects, or click to place outline points. Shift adds, Ctrl/⌘ removes. Escape cancels.");
   }
   function refresh() { if (session) session.hits = preview(); hint(); host.redraw(); }
+  function mark() { const pane = activePane(); if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"}); }
   function start() {
     if (session) stop(false);
     session = {points: [], cursor: null, dragging: false, down: null, mode: "replace", hits: [], doc: host.currentId()};
-    const pane = activePane();
-    if (pane) pane.canvas.style.cursor = "crosshair";
+    mark();
     hint();
   }
   function stop(apply) {
@@ -84,7 +84,7 @@ globalThis.WaffleLasso = (() => {
     s.cursor = null;
     const ids = apply && s.doc === host.currentId() && s.points.length >= 3 ? preview() : [];
     session = null;
-    for (const p of host.panes()) p.canvas.style.cursor = "";
+    host.clearCursor?.("lasso");
     if (apply && s.doc === host.currentId()) {
       const next = combine(host.selection(), ids, s.mode);
       host.select(next, next[0] || null);
@@ -171,6 +171,11 @@ globalThis.WaffleLasso = (() => {
     host.registerAction("lasso-select", start);
     host.addRenderer(d => session && d.id === session.doc ? {overlay} : null);
     host.on?.("document", () => { if (session) stop(false); });
+    // A pane change or a refresh of the same project (a workspace window's mirror) keeps a Lasso on its document.
+    const follow = () => { if (session) { if (session.doc !== host.currentId()) stop(false); else mark(); } };
+    host.on?.("replace", d => { if (d?.sameProject) follow(); else if (session) stop(false); });
+    host.on?.("tool", t => { if (session && t !== "select") stop(false); });
+    host.on?.("panes", follow);
     if (typeof window === "undefined") return;
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);

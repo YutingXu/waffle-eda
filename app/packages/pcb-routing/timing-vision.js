@@ -758,7 +758,9 @@ globalThis.WaffleTiming = (() => {
       return {overlay: overlay(d, map, liveNow)};
     });
     host.on("change", later);
-    host.on("document", later);
+    const resetHover = () => { hoverNet = null; later(); };
+    host.on("document", resetHover);
+    host.on("replace", resetHover);
     const C = globalThis.WaffleNavCommon;
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live);
     if (typeof document === "undefined") return;

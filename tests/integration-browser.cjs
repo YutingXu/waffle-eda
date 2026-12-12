@@ -884,6 +884,7 @@ async function main(){
     await require("./editor/browser-touch-scheme.js")(browser);
     await require("./checks/browser-problem-hover.js")(browser);
     await require("./editor/browser-canvas-hover.js")(browser);
+    await require("./editor/browser-cursor-ownership.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);
     await require("./checks/browser-insights-refill.js")(browser);

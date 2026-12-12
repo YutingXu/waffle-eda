@@ -670,7 +670,7 @@ globalThis.WaffleCollabPresence = (() => {
       }));
       // Saved: compare the whole project once (audit). A folder project reports each save, also of
       // one document while others stay unsaved; any save that leaves the editor clean counts too. A
-      // derived change marks a clean project unsaved and clean again in one task: not a save.
+      // transient dirty -> clean bounce in the same task is not a save.
       let blip = false;
       S.offs.push(host.on("dirty", dirty => {
         if (dirty) { blip = true; queueMicrotask(() => { blip = false; }); } else if (!blip && S === session) auditSoon();
@@ -737,11 +737,12 @@ globalThis.WaffleCollabPresence = (() => {
       let outcome = "failed";
       session.applying = true;
       try {
+        // Autosaved, but not marked unsaved: the session starter and a saved folder call markUnsaved.
         const apply = () => host.derive(() => {
           plan.apply();
           const docs = host.project().documents;
           if (!host.docById(host.currentId()) && docs.length) host.selectDocument(docs[0].id);
-        }, {touched: plan.scopes});
+        }, {touched: plan.scopes, persistDerived: true});
         if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleUndoStore?.peerPatch) G.WaffleUndoStore.peerPatch(project, apply); else apply();
         rememberCursor(session);
         outcome = "completed";
@@ -1094,8 +1095,10 @@ globalThis.WaffleCollabPresence = (() => {
       }
     }
     function hostEnded(p) {
-      const kept = !!S.r;
+      const kept = !!S.r, copy = S.editProject;
       leave(true);
+      // The copy is now this window's alone: unsaved, as the notice says.
+      if (kept && copy === host.project()) host.markUnsaved();
       if (kept) setSessionNotice({key: "ended:" + Date.now(), text: p.name + " ended the session. This window keeps your copy, unsaved: Save As keeps it."});
       say(p.name + " ended the session." + (kept ? " Your copy stays open; Save As keeps it." : " Your project is unchanged."), "warning");
     }

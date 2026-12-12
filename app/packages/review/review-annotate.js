@@ -387,7 +387,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     S.levels = []; S.key = ""; setText("", []);
     retarget(null);
   }
-  function setCursor(c, v) { if (c && c.style.cursor !== v) c.style.cursor = v; }
+  function setCursor(c, v) { host?.setCursor?.("review-annotate", v, {canvas: c, layer: "mode"}); }
   function hover(e, pane) {
     const hit = host.hit(pane.canvas, e.clientX, e.clientY);
     S.world = hit?.point || S.world; S.client[0] = e.clientX; S.client[1] = e.clientY;
@@ -729,7 +729,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     hint(false); if (chip) chip.hidden = true;
     document.body.classList.remove("is-annotating");
     setPressed(false);
-    const c = host.canvas?.(); if (c) c.style.cursor = "default";
+    host.clearCursor?.("review-annotate");
     host.redraw?.();
     host.info("Annotate mode off.");
     announce("Annotate mode off.");
@@ -750,7 +750,12 @@ globalThis.WaffleReviewAnnotate = (() => {
   function attach(h) {
     host = h;
     host.registerAction("comment-mode", () => toggle());
-    host.on?.("document", () => { if (!on) return; closeComposer(); S.locked = null; S.group = []; S.drag = null; S.levels = []; S.key = ""; S.a = S.aFrom = S.aTo = 0; palette(); ensureUi(); S.flipped = !!host.view?.()?.flipped?.(); const d = host.doc(); if (d.kind !== "pcb" && d.kind !== "schematic") exit(); });
+    // Annotate follows the active pane and a refresh of the same project, and ends on a document it cannot annotate.
+    const follow = () => { const d = host.doc(); if (d.kind !== "pcb" && d.kind !== "schematic") exit(); else setCursor(host.canvas?.(), "crosshair"); };
+    host.on?.("document", () => { if (!on) return; closeComposer(); S.locked = null; S.group = []; S.drag = null; S.levels = []; S.key = ""; S.a = S.aFrom = S.aTo = 0; palette(); ensureUi(); S.flipped = !!host.view?.()?.flipped?.(); follow(); });
+    host.on?.("panes", () => { if (on) follow(); });
+    host.on?.("replace", d => { if (on) { if (d?.sameProject) follow(); else exit(); } });
+    host.on?.("tool", t => { if (on && t !== "select") exit(); });
     host.on?.("change", () => { if (on && !S.locked) { S.key = ""; S.near = null; } });
   }
   NC()?.ready?.(attach);
