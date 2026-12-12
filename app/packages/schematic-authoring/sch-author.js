@@ -88,9 +88,7 @@ globalThis.WaffleSchAuthor = (() => {
     if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
     delete item.pinNets;
     doc.items.push(item);
-    const defs = defsOf(p), WE = wireEdit();
-    const beforePolys = a.splitWire ? WE?.wireSnapshot?.(doc, defs, [item]) || [] : [];
-    const split = a.splitWire ? WE?.finish?.(doc, defs, [item], {allowSplit: true, forceSplit: true, beforePolys}) : null;
+    const split = a.splitWire ? wireEdit()?.finish?.(doc, defsOf(p), [item], {allowSplit: true, forceSplit: true}) : null;
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
       def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def),
       ...(split?.some(x => x.kind === "wire") ? {splitWire: true} : {})};

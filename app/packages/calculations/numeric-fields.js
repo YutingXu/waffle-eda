@@ -412,11 +412,7 @@ globalThis.WaffleNumericFields = (() => {
       const beforePolys=WE?.wireSnapshot?WE.wireSnapshot(doc,defs,move.map(r=>r.original)):[];
       for (const {original,next,fields} of move) for (const key of fields) {if(own(next,key))original[key]=next[key];else delete original[key];}
       const moved=move.map(r=>r.original);
-      if (WE?.finish) {
-        const invalidate=host?.invalidateDocument?()=>host.invalidateDocument(doc.id,true):undefined;
-        const query=invalidate&&host?.view?.()?.query?b=>host.view().query(doc,defs,b):undefined;
-        moved.push(...WE.finish(doc,defs,moved,{allowSplit:owner.kind==="part"&&["x","y","angle"].includes(field),beforePolys,query,invalidate}));
-      }
+      if (WE?.finishForHost) moved.push(...WE.finishForHost(doc,host,moved,{defs,allowSplit:owner.kind==="part"&&["x","y","angle"].includes(field),beforePolys}));
       return moved;
     }
     if (entry.omitZero && value===0) delete object[field];

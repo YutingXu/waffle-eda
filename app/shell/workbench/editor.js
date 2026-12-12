@@ -3214,9 +3214,9 @@
       select:id=>{const owner=project.documents.find(d=>d.items.some(i=>i.id===id));if(owner&&owner.id!==current)selectDocument(owner.id);choose(id,true);},
       locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}}),
     redraw,redrawPourLOD,invalidate({overlay=false}={}){navVersion++;if(overlay)drawPointer();else draw();},
-    invalidateDocument(id,artwork=false){
+    invalidateDocument(id,artwork=false,changed){
       for(const p of panes)if((p===activePane?current:p.docId)===id){
-        if(artwork)p.view?.invalidate?.(docById(id));
+        if(artwork)p.view?.invalidate?.(docById(id),changed);
         paneRepaint(p);
       }
     },

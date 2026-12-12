@@ -143,9 +143,9 @@ globalThis.WaffleTouchPrecision = (() => {
       let placed, wired = [];
       h.edit(() => {
         placed = plan.commit(at);
-        if (doc.kind === "schematic" && placed?.length && globalThis.WaffleWireEdit?.finish) {
-          const idSet = new Set(placed), defs = h.defs(), invalidate = h.invalidateDocument ? () => h.invalidateDocument(doc.id, true) : undefined;
-          wired = WaffleWireEdit.finish(doc, defs, doc.items.filter(i => idSet.has(i.id)), {allowSplit: true, invalidate, query: invalidate && h.view?.()?.query ? b => h.view().query(doc, defs, b) : undefined});
+        if (doc.kind === "schematic" && placed?.length && globalThis.WaffleWireEdit?.finishForHost) {
+          const idSet = new Set(placed);
+          wired = WaffleWireEdit.finishForHost(doc, h, doc.items.filter(i => idSet.has(i.id)), {allowSplit: true});
         }
       }, undefined, () => {
         const t = globalThis.WafflePastePlan?.touched(doc, placed, plan) || [];

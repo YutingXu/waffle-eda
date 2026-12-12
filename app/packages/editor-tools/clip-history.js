@@ -445,9 +445,9 @@ globalThis.WaffleClipHistory = (() => {
           let ids=[],wired=[];
           if(host.edit(()=>{
             ids=plan.commit(at);
-            if(d.kind==="schematic"&&ids?.length&&globalThis.WaffleWireEdit?.finish){
-              const idSet=new Set(ids),defs=host.defs?.()||new Map(owner.library.map(x=>[x.id,x])),invalidate=host.invalidateDocument?()=>host.invalidateDocument(d.id,true):undefined;
-              wired=WaffleWireEdit.finish(d,defs,d.items.filter(i=>idSet.has(i.id)),{allowSplit:true,invalidate,query:invalidate&&host.view?.()?.query?b=>host.view().query(d,defs,b):undefined});
+            if(d.kind==="schematic"&&ids?.length&&globalThis.WaffleWireEdit?.finishForHost){
+              const idSet=new Set(ids);
+              wired=WaffleWireEdit.finishForHost(d,host,d.items.filter(i=>idSet.has(i.id)),{allowSplit:true});
             }
           },undefined,()=>{const t=globalThis.WafflePastePlan?.touched(d,ids,plan)||[];return wired.length?[...t,{doc:d,items:wired}]:t;})===false)return false;
           host.select?.(ids);

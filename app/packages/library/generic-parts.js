@@ -736,9 +736,10 @@ globalThis.WaffleGenericParts = (() => {
       }
       const afterDefs = new Map(project.library.map(x => [x.id, x]));
       if (moved.size && Lib?.rewire) {
-        const rewired = [], beforePolys = [
+        const rewired = [], movedKeys = new Set(froms.keys());
+        const beforePolys = [
           ...dropPolys,
-          ...wiresBefore.filter(([w]) => !A().isImplicitWire?.(w) && w.points?.length >= 2).map(([, pts]) => pts),
+          ...wiresBefore.filter(([w, pts]) => !A().isImplicitWire?.(w) && pts?.length >= 2 && (movedKeys.has(A().pointKey(pts[0])) || movedKeys.has(A().pointKey(pts.at(-1))))).map(([, pts]) => pts),
           ...[...froms.values()].map(pt => [pt.slice(), pt.slice()])
         ];
         const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true, finish: false, touched: rewired});

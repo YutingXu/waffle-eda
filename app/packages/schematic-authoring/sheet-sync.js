@@ -122,7 +122,7 @@ globalThis.WaffleSheetSync = (() => {
       if (!parent || !child || !symbol) continue;
       const WE = globalThis.WaffleWireEdit;
       const beforeSym = WE?.wireSnapshot?.(parent, defs, [symbol]) || [];
-      const wires = so?.entryWires ? so.entryWires(parent, defs, symbol) : null, newPortsForEntries = [];
+      const wires = so?.entryWires ? so.entryWires(parent, defs, symbol) : null, newPortsForEntries = [], removedPortPolys = [];
       let symbolChanged = false;
       for (const r of group) {
         if (r.action === "add-entry" && r.port) {
@@ -139,9 +139,8 @@ globalThis.WaffleSheetSync = (() => {
         } else if (r.action === "remove-port" && r.port) {
           const idx = child.items.findIndex(i => i.id === r.port.id);
           if (idx >= 0) {
-            const bp = WE?.wireSnapshot?.(child, defs, [child.items[idx]]) || [];
+            if (WE?.wireSnapshot) removedPortPolys.push(...WE.wireSnapshot(child, defs, [child.items[idx]]));
             touch(child, child.items.splice(idx, 1)[0]);
-            if (WE?.finish && bp.length) for (const j of WE.finish(child, defs, [], {beforePolys: bp})) touch(child, j);
             counts.removedPorts++;
           }
         } else if (r.action === "entry-from-port" && r.entry && r.port) {
@@ -151,6 +150,9 @@ globalThis.WaffleSheetSync = (() => {
           const p = child.items.find(i => i.id === r.port.id);
           if (p) { syncAttrs(p, r.entry); touch(child, p); counts.updatedPorts++; }
         }
+      }
+      if (removedPortPolys.length && WE?.finish) {
+        for (const j of WE.finish(child, defs, [], {beforePolys: removedPortPolys})) touch(child, j);
       }
       if (newPortsForEntries.length) {
         symbol.entries ||= [];

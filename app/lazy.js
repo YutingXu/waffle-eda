@@ -19,7 +19,7 @@ globalThis.WaffleLazy = (() => {
   // Global -> the files that define it, its stylesheets and the modules it needs first.
   // Files are listed in their original index.html order.
   const MODULES = {
-    WaffleTouchPrecision: {scripts: ["shell/workbench/touch-precision.js"], css: ["shell/workbench/touch-precision.css"], deps: ["WaffleWireEdit"]},
+    WaffleTouchPrecision: {scripts: ["shell/workbench/touch-precision.js"], css: ["shell/workbench/touch-precision.css"]},
     // The option list every single-line <select> opens (shell/ui/dialog.js routes presses and keys here).
     WaffleSelectPopup: {scripts: ["shell/ui/select-popup.js"], deps: ["WaffleLayer"]},
     WaffleWholePixels: {scripts: ["shell/ui/whole-pixels.js"]},
@@ -130,7 +130,7 @@ globalThis.WaffleLazy = (() => {
     // (validatorsFor), with the outputs that plot text, and on such a text's first draw.
     WaffleVectorize: {scripts: ["shared/geometry-graphics/vectorize.js"]},
     WafflePCBTextRich: {scripts: ["packages/pcb-editing/pcb-text-rich.js"], deps: ["WaffleVectorize", "WafflePCBText"]},
-    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleWireEdit"]},
+    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"]},
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
@@ -190,7 +190,7 @@ globalThis.WaffleLazy = (() => {
     // Imported board rules (import-rules.js): after an import, "Use the board's rules?" in Messages.
     WaffleImportRules: {scripts: ["packages/translator-worker/import-rules.js"], deps: ["WaffleRules","WaffleQueryExchange"]},
     WaffleLasso: {scripts: ["packages/editor-tools/lasso.js"], deps: ["WaffleGeometry"]},
-    WaffleGuides: {scripts: ["packages/pcb-editing/smart-guides.js"], deps: ["WaffleWireEdit"]},
+    WaffleGuides: {scripts: ["packages/pcb-editing/smart-guides.js"]},
     WaffleDesignators: {scripts: ["packages/pcb-placement/designator-place.js"]},
     // Pressing a part's Designator, Comment or visible parameter on a sheet takes that text (editor.js).
     WaffleSchFields: {scripts: ["packages/schematic-authoring/sch-fields.js"]},
@@ -208,7 +208,7 @@ globalThis.WaffleLazy = (() => {
     WaffleEngine: {scripts: ["engine-core.js"]}, // Rust/WebAssembly kernels; callers fall back to JS
     // Altium muscle memory (altium-keys.js): net highlight, pick tools, Un-Route, layer keys.
     WaffleAltiumKeys: {scripts: ["packages/onboarding-compat/altium-keys.js"], deps: ["WaffleCrossProbe"]},
-    WafflePinSwap: {scripts: ["packages/pcb-editing/pin-swap.js"], css: ["packages/pcb-editing/pin-swap.css"], deps: ["WaffleLayer","WaffleECO","WaffleConnectivity","WaffleWireEdit"]},
+    WafflePinSwap: {scripts: ["packages/pcb-editing/pin-swap.js"], css: ["packages/pcb-editing/pin-swap.css"], deps: ["WaffleLayer","WaffleECO","WaffleConnectivity"]},
     // Board core (lazy pass 2): the stack-up, via stacks, polygon pours and the rule engine are
     // engines plus large dialogs. Eager code only reaches them through optional lookups, and they
     // are prefetched once a board layout is open (see BOARD below), so editing a board has them
@@ -304,7 +304,7 @@ globalThis.WaffleLazy = (() => {
     WaffleButter: {scripts: ["shell/commands-keymap/command-broker.js"]},
     WaffleDrop: {scripts: ["shell/project-io-staging/drop-receiver.js"]},
     WaffleDropData: {scripts: ["shell/project-io-staging/drop-data.js"], deps:["WaffleDrop","WaffleWidgetCatalogue","WaffleTableExchange"]},
-    WaffleDropEditor: {scripts: ["packages/editor-tools/drop-editor.js"], deps:["WaffleDrop","WaffleWireEdit"]},
+    WaffleDropEditor: {scripts: ["packages/editor-tools/drop-editor.js"], deps:["WaffleDrop"]},
     WaffleButterCatalog: {scripts: ["shell/commands-keymap/command-catalog.js"]},
     WaffleButterEditor: {scripts: ["shell/commands-keymap/editor-command-host.js"], deps: ["WaffleButter", "WaffleButterCatalog"]},
     WaffleAIProvidersDesktop: {scripts:["packages/ai-assistant/ai-provider-desktop.js"], deps:["WaffleExtensions","WaffleLinkRecord","WaffleAbout"]},
@@ -342,7 +342,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculationRecords: {scripts: ["kernel/records/calculation-records.js"], deps: ["WaffleNoteFields"]},
     WaffleCalculationActions: {scripts: ["packages/calculations/calculation-actions.js"], deps: ["WaffleCalculationCore", "WaffleNoteFields"]},
     WaffleCalculationChecks: {scripts: ["packages/calculations/calculation-checks.js"], deps: ["WaffleCalculationRecords", "WaffleDesignQueryRecord"]},
-    WaffleNumericFields: {scripts: ["packages/calculations/numeric-fields.js"], deps: ["WaffleCalculations","WaffleWireEdit"]},
+    WaffleNumericFields: {scripts: ["packages/calculations/numeric-fields.js"], deps: ["WaffleCalculations"]},
     WaffleCalculationWorkerSource: {scripts: ["calculation-worker-source.js"]},
     WaffleCalculationDesign: {scripts: ["packages/calculations/calculation-graph.js", "packages/calculations/calculation-design.js"],
       deps: ["WaffleCalculationCore", "WaffleCalculationHelpers", "WaffleCalculationChecks", "WaffleNoteFields", "WaffleQueryFields"]},
@@ -507,7 +507,7 @@ globalThis.WaffleLazy = (() => {
   // records successful copies on demand. The visual panels mount only when opened.
   register("WaffleClipboardMedia",{scripts:["packages/editor-tools/clipboard-media.js"]});
   register("WaffleHistoryArtwork", {scripts:["packages/history-diff-merge/history-artwork.js"],css:["packages/history-diff-merge/history-artwork.css"],deps:["WafflePCBText"]});
-  register("WaffleClipHistory", {scripts: ["packages/editor-tools/clip-history.js"], css: ["shell/ui/history-panels.css", "packages/editor-tools/clip-history.css"], deps:["WaffleHistoryArtwork","WaffleWireEdit"]}, ["clipboard-panel", "clipboard-picker"]);
+  register("WaffleClipHistory", {scripts: ["packages/editor-tools/clip-history.js"], css: ["shell/ui/history-panels.css", "packages/editor-tools/clip-history.css"], deps:["WaffleHistoryArtwork"]}, ["clipboard-panel", "clipboard-picker"]);
   // History panel (history-panel.js): undo steps, branches and the local history timeline.
   register("WaffleUndoStore", {scripts: ["kernel/transactions/undo-store.js"]});
   // What the edits between two journal positions changed, shared by every reader of the journal

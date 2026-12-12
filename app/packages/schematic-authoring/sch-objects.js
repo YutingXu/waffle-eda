@@ -930,8 +930,9 @@ globalThis.WaffleSchObjects = (() => {
   }
   // Stroke path for a wire with hops. Returns false when the wire has none.
   function hopPath(ctx, wire, doc, map = hops(doc)) {
+    if (!map || !map.size) return false;
     const P = A.wireVertices ? A.wireVertices(wire.points) : wire.points;
-    if (!map || !P.some((_, n) => map.has(wire.id + "/" + n))) return false;
+    if (!P.some((_, n) => map.has(wire.id + "/" + n))) return false;
     ctx.beginPath(); ctx.moveTo(...P[0]);
     for (let n = 1; n < P.length; n++) {
       const a = P[n - 1], b = P[n], xs = map.get(wire.id + "/" + n);
@@ -1031,12 +1032,18 @@ globalThis.WaffleSchObjects = (() => {
   function withEntryWires(doc, defs, box, fn, {selected} = {}) {
     const WE = globalThis.WaffleWireEdit;
     const beforePolys = WE?.wireSnapshot?.(doc, defs, [box]) || [];
-    const wires = entryWires(doc, defs, box, selected);
+    const wires = box?.kind === "harnessconnector"
+      ? globalThis.WaffleSchHarness?.connectorWires?.(doc, defs, box, selected)
+      : entryWires(doc, defs, box, selected);
     fn();
     wires?.apply(); wires?.finish();
     const touched = [box, ...(wires?.affected || [])];
     if (WE?.finish) touched.push(...WE.finish(doc, defs, touched, {beforePolys}));
     return touched;
+  }
+  function resizeBox(doc, defs, box, key, val) {
+    const mod = box?.kind === "harnessconnector" ? globalThis.WaffleSchHarness : null;
+    return withEntryWires(doc, defs, box, () => { box[key] = val; (mod ? mod.reflow : reflow)?.(box); });
   }
   // Grows the symbol to hold its entries; snug (placement, Fit to entries) sizes it to them exactly,
   // on the grid, no smaller than 4 x 3 grid units. A symbol without entries keeps its size.
@@ -1145,7 +1152,7 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

@@ -397,8 +397,30 @@ globalThis.WaffleWireEdit = (() => {
     const out=[];
     if(doc?.kind!=="schematic")return out;
     if(!opts.force && globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return out;
-    const all=doc.items.filter(i=>i.kind==="wire" && !A.isImplicitWire?.(i) && i.points?.length>=2);
-    if(all.length<2)return out;
+    const rawAll=doc.items.filter(i=>i.kind==="wire" && !A.isImplicitWire?.(i) && i.points?.length>=2);
+    if(rawAll.length<2)return out;
+    // When finishing a subset of wires, pre-filter doc wires to those whose raw bounding box
+    // overlaps the dirty wires' union bounding box so untouched wires on large sheets are skipped.
+    let all=rawAll,targetList=null;
+    if(wires!=null){
+      const rawSet=new Set(rawAll);
+      targetList=(Array.isArray(wires)||wires instanceof Set?[...wires]:[wires]).filter(w=>rawSet.has(w));
+      if(!targetList.length)return out;
+      if(targetList.length*4<rawAll.length){
+        let tx0=Infinity,ty0=Infinity,tx1=-Infinity,ty1=-Infinity;
+        for(const w of targetList)for(const p of w.points){
+          if(p[0]<tx0)tx0=p[0];if(p[0]>tx1)tx1=p[0];if(p[1]<ty0)ty0=p[1];if(p[1]>ty1)ty1=p[1];
+        }
+        tx0-=contact;ty0-=contact;tx1+=contact;ty1+=contact;
+        all=[];
+        for(const w of rawAll){
+          let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+          for(const p of w.points){if(p[0]<x0)x0=p[0];if(p[0]>x1)x1=p[0];if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1];}
+          if(x1>=tx0&&x0<=tx1&&y1>=ty0&&y0<=ty1)all.push(w);
+        }
+        if(all.length<2)return out;
+      }
+    }
     const nonCollinear=(pts,idx,a,b)=>{
       const p=pts[idx],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
       if(!len)return false;
@@ -455,7 +477,7 @@ globalThis.WaffleWireEdit = (() => {
       const b=boxes[idx]=[x0-contact,y0-contact,x1+contact,y1+contact];
       if(!forCells(b,ck=>{let arr=buckets.get(ck);if(!arr)buckets.set(ck,arr=[]);arr.push(idx);}))large.push(idx);
     }
-    const list=wires==null?all:(Array.isArray(wires)||wires instanceof Set?[...wires]:[wires]).filter(w=>indexOf.has(w));
+    const list=targetList?targetList.filter(w=>indexOf.has(w)):all;
     if(!list.length)return out;
     const seen=new Uint32Array(all.length);
     let stamp=0;
@@ -484,7 +506,7 @@ globalThis.WaffleWireEdit = (() => {
   // non-wire terminal sits on the dot and fewer than 3 distinct outgoing wire directions remain.
   function pruneJunctions(doc,defs,wires,extraPolys=[],opts={}){
     const removed=[];
-    if(doc?.kind!=="schematic")return removed;
+    if(doc?.kind!=="schematic"||!autoPlacedIds.size)return removed;
     if(!opts.force && globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return removed;
     const polys=[];
     for(const pts of extraPolys)if(pts?.length>=2)polys.push(pts);
@@ -576,9 +598,10 @@ globalThis.WaffleWireEdit = (() => {
       if(seenPts.has(k))return;
       seenPts.add(k);
       out.push([copy(pt),copy(pt)]);
-      const near=query?query(around(pt,pt,0.02)):doc.items;
-      for(const o of near)if(o.kind==="wire"&&!seenWires.has(o)&&!A.isImplicitWire?.(o)&&o.points?.length>=2&&
-        (same(o.points[0],pt)||same(o.points.at(-1),pt)))addWire(o);
+      if(query){
+        for(const o of query(around(pt,pt,0.02)))if(o.kind==="wire"&&!seenWires.has(o)&&!A.isImplicitWire?.(o)&&o.points?.length>=2&&
+          (same(o.points[0],pt)||same(o.points.at(-1),pt)))addWire(o);
+      }
     };
     for(const item of list){
       if(!item)continue;
@@ -591,6 +614,12 @@ globalThis.WaffleWireEdit = (() => {
         for(const e of item.entries||[]){const ep=globalThis.WaffleSchHarness?.entryPoint?.(item,e);if(ep)addPt(ep);}
       }else{
         for(const [pt] of globalThis.WaffleSchObjects?.netSources?.(item)||[])addPt(pt);
+      }
+    }
+    if(!query&&seenPts.size){
+      for(const o of doc.items){
+        if(o.kind==="wire"&&!seenWires.has(o)&&!A.isImplicitWire?.(o)&&o.points?.length>=2&&
+          (seenPts.has(A.pointKey(o.points[0]))||seenPts.has(A.pointKey(o.points.at(-1)))))addWire(o);
       }
     }
     return out;
@@ -625,5 +654,12 @@ globalThis.WaffleWireEdit = (() => {
     }
     return out;
   }
-  return {begin,place,endpointAt,splitForPart,autoJunctions,pruneJunctions,wireSnapshot,finish};
+  function finishForHost(doc,host,items=[],opts={}){
+    if(doc?.kind!=="schematic")return [];
+    const defs=opts.defs||host?.defs?.()||new Map((host?.project?.()?.library||[]).map(d=>[d.id,d]));
+    const invalidate=host?.invalidateDocument?xs=>host.invalidateDocument(doc.id,true,xs):undefined;
+    const query=invalidate&&host?.view?.()?.query?b=>host.view().query(doc,defs,b):undefined;
+    return finish(doc,defs,items,{...opts,query,invalidate});
+  }
+  return {begin,place,endpointAt,splitForPart,autoJunctions,pruneJunctions,wireSnapshot,finish,finishForHost};
 })();

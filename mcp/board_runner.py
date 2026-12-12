@@ -137,7 +137,7 @@ MODULES = {
     "component-match": _app("packages/library/component-match"),
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
-    "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", optional=True),
+    "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),

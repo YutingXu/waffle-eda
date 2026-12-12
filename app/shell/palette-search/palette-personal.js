@@ -174,9 +174,9 @@ globalThis.WafflePalettePersonal = (() => {
       let ids, wired = [];
       h.edit(() => {
         ids = plan.commit(point);
-        if (doc.kind === "schematic" && ids?.length && G.WaffleWireEdit?.finish) {
-          const idSet = new Set(ids), defs = h.defs?.() || new Map(project.library.map(x => [x.id, x])), invalidate = h.invalidateDocument ? () => h.invalidateDocument(doc.id, true) : undefined;
-          wired = G.WaffleWireEdit.finish(doc, defs, doc.items.filter(i => idSet.has(i.id)), {allowSplit: true, invalidate, query: invalidate && h.view?.()?.query ? b => h.view().query(doc, defs, b) : undefined});
+        if (doc.kind === "schematic" && ids?.length && G.WaffleWireEdit?.finishForHost) {
+          const idSet = new Set(ids);
+          wired = G.WaffleWireEdit.finishForHost(doc, h, doc.items.filter(i => idSet.has(i.id)), {allowSplit: true});
         }
       }, undefined, () => {
         const t = G.WafflePastePlan?.touched(doc, ids, plan) || [];

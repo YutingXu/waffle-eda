@@ -28,9 +28,9 @@ def _mod(name, *deps, optional=True):
 
 
 for _name, _spec in {
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects"),
-    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
+    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
+    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance", "wire-edit"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),

@@ -658,9 +658,11 @@ globalThis.WaffleLibrary = (() => {
     for (const k of moved.keys()) if (!stationary.has(k)) terminals.push(origin(k));
     const edges = terminals.length ? A.schematicAttachments(doc, defs, terminals, skip) : null;
     const before = new Set(doc.items), endsBefore = new Map(), touchedItems = [];
-    const WE = globalThis.WaffleWireEdit;
-    const beforePolys = edges && WE?.wireSnapshot ? WE.wireSnapshot(doc, defs, edges.affected) : [];
-    for (const k of moved.keys()) { const pt = origin(k); beforePolys.push([pt.slice(), pt.slice()]); }
+    const WE = o.finish !== false ? globalThis.WaffleWireEdit : null;
+    const beforePolys = WE ? [
+      ...(edges && WE.wireSnapshot ? WE.wireSnapshot(doc, defs, edges.affected) : []),
+      ...[...moved.keys()].map(k => { const pt = origin(k); return [pt.slice(), pt.slice()]; })
+    ] : [];
     if (edges) {
       for (const item of edges.affected) if (item.kind === "wire" && !A.isImplicitWire?.(item)) endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
       edges.apply(at => { const p = moved.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null; });
@@ -793,15 +795,12 @@ globalThis.WaffleLibrary = (() => {
         }
       }
       const WE = d.kind === "schematic" ? globalThis.WaffleWireEdit : null;
-      const beforePolys = [], finishedItems = [];
-      if (WE) {
-        for (const at of droppedPins) beforePolys.push([at.slice(), at.slice()]);
-        for (const k of moved.keys()) { const pt = froms.get(k); if (pt) beforePolys.push([pt.slice(), pt.slice()]); }
-      }
+      const beforePolys = WE ? [
+        ...WE.wireSnapshot(d, beforeDefs(), parts),
+        ...droppedPins.map(at => [at.slice(), at.slice()])
+      ] : [];
+      const finishedItems = [];
       if (moved.size) {
-        if (WE?.wireSnapshot) {
-          for (const at of froms.values()) for (const o of d.items) if (o.kind === "wire" && !A.isImplicitWire?.(o) && o.points?.length >= 2 && (A.same(o.points[0], at) || A.same(o.points.at(-1), at))) beforePolys.push(o.points.map(p => p.slice()));
-        }
         const rewired = [];
         const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs(), finish: false, detail: true, touched: rewired});
         finishedItems.push(...rewired);
