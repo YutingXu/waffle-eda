@@ -736,17 +736,21 @@ globalThis.WaffleGenericParts = (() => {
       }
       // What the wire finish runs on: rerouted wires and the paths they and dropped gates left.
       const afterDefs = new Map(project.library.map(x => [x.id, x]));
-      let rewired = [], beforePolys = dropPolys;
+      let rewired = [], finished = false;
       if (moved.size && Lib?.rewire) {
         const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true, touched: rewired});
         // Rerouted wire ends can run over other pins (a pin that moved to the other side). When any
         // net of the part changed, undo the reroute and join each moved pin by net label instead.
+        // The nets are compared after the wire finish, which can prune a junction.
+        const ends = w => [w[1][0], w[1].at(-1)].some(p => froms.has(A().pointKey(p)));
+        const items = d.items.slice();
+        WE?.finish(d, afterDefs, rewired, {beforePolys: [...dropPolys, ...wiresBefore.filter(w => !A().isImplicitWire?.(w[0]) && ends(w)).map(w => w[1]), ...[...froms.values()].map(pt => [pt, pt])]});
         if (sameNets(netBefore, A().connectivity(d, afterDefs).byPin, list)) {
-          const ends = w => [w[1][0], w[1].at(-1)].some(p => froms.has(A().pointKey(p)));
-          beforePolys = [...dropPolys, ...wiresBefore.filter(w => !A().isImplicitWire?.(w[0]) && ends(w)).map(w => w[1]), ...[...froms.values()].map(pt => [pt, pt])];
+          finished = true;
           report.rewired += r.wires; report.stubs += r.stubs;
         }
         else {
+          d.items = items;
           rewired = [];
           const kept = new Set(wiresBefore.map(([w]) => w));
           d.items = d.items.filter(i => i.kind !== "wire" || kept.has(i));
@@ -764,7 +768,7 @@ globalThis.WaffleGenericParts = (() => {
           report.labelled = (report.labelled || 0) + labelMoved(d, labelPins, connBefore, def);
         }
       }
-      if (WE && (rewired.length || beforePolys.length)) WE.finish(d, afterDefs, rewired, {beforePolys});
+      if (WE && !finished && dropPolys.length) WE.finish(d, afterDefs, [], {beforePolys: dropPolys});
     }
     return report;
   }

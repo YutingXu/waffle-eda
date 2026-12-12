@@ -402,14 +402,14 @@ globalThis.WafflePinSwap = (() => {
       const saved = sheet.items, WE = globalThis.WaffleWireEdit;
       const beforePolys = WE?.wireSnapshot?.(sheet, env.lib, [part]) || [];
       const moved = rewire(sheet, part, px, py, env.lib);
+      // The swap is checked after the wire finish, which can prune a junction.
+      if (WE?.finish) {
+        const savedSet = new Set(saved);
+        WE.finish(sheet, env.lib, sheet.items.filter(i => !savedSet.has(i)), {beforePolys});
+      }
       const after = A().connectivity(sheet, env.lib);
       const ok = moved > 0 && peersOf(after, ky) === bx && peersOf(after, kx) === by;
       if (!ok) { sheet.items = saved; fail("Pins " + x + " and " + y + " of " + part.ref + " could not be re-wired automatically; swap their wires by hand."); }
-      if (WE?.finish) {
-        const savedSet = new Set(saved);
-        const changed = sheet.items.filter(i => !savedSet.has(i));
-        WE.finish(sheet, env.lib, changed, {beforePolys});
-      }
       return moved + " connection" + (moved === 1 ? "" : "s") + " moved";
     }
   };

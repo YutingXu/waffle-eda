@@ -819,4 +819,60 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
   assert.deepEqual(nets(b.sch, b.defs), nets(a.sch, a.defs), "finishing the copies leaves the fixture's nets as they were");
 }
 
+// Every channel mutator finishes the wires it moves, adds or drops: a copy that ends on a wire
+// outside the group gets its T-junction, and a dropped copy takes its junction with it.
+{
+  const g = 2.54, jAt = (sch, pt) => sch.items.filter(i => i.kind === "junction" && A.same([i.x, i.y], pt)).length;
+  const across = pt => ({id: A.id(), kind: "wire", points: [[pt[0], pt[1] - 5 * g], [pt[0], pt[1] + 5 * g]]});
+  const setup = (count = 2) => {
+    const f = makeChannelFixture(), W = {id: A.id(), kind: "wire", points: [[60 * g, 40 * g], [64 * g, 40 * g]]};
+    f.sch.items.push(W);
+    const {group} = C.applyPlan(f.p, f.sch, C.buildPlan(f.p, f.sch, f.defs, [W.id], {count, prefix: "CH", layout: "row"}));
+    return {...f, W, group, copy: ch => f.sch.items.find(i => i.id === ch.members[W.id])};
+  };
+  const endOf = (ch, x = 64) => [x * g + ch.dx, 40 * g + ch.dy];
+  { // settle: Master's wire grows, so the copy now ends on a wire outside the group
+    const s = setup(), ch2 = s.group.channels[1], end = endOf(ch2, 66);
+    s.sch.items.push(across(end));
+    C.prepareSettle(s.sch);
+    s.W.points = [[60 * g, 40 * g], [66 * g, 40 * g]];
+    C.settle(s.p, s.sch, s.defs);
+    assert.deepEqual(s.copy(ch2).points.at(-1), end);
+    assert.equal(jAt(s.sch, end), 1, "settle finishes the synced copy");
+  }
+  { // relinkChannel: the copy goes back to Master's shape, onto the wire outside
+    const s = setup(), ch2 = s.group.channels[1], c = s.copy(ch2), end = endOf(ch2);
+    C.unlinkChannel(s.sch, s.group.id, ch2.id);
+    c.points = [c.points[0], endOf(ch2, 62)];
+    s.sch.items.push(across(end));
+    C.relinkChannel(s.p, s.sch, s.defs, s.group.id, ch2.id);
+    assert.equal(jAt(s.sch, end), 1, "relinkChannel finishes the restored copy");
+  }
+  { // pushOverrideToAll: CH2's longer wire goes to CH3 too, onto the wire outside
+    const s = setup(3), [, ch2, ch3] = s.group.channels, end = endOf(ch3, 66);
+    C.prepareSettle(s.sch);
+    s.copy(ch2).points = [endOf(ch2, 60), endOf(ch2, 66)];
+    C.settle(s.p, s.sch, s.defs);
+    s.sch.items.push(across(end));
+    C.pushOverrideToAll(s.p, s.sch, s.defs, s.copy(ch2).id, "points");
+    assert.equal(jAt(s.sch, end), 1, "pushOverrideToAll finishes the copies it writes");
+  }
+  { // relayoutGroup: CH2 moves under a column layout, onto the wire outside
+    const s = setup(), probe = structuredClone(s.sch);
+    C.relayoutGroup(probe, s.group.id, {layout: "col"});
+    const end = endOf(probe.channelGroups[0].channels[1]);
+    s.sch.items.push(across(end));
+    C.relayoutGroup(s.sch, s.group.id, {layout: "col", defs: s.defs});
+    assert.equal(jAt(s.sch, end), 1, "relayoutGroup finishes the channels it moves");
+  }
+  { // setChannelCount: a new channel lands on the wire outside; removing it takes its junction
+    const s = setup(), ch2 = s.group.channels[1], end = [64 * g + 2 * ch2.dx, 40 * g + 2 * ch2.dy];
+    s.sch.items.push(across(end));
+    C.setChannelCount(s.p, s.sch, s.defs, s.group.id, 3);
+    assert.equal(jAt(s.sch, end), 1, "setChannelCount finishes the channels it adds");
+    C.setChannelCount(s.p, s.sch, s.defs, s.group.id, 2);
+    assert.equal(jAt(s.sch, end), 0, "setChannelCount prunes the junctions of the channels it drops");
+  }
+}
+
 console.log("Channeled schematics headless tests passed.");
