@@ -182,13 +182,14 @@ globalThis.WafflePanelUI = (() => {
   }
 
   function onDown(e) {
-    if (!H || e.button !== 0 || !liveDoc() || e.target !== H.canvas?.() || e.ctrlKey || e.metaKey) return;
+    if (!H || e.button !== 0 || !liveDoc() || !H.allowsHover?.(H.canvas?.()) || e.target !== H.canvas?.() || e.ctrlKey || e.metaKey) return;
     const doc = liveDoc(), G = layoutOf(doc);
     if (!G) return;
     const {p, tol} = world(e), hit = hitAt(G, p, tol);
     if (!hit) { if (state.sel || state.tab) { state.sel = null; state.tab = null; refreshInspector(); syncDialog(); H.redraw(); } return; }
     e.preventDefault(); e.stopPropagation();
     state.drag = {hit, pointerId:e.pointerId, start: p, doc: doc.id, base: PN().normalize(doc.panel), G0: G, moved: false, shift: e.shiftKey};
+    if (hit.kind !== "cell") H.setCursor?.("panel-ui-drag", cursorFor(hit), {layer: "gesture"});
     try { H.canvas().setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
   }
   function dragTo(e) {
@@ -225,6 +226,7 @@ globalThis.WafflePanelUI = (() => {
   function endDrag() {
     const g = state.drag;
     state.drag = null;
+    H?.clearCursor?.("panel-ui-drag");
     if (!g) return;
     const doc = docById(g.doc);
     if (!g.moved) {
@@ -242,15 +244,18 @@ globalThis.WafflePanelUI = (() => {
     H.redraw();
     syncDialog();
   }
-  function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.redraw(); }
+  function clearHover() { if (!state.hover) return; state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); }
+  function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.clearCursor?.("panel-ui-drag"); H.redraw(); }
   function onMove(e) {
     if (!H || !liveDoc()) return;
     if (state.drag) { if(state.drag.pointerId===e.pointerId){e.stopPropagation();dragTo(e);} return; }
-    if (e.buttons || e.target !== H.canvas?.()) return;
+    if (e.buttons) return;
+    if (H.tool?.() !== "select" || e.target !== H.canvas?.()) { clearHover(); return; }
     const G = layoutOf(liveDoc());
     if (!G) return;
     const {p, tol} = world(e), hit = hitAt(G, p, tol);
-    if (!sameHit(hit, state.hover)) { state.hover = hit; H.canvas().style.cursor = cursorFor(hit); H.redraw(); }
+    H.setCursor?.("panel-ui", cursorFor(hit));
+    if (!sameHit(hit, state.hover)) { state.hover = hit; H.redraw(); }
   }
   function onUp(e) { if (state.drag?.pointerId===e.pointerId) { e.stopPropagation(); endDrag(); } }
   function onDbl(e) {
@@ -798,7 +803,9 @@ globalThis.WafflePanelUI = (() => {
     if (H && H !== host) return;
     H = host;
     host.addRenderer?.((d, info) => d?.kind === "panel" && info?.active ? {overlay: (c, env) => paint(c, d, env)} : null);
-    host.on?.("document", () => { state.sel = null; state.tab = null; state.hover = null; cancel(); });
+    const resetPanel = () => { state.sel = null; state.tab = null; clearHover(); cancel(); };
+    host.on?.("document", resetPanel);
+    host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointermove", onMove, true);
     document.addEventListener("pointerup", onUp, true);
