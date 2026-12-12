@@ -4,13 +4,25 @@
 // and encode responses; this module owns exact reads, the 12-byte header,
 // and complete writes. Slot lengths are UTF-8 byte counts.
 const fs = require("node:fs");
+const WAIT_BUF = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
 
 function readExact(size, allowEnd = false, incomplete = "Incomplete request.") {
   const buffer = Buffer.allocUnsafe(size);
-  let offset = 0;
+  let offset = 0, backoff = 1;
   while (offset < size) {
-    const length = fs.readSync(0, buffer, offset, size - offset);
+    let length;
+    try {
+      length = fs.readSync(0, buffer, offset, size - offset);
+    } catch (error) {
+      if (error && error.code === "EOF") length = 0;
+      else if (error && error.code === "EAGAIN") {
+        if (WAIT_BUF) Atomics.wait(WAIT_BUF, 0, 0, backoff);
+        backoff = Math.min(backoff * 2, 10);
+        continue;
+      } else throw error;
+    }
     if (!length) { if (allowEnd && !offset) return null; throw Error(incomplete); }
+    backoff = 1;
     offset += length;
   }
   return buffer;

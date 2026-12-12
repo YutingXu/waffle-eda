@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../bridge.js"), "utf8");
 const appSource = name => fs.readFileSync(path.join(__dirname,"../../app",name),"utf8");
 
-function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false} = {}) {
+function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false, mcpServerPath = null} = {}) {
   const calls = [], events = [], listeners = [];
   const webview = {postMessage(s) { calls.push(JSON.parse(s)); }, addEventListener(type, fn) { if (type === "message") listeners.push(fn); }};
   const windowEvents = new EventTarget(), document = new EventTarget();
@@ -18,6 +18,7 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
   const window = {...native, dispatchEvent(e) { events.push(e); },
     addEventListener: windowEvents.addEventListener.bind(windowEvents), removeEventListener: windowEvents.removeEventListener.bind(windowEvents)};
   window.top = top ? window : {};
+  if (mcpServerPath !== null) window.__waffleMcpServerPath = mcpServerPath;
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
   const context = {window, document, innerWidth:800, innerHeight:600, AbortController, DOMException, File, atob, btoa,
     Uint8Array, TextEncoder, TextDecoder, CustomEvent};
@@ -431,6 +432,9 @@ async function main() {
   delete context.WaffleNavHost;
   assert.equal(await window.__waffleSaveForClose(), false, "no editor, nothing saved");
   host("not an object"); host(null); host({id: 99999, result: 1});
+  assert.equal(load().window.WaffleHost.mcpServerPath, undefined);
+  assert.equal(load({mcpServerPath: "C:\\Waffle\\mcp\\server.py"}).window.WaffleHost.mcpServerPath, "C:\\Waffle\\mcp\\server.py");
+  assert.equal(load({top: false, mcpServerPath: "C:\\Waffle\\mcp\\server.py"}).window.WaffleHost, undefined);
   await notebookDrops();
   await performanceBoundaries();
   console.log("Passed GTK/WebView2 launch and WebView2 bridge, including ownership of delayed native drops.");

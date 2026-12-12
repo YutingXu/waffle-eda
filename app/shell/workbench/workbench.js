@@ -649,12 +649,10 @@ globalThis.WaffleWorkbench = (() => {
     const value=U?U.format(grid,unit):Number(grid.toPrecision(5))+" mm";
     const label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
     if(gridReadout&&gridReadout.textContent!==label)gridReadout.textContent=label;
-    // Like the board's Snap button: aria-pressed drives the dot, and the tooltip goes through shortcutTitle.
+    // The sheet's Snap item shares the board's path (WaffleNavCommon.statusSnap).
     if(schSnap&&kind==="schematic"){
-      const on=snapOn!==false;
-      if(schSnap.getAttribute("aria-pressed")!==String(on))schSnap.setAttribute("aria-pressed",String(on));
-      const tip=on?"shell.schematic_points_snap_to_the_grid_change_grid_sp":"status.snap_off"; // i18n: shell.schematic_points_snap_to_the_grid_change_grid_sp, status.snap_off
-      G.WaffleNavCommon?.shortcutTitle(schSnap,I?I.t(tip):on?"Schematic points snap to the grid. Change grid spacing.":"Schematic snap grid is off. Change grid spacing.");
+      const on=snapOn!==false,tip=on?"shell.schematic_points_snap_to_the_grid_change_grid_sp":"status.snap_off"; // i18n: shell.schematic_points_snap_to_the_grid_change_grid_sp, status.snap_off
+      G.WaffleNavCommon?.statusSnap(schSnap,on,I?I.t(tip):on?"Schematic points snap to the grid. Change grid spacing.":"Schematic snap grid is off. Change grid spacing.");
     }
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).

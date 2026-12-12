@@ -1130,10 +1130,7 @@ globalThis.WafflePCBEdit = (() => {
     function syncSnapButton() {
       const K = globalThis.WaffleKeymap, C = globalThis.WaffleNavCommon;
       const b = document.querySelector('[data-action="snap-options"]');
-      if (b) {
-        b.setAttribute("aria-pressed", String(snapPrefs.objects));
-        C?.shortcutTitle(b, "Snap options · object snap " + (snapPrefs.objects ? "on" : "off"), K?.hintKey("snap-object", "pcb"));
-      }
+      if (b) C?.statusSnap(b, !!snapPrefs.objects, "Snap options · object snap " + (snapPrefs.objects ? "on" : "off"), K?.hintKey("snap-object", "pcb"));
       document.body?.classList?.toggle?.("pcb-flipped", !!ctx.view()?.flipped?.());
       let badge = document.getElementById("pcb-flip-badge");
       const flipped = ctx.pcb() && !!ctx.view()?.flipped?.();
