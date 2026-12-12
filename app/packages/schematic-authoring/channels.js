@@ -21,7 +21,6 @@ globalThis.WaffleSchChannels = (() => {
   const M = () => G.WaffleMotion;
   const P = () => G.WafflePlacement;
   const MAX_CHANNELS = 64;
-  const STRIP_KEYS = ["schSource", "sourceRecord", "altiumSourceId", "kicadSourceId", "kicadPath", "kicadPaths", "kicadUuid"];
 
   // ------------------------------------------------------------------ pure geometry & selection
   function isFrame(item) { return !!S()?.isFrame?.(item); }
@@ -212,40 +211,36 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   function nextFreeRef(base, used) {
-    let candidate = base;
-    if (!used.has(candidate.toUpperCase())) {
-      used.add(candidate.toUpperCase());
-      return candidate;
-    }
-    let n = 2;
-    while (used.has((base + "_" + n).toUpperCase())) n++;
-    candidate = base + "_" + n;
-    used.add(candidate.toUpperCase());
-    return candidate;
+    let ref = base;
+    for (let n = 2; used.has(ref.toUpperCase()); n++) ref = base + "_" + n;
+    used.add(ref.toUpperCase());
+    return ref;
+  }
+
+  // A designator's prefix, number (null for "?") and gate suffix: "U12B" -> U, 12, B.
+  function refParts(ref, prefixFallback) {
+    const m = /^([A-Za-z_]*?)(\d+|\?)([A-Za-z]*)$/.exec(String(ref || ""));
+    return m ? {pre: m[1] || prefixFallback, num: m[2] === "?" ? null : m[2], gate: m[3]}
+      : {pre: String(ref || "").replace(/[^A-Za-z_]+/g, "") || prefixFallback, num: null, gate: ""};
   }
 
   function sequentialRef(srcRef, used, prefixFallback = "U") {
-    const m = /^([A-Za-z_]*?)(\d+|\?)([A-Za-z]*)$/.exec(String(srcRef || ""));
-    const pre = m ? (m[1] || prefixFallback) : (String(srcRef || "").replace(/[^A-Za-z_]+/g, "") || prefixFallback);
-    const gate = m ? m[3] : "";
-    let num = m && m[2] !== "?" ? +m[2] : 1;
-    while (used.has((pre + num + gate).toUpperCase())) num++;
-    const ref = pre + num + gate;
+    const {pre, num, gate} = refParts(srcRef, prefixFallback);
+    let n = num ? +num : 1;
+    while (used.has((pre + n + gate).toUpperCase())) n++;
+    const ref = pre + n + gate;
     used.add(ref.toUpperCase());
     return ref;
   }
 
   function baseIndexParts(srcRef, prefixFallback = "U", stripOrdinal = null) {
-    const m = /^([A-Za-z_]*?)(\d+|\?)([A-Za-z]*)$/.exec(String(srcRef || ""));
-    const pre = m ? (m[1] || prefixFallback) : (String(srcRef || "").replace(/[^A-Za-z_]+/g, "") || prefixFallback);
-    let rawNum = m && m[2] !== "?" ? m[2] : "01";
+    const {pre, num, gate} = refParts(srcRef, prefixFallback);
+    let rawNum = num ?? "01";
     if (stripOrdinal != null) {
       const ordStr = String(stripOrdinal);
       if (rawNum.length >= ordStr.length + 2 && rawNum.startsWith(ordStr)) rawNum = rawNum.slice(ordStr.length);
     }
-    const num = rawNum.padStart(2, "0");
-    const gate = m ? m[3] : "";
-    return {pre, num, gate};
+    return {pre, num: rawNum.padStart(2, "0"), gate};
   }
 
   function indexedRef(srcRef, ordinal, used, prefixFallback = "U", stripOrdinal = null) {
@@ -260,10 +255,23 @@ globalThis.WaffleSchChannels = (() => {
     return base + "_" + label;
   }
 
-  function newInstanceId(item, id) {
-    item.id = id;
-    for (const k of STRIP_KEYS) delete item[k];
-    if (item.kind === "part") item.link = A().id();
+  // The net name an item carries onto its net: a label, port or sheet entry's text, or a wire's named net.
+  function netNameOf(i) {
+    if (i.kind === "wire") return i.net?.trim() || "";
+    return netSourceType(i) && typeof i.text === "string" ? i.text.trim() : "";
+  }
+
+  // Generated per-channel net names ([name, channel label]) that a net outside the channels
+  // already uses: the channel would join that net. Names on every schematic sheet count.
+  function netConflicts(project, doc, generated, skipIds) {
+    if (!generated.length) return [];
+    const taken = new Set();
+    for (const d of project?.documents || [doc]) {
+      if (d?.kind !== "schematic") continue;
+      for (const i of d.items || []) if (!skipIds.has(i.id)) { const n = netNameOf(i); if (n) taken.add(n); }
+    }
+    const seen = new Set();
+    return generated.filter(([name]) => taken.has(name) && !seen.has(name) && seen.add(name)).map(([name, channel]) => ({name, channel}));
   }
 
   function collectUsedRefs(project, doc, excludeIds = null) {
@@ -296,7 +304,7 @@ globalThis.WaffleSchChannels = (() => {
   function cloneMemberItem(src, newId, cfg) {
     const a = A();
     const target = a.clone(src);
-    newInstanceId(target, newId);
+    P().newInstance(target, newId);
     if (target.groupId != null) delete target.groupId;
     if (target.kind === "imageMarkup" && cfg.clonedImageIds?.has(src.imageId)) {
       target.imageId = cfg.clonedImageIds.get(src.imageId);
@@ -305,7 +313,7 @@ globalThis.WaffleSchChannels = (() => {
     if (src.kind === "part") {
       const def = cfg.defs?.get?.(src.def);
       target.ref = allocateChannelRef(src.ref, def, cfg.label, cfg.ordinal, cfg.prefix, cfg.designatorMode, cfg.usedRefs, false, cfg.masterOrdinal);
-      target.sourceLink = cfg.srcLink || src.sourceLink || src.link || src.id;
+      target.sourceLink = src.sourceLink || src.link || src.id;
       target.channel = cfg.channelId;
       target.channelGroup = cfg.groupId;
     } else if (NET_LABEL_KINDS.has(src.kind) && netSourceType(src) !== "power" && src.text) {
@@ -322,6 +330,24 @@ globalThis.WaffleSchChannels = (() => {
       target.net = channelNetName(src.net.trim(), cfg.label, cfg.ordinal, cfg.prefix, cfg.netMode, cfg.sharedSet);
     }
     return target;
+  }
+
+  // Copies of Master items for an existing channel, by Master item id. Parts and images get their
+  // ids first so a copied image markup or auto-named label points at the channel's own copy.
+  function cloneIntoChannel(srcItems, group, ch, defs, usedRefs) {
+    const partIdMap = new Map(), clonedImageIds = new Map(), out = new Map();
+    for (const src of srcItems) {
+      if (src.kind === "part") partIdMap.set(src.id, A().id());
+      if (src.kind === "image") clonedImageIds.set(src.id, A().id());
+    }
+    for (const src of srcItems) {
+      out.set(src.id, cloneMemberItem(src, partIdMap.get(src.id) || clonedImageIds.get(src.id) || A().id(), {
+        dx: ch.dx, dy: ch.dy, label: ch.label, ordinal: ch.ordinal, prefix: group.prefix,
+        designatorMode: group.designatorMode, netMode: group.netMode, sharedSet: new Set(group.sharedNets || []),
+        defs, usedRefs, partIdMap, clonedImageIds, channelId: ch.id, groupId: group.id, masterOrdinal: group.startIndex ?? 1
+      }));
+    }
+    return out;
   }
 
   function buildPlan(project, doc, defs, seedIds, opts = {}) {
@@ -380,11 +406,12 @@ globalThis.WaffleSchChannels = (() => {
     const additions = [];
     const clonedImageIds = new Map();
     const channelItemGroups = [];
+    const generatedNets = [];
 
     for (let k = 0; k < count; k++) {
       const ordinal = startIndex + k;
       const label = formatLabel(prefix, ordinal);
-      const channelId = a.id();
+      const channelId = channelIdFor(channelGroupId, ordinal);
       const col = layout === "col" ? 0 : layout === "grid" ? k % columns : k;
       const row = layout === "col" ? k : layout === "grid" ? Math.floor(k / columns) : 0;
       const dx = snapGrid(col * stepX, grid);
@@ -422,16 +449,18 @@ globalThis.WaffleSchChannels = (() => {
             if (nextNet !== src.net) patch.net = nextNet;
           }
           if (Object.keys(patch).length) sourceUpdates.push({item: src, patch});
+          if (patch.text || patch.net) generatedNets.push([patch.text || patch.net, label]);
           memberPairs.push([src.id, src.id]);
         } else {
           const id = partIdMap.get(src.id) || clonedImageIds.get(src.id) || a.id();
-          const srcLink = src.kind === "part" ? (src.sourceLink || src.link || src.id) : undefined;
           const target = cloneMemberItem(src, id, {
             dx, dy, label, ordinal, prefix, designatorMode, netMode, sharedSet,
-            defs, usedRefs, partIdMap, clonedImageIds, channelId, groupId: channelGroupId, srcLink
+            defs, usedRefs, partIdMap, clonedImageIds, channelId, groupId: channelGroupId
           });
           chItems.push(target);
           memberPairs.push([src.id, target.id]);
+          const net = netNameOf(target);
+          if (net && net !== netNameOf(src)) generatedNets.push([net, label]);
         }
       }
 
@@ -507,6 +536,7 @@ globalThis.WaffleSchChannels = (() => {
       frame0,
       attachedIds,
       analysis,
+      netConflicts: netConflicts(project, doc, generatedNets, new Set(items.map(i => i.id))),
       channels,
       sourceUpdates,
       additions,
@@ -564,23 +594,21 @@ globalThis.WaffleSchChannels = (() => {
   const ROLES = new Set(["master", "linked", "unlinked"]);
   const groupBaselines = new Map(); // groupId -> { masterFrame, masterItems: Map, channelItems: Map<chId, Map> }
 
-  function validateGroups(groups, invalid = () => { throw Error("Invalid schematic channel group."); }, _lenient = false) {
-    const str = v => typeof v === "string";
-    const obj = v => !!v && typeof v === "object" && !Array.isArray(v);
-    if (!Array.isArray(groups) || groups.length > 256) invalid();
+  // A channel's id: its group's id and ordinal, as WaffleHierarchy names a sheet symbol's channel
+  // instances, so a channel removed and added again is the same channel to the board.
+  function channelIdFor(groupId, ordinal) { return groupId + "#" + ordinal; }
+
+  // Rules a strict open adds to the shape Waffle.validate checks for every file: unique ids, the
+  // channel limit and known roles. A lenient (newer or read-only) file is held only to the shape.
+  function validateGroups(groups, invalid = () => { throw Error("Invalid schematic channel group."); }) {
     const gIds = new Set(), cIds = new Set();
     for (const g of groups) {
-      if (!obj(g) || !str(g.id) || !g.id || gIds.has(g.id) || !Array.isArray(g.channels) || !g.channels.length || g.channels.length > MAX_CHANNELS) invalid();
+      if (gIds.has(g.id) || !g.channels.length || g.channels.length > MAX_CHANNELS) invalid();
       gIds.add(g.id);
-      if (g.sharedNets != null && (!Array.isArray(g.sharedNets) || !g.sharedNets.every(str))) invalid();
       if (g.collapsed != null && typeof g.collapsed !== "boolean") invalid();
       for (const ch of g.channels) {
-        if (!obj(ch) || !str(ch.id) || !ch.id || cIds.has(ch.id) || !str(ch.label) || !ROLES.has(ch.role)) invalid();
+        if (cIds.has(ch.id) || !ROLES.has(ch.role)) invalid();
         cIds.add(ch.id);
-        if (!Number.isFinite(ch.dx) || !Number.isFinite(ch.dy) || !Number.isInteger(ch.ordinal)) invalid();
-        if (ch.frameId != null && !str(ch.frameId)) invalid();
-        if (!obj(ch.members) || !Object.values(ch.members).every(str)) invalid();
-        if (ch.overrides != null && (!obj(ch.overrides) || !Object.values(ch.overrides).every(arr => Array.isArray(arr) && arr.every(str)))) invalid();
       }
     }
     return groups;
@@ -622,15 +650,6 @@ globalThis.WaffleSchChannels = (() => {
         if (part.channelGroup && group.id !== part.channelGroup) continue;
         const ch = group.channels.find(c => c.id === part.channel);
         if (ch) return {group, channel: ch, doc};
-      }
-    }
-    // Backward compatibility with early inline string tag format ("inline:<groupId>/<label>")
-    if (typeof part.channel === "string" && part.channel.startsWith("inline:")) {
-      const idx = part.channel.indexOf("/", 7);
-      if (idx > 7) {
-        const groupKey = part.channel.slice(7, idx);
-        const label = part.channel.slice(idx + 1);
-        return {group: {id: groupKey}, channel: {id: part.channel, label}, doc: null};
       }
     }
     return null;
@@ -732,9 +751,26 @@ globalThis.WaffleSchChannels = (() => {
     else item[field] = cloneVal(value);
   }
 
+  // Drops member and frame references to items the sheet no longer has (a foreign or hand-edited
+  // file, a delete that did not settle). The items a channel still has are kept; a linked
+  // channel's member whose Master counterpart is gone stays on the sheet as a plain item.
+  function pruneGroup(group, itemById) {
+    const master = group.channels.find(c => c.role === "master");
+    for (const ch of group.channels) {
+      if (ch.frameId && !itemById.has(ch.frameId)) delete ch.frameId;
+      for (const [mId, cId] of Object.entries(ch.members || {})) {
+        if (!itemById.has(cId) || (ch.role === "linked" && !master?.members?.[mId])) {
+          delete ch.members[mId];
+          if (ch.overrides) delete ch.overrides[mId];
+        }
+      }
+    }
+  }
+
   function captureGroupBaseline(doc, group) {
     if (!doc || !group) return null;
     const itemById = new Map((doc.items || []).map(i => [i.id, i]));
+    pruneGroup(group, itemById);
     const master = group.channels.find(c => c.role === "master");
     if (!master) return null;
     const mf = master.frameId ? itemById.get(master.frameId) : null;
@@ -758,22 +794,28 @@ globalThis.WaffleSchChannels = (() => {
       }
       channelItems.set(ch.id, m);
     }
-    const entry = {masterFrame, masterItems, channelFrames, channelItems};
+    // itemIds: what the sheet held, so settle() tells items this edit added or deleted from the rest.
+    const entry = {masterFrame, masterItems, channelFrames, channelItems, itemIds: new Set(itemById.keys())};
     groupBaselines.set(group.id, entry);
     return entry;
   }
 
+  // Records every group's state before an edit; settle() compares against it after. An item two
+  // groups claim stays with the first.
   function prepareSettle(doc) {
     if (!doc || doc.kind !== "schematic") return;
+    const claimed = new Set();
     for (const group of channelGroupsOf(doc)) {
+      for (const ch of group.channels) {
+        for (const [mId, cId] of Object.entries(ch.members || {})) {
+          if (claimed.has(cId)) delete ch.members[mId]; else claimed.add(cId);
+        }
+        if (ch.frameId && claimed.has(ch.frameId)) delete ch.frameId; else if (ch.frameId) claimed.add(ch.frameId);
+      }
       captureGroupBaseline(doc, group);
     }
   }
-
-  function captureBaselines(doc) {
-    if (!doc || doc.kind !== "schematic") return;
-    for (const group of channelGroupsOf(doc)) captureGroupBaseline(doc, group);
-  }
+  const captureBaselines = prepareSettle; // the name the channel UI calls it by
 
   function itemOverrides(doc, itemId) {
     const own = findOwner(doc, itemId);
@@ -810,8 +852,11 @@ globalThis.WaffleSchChannels = (() => {
     return list;
   }
 
+  // Brings the linked channels in line with what an edit did to the sheet, against the state
+  // prepareSettle() recorded before it. Returns the items it changed; `message`, when set, says
+  // which channels the edit unlinked.
   function settle(project, doc, defs) {
-    const touched = [];
+    const touched = [], notes = [];
     if (!doc || doc.kind !== "schematic" || !doc.channelGroups?.length) return touched;
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
     let itemById = new Map(doc.items.map(i => [i.id, i]));
@@ -880,10 +925,11 @@ globalThis.WaffleSchChannels = (() => {
         }
       }
 
-      // 2. Deletions in Master -> remove counterparts from linked channels; prune dead member refs
+      // 2. Master items this edit deleted leave the linked channels too. A reference that was
+      //    already dangling before the edit is never followed (pruneGroup drops it).
       const deletedIds = new Set();
-      for (const mId of Object.keys(master.members || {})) {
-        if (!itemById.has(master.members[mId])) deletedIds.add(mId);
+      for (const [mId, cId] of Object.entries(master.members || {})) {
+        if (!itemById.has(cId) && base.itemIds.has(cId)) deletedIds.add(mId);
       }
       if (deletedIds.size) {
         const dropIds = new Set();
@@ -907,71 +953,61 @@ globalThis.WaffleSchChannels = (() => {
         continue;
       }
 
-      // 3. New items added inside Master frame -> channelize Master item & clone into linked channels
-      const masterBox = curMF
-        ? [curMF.x, curMF.y, curMF.x + curMF.w, curMF.y + curMF.h]
-        : unionBox(Object.values(master.members || {}).map(id => itemBox(doc, defs, itemById.get(id))));
-      if (masterBox) {
-        const otherFrames = group.channels.filter(c => c !== master && c.frameId && itemById.has(c.frameId)).map(c => {
-          const cf = itemById.get(c.frameId);
-          return [cf.x, cf.y, cf.x + cf.w, cf.y + cf.h];
-        });
-        const newMasterItems = [];
-        for (const item of doc.items) {
-          if (ownedIds.has(item.id) || isFrame(item) || item.kind === "imageMarkup") continue;
-          const b = itemBox(doc, defs, item);
-          if (!b) continue;
-          const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-          if (cx >= masterBox[0] && cx <= masterBox[2] && cy >= masterBox[1] && cy <= masterBox[3] &&
-              !otherFrames.some(of => cx >= of[0] && cx <= of[2] && cy >= of[1] && cy <= of[3])) {
-            newMasterItems.push(item);
+      // 3. Membership changes only through items this edit added or deleted; where an item sits
+      //    never makes it a member. An item added inside the Master frame joins Master and is
+      //    cloned into the linked channels. Adding or deleting in a linked channel diverges it from
+      //    Master: the channel is unlinked in the same step.
+      const box = f => f && [f.x, f.y, f.x + f.w, f.y + f.h];
+      const inside = (b, x, y) => !!b && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+      const linked = group.channels.filter(c => c.role === "linked");
+      const diverged = new Set(linked.filter(ch => Object.values(ch.members || {}).some(id => !itemById.has(id) && base.itemIds.has(id))));
+      const masterBox = box(curMF);
+      const newMasterItems = [];
+      for (const item of doc.items) {
+        if (base.itemIds.has(item.id) || ownedIds.has(item.id) || isFrame(item) || item.kind === "imageMarkup") continue;
+        const b = itemBox(doc, defs, item);
+        if (!b) continue;
+        const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+        if (inside(masterBox, cx, cy)) newMasterItems.push(item);
+        else {
+          const ch = linked.find(c => inside(box(itemById.get(c.frameId)), cx, cy));
+          if (ch) diverged.add(ch);
+        }
+      }
+      for (const ch of diverged) {
+        unlinkChannel(doc, group.id, ch.id);
+        notes.push(ch.label + " unlinked because its contents changed. Relink restores it from " + master.label + ".");
+      }
+      if (newMasterItems.length) {
+        const excludeMaster = new Set(newMasterItems.filter(i => i.kind === "part").map(i => i.id));
+        const usedRefs = collectUsedRefs(project, doc, excludeMaster);
+        const sharedSet = new Set(group.sharedNets || []);
+        const masterOrd = group.startIndex ?? 1;
+        for (const src of newMasterItems) {
+          ownedIds.add(src.id);
+          master.members[src.id] = src.id;
+          if (src.kind === "part") {
+            src.ref = allocateChannelRef(src.ref, defs?.get?.(src.def), master.label, master.ordinal, group.prefix, group.designatorMode, usedRefs, true, masterOrd);
+            src.sourceLink = src.sourceLink || src.link || src.id;
+            src.channel = master.id;
+            src.channelGroup = group.id;
+            markTouched(src);
+          } else if (NET_LABEL_KINDS.has(src.kind) && netSourceType(src) !== "power" && src.text) {
+            const nextText = channelNetName(src.text.trim(), master.label, master.ordinal, group.prefix, group.netMode, sharedSet);
+            if (nextText !== src.text) { src.text = nextText; delete src.autoName; markTouched(src); }
+          } else if (src.kind === "wire" && src.net) {
+            const nextNet = channelNetName(src.net.trim(), master.label, master.ordinal, group.prefix, group.netMode, sharedSet);
+            if (nextNet !== src.net) { src.net = nextNet; markTouched(src); }
           }
         }
-        if (newMasterItems.length) {
-          const excludeMaster = new Set(newMasterItems.filter(i => i.kind === "part").map(i => i.id));
-          const usedRefs = collectUsedRefs(project, doc, excludeMaster);
-          const sharedSet = new Set(group.sharedNets || []);
-          const masterOrd = group.startIndex ?? 1;
-          for (const src of newMasterItems) {
-            ownedIds.add(src.id);
-            master.members[src.id] = src.id;
-            const srcLink = src.kind === "part" ? (src.sourceLink || src.link || src.id) : undefined;
-            if (src.kind === "part") {
-              src.ref = allocateChannelRef(src.ref, defs?.get?.(src.def), master.label, master.ordinal, group.prefix, group.designatorMode, usedRefs, true, masterOrd);
-              src.sourceLink = srcLink;
-              src.channel = master.id;
-              src.channelGroup = group.id;
-              markTouched(src);
-            } else if (NET_LABEL_KINDS.has(src.kind) && netSourceType(src) !== "power" && src.text) {
-              const nextText = channelNetName(src.text.trim(), master.label, master.ordinal, group.prefix, group.netMode, sharedSet);
-              if (nextText !== src.text) { src.text = nextText; delete src.autoName; markTouched(src); }
-            } else if (src.kind === "wire" && src.net) {
-              const nextNet = channelNetName(src.net.trim(), master.label, master.ordinal, group.prefix, group.netMode, sharedSet);
-              if (nextNet !== src.net) { src.net = nextNet; markTouched(src); }
-            }
-          }
-          for (const ch of group.channels) {
-            if (ch.role !== "linked") continue;
-            const partIdMap = new Map(), clonedImageIds = new Map();
-            for (const src of newMasterItems) {
-              const id = A().id();
-              if (src.kind === "part") partIdMap.set(src.id, id);
-              if (src.kind === "image") clonedImageIds.set(src.id, id);
-            }
-            for (const src of newMasterItems) {
-              const newId = partIdMap.get(src.id) || clonedImageIds.get(src.id) || A().id();
-              const srcLink = src.kind === "part" ? (src.sourceLink || src.link || src.id) : undefined;
-              const clone = cloneMemberItem(src, newId, {
-                dx: ch.dx, dy: ch.dy, label: ch.label, ordinal: ch.ordinal, prefix: group.prefix,
-                designatorMode: group.designatorMode, netMode: group.netMode, sharedSet,
-                defs, usedRefs, partIdMap, clonedImageIds, channelId: ch.id, groupId: group.id, srcLink, masterOrdinal: masterOrd
-              });
-              doc.items.push(clone);
-              itemById.set(clone.id, clone);
-              ownedIds.add(clone.id);
-              ch.members[src.id] = clone.id;
-              markTouched(clone);
-            }
+        for (const ch of group.channels) {
+          if (ch.role !== "linked") continue;
+          for (const [srcId, clone] of cloneIntoChannel(newMasterItems, group, ch, defs, usedRefs)) {
+            doc.items.push(clone);
+            itemById.set(clone.id, clone);
+            ownedIds.add(clone.id);
+            ch.members[srcId] = clone.id;
+            markTouched(clone);
           }
         }
       }
@@ -1026,6 +1062,7 @@ globalThis.WaffleSchChannels = (() => {
       if (!doc.channelGroups.length) delete doc.channelGroups;
       for (const id of emptyGroups) groupBaselines.delete(id);
     }
+    if (notes.length) touched.message = notes.join(" ");
     return touched;
   }
 
@@ -1107,8 +1144,6 @@ globalThis.WaffleSchChannels = (() => {
     const ch = group?.channels.find(c => c.id === channelId);
     if (!group || !master || !ch || ch.role !== "unlinked") return false;
     const itemById = new Map(doc.items.map(i => [i.id, i]));
-    const sharedSet = new Set(group.sharedNets || []);
-    const usedRefs = collectUsedRefs(project, doc);
     const cf = ch.frameId ? itemById.get(ch.frameId) : null;
     const mf = master.frameId ? itemById.get(master.frameId) : null;
     if (cf && mf) {
@@ -1117,30 +1152,25 @@ globalThis.WaffleSchChannels = (() => {
     }
     ch.role = "linked";
     delete ch.overrides;
-    const nextMembers = {};
+    const nextMembers = {}, missing = [];
     for (const [mId, masterItemId] of Object.entries(master.members || {})) {
       const mItem = itemById.get(masterItemId);
       if (!mItem) continue;
-      let cItem = ch.members?.[mId] ? itemById.get(ch.members[mId]) : null;
-      if (cItem) {
-        for (const f of syncFieldsOf(mItem)) {
-          if (f === "ref") continue; // keep existing channel ref if valid
-          writeField(cItem, f, deriveExpected(project, doc, defs, group, ch, mItem, f, cItem));
-        }
-        if (cItem.kind === "part") {
-          cItem.sourceLink = mItem.sourceLink || mItem.link || mItem.id;
-          cItem.channel = ch.id;
-          cItem.channelGroup = group.id;
-        }
-      } else {
-        const srcLink = mItem.kind === "part" ? (mItem.sourceLink || mItem.link || mItem.id) : undefined;
-        cItem = cloneMemberItem(mItem, A().id(), {
-          dx: ch.dx, dy: ch.dy, label: ch.label, ordinal: ch.ordinal, prefix: group.prefix,
-          designatorMode: group.designatorMode, netMode: group.netMode, sharedSet,
-          defs, usedRefs, channelId: ch.id, groupId: group.id, srcLink
-        });
-        doc.items.push(cItem);
+      const cItem = ch.members?.[mId] ? itemById.get(ch.members[mId]) : null;
+      if (!cItem) { missing.push(mItem); continue; }
+      for (const f of syncFieldsOf(mItem)) {
+        if (f === "ref") continue; // keep existing channel ref if valid
+        writeField(cItem, f, deriveExpected(project, doc, defs, group, ch, mItem, f, cItem));
       }
+      if (cItem.kind === "part") {
+        cItem.sourceLink = mItem.sourceLink || mItem.link || mItem.id;
+        cItem.channel = ch.id;
+        cItem.channelGroup = group.id;
+      }
+      nextMembers[mId] = cItem.id;
+    }
+    for (const [mId, cItem] of cloneIntoChannel(missing, group, ch, defs, collectUsedRefs(project, doc))) {
+      doc.items.push(cItem);
       nextMembers[mId] = cItem.id;
     }
     ch.members = nextMembers;
@@ -1193,34 +1223,27 @@ globalThis.WaffleSchChannels = (() => {
     return true;
   }
 
+  // Adds or removes channels at the end of a group. Removing takes only the dropped channels'
+  // members and frames, and refuses (returning `message`, changing nothing) while a dropped
+  // channel holds its own changes: overrides, or unlinked contents. An added channel takes the id
+  // the same ordinal had before. `netConflicts` lists new channel net names already in use.
   function setChannelCount(project, doc, defs, groupId, nextCount) {
     const group = channelGroupsOf(doc).find(g => g.id === groupId);
     if (!group) return null;
     const count = Math.max(2, Math.min(MAX_CHANNELS, Math.round(Number(nextCount) || 2)));
     const cur = group.channels.length;
     if (count === cur) return {added: []};
-    let itemById = new Map(doc.items.map(i => [i.id, i]));
+    const itemById = new Map(doc.items.map(i => [i.id, i]));
     if (count < cur) {
-      const dropIds = new Set();
-      const kept = group.channels.slice(0, count);
-      for (const ch of group.channels.slice(count)) {
-        if (ch.frameId) {
-          dropIds.add(ch.frameId);
-          const cf = itemById.get(ch.frameId);
-          if (cf) {
-            const box = [cf.x, cf.y, cf.x + cf.w, cf.y + cf.h];
-            for (const item of doc.items) {
-              const ib = !dropIds.has(item.id) && itemBox(doc, defs, item);
-              if (!ib) continue;
-              const cx = (ib[0] + ib[2]) / 2, cy = (ib[1] + ib[3]) / 2;
-              if (cx >= box[0] && cx <= box[2] && cy >= box[1] && cy <= box[3]) dropIds.add(item.id);
-            }
-          }
-        }
-        for (const id of Object.values(ch.members || {})) dropIds.add(id);
+      const dropped = group.channels.slice(count);
+      const own = dropped.filter(ch => ch.role !== "linked" || (ch.overrides && Object.keys(ch.overrides).length));
+      if (own.length) {
+        const labels = own.map(ch => ch.label).join(", ");
+        return {added: [], message: labels + (own.length > 1 ? " have" : " has") + " channel-specific changes. Reset the overrides or relink before removing " + (own.length > 1 ? "them." : "it.")};
       }
+      const dropIds = new Set(dropped.flatMap(ch => [...Object.values(ch.members || {}), ...(ch.frameId ? [ch.frameId] : [])]));
       doc.items = doc.items.filter(i => !dropIds.has(i.id));
-      group.channels = kept;
+      group.channels = group.channels.slice(0, count);
       if (group.layout === "grid") relayoutGroup(doc, group.id, {columns: Math.ceil(Math.sqrt(count))});
       else captureGroupBaseline(doc, group);
       return {added: [], removedCount: cur - count};
@@ -1232,59 +1255,28 @@ globalThis.WaffleSchChannels = (() => {
     const fallbackBox = unionBox(Object.values(master.members || {}).map(id => itemBox(doc, defs, itemById.get(id))));
     const frameMetrics = mf || (fallbackBox ? {x: fallbackBox[0], y: fallbackBox[1], w: fallbackBox[2] - fallbackBox[0], h: fallbackBox[3] - fallbackBox[1]} : {x: 0, y: 0, w: 20, h: 20});
     const usedRefs = collectUsedRefs(project, doc);
-    const sharedSet = new Set(group.sharedNets || []);
     const masterOrd = group.startIndex ?? 1;
-    const addedGroups = [];
+    const masterItems = Object.values(master.members || {}).map(id => itemById.get(id)).filter(Boolean);
+    const addedGroups = [], generatedNets = [];
 
     for (let k = cur; k < count; k++) {
       const ordinal = masterOrd + k;
       const label = formatLabel(group.prefix, ordinal);
-      const channelId = A().id();
       const [dx, dy] = channelOffsetFor(doc, group, frameMetrics, k, count);
-      const members = {};
-      const clonedItems = [];
-      const partIdMap = new Map(), clonedImageIds = new Map();
-      const masterList = Object.entries(master.members || {}).map(([mId, cId]) => [mId, itemById.get(cId)]).filter(([, it]) => !!it);
-      for (const [, src] of masterList) {
-        if (src.kind === "part") partIdMap.set(src.id, A().id());
-        if (src.kind === "image") clonedImageIds.set(src.id, A().id());
-      }
-      for (const [mId, src] of masterList) {
-        const newId = partIdMap.get(src.id) || clonedImageIds.get(src.id) || A().id();
-        const srcLink = src.kind === "part" ? (src.sourceLink || src.link || src.id) : undefined;
-        const clone = cloneMemberItem(src, newId, {
-          dx, dy, label, ordinal, prefix: group.prefix,
-          designatorMode: group.designatorMode, netMode: group.netMode, sharedSet,
-          defs, usedRefs, partIdMap, clonedImageIds, channelId, groupId: group.id, srcLink, masterOrdinal: masterOrd
-        });
+      const ch = {id: channelIdFor(group.id, ordinal), ordinal, label, role: "linked", dx, dy, members: {}};
+      const clones = cloneIntoChannel(masterItems, group, ch, defs, usedRefs);
+      for (const [mId, clone] of clones) {
         doc.items.push(clone);
-        clonedItems.push(clone);
-        members[mId] = clone.id;
+        ch.members[mId] = clone.id;
+        const net = netNameOf(clone);
+        if (net && net !== netNameOf(itemById.get(mId))) generatedNets.push([net, label]);
       }
       let frameItem = null;
       if (group.wrapFrames !== false || mf) {
-        frameItem = {
-          id: A().id(),
-          kind: "textframe",
-          role: "frame",
-          x: frameMetrics.x + dx,
-          y: frameMetrics.y + dy,
-          w: frameMetrics.w,
-          h: frameMetrics.h,
-          text: label
-        };
+        frameItem = {id: A().id(), kind: "textframe", role: "frame", x: frameMetrics.x + dx, y: frameMetrics.y + dy, w: frameMetrics.w, h: frameMetrics.h, text: label};
         doc.items.push(frameItem);
+        ch.frameId = frameItem.id;
       }
-      const ch = {
-        id: channelId,
-        ordinal,
-        label,
-        role: "linked",
-        dx,
-        dy,
-        ...(frameItem ? {frameId: frameItem.id} : {}),
-        members
-      };
       group.channels.push(ch);
       addedGroups.push({
         index: k,
@@ -1294,12 +1286,14 @@ globalThis.WaffleSchChannels = (() => {
         dy,
         frameRect: {x: frameMetrics.x + dx, y: frameMetrics.y + dy, w: frameMetrics.w, h: frameMetrics.h},
         frameItem,
-        items: frameItem ? [frameItem, ...clonedItems] : clonedItems
+        items: frameItem ? [frameItem, ...clones.values()] : [...clones.values()]
       });
     }
     if (group.layout === "grid") relayoutGroup(doc, group.id, {columns: Math.ceil(Math.sqrt(count))});
     captureGroupBaseline(doc, group);
-    return {added: addedGroups, masterCenter: [frameMetrics.x + frameMetrics.w / 2, frameMetrics.y + frameMetrics.h / 2], frameMetrics};
+    const newIds = new Set(addedGroups.flatMap(g => g.items.map(i => i.id)));
+    return {added: addedGroups, masterCenter: [frameMetrics.x + frameMetrics.w / 2, frameMetrics.y + frameMetrics.h / 2], frameMetrics,
+      netConflicts: netConflicts(project, doc, generatedNets, newIds)};
   }
 
   // ------------------------------------------------------------------ host & canvas state

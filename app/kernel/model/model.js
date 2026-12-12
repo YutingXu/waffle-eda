@@ -1793,10 +1793,17 @@ globalThis.Waffle = (() => {
       if(d.schDrawing!=null){if(d.kind!=="schematic")invalid();sheetDrawing(d.schDrawing);}
       if(d.schRestored!=null){if(d.kind!=="schematic")invalid();restoredDrawing(d.schRestored);}
       for(const k of ["hopOvers","electricalGridOn","snapGridOn"])if(d[k]!=null&&(d.kind!=="schematic"||typeof d[k]!=="boolean"))invalid();
+      // Channel groups (WaffleSchChannels): the shape is checked here for every file, whether or not the
+      // module is loaded; a strict open adds its rules (unique ids, channel limit, roles). Member ids that
+      // name no item are pruned by the module, not refused.
       if(d.channelGroups!=null){
-        if(d.kind!=="schematic"||!Array.isArray(d.channelGroups)||d.channelGroups.length>256||
-          !d.channelGroups.every(g=>obj(g)&&str(g.id)&&g.id&&Array.isArray(g.channels)))invalid();
-        globalThis.WaffleSchChannels?.validateGroups?.(d.channelGroups,invalid,lenient);
+        if(d.kind!=="schematic"||!Array.isArray(d.channelGroups)||d.channelGroups.length>256)invalid();
+        for(const g of d.channelGroups){
+          if(!obj(g)||!str(g.id)||!g.id||!Array.isArray(g.channels)||g.sharedNets!=null&&(!Array.isArray(g.sharedNets)||!g.sharedNets.every(str)))invalid();
+          for(const c of g.channels)if(!obj(c)||!str(c.id)||!c.id||!str(c.label)||!str(c.role)||!xy(c.dx)||!xy(c.dy)||!Number.isInteger(c.ordinal)||c.frameId!=null&&!str(c.frameId)||
+            !obj(c.members)||!Object.values(c.members).every(str)||c.overrides!=null&&(!obj(c.overrides)||!Object.values(c.overrides).every(f=>Array.isArray(f)&&f.every(str))))invalid();
+        }
+        if(!lenient)globalThis.WaffleSchChannels?.validateGroups?.(d.channelGroups,invalid);
       }
       for(const k of ["visibleGrid","electricalGrid"])if(d[k]!=null&&(d.kind!=="schematic"||!xy(d[k])||d[k]<=0))invalid();
       if(d.visibleGridStyle!=null&&(d.kind!=="schematic"||!["lines","dots"].includes(d.visibleGridStyle)&&!(lenient&&str(d.visibleGridStyle)&&d.visibleGridStyle.length<=32)))invalid();

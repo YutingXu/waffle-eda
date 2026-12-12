@@ -234,7 +234,7 @@ globalThis.WaffleLazy = (() => {
     // the board sync. Loaded before a hierarchical project is opened (validatorsFor) and when a
     // sheet symbol appears (watchProject); its menu items and keys are stubbed below.
     WaffleMultichannel: {scripts: ["packages/schematic-authoring/multichannel.js"]},
-    WaffleSchChannels: {scripts: ["packages/schematic-authoring/channels.js"], css: ["packages/schematic-authoring/channels.css"], deps: ["WaffleUIKit", "WaffleMotion", "WaffleSurfaceMotion"]},
+    WaffleSchChannels: {scripts: ["packages/schematic-authoring/channels.js"], css: ["packages/schematic-authoring/channels.css"], deps: ["WafflePlacement", "WaffleUIKit", "WaffleMotion", "WaffleSurfaceMotion"]},
     // Assembly variants (variants.js): loaded before a project with variants is opened, and when
     // the editor is idle (the status-bar switcher). Its menu item is stubbed below.
     WaffleVariants: {scripts: ["packages/editor-tools/variants.js"], css: ["packages/editor-tools/variants.css"]},

@@ -539,4 +539,165 @@ function makeChannelFixture() {
   assert.equal(C.hiddenItems(sch), null, "expanding clears hidden items");
 }
 
+// 8. Membership, not geometry (review of #373): settle and count changes act on member lists only
+const frameOf = (sch, ch) => sch.items.find(i => i.id === ch.frameId);
+const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h;
+{
+  // A. Repeating J1 and J2 only repeats J1 and J2, though their frame spans the other parts, and an
+  //    unrelated edit afterwards neither adopts those parts nor the attached wires left out.
+  const {p, sch, defs} = makeChannelFixture();
+  const ps = parts(sch).sort((a, b) => a.x - b.x), wires = sch.items.filter(i => i.kind === "wire").length;
+  const picked = [ps[0].id, ps.at(-1).id];
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, picked, {count: 4, includeAttached: false}));
+  C.settle(p, sch, defs); // the settle that runs in the same edit as applyPlan
+  assert.equal(parts(sch).length, ps.length + 2 * 3, "only the two picked parts are repeated");
+  assert.deepEqual(Object.keys(group.channels[0].members).sort(), [...picked].sort());
+  C.prepareSettle(sch);
+  sch.items.push({id: A.id(), kind: "label", x: -500, y: -500, text: "note"});
+  assert.equal(C.settle(p, sch, defs).length, 0, "an unrelated edit changes no channel");
+  assert.equal(parts(sch).length, ps.length + 6);
+  assert.equal(sch.items.filter(i => i.kind === "wire").length, wires, "unpicked wires stay out of the channels");
+  assert.ok(labels(sch).every(l => !/_CH\d$/.test(l.text)), "unpicked labels keep their names");
+
+  // Moving an existing item into the Master frame does not make it a member; a new one placed there does.
+  const f1 = frameOf(sch, group.channels[0]);
+  const loose = sch.items.find(i => i.kind === "label" && i.text === "note");
+  C.prepareSettle(sch);
+  A.moveItem(loose, f1.x + 2.54 - loose.x, f1.y + 2.54 - loose.y);
+  C.settle(p, sch, defs);
+  assert.ok(!C.findOwner(sch, loose.id), "moved-in item stays outside the channel");
+  const added = {id: A.id(), kind: "netlabel", x: f1.x + 5.08, y: f1.y + 5.08, text: "TP"};
+  C.prepareSettle(sch);
+  sch.items.push(added);
+  C.settle(p, sch, defs);
+  assert.equal(C.findOwner(sch, added.id)?.channel, group.channels[0], "new item inside the Master frame joins Master");
+  assert.ok(labels(sch).some(l => l.text === "TP_CH4"), "and is cloned into the linked channels");
+}
+
+{
+  // B. Adding or deleting inside a linked channel unlinks it in the same step and says so; a count
+  //    change refuses to drop that channel; after relinking, lowering the count removes only the
+  //    channel's members and frame (not a wire crossing it, a note in it, or another group in it).
+  const {p, sch, defs} = makeChannelFixture();
+  const {group: gA} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, layout: "row"}));
+  const ch3 = gA.channels[2], f3 = frameOf(sch, ch3);
+  const x = A.snap(f3.x + f3.w / 2, sch.grid);
+  const crossing = {id: A.id(), kind: "wire", points: [[x, f3.y - 10.16], [x, f3.y + f3.h + 10.16]]};
+  const note = {id: A.id(), kind: "label", x: f3.x + 2.54, y: f3.y + 2.54, text: "my note"};
+  C.prepareSettle(sch);
+  sch.items.push(crossing, note);
+  const res = C.settle(p, sch, defs);
+  assert.equal(ch3.role, "unlinked", "adding inside a linked channel unlinks it");
+  assert.match(res.message, /CH3 unlinked because its contents changed/);
+  assert.ok(!C.findOwner(sch, crossing.id) && !C.findOwner(sch, note.id), "added items do not become members");
+
+  // A deletion that bypassed the delete guard unlinks the channel too, rather than leaving a hole.
+  const ch2 = gA.channels[1], gone = Object.values(ch2.members)[0];
+  C.prepareSettle(sch);
+  sch.items = sch.items.filter(i => i.id !== gone);
+  assert.match(C.settle(p, sch, defs).message, /CH2 unlinked/);
+  assert.equal(ch2.role, "unlinked");
+  C.relinkChannel(p, sch, defs, gA.id, ch2.id);
+  assert.ok(sch.items.some(i => i.id === ch2.members[Object.keys(ch2.members)[0]]), "relink restores the deleted copy");
+
+  const refused = C.setChannelCount(p, sch, defs, gA.id, 2);
+  assert.match(refused.message, /CH3 has channel-specific changes/);
+  assert.equal(gA.channels.length, 3, "an unlinked channel is not dropped");
+
+  // Another group built inside CH3's frame.
+  const r9 = A.clone(parts(sch).find(i => i.ref === "R1_CH1"));
+  WafflePlacement.newInstance(r9, A.id());
+  r9.ref = "R90";
+  A.moveItem(r9, f3.x + f3.w / 2 - r9.x, f3.y + f3.h / 2 - r9.y);
+  sch.items.push(r9);
+  const {group: gB} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, [r9.id], {count: 2, layout: "col"}));
+  assert.ok(centreIn(f3, frameOf(sch, gB.channels[0]).x + 1, frameOf(sch, gB.channels[0]).y + 1), "group B sits in CH3's frame");
+
+  assert.equal(C.relinkChannel(p, sch, defs, gA.id, ch3.id), true);
+  const ch3Items = [...Object.values(ch3.members), ch3.frameId];
+  C.prepareSettle(sch);
+  const down = C.setChannelCount(p, sch, defs, gA.id, 2);
+  C.settle(p, sch, defs);
+  assert.equal(down.removedCount, 1);
+  assert.ok(ch3Items.every(id => !sch.items.some(i => i.id === id)), "CH3's members and frame are removed");
+  assert.ok(sch.items.includes(crossing) && sch.items.includes(note), "a crossing wire and a note in the frame stay");
+  assert.ok(sch.channelGroups.includes(gB) && parts(sch).some(i => i.ref === "R90_CH1") && parts(sch).some(i => i.ref === "R90_CH2"), "group B stays whole");
+  A.validate(p);
+}
+
+{
+  // C. Channel ids are stable: shrinking and growing again brings back the same channel ids, so ECO
+  //    matches the footprints left on the board instead of adding duplicates. Overrides block the drop.
+  const {p, sch, board, defs} = makeChannelFixture();
+  board.items = []; board.rooms = [];
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3}));
+  assert.deepEqual(group.channels.map(c => c.id), [1, 2, 3].map(n => group.id + "#" + n));
+  const eco = () => WaffleECO.execute(p, WaffleECO.plan(p, {board: board.id, scope: "*", rooms: true}));
+  assert.equal(eco().failed, 0);
+  C.setChannelCount(p, sch, defs, group.id, 2);
+  eco();
+  C.setChannelCount(p, sch, defs, group.id, 3);
+  assert.equal(group.channels[2].id, group.id + "#3", "the re-added channel has its old id");
+  assert.equal(eco().failed, 0, "ECO matches the re-added channel's footprints");
+  const refs = board.items.filter(i => i.kind === "part").map(i => i.ref);
+  assert.equal(new Set(refs).size, refs.length, "no duplicate footprints");
+
+  C.setChannelCount(p, sch, defs, group.id, 6);
+  const r1c5 = parts(sch).find(i => i.ref === "R1_CH5");
+  C.prepareSettle(sch);
+  r1c5.value = "999k";
+  C.settle(p, sch, defs);
+  const res = C.setChannelCount(p, sch, defs, group.id, 4);
+  assert.match(res.message, /CH5 has channel-specific changes/);
+  assert.equal(group.channels.length, 6, "an overridden channel is kept");
+  assert.equal(r1c5.value, "999k");
+  assert.deepEqual(C.itemOverrides(sch, r1c5.id), ["value"]);
+  C.resetOverride(p, sch, defs, r1c5.id, "value");
+  assert.equal(C.setChannelCount(p, sch, defs, group.id, 4).removedCount, 2, "after a reset the count goes down");
+}
+
+{
+  // D. A generated per-channel net name that a net outside the channels already uses is reported.
+  const {p, sch, defs} = makeChannelFixture();
+  const ids = sch.items.map(i => i.id);
+  assert.deepEqual(C.buildPlan(p, sch, defs, ids, {count: 3}).netConflicts, []);
+  sch.items.push({id: A.id(), kind: "netlabel", x: -500, y: -500, text: "FILTER_CH2"});
+  const plan = C.buildPlan(p, sch, defs, ids, {count: 3});
+  assert.deepEqual(plan.netConflicts, [{name: "FILTER_CH2", channel: "CH2"}]);
+  const {group} = C.applyPlan(p, sch, plan);
+  sch.items.push({id: A.id(), kind: "netlabel", x: -600, y: -500, text: "VIN_CH4"});
+  assert.deepEqual(C.setChannelCount(p, sch, defs, group.id, 4).netConflicts, [{name: "VIN_CH4", channel: "CH4"}]);
+}
+
+{
+  // E. Validation and loading: dangling member ids and doubly claimed items are pruned, not followed;
+  //    a lenient (newer) file opens with more channels than this version makes.
+  const {p, sch, defs} = makeChannelFixture();
+  C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3}));
+  const json = JSON.parse(JSON.stringify(p));
+  const s2 = json.documents.find(d => d.id === sch.id), defs2 = new Map(json.library.map(d => [d.id, d]));
+  const g = s2.channelGroups[0], key = Object.keys(g.channels[0].members)[0];
+  const linkedCopies = g.channels.slice(1).map(c => c.members[key]);
+  g.channels[0].members[key] = "does-not-exist";
+  s2.channelGroups.push({...JSON.parse(JSON.stringify(g)), id: "g2", channels: g.channels.map((c, k) => ({...JSON.parse(JSON.stringify(c)), id: "g2#" + k}))});
+  A.validate(json);
+  const n = s2.items.length;
+  C.prepareSettle(s2);
+  C.settle(json, s2, defs2);
+  assert.equal(s2.items.length, n, "a dangling Master reference deletes nothing");
+  assert.ok(linkedCopies.every(id => s2.items.some(i => i.id === id)), "its linked copies stay on the sheet");
+  assert.ok(!(key in g.channels[0].members) && !(key in g.channels[1].members), "the dangling member is dropped");
+  assert.equal(Object.keys(s2.channelGroups[1]?.channels[0].members || {}).length, 0, "a second claim on the same items is dropped");
+
+  const wide = JSON.parse(JSON.stringify(p)), wg = wide.documents.find(d => d.id === sch.id).channelGroups[0];
+  for (let k = 4; k <= 70; k++) wg.channels.push({...JSON.parse(JSON.stringify(wg.channels[1])), id: wg.id + "#" + k, ordinal: k, label: "CH" + k});
+  assert.throws(() => A.validate(wide), /Invalid/, "a strict open keeps the channel limit");
+  wide.atriumCompat = {newer: true};
+  A.validate(wide);
+  const bad = JSON.parse(JSON.stringify(p));
+  bad.atriumCompat = {newer: true};
+  bad.documents.find(d => d.id === sch.id).channelGroups[0].channels[1].members = [];
+  assert.throws(() => A.validate(bad), /Invalid/, "a lenient open still checks the shape");
+}
+
 console.log("Channeled schematics headless tests passed.");

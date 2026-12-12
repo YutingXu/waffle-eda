@@ -967,9 +967,10 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const before=snapshot(),d0=doc(),blocked={};let settle,prunedMeanderDocs=null;const chExtra=[];
-    const preDocs=scope?targets.map(docById).filter(Boolean):[d0];
-    if(globalThis.WaffleSchChannels?.prepareSettle)for(const d of preDocs)WaffleSchChannels.prepareSettle(d);
+    const before=snapshot(),d0=doc(),blocked={};let settle,prunedMeanderDocs=null;const chExtra=[],chNotes=[];
+    // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
+    const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
+    for(const d of chDocs())CH.prepareSettle(d);
     const apply=()=>{
       fn();
       if(typeof touched==="function")touched=touched();
@@ -978,25 +979,25 @@
       for(const d of docs){
         const hadMeanders=d.kind==="pcb"?d.lengthTuning?.meanders?.length||0:0;
         const r=pcbEdit?.settle?.(d,d===d0||scope?touched:undefined),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
-        const ch=globalThis.WaffleSchChannels?.settle?.(project,d,defs);
-        if(ch?.length)chExtra.push({doc:d,items:ch});
         if(d.kind==="pcb"&&d.lengthTuning?.meanders?.length)A.pruneOrphanMeanders(d);
         if(hadMeanders&&(d.lengthTuning?.meanders?.length||0)<hadMeanders)(prunedMeanderDocs??=[]).push(d);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
-        if(touched||ch?.length){
+        if(touched){
           const s=settled(r,changedDefs);
           if(settle!==null)settle=s&&{library:settle?[...settle.library,...s.library]:s.library};
         }
       }
+      for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length)chExtra.push({doc:d,items:ch});if(ch.message)chNotes.push(ch.message);}
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
       const gone=globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
       if(gone?.length&&settle!==null)settle={library:[...(settle?.library||[]),...gone]};
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
-    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();globalThis.WaffleSchChannels?.captureBaselines?.(doc());if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,prunedMeanderDocs,chExtra)});
+    if(chNotes.length)info(chNotes.join(" "));
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
   // What the settling after an edit changed in the library (mirrored footprints, dynamic connectors' pins), or
@@ -2599,7 +2600,7 @@
     if(d?.kind==="text"){
       const hint={doc:doc(),items:[d.item]};drag=null;
       if(d.before){
-        if(cancel){project=revive(d.before,hint);refreshDefs();invalidateViews(doc());refresh();globalThis.WaffleSchChannels?.captureBaselines?.(doc());if(fieldSel)fieldSel={...fieldSel};}
+        if(cancel){project=revive(d.before,hint);refreshDefs();invalidateViews(doc());refresh();if(fieldSel)fieldSel={...fieldSel};}
         else if(typeof UNDO?.unchanged==="function"&&d.before.pos!=null&&UNDO.unchanged(d.before,project,hint))info("No change");
         else{const ch=pcb()?null:globalThis.WaffleSchChannels?.settle?.(project,doc(),defs);if(ch?.length)hint.items.push(...ch);checkpoint(d.before);change({undoRecorded:typeof UNDO?.unchanged==="function"&&d.before.pos!=null,touched:hint});info((d.t.key?SF().label(d.t.key):"Label")+" moved.");}
       }
@@ -2613,7 +2614,7 @@
       if(cancel){
         if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else {d.translation.apply(0,0);d.translation.finish();}
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
-        project=revive(drag.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();globalThis.WaffleSchChannels?.captureBaselines?.(doc());
+        project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
       }else{
         let follow=[],schAuto=[];
         const routed=commitDragReroute(d);
