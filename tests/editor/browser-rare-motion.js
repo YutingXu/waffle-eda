@@ -160,7 +160,10 @@ async function tutorial(page) {
   await launch.press("Enter");
   const card = page.locator(".tut-card"), start = card.locator('[data-tut="start"]');
   await start.waitFor();
-  assert.ok(await start.evaluate(button => document.activeElement === button), "keyboard launch focuses the tutorial action");
+  // The card re-renders (and replaces its buttons) as late commands register, keeping focus on the
+  // same action: match the focused element by its role in one evaluation, not a resolved handle.
+  const focused = sel => page.evaluate(sel => !!document.activeElement?.matches(sel), sel);
+  assert.ok(await focused('.tut-card [data-tut="start"]'), "keyboard launch focuses the tutorial action");
   await noMotion(card);
   await shot(page, "tutorial-introduction");
   await start.press("Enter");
@@ -169,14 +172,14 @@ async function tutorial(page) {
   await noMotion(card);
   const initial = await progress.getAttribute("aria-valuenow");
   const skip = card.locator('[data-tut="skip"]');
-  assert.ok(await skip.evaluate(button => document.activeElement === button), "the first step is ready for keyboard use");
+  assert.ok(await focused('.tut-card [data-tut="skip"]'), "the first step is ready for keyboard use");
   await skip.press("Enter");
   await page.waitForFunction(value => {
     const next = document.querySelector('.tut-card [role="progressbar"]');
     const skip = document.querySelector('.tut-card [data-tut="skip"]');
     return next && next.getAttribute("aria-valuenow") !== value && skip && !skip.disabled;
   }, initial);
-  assert.ok(await skip.evaluate(button => document.activeElement === button), "the next step keeps working keyboard focus");
+  assert.ok(await focused('.tut-card [data-tut="skip"]'), "the next step keeps working keyboard focus");
   await noMotion(card);
   await shot(page, "tutorial-next-step");
 
