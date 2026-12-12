@@ -72,12 +72,12 @@ globalThis.WaffleLasso = (() => {
       : "Lasso select: drag around objects, or click to place outline points. Shift adds, Ctrl/⌘ removes. Escape cancels.");
   }
   function refresh() { if (session) session.hits = preview(); hint(); host.redraw(); }
+  function mark() { const pane = activePane(); if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"}); }
   function start() {
     if (host.tool?.() !== "select") host.setTool?.("select");
     if (session) stop(false);
     session = {points: [], cursor: null, dragging: false, down: null, mode: "replace", hits: [], doc: host.currentId()};
-    const pane = activePane();
-    if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"});
+    mark();
     hint();
   }
   function stop(apply) {
@@ -174,11 +174,7 @@ globalThis.WaffleLasso = (() => {
     host.on?.("document", () => { if (session) stop(false); });
     host.on?.("replace", () => { if (session) stop(false); });
     host.on?.("tool", t => { if (session && t !== "select") stop(false); });
-    host.on?.("panes", () => {
-      if (!session) return;
-      if (session.doc !== host.currentId()) stop(false);
-      else { const pane = activePane(); if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"}); }
-    });
+    host.on?.("panes", () => { if (session) { if (session.doc !== host.currentId()) stop(false); else mark(); } });
     if (typeof window === "undefined") return;
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);

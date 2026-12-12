@@ -1562,11 +1562,9 @@ globalThis.WafflePCBDraw = (() => {
   }
   function clearHandleCursor() { H?.clearCursor?.("pcb-draw"); }
   function setHandleCursor(h, e) {
-    const c = H.canvas();
-    if (!c) return;
-    if (!h || spaceHeld || H.drag?.() || (e && (e.buttons & 6))) { clearHandleCursor(); return; }
-    const next = h.type === "vertex" ? "move" : h.type === "mid" ? "copy" : "ns-resize";
-    H.setCursor?.("pcb-draw", next, {canvas: c, layer: "hover"});
+    if (spaceHeld || H.drag?.() || (e && (e.buttons & 6))) return;
+    if (h) H.setCursor?.("pcb-draw", h.type === "vertex" ? "move" : h.type === "mid" ? "copy" : "ns-resize", {canvas: H.canvas()});
+    else clearHandleCursor();
   }
   function roomHover(p, e) {
     const room = sessionRoom(active()), h = room && handleAt(room.points, p), next = h ? {...h, room: room.id} : null;

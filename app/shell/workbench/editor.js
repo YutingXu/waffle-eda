@@ -766,7 +766,7 @@
     const target=openFit;openFit=null;
     if(target.view===view&&target.doc===doc())fitLayout();
   }
-  function resetTools(){globalThis.WaffleCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearCursorLayer("hover");clearCursorLayer("gesture");syncToolCursor();pcbEdit?.reset();}
+  function resetTools(){globalThis.WaffleCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();useTool("select");paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
   function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,pickFrom=null;
@@ -780,7 +780,7 @@
       pickResolve=finish;signal?.addEventListener("abort",abort,{once:true});
     });
   }
-  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing View… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;tool=t;navEmit("tool",tool);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing View… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   let lastToolTitleKind,lastToolTitle;
   function syncToolTitles(force=false){
     const kind=doc().kind,C=globalThis.WaffleNavCommon;
@@ -801,63 +801,29 @@
     }
     lastToolTitleKind=kind;lastToolTitle=tool;
   }
-  // Central canvas cursor ownership: layered per-canvas slots (gesture > mode > hover > tool)
-  // so tools, handle hovers, modal overlays and active drags never overwrite each other.
-  const cursorSlots=new WeakMap(),activeCursorOwners=new Set(),CURSOR_RANK={hover:1,mode:2,gesture:3};
-  let cursorSeq=0;
-  const baseToolCursor=()=>(tool==="pan"||space)?"var(--ui-cursor-pan)":tool==="select"?"default":"crosshair";
-  function eachCursorCanvas(fn){
-    let seen=false;
-    for(const p of panes){if(p.canvas===canvas)seen=true;fn(p.canvas);}
-    if(canvas&&!seen)fn(canvas);
-  }
-  function applyCanvasCursor(c=canvas){
-    if(!c)return;
-    let best=null,rank=0;
-    const slots=cursorSlots.get(c),panOverride=tool==="pan"||space;
-    if(slots)for(const s of slots.values()){
-      if(panOverride&&s.layer!=="gesture")continue;
-      const r=CURSOR_RANK[s.layer]||0;
-      if(r>rank||(r===rank&&s.seq>(best?.seq||0))){rank=r;best=s;}
-    }
-    const next=best?best.value:baseToolCursor();
+  // Canvas cursors (#361): each owner holds one slot on one canvas and the highest layer wins (gesture > mode > hover,
+  // the latest of a layer first). Without a slot the active canvas shows the tool cursor and other panes the default.
+  // The Pan tool shows through mode and hover slots.
+  const cursorSlots=new Map(),CURSOR_RANK={hover:1,mode:2,gesture:3};
+  function applyCanvasCursor(c){
+    let best=null;
+    for(const s of cursorSlots.values())if(s.canvas===c&&(tool!=="pan"||s.layer==="gesture")&&CURSOR_RANK[s.layer]>=(CURSOR_RANK[best?.layer]||0))best=s;
+    const next=best?best.value:c!==canvas||tool==="select"?"default":tool==="pan"?"var(--ui-cursor-pan)":"crosshair";
     if(c.style.cursor!==next)c.style.cursor=next;
   }
-  function dropCursorSlot(c,owner){
-    const slots=cursorSlots.get(c);
-    if(!slots?.delete(owner))return false;
-    if(!slots.size)cursorSlots.delete(c);
-    applyCanvasCursor(c);
-    return true;
-  }
   function setCursor(owner,value,{canvas:c=canvas,layer="hover"}={}){
-    if(!value){clearCursor(owner);return;}
-    if(!c)return;
-    let slots=cursorSlots.get(c);
-    const cur=slots?.get(owner);
-    if(cur&&cur.layer===layer&&cur.value===value)return;
-    if(activeCursorOwners.has(owner))eachCursorCanvas(node=>{if(node!==c)dropCursorSlot(node,owner);});
-    if(!slots)cursorSlots.set(c,slots=new Map());
-    slots.set(owner,{layer,value,seq:++cursorSeq});
-    activeCursorOwners.add(owner);
+    const was=cursorSlots.get(owner);
+    if(!value||!c){clearCursor(owner);return;}
+    if(was?.canvas===c&&was.layer===layer&&was.value===value)return;
+    cursorSlots.delete(owner);cursorSlots.set(owner,{canvas:c,layer,value});
+    if(was&&was.canvas!==c)applyCanvasCursor(was.canvas);
     applyCanvasCursor(c);
   }
-  function clearCursor(owner){
-    if(!activeCursorOwners.delete(owner))return;
-    eachCursorCanvas(node=>dropCursorSlot(node,owner));
-  }
-  function clearCursorLayer(layer,c=null){
-    const clearNode=node=>{
-      const slots=cursorSlots.get(node);
-      if(!slots)return;
-      let changed=false;
-      for(const [k,s] of slots)if(s.layer===layer){slots.delete(k);activeCursorOwners.delete(k);changed=true;}
-      if(!slots.size)cursorSlots.delete(node);
-      if(changed)applyCanvasCursor(node);
-    };
-    if(c)clearNode(c);else eachCursorCanvas(clearNode);
-  }
-  const syncToolCursor=()=>eachCursorCanvas(applyCanvasCursor);
+  function clearCursor(owner){const was=cursorSlots.get(owner);if(was){cursorSlots.delete(owner);applyCanvasCursor(was.canvas);}}
+  // Hover ends when the pointer leaves a canvas (c) or a gesture or tool change takes it (all canvases).
+  function clearHoverCursors(c){for(const [owner,s] of cursorSlots)if(s.layer==="hover"&&(!c||s.canvas===c))clearCursor(owner);}
+  function syncToolCursor(){for(const p of panes)applyCanvasCursor(p.canvas);}
+  function useTool(t){if(tool===t)return;tool=t;navEmit("tool",t);syncToolCursor();}
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,layerState=null,checkState=null,checkNodes=null;
@@ -1238,7 +1204,7 @@
         ready.then(resume,resume);
       }
     }
-    tool="place";navEmit("tool",tool);canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+". Space rotates.");draw();
+    useTool("place");canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+". Space rotates.");draw();
   }
   function placeDefinition(def,kind=doc().kind,close=false){
     if(!def&&!close)return false;
@@ -1429,7 +1395,7 @@
   function placePlan(plan){
     if(!plan)return;
     const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
-    resetTools();single(null);paste=plan;pointer=at;tool="paste";navEmit("tool",tool);
+    resetTools();single(null);paste=plan;pointer=at;useTool("paste");
     if(document.activeElement!==canvas)canvas.focus();
     syncTools();if(refreshProperties)inspect();drawPointer();
   }
@@ -1586,7 +1552,7 @@
       let ids,wired=[];
       if(!edit(()=>{ids=placed.commit(p);const d=doc();if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>{const t=globalThis.WafflePastePlan?.touched(doc(),ids,placed)||[];return wired.length?[...t,{doc:doc(),items:wired}]:t;}))return;
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
-      if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
+      if(again){paste=again;pointer=p;useTool("paste");syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
       info(count+" placed");return;
     }
     if(tool==="split-wire"||tool==="junction"){
@@ -1722,7 +1688,7 @@
       sess=WaffleLength.begin(d,defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project});
     }catch(e){info(e.message);return;}
     resetTools();
-    tool=kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune";navEmit("tool",tool);
+    useTool(kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune");
     lengthSession=sess;lengthPointer=null;syncTools();inspect();draw();
     info("Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.");
   }
@@ -2293,7 +2259,6 @@
     return true;
   }
   function beginMoveDrag(next){
-    clearCursorLayer("hover");
     drag=next;
     navEmit("move-intent",drag);
     if(globalThis.WaffleRouter?.dragSession||!needsDragReroute(drag))return;
@@ -2411,7 +2376,7 @@
   let rightPress=null,rightReplay=false,rightDrop=null;
   function beginPan(e,right){
     globalThis.WaffleCamera?.takeCamera?.(view);
-    clearCursorLayer("hover");
+    clearHoverCursors();
     drag={kind:"pan",id:e.pointerId,at:[e.clientX,e.clientY],right};
     if(!right)setCursor("editor-gesture","var(--ui-cursor-panning)",{layer:"gesture"});
   }
@@ -2491,15 +2456,14 @@
       if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);navEmit("move-preview",drag);}
     }
     else if(!drag&&!space&&tool==="select"&&e.pointerType!=="touch"){
-      const kind=doc().kind;
-      if(kind==="schematic"){
+      if(doc().kind==="schematic"){
         const selItem=selectedIds.size===1?active():null;
         const g=selItem&&globalThis.WaffleSchObjects?.grips?.(selItem).find(q=>Math.hypot(q.at[0]-p[0],q.at[1]-p[1])<=7/view.scale());
         const gCur=gripCursor(g);
         const f=!gCur?textAt(p):null,was=fieldHover;fieldHover=f?{id:f.item.id,key:f.key}:null;
         setCursor("editor-hover",gCur||(fieldHover?"move":""));
         if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key)drawPointer();
-      }else if(kind==="pcb"){
+      }else if(pcb()){
         const mg=selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
         setCursor("editor-hover",mg?meanderGripCursor(mg):"");
       }
@@ -2811,7 +2775,7 @@
     return taken;
   };
   function cancelInput(){pendingInput=[];coldContacts.clear();canvasInput?.clear();}
-  addEventListener("blur",()=>{cancelInput();rightPress=null;if(drag?.kind==="pan"||drag?.kind==="resize"||drag?.kind==="meander-resize")endDrag(true);});
+  addEventListener("blur",()=>{cancelInput();rightPress=null;if(drag?.kind==="pan")endDrag(true);});
   document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelInput();});
   function bindCanvas(c){
     const pane=()=>panes.find(p=>p.canvas===c),mine=()=>c===canvas;
@@ -2822,7 +2786,7 @@
     c.addEventListener("pointercancel",cancelContact);
     c.addEventListener("lostpointercapture",cancelContact);
     c.addEventListener("pointerleave",e=>{
-      clearCursorLayer("hover",c);
+      clearHoverCursors(c);
       if(e.pointerType==="touch"||!mine()||drag)return;
       const repaint=!pcb()||pointerArtwork();
       if(pointer)activePane.palettePoint={doc:doc(),xy:pointer.slice()};
@@ -2946,7 +2910,7 @@
       case "view-3d":if(!pcb())return;load3D(()=>{if(pcb())Waffle3D.open(view3dCtx());});return;
       case "view-planning":if(!pcb())return;if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
-      case "pan-hold":if(!space){space=true;clearCursorLayer("hover");syncToolCursor();}return;
+      case "pan-hold":space=true;return;
       case "route-bend":if(routeSession){routeSession.toggleBend();routePointer=null;draw();return;}reverseBend=!reverseBend;draw();return;
       case "route-mode":{
         if(useRouter()){const cs=WaffleRouter.corners;
@@ -3027,7 +2991,7 @@
   },(event,command)=>!command.run&&designClipboard.nativeShortcut(event,command.action));
   let heldShortcuts=null;
   function clearShortcuts(){heldShortcuts=null;shortcuts.clear();}
-  window.addEventListener("blur",()=>{if(space){space=false;syncToolCursor();}clearShortcuts();});
+  window.addEventListener("blur",()=>{space=false;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
   document.addEventListener("focusin",clearShortcuts);
   // A modal dialog or an open work menu. The dialogs and menus that are open are followed by their open
@@ -3087,7 +3051,7 @@
   }
   document.addEventListener("keyup",e=>{
     if(e.code!=="Space"&&e.key!==" ")return;
-    if(space){space=false;syncToolCursor();}
+    space=false;
     if(heldShortcuts)heldShortcuts.events.push(new KeyboardEvent(e.type,e));
   });
   function handleShortcut(e){
@@ -3314,7 +3278,7 @@
       setTool(pair?"route-diffpair":"route");routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
-    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;tool="route";navEmit("tool",tool);routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
+    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;useTool("route");routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:inspectorHost.ui,
