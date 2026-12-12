@@ -139,6 +139,30 @@ try{
   assert.ok(children(extra.root,"wire").every(w=>children(child(w,"pts"),"xy").every(xy=>key(xy.slice(1).map(Number))!==key([x,y]))),"bare crossing stays separate");
   assert.equal(children(extra.root,"text")[0][1],'Quote " and slash \\');
   {
+    // A collinear pass-through vertex is not a connection (Waffle.wireVertices), so the export must not
+    // split or join wires there: re-importing gives Waffle's own connectivity.
+    const nets=(project,doc)=>{
+      const defs=new Map(project.library.map(d=>[d.id,d])),c=A.connectivity(doc,defs),groups=new Map();
+      for(const i of doc.items)if(i.kind==="part")for(const pin of A.pins(i,defs.get(i.def),"schematic")){
+        const n=c.byPin.get(i.id+"/"+pin.number);if(n!=null){if(!groups.has(n))groups.set(n,[]);groups.get(n).push(i.ref+"."+pin.number);}
+      }
+      return {pins:[...groups.values()].map(g=>g.sort().join(" ")).sort(),named:c.nets.filter(n=>!c.autoNames.has(n.name)).map(n=>n.name+(n.conflict?"!":"")).sort()};
+    };
+    const roundTrip=(project,doc,why)=>{
+      const out=K.exportSheet(project,doc),back=WaffleKiCadImport.readSheet(out.name,out.content);
+      assert.deepEqual(nets(back,back.documents[0]),nets(project,doc),why);
+      return out;
+    };
+    const cross=A.project("Collinear crossing",[]),cs=cross.documents[0];
+    cs.items.push({id:"h",kind:"wire",points:[[0,0],[5.08,0],[10.16,0]]},{id:"v",kind:"wire",points:[[5.08,-5.08],[5.08,0],[5.08,5.08]]},
+      {id:"a",kind:"netlabel",x:0,y:0,text:"NET_A"},{id:"b",kind:"netlabel",x:5.08,y:-5.08,text:"NET_B"});
+    assert.equal(roundTrip(cross,cs,"collinear crossing stays two nets").counts.junctions,0);
+    const turned=WaffleParts.example(),ts=turned.documents[0],u1=ts.items.find(i=>i.ref==="U1"),tdefs=new Map(turned.library.map(d=>[d.id,d]));
+    A.transformPart(ts,u1,tdefs.get(u1.def),{angle:((u1.angle||0)+180)%360},undefined,{defs:tdefs});
+    roundTrip(turned,ts,"example with U1 turned 180 degrees keeps its nets");
+    verify(turned,ts,dir);
+  }
+  {
     const pwr=A.project("PowerPin"), ps=pwr.documents[0];
     pwr.library.push({id:"reg",name:"REG",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
       {x:-2.54,y:0,number:"1",name:"VIN",electrical:7},

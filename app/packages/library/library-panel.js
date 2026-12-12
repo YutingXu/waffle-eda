@@ -737,6 +737,8 @@ globalThis.WaffleLibrary = (() => {
       const changed = o.touched ? [] : null;
       const targets = parts.some(i => i.def === def.id || sources.has(i.def));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs()) : null;
+      // The parts' wires and pins as they were, read before a retargeted part takes the new definition.
+      const WE = d.kind === "schematic" ? globalThis.WaffleWireEdit : null, partPolys = WE ? WE.wireSnapshot(d, beforeDefs(), parts) : [];
       for (const item of parts) {
         const mirrored = d.kind === "pcb" && mirror && item.def === mirror.id;
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
@@ -794,11 +796,7 @@ globalThis.WaffleLibrary = (() => {
           }
         }
       }
-      const WE = d.kind === "schematic" ? globalThis.WaffleWireEdit : null;
-      const beforePolys = WE ? [
-        ...WE.wireSnapshot(d, beforeDefs(), parts),
-        ...droppedPins.map(at => [at.slice(), at.slice()])
-      ] : [];
+      const beforePolys = [...partPolys, ...droppedPins.map(at => [at.slice(), at.slice()])];
       const finishedItems = [];
       if (moved.size) {
         const rewired = [];

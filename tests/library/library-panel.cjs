@@ -147,7 +147,7 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
   assert.equal(fp.def.symbol.pins.length,8,"box symbol from pads");
   const raw=L.createFootprint(p,{name:"Pad pair",footprint:{pads:[{number:1,x:-1,y:0,w:1,h:1},{number:2,x:1,y:0,w:1,h:1}]}});
   assert.deepEqual(raw.def.footprint.pads.map(p=>p.number),["1","2"]);assert.ok(raw.issues.some(i=>i.code==="courtyard"));
-  assert.throws(()=>L.createFootprint(p,{footprint:{pads:[{number:"1",x:0,y:0,w:0,h:1}]}}),/size|model/);
+  assert.throws(()=>L.createFootprint(p,{footprint:{pads:[{number:"1",x:0,y:0,w:0,h:1}]}}),/w and h dimensions/);
   const dims=L.createFootprint(p,{family:"chip",preset:"0805",dims:{kind:"CAP"}});assert.equal(dims.def.footprint.name,"CAPC2012X70N");assert.equal(dims.def.prefix,"C");
   // A dual op amp: two gates plus shared supply pins, with the SOIC-8 footprint.
   const sym=L.createSymbol(p,{name:"Dual op amp",prefix:"U",value:"LM358",gates:2,footprint_def_id:fp.def.id,pins:[

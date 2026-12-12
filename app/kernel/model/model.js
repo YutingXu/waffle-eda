@@ -1200,9 +1200,9 @@ globalThis.Waffle = (() => {
       for (const w of remaining) {
         if (!onWirePath(q, w.points)) continue;
         remaining.delete(w);
-        for (const v of w.points) if (!reached.has(pointKey(v))) { reached.set(pointKey(v), v); queue.push(v); }
+        for (const v of wireVertices(w.points)) if (!reached.has(pointKey(v))) { reached.set(pointKey(v), v); queue.push(v); }
         for (const p of offBase) if (!reached.has(pointKey(p)) && onWirePath(p, w.points)) { reached.set(pointKey(p), p); queue.push(p); }
-        for (const w2 of remaining) for (const v2 of w2.points) if (!reached.has(pointKey(v2)) && onWirePath(v2, w.points)) {
+        for (const w2 of remaining) for (const v2 of wireVertices(w2.points)) if (!reached.has(pointKey(v2)) && onWirePath(v2, w.points)) {
           reached.set(pointKey(v2), v2); queue.push(v2);
         }
       }
@@ -1271,8 +1271,8 @@ globalThis.Waffle = (() => {
       for (const item of around(box)) if (item !== r.wire && stationary(item)) {
         if (item.kind === "wire") {
           if (old && !routed.has(item) && !isZeroLengthWire(item) && overlaps(item)) localWires.push(item);
-          item.points.forEach(add);
-          for (const p of points) if (onWirePath(p, item.points)) add(p);
+          wireVertices(item.points).forEach(add);
+          for (const p of wireVertices(points)) if (onWirePath(p, item.points)) add(p);
         } else of(item).forEach(add);
       }
       filterBridgedStops(r.wire, stops, localWires);
@@ -1350,8 +1350,8 @@ globalThis.Waffle = (() => {
         const b = o.points?.length >= 2 && bounds(o.points);
         if (!b || b[0] > box[2] + ε || b[2] < box[0] - ε || b[1] > box[3] + ε || b[3] < box[1] - ε) continue;
         if (old && !routed?.has(o.id) && !isZeroLengthWire(o)) localWires.push(o);
-        o.points.forEach(add);
-        for (const p of points) if (onWirePath(p, o.points)) add(p);
+        wireVertices(o.points).forEach(add);
+        for (const p of wireVertices(points)) if (onWirePath(p, o.points)) add(p);
       } else if (o.kind === "part" || o.kind === "junction" || tagKinds.has(o.kind) || globalThis.WaffleSchObjects?.KINDS.has(o.kind)) terminalContacts(o, defs).forEach(add);
     }
     filterBridgedStops(wire, stops, localWires, fixedEnds ?? ends);

@@ -212,7 +212,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         counts.graphics++;continue;
       }
       if(i.kind==="wire"){
-        i.points.forEach(p=>anchor(page(p)));
+        A.wireVertices(i.points).forEach(p=>anchor(page(p)));
         if(i.net && i.points.length)addLabel(i.net,page(i.points[0]),i.id+"/net");
       }else if(i.kind==="junction"){
         const p=anchor(page([i.x,i.y]));joints.set(point(p),{p,id:i.id,item:i});
@@ -338,8 +338,9 @@ globalThis.WaffleKiCadSchematic = (() => {
     function neighbor(p,k){const key=point(p);if(!degree.has(key))degree.set(key,new Set());degree.get(key).add(k);}
     const wires=doc.items.filter(i=>i.kind==="wire");
     for(const w of observer?observer.items(doc,wires,()=>objects.length,"wire"):wires){
-      for(let n=1;n<w.points.length;n++){
-        const a=page(w.points[n-1]),b=page(w.points[n]);
+      const P=A.wireVertices(w.points);
+      for(let n=1;n<P.length;n++){
+        const a=page(P[n-1]),b=page(P[n]);
         if(same(a,b))continue;
         const points=a[0]===b[0]?cols.get(a[0]):a[1]===b[1]?rows.get(a[1]):anchors.values();
         const dx=b[0]-a[0],dy=b[1]-a[1],order=p=>(p[0]-a[0])*dx+(p[1]-a[1])*dy;

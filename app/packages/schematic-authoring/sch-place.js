@@ -228,8 +228,9 @@ globalThis.WaffleSchPlace = (() => {
   // through `pivot` (default: a single object's origin, or the selection's centre). Wires
   // that are not mirrored themselves keep their ends on the moved pins, and a power port, port
   // or net label sitting on a pin alone (Waffle.pinTags) goes with it; avoidPinShorts: false
-  // leaves both to the plain wire stretch.
-  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true, detach = false} = {}) {
+  // leaves both to the plain wire stretch. split: false (mid-drag) leaves cutting a wire under a lone
+  // part to the drop.
+  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true, detach = false, split = true} = {}) {
     const A = Waffle, set = ids instanceof Set ? ids : new Set(ids);
     const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
     if (!items.length) return 0;
@@ -354,7 +355,7 @@ globalThis.WaffleSchPlace = (() => {
       }
     }
     if (WE?.finish) {
-      const finished = WE.finish(doc, defs, changed, {allowSplit: items.length === 1 && items[0].kind === "part", beforePolys});
+      const finished = WE.finish(doc, defs, changed, {allowSplit: split && items.length === 1 && items[0].kind === "part", beforePolys});
       if (touched) for (const j of finished) touched.add(j);
     }
     return items.length;
@@ -685,7 +686,7 @@ globalThis.WaffleSchPlace = (() => {
       for (const item of drag.translation.affected) touched.add(item);
       drag.translation.apply(0,0);
       drag.translation.finish();
-      mirrorItems(doc(),defs(),selection,axis,drag.anchor,touched,{avoidPinShorts:true,detach:!!drag.detach});
+      mirrorItems(doc(),defs(),selection,axis,drag.anchor,touched,{avoidPinShorts:true,detach:!!drag.detach,split:false});
       invalidateViews(doc());
       drag.lastDelta = null;
       drag.translation = makeTranslation(drag.frameOnly, drag.detach);

@@ -1014,13 +1014,15 @@
     const W=globalThis.WaffleWireEdit;if(pcb()||!W?.finish)return [];
     return W.finish(d,defs,items,{allowSplit,beforePolys,query:b=>view.query(d,defs,b),invalidate:xs=>invalidateViews(d,xs)});
   }
+  // The wire paths and terminals of `items` before an edit, for schWireFinish to prune orphaned junctions along.
+  const schSnapshot=(d,items)=>pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,items,b=>view.query(d,defs,b))||[];
   // A part transform reports its attached wires as well as the part; following designators may move neighbours.
   function editTransform(item,props,follow=false,ghost=false){
     const d=doc();let moved=[],library=false;
     edit(()=>{
-      const beforePolys=pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,[item],b=>view.query(d,defs,b))||[];
+      const beforePolys=schSnapshot(d,[item]);
       moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
-      moved.push(...schWireFinish(d,moved,true,beforePolys));
+      moved.push(...schWireFinish(d,moved,!drag,beforePolys));
       if(follow)moved.push(...followDesignators([item.id]));
       if(ghost)library=pcbEdit?.commitGhost(item)||false;
     },undefined,()=>[{doc:d,items:moved,library}]);
@@ -1303,7 +1305,7 @@
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     const items=selectedItems();
-    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,t.affected,b=>view.query(d,defs,b))||[];t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,true,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -1331,7 +1333,7 @@
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     const gone=[...targets];
     for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))if(!ids.has(w.id)){ids.add(w.id);gone.push(w);}
-    const beforePolys=pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,gone,b=>view.query(d,defs,b))||[];
+    const beforePolys=schSnapshot(d,gone);
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
     let prunedMeanders=0;
     // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
@@ -1498,8 +1500,8 @@
       const item=movingObject.item,preview=moveProjection(p),delta=p.map((n,i)=>n-movingObject.anchor[i]);
       if(delta.some(n=>n!==0) || item.kind==="part"&&preview.angle!==(item.angle||0) || pcbEdit?.state.ghostFlip){
         if(item.kind==="part")editTransform(item,{x:preview.x,y:preview.y,angle:preview.angle},false,true);
-        else if(globalThis.WaffleSchObjects?.isFrame(item)){let moved=[];edit(()=>{const d=doc(),move=makeTranslation(clickCtrl),bp=pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,move.affected,b=>view.query(d,defs,b))||[];move.apply(...delta);move.finish();moved=[...move.affected,...schWireFinish(d,move.affected,false,bp)];},undefined,()=>moved);}
-        else {let moved=[item];edit(()=>{const d=doc(),bp=pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,[item],b=>view.query(d,defs,b))||[];A.moveItem(item,...delta);moved=[item,...schWireFinish(d,[item],false,bp)];},undefined,()=>moved);}
+        else if(globalThis.WaffleSchObjects?.isFrame(item)){let moved=[];edit(()=>{const d=doc(),move=makeTranslation(clickCtrl),bp=schSnapshot(d,move.affected);move.apply(...delta);move.finish();moved=[...move.affected,...schWireFinish(d,move.affected,false,bp)];},undefined,()=>moved);}
+        else {let moved=[item];edit(()=>{const d=doc(),bp=schSnapshot(d,[item]);A.moveItem(item,...delta);moved=[item,...schWireFinish(d,[item],false,bp)];},undefined,()=>moved);}
       }
       setTool("select");choose(item.id);return;
     }
@@ -2278,7 +2280,7 @@
     const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
     // Schematic: clicking any grip of the selected resizable card resizes it even on the grip's outer half.
     const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.resizeAt?.(selectedWire,p,7/view.scale(),doc(),defs);
-    if(gripResize){drag={kind:"resize",id:e.pointerId,item:selectedWire,start:s,resize:gripResize,before:null,beforePolys:pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(doc(),defs,[selectedWire],b=>view.query(doc(),defs,b))||[]};canvas.style.cursor=gripCursor(gripResize.grip);info("Drag to size. Escape cancels.");return;}
+    if(gripResize){drag={kind:"resize",id:e.pointerId,item:selectedWire,start:s,resize:gripResize,before:null,beforePolys:schSnapshot(doc(),[selectedWire])};canvas.style.cursor=gripCursor(gripResize.grip);info("Drag to size. Escape cancels.");return;}
     // PCB: clicking a grip handle on a selected parametric meander resizes its span or amplitude.
     const meanderGrip=pcb()&&!e.shiftKey&&!copy&&!(e.ctrlKey||e.metaKey)&&selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
     if(meanderGrip){
@@ -2309,7 +2311,7 @@
     if(frameOnly && selectedIds.size>1)choose(hit.id);
     // Schematic: a grip of the selected rectangle resizes it.
     const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.WaffleSchObjects?.resizeAt?.(hit,p,7/view.scale(),doc(),defs);
-    if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};canvas.style.cursor=gripCursor(resize.grip);info("Drag to size. Escape cancels.");return;}
+    if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null,beforePolys:schSnapshot(doc(),[hit])};canvas.style.cursor=gripCursor(resize.grip);info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
       assignSelection(ids,hit.id);chromeLater("selection");draw();return;
@@ -2438,7 +2440,7 @@
           const detach=drag.detach ?? (!pcb() && (e.ctrlKey||e.metaKey) && !globalThis.WaffleSchObjects?.isFrame(drag.item));
           drag.detach=detach;
           drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach);drag.alt=!!e.altKey;
-          if(!pcb())drag.beforePolys=globalThis.WaffleWireEdit?.wireSnapshot?.(doc(),defs,drag.translation.affected,b=>view.query(doc(),defs,b))||[];
+          drag.beforePolys=schSnapshot(doc(),drag.translation.affected);
           attachReroute(drag,true);
           // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
           if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
@@ -2836,7 +2838,7 @@
           if(targets.length){
             const touched=[];
             edit(()=>{
-              const beforePolys=globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,targets,b=>view.query(d,defs,b))||[];
+              const beforePolys=schSnapshot(d,targets);
               for(const it of targets){
                 let stepMoved;
                 if(it.kind==="part")stepMoved=A.transformPart(d,it,defs.get(it.def),{angle:((it.angle||0)+step+360)%360},undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});

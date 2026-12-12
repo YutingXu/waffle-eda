@@ -109,10 +109,7 @@ globalThis.WaffleSchAuthor = (() => {
     if (e.designator != null) return pinAt(p, doc, e.designator, e.pin ?? fail("Name the pin of " + e.designator + ".")).at;
     return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
   }
-  function wireEdit() {
-    if (!globalThis.WaffleWireEdit && typeof require === "function") try { require("./wire-edit.js"); } catch {}
-    return globalThis.WaffleWireEdit;
-  }
+  const wireEdit = () => globalThis.WaffleWireEdit;
   function junctions(doc, wire) {
     return wireEdit()?.autoJunctions?.(doc, wire, {force: true}).map(j => j.id) || [];
   }
@@ -122,7 +119,7 @@ globalThis.WaffleSchAuthor = (() => {
       if (i.kind === "part") {
         const def = defs.get(i.def), name = A.gateLabel ? A.gateLabel(i, def).ref : i.ref;
         for (const pin of A.pins(i, def, "schematic")) out.push({at: pin.at, what: name + " pin " + pin.number});
-      } else if (i.kind === "wire") i.points.forEach((q, n) => out.push({at: q, what: "a wire " + (n === 0 || n === i.points.length - 1 ? "end" : "corner"), wire: i}));
+      } else if (i.kind === "wire") A.wireVertices(i.points).forEach((q, n, v) => out.push({at: q, what: "a wire " + (n === 0 || n === v.length - 1 ? "end" : "corner"), wire: i}));
       else if (i.kind === "junction") out.push({at: [i.x, i.y], what: "a junction"});
       else if (i.kind === "netlabel") out.push({at: [i.x, i.y], what: "net label " + i.text});
       else if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const q of WaffleSchObjects.hotspots(i)) out.push({at: q, what: (i.kind === "power" ? "power port " : i.kind === "port" ? "port " : i.kind + " ") + (i.text || i.name || "")});
@@ -135,7 +132,7 @@ globalThis.WaffleSchAuthor = (() => {
       const key = A.pointKey(c.at);
       if (!ends.has(key) && A.nearSegment(c.at, pts[k - 1], pts[k]) < 1e-4) hits.set(key + c.what, c.what + " at " + c.at.map(round).join(", "));
     }
-    for (const q of pts.slice(1, -1)) for (const w of doc.items) if (w.kind === "wire")
+    for (const q of A.wireVertices(pts).slice(1, -1)) for (const w of doc.items) if (w.kind === "wire")
       for (let k = 1; k < w.points.length; k++) if (A.nearSegment(q, w.points[k - 1], w.points[k]) < 1e-4) hits.set("w" + w.id, "a wire through " + q.map(round).join(", "));
     return [...hits.values()];
   }
@@ -369,7 +366,7 @@ globalThis.WaffleSchAuthor = (() => {
         else if (!drop.has(i.id)) keep.push(i);
       }
       d.items = keep;
-      if (beforePolys.length) WE?.finish?.(d, defs, [], {beforePolys});
+      if (beforePolys.length) for (const j of WE?.finish?.(d, defs, [], {beforePolys}) || []) removed.push({id: j.id, kind: j.kind, document_id: d.id});
     }
     return {removed, ...(hit ? Q.resolved([hit]) : {})};
   }

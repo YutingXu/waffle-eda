@@ -214,7 +214,6 @@ globalThis.WafflePrefs = (() => {
   // Auto-junctions: delegates to the single WaffleWireEdit owner.
   function junctions(doc, wire, opts = {}) {
     if (!get("schematic.autoJunctions") && !opts.force) return [];
-    if (!globalThis.WaffleWireEdit && typeof require === "function") try { require("../../packages/schematic-authoring/wire-edit.js"); } catch {}
     return globalThis.WaffleWireEdit?.autoJunctions ? WaffleWireEdit.autoJunctions(doc, wire, {...opts, force: true}) : [];
   }
   on(e => apply(e.key, e.value));

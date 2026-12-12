@@ -8,6 +8,8 @@ globalThis.WaffleWireEdit = (() => {
   const axis=(a,b)=>a[1]===b[1] && a[0]!==b[0]?0:a[0]===b[0] && a[1]!==b[1]?1:null;
   const same=(a,b)=>A.same(a,b);
   const on=(p,a,b)=>A.nearSegment(p,a,b)<contact;
+  /** @param {any} x one item, a list or a Set */
+  const listOf=x=>Array.isArray(x)?x:x instanceof Set?[...x]:x?[x]:[];
   function around(a,b,r){
     return [Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r];
   }
@@ -35,7 +37,7 @@ globalThis.WaffleWireEdit = (() => {
         for(const pin of A.pins(item,defs.get(item.def),"schematic"))add(pin.at);
       }else if(item.kind==="junction" || item.kind==="netlabel")add([item.x,item.y]);
       else if(item.kind==="wire"){
-        const pts=A.wireVertices?A.wireVertices(item.points):item.points;
+        const pts=A.wireVertices(item.points);
         for(let i=0;i<pts.length;i++){
           add(pts[i]);
           if(i){
@@ -218,7 +220,7 @@ globalThis.WaffleWireEdit = (() => {
       let connects=false,crossed=false;
       for(const i of candidates){
         if(i.kind==="wire"){
-          const pts=A.wireVertices?A.wireVertices(i.points):i.points;
+          const pts=A.wireVertices(i.points);
           if(pts.some(point=>same(point,at)))connects=true;
           if(i!==wire && pts.some((point,j)=>j>0&&on(at,pts[j-1],point)))crossed=true;
         }
@@ -295,11 +297,11 @@ globalThis.WaffleWireEdit = (() => {
         const loc=locateOnWire(wire,pt);
         return !!loc && loc.distAlong>aLoc.distAlong+contact && loc.distAlong<bLoc.distAlong-contact;
       };
-      const wVerts=A.wireVertices?A.wireVertices(wire.points):wire.points;
+      const wVerts=A.wireVertices(wire.points);
       const interiorVerts=wVerts.filter(v=>strictlyBetween(v));
       const touchesPoly=pts=>{
         if(pts.length<2)return false;
-        const vPts=A.wireVertices?A.wireVertices(pts):pts;
+        const vPts=A.wireVertices(pts);
         return vPts.some(strictlyBetween)||interiorVerts.some(v=>pts.some((q,n)=>n>0&&on(v,pts[n-1],q)));
       };
       const wireTaps=w=>polyList(w,splitPlans).some(touchesPoly);
@@ -404,7 +406,7 @@ globalThis.WaffleWireEdit = (() => {
     let all=rawAll,targetList=null;
     if(wires!=null){
       const rawSet=new Set(rawAll);
-      targetList=(Array.isArray(wires)||wires instanceof Set?[...wires]:[wires]).filter(w=>rawSet.has(w));
+      targetList=listOf(wires).filter(w=>rawSet.has(w));
       if(!targetList.length)return out;
       if(targetList.length*4<rawAll.length){
         let tx0=Infinity,ty0=Infinity,tx1=-Infinity,ty1=-Infinity;
@@ -464,7 +466,7 @@ globalThis.WaffleWireEdit = (() => {
       if(!cur.dirs.some(([vx,vy])=>Math.abs(ux*vy-uy*vx)<=1e-6 && ux*vx+uy*vy>0))cur.dirs.push([ux,uy]);
     };
     for(let idx=0;idx<all.length;idx++){
-      const w=all[idx],pts=A.wireVertices?A.wireVertices(w.points):w.points;
+      const w=all[idx],pts=A.wireVertices(w.points);
       verts[idx]=pts;
       indexOf.set(w,idx);
       let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
@@ -583,7 +585,7 @@ globalThis.WaffleWireEdit = (() => {
   // finish() can prune any auto-placed junctions that become orphaned along those paths.
   function wireSnapshot(doc,defs,items=[],query=null){
     if(doc?.kind!=="schematic")return [];
-    const list=Array.isArray(items)?items:items instanceof Set?[...items]:items?[items]:[];
+    const list=listOf(items);
     if(!list.length)return [];
     const out=[],seenWires=new Set(),seenPts=new Set();
     const defOf=id=>defs?.get?defs.get(id):defs?.[id];
@@ -630,7 +632,7 @@ globalThis.WaffleWireEdit = (() => {
   function finish(doc,defs,items=[],opts={}){
     const out=[];
     if(doc?.kind!=="schematic")return out;
-    const list=Array.isArray(items)?items:items instanceof Set?[...items]:items?[items]:[];
+    const list=listOf(items);
     const {allowSplit=false,beforePolys=[],query,invalidate,forceSplit=false,forceJunctions=false}=opts;
     if(list.length)invalidate?.(list);
     const ws=list.filter(x=>x?.kind==="wire");

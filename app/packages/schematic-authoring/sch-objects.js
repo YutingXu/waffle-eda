@@ -904,7 +904,7 @@ globalThis.WaffleSchObjects = (() => {
     if (cached?.sig === sig) return fresh(cached);
     const H = [], V = [];
     for (const w of wires) {
-      const pts = A.wireVertices ? A.wireVertices(w.points) : w.points;
+      const pts = A.wireVertices(w.points);
       for (let n = 1; n < pts.length; n++) {
         const a = pts[n - 1], b = pts[n];
         if (Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(a[0] - b[0]) > 1e-6) H.push({w, n, y:a[1], x0:Math.min(a[0], b[0]), x1:Math.max(a[0], b[0])});
@@ -931,7 +931,7 @@ globalThis.WaffleSchObjects = (() => {
   // Stroke path for a wire with hops. Returns false when the wire has none.
   function hopPath(ctx, wire, doc, map = hops(doc)) {
     if (!map || !map.size) return false;
-    const P = A.wireVertices ? A.wireVertices(wire.points) : wire.points;
+    const P = A.wireVertices(wire.points);
     if (!P.some((_, n) => map.has(wire.id + "/" + n))) return false;
     ctx.beginPath(); ctx.moveTo(...P[0]);
     for (let n = 1; n < P.length; n++) {

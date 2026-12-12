@@ -324,6 +324,8 @@ interface WaffleModelAPI {
   nextRef(proj: Project, prefix: string): string;
   /** A new part for `def` at p, with the next free designator (or other's ref, value and link). */
   instantiate(proj: Project, def: Definition, p: Point, angle?: number, other?: {ref?: string; value?: string; link?: string} | null): Built<PartItem, "kind">;
+  /** A wire's connecting vertices: its ends and bends, without collinear pass-through points (app/model.js). */
+  wireVertices<T extends readonly number[]>(points: readonly T[]): T[];
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;

@@ -5,7 +5,7 @@
 //   WaffleGenericParts.parseValue("4k7", "resistor")   -> {value: 4700, unit: "Ω", text: "4.7 kΩ", rkm: "4k7"}
 //   WaffleGenericParts.series("E24") / nearest(v, "E24") / hint(text, family, tolerance)
 //   WaffleGenericParts.make({family, package, style, subtype})  -> library def (deterministic)
-//   WaffleGenericParts.place(project, doc, at, o)       -> {def, part}; o: {family, package, value, parameters}
+//   WaffleGenericParts.place(project, doc, at, o)       -> {def, part, wired?}; o: {family, package, value, parameters, splitWire}
 //   WaffleGenericParts.edit(project, part, change)      -> report; value, parameters, package, style, subtype
 //   WaffleGenericParts.candidates(project, part) / bind(project, part, defId) / unbind(project, part)
 //   WaffleGenericParts.check(project)                   -> per generic def: current, customised or out of date
@@ -628,8 +628,8 @@ globalThis.WaffleGenericParts = (() => {
     if (o.designator) part.ref = String(o.designator).slice(0, 64);
     applyValues(part, def, value, {...defaults(def.generic), ...(o.parameters || {})});
     doc.items.push(part);
-    const defs = new Map(project.library.map(d => [d.id, d]));
-    const wired = o.splitWire !== false ? globalThis.WaffleWireEdit?.finish?.(doc, defs, [part], {allowSplit: true}) || [] : [];
+    // Like WaffleSchAuthor.placePart: a wire under a two-pin part is cut only when asked.
+    const wired = o.splitWire ? globalThis.WaffleWireEdit?.finish?.(doc, new Map(project.library.map(d => [d.id, d])), [part], {allowSplit: true, forceSplit: true}) || [] : [];
     return {def, part, ...(wired.length ? {wired} : {})};
   }
   // Parts that are one component with `part`: itself, its gates (same designator) and its board copies (same link).
@@ -1008,9 +1008,9 @@ globalThis.WaffleGenericParts = (() => {
       if (!doc) fail("The project has no schematic" + (a.document_id != null ? " " + clip(a.document_id, 64) : "") + ".");
       if (a.designator && p.documents.some(d => d.items.some(i => i.kind === "part" && i.ref === a.designator))) fail("Designator " + clip(a.designator, 64) + " is already used.");
       const spec = {...(a.parameters_of_family || {}), ...a};
-      const {def, part} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters});
+      const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters});
       ctx.touched();
-      return {document_id: doc.id, ...row(p, def, [part]), untrusted_design_text: partRow(part, def)};
+      return {document_id: doc.id, ...row(p, def, [part]), ...(wired?.some(x => x.kind === "wire") ? {splitWire: true} : {}), untrusted_design_text: partRow(part, def)};
     }
     if (op === "edit") {
       const part = findPart(p, a);

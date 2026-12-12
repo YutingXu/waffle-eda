@@ -12,6 +12,7 @@ const app = path.join(__dirname, "../../app"), read = f => fs.readFileSync(requi
 
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/theme.js");
+require("../../app/packages/schematic-authoring/wire-edit.js"); // WafflePrefs.junctions delegates to it
 
 // ---- WafflePref before prefs.js has loaded -----------------------------------------------------------
 store.set("atrium.snap.v1", JSON.stringify({objects:false}));
