@@ -341,7 +341,7 @@ body > .statusbar {order:2}
 .statusbar .status-zoom {inline-size:var(--s-24);block-size:var(--s-24);min-inline-size:0;flex:none;padding:0}
 .status-zoom .icon {width:var(--s-16);height:var(--s-16)}
 .status-snap::before {content:"";width:var(--s-4);height:var(--s-4);border-radius:var(--r-pill);background:var(--faint)}
-.status-snap:is([aria-pressed=true],[data-snap=on])::before {background:var(--accent)}
+.status-snap[aria-pressed=true]::before {background:var(--accent)}
 #status-problems[data-state=ok] {color:var(--ok-ink)}
 #status-problems[data-state=bad] {color:var(--error-ink)}
 @media (hover:hover) and (pointer:fine) {

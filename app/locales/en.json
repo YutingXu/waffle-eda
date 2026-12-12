@@ -4586,7 +4586,6 @@
   "status.show_a_copper_layer_first": "Show a copper layer first.",
   "status.show_a_copper_layer_to_route_or_place_a_via": "Show a copper layer to route or place a via.",
   "status.snap_off": "Schematic snap grid is off. Change grid spacing.",
-  "status.snap_on": "Schematic points snap to the grid. Change grid spacing.",
   "status.split_close": "Close split",
   "status.split_close_key": "Close split ({key})",
   "status.split_closed": "Split closed",

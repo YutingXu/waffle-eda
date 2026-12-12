@@ -2,7 +2,7 @@
 
 globalThis.WaffleWorkbench = (() => {
   const G = globalThis;
-  G.WaffleI18n?.define({"status.grid": "Grid {value}", "status.snap_on": "Schematic points snap to the grid. Change grid spacing.", "status.snap_off": "Schematic snap grid is off. Change grid spacing.", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
+  G.WaffleI18n?.define({"status.grid": "Grid {value}", "shell.schematic_points_snap_to_the_grid_change_grid_sp": "Schematic points snap to the grid. Change grid spacing.", "status.snap_off": "Schematic snap grid is off. Change grid spacing.", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
   const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
   const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
   const onDoc = fn => {
@@ -649,14 +649,12 @@ globalThis.WaffleWorkbench = (() => {
     const value=U?U.format(grid,unit):Number(grid.toPrecision(5))+" mm";
     const label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
     if(gridReadout&&gridReadout.textContent!==label)gridReadout.textContent=label;
+    // Like the board's Snap button: aria-pressed drives the dot, and the tooltip goes through shortcutTitle.
     if(schSnap&&kind==="schematic"){
-      const on=snapOn??(documents.find(d=>d.id===id)?.snapGridOn!==false);
-      const nextSnap=on?"on":"off";
-      if(schSnap.dataset.snap!==nextSnap)schSnap.dataset.snap=nextSnap;
-      const nextTitle=on
-        ?(I?I.t("status.snap_on"):"Schematic points snap to the grid. Change grid spacing.")
-        :(I?I.t("status.snap_off"):"Schematic snap grid is off. Change grid spacing."); // i18n: status.snap_on, status.snap_off
-      if(schSnap.title!==nextTitle)schSnap.title=nextTitle;
+      const on=snapOn!==false;
+      if(schSnap.getAttribute("aria-pressed")!==String(on))schSnap.setAttribute("aria-pressed",String(on));
+      const tip=on?"shell.schematic_points_snap_to_the_grid_change_grid_sp":"status.snap_off"; // i18n: shell.schematic_points_snap_to_the_grid_change_grid_sp, status.snap_off
+      G.WaffleNavCommon?.shortcutTitle(schSnap,I?I.t(tip):on?"Schematic points snap to the grid. Change grid spacing.":"Schematic snap grid is off. Change grid spacing.");
     }
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
