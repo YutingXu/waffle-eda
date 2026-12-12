@@ -639,6 +639,15 @@ COVERAGE.update({
     "testpoint-manager": I("reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint."),
     "simulate-noise": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 })
+# Single-sheet channels (#373, app/packages/schematic-authoring/channels.js) and status bar customisation (#371).
+_CHANNELS = I("repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. "
+              "No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.")
+_CHANNEL_STACK = I("collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel.")
+COVERAGE.update({
+    "sch-repeat-channels": _CHANNELS, "channels:repeat": _CHANNELS,
+    "sch-toggle-channel-collapse": _CHANNEL_STACK, "channels:toggle-collapse": _CHANNEL_STACK,
+    "customise-status-bar": I(PREF),
+})
 # Schematic drawing and placement tools.
 COVERAGE["sch-noerc-unused"] = I("Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates.")
 for _a in ("sch-port", "sch-offsheet", "sch-sheet-symbol", "sch-sheet-entry", "sch-bus", "sch-bus-entry", "sch-noerc", "sch-text", "sch-textframe", "sch-frame",
