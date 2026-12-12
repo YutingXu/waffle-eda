@@ -143,6 +143,12 @@ const run = async () => {
   assert.equal(p.documents[1].stackup.layers.filter(WaffleStackup.isCopper).length, 4);
   Waffle.validate(JSON.parse(JSON.stringify(p)));
   W.choose("fab", ""); assert.equal(P.get("start.fabPreset"), undefined, "Generic removes the preference");
+  // New-sheet preferences reach the template's sheet (templates.js base()).
+  const g = await WaffleTemplates.build("blank", {name: "G", prefs: {"schematic.grid": 2.54, "schematic.visibleGrid": 5.08, "schematic.visibleGridStyle": "dots",
+    "schematic.electricalGrid": 2.032, "schematic.electricalGridOn": false, "schematic.hopOvers": true}});
+  const gs = g.documents.find(d => d.kind === "schematic");
+  assert.deepEqual([gs.grid, gs.visibleGrid, gs.visibleGridStyle, gs.electricalGrid, gs.electricalGridOn, gs.hopOvers], [2.54, 5.08, "dots", 2.032, false, true]);
+  Waffle.validate(JSON.parse(JSON.stringify(g)));
   console.log("SHIM-OK welcome");
 };
 run().catch(e => console.log("SHIM-FAIL " + e.message + "\n" + e.stack));

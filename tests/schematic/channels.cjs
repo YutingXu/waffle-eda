@@ -486,8 +486,10 @@ function makeChannelFixture() {
   const masterFrame = sch.items.find(i => i.id === group.channels[0].frameId);
   assert.ok(Math.abs(group.channels[1].dx - (ch2Frame.x - masterFrame.x)) < 1e-9 && Math.abs(group.channels[1].dx / sch.grid - Math.round(group.channels[1].dx / sch.grid)) > 1e-3, "snap-off sheet keeps the dragged channel offset");
   delete sch.snapGridOn;
-  moveChannel(-1);
-  assert.ok(Math.abs(group.channels[1].dx / sch.grid - Math.round(group.channels[1].dx / sch.grid)) < 1e-6, "snap-on sheet records the offset on its grid");
+  moveChannel(0.3);
+  const raw = ch2Frame.x - masterFrame.x;
+  assert.ok(Math.abs(raw / sch.grid - Math.round(raw / sch.grid)) > 1e-3, "the frame was dropped off the grid");
+  assert.ok(Math.abs(group.channels[1].dx - A.snap(raw, sch.grid)) < 1e-9, "snap-on sheet rounds the recorded offset to its grid");
 
   assert.equal(C.relayoutGroup(sch, group.id, {layout: "grid"}), true);
   assert.equal(group.columns, 2, "switching row -> grid resets columns cleanly");
