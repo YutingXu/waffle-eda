@@ -688,7 +688,7 @@ globalThis.WaffleSchPlace = (() => {
       mirrorItems(doc(),defs(),selection,axis,drag.anchor,touched,{avoidPinShorts:true});
       invalidateViews(doc());
       drag.lastDelta = null;
-      drag.translation = makeTranslation(drag.frameOnly);
+      drag.translation = makeTranslation(drag.frameOnly, drag.detach);
       if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],doc().grid)-v));
       invalidateViews(doc());
       info("Mirrored " + word + ".");

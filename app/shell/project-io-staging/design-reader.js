@@ -242,6 +242,21 @@ globalThis.WaffleDesignReader = (() => {
       await host.prepareWorkbench?.(plan.after,{starterView:false});
       work.check();
       if (!current()) throw Error("The project changed. Open the files again.");
+      const provFields = new Map();
+      for (const f of read.provenance?.fields || []) if (f.type === "document") provFields.set(f.id, f.values);
+      const preSource = d => { const raw = provFields.get(d.id); return raw ? Object.assign(Object.create(d), raw) : d; };
+      const ruleBoards = replacing ? plan.after.documents.filter(d => d.kind === "pcb" && preSource(d).sourceRules?.length) : [];
+      let preRules = null;
+      if (ruleBoards.length) {
+        try {
+          const rules = await WaffleLazy.need("WaffleImportRules");
+          preRules = await rules.applyPreAdopt?.(plan.after, ruleBoards.map(d => d.id), preSource);
+        } catch (error) {
+          if (work.cancelled || error?.name === "AbortError") throw error;
+          host.info("Imported design. Source rules could not be opened. " + error.message);
+        }
+        work.check();
+      }
       const imported = replacing && format?.group === "design"
         ? await prepareImported({read,reports,plan,format,names,signal:work.signal}) : null;
       work.check();
@@ -265,7 +280,11 @@ globalThis.WaffleDesignReader = (() => {
       } finally { if (replacing) fitOpened(); bar?.end(); }
       host.info((replacing ? "Imported " : "Added ") + names.join(", "));
       const boards = read.model.documents.filter(d => d.kind === "pcb" && reports.sourceDocument(d).sourceRules?.length);
-      if (boards.length) try {
+      if (preRules) try {
+        const rules = await WaffleLazy.need("WaffleImportRules");
+        if (reports.recent(preRules.done[0].doc.id) === entry) await rules.notifyUsed?.(host, preRules);
+      } catch (error) { host.info("Imported design. Source rules could not be opened. " + error.message); }
+      else if (boards.length) try {
         const rules = await WaffleLazy.need("WaffleImportRules");
         if (reports.recent(boards[0].id) === entry) await rules.offer(host, boards.map(d => d.id));
       } catch (error) { host.info("Imported design. Source rules could not be opened. " + error.message); }

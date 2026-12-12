@@ -203,13 +203,14 @@ private final class ProbeTouchEvent: NSEvent {
                        down: a["down"] as? Bool != false, up: a["up"] as? Bool != false)
             return true
         case "subtypePath":
-            // A left drag whose AppKit events carry an NSEvent subtype (0 mouse, 1 tablet point, 3 touch), as a
-            // touchscreen digitiser driver delivers them. Built through CGEvent so the subtype is the real field.
+            // A left drag whose AppKit events carry an NSEvent subtype (0 mouse, 1 tablet point, 3 trackpad/Magic Mouse touch).
+            // Built through CGEvent so the subtype is the real field.
             let pts = (a["points"] as? [[NSNumber]] ?? []).map { point($0[0].doubleValue, $0[1].doubleValue) }
             // touchDisplay: as on a Mac with a touch display, where a finger's emulated mouse has no button down.
-            EditorWebView.assumeTouchDisplay = a["touchDisplay"] as? Bool == true
+            let prevTouchDisplay = EditorWebView.assumeTouchDisplay
+            EditorWebView.assumeTouchDisplay = a["touchDisplay"] as? Bool ?? false
+            defer { EditorWebView.assumeTouchDisplay = prevTouchDisplay }
             await subtypePath(pts, subtype: Int64(num("subtype")), ms: num("ms") > 0 ? num("ms") : 8, hold: num("hold"))
-            EditorWebView.assumeTouchDisplay = false
             return true
         case "directTouches":
             // Fingers on a touch display: frames of [[finger, x, y], ...] (page px), each finger beginning in the
@@ -253,7 +254,9 @@ private final class ProbeTouchEvent: NSEvent {
                 held.append(e)
             }
             web.fingers.reset()
+            let prevTouchDisplay = EditorWebView.assumeTouchDisplay
             EditorWebView.assumeTouchDisplay = emulate
+            defer { EditorWebView.assumeTouchDisplay = prevTouchDisplay; web.fingers.reset() }
             for (n, frame) in frames.enumerated() {
                 let present = Set(frame.map { $0.0 })
                 var began: [NSTouch] = [], moved: [NSTouch] = []
@@ -284,8 +287,6 @@ private final class ProbeTouchEvent: NSEvent {
             let decision = web.fingers.decision
             if decision == "declined" { for e in held { deliver(e); await h.pause(ms / 1000) } }
             await h.pause(0.05)
-            EditorWebView.assumeTouchDisplay = false
-            web.fingers.reset()
             return ["decision": decision, "held": held.count]
         case "inputDiagnostics": return (web as? EditorWebView)?.inputLog.inspect(a["operation"] as? String ?? "read") ?? [:]
         case "hitView":
@@ -481,6 +482,9 @@ private final class ProbeTouchEvent: NSEvent {
         }
     }
     func mouse(_ x: Double, _ y: Double, button: String, mods: [String], kind: String, clicks: Int) async {
+        let prevTouchDisplay = EditorWebView.assumeTouchDisplay
+        EditorWebView.assumeTouchDisplay = false
+        defer { EditorWebView.assumeTouchDisplay = prevTouchDisplay }
         let p = point(x, y), f = flags(mods)
         let (down, up, drag): (NSEvent.EventType, NSEvent.EventType, NSEvent.EventType) =
             button == "right" ? (.rightMouseDown, .rightMouseUp, .rightMouseDragged) : (.leftMouseDown, .leftMouseUp, .leftMouseDragged)
@@ -498,6 +502,9 @@ private final class ProbeTouchEvent: NSEvent {
         await h.pause(0.08)
     }
     func path(_ pts: [NSPoint], right: Bool, ms: Double, down: Bool, up: Bool) async {
+        let prevTouchDisplay = EditorWebView.assumeTouchDisplay
+        EditorWebView.assumeTouchDisplay = false
+        defer { EditorWebView.assumeTouchDisplay = prevTouchDisplay }
         guard let first = pts.first, let last = pts.last else { return }
         func ev(_ t: NSEvent.EventType, _ at: NSPoint) -> NSEvent? {
             eventNumber += 1

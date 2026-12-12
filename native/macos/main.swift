@@ -129,6 +129,7 @@ final class DirectTouchRecognizer: NSGestureRecognizer, NSGestureRecognizerDeleg
             web?.inputLog.note("WebKit touch recognizers")
         } else {
             route = .system; state = .failed
+            web?.evaluateJavaScript("document.documentElement.dataset.pointer='touch'", completionHandler: nil)
         }
     }
     override func reset() {
@@ -314,14 +315,15 @@ final class EditorWebView: WKWebView {
     // whether the first contact starts on a design canvas (editor.js __waffleDirectTouch). If it does, the
     // contacts go to the page as touch pointers and AppKit's emulated mouse events are dropped. Otherwise the
     // recognizer fails and AppKit delivers the emulated mouse events to WebKit, so chrome stays tappable.
-    // A digitiser that only sends a mouse stream (NSEvent subtype .touch, or a touch-display mouse stream with
-    // no physical button down) takes the same route as contact 0. A real mouse, trackpad or pen never does.
+    // A touch display's emulated mouse stream (subtype .mouseEvent with no physical button down) takes the same route
+    // as contact 0. NSEvent subtype .touch (NX_SUBTYPE_MOUSE_TOUCH) comes from Apple trackpads and Magic Mouse, so it
+    // stays a mouse even when a touch display is present.
     private enum TouchRoute { case deciding([NSEvent]), page, system }
     private var touchRoute: TouchRoute?
     private var swallowing = false // an emulated mouse stream for fingers the page already owns
     let fingers = DirectTouchRecognizer()
-    /// Harness only: treat this Mac's screens as touch displays.
-    static var assumeTouchDisplay = false
+    /// Harness only: override whether this Mac's screens report touch display support (nil = use system).
+    static var assumeTouchDisplay: Bool? = nil
     /// Harness only: hand mouse events straight to WebKit, as macOS 27 WebKit's own touch recognizers do.
     static var harnessMouseThrough = false
 
@@ -333,15 +335,15 @@ final class EditorWebView: WKWebView {
     }
     private func local(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
     var touchDisplay: Bool {
-        if Self.assumeTouchDisplay { return true }
+        if let assumed = Self.assumeTouchDisplay { return assumed }
         guard #available(macOS 27, *) else { return false }
         return !(window?.screen?.touchCapabilities ?? []).isEmpty
     }
     /// Where a left-button mouse event came from: "touch" when a finger made it, nil for a mouse, trackpad or pen.
     private func touchOrigin(_ event: NSEvent) -> String? {
-        if event.subtype == .touch { return "touch (mouse subtype)" }
-        // A touch never registers in pressedMouseButtons; a quick real click whose mouse-up is already
-        // queued stays a mouse.
+        // NSEvent subtype .touch (NX_SUBTYPE_MOUSE_TOUCH) comes from Apple trackpads (tap-to-click / Force Touch)
+        // and Magic Mouse, not a touchscreen. On a touch display, a finger's emulated mouse uses subtype
+        // .mouseEvent, never registers in pressedMouseButtons, and does not have mouse-up already queued.
         guard event.type == .leftMouseDown, event.subtype == .mouseEvent, touchDisplay, NSEvent.pressedMouseButtons & 1 == 0,
               window?.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) == nil else { return nil }
         return "touch (emulated mouse)"
@@ -402,11 +404,10 @@ final class EditorWebView: WKWebView {
         inputLog.mouse(event, touchRoute == nil ? nil : "touch", streamRoute)
         touchRoute == nil ? super.mouseUp(with: event) : touchMouse(event)
     }
-    // A finger never hovers: a touchscreen move without a press would show hover cards and outlines.
+    // Trackpads and Magic Mouse can emit subtype .touch on mouseMoved; always forward hover to WebKit.
     override func mouseMoved(with event: NSEvent) {
-        let finger = event.subtype == .touch
-        inputLog.mouse(event, finger ? "touch (mouse subtype)" : nil, finger ? "dropped: a finger never hovers" : "WebKit")
-        if !finger { super.mouseMoved(with: event) }
+        inputLog.mouse(event, nil, "WebKit")
+        super.mouseMoved(with: event)
     }
     override func rightMouseDown(with event: NSEvent) { inputLog.mouse(event, nil, "WebKit"); super.rightMouseDown(with: event) }
     override func otherMouseDown(with event: NSEvent) { inputLog.mouse(event, nil, "WebKit"); super.otherMouseDown(with: event) }

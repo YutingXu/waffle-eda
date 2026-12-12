@@ -301,10 +301,13 @@ globalThis.WaffleTouchPrecision = (() => {
     document.addEventListener("focusout", e => { if (field === e.target) unwatch(); });
     document.addEventListener("pointerdown", e => {
       if (e.pointerType === "touch") root.classList.add("touch-controls");
-      else if (e.pointerType === "mouse") root.classList.remove("touch-controls");
+      else root.classList.remove("touch-controls");
       // A mouse or pen, or a finger outside the canvas the bar serves, ends touch editing there.
       const elsewhere = e.pointerType !== "touch" || !(owner && container(owner)?.contains(e.target));
       if (bar && elsewhere && !bar.contains(e.target)) dismiss();
+    }, true);
+    document.addEventListener("pointermove", e => {
+      if (e.pointerType !== "touch" && !e.buttons && (e.movementX || e.movementY)) root.classList.remove("touch-controls");
     }, true);
     document.addEventListener("keydown", e => {
       if (e.key === "Escape" && bar && !bar.hidden) { locked = false; dismiss(); }

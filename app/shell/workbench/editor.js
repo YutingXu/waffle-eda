@@ -1010,18 +1010,28 @@
     if(pruned)return [{doc:d,items:t},...pruned,...(library?[{library}]:[])];
     return {doc:d,items:t,library};
   }
-  function schWireFinish(d,items,allowSplit=false){
+  function schWireFinish(d,items,allowSplit=false,beforePolys=[]){
     const W=globalThis.WaffleWireEdit,out=[];if(pcb()||!W)return out;
     const ws=items.filter(x=>x.kind==="wire");
-    if(ws.length&&W.autoJunctions)out.push(...W.autoJunctions(d,ws));
-    if(allowSplit&&items.length===1&&items[0].kind==="part"&&W.splitForPart){const sp=W.splitForPart(d,defs,items[0],{query:b=>view.query(d,defs,b)});if(sp.changed)out.push(...sp.touched);}
+    const parts=items.filter(x=>x.kind==="part");
+    if(allowSplit&&parts.length===1&&items.every(x=>x===parts[0]||x.kind==="wire"||x.kind==="junction")&&W.splitForPart){
+      const sp=W.splitForPart(d,defs,parts[0],{exclude:new Set(ws)});
+      if(sp.changed)out.push(...sp.touched);
+    }
+    const postWs=[...ws,...out.filter(x=>x.kind==="wire")];
+    if(postWs.length&&W.autoJunctions)out.push(...W.autoJunctions(d,postWs));
+    if((postWs.length||beforePolys.length)&&W.pruneJunctions)out.push(...W.pruneJunctions(d,defs,postWs,beforePolys));
     return out;
   }
   // A part transform reports its attached wires as well as the part; following designators may move neighbours.
   function editTransform(item,props,follow=false,ghost=false){
     const d=doc();let moved=[],library=false;
-    edit(()=>{moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
-      moved.push(...schWireFinish(d,moved));
+    edit(()=>{
+      const beforePolys=pcb()?[]:d.items.filter(i=>i.kind==="wire"&&i.points?.length>=2).map(w=>[w,w.points.map(p=>p.slice())]);
+      moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
+      const movedSet=new Set(moved);
+      const touchedPolys=beforePolys.filter(([w])=>movedSet.has(w)).map(([,pts])=>pts);
+      moved.push(...schWireFinish(d,moved,true,touchedPolys));
       if(follow)moved.push(...followDesignators([item.id]));
       if(ghost)library=pcbEdit?.commitGhost(item)||false;
     },undefined,()=>[{doc:d,items:moved,library}]);
@@ -1304,7 +1314,7 @@
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     const items=selectedItems();
-    let moved=[];edit(()=>{const t=makeTranslation(false,false,items);t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=pcb()?[]:t.affected.filter(i=>i.kind==="wire"&&i.points?.length>=2).map(w=>w.points.map(p=>p.slice()));t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,true,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -2438,6 +2448,7 @@
           const detach=drag.detach ?? (!pcb() && (e.ctrlKey||e.metaKey) && !globalThis.WaffleSchObjects?.isFrame(drag.item));
           drag.detach=detach;
           drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach);drag.alt=!!e.altKey;
+          if(!pcb())drag.beforePolys=drag.translation.affected.filter(i=>i.kind==="wire"&&i.points?.length>=2).map(w=>w.points.map(p=>p.slice()));
           attachReroute(drag,true);
           // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
           if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
@@ -2586,10 +2597,14 @@
         if(d.resize?.finish?.())invalidateViews(doc());
         if(!pcb()){
           const sd=doc();
-          if(d.segment)schAuto.push(...schWireFinish(sd,[d.item,...(d.segment.followers||[]).map(f=>f.wire)]));
-          else if(d.translation){
+          if(d.segment){
+            const origPolys=[d.originalPoints,...(d.segment.followers||[]).map(f=>f.original)].filter(pts=>pts?.length>=2);
+            schAuto.push(...schWireFinish(sd,[d.item,...(d.segment.followers||[]).map(f=>f.wire)],false,origPolys));
+          }else if(d.resize?.affected?.length){
+            schAuto.push(...schWireFinish(sd,d.resize.affected));
+          }else if(d.translation){
             if(d.translation.finish())invalidateViews(sd);
-            schAuto.push(...schWireFinish(sd,d.translation.affected,true));
+            schAuto.push(...schWireFinish(sd,d.translation.affected,true,d.beforePolys||[]));
           }
           if(schAuto.length)invalidateViews(sd);
         }else if(!d.segment&&d.translation){

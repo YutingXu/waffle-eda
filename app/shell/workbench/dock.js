@@ -478,7 +478,7 @@ globalThis.WaffleDock = (() => {
         const t = el("button", "dock-tab ui-tab"); t.type = "button"; t.setAttribute("role", "tab"); t.dataset.dockTab = p.id; t.id = "dock-tab-" + slug(p.id);
         t.setAttribute("aria-controls", p.el.id);
         w.append(t); globalThis.WaffleWorkbench?.wholePixels(t); // the × and the next tab follow on whole pixels
-        t.setAttribute("aria-keyshortcuts", "Delete");
+        t.setAttribute("aria-keyshortcuts", "Delete Backspace");
         const x = el("button", "dock-tab-close ui-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph", "×"); x.type = "button"; x.dataset.hover = "ink"; x.tabIndex = -1; x.dataset.dockClose = p.id; x.title = "Close " + title(p); x.setAttribute("aria-label", "Close " + title(p)); w.append(x);
         strip.insertBefore(w, strip.children[i + 1] || null);
       }
@@ -1580,7 +1580,7 @@ globalThis.WaffleDock = (() => {
     const strip = t.closest(".dock-tabs"), list = [...strip.querySelectorAll("[data-dock-tab]")], at = list.indexOf(t);
     const go = {ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: list.length - 1}[e.key];
     if (go != null) {e.preventDefault(); e.stopPropagation(); const n = list[(go + list.length) % list.length]; L = activate(L, n.dataset.dockTab); render(); save(); D.getElementById(n.id)?.focus(); return;}
-    if (e.key === "Delete") {e.preventDefault(); e.stopPropagation(); closePanel(t.dataset.dockTab);}
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "Delete" || e.key === "Backspace")) {e.preventDefault(); e.stopPropagation(); closePanel(t.dataset.dockTab);}
     else if (e.key === "Enter" || e.key === " ") {e.preventDefault(); e.stopPropagation(); focusPanel(reg.get(t.dataset.dockTab));}
   }
   // F6 inside panels whose own key handlers stop propagation (search boxes, grids).

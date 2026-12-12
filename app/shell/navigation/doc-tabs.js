@@ -63,22 +63,24 @@ globalThis.WaffleDocTabs = (() => {
     else clearTimeout(pending);
     pending = 0; pendingIdle = false;
   }
-  function capture(gen = captureGen) {
+  function capture(gen = captureGen, freshImport = false) {
     pending = 0; pendingIdle = false;
     if (gen !== captureGen) return;
-    if (!host || host.folderProject?.() || host.isDirty?.()) {
-      if (baseFor !== host?.project?.()) { base = null; baseFor = null; }
+    const p = host?.project?.();
+    const allowImport = freshImport && !!p && !bases.has(p) && !!host.importSession?.();
+    if (!host || host.folderProject?.() || (host.isDirty?.() && !allowImport)) {
+      if (baseFor !== p) { base = null; baseFor = null; }
       return;
     }
-    const p = host.project(), J = U();
+    const J = U();
     if (!J?.savedMark) {
       // The journal loads with the tabs (editor-demand.js); the moment is taken when it is there.
-      globalThis.WaffleLazy?.need?.("WaffleUndoStore").then(() => { if (gen === captureGen && !pending) capture(gen); }, () => {});
+      globalThis.WaffleLazy?.need?.("WaffleUndoStore").then(() => { if (gen === captureGen && !pending) capture(gen, allowImport); }, () => {});
       return;
     }
     // (the journal records the open project; one it does not record yet starts with this state)
     const r = J.root?.();
-    const mark = r == null || r === p ? J.savedMark(p) : null;
+    const mark = (allowImport || r == null || r === p) ? J.savedMark(p) : null;
     base = mark ? {mark} : null; baseFor = base ? p : null;
     if (base) bases.set(p, base);
   }
@@ -229,6 +231,7 @@ globalThis.WaffleDocTabs = (() => {
     host = h;
     h.on?.("dirty", v => { captureGen++; cancelCapture(); if (!v) later(); });
     h.on?.("replace", () => { captureGen++; cancelCapture(); const p = h.project(); base = bases.get(p) || null; baseFor = base ? p : null; if (!base && !h.isDirty?.()) later(); });
+    h.on?.("import-session", () => { const p = h.project(); if (!base && p && !bases.has(p) && h.importSession?.()) { captureGen++; cancelCapture(); capture(captureGen, true); } });
     capture();
   }
   if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach);

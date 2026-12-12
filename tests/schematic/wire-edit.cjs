@@ -93,6 +93,67 @@ const start=[0,0],finish=[12,0],tap=[4,0];
     assert.equal(nets().get(h.id),nets().get(v.id),"a junction picked near a crossing joins the two wires");
   }
 }
+{
+  // Collinear wire overlap (e.g. a stretched drop overlapping a horizontal bus end, or landing its L-corner
+  // right on that end, or 3 collinear arms meeting at a vertex) must not place a junction; real T/L-joins still do.
+  const horiz=wire("horiz",[0,0],[7,0]),stretched=wire("stretched",[4,0],[9,0],[9,4]);
+  const s=doc(horiz,stretched,{id:"j0",kind:"junction",x:4,y:0});
+  assert.deepEqual(W.autoJunctions(s,[stretched],{force:true}),[],"collinear wire end overlap does not add a spurious junction");
+  const atEnd=wire("atEnd",[4,0],[7,0],[7,4]);
+  const sEnd=doc(horiz,atEnd,{id:"j1",kind:"junction",x:4,y:0});
+  assert.deepEqual(W.autoJunctions(sEnd,[atEnd],{force:true}),[],"L-corner landing on collinear wire endpoint has only 2 distinct directions");
+  const c1=wire("c1",[0,10],[10,10]),c2=wire("c2",[10,10],[20,10]),c3=wire("c3",[4,10],[10,10]);
+  assert.deepEqual(W.autoJunctions(doc(c1,c2,c3),[c3],{force:true}),[],"3 collinear wire arms at a vertex do not add a junction");
+  const corner=wire("corner",[0,0],[7,0],[7,4]),bus=wire("bus",[0,0],[10,0]);
+  const placed=W.autoJunctions(doc(bus,corner),[corner],{force:true});
+  assert.deepEqual(placed.map(j=>[j.x,j.y]),[[7,0]],"non-collinear L-corner on a wire interior still gets a junction");
+  const dBus=wire("dBus",[0,0],[10,10]),dTap=wire("dTap",[5,5],[8,2]),dCol=wire("dCol",[2,2],[6,6]);
+  assert.deepEqual(W.autoJunctions(doc(dBus,dTap),[dTap],{force:true}).map(j=>[j.x,j.y]),[[5,5]],"45-degree T-join gets a junction");
+  assert.deepEqual(W.autoJunctions(doc(dBus,dCol),[dCol],{force:true}),[],"45-degree collinear overlap does not add a junction");
+
+  // Endpoint drag back onto its adjacent segment collapses the foldback when unanchored (and avoids [p,p]).
+  const mf=wire("mf",[0,0],[10,0]),md=doc(mf);
+  let mg=W.begin(md,mf,defs,[10,0],null,{tolerance:.2});mf.points=mg.pointsAt([12,4],1);
+  mg=W.begin(md,mf,defs,[12,4],null,{tolerance:.2});mf.points=mg.pointsAt([10,0],1);
+  assert.deepEqual(mf.points,[[0,0],[10,0]],"moveEnd collapses unanchored collinear foldbacks");
+  const ml=wire("ml",[0,0],[10,0],[10,4]),mld=doc(ml);
+  const mlg=W.begin(mld,ml,defs,[10,4],null,{tolerance:.2});
+  assert.deepEqual(mlg.pointsAt([0,0],1),[[0,0],[10,0],[10,4]],"moveEnd never collapses a 3-point L-wire to a zero-length wire");
+
+  // splitForPart must not short via copied wire.net, bare perpendicular crossing, or duplicate wires.
+  const rDefs=new Map([["R2",{symbol:{pins:[{number:"1",name:"1",x:-2,y:0},{number:"2",name:"2",x:2,y:0}]}}]]);
+  const rPart=(x,y)=>({id:"R1",kind:"part",def:"R2",x,y,ref:"R1"});
+  {
+    const wNet={id:"wn",kind:"wire",points:[[0,0],[10,0]],net:"SIG"},r=rPart(5,0),d=doc(wNet,r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,true);
+    const byPin=A.connectivity(d,rDefs).byPin;
+    assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"splitting a wire with explicit wire.net must not short both pins");
+  }
+  {
+    const wMain=wire("wm",[0,0],[10,0]),wCross=wire("wc",[5,-4],[5,4]),r=rPart(5,0),d=doc(wMain,wCross,r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,true);
+    const byPin=A.connectivity(d,rDefs).byPin;
+    assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"bare perpendicular crossing under body must not block splitForPart");
+  }
+  {
+    const w1=wire("dup1",[0,0],[10,0]),w2=wire("dup2",[0,0],[10,0]),r=rPart(5,0),d=doc(w1,w2,r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,true);
+    const byPin=A.connectivity(d,rDefs).byPin;
+    assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"duplicate overlapping wires are all split");
+  }
+
+  // pruneJunctions cleans orphaned auto-placed junctions on touched paths while keeping imported, off-path, and 3+ ray dots.
+  {
+    const bus2=wire("b2",[0,0],[10,0]),leg=wire("l2",[4,0],[4,4]);
+    const jKeep={id:"jk",kind:"junction",x:4,y:0},jOrphan={id:"jo",kind:"junction",x:6,y:0};
+    const jImported={id:"ji",kind:"junction",x:8,y:0,schSource:{record:9}};
+    const jOffPath={id:"joff",kind:"junction",x:6,y:2};
+    const d=doc(bus2,leg,jKeep,jOrphan,jImported,jOffPath);
+    const pruned=W.pruneJunctions(d,rDefs,[leg],[[[4,0],[9,0],[9,4]]]);
+    assert.deepEqual(pruned.map(j=>j.id),["jo"],"only orphaned non-imported <3-ray junctions on touched paths are pruned");
+    assert.deepEqual(d.items.filter(i=>i.kind==="junction").map(j=>j.id),["jk","ji","joff"]);
+  }
+}
 const flag=process.argv.indexOf("--fixtures");
 if(flag>=0){
   globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");

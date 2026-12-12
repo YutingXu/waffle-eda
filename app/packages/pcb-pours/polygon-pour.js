@@ -9417,7 +9417,8 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // A first board inspection can finish importing stored copper after the project opened.
   // Include those derived fields in the next checkpoint, even if the user edits a different sheet.
-  function noteAdoption(doc,hint){
+  function noteAdoption(doc,hint,liveHost){
+    if(liveHost?.derive){liveHost.derive(()=>{},{source:"pours",touched:hint||hintFor(doc)});return;}
     const undo=globalThis.WaffleUndoStore,project=undo?.root?.();
     if(project?.documents?.includes(doc))undo.touch(project,hint);
   }
@@ -9435,7 +9436,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!options.detached&&!doc.pcbDrawing.sourceFill){
       stateMemo=null;pageSigning=null;
       if(live.cache?.doc===doc)live.cache=null;
-      noteAdoption(doc,mode!=="pour"&&!repair?hintFor(doc):undefined);
+      noteAdoption(doc,mode!=="pour"&&!repair?hintFor(doc):undefined,options.liveHost);
     }
     return changed;
   }
@@ -10281,9 +10282,10 @@ globalThis.WafflePolygonPour=(()=>{
     const H=live.host;if(!H||!liveEnabled()||!stillHere(H,doc))return;
     if(live.running){live.again=true;return;}
     if(!doc||doc.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon"))return;
-    const defs=H.defs(),project=H.project?.(),rev=H.revision(),t0=now();let main=0,steps=0;const slices=[];
+    const defs=H.defs(),project=H.project?.(),t0=now();let main=0,steps=0;const slices=[];
     // (Copper that stands as stale does not match its board: there is nothing to adopt, and the board is not signed to find that out.)
-    if(sourceMode(doc)&&sourceMode(doc)!=="fill"&&inspectCopper(doc,defs,{project},"stale")!==true)adopt(doc,defs,{project},false);
+    if(sourceMode(doc)&&sourceMode(doc)!=="fill"&&inspectCopper(doc,defs,{project},"stale")!==true)adopt(doc,defs,{project,liveHost:H},false);
+    const rev=H.revision();
     const timed=(fn,what="step")=>{const t=now();try{return fn();}finally{const d=now()-t;main+=d;steps=Math.max(steps,d);slices.push([what,+d.toFixed(2)]);}};
     // Every main-thread step runs in its own idle slice and the job is dropped as soon as the
     // board changes (cancellable). The canvas keeps showing the last good copper meanwhile
@@ -10498,7 +10500,7 @@ globalThis.WafflePolygonPour=(()=>{
   // back until source links have been indexed, without adopting in a read.
   let sourcePreparation=new WeakMap();
   function prepareLiveCopper(doc,defs){
-    const H=live.host,project=H?.project?.(),revision=H?.revision?.();
+    const H=live.host,project=H?.project?.();let revision=H?.revision?.();
     if(H?.doc?.()!==doc||H.drag?.()?.before||!globalThis.WaffleLazy?.need)return null;
     const options={project}, dependency=ruleDependency(doc,options), source=sourceMode(doc);
     if(!dependency&&!source&&!folderPourDependencies(H,doc,project))return null;
@@ -10510,7 +10512,7 @@ globalThis.WafflePolygonPour=(()=>{
       await queryReady(doc,options);
       if(!still())return;
       if(folderPourDependencies(H,doc,project)){waitForFolder(H,doc,project);return;}
-      if(sourceMode(doc)!=="fill")adopt(doc,H.defs?.()||defs,options,false);
+      if(sourceMode(doc)!=="fill"&&adopt(doc,H.defs?.()||defs,{...options,liveHost:H},false)){revision=H.revision();preparation.revision=revision;}
       schedule();
     }).catch(error=>globalThis.WaffleDiagnostics?.failed?.(error)).finally(()=>{
       preparation.promise=null;
