@@ -1,7 +1,7 @@
 "use strict";
 // Canvas cursor ownership (#361) through the real WaffleNavHost: slot layers (gesture > mode > hover > tool),
-// Pan, Space held, a pcb-draw handle hover in Select, a panel rail hover and drag, Lasso, Review Annotate,
-// split-view panes, and the "tool" event on every tool change.
+// Pan, Space held, a pcb-draw handle hover in Select, a meander grip, a panel rail hover and drag, Lasso, Review Annotate,
+// a same-project refresh, split-view panes, and the "tool" event on every tool change.
 // Run: node tests/editor/browser-cursor-ownership.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -24,6 +24,11 @@ const go = (page, kind) => page.evaluate(async k => {
   if (h.doc().id !== d.id) await h.selectDocument(d.id);
 }, kind);
 const tool = (page, t) => page.evaluate(t => WaffleNavHost.setTool(t), t);
+// The refresh a workspace window's mirror makes after every edit (project-window-client.js).
+const mirror = page => page.evaluate(async () => {
+  const h = WaffleNavHost;
+  if (!await h.replaceProject(structuredClone(h.project()), {force: true, dirty: false, workspaceMirror: true, document: h.currentId()})) throw Error("mirror refresh refused");
+});
 
 async function slots(page) {
   await go(page, "pcb");
@@ -40,17 +45,16 @@ async function slots(page) {
     h.clearCursor("test-gesture"); out.push(c());
     h.clearCursor("test-mode"); out.push(c());
     h.clearCursor("test-hover"); out.push(c());
-    // The Pan tool shows through a mode slot; a gesture still wins over it.
-    h.setCursor("test-mode", "help", {layer: "mode"});
-    h.setTool("pan"); out.push(c());
+    // The Pan tool shows through a hover slot, not through a mode (a Lasso started under Pan) or a gesture.
+    h.setTool("pan"); h.setCursor("test-hover", "move"); out.push(c());
+    h.setCursor("test-mode", "help", {layer: "mode"}); out.push(c());
     h.setCursor("test-gesture", "grabbing", {layer: "gesture"}); out.push(c());
-    h.clearCursor("test-gesture");
-    h.setTool("select"); out.push(c());
-    h.clearCursor("test-mode"); out.push(c());
+    h.clearCursor("test-gesture"); h.clearCursor("test-mode"); out.push(c());
+    h.clearCursor("test-hover"); h.setTool("select"); out.push(c());
     return out;
   });
   assert.deepEqual(r, ["default", "crosshair", "move", "copy", "move", "help", "grabbing", "help", "move", "default",
-    PAN, "grabbing", "help", "default"], "slot layers: gesture > mode > hover > tool, the latest of a layer first");
+    PAN, "help", "grabbing", PAN, "default"], "slot layers: gesture > mode > hover > tool, the latest of a layer first");
 }
 
 async function panAndSpace(page) {
@@ -72,8 +76,15 @@ async function panAndSpace(page) {
   assert.equal(await cursor(page), "move", "Space held keeps the hover cursor");
   await page.keyboard.up("Space");
   assert.equal(await cursor(page), "move", "the hover cursor is still there after Space");
-  await page.evaluate(() => WaffleNavHost.clearCursor("test-hover"));
-  assert.equal(await cursor(page), "default");
+  // A right press keeps the hover until it moves into a pan.
+  await page.mouse.move(x, y);
+  await page.evaluate(() => WaffleNavHost.setCursor("test-hover", "move"));
+  await page.mouse.down({button: "right"});
+  assert.equal(await cursor(page), "move", "a right press that has not moved keeps the hover cursor");
+  await page.mouse.move(x + 40, y + 20, {steps: 4});
+  assert.equal(await cursor(page), PANNING, "a right drag pans");
+  await page.mouse.up({button: "right"});
+  assert.equal(await cursor(page), "default", "the pan ended the hover");
 }
 
 async function pcbDrawHandles(page) {
@@ -94,6 +105,10 @@ async function pcbDrawHandles(page) {
   assert.equal(await cursor(page), "copy", "an edge midpoint handle shows copy");
   await page.mouse.move(...inside, {steps: 3});
   assert.equal(await cursor(page), "default", "off the handles the Select cursor returns");
+  await page.mouse.move(...vertex, {steps: 3});
+  assert.equal(await cursor(page), "move");
+  await page.mouse.move(5, 5);
+  assert.equal(await cursor(page), "default", "a hover cursor ends when the pointer leaves the canvas");
   // Annotate's mode cursor outranks the handle hover under it; the hover shows again once Annotate ends.
   await page.evaluate(() => WaffleLazy.need("WaffleReviewAnnotate"));
   await page.evaluate(() => WaffleReviewAnnotate.toggle(true));
@@ -103,6 +118,16 @@ async function pcbDrawHandles(page) {
   await page.evaluate(() => WaffleReviewAnnotate.toggle(false));
   assert.equal(await cursor(page), "move", "the handle hover under it shows again");
   await page.mouse.move(...inside, {steps: 3});
+  // A vertex drag that loses its pointer capture ends, and its cursor with it.
+  const before = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items.find(i => i.id === "cursor-poly").points));
+  await page.mouse.move(...vertex, {steps: 3});
+  await page.mouse.down();
+  await page.mouse.move(vertex[0] + 6, vertex[1] + 6, {steps: 3});
+  assert.ok(await page.evaluate(() => { const c = WaffleNavHost.canvas(), id = [0, 1, 2].find(n => c.hasPointerCapture(n)); if (id !== undefined) c.releasePointerCapture(id); return id !== undefined; }), "the vertex drag holds the pointer");
+  await page.mouse.move(...inside, {steps: 3});
+  assert.equal(await cursor(page), "default", "a lost pointer capture ends the vertex drag and its cursor");
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items.find(i => i.id === "cursor-poly").points)), before, "a lost pointer capture cancels the vertex drag");
   // A vertex drag keeps its cursor through Space held mid-drag.
   await page.mouse.move(...vertex, {steps: 3});
   await page.mouse.down();
@@ -142,7 +167,56 @@ async function panelRails(page) {
   assert.ok(await page.evaluate(() => !!WafflePanelUI.state.drag), "the rail drag is still active");
   assert.equal(await cursor(page), resize, "a tool reset leaves the panel drag cursor to its owner");
   await page.mouse.up();
+  // With the Pan tool, or Space held, a press on a rail pans as the cursor says (pcb-draw handles do the same).
+  const panel = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().panel));
+  const camera = () => page.evaluate(() => WaffleNavHost.view().camera().cx);
+  for (const how of ["pan", "space"]) {
+    const params = await panel(), cx = await camera(), from = await screen(page, rail.at);
+    if (how === "pan") await tool(page, "pan");
+    else { await page.evaluate(() => WaffleNavHost.canvas().focus()); await page.keyboard.down("Space"); }
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(from[0] + 30, from[1] + 30, {steps: 4});
+    await page.mouse.up();
+    if (how === "pan") await tool(page, "select"); else await page.keyboard.up("Space");
+    assert.equal(await panel(), params, how + ": a press on a rail does not resize the panel");
+    assert.notEqual(await camera(), cx, how + ": a press on a rail pans");
+  }
+  // A refresh of the same project (a workspace window's mirror) keeps the panel selection.
+  const cell = await page.evaluate(() => { const b = WafflePanelUI.state.G.instances[0].box; return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; });
+  await page.mouse.click(...await screen(page, cell));
+  const sel = await page.evaluate(() => WafflePanelUI.state.sel);
+  assert.ok(sel, "a click picks a panel cell");
+  await mirror(page);
+  assert.equal(await page.evaluate(() => WafflePanelUI.state.sel), sel, "a same-project refresh keeps the panel selection");
   await go(page, "pcb");
+}
+
+// A meander grip drag (WaffleLength stands in with one grip) holds its gesture cursor and gives it back on release.
+async function meanderGrip(page) {
+  await go(page, "pcb");
+  await page.evaluate(async () => {
+    await WaffleLazy.need("WaffleLength");
+    const h = WaffleNavHost, d = h.doc(), real = WaffleLength;
+    window.meanderTest = {real, tuning: d.lengthTuning, armed: false};
+    globalThis.WaffleLength = {...real, meanderItems: () => [],
+      resizeAt: () => window.meanderTest.armed ? {meanderId: "cursor-meander", handle: "amplitude", def: {id: "cursor-meander"}} : null,
+      beginResize: () => ({meanderId: "cursor-meander", move: () => null, commit: () => null, cancel() {}})};
+    d.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "cursor-meander"}]};
+    h.setTool("select"); h.select([d.items[0].id]);
+  });
+  const [x, y] = await paneCentre(page, 0);
+  await page.mouse.move(x, y);
+  await page.evaluate(() => { window.meanderTest.armed = true; });
+  await page.mouse.down();
+  await page.evaluate(() => { window.meanderTest.armed = false; });
+  try {
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.drag()?.kind, WaffleNavHost.canvas().style.cursor]), ["meander-resize", "ns-resize"], "a meander grip press shows its resize cursor");
+    await page.mouse.up();
+    assert.equal(await cursor(page), "default", "the meander resize gives the cursor back on release");
+  } finally {
+    await page.evaluate(() => { const t = window.meanderTest; globalThis.WaffleLength = t.real; WaffleNavHost.doc().lengthTuning = t.tuning; WaffleNavHost.select([]); });
+  }
 }
 
 async function lasso(page) {
@@ -170,6 +244,24 @@ async function annotate(page) {
   await page.evaluate(() => WaffleReviewAnnotate.toggle(true));
   await page.evaluate(() => WaffleReviewAnnotate.toggle(false));
   assert.equal(await cursor(page), "default", "Annotate off gives the cursor back to Select");
+}
+
+// A refresh of the same project (a workspace window's mirror, after every edit there) keeps Annotate, its open
+// composer and a Lasso, with their crosshair.
+async function mirrorRefresh(page) {
+  await go(page, "pcb");
+  await page.evaluate(() => { WaffleReviewAnnotate.toggle(true); WaffleReviewAnnotate.commentOn(null, WaffleNavHost.view().screenToWorld([200, 200])); });
+  const composer = () => page.evaluate(() => [WaffleReviewAnnotate.isOn(), !!WaffleReviewAnnotate.state().locked, !!document.querySelector(".ann-composer:not([hidden])")]);
+  assert.deepEqual(await composer(), [true, true, true], "the composer opens");
+  await mirror(page);
+  assert.deepEqual(await composer(), [true, true, true], "a same-project refresh keeps Annotate and its composer");
+  assert.equal(await cursor(page), "crosshair");
+  await page.evaluate(() => WaffleReviewAnnotate.toggle(false));
+  await page.evaluate(() => WaffleLasso.start());
+  await mirror(page);
+  assert.deepEqual(await page.evaluate(() => [WaffleLasso.active(), WaffleNavHost.canvas().style.cursor]), [true, "crosshair"], "a same-project refresh keeps a Lasso");
+  await page.evaluate(() => WaffleLasso.cancel());
+  assert.equal(await cursor(page), "default");
 }
 
 async function toolEvents(page) {
@@ -204,8 +296,22 @@ async function split(page) {
   assert.deepEqual(await paneCursors(page), ["default", "*crosshair"], "Lasso marks only the active pane");
   await page.evaluate(() => WaffleLasso.cancel());
   assert.deepEqual(await paneCursors(page), ["default", "*default"]);
+  // Closing the split from the active second pane moves its Lasso, then its Annotate, to the remaining pane.
+  await page.evaluate(() => WaffleLasso.start());
   await command(page, "split-toggle");
   await page.waitForFunction(() => WaffleNavHost.panes().length === 1);
+  assert.deepEqual(await page.evaluate(() => [WaffleLasso.active(), WaffleNavHost.canvas().style.cursor]), [true, "crosshair"], "a Lasso follows its document to the remaining pane");
+  await page.evaluate(() => WaffleLasso.cancel());
+  await go(page, "pcb");
+  await page.evaluate(() => WaffleReviewAnnotate.toggle(true));
+  await command(page, "split-toggle");
+  await page.waitForFunction(() => WaffleNavHost.panes().length === 2 && WaffleNavHost.panes()[1].active);
+  assert.deepEqual(await paneCursors(page), ["default", "*crosshair"], "Annotate follows to the new active pane");
+  await command(page, "split-toggle");
+  await page.waitForFunction(() => WaffleNavHost.panes().length === 1);
+  assert.deepEqual(await page.evaluate(() => [WaffleReviewAnnotate.isOn(), WaffleNavHost.canvas().style.cursor]), [true, "crosshair"], "Annotate follows to the remaining pane");
+  await page.evaluate(() => WaffleReviewAnnotate.toggle(false));
+  assert.equal(await cursor(page), "default");
 }
 
 module.exports = async function cursorOwnership(browser, {app = path.join(__dirname, "../../app")} = {}) {
@@ -218,7 +324,7 @@ module.exports = async function cursorOwnership(browser, {app = path.join(__dirn
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => WaffleNavHost?.project?.()?.documents?.some(d => d.kind === "pcb") && !document.querySelector("dialog.sp-dialog[open]"));
     await page.evaluate(async () => { await WaffleLazy.need(["WafflePrefs"]); WafflePrefs.set("checks.liveErc", false); globalThis.WaffleCamera?.setPref?.("camera.animate", false); });
-    for (const scenario of [slots, panAndSpace, pcbDrawHandles, lasso, annotate, toolEvents, split, panelRails]) {
+    for (const scenario of [slots, panAndSpace, pcbDrawHandles, meanderGrip, lasso, annotate, mirrorRefresh, toolEvents, split, panelRails]) {
       try { await scenario(page); }
       catch (e) { e.message = scenario.name + ": " + e.message; throw e; }
     }
@@ -226,7 +332,7 @@ module.exports = async function cursorOwnership(browser, {app = path.join(__dirn
   } finally {
     await page.close();
   }
-  console.log("PASS canvas cursor ownership: slot layers, Pan, Space, pcb-draw handles, panel rails, Lasso, Annotate, tool events and split panes");
+  console.log("PASS canvas cursor ownership: slot layers, Pan, Space, right press, pointer leave, pcb-draw handles and lost capture, meander grip, panel rails, Lasso, Annotate, same-project refresh, tool events and split panes");
 };
 
 if (require.main === module) {

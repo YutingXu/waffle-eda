@@ -750,11 +750,11 @@ globalThis.WaffleReviewAnnotate = (() => {
   function attach(h) {
     host = h;
     host.registerAction("comment-mode", () => toggle());
-    // Annotate follows the active pane, and ends on a document it cannot annotate.
+    // Annotate follows the active pane and a refresh of the same project, and ends on a document it cannot annotate.
     const follow = () => { const d = host.doc(); if (d.kind !== "pcb" && d.kind !== "schematic") exit(); else setCursor(host.canvas?.(), "crosshair"); };
     host.on?.("document", () => { if (!on) return; closeComposer(); S.locked = null; S.group = []; S.drag = null; S.levels = []; S.key = ""; S.a = S.aFrom = S.aTo = 0; palette(); ensureUi(); S.flipped = !!host.view?.()?.flipped?.(); follow(); });
     host.on?.("panes", () => { if (on) follow(); });
-    host.on?.("replace", () => { if (on) exit(); });
+    host.on?.("replace", d => { if (on) { if (d?.sameProject) follow(); else exit(); } });
     host.on?.("tool", t => { if (on && t !== "select") exit(); });
     host.on?.("change", () => { if (on && !S.locked) { S.key = ""; S.near = null; } });
   }

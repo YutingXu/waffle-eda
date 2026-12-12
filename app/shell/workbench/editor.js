@@ -803,11 +803,11 @@
   }
   // Canvas cursors (#361): each owner holds one slot on one canvas and the highest layer wins (gesture > mode > hover,
   // the latest of a layer first). Without a slot the active canvas shows the tool cursor and other panes the default.
-  // The Pan tool shows through mode and hover slots.
+  // The Pan tool shows through hover slots.
   const cursorSlots=new Map(),CURSOR_RANK={hover:1,mode:2,gesture:3};
   function applyCanvasCursor(c){
     let best=null;
-    for(const s of cursorSlots.values())if(s.canvas===c&&(tool!=="pan"||s.layer==="gesture")&&CURSOR_RANK[s.layer]>=(CURSOR_RANK[best?.layer]||0))best=s;
+    for(const s of cursorSlots.values())if(s.canvas===c&&(tool!=="pan"||s.layer!=="hover")&&CURSOR_RANK[s.layer]>=(CURSOR_RANK[best?.layer]||0))best=s;
     const next=best?best.value:c!==canvas||tool==="select"?"default":tool==="pan"?"var(--ui-cursor-pan)":"crosshair";
     if(c.style.cursor!==next)c.style.cursor=next;
   }
@@ -2376,10 +2376,11 @@
   let rightPress=null,rightReplay=false,rightDrop=null;
   function beginPan(e,right){
     globalThis.WaffleCamera?.takeCamera?.(view);
-    clearHoverCursors();
     drag={kind:"pan",id:e.pointerId,at:[e.clientX,e.clientY],right};
-    if(!right)setCursor("editor-gesture","var(--ui-cursor-panning)",{layer:"gesture"});
+    if(!right)panningCursor();
   }
+  // A pan that starts (a right press only once it moves) takes the cursor from any hover.
+  function panningCursor(){clearHoverCursors();setCursor("editor-gesture","var(--ui-cursor-panning)",{layer:"gesture"});}
   function rightDown(e){
     if(drag||rightPress)return;
     canvas.setPointerCapture?.(e.pointerId);
@@ -2390,7 +2391,7 @@
     if(e.pointerId!==drag.id)return;
     if(drag.right && !rightPress?.moved){
       if(!rightPress || Math.hypot(e.clientX-rightPress.x,e.clientY-rightPress.y)<4)return;
-      drag.moved=rightPress.moved=true;setCursor("editor-gesture","var(--ui-cursor-panning)",{layer:"gesture"});
+      drag.moved=rightPress.moved=true;panningCursor();
     }
     const dx=e.clientX-drag.at[0],dy=e.clientY-drag.at[1];
     if(!dx&&!dy)return;
@@ -2657,9 +2658,9 @@
     if(d)d.preview=null;
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;clearCursor("editor-gesture");pcbEdit?.reset();
     if(ended)navEmit("move-end");
-    // A completed pan changed only the view; restore the tool cursor it borrowed.
-    // A press that only selected (it moved nothing) leaves the tool controls to the frame, as the press did.
-    if(ended==="pan"&&!cancel)syncToolCursor();else if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else syncTools();
+    // A completed pan changed only the view. A press that only selected (it moved nothing) leaves the tool
+    // controls to the frame, as the press did.
+    if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else if(ended!=="pan"||cancel)syncTools();
     draw();
   }
   function endDrag(cancel){

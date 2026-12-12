@@ -805,7 +805,7 @@ globalThis.WafflePanelUI = (() => {
     host.addRenderer?.((d, info) => d?.kind === "panel" && info?.active ? {overlay: (c, env) => paint(c, d, env)} : null);
     const resetPanel = () => { state.sel = null; state.tab = null; clearHover(); cancel(); };
     host.on?.("document", resetPanel);
-    host.on?.("replace", resetPanel);
+    host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointermove", onMove, true);
     document.addEventListener("pointerup", onUp, true);
