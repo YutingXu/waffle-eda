@@ -367,10 +367,7 @@ body > .statusbar {order:2}
 .statusbar .status-chevron {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);transform:rotate(-90deg)}
 .statusbar .status-zoom {inline-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-inline-size:0;flex:none;padding:0}
 .status-zoom .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
-/* The on dot is --accent; the library's accent dot tone is --accent-text (lighter in dark themes). */
-.status-snap-dot {--ui-tone:var(--faint)}
 .status-snap:is([aria-pressed=true],[data-snap=on]) {color:var(--accent-text)}
-.status-snap:is([aria-pressed=true],[data-snap=on]) .status-snap-dot {--ui-tone:var(--accent)}
 #status-problems[data-state=ok] {color:var(--ok-ink)}
 #status-problems[data-state=bad] {color:var(--error-ink)}
 @media (hover:hover) and (pointer:fine) {

@@ -161,6 +161,11 @@ async function statusBarCustomization(page) {
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "true");
   assert.equal(await menu.getByRole("menuitem", {name:"Reset Status Bar", exact:true}).isDisabled(), true);
+  // Project items this project lacks are left out of the quick menu (Preferences lists every item).
+  for (const [name, sel] of [["Git Branch", ".hv-status"], ["Assembly Variant", ".variant-switch"], ["Board Revision", ".revision-chip"]]) {
+    const present = await page.evaluate(sel => [...document.querySelectorAll("footer.statusbar " + sel)].some(n => !n.hidden), sel);
+    assert.equal(await menu.getByRole("menuitemcheckbox", {name, exact:true}).count(), present ? 1 : 0, name + " is listed only when present");
+  }
   // Hide Coordinates via context menu; #coords and its separator both hide.
   await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).click();
   await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display === "none");
@@ -225,7 +230,7 @@ async function statusBarCustomization(page) {
   assert.deepEqual(await seps(), ["none", "block"], "one separator between Coordinates and the tool");
   await page.evaluate(() => WaffleStatusBar.reset());
 
-  // 7. Under a custom order only the items move: a node another module adds stays put, also through Reset,
+  // 7. Under a custom order the chips other modules add travel with the status message, also through Reset,
   // a moved message keeps the items after it beside it, and focus survives the bar changing.
   const left = () => page.evaluate(() => [...document.querySelector("footer.statusbar").children]
     .map(n => n.dataset.sbItem || (n.matches("[data-probe]") ? "probe" : n.matches(".status-right") ? "right" : null)).filter(Boolean));
@@ -235,8 +240,8 @@ async function statusBarCustomization(page) {
     sync.className = "status-sync status-action"; sync.dataset.probe = ""; sync.textContent = "Sync";
     bar.insertBefore(sync, bar.querySelector(".status-right"));
   });
-  assert.deepEqual(await left(), ["status", "coords", "grid", "snap", "snap", "tool", "probe", "right"]);
-  assert.ok(await page.evaluate(() => document.getElementById("coords").getBoundingClientRect().left - document.getElementById("status").getBoundingClientRect().right < 24),
+  assert.deepEqual(await left(), ["status", "probe", "coords", "grid", "snap", "snap", "tool", "right"]);
+  assert.ok(await page.evaluate(() => document.getElementById("coords").getBoundingClientRect().left - document.querySelector("[data-probe]").getBoundingClientRect().right < 24),
     "items after a moved status message sit beside it");
   const focusKept = await page.evaluate(async () => {
     const grid = document.querySelector("#status-grid-menu > summary"); grid.focus();
@@ -247,8 +252,13 @@ async function statusBarCustomization(page) {
     return document.activeElement === grid;
   });
   assert.equal(focusKept, true, "the focused item keeps focus while the bar changes");
+  // A chip first created beside the moved message (the DRC hover line, Unsaved…) goes back with it on Reset.
+  await page.evaluate(() => { const chip = document.createElement("span"); chip.className = "status-drc-hover"; chip.dataset.chip = ""; chip.textContent = "Clearance"; document.getElementById("status").before(chip); });
   await page.evaluate(() => WaffleStatusBar.reset());
   assert.deepEqual(await left(), ["coords", "grid", "snap", "snap", "tool", "status", "probe", "right"]);
+  assert.equal(await page.evaluate(() => document.getElementById("status").previousElementSibling?.matches("[data-chip]")), true,
+    "a chip made beside the moved message returns with it");
+  await page.evaluate(() => document.querySelector("[data-chip]").remove());
   await page.evaluate(() => document.querySelector(".status-sync[data-probe]").remove());
 }
 

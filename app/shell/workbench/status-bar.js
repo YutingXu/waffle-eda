@@ -158,10 +158,16 @@ globalThis.WaffleStatusBar = (() => {
     return out;
   }
 
-  // Moves only the items outside their slot (between its marker and the next), keeping focus.
+  // Chips and lines that other modules add to the left side (Unsaved, progress, DRC hover, routing notices,
+  // extension status, sync…) belong to the status message and travel with it, in their order around it, so a
+  // reorder and a reset take them along. Separators and the items themselves stay out of it.
+  const FIXED = ".status-sep,.status-right,[data-sb-item]";
+  const groupOf = (parent, id) => [...parent.children].filter(n => n.dataset.sbItem === id || (id === "status" && !n.matches(FIXED)));
+
+  // Moves only the items (with their chips) outside their slot (between its marker and the next), keeping focus.
   function place(parent, marks, ids) {
     marks.forEach((m, k) => {
-      const nodes = nodesOf(parent, ids[k]), end = marks[k + 1];
+      const nodes = groupOf(parent, ids[k]), end = marks[k + 1];
       const inSlot = n => (m.compareDocumentPosition(n) & 4) && (!end || (n.compareDocumentPosition(end) & 4));
       if (nodes.every(inSlot)) return;
       const focus = D.activeElement, held = focus && nodes.some(n => n.contains(focus));
@@ -223,10 +229,13 @@ globalThis.WaffleStatusBar = (() => {
       enabled: true,
       run: () => setVisible(id, eff.hidden.has(id))
     });
+    // Git Branch, Variant and Revision exist only in some projects: the quick menu lists what this project has,
+    // and Preferences lists every item.
+    const present = id => [...bar.querySelectorAll('[data-sb-item="' + id + '"]')].some(node => !node.hidden);
     const entries = [
-      ...DEFAULT_ORDER.left.map(entry),
+      ...DEFAULT_ORDER.left.filter(present).map(entry),
       "-",
-      ...DEFAULT_ORDER.right.map(entry),
+      ...DEFAULT_ORDER.right.filter(present).map(entry),
       "-",
       {label: t("statusbar.customise"), enabled: true, run: customise},
       {label: t("statusbar.reset"), enabled: eff.customized, run: reset}
