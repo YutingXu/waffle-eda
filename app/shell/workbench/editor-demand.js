@@ -52,8 +52,10 @@ globalThis.WaffleEditorDemand = (() => {
         }));
       }
     }
+    // The warmed pair only skips a repeat warm; it must not outlive the project (a closed project is collected).
     function stopQueryWarm() {
       warmToken++;
+      warmedDoc = warmedProject = undefined;
       globalThis.WaffleDesignWorker?.cancelWarm?.(host);
     }
     function warmQueryIndex(project, view) {
@@ -61,6 +63,7 @@ globalThis.WaffleEditorDemand = (() => {
         stopQueryWarm();
         return;
       }
+      if (project !== warmedProject) warmedDoc = warmedProject = undefined;
       if (!view || (view.kind !== "pcb" && view.kind !== "schematic") || !view.items?.length) return;
       if (view === warmedDoc && project === warmedProject) return;
       const token = ++warmToken;
