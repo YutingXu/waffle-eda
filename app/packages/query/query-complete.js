@@ -409,6 +409,9 @@ globalThis.WaffleQueryComplete = (() => {
     const prevAutocomplete = input.getAttribute("aria-autocomplete");
     const prevControls = input.getAttribute("aria-controls");
     const prevExpanded = input.getAttribute("aria-expanded");
+    const prevRole = input.getAttribute("role");
+    // aria-expanded and aria-controls belong to a combobox; a plain text or search field may not carry them.
+    if (!prevRole) input.setAttribute("role", "combobox");
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", listId);
     input.setAttribute("aria-expanded", "false");
@@ -624,6 +627,7 @@ globalThis.WaffleQueryComplete = (() => {
       else input.removeAttribute("aria-controls");
       if (prevExpanded != null) input.setAttribute("aria-expanded", prevExpanded);
       else input.removeAttribute("aria-expanded");
+      if (!prevRole) input.removeAttribute("role");
     }
 
     const api = Object.freeze({
