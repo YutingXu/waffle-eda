@@ -59,6 +59,17 @@ async function editor(browser, port, name, relayUrl, {prefs = {}, setup} = {}) {
   return {ctx, page, errors, setup: setupResult};
 }
 const dialog = page => page.locator("dialog.collab-dialog[open]");
+// Whether the editor's current autosave slot gets a snapshot holding the object id (within 10 s).
+async function autosaved(page, id) {
+  for (let t = 0; t < 40; t++) {
+    if (await page.evaluate(async id => {
+      const slot = WaffleNavHost.activeSession()?.autosave?.slot, latest = (await WaffleAutosave.list()).filter(m => m.slot === slot).sort((a, b) => b.ts - a.ts)[0];
+      return !!latest && JSON.stringify(await WaffleAutosave.read(latest.id)).includes(id);
+    }, id)) return true;
+    await page.waitForTimeout(250);
+  }
+  return false;
+}
 const networkExplanation = page => page.getByRole("dialog", {name: "Local network access", exact: true});
 async function shoot(page, name) {
   if (!shots) return;
@@ -111,9 +122,16 @@ async function pairing(browser, port, relayUrl, label) {
   await B.waitForFunction(() => WaffleCollabLive.session()?.r, null, {timeout: 30000});
   const ids = p => p.evaluate(() => WaffleNavHost.project().documents.map(d => d.id).join());
   assert.equal(await ids(B), await ids(A), label + ": Bob has Alice's project");
+  assert.ok(await autosaved(B, (await ids(B)).split(",")[0]), label + ": Bob's copy is written to its autosave slot");
   // An edit travels, and the people list says how Bob is connected.
   await A.evaluate(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => b.items.push({id: "paired-via", kind: "via", x: 5, y: 5, diameter: .8})); });
   const viaSeen = await B.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === "paired-via")), null, {timeout: 8000}).then(() => true, () => false);
+  // A guest who has not edited stays saved: collab-presence alone decides when a peer's edit marks it unsaved,
+  // but his copy's autosave keeps the edit (#362).
+  if (viaSeen) {
+    assert.equal(await B.evaluate(() => WaffleNavHost.isDirty()), false, label + ": Alice's edit leaves Bob's copy saved");
+    assert.ok(await autosaved(B, "paired-via"), label + ": Bob's copy is autosaved with Alice's edit");
+  }
   const chip = await A.waitForFunction(() => [...document.querySelectorAll("dialog.collab-dialog[open] .collab-chip")].map(c => c.textContent).join("|"), null, {timeout: 8000}).then(h => h.jsonValue());
   assert.match(chip, /Bob · /, label + ": Bob is listed with his connection");
   await dialog(A).locator(".collab-chip").first().press("Enter");
@@ -132,6 +150,37 @@ async function pairing(browser, port, relayUrl, label) {
   assert.deepEqual([...alice.errors, ...bob.errors], [], label + ": no page errors");
   await Promise.all([alice.ctx.close(), bob.ctx.close()]);
   return {viaSeen, chip};
+}
+
+// Alice shares the Starter and Bob edits: Alice's project is no longer the Starter, it is unsaved and
+// autosaved with Bob's edit, and opening another project keeps it (#362).
+async function starterHost(browser, port) {
+  const alice = await editor(browser, port, "Alice", ""), bob = await editor(browser, port, "Bob", "");
+  const A = alice.page, B = bob.page;
+  assert.equal(await A.evaluate(() => WaffleNavHost.isStarter()), true, "Alice starts on the Starter");
+  await A.click("#collab-share");
+  await dialog(A).getByRole("button", {name: "Start Session"}).click();
+  await A.waitForFunction(() => WaffleCollabLive.session()?.t?.state === "open");
+  await dialog(A).getByRole("button", {name: "Create Pairing Code"}).click();
+  await A.waitForFunction(() => /^atrium-offer\./.test(document.querySelector("dialog.collab-dialog[open] .collab-ways textarea")?.value || ""));
+  const code = await dialog(A).getByLabel("Pairing code").inputValue();
+  await B.click("#collab-share");
+  const field = dialog(B).locator("textarea").first();
+  await field.fill(code); await field.press("Enter");
+  await B.waitForFunction(() => /^atrium-reply\./.test(document.querySelector("dialog.collab-dialog[open] textarea")?.value || ""));
+  await dialog(A).getByLabel("Their reply").fill(await dialog(B).getByLabel("Your reply").inputValue());
+  await dialog(A).getByLabel("Their reply").press("Enter");
+  await B.waitForFunction(() => WaffleCollabLive.session()?.r, null, {timeout: 30000});
+  await B.evaluate(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb") || h.project().documents[0]; h.edit(() => b.items.push({id: "bob-via", kind: "via", x: 5, y: 5, diameter: .8, drill: .4})); });
+  await A.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === "bob-via")), null, {timeout: 10000});
+  assert.deepEqual(await A.evaluate(() => ({starter: WaffleNavHost.isStarter(), dirty: WaffleNavHost.isDirty()})), {starter: false, dirty: true}, "Bob's edit makes Alice's Starter an unsaved project");
+  assert.ok(await autosaved(A, "bob-via"), "Alice's project is autosaved with Bob's edit");
+  const opened = await A.evaluate(async () => { const p = WaffleParts.example(); p.name = "Other"; await WaffleNavHost.openProject(p, {copy: true});
+    return WaffleNavHost.sessions().some(s => s.project.documents.some(d => d.items.some(i => i.id === "bob-via"))); });
+  assert.equal(opened, true, "opening another project keeps the shared one");
+  await A.evaluate(() => WaffleCollabLive.leave());
+  assert.deepEqual([...alice.errors, ...bob.errors], [], "Starter host: no page errors");
+  await Promise.all([alice.ctx.close(), bob.ctx.close()]);
 }
 
 async function reviewedEditLocks(browser, port) {
@@ -439,7 +488,8 @@ async function sameNetwork(browser, port, viaHost = false) {
   await A.evaluate(() => WaffleCollabLive.leave());
   await B.waitForFunction(() => !WaffleCollabLive.active() && /ended the session/.test(document.querySelector(".collab-bar:not([hidden])")?.textContent || ""), null, {timeout: 15000}).catch(() => {});
   const ended = await B.evaluate(id => ({active: WaffleCollabLive.active(), bar: document.querySelector(".collab-bar:not([hidden])")?.textContent || "",
-    x: WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === id)?.x}), quiet.id);
+    x: WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === id)?.x, dirty: WaffleNavHost.isDirty()}), quiet.id);
+  assert.equal(ended.dirty, true, "the copy Bob keeps is unsaved, as the notice says");
   assert.equal(ended.x, quiet.x, "the audit's repair reached Bob before the session ended");
   assert.equal(ended.active, false, "Alice's leaving ended the session for Bob");
   assert.match(ended.bar, /Alice ended the session/, "and Bob is told so: " + ended.bar);
@@ -458,6 +508,8 @@ if (require.main === module) (async () => {
     await reviewedEditLocks(browser, port);
     console.log("collab-pair-browser: reviewed edits respect peer claims; committed drags, Escape and personal Undo preserve peer edits");
     if (process.argv.includes("--edit-locks")) return;
+    await starterHost(browser, port);
+    console.log("collab-pair-browser: a guest's edit makes a shared Starter an unsaved, autosaved project");
     const a = await pairing(browser, port, "", "no server");
     assert.ok(a.viaSeen, "no server: Alice's edit reaches Bob");
     assert.match(a.chip, /through the host/, "no server: Bob's edits go through Alice's window");

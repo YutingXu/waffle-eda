@@ -547,7 +547,8 @@ globalThis.WaffleNumericFields = (() => {
             }
             if(indexes.size)project.numericExpressions=project.numericExpressions.map(e=>indexes.get(e) || e);
           },
-            {source:"numeric-field",touched}); }
+            // (A rewrite of the watches index alone is no change for Save to write.)
+            {source:"numeric-field",touched,persistDerived:changes.length?undefined:false}); }
           finally { state.derived=false; }
           if(indexes.size)sync();
           for (const {id,entry,at,items} of applied) {

@@ -508,13 +508,13 @@
         if(!fromSave&&!replacingStarter&&!nativeReplaces){
           const nextEntry=makeProjectEntry(session.project,session.activeId,{starter:false,dirty:session.dirty,fileSession:{folder:session,close,nativeHost}});
           enterNewProjectEntry(nextEntry,{verifiedProject:session.dirty?null:session.project});
-          showProject(session.project,session.activeId,false,true,false);importSessionChanged();
+          showProject(session.project,session.activeId,{clean:true});importSessionChanged();
           FUI().restoreView?.(session,documentViews);if(restoreDocumentView(false))draw();
           notifyGitBindingChanged(false);
           return;
         }
         closeSplit(true,false);leaveFolder();setFileSession({folder:session,close,nativeHost});resetHistory(session.dirty?null:session.project);
-        showProject(session.project,session.activeId,false,true,fromSave);importSessionChanged();
+        showProject(session.project,session.activeId,{clean:true,same:fromSave});importSessionChanged();
         FUI().restoreView?.(session,documentViews);if(restoreDocumentView(false))draw();
         notifyGitBindingChanged(fromSave);}
     };
@@ -571,7 +571,7 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
-  function applyChange({undoRecorded=false,source,touched,persistDerived=false}={}){
+  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
@@ -583,15 +583,15 @@
       if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();globalThis.WaffleRevisions?.guard?.(project);return;}
       checkpoint0(r.state,r.label);
     }
-    const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0;
-    revision++;if(source!=="pours")authoredRevision++;starter=false;
+    const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
+    revision++;if(source!=="pours")authoredRevision++;if(!derived)starter=false;
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
     if(source==="pours")editPipeline?.suspend();else editPipeline?.supersede();
     if(!undoRecorded){
       const store=(UNDO||=globalThis.WaffleUndoStore);
-      folderDerived=!!folder()&&source==="pours"&&!persistDerived;
+      folderDerived=!!folder()&&!(persistDerived??source!=="pours");
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
         // the next action, or whatever reads it first.
@@ -606,8 +606,10 @@
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
-    refreshDefs(false,source!=="pours");followAsked=markAsked=autosaveAsked=true;
-    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:true);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
+    refreshDefs(false,source!=="pours");followAsked=markAsked=true;
+    const markDirty=!derived||wasDirty;
+    if(markDirty||persistDerived)autosaveAsked=true;
+    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -1293,7 +1295,7 @@
       await Promise.all([prepareWorkbench(newProj||project,{starterView:false}),WaffleLazy.need("WaffleConnectivity"),load?.()]);
       if(!await t.ready()||!t.current())return false;
       if(replacingStarter){
-        if(drag)endDrag(true);checkpoint();leaveFolder();setFileSession({});if(!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();importSessionChanged();
+        if(drag)endDrag(true);resetHistory();leaveFolder();setFileSession({});if(!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();importSessionChanged();
         if(newProj){showProject(newProj,newProj.documents[0].id);t.commit();return "shown";}
       }else{
         const target=newProj||project, docId=target.documents[0].id;
@@ -1321,32 +1323,34 @@
   // notes, notebook editors, foreign drafts, then this prompt, asked in order and again just before the commit.
   const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty,save:()=>save({all:true})}));
   const leave=(o={})=>globalThis.WaffleLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
+  const targetDocId=(p,o)=>(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id;
+  // A project in a new autosave slot is written there once, also when it opens clean: Reopen last project finds it.
+  function newAutosaveSlot(p){globalThis.WaffleAutosave?.detach?.(p);autosaveAsked=true;}
   // The commit of replaceProject, in one task after the transaction's last check. mirror: the same project again.
   function switchProject(p,o,mirror){
-    if(drag)endDrag(true);if(!mirror)closeSplit(true,!!o.closeProject);if(!starter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
+    if(drag)endDrag(true);if(!mirror)closeSplit(true,!!o.closeProject);
+    const wasStarter=starter;
+    if(!wasStarter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
     const H=globalThis.WaffleHost;
     leaveFolder();
     if((o.copy||fileSession.imported||o.importFileSession)&&!hasOtherNativeBindings())H?.clearProjectPath?.();
-    if(o.copy)globalThis.WaffleAutosave?.detach?.(p);
+    if(o.copy)newAutosaveSlot(p);
     if(o.copy||folder()||fileSession.imported||o.importFileSession)setFileSession(o.importFileSession||{});
-    // Close Project: the closed project's Undo journal and layer tabs go with it.
-    if(o.closeProject)resetHistory();
-    starter=false;showProject(p,(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id,false,false,mirror);
-    if(o.starter)starter=true;if(o.dirty===false||o.starter)dirtyState(false);
+    // Close Project or replacing Starter: drop any prior Undo journal and start from a clean baseline.
+    if(o.closeProject||wasStarter)resetHistory();
+    showProject(p,targetDocId(p,o),{quiet:o.dirty===false||!!o.starter,same:mirror,nextStarter:!!o.starter});
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
   function attachNewProject(p,o={}){
     const replacingStarter=workspaceProjects.length===1&&starter&&!o.forceNewSlot;
     if(replacingStarter){switchProject(p,o,false);return;}
-    const docId=(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id;
-    const nextEntry=makeProjectEntry(p,docId,{starter:!!o.starter,dirty:o.dirty!==false&&!o.starter,fileSession:o.importFileSession||{}});
+    const docId=targetDocId(p,o),quiet=o.dirty===false||!!o.starter;
+    const nextEntry=makeProjectEntry(p,docId,{starter:!!o.starter,dirty:!quiet,fileSession:o.importFileSession||{}});
     enterNewProjectEntry(nextEntry,{verifiedProject:o.verifiedProject||null});
-    if(o.copy||!o.keepAutosave)globalThis.WaffleAutosave?.detach?.(p);
+    if(o.copy||!o.keepAutosave)newAutosaveSlot(p);
     if((o.copy||o.importFileSession)&&!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();
-    starter=false;
-    showProject(p,docId,!!o.deferFit,!!o.clean,false);
-    if(o.starter)starter=true;if(o.dirty===false||o.starter)dirtyState(false);
+    showProject(p,docId,{deferFit:!!o.deferFit,quiet,nextStarter:!!o.starter});
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
@@ -1837,13 +1841,13 @@
       if(!openLib&&!o.into){
         const replacingStarter=workspaceProjects.length===1&&starter;
         if(replacingStarter){
-          checkpoint();leaveFolder();setFileSession(imported||{});
+          resetHistory();leaveFolder();setFileSession(imported||{});
         }else{
           const nextEntry=makeProjectEntry(after,newDoc,{starter:false,fileSession:imported||{}});
           enterNewProjectEntry(nextEntry);
           globalThis.WaffleAutosave?.detach?.(after);
         }
-        showProject(after,newDoc,true);if(!imported)importSessionChanged();
+        showProject(after,newDoc,{deferFit:true});if(!imported)importSessionChanged();
         notifyGitBindingChanged(false);
         // The views show the adopted project when adopt returns, as replaceProject's do when it settles: the
         // reader then shows the Import Report and closes the new project's tabs (import-reports.js showImport)
@@ -1858,21 +1862,23 @@
     }
   }
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
-  // document views stay (doc-views.js).
-  function showProject(p,id,deferFit=false,clean=false,same=false){
+  // document views stay (doc-views.js). clean: a folder's saved project, shown without a change. quiet: a project
+  // that opens without unsaved changes (the Starter, a copy opened clean), announced as a derived change.
+  function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,nextStarter=false}={}){
     const oldProject=project, replacement=p!==project;
-    project=p;current=id;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
+    project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
     if(replacement){
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
       if(oldProject&&!workspaceProjects.some(e=>e.project===oldProject))evictProjectViews(oldProject);
     }
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
+    if(clean||quiet)dirtyState(false,starter);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
     if(clean){
-      revision++;starter=false;dirtyState(false);refreshDefs(true);refresh();
+      revision++;refreshDefs(true);refresh();
       globalThis.WaffleExtensions?.notify("documentChanged");
-    }else change();
+    }else change({derived:quiet});
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     if(!deferFit)fit();
   }
@@ -3294,7 +3300,10 @@
     /* annotate: pointer-only overlay frame */redrawOverlay:()=>drawPointer(),
     // Derived data (live pours): change the document without an undo checkpoint and without
     // clearing redo; history keeps the copper that matched each snapshot. A clean project stays clean.
-    derive(fn,{source,touched,persistDerived}={}){const was=dirty;fn();change({source,touched,persistDerived});if(!was)dirtyState(false);},
+    // persistDerived: whether Save keeps the change (default: all but live pour copper, which Save reads);
+    // true also asks an autosave (interruptedRefill's marker, a collaborator's edit). In a folder the journal
+    // is synced first, so a kept change reaches the folder session even right after the folder opened.
+    derive(fn,{source,touched,persistDerived}={}){if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched,derived:true,persistDerived});},
     // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
     // or a draft restored): every document with all its objects and fields, the library and the
     // project's fields. Pass the function itself, so that it names the documents the edit leaves. library: the
@@ -3320,7 +3329,7 @@
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
-    isDirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
+    isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
     moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);inspectorHost.withBackground(lazy,()=>refresh(lazy,!lazy||name==="WaffleMultichannel"));},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});
