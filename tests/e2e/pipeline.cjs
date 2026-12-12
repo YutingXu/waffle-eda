@@ -473,17 +473,21 @@ function pnpCheck(gen, referenceText) {
   const median = xs => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
   const dx = median(validPairs.map(([r, o]) => r.x - o.x)), dy = median(validPairs.map(([r, o]) => r.y - o.y));
   const bad = [];
+  let maxOffsetMm = 0;
   for (const [r, o] of pairs) {
     if (!finite(r, o)) {
       bad.push(r.ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
       continue;
     }
     const d = Math.hypot(o.x + dx - r.x, o.y + dy - r.y), rot = Math.abs(mod(o.rot - r.rot + 180, 360) - 180);
-    if (d > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) bad.push(r.ref + " " + round(d, 3) + " mm " + round(rot, 2) + " deg " + r.side + "/" + o.side);
+    if (d > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) {
+      bad.push(r.ref + " " + round(d, 3) + " mm " + round(rot, 2) + " deg " + r.side + "/" + o.side);
+      maxOffsetMm = Math.max(maxOffsetMm, d);
+    }
   }
   const missing = ref.filter(r => !out.has(r.ref)).map(r => r.ref), extra = [...out.keys()].filter(k => !ref.some(r => r.ref === k));
   return check("pnp", !bad.length && !missing.length && !extra.length,
-    {reference:ref.length, generated:out.size, frameOffsetMm:[round(dx, 4), round(dy, 4)], wrong:bad.length, missing:missing.length, extra:extra.length},
+    {reference:ref.length, generated:out.size, frameOffsetMm:[round(dx, 4), round(dy, 4)], wrong:bad.length, maxOffsetMm:round(maxOffsetMm, 3), missing:missing.length, extra:extra.length},
     [...bad, ...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r)]);
 }
 

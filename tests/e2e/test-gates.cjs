@@ -219,6 +219,15 @@ assert run.worse({"xorMm2": 52.50, "missingMm2": 0.003, "addedMm2": 52.439}, {"x
 assert run.worse({"missing": 0, "extra": 5, "wrongSize": 0}, {"missing": 0, "extra": 4, "wrongSize": 0})
 assert run.worse({"files": 8, "errors": 2}, {"errors": 1})
 
+# Optional magnitude bounds: a count that hides a growing offset is caught once the bound is
+# recorded. maxOffsetMm shares the 0.05 mm slack with other mm metrics; without a bound it is
+# ignored (existing known-failures entries stay valid until --update-limits records one).
+assert run.extract_limit({"wrong": 10, "maxOffsetMm": 4.12345, "missing": 0}) == {"wrong": 10, "missing": 0, "maxOffsetMm": 4.123}
+assert run.worse({"wrong": 10, "maxOffsetMm": 40.0}, {"wrong": 10, "maxOffsetMm": 4.1})  # same count, offset grew -> regression
+assert run.worse({"wrong": 10, "maxOffsetMm": 60.0}, {"wrong": 10, "maxOffsetMm": 4.1})
+assert run.worse({"wrong": 10, "maxOffsetMm": 4.13}, {"wrong": 10, "maxOffsetMm": 4.1}) == []  # within 0.05 slack
+assert run.worse({"wrong": 10, "maxOffsetMm": 40.0}, {"wrong": 10}) == []  # no recorded bound: not a regression
+
 # Nested dict limit, empty limit with nested dict metric, dotted 0.05 slack, and unexpected error/reason
 assert run.worse({"xorMm2": {"GTL": 2.0}}, {"xorMm2": {"GTL": 1.5}})
 assert run.worse({"xorMm2": {"GTL": 2.0}}, {})
@@ -282,6 +291,18 @@ assert k[1] == entries[1] and len(f) == 3 and t == [], (t, f)
 k = copy.deepcopy(entries)
 t, f = run.tighten_limits(rep("new", {"errors": 3}), k, "p")
 assert k[3]["limit"] == {"errors": 3} and f == [], (t, f)
+# magnitude bound: first recording, then tighten-only (never raise, 0.05 slack)
+k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("new", {"wrong": 10, "maxOffsetMm": 4.12345}), k, "p")
+assert k[3]["limit"] == {"maxOffsetMm": 4.123, "wrong": 10} and f == [], (t, f)  # first bound recorded, rounded
+k = copy.deepcopy(entries)
+k[3]["limit"] = {"wrong": 10, "maxOffsetMm": 9.0}
+t, f = run.tighten_limits(rep("new", {"wrong": 10, "maxOffsetMm": 4.13}), k, "p")
+assert k[3]["limit"] == {"wrong": 10, "maxOffsetMm": 4.13} and t == ["new: maxOffsetMm 9.0 -> 4.13"] and f == [], (t, f)
+k = copy.deepcopy(entries)
+k[3]["limit"] = {"wrong": 10, "maxOffsetMm": 4.1}
+t, f = run.tighten_limits(rep("new", {"wrong": 10, "maxOffsetMm": 40.0}), k, "p")
+assert k[3]["limit"] == {"wrong": 10, "maxOffsetMm": 4.1} and t == [] and f == ["new: maxOffsetMm 40.0 > 4.1"], (t, f)
 k = copy.deepcopy(entries)
 assert run.tighten_limits(rep("wild", {"errors": 1}), k, "p") == ([], []) and k == entries  # wildcard entries are left alone
 assert run.tighten_limits(rep("drill", {"missing": 0, "extra": 0, "wrongSize": 0}, ok=True), k, "p") == ([], []) and k == entries

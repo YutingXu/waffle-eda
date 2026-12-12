@@ -257,17 +257,26 @@ def mutation_coverage(applied, subset):
 
 
 WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors")
+# Optional magnitude bounds recorded beside a count when the count alone can hide a regression
+# (e.g. pnp `wrong` stays 10 while each part's offset grows from 4 mm to 40 mm). They are not in
+# WORSE: an existing entry without one stays valid, and --update-limits records the first value.
+MAGNITUDE = ("maxOffsetMm",)
+
+
+def _mm_metric(k):
+    """True for a metric whose values are in mm (and so get the shared 0.05 slack)."""
+    return k.endswith("Mm") or k.endswith("Mm2")
 
 
 def extract_limit(metric):
     """Extract regression-bound fields from a failing check's metric dict."""
     out = {}
-    for k in WORSE:
+    for k in WORSE + MAGNITUDE:
         v = metric.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
-            out[k] = round(v, 3) if k.endswith("Mm2") and isinstance(v, float) else v
+            out[k] = round(v, 3) if _mm_metric(k) and isinstance(v, float) else v
         elif isinstance(v, dict):
-            sub = {sk: (round(sv, 3) if (k.endswith("Mm2") or sk.endswith("Mm2")) and isinstance(sv, float) else sv)
+            sub = {sk: (round(sv, 3) if (_mm_metric(k) or _mm_metric(sk)) and isinstance(sv, float) else sv)
                    for sk, sv in v.items() if isinstance(sv, (int, float)) and not isinstance(sv, bool)}
             if sub:
                 out[k] = sub
@@ -299,12 +308,12 @@ def _tighten(limit, metric, prefix, tightened, refused):
             parent, child = k.split(".", 1)
             sub = metric.get(parent)
             val = sub.get(child) if isinstance(sub, dict) else None
-        mm2 = any(part.endswith("Mm2") for part in name.split("."))
+        mm = any(_mm_metric(part) for part in name.split("."))
         if not _num(val):
             refused.append(f"{name} missing/null (limit {bound})")
             continue
-        new = round(val, 3) if mm2 and isinstance(val, float) else val
-        if val > bound + (0.05 if mm2 else 0):
+        new = round(val, 3) if mm and isinstance(val, float) else val
+        if val > bound + (0.05 if mm else 0):
             refused.append(f"{name} {val} > {bound}")
         elif new < bound:
             tightened.append(f"{name} {bound} -> {new}")
@@ -368,7 +377,7 @@ def worse(metric, limit):
                     if not isinstance(sv, (int, float)) or isinstance(sv, bool):
                         out.append(f"{k}.{sk} missing/null (limit {b})")
                     else:
-                        slack = 0.05 if k.endswith("Mm2") or sk.endswith("Mm2") else 0
+                        slack = 0.05 if _mm_metric(k) or _mm_metric(sk) else 0
                         if sv > b + slack:
                             out.append(f"{k}.{sk} {sv} > {b}")
             for sk, sv in sub.items():
@@ -380,13 +389,13 @@ def worse(metric, limit):
                 parent, child = k.split(".", 1)
                 sub = metric.get(parent)
                 val = sub.get(child) if isinstance(sub, dict) else None
-                is_mm2 = parent.endswith("Mm2") or child.endswith("Mm2")
+                is_mm = _mm_metric(parent) or _mm_metric(child)
             else:
-                is_mm2 = k.endswith("Mm2")
+                is_mm = _mm_metric(k)
             if not isinstance(val, (int, float)) or isinstance(val, bool):
                 out.append(f"{k} missing/null (limit {bound})")
             else:
-                slack = 0.05 if is_mm2 else 0
+                slack = 0.05 if is_mm else 0
                 if val > bound + slack:
                     out.append(f"{k} {val} > {bound}")
     for k in WORSE:
