@@ -998,7 +998,7 @@ globalThis.WafflePCBDraw = (() => {
   }
   function active() {
     if (!session || !H) return null;
-    if (H.tool() !== "pcb-draw" || !isPcb()) { session = null; vdrag = null; return null; }
+    if (H.tool() !== "pcb-draw" || !isPcb()) { session = null; vdrag = null; hover = null; clearHandleCursor(); return null; }
     return session;
   }
   // Nets and designator counters belong to a project: reset them when another project is open.
@@ -1422,7 +1422,7 @@ globalThis.WafflePCBDraw = (() => {
       const it = selectedEditable(); if (!it || hover.id !== it.id) return false;
       try { const pts = deleteVertex(it.points, hover.index); applyPoints(it, pts, "Vertex removed"); }
       catch (err) { H.info(err.message); }
-      hover = null; return true;
+      hover = null; clearHandleCursor(); return true;
     }
     return false;
   }
@@ -1527,11 +1527,11 @@ globalThis.WafflePCBDraw = (() => {
     try {
       const cur = S.current(H.doc()), next = globalThis.WaffleBoardShapeEditing.deleteVertex(cur, hover.ref);
       const problem = boardContourProblem(cur, next, hover.ref?.contour ?? -1);
-      if (problem) { H.info(problem + " Nothing changed."); hover = null; H.redraw(); return; }
+      if (problem) { H.info(problem + " Nothing changed."); hover = null; clearHandleCursor(); H.redraw(); return; }
       H.edit(() => S.apply(H.doc(), next, "vertices"), undefined, shapeHint(H.doc()));
       H.info("Board vertex removed");
     } catch (err) { H.info(err.message); }
-    hover = null; H.redraw();
+    hover = null; clearHandleCursor(); H.redraw();
   }
 
   // ---------- room vertex editing (WaffleRooms): the polygon handles on room.points, straight edges only
@@ -1558,23 +1558,15 @@ globalThis.WafflePCBDraw = (() => {
     if (!room || hover?.room !== room.id || hover.type !== "vertex") { H.info("Point at a vertex to delete it."); return; }
     try { roomPoints(room.id, deleteVertex(room.points, hover.index), "Room vertex removed"); }
     catch (err) { H.info(err.message); }
-    hover = null; H.redraw();
+    hover = null; clearHandleCursor(); H.redraw();
   }
-  let ownCursor = "", ownCanvas = null;
-  function clearHandleCursor() {
-    if (!ownCursor) return;
-    const c = ownCanvas || H?.canvas?.();
-    if (c && c.style.cursor === ownCursor) c.style.cursor = active() ? "crosshair" : "";
-    ownCursor = ""; ownCanvas = null;
-  }
+  function clearHandleCursor() { H?.clearCursor?.("pcb-draw"); }
   function setHandleCursor(h, e) {
     const c = H.canvas();
     if (!c) return;
-    if (spaceHeld || H.drag?.() || (e && (e.buttons & 6))) return;
-    const next = h ? (h.type === "vertex" ? "move" : h.type === "mid" ? "copy" : "ns-resize") : "";
-    if (ownCanvas && ownCanvas !== c) clearHandleCursor();
-    if (next) { c.style.cursor = ownCursor = next; ownCanvas = c; }
-    else clearHandleCursor();
+    if (!h || spaceHeld || H.drag?.() || (e && (e.buttons & 6))) { clearHandleCursor(); return; }
+    const next = h.type === "vertex" ? "move" : h.type === "mid" ? "copy" : "ns-resize";
+    H.setCursor?.("pcb-draw", next, {canvas: c, layer: "hover"});
   }
   function roomHover(p, e) {
     const room = sessionRoom(active()), h = room && handleAt(room.points, p), next = h ? {...h, room: room.id} : null;
@@ -2468,10 +2460,12 @@ globalThis.WafflePCBDraw = (() => {
       window.addEventListener("pointerdown", onPointerDown, true);
       window.addEventListener("pointermove", e => { onPointerMove(e); const k = !vdrag && !H.drag?.() && e.target === H.canvas?.() && active()?.def.kind; if (k === "board") boardHover(worldOf(e), e); else if (k === "room") roomHover(worldOf(e), e); }, true);
       window.addEventListener("pointerup", onPointerUp, true);
-      window.addEventListener("pointercancel", e => {
+      const cancelDraw = e => {
         if (vdrag && e.target === H.canvas()) { vdrag = null; hover = null; clearHandleCursor(); H.redraw(); }
-        else if (ownCursor && e.target === ownCanvas) clearHandleCursor();
-      }, true);
+        else clearHandleCursor();
+      };
+      window.addEventListener("pointercancel", cancelDraw, true);
+      window.addEventListener("lostpointercapture", cancelDraw, true);
       window.addEventListener("contextmenu", onContext, true);
       window.addEventListener("dblclick", onDblClick, true);
       window.addEventListener("keydown", e => { if (e.code === "Space" && !active()) { spaceHeld = true; } onKey(e); }, true);
@@ -2489,7 +2483,7 @@ globalThis.WafflePCBDraw = (() => {
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,
-    TOOLS, ACTIONS, prefs, handleCursor: c => (ownCursor && (!c || ownCanvas === c) ? ownCursor : ""),
+    TOOLS, ACTIONS, prefs,
     // editor integration
     install, drawPour, setContextTarget(id) { pendingContextTarget = id || null; }, startAt(id, point, net) {
       if (!TOOLS[id] || !isPcb()) return;
