@@ -287,6 +287,19 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.equal(parts(pcb).find(i=>i.ref==="C1").pinNets["1"],"");
   assert.equal(E.plan(p,{board:pcb.id}).changes.length,0,"converges in one pass");
 }
+// M3b. Two board nets that both map to one schematic net: one is renamed, the other removed.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const pads=parts(pcb).flatMap(bp=>Object.entries(bp.pinNets||{}).filter(([,n])=>n==="VOUT").map(([k])=>[bp,k]));
+  assert.ok(pads.length>=2);
+  pads.forEach(([bp,k],i)=>{bp.pinNets[k]=i?"VOUT_Y":"VOUT_X";});
+  const plan=E.plan(p,{board:pcb.id});
+  assert.deepEqual(byAction(plan,"renameNet").map(c=>c.before+">"+c.after),["VOUT_X>VOUT"],"only one board net takes the schematic name");
+  assert.deepEqual(byAction(plan,"removeNet").map(c=>c.before),["VOUT_Y"]);
+  const r=E.execute(p,plan);assert.equal(r.failed,0,JSON.stringify(r.rows.filter(x=>x.state==="failed")));
+  assert.ok(pads.every(([bp,k])=>bp.pinNets[k]==="VOUT"));
+  void sch;
+}
 // M6. Rooms need at least one added footprint and are not duplicated (rooms.js).
 {
   require("../../app/packages/pcb-editing/rooms.js");

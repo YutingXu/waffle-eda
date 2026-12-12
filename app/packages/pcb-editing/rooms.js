@@ -108,20 +108,17 @@ globalThis.WaffleRooms = (() => {
   }
   // ECO "Create a room per sheet" (eco.js): rooms around the footprints it just added. The
   // footprints of a multichannel sheet are packed into one block per channel, each with its
-  // own room; any others get one room named after the sheet.
+  // own room; an inline channel (channelGroup) gets one room bound to its channel; any others
+  // get one room named after the sheet.
   function ecoRoom(board, {name, sheet, channel, channelGroup, bounds, components = [], project} = {}) {
     const M = globalThis.WaffleMultichannel;
-    const made = M && project && !channelGroup && !(typeof channel === "string" && channel.startsWith("inline:")) ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
+    const made = M && project && !channelGroup ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
     if (made) return made;
-    if (channel) {
-      const existing = list(board).find(r => r.channel === channel);
-      if (existing) return [existing];
-    }
     const ids = new Set(components), parts = board.items.filter(i => i.kind === "part" && ids.has(i.id));
     const defs = new Map((project?.library || []).map(d => [d.id, d]));
     const points = Array.isArray(bounds) && bounds.length === 4 && bounds.every(finite) ? rectPoints(...bounds) : around(parts, defs, 1);
     if (!points) return [];
-    const room = make({name:uniqueName(board, name || "Room"), points, sheet, ...(channelGroup ? {channelGroup} : {}), ...(channel ? {channel} : {members:[...ids]})});
+    const room = make({name:uniqueName(board, name || "Room"), points, sheet, ...(channelGroup ? {channel, channelGroup} : {members:[...ids]})});
     (board.rooms ||= []).push(room);
     return [room];
   }

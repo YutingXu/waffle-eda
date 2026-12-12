@@ -22,6 +22,9 @@
 // part and the sheet instance:
 //   part.link = schematicLink + "@" + instanceId, part.sourceLink = schematicLink,
 //   part.channel = channelScope (the room's channel)
+// Inline channel groups (channels.js, repeated on one sheet; inlineChannels()) reach the board
+// through ECO: each copy is its own schematic part, so its footprint keeps a plain link and
+// carries part.channel and part.channelGroup; its room carries the same two.
 // syncPlan()/applySync() add missing channel footprints with their nets, update
 // designators, values and nets, and create one room per channel (rooms.js).
 // replicatePlan()/applyReplicate() copy a reference room's placement and routing to the
@@ -35,6 +38,20 @@ globalThis.WaffleMultichannel = (() => {
   const natural = new Intl.Collator("en", {numeric:true}).compare;
   const isPart = i => i.kind === "part";
   const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
+  // Every inline channel as {doc, group, channel, name}. name is the channel's room name: the sheet
+  // and the channel label, with the group's number on the sheet when an earlier group there uses the
+  // same prefix (so two groups, or a group beside a Repeat sheet, never share a room name).
+  function inlineChannels(project) {
+    const out = [];
+    for (const doc of project?.documents || []) {
+      if (doc.kind !== "schematic" || !Array.isArray(doc.channelGroups)) continue;
+      doc.channelGroups.forEach((group, k) => {
+        const tag = doc.channelGroups.slice(0, k).some(g => g.prefix === group.prefix) ? " (group " + (k + 1) + ")" : "";
+        for (const channel of group.channels || []) out.push({doc, group, channel, name:doc.name + " " + channel.label + tag});
+      });
+    }
+    return out;
+  }
 
   // ------------------------------------------------------------------ settings
   const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -355,6 +372,12 @@ globalThis.WaffleMultichannel = (() => {
     if (!board) throw Error("Choose a board layout from this project.");
     return board;
   }
+  // The rooms whose channel the schematic no longer has: inline channels' rooms (room.channelGroup) not
+  // in inlineChannels() and, given the hierarchy's instances, other channel rooms no instance has.
+  function staleRooms(project, board, insts = null) {
+    const live = new Set(inlineChannels(project).map(e => e.channel.id));
+    return (Array.isArray(board.rooms) ? board.rooms : []).filter(r => r.channel && (r.channelGroup ? !live.has(r.channel) : !!insts && !insts.some(i => i.id === r.channel)));
+  }
   function syncPlan(project, boardId, defs = new Map(project.library.map(d => [d.id, d])), opts = {}) {
     if (!H()) throw Error("The sheet hierarchy is not loaded.");
     const board = boardFor(project, boardId), cfg = settings(project);
@@ -405,9 +428,8 @@ globalThis.WaffleMultichannel = (() => {
         }
       }
     }
-    const inlineIds = new Set((project?.documents || []).filter(d => d.kind === "schematic").flatMap(d => (d.channelGroups || []).flatMap(g => (g.channels || []).map(c => c.id))));
-    const isInline = (c, _cg) => inlineIds.has(c) || (typeof c === "string" && c.startsWith("inline:"));
-    for (const p of parts) if (((p.channel && !isInline(p.channel, p.channelGroup)) || /@/.test(p.link || "")) && !expected.has(p.link) && !claimed.has(p.id))
+    // Inline channel footprints (part.channelGroup) are ECO's.
+    for (const p of parts) if ((p.channel && !p.channelGroup || /@/.test(p.link || "")) && !expected.has(p.link) && !claimed.has(p.id))
       plan.issues.push(p.ref + " belongs to a channel that is no longer in the schematic.");
     // Copper on a net that became a channel net follows it (VIN -> VIN_CH1), when the old
     // net is left on no pad and maps to one channel net.
@@ -440,7 +462,7 @@ globalThis.WaffleMultichannel = (() => {
       // Leave room for a channel laid out like one already on the board (its room, or its
       // parts), so copying that layout later does not make rooms overlap.
       const laid = [0, 0];
-      for (const scope of new Set([...after.values()].filter(p => p.channel && !isInline(p.channel, p.channelGroup)).map(p => p.channel))) {
+      for (const scope of new Set([...after.values()].filter(p => !p.channelGroup).map(p => p.channel).filter(Boolean))) {
         const room = R().list(board).find(r => r.channel === scope), have = members(scope);
         const b = room ? bboxOf(room.points) : have.length ? bboxOf(have.flatMap(p => R().partPoints(p, defs.get(p.def)))) : null;
         if (b) {laid[0] = Math.max(laid[0], b[2] - b[0] + (room ? 0 : 2 * cfg.margin)); laid[1] = Math.max(laid[1], b[3] - b[1] + (room ? 0 : 2 * cfg.margin));}
@@ -461,7 +483,7 @@ globalThis.WaffleMultichannel = (() => {
       const points = R().around(mine, defs, cfg.margin);
       plan.rooms.push(R().make({name:inst.suffix.slice(1), points, channel:inst.id, sheet:inst.doc.id}));
     }
-    for (const r of R().list(board)) if (r.channel && !isInline(r.channel, r.channelGroup) && !insts.some(i => i.id === r.channel)) plan.issues.push("Room " + r.name + " belongs to a channel that is no longer in the schematic.");
+    for (const r of staleRooms(project, board, insts)) plan.issues.push("Room " + r.name + " belongs to a channel that is no longer in the schematic.");
     if (opts.renameOnly) {plan.add = []; plan.rooms = []; plan.renames = []; plan.update = plan.update.filter(u => u.set.ref).map(u => ({...u, set:{ref:u.set.ref}}));}
     return plan;
   }
@@ -505,7 +527,6 @@ globalThis.WaffleMultichannel = (() => {
 
   // ------------------------------------------------------------------ copy room formats
   const COPY_FIELDS = ["designator", "refAt", "valueAt", "showRef", "showValue"];
-  const keyOf = p => p.sourceLink || baseLink(p.link) || p.id;
   function findRoom(rooms, key) {
     if (key == null) return null;
     const k = String(key), lower = k.toLowerCase();
@@ -545,20 +566,32 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
   const sideOf = p => p.layer === "Bottom" ? "Bottom" : "Top", otherSide = s => s === "Top" ? "Bottom" : "Top";
+  // Rooms showing the same circuit: an inline group's channel rooms by group, other rooms by sheet.
   const sameChannelGroup = (a, b) => a.channelGroup && b.channelGroup
     ? a.channelGroup === b.channelGroup
     : (!a.channelGroup && !b.channelGroup && !!a.sheet && a.sheet === b.sheet);
-  const unlinkedInlineIds = project => new Set((project?.documents || []).filter(d => d.kind === "schematic").flatMap(d => (d.channelGroups || []).flatMap(g => (g.channels || []).filter(c => c.role === "unlinked").map(c => c.id))));
+  // Why Copy Room Formats leaves a room out by default: its inline channel is unlinked, or gone (staleRooms).
+  function idleWhy(project) {
+    const roles = new Map(inlineChannels(project).map(e => [e.channel.id, e.channel.role]));
+    return r => !r.channelGroup ? "" : !roles.has(r.channel) ? "not in the schematic" : roles.get(r.channel) === "unlinked" ? "unlinked" : "";
+  }
+  // A footprint's counterpart in another room: the same schematic part (link without its channel), or for an
+  // inline channel's footprint the same master part, which its schematic part's sourceLink names (channels.js).
+  function pairKey(project) {
+    const master = new Map();
+    for (const d of project.documents) if (d.kind === "schematic") for (const p of d.items) if (isPart(p) && p.channelGroup && p.link && p.sourceLink) master.set(p.link, p.sourceLink);
+    return p => (p.channelGroup && master.get(p.link)) || p.sourceLink || baseLink(p.link) || p.id;
+  }
   function replicatePlan(project, boardId, defs = new Map(project.library.map(d => [d.id, d])), o = {}) {
     const board = boardFor(project, boardId), rooms = R().list(board);
     if (!rooms.length) throw Error("This board has no rooms. Update the board from the channels first.");
-    const ref = o.reference != null ? findRoom(rooms, o.reference) : referenceGuess(board, rooms.filter(r => r.sheet || r.channelGroup));
+    const idle = idleWhy(project), keyOf = pairKey(project);
+    const ref = o.reference != null ? findRoom(rooms, o.reference) : referenceGuess(board, rooms.filter(r => r.sheet && !idle(r)));
     if (!ref) throw Error("There is no room " + o.reference + ". Rooms: " + rooms.map(r => r.name).join(", ") + ".");
     const opt = {routing:o.routing !== false, replaceRouting:o.replaceRouting !== false, skipLocked:o.skipLocked !== false, copyShape:o.copyShape !== false};
-    const unlinked = unlinkedInlineIds(project);
     let targets;
     if (o.targets?.length) targets = o.targets.map(t => findRoom(rooms, t) || (() => {throw Error("There is no room " + t + ".");})());
-    else targets = rooms.filter(r => r !== ref && sameChannelGroup(ref, r) && !unlinked.has(r.channel));
+    else targets = rooms.filter(r => r !== ref && sameChannelGroup(ref, r) && !idle(r));
     targets = targets.filter(t => t !== ref);
     if (!targets.length) throw Error("No other room shows the same sheet as " + ref.name + ".");
     const given = givenTurns(rooms, o.transforms);
@@ -777,7 +810,7 @@ globalThis.WaffleMultichannel = (() => {
       let list = [], insts = [];
       const cp = current();
       try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {status.textContent = e.message;}
-      const inlineList = globalThis.WaffleSchChannels?.allInlineChannels?.(cp) || [];
+      const inlineList = inlineChannels(cp);
       const inlineOnly = !list.length && inlineList.length > 0;
       form.hidden = inlineOnly;
       tRow.hidden = inlineOnly || state.naming !== "custom";
@@ -795,7 +828,7 @@ globalThis.WaffleMultichannel = (() => {
       if (applyNamingBtn) applyNamingBtn.hidden = inlineOnly;
       if (syncBoardBtn) syncBoardBtn.hidden = inlineOnly;
       if (copyRoomsBtn) copyRoomsBtn.hidden = !(board && R().list(board).length);
-      if (!list.length && !inlineList.length) {table.append(el("p", "This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit → Repeat as Channels.", "work-note")); return;}
+      if (!list.length && !inlineList.length) {table.append(el("p", "This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as Channels.", "work-note")); return;}
       const head = el("div", null, "mc-row mc-head"); for (const t of ["Channel", "Sheet", "Parts", "On board", "Room"]) head.append(el("span", t)); table.append(head);
       for (const c of list) {
         const row = el("div", null, "mc-row"), parts = insts.filter(i => i.channelScope === c.id).reduce((n, i) => n + i.doc.items.filter(isPart).length, 0);
@@ -828,7 +861,7 @@ globalThis.WaffleMultichannel = (() => {
       if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
       const plan = runSync(); if (plan) {status.textContent = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
     }, true);
-    const copyRoomsBtn = button(actions, "Copy Room Formats…", () => { d.close(); openReplicate(); }, true);
+    const copyRoomsBtn = button(actions, "Copy Room Formats…", () => {d.close(); openReplicate();});
     d.append(actions);
     globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,tokensNote,scopeNote,preview,table,status], actions});
     paint(); d.showModal();
@@ -843,7 +876,8 @@ globalThis.WaffleMultichannel = (() => {
     const sel = new Set(h.selection()), picked = rooms.find(r => R().members(board, r).some(p => sel.has(p.id)));
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
     for (const r of rooms) refSel.add(new Option(r.name + " (" + R().members(board, r).length + " parts, " + R().copperIn(board, r).length + " copper)", r.id));
-    refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.sheet || r.channelGroup)) || rooms[0]).id;
+    const idle = idleWhy(h.project());
+    refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.sheet && !idle(r))) || rooms[0]).id;
     const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);
     const targetsBox = el("fieldset", null, "mc-targets"); targetsBox.append(el("legend", "Apply to")); d.append(targetsBox);
     const opts = el("fieldset", null, "mc-options"); opts.append(el("legend", "Copy"));
@@ -859,13 +893,10 @@ globalThis.WaffleMultichannel = (() => {
     function targets() {
       targetsBox.querySelectorAll(":scope > :not(legend)").forEach(n => n.remove()); boxes = [];
       const ref = rooms.find(r => r.id === refSel.value);
-      const unlinked = unlinkedInlineIds(h.project());
       for (const r of rooms) {
         if (r === ref) continue;
-        const isUnlinked = unlinked.has(r.channel);
-        const same = sameChannelGroup(ref, r) && !isUnlinked;
-        const tag = r.locked ? " (locked)" : isUnlinked ? " (unlinked)" : same ? "" : " · another sheet";
-        const c = check(targetsBox, r.name + tag, same);
+        const same = sameChannelGroup(ref, r), why = idle(r);
+        const c = check(targetsBox, r.name + (r.locked ? " (locked)" : "") + (why ? " (" + why + ")" : same ? "" : " · another sheet"), same && !why);
         const seen = detectTurn(ref, r) || TURNS[0], rot = el("select"); rot.setAttribute("aria-label", "Rotation of " + r.name);
         for (const a of [0, 90, 180, 270]) rot.add(new Option(a + "°", a));
         rot.value = String(seen.rotation); targetsBox.append(rot);
@@ -922,6 +953,6 @@ globalThis.WaffleMultichannel = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
-  return {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
+  return {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues, install};
 })();
