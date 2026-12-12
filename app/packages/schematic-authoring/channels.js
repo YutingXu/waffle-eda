@@ -1315,12 +1315,46 @@ globalThis.WaffleSchChannels = (() => {
     includeAttached: false
   };
 
-  function themeAccent() {
+  // ------------------------------------------------------------------ canvas drawing
+  function themeToken(name, fallback) {
     try {
-      const v = G.getComputedStyle?.(G.document?.documentElement)?.getPropertyValue("--accent")?.trim();
+      const v = G.getComputedStyle?.(G.document?.documentElement)?.getPropertyValue(name)?.trim();
       if (v) return v;
     } catch {}
-    return "#0a84ff";
+    return fallback;
+  }
+  const themeAccent = () => themeToken("--accent", "#0a84ff");
+  const tokenPx = (name, fallback) => { const v = parseFloat(themeToken(name, "")); return Number.isFinite(v) ? v : fallback; };
+  const plural = (n, one, many) => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many || one + "s");
+
+  // The UI font (--font-ui, semibold) at a size in CSS pixels, scaled like --fs-* by the font-size preference.
+  function canvasFont(pxSize) {
+    const scale = parseFloat(themeToken("--fs-scale", "1")) || 1;
+    const family = themeToken("--font-ui", '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif');
+    return `600 ${Math.round(pxSize * scale * 10) / 10}px ${family}`;
+  }
+
+  // The theme colours and pill metrics one paint uses, read once per paint. Labels drawn over the sheet are
+  // pills with the chip's height and radius: --primary with --on-primary for a channel's own label, or the
+  // overlay label face (--overlay, --ink). Cards drawn on the sheet use the sheet's own colour.
+  function canvasLook() {
+    const accent = themeAccent();
+    return {
+      accent,
+      accentText: themeToken("--accent-text", accent),
+      primary: themeToken("--primary", accent),
+      onPrimary: themeToken("--on-primary", "#ffffff"),
+      warning: themeToken("--warning", "#d97706"),
+      overlay: themeToken("--overlay", "#ffffff"),
+      ink: themeToken("--ink", "#1e293b"),
+      muted: themeToken("--muted", "#64748b"),
+      lineStrong: themeToken("--line-strong", themeToken("--line", "#94a3b8")),
+      paper: G.WaffleSchAppearance?.paper || themeToken("--printed-paper", "#ffffff"),
+      font: canvasFont(11),
+      pillH: tokenPx("--chrome-pill-height", 22),
+      pillR: tokenPx("--chrome-control-radius", 6),
+      pillPad: tokenPx("--s-6", 6)
+    };
   }
 
   function traceRoundedRect(ctx, x, y, w, h, r) {
@@ -1342,24 +1376,30 @@ globalThis.WaffleSchChannels = (() => {
     traceRoundedRect(ctx, x, y, w, h, r);
   }
 
-  function drawBadge(ctx, text, worldX, worldY, scale, color, alpha = 1) {
+  const pillWidth = (ctx, look, text) => { ctx.font = look.font; return Math.ceil(ctx.measureText(text).width) + 2 * look.pillPad; };
+
+  // A pill in screen pixels with its top-left at (x, y). Returns its width.
+  function drawPill(ctx, env, look, text, x, y, {fill, ink, line, lineWidth = 1, alpha = 1} = {}) {
     ctx.save();
+    ctx.setTransform(env.dpr || 1, 0, 0, env.dpr || 1, 0, 0);
     ctx.globalAlpha = alpha;
-    const padX = 5 / scale;
-    const h = 15 / scale;
-    const fs = 10.5 / scale;
-    ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    const tw = ctx.measureText(text).width;
-    const w = tw + padX * 2;
-    const y = worldY - h - 3 / scale;
-    drawRoundedRect(ctx, worldX, y, w, h, 4 / scale);
-    ctx.fillStyle = color;
+    const w = pillWidth(ctx, look, text);
+    drawRoundedRect(ctx, x, y, w, look.pillH, look.pillR);
+    ctx.fillStyle = fill;
     ctx.fill();
-    ctx.fillStyle = "#ffffff";
+    if (line) { ctx.strokeStyle = line; ctx.lineWidth = lineWidth; ctx.stroke(); }
+    ctx.fillStyle = ink;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(text, worldX + padX, y + h / 2 + 0.3 / scale);
+    ctx.fillText(text, x + look.pillPad, y + look.pillH / 2 + 0.5);
     ctx.restore();
+    return w;
+  }
+
+  // A channel's label above the world point (x, y): the master pill's face.
+  function drawBadge(ctx, env, look, text, x, y, alpha = 1) {
+    const at = env.worldToScreen?.([x, y]);
+    if (at) drawPill(ctx, env, look, text, at[0], at[1] - look.pillH - 3, {fill: look.primary, ink: look.onPrimary, alpha});
   }
 
   function drawChevron(ctx, x, y, angle, size, color, alpha) {
@@ -1421,6 +1461,9 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   const chOverrideCount = ch => Object.values(ch?.overrides || {}).reduce((n, arr) => n + (arr?.length || 0), 0);
+  const channelItems = (ch, itemById) => [ch.frameId, ...Object.values(ch.members || {})].map(id => itemById.get(id)).filter(Boolean);
+  const channelSpan = group => group.channels[0].label + "–" + group.channels.at(-1).label;
+  const restSpan = group => group.channels.length > 2 ? group.channels[1].label + "–" + group.channels.at(-1).label : group.channels[1].label;
 
   function hiddenItems(doc) {
     if (!doc || doc.kind !== "schematic") return null;
@@ -1488,12 +1531,7 @@ globalThis.WaffleSchChannels = (() => {
       const ch = group.channels[k];
       const box = groupFrameBox(doc, defs, group, ch, itemById);
       if (!box) continue;
-      const items = [];
-      if (ch.frameId && itemById.has(ch.frameId)) items.push(itemById.get(ch.frameId));
-      for (const id of Object.values(ch.members || {})) {
-        const it = itemById.get(id);
-        if (it) items.push(it);
-      }
+      const items = channelItems(ch, itemById);
       if (!items.length) continue;
       const stackIdx = Math.min(3, k);
       channelItemGroups.push({
@@ -1534,30 +1572,17 @@ globalThis.WaffleSchChannels = (() => {
         explosion.hideChanged = false;
       }
       out.overlay = (ctx, env) => {
-        if (hasGroups && !hasPreview) paintGroupChrome(ctx, env, doc, !!info?.active);
-        if (hasPick) paintPicker(ctx, env, doc);
-        if (hasPreview) paintPreview(ctx, env, doc);
+        const look = canvasLook();
+        if (hasGroups && !hasPreview) paintGroupChrome(ctx, env, look, doc, !!info?.active);
+        if (hasPick) paintPicker(ctx, env, look, doc);
+        if (hasPreview) paintPreview(ctx, env, look, doc);
         if (hasExplosion) paintExplosion(ctx, env, doc);
       };
       return out;
     });
   }
 
-  function themeToken(name, fallback) {
-    try {
-      const v = G.getComputedStyle?.(G.document?.documentElement)?.getPropertyValue(name)?.trim();
-      if (v) return v;
-    } catch {}
-    return fallback;
-  }
-
-  function canvasFont(pxSize) {
-    const scale = parseFloat(themeToken("--fs-scale", "1")) || 1;
-    const family = themeToken("--font-ui", '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif');
-    return `600 ${Math.round(pxSize * scale * 10) / 10}px ${family}`;
-  }
-
-  function paintGroupChrome(ctx, env, doc, isActivePane) {
+  function paintGroupChrome(ctx, env, look, doc, isActivePane) {
     const groups = channelGroupsOf(doc);
     if (!groups.length) {
       if (isActivePane) lastPillBoxes = [];
@@ -1569,16 +1594,10 @@ globalThis.WaffleSchChannels = (() => {
     const sel = new Set(HOST?.selection?.() || []);
     const scale = env.scale || view?.scale?.() || 1;
     const px = 1 / scale;
-    const accent = themeAccent();
-    const primary = themeToken("--primary", accent);
-    const onPrimary = themeToken("--on-primary", "#ffffff");
-    const warning = themeToken("--warning", "#d97706");
-    const panelBg = themeToken("--panel", "#ffffff");
-    const ink = themeToken("--ink", "#1e293b");
-    const muted = themeToken("--muted", "#64748b");
-    const lineStrong = themeToken("--line-strong", themeToken("--line", "#94a3b8"));
+    const {accent, warning, paper} = look;
     const itemById = new Map((doc.items || []).map(i => [i.id, i]));
     const hideSet = explosion?.docId === doc.id ? explosion.hideSet : null;
+    const worldToScreen = env.worldToScreen || (view?.worldToScreen ? p => view.worldToScreen(p) : null);
     const pills = [];
 
     ctx.save();
@@ -1589,7 +1608,7 @@ globalThis.WaffleSchChannels = (() => {
       const totalGroupOvr = group.channels.slice(1).reduce((n, c) => n + chOverrideCount(c), 0);
       const collapsingNow = explosion?.docId === doc.id && explosion.mode === "collapse" && explosion.groupId === group.id;
 
-      // Draw 45-degree cascaded stack cards behind Master when collapsed
+      // A stacked group: cards in the sheet's colour fan out behind the master, which stays on top.
       if (collapsed && master) {
         const mBox = groupFrameBox(doc, defs, group, master, itemById);
         const mFrame = master.frameId ? itemById.get(master.frameId) : null;
@@ -1602,6 +1621,7 @@ globalThis.WaffleSchChannels = (() => {
           const stackScale = collapsingNow && explosion.phase === 1 ? Math.max(0.25, explosion.t) : 1;
           const cardR = mFrame ? 0 : 3 * px;
           const borderInk = totalGroupOvr ? warning : accent;
+          const reach = layers * step * stackScale;
 
           if (!mFrame) {
             ctx.save();
@@ -1622,13 +1642,24 @@ globalThis.WaffleSchChannels = (() => {
             traceRoundedRect(ctx, bx + prevOff, by + prevOff, bw, bh, cardR);
             ctx.clip("evenodd");
             drawRoundedRect(ctx, bx + curOff, by + curOff, bw, bh, cardR);
-            ctx.fillStyle = panelBg;
-            ctx.globalAlpha = 0.96 - (idx - 1) * 0.14;
+            ctx.fillStyle = paper;
             ctx.fill();
             ctx.strokeStyle = borderInk;
             ctx.globalAlpha = 0.85 - (idx - 1) * 0.18;
             ctx.lineWidth = 1.15 * px;
             ctx.stroke();
+            ctx.restore();
+          }
+
+          // The master's own objects that reach past its frame lie over the cards, not under them.
+          const own = channelItems(master, itemById);
+          if (reach > 0 && own.length <= 450) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bx, by, bw + reach, bh + reach);
+            traceRoundedRect(ctx, bx, by, bw, bh, cardR);
+            ctx.clip("evenodd");
+            drawItemsAt(ctx, own, doc, defs, scale, 1);
             ctx.restore();
           }
         }
@@ -1659,7 +1690,7 @@ globalThis.WaffleSchChannels = (() => {
             if (!ib) continue;
             ctx.save();
             ctx.fillStyle = warning;
-            ctx.strokeStyle = panelBg;
+            ctx.strokeStyle = paper;
             ctx.lineWidth = 1.5 * px;
             ctx.beginPath();
             ctx.arc(ib[2], ib[1], 3.5 * px, 0, Math.PI * 2);
@@ -1669,87 +1700,60 @@ globalThis.WaffleSchChannels = (() => {
           }
         }
 
-        const worldToScreen = env.worldToScreen || (view?.worldToScreen ? p => view.worldToScreen(p) : null);
         if (!worldToScreen) continue;
         const [sx, sy] = worldToScreen([box[0], box[1]]);
-        const [ex] = worldToScreen([box[2], box[1]]);
+        const [ex, ey] = worldToScreen([box[2], box[3]]);
         const frameScreenW = Math.max(0, ex - sx);
         const nOvr = ch.role === "master" && collapsed ? totalGroupOvr : chOverrideCount(ch);
+        const ovr = nOvr ? " · " + plural(nOvr, "override") : "";
         const fullText = ch.role === "master"
           ? collapsed
-            ? "◆ " + ch.label + " · " + group.channels.length + " stacked" + (nOvr ? " · " + nOvr + (nOvr === 1 ? " override" : " overrides") : "")
+            ? "◆ " + ch.label + " · " + group.channels.length + " stacked" + ovr
             : "◆ " + ch.label + " · Master · " + group.channels.length
           : ch.role === "linked"
-            ? "◇ " + ch.label + (nOvr ? " · " + nOvr + (nOvr === 1 ? " override" : " overrides") : " · Linked")
+            ? "◇ " + ch.label + (nOvr ? ovr : " · Linked")
             : ch.label + " · Unlinked";
         const shortText = ch.role === "master" && collapsed
           ? "◆ " + ch.label + " · ×" + group.channels.length
           : (ch.role === "master" ? "◆ " : ch.role === "linked" ? "◇ " : "") + ch.label + (nOvr ? " · " + nOvr : "");
 
-        ctx.save();
-        ctx.setTransform(env.dpr || 1, 0, 0, env.dpr || 1, 0, 0);
-        ctx.font = canvasFont(10.5);
-        const padX = 7;
-        const ph = 18;
         let text = fullText;
-        let pw = Math.ceil(ctx.measureText(text).width) + padX * 2;
-        if (frameScreenW > 0 && pw > frameScreenW + 6 && group.channels.length > 1) {
-          text = shortText;
-          pw = Math.ceil(ctx.measureText(text).width) + padX * 2;
-        }
+        if (frameScreenW > 0 && pillWidth(ctx, look, text) > frameScreenW + 6 && group.channels.length > 1) text = shortText;
+        const ph = look.pillH, pw = pillWidth(ctx, look, text);
         const py = sy - ph - (chFrame ? 4 : 8);
         const key = group.id + ":" + ch.id;
         const hovered = isActivePane && hoveredPillKey === key;
-        if (sx <= (env.width || 4000) && py <= (env.height || 4000) && sx + pw >= 0 && py + ph >= 0) {
-          drawRoundedRect(ctx, sx, py, pw, ph, 5);
-          if (ch.role === "master") {
-            ctx.fillStyle = primary;
-            ctx.fill();
-            if (hovered) { ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.stroke(); }
-            ctx.fillStyle = onPrimary;
-          } else {
-            ctx.fillStyle = panelBg;
-            ctx.fill();
-            ctx.strokeStyle = hovered ? ink : nOvr ? warning : ch.role === "linked" ? accent : lineStrong;
-            ctx.lineWidth = hovered ? 1.5 : 1;
-            ctx.stroke();
-            ctx.fillStyle = ch.role === "unlinked" ? muted : ink;
-          }
-          ctx.textAlign = "left";
-          ctx.textBaseline = "middle";
-          ctx.fillText(text, sx + padX, py + ph / 2 + 0.5);
-          pills.push({docId: doc.id, groupId: group.id, channelId: ch.id, key, action: "popover", rect: [sx, py, pw, ph]});
-
-          // Companion Stack / Expand toggle pill next to the Master pill
-          if (ch.role === "master" && group.channels.length > 1) {
-            const toggleLabel = collapsed ? "Expand" : "Stack";
-            const tw = Math.ceil(ctx.measureText(toggleLabel).width) + 12;
-            const tx = sx + pw + 4;
-            const toggleKey = key + ":collapse";
-            const toggleHover = isActivePane && hoveredPillKey === toggleKey;
-            drawRoundedRect(ctx, tx, py, tw, ph, 5);
-            ctx.fillStyle = panelBg;
-            ctx.fill();
-            ctx.strokeStyle = toggleHover ? ink : collapsed ? accent : lineStrong;
-            ctx.lineWidth = toggleHover ? 1.5 : 1;
-            ctx.stroke();
-            ctx.fillStyle = collapsed ? accent : ink;
-            ctx.fillText(toggleLabel, tx + 6, py + ph / 2 + 0.5);
-            pills.push({docId: doc.id, groupId: group.id, channelId: ch.id, key: toggleKey, action: "toggle-collapse", rect: [tx, py, tw, ph]});
-          }
+        if (sx > (env.width || 4000) || py > (env.height || 4000) || sx + pw < 0 || py + ph < 0) continue;
+        if (ch.role === "master") {
+          drawPill(ctx, env, look, text, sx, py, {fill: look.primary, ink: look.onPrimary, line: hovered ? look.ink : null, lineWidth: 1.5});
+        } else {
+          drawPill(ctx, env, look, text, sx, py, {fill: look.overlay, ink: ch.role === "unlinked" ? look.muted : look.ink,
+            line: hovered ? look.ink : nOvr ? warning : ch.role === "linked" ? accent : look.lineStrong, lineWidth: hovered ? 1.5 : 1});
         }
-        ctx.restore();
+        const frame = [sx, py, Math.max(pw, ex - sx), ey - py];
+        pills.push({docId: doc.id, groupId: group.id, channelId: ch.id, key, action: "popover", rect: [sx, py, pw, ph], frame});
+
+        // The Stack / Expand toggle beside the master's pill.
+        if (ch.role === "master" && group.channels.length > 1) {
+          const toggleLabel = collapsed ? "Expand" : "Stack";
+          const tx = sx + pw + 4;
+          const toggleKey = key + ":collapse";
+          const toggleHover = isActivePane && hoveredPillKey === toggleKey;
+          const tw = drawPill(ctx, env, look, toggleLabel, tx, py, {fill: look.overlay, ink: collapsed ? look.accentText : look.ink,
+            line: toggleHover ? look.ink : collapsed ? accent : look.lineStrong, lineWidth: toggleHover ? 1.5 : 1});
+          pills.push({docId: doc.id, groupId: group.id, channelId: ch.id, key: toggleKey, action: "toggle-collapse", rect: [tx, py, tw, ph], frame});
+        }
       }
     }
     ctx.restore();
     if (isActivePane) lastPillBoxes = pills;
   }
 
-  function paintPicker(ctx, env, doc) {
+  function paintPicker(ctx, env, look, doc) {
     const s = picker;
     if (!s) return;
     const px = 1 / (env.scale || 1);
-    const accent = themeAccent();
+    const {accent} = look;
     const defs = HOST.defs();
     ctx.save();
     if (s.hits?.length) {
@@ -1775,23 +1779,25 @@ globalThis.WaffleSchChannels = (() => {
       ctx.setLineDash([6 * px, 4 * px]);
       ctx.strokeRect(x, y, w, h);
       ctx.setLineDash([]);
-      if (s.hits?.length) {
-        drawBadge(ctx, s.hits.length + " selected", x, y, env.scale, accent, 0.95);
-      }
+      if (s.hits?.length) drawBadge(ctx, env, look, plural(s.hits.length, "object") + " selected", x, y);
     }
     ctx.restore();
   }
 
-  function paintPreview(ctx, env, doc) {
+  // Above this many channels the preview leaves out the rays from CH1 (a grid of 64 would draw 63 of them).
+  const MAX_RAYS = 16;
+
+  function paintPreview(ctx, env, look, doc) {
     const s = session, plan = s?.plan;
     if (!plan) return;
     const scale = env.scale || 1, px = 1 / scale;
-    const accent = themeAccent();
+    const {accent, warning} = look;
     const defs = HOST.defs();
     const c0 = plan.channels[0];
     const f0 = c0.frameRect;
     const srcCenter = c0.center;
     const easeT = s.morphT ?? 1;
+    const rays = plan.channels.length <= MAX_RAYS;
 
     ctx.save();
     // Highlight Channel 1 source box
@@ -1800,20 +1806,21 @@ globalThis.WaffleSchChannels = (() => {
     ctx.globalAlpha = 0.9;
     drawRoundedRect(ctx, f0.x, f0.y, f0.w, f0.h, 3 * px);
     ctx.stroke();
-    drawBadge(ctx, c0.label, f0.x, f0.y, scale, accent, 0.95);
+    drawBadge(ctx, env, look, c0.label, f0.x, f0.y);
 
-    // Draw each target channel ghost + vector ray from Channel 1
+    // Each new channel's ghost, and a ray from CH1 to it. A ghost that would land on other objects or past
+    // the sheet's edge is drawn in the warning colour.
     for (let k = 1; k < plan.channels.length; k++) {
       const ch = plan.channels[k];
+      const tint = s.issues?.has(ch.index) ? warning : accent;
       const prev = s.prevOffsets?.get(ch.index) || [0, 0];
       const curDx = prev[0] + (ch.dx - prev[0]) * easeT;
       const curDy = prev[1] + (ch.dy - prev[1]) * easeT;
       const fx = f0.x + curDx, fy = f0.y + curDy;
       const destCenter = [srcCenter[0] + curDx, srcCenter[1] + curDy];
 
-      // Vector trajectory ray
       const dist = Math.hypot(destCenter[0] - srcCenter[0], destCenter[1] - srcCenter[1]);
-      if (dist > 4 * px) {
+      if (rays && dist > 4 * px) {
         const angle = Math.atan2(destCenter[1] - srcCenter[1], destCenter[0] - srcCenter[0]);
         ctx.save();
         ctx.strokeStyle = accent;
@@ -1829,14 +1836,13 @@ globalThis.WaffleSchChannels = (() => {
         ctx.restore();
       }
 
-      // Channel ghost card + items
       ctx.save();
-      ctx.globalAlpha = 0.06;
-      ctx.fillStyle = accent;
+      ctx.globalAlpha = tint === accent ? 0.06 : 0.14;
+      ctx.fillStyle = tint;
       drawRoundedRect(ctx, fx, fy, f0.w, f0.h, 3 * px);
       ctx.fill();
       ctx.globalAlpha = 0.72;
-      ctx.strokeStyle = accent;
+      ctx.strokeStyle = tint;
       ctx.lineWidth = 1.2 * px;
       ctx.setLineDash([5 * px, 3 * px]);
       drawRoundedRect(ctx, fx, fy, f0.w, f0.h, 3 * px);
@@ -1853,7 +1859,7 @@ globalThis.WaffleSchChannels = (() => {
       }
       ctx.restore();
 
-      drawBadge(ctx, ch.label, fx, fy, scale, accent, 0.86);
+      drawBadge(ctx, env, look, ch.label, fx, fy, 0.86);
     }
     ctx.restore();
   }
@@ -2085,22 +2091,20 @@ globalThis.WaffleSchChannels = (() => {
     ensureRenderer();
     HOST.invalidate?.();
 
-    const stepFrame = (e, rawT) => {
-      if (explosion !== ex) return;
-      ex.t = ex.reduced ? rawT : rawT;
-      HOST.redrawOverlay?.();
-    };
-
     if (motion?.animate) {
+      // The flight takes --motion-base (a fade over --motion-fast with Reduced motion), the landing pulse --motion-instant.
       ex.track = motion.animate({
-        ms: ex.reduced ? 140 : 175,
+        duration: ex.reduced ? "fast" : "base",
         ease: "decelerate",
         kind: ex.reduced ? "fade" : "travel",
         fromInput: true,
-        step: stepFrame,
+        step(_e, t) {
+          if (explosion !== ex) return;
+          ex.t = t;
+          HOST.redrawOverlay?.();
+        },
         done() {
           if (explosion !== ex) return;
-          // Reveal static items on the sheet and run brief landing lock-in pulse (total <= 285ms)
           ex.hideSet.clear();
           ex.hideChanged = true;
           ex.phase = 2;
@@ -2112,7 +2116,7 @@ globalThis.WaffleSchChannels = (() => {
             return;
           }
           ex.track = motion.animate({
-            ms: 110,
+            duration: "instant",
             ease: "decelerate",
             kind: "fade",
             fromInput: true,
@@ -2151,8 +2155,8 @@ globalThis.WaffleSchChannels = (() => {
     const items = v.enclosed ? v.enclosed(d, defs, b, {hidden: new Set()}) : [];
     picker.hits = items.filter(i => !lockedNotebook(i) && HOST.selectable?.(i) !== false).map(i => i.id);
     HOST.info(picker.hits.length
-      ? picker.hits.length + " object" + (picker.hits.length === 1 ? "" : "s") + " in region · release or click second corner to repeat as channels"
-      : "Drag or click two corners around the circuit to repeat as channels · Escape cancels");
+      ? plural(picker.hits.length, "object") + " in the region. Release, or click the second corner, to repeat them as channels."
+      : "Drag, or click two corners, around the circuit to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
   }
 
@@ -2185,17 +2189,77 @@ globalThis.WaffleSchChannels = (() => {
     picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
     const pane = activePane();
     if (pane) pane.canvas.style.cursor = "crosshair";
-    HOST.info("Drag or click two corners around a schematic region to repeat as channels · Escape cancels");
+    HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
   }
 
-  // ------------------------------------------------------------------ interactive floating popover
+  // ------------------------------------------------------------------ floating cards
+  // The repeater and the channel group card are .ui-popover cards in the canvas stage (channels.css places
+  // them). A card sits beside what it is about (anchor, a viewport rectangle): after it, else before it,
+  // else below or above it; with no anchor, at the stage's top end. It stays inside the stage and clear of
+  // the Active Bar.
+  const EDGE = 8;
   function activeStage() {
     return activePane()?.stage || G.document.getElementById("canvas-stage") || G.document.body;
   }
 
+  function placeCard(card, anchor = null) {
+    const stage = card.parentElement;
+    if (!stage?.getBoundingClientRect) return;
+    const sb = stage.getBoundingClientRect(), W = stage.clientWidth, H = stage.clientHeight, w = card.offsetWidth, h = card.offsetHeight;
+    const bar = [...stage.querySelectorAll(".ui-canvas-tools")].map(n => n.getBoundingClientRect()).find(r => r.width && r.height);
+    const clampX = x => Math.max(EDGE, Math.min(W - EDGE - w, x)), clampY = y => Math.max(EDGE, Math.min(H - EDGE - h, y));
+    const clear = ([x, y]) => bar && x < bar.right - sb.left && x + w > bar.left - sb.left && y < bar.bottom - sb.top ? [x, bar.bottom - sb.top + EDGE] : [x, y];
+    const a = anchor && {l: anchor.left - sb.left, t: anchor.top - sb.top, r: anchor.right - sb.left, b: anchor.bottom - sb.top};
+    const spots = (a ? [[a.r + EDGE, clampY(a.t)], [a.l - EDGE - w, clampY(a.t)], [clampX(a.l), a.b + EDGE], [clampX(a.l), a.t - EDGE - h]] : [[W - EDGE - w, EDGE]]).map(clear);
+    const fits = ([x, y]) => x >= EDGE && y >= EDGE && x + w <= W - EDGE && y + h <= H - EDGE;
+    const [x, y] = spots.find(fits) || [clampX(spots[0][0]), clampY(spots[0][1])];
+    card.style.left = Math.round(x) + "px";
+    card.style.top = Math.round(y) + "px";
+    if (x + w / 2 > W / 2) card.dataset.anchor = "right";
+    else delete card.dataset.anchor;
+  }
+
+  // The channel's frame (and its pill above it) in viewport pixels; a stacked group's master stands for it.
+  function channelAnchor(group, ch) {
+    const pane = activePane(), doc = HOST.doc();
+    if (!pane?.view || !doc) return null;
+    const box = groupFrameBox(doc, HOST.defs(), group, group.collapsed ? group.channels[0] : ch, new Map(doc.items.map(i => [i.id, i])));
+    if (!box) return null;
+    const cr = pane.canvas.getBoundingClientRect(), a = pane.view.worldToScreen([box[0], box[1]]), b = pane.view.worldToScreen([box[2], box[3]]);
+    const above = tokenPx("--chrome-pill-height", 22) + EDGE;
+    return {left: cr.left + Math.min(a[0], b[0]), top: cr.top + Math.min(a[1], b[1]) - above, right: cr.left + Math.max(a[0], b[0]) + EDGE, bottom: cr.top + Math.max(a[1], b[1]) + EDGE};
+  }
+
+  function dismissCard(card) {
+    const surface = G.WaffleSurfaceMotion;
+    if (surface?.popover) surface.popover(card, false, {done: () => card.remove()});
+    else card.remove();
+  }
+
   function restoreCanvasFocus() {
     try { activePane()?.canvas?.focus?.({preventScroll: true}); } catch {}
+  }
+  // Back to what had the focus when the card opened (an inspector button), else to the canvas.
+  function returnFocus(opener) {
+    if (opener?.isConnected && opener !== G.document.body && typeof opener.focus === "function") opener.focus({preventScroll: true});
+    else restoreCanvasFocus();
+  }
+
+  // A card rebuilt in place puts the focus back on the same control: the one with the same name, else the
+  // one at the same place.
+  const FOCUSABLE = "button:not(:disabled),input:not(:disabled),select:not(:disabled)";
+  const focusKey = el => el.getAttribute("aria-label") || (el.closest(".ui-prop-row")?.firstElementChild?.textContent || "") + ":" + (el.value || el.textContent);
+  function focusMark(card) {
+    const el = G.document.activeElement;
+    if (!el || el === card || !card.contains(el)) return null;
+    return {index: [...card.querySelectorAll(FOCUSABLE)].indexOf(el), key: focusKey(el)};
+  }
+  function focusBack(card, mark) {
+    const list = [...card.querySelectorAll(FOCUSABLE)];
+    const near = el => Math.abs(list.indexOf(el) - mark.index);
+    const same = list.filter(el => focusKey(el) === mark.key).sort((a, b) => near(a) - near(b));
+    (same[0] || list[Math.max(0, Math.min(mark.index, list.length - 1))])?.focus({preventScroll: true});
   }
 
   function closeGroupPopover(restoreFocus = false) {
@@ -2203,28 +2267,13 @@ globalThis.WaffleSchChannels = (() => {
     if (!groupPopover) return;
     const pop = groupPopover;
     groupPopover = null;
-    if (pop.card) {
-      const surface = G.WaffleSurfaceMotion;
-      if (surface?.popover) surface.popover(pop.card, false, {done: () => pop.card.remove()});
-      else pop.card.remove();
-    }
-    if (restoreFocus) restoreCanvasFocus();
-  }
-
-  function positionCardNearPill(card, stage, pillRect) {
-    if (!pillRect || !stage?.getBoundingClientRect) return;
-    const sb = stage.getBoundingClientRect();
-    const cardW = 340;
-    const left = Math.max(8, Math.min(sb.width - cardW - 8, pillRect[0]));
-    const top = Math.max(8, Math.min(sb.height - 180, pillRect[1] + pillRect[3] + 6));
-    card.style.left = left + "px";
-    card.style.right = "auto";
-    card.style.top = top + "px";
+    dismissCard(pop.card);
+    if (restoreFocus) returnFocus(pop.opener);
   }
 
   function toggleGroupCollapse(groupId, nextState) {
     if (!HOST) return false;
-    const doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
+    const doc = HOST.doc(), defs = HOST.defs();
     if (!doc || doc.kind !== "schematic") return false;
     const group = channelGroupsOf(doc).find(g => g.id === groupId);
     if (!group || group.channels.length < 2) return false;
@@ -2234,10 +2283,11 @@ globalThis.WaffleSchChannels = (() => {
     const animPlan = buildChannelAnimPlan(doc, defs, group, target ? "collapse" : "explode");
     if (animPlan) animPlan.groupId = group.id;
 
+    // The stack is saved with the sheet, so it is an undo step of its own, named for what it did.
     let res = null;
     const ok = HOST.edit(() => {
       res = setGroupCollapsed(HOST.doc(), groupId, target);
-    }, (target ? "Collapse " : "Expand ") + group.prefix + " channels");
+    }, (target ? "Stack channels " : "Expand channels ") + restSpan(group));
     if (ok === false || !res) return false;
 
     if (target) {
@@ -2255,13 +2305,10 @@ globalThis.WaffleSchChannels = (() => {
     if (animPlan) startExplosion(doc, animPlan);
     else HOST.redrawOverlay?.();
 
-    const first = group.channels[0].label, last = group.channels.at(-1).label;
     HOST.info(target
-      ? "Collapsed " + first + "–" + last + " into a 45° stack (" + group.channels.length + " channels active)."
-      : "Expanded " + first + "–" + last + " (" + group.channels.length + " channels).");
-    if (groupPopover?.kind === "group" && groupPopover.groupId === groupId) {
-      openGroupPopover(groupId, group.channels[0].id);
-    }
+      ? "Stacked " + restSpan(group) + " behind " + group.channels[0].label + "."
+      : "Expanded " + restSpan(group) + ".");
+    if (groupPopover?.groupId === groupId) openGroupPopover(groupId, groupPopover.channelId);
     return true;
   }
 
@@ -2304,7 +2351,17 @@ globalThis.WaffleSchChannels = (() => {
     return String(value);
   }
 
-  async function openGroupPopover(groupId, channelId, anchorRect = null) {
+  const roleText = (group, ch) => {
+    const master = group.channels.find(c => c.role === "master");
+    return ch.role === "master" ? "Master" : ch.role === "linked" ? "Linked to " + (master?.label || "CH1") : "Unlinked";
+  };
+  // The names of an override's Reset and Push buttons say which field of which object in which channel.
+  const overrideNames = (field, name, ch, masterLabel) => ({
+    reset: "Reset " + field + " of " + name + " in " + ch + " to " + masterLabel,
+    push: "Use " + field + " of " + name + " from " + ch + " in every channel"
+  });
+
+  async function openGroupPopover(groupId, channelId) {
     if (!HOST) return;
     const doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
     if (!doc || doc.kind !== "schematic") return;
@@ -2313,8 +2370,9 @@ globalThis.WaffleSchChannels = (() => {
     if (!group || !ch) { closeGroupPopover(); return; }
 
     closeSession();
-    const reuse = groupPopover && groupPopover.kind === "group" && groupPopover.docId === doc.id && groupPopover.groupId === group.id && groupPopover.card?.isConnected;
+    const reuse = groupPopover && groupPopover.docId === doc.id && groupPopover.groupId === group.id && groupPopover.card?.isConnected;
     const token = ++popoverToken;
+    const opener = reuse ? groupPopover.opener : G.document.activeElement;
 
     const K = G.WaffleUIKit || await G.WaffleLazy?.need("WaffleUIKit");
     if (token !== popoverToken || !K || HOST.doc() !== doc || HOST.project() !== project) return;
@@ -2322,64 +2380,46 @@ globalThis.WaffleSchChannels = (() => {
     const liveGroup = channelGroupsOf(doc).find(g => g.id === groupId);
     const liveCh = liveGroup?.channels.find(c => c.id === ch.id) || liveGroup?.channels[0];
     if (!liveGroup || !liveCh) { closeGroupPopover(); return; }
+    const master = liveGroup.channels.find(c => c.role === "master"), masterLabel = master?.label || "CH1";
 
-    const stage = activeStage();
-    let card, head, title, roleBadge, body;
+    let card;
     if (reuse) {
       card = groupPopover.card;
-      head = groupPopover.head;
-      title = groupPopover.title;
-      roleBadge = groupPopover.roleBadge;
-      body = groupPopover.body;
       groupPopover.channelId = liveCh.id;
-      title.textContent = liveGroup.prefix + " Channels (" + liveGroup.channels[0].label + "–" + liveGroup.channels.at(-1).label + ")";
-      const roleText = liveCh.role === "master" ? "Master" : liveCh.role === "linked" ? "Linked" : "Unlinked";
-      roleBadge.textContent = roleText;
-      roleBadge.dataset.tone = liveCh.role === "master" ? "accent" : "neutral";
     } else {
       closeGroupPopover();
       popoverToken = token;
-      card = K.el("section", "ui-popover sch-channels-card sch-channel-group-card");
-      card.dataset.anchor = "right";
+      card = K.el("section", "ui-popover sch-channels-card");
       card.dataset.modal = "true";
       card.setAttribute("role", "dialog");
-      card.setAttribute("aria-label", "Channel Group " + liveCh.label);
-
-      head = K.el("header", "sch-channels-head");
-      title = K.el("h2", "sch-channels-title", liveGroup.prefix + " Channels (" + liveGroup.channels[0].label + "–" + liveGroup.channels.at(-1).label + ")");
-      roleBadge = K.badge(liveCh.role === "master" ? "Master" : liveCh.role === "linked" ? "Linked" : "Unlinked", liveCh.role === "master" ? "accent" : "neutral");
-      const closeBtn = K.closeButton(() => closeGroupPopover(true), "Close Channel Group");
-      head.append(title, roleBadge, closeBtn);
-
-      body = K.el("div", "sch-channels-body");
-      card.append(head, body);
-      positionCardNearPill(card, stage, anchorRect);
-      stage.append(card);
-      groupPopover = {kind: "group", card, head, title, roleBadge, body, docId: doc.id, groupId: liveGroup.id, channelId: liveCh.id};
-      card.addEventListener("keydown", e => {
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeGroupPopover(true); }
-      });
+      activeStage().append(card);
+      groupPopover = {card, docId: doc.id, groupId: liveGroup.id, channelId: liveCh.id, opener};
     }
+    card.setAttribute("aria-label", "Channels " + channelSpan(liveGroup));
+    const mark = reuse ? focusMark(card) : null;
+    const reopen = () => openGroupPopover(liveGroup.id, liveCh.id);
 
-    const activeEl = G.document.activeElement;
-    const preserveFocus = reuse && card.contains(activeEl) ? activeEl.getAttribute("aria-label") : null;
-    body.replaceChildren();
-
-    // 1. Live Channel Count Stepper directly inside propRow
+    // The group: how many channels, stacked or spread out, and how they are laid out.
     const stepper = K.stepper({
       value: liveGroup.channels.length,
       min: 2,
       max: MAX_CHANNELS,
       step: 1,
       label: "Channels",
-      onChange: v => {
-        const next = Math.max(2, Math.min(MAX_CHANNELS, Math.round(Number(v) || liveGroup.channels.length)));
+      onChange: (v, input) => {
+        const next = Math.max(2, Math.min(MAX_CHANNELS, Math.round(Number(v)) || liveGroup.channels.length));
+        input.value = String(next);
         if (next === liveGroup.channels.length) return;
         const curIdx = Math.max(0, liveGroup.channels.findIndex(c => c.id === liveCh.id));
         let res = null;
         HOST.edit(() => {
           res = setChannelCount(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, next);
         }, "Set channel count to " + next);
+        // The engine refuses to drop a channel that has its own changes; the card says why and keeps the real count.
+        const nets = (res?.netConflicts || []).map(c => c?.name).filter(Boolean);
+        const why = res?.message || (nets.length ? nameList(nets) + (nets.length === 1 ? " is" : " are") + " already used on this sheet." : "");
+        if (why) HOST.info(why);
+        if (groupPopover) groupPopover.status = why;
         if (res?.added?.length && !liveGroup.collapsed) {
           startExplosion(doc, {
             frame0: res.frameMetrics,
@@ -2394,22 +2434,12 @@ globalThis.WaffleSchChannels = (() => {
         openGroupPopover(liveGroup.id, nextCh.id);
       }
     });
-    body.append(K.propRow("Channels", stepper));
-
-    // 2. Display mode (Expanded vs 45° Stacked)
     const displaySeg = K.segmented([["expanded", "Expanded"], ["collapsed", "Stacked"]], {
       value: liveGroup.collapsed ? "collapsed" : "expanded",
       size: "sm",
       label: "Channel display",
-      onChange: v => {
-        const wantCollapsed = v === "collapsed";
-        if (!!liveGroup.collapsed === wantCollapsed) return;
-        toggleGroupCollapse(liveGroup.id, wantCollapsed);
-      }
+      onChange: v => toggleGroupCollapse(liveGroup.id, v === "collapsed")
     });
-    body.append(K.propRow("Display", displaySeg));
-
-    // 3. Layout segmented control (UI library K.segmented)
     const layoutSeg = K.segmented([["row", "Row"], ["col", "Column"], ["grid", "Grid"]], {
       value: liveGroup.layout || "row",
       size: "sm",
@@ -2427,174 +2457,138 @@ globalThis.WaffleSchChannels = (() => {
           if (animPlan) startExplosion(HOST.doc(), animPlan);
         }
         HOST.redrawOverlay?.();
-        openGroupPopover(liveGroup.id, liveCh.id);
+        reopen();
       }
     });
-    body.append(K.propRow("Layout", layoutSeg));
+    const status = groupPopover.status ? K.statusLine(groupPopover.status, {tone: "warning"}) : null;
+    if (status) status.title = groupPopover.status;
+    groupPopover.status = "";
+    const sections = [K.section("Channels " + channelSpan(liveGroup), {actions: [K.closeButton(() => closeGroupPopover(true))]},
+      K.propRow("Channels", stepper), ...status ? [status] : [], K.propRow("Display", displaySeg), K.propRow("Layout", layoutSeg))];
 
-    // 3. Active Channel Role & Quick Actions
-    const master = liveGroup.channels.find(c => c.role === "master");
-    const chActions = K.el("div", "sch-channel-actions");
+    // The channel this card was opened for: its role, and what can change it.
+    const actions = [];
     if (liveCh.role === "linked") {
-      chActions.append(
-        K.button("Select " + (master?.label || "Master"), {
-          size: "sm",
-          run: () => {
-            if (!master) return;
-            const ids = master.frameId ? [master.frameId, ...Object.values(master.members || {})] : Object.values(master.members || {});
-            if (ids.length) HOST.select?.(ids, ids[0]);
-            closeGroupPopover(true);
-          }
-        }),
-        K.button("Unlink " + liveCh.label, {
-          size: "sm",
-          run: () => {
-            HOST.edit(() => unlinkChannel(HOST.doc(), liveGroup.id, liveCh.id), "Unlink " + liveCh.label);
-            HOST.info(liveCh.label + " unlinked — structural edits stay local to " + liveCh.label + ".");
-            openGroupPopover(liveGroup.id, liveCh.id);
-          }
-        })
-      );
+      actions.push(
+        K.button("Select " + masterLabel, {variant: "quiet", size: "sm", run: () => {
+          if (!master) return;
+          const ids = master.frameId ? [master.frameId, ...Object.values(master.members || {})] : Object.values(master.members || {});
+          if (ids.length) HOST.select?.(ids, ids[0]);
+          closeGroupPopover(true);
+        }}),
+        K.button("Unlink", {variant: "quiet", size: "sm", title: "Unlink " + liveCh.label, run: () => {
+          HOST.edit(() => unlinkChannel(HOST.doc(), liveGroup.id, liveCh.id), "Unlink " + liveCh.label);
+          HOST.info(liveCh.label + " unlinked. Changes in " + liveCh.label + " stay in " + liveCh.label + ".");
+          reopen();
+        }}));
     } else if (liveCh.role === "unlinked") {
-      chActions.append(K.button("Relink " + liveCh.label + " to " + (master?.label || "CH1"), {
-        variant: "primary",
-        size: "sm",
-        run: () => {
-          HOST.edit(() => relinkChannel(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, liveCh.id), "Relink " + liveCh.label);
-          HOST.info(liveCh.label + " relinked to " + (master?.label || "CH1") + ".");
-          openGroupPopover(liveGroup.id, liveCh.id);
-        }
-      }));
-    } else {
-      body.append(K.el("p", "sch-channels-note", "Master channel — edits inside " + liveCh.label + " update all linked channels automatically."));
+      actions.push(K.button("Relink", {variant: "quiet", size: "sm", title: "Relink " + liveCh.label + " to " + masterLabel, run: () => {
+        HOST.edit(() => relinkChannel(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, liveCh.id), "Relink " + liveCh.label);
+        HOST.info(liveCh.label + " relinked to " + masterLabel + ".");
+        reopen();
+      }}));
     }
-    if (chActions.childElementCount) body.append(chActions);
+    for (const b of actions) if (b.title) b.setAttribute("aria-label", b.title);
+    const note = liveCh.role === "master" ? "Changes in " + liveCh.label + " update every linked channel."
+      : liveCh.role === "unlinked" ? "Changes in " + liveCh.label + " stay in " + liveCh.label + "." : null;
+    sections.push(K.section(liveCh.label + " · " + roleText(liveGroup, liveCh), {actions, note}));
 
-    // 5. Overrides Diff List across the group (standard UI library .ui-list / .ui-row)
+    // Every override in the group, with the master's value first.
     const diffs = overrideSummary(doc).filter(d => d.group.id === liveGroup.id);
     if (diffs.length) {
-      const ovrWrap = K.el("div", "sch-channel-overrides");
-      const sub = K.el("div", "sch-channels-subhead");
-      sub.append(K.el("span", null, "Channel overrides (" + diffs.length + ")"));
       const rows = diffs.map(d => {
-        const name = d.item.ref || d.masterItem.text || d.item.kind;
-        return K.row({
-          title: d.channel.label + " · " + name + " (" + (FIELD_LABELS[d.field] || d.field) + ")",
-          detail: formatFieldValue(doc, defs, d.item, d.field, d.value) + " · Master: " + formatFieldValue(doc, defs, d.masterItem, d.field, d.masterValue),
+        const name = d.item.ref || d.masterItem.text || d.item.kind, field = FIELD_LABELS[d.field] || d.field;
+        const detail = masterLabel + ": " + formatFieldValue(doc, defs, d.masterItem, d.field, d.masterValue) + " · " + d.channel.label + ": " + formatFieldValue(doc, defs, d.item, d.field, d.value);
+        const names = overrideNames(field, name, d.channel.label, masterLabel);
+        const row = K.row({
+          title: d.channel.label + " · " + name + " · " + field,
+          detail,
           reveal: false,
           actions: [
-            K.button("Reset", {
-              size: "sm",
-              variant: "quiet",
-              title: "Reset back to " + (master?.label || "CH1"),
-              run: () => {
-                HOST.edit(() => resetOverride(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Reset override");
-                openGroupPopover(liveGroup.id, liveCh.id);
-              }
-            }),
-            K.button("Push all", {
-              size: "sm",
-              variant: "quiet",
-              title: "Promote this value to Master and all channels",
-              run: () => {
-                HOST.edit(() => pushOverrideToAll(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Push override to all channels");
-                openGroupPopover(liveGroup.id, liveCh.id);
-              }
-            })
+            G.WaffleUI.nativeButton("Reset", () => {
+              HOST.edit(() => resetOverride(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Reset override");
+              reopen();
+            }, null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
+            G.WaffleUI.nativeButton("Push", () => {
+              HOST.edit(() => pushOverrideToAll(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Push override to all channels");
+              reopen();
+            }, null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push})
           ]
         });
+        row.title = detail;
+        return row;
       });
-      ovrWrap.append(sub, K.list(rows, {label: "Channel overrides"}));
-      body.append(ovrWrap);
+      sections.push(K.section("Overrides", {}, K.list(rows, {label: "Channel overrides"})));
     }
 
-    if (!reuse) {
-      if (G.WaffleSurfaceMotion?.popover) G.WaffleSurfaceMotion.popover(card, true);
-      stepper.input.focus({preventScroll: true});
-    } else if (preserveFocus) {
-      card.querySelector(`[aria-label="${CSS.escape(preserveFocus)}"]`)?.focus({preventScroll: true});
+    card.replaceChildren(...sections);
+    placeCard(card, channelAnchor(liveGroup, liveCh));
+    if (mark) focusBack(card, mark);
+    else if (!reuse) {
+      G.WaffleSurfaceMotion?.popover?.(card, true);
+      displaySeg.querySelector("[aria-pressed=true]")?.focus({preventScroll: true});
     }
   }
 
-  async function showDeleteGuard(doc, targets, linkedOwners) {
+  // Deleting or cutting objects of a linked channel: change every channel through the master, or unlink
+  // this channel and change only it. Cancel has the focus, so Enter changes nothing.
+  async function showDeleteGuard(doc, targets, linkedOwners, {cut = false} = {}) {
     closeGroupPopover();
-    const token = ++popoverToken;
-    const K = G.WaffleUIKit || await G.WaffleLazy?.need("WaffleUIKit");
-    if (token !== popoverToken || !K || !HOST) return;
+    if (!G.WaffleShell?.dialog || !HOST) return;
     const first = linkedOwners[0];
-    const master = first.group.channels.find(c => c.role === "master");
-    const hasFrame = linkedOwners.some(o => o.isFrame);
-    const stage = activeStage();
-    const card = K.el("section", "ui-popover sch-channels-card sch-channel-group-card");
-    card.dataset.anchor = "right";
-    card.dataset.modal = "true";
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-label", first.channel.label + " is linked to " + (master?.label || "Master"));
-
-    const head = K.el("header", "sch-channels-head");
-    head.append(
-      K.el("h2", "sch-channels-title", first.channel.label + " is linked to " + (master?.label || "CH1")),
-      K.closeButton(() => closeGroupPopover(true), "Cancel")
-    );
-    const body = K.el("div", "sch-channels-body");
-    body.append(K.el("p", "sch-channels-note", hasFrame
-      ? "Removing a linked channel frame or its contents affects " + first.channel.label + " sync. Choose how to proceed:"
-      : "Structural deletions inside a linked channel either update all channels via " + (master?.label || "Master") + " or unlink " + first.channel.label + " first."));
-
-    const btns = K.el("div", "sch-channel-guard-actions");
-    const applyAllBtn = K.button("Delete from all channels (" + (master?.label || "CH1") + ")", {
-      variant: "primary",
-      run: () => {
-        closeGroupPopover(true);
-        const masterDropIds = new Set();
-        for (const own of linkedOwners) {
-          const m = own.group.channels.find(c => c.role === "master");
-          if (!m) continue;
-          if (own.isFrame && m.frameId) masterDropIds.add(m.frameId);
-          else if (own.masterId && m.members?.[own.masterId]) masterDropIds.add(m.members[own.masterId]);
-        }
-        for (const t of targets) {
-          const o = findOwner(doc, t.id);
-          if (!o?.channel || o.channel.role !== "linked") masterDropIds.add(t.id);
-        }
-        HOST.edit(() => {
-          doc.items = doc.items.filter(i => !masterDropIds.has(i.id));
-          settle(HOST.project(), doc, HOST.defs());
-        }, "Delete across linked channels");
-        HOST.select?.([], null);
-      }
+    const master = first.group.channels.find(c => c.role === "master"), masterLabel = master?.label || "CH1", chLabel = first.channel.label;
+    const verb = cut ? "Cut" : "Delete";
+    const copy = () => { if (cut) HOST.act?.("copy"); };
+    let choice = null;
+    const p = G.document.createElement("p");
+    p.textContent = chLabel + " follows " + masterLabel + ". " + verb + " in every channel, or unlink " + chLabel + " and " + verb.toLowerCase() + " only here.";
+    G.WaffleShell.dialog({
+      title: chLabel + " is linked to " + masterLabel,
+      body: [p],
+      actions: [
+        {label: "Cancel", focus: true},
+        {label: "Unlink and " + verb.toLowerCase() + " here", run: () => {
+          choice = () => {
+            copy();
+            const targetIds = new Set(targets.map(t => t.id));
+            HOST.edit(() => {
+              for (const own of linkedOwners) {
+                unlinkChannel(doc, own.group.id, own.channel.id);
+                if (own.isFrame && own.channel.frameId && targetIds.has(own.channel.frameId)) delete own.channel.frameId;
+              }
+              doc.items = doc.items.filter(i => !targetIds.has(i.id));
+              captureBaselines(doc);
+            }, "Unlink " + chLabel + " and " + verb.toLowerCase());
+            HOST.select?.([], null);
+          };
+        }},
+        {label: verb + " in all channels", variant: "danger", run: () => {
+          choice = () => {
+            copy();
+            // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
+            const dropIds = new Set();
+            for (const own of linkedOwners) {
+              const m = own.group.channels.find(c => c.role === "master");
+              if (own.isFrame) { for (const c of own.group.channels) if (c.frameId) dropIds.add(c.frameId); }
+              else if (own.masterId && m?.members?.[own.masterId]) dropIds.add(m.members[own.masterId]);
+            }
+            for (const t of targets) {
+              const o = findOwner(doc, t.id);
+              if (!o?.channel || o.channel.role !== "linked") dropIds.add(t.id);
+            }
+            HOST.edit(() => {
+              doc.items = doc.items.filter(i => !dropIds.has(i.id));
+              settle(HOST.project(), doc, HOST.defs());
+            }, verb + " across linked channels");
+            HOST.select?.([], null);
+          };
+        }}
+      ],
+      onClose: () => { const run = choice; choice = null; run?.(); }
     });
-
-    const unlinkBtn = K.button("Unlink " + first.channel.label + " & delete only here", {
-      run: () => {
-        closeGroupPopover(true);
-        const targetIds = new Set(targets.map(t => t.id));
-        HOST.edit(() => {
-          for (const own of linkedOwners) {
-            unlinkChannel(doc, own.group.id, own.channel.id);
-            if (own.isFrame && own.channel.frameId && targetIds.has(own.channel.frameId)) delete own.channel.frameId;
-          }
-          doc.items = doc.items.filter(i => !targetIds.has(i.id));
-          captureBaselines(doc);
-        }, "Unlink " + first.channel.label + " and delete");
-        HOST.select?.([], null);
-      }
-    });
-
-    const cancelBtn = K.button("Cancel", {run: () => closeGroupPopover(true)});
-    btns.append(applyAllBtn, unlinkBtn, cancelBtn);
-    body.append(btns);
-    card.append(head, body);
-    stage.append(card);
-    groupPopover = {kind: "guard", card, docId: doc.id};
-    card.addEventListener("keydown", e => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeGroupPopover(true); }
-    });
-    if (G.WaffleSurfaceMotion?.popover) G.WaffleSurfaceMotion.popover(card, true);
-    applyAllBtn.focus({preventScroll: true});
   }
 
-  function guardDelete(doc, targets) {
+  function guardDelete(doc, targets, opts) {
     if (!doc || doc.kind !== "schematic" || !targets?.length || !doc.channelGroups?.length) return false;
     const linkedOwners = [];
     for (const item of targets) {
@@ -2602,79 +2596,65 @@ globalThis.WaffleSchChannels = (() => {
       if (own && own.channel.role === "linked") linkedOwners.push(own);
     }
     if (!linkedOwners.length) return false;
-    showDeleteGuard(doc, targets, linkedOwners);
+    showDeleteGuard(doc, targets, linkedOwners, opts);
     return true;
   }
 
+  // Properties: the channel of the selected object, its overrides and what can change them.
   function inspectItem(panel, doc, item, host) {
-    if (!panel || !doc || doc.kind !== "schematic" || !item) return;
+    if (!panel || !doc || doc.kind !== "schematic" || !item || !host?.ui) return;
     const own = findOwner(doc, item.id);
     if (!own) return;
-    const {group, channel, masterId} = own;
-    const master = group.channels.find(c => c.role === "master");
-    const defs = host?.defs?.();
-    const el = (tag, text, cls) => {
-      const n = G.document.createElement(tag);
-      if (cls) n.className = cls;
-      if (text != null) n.textContent = text;
-      return n;
-    };
-    const sec = el("section", null, "inspect-section");
-    sec.append(el("h3", "Channel"));
-    const roleLabel = (channel.role === "master"
-      ? channel.label + " · Master (" + group.channels.length + " ch)"
-      : channel.role === "linked"
-        ? channel.label + " · Linked to " + (master?.label || "CH1")
-        : channel.label + " · Unlinked") + (group.collapsed && group.channels.length > 1 ? " · Stacked" : "");
-    const row = el("div", null, "ui-prop-row");
-    const valSpan = el("span", roleLabel, "ui-prop-value ui-selectable");
-    valSpan.title = roleLabel;
-    row.append(el("span", "Group"), valSpan);
-    sec.append(row);
+    const {group, channel, masterId} = own, ui = host.ui, B = G.WaffleUI.nativeButton;
+    const master = group.channels.find(c => c.role === "master"), masterLabel = master?.label || "CH1";
+    const defs = host.defs?.();
+    const stacked = group.collapsed && group.channels.length > 1;
+    const sec = ui.section(panel, "Channel");
+    ui.row(sec, channel.label, roleText(group, channel) + (channel.role === "master" ? " of " + plural(group.channels.length, "channel") : "") + (stacked ? " · stacked" : ""));
 
     const ovrFields = channel.role === "linked" && masterId ? (channel.overrides?.[masterId] || []) : [];
     const mItem = master && masterId ? doc.items.find(i => i.id === master.members?.[masterId]) : null;
     if (ovrFields.length && mItem) {
-      const ovrList = el("div", null, "ui-list");
+      const list = G.document.createElement("div");
+      list.className = "ui-list";
+      list.setAttribute("role", "list");
+      list.setAttribute("aria-label", "Overrides");
+      const name = item.ref || item.text || item.kind;
       for (const f of ovrFields) {
-        const dRow = el("div", null, "ui-row");
-        const infoBox = el("div", null, "ui-row-text");
-        infoBox.append(
-          el("span", (FIELD_LABELS[f] || f) + " overridden", "ui-row-title"),
-          el("span", (master?.label || "CH1") + ": " + formatFieldValue(doc, defs, mItem, f, readField(mItem, f)), "ui-row-detail")
-        );
-        const btns = el("div", null, "ui-row-actions");
-        const rBtn = el("button", "Reset", "ui-button");
-        rBtn.type = "button"; rBtn.dataset.size = "sm"; rBtn.dataset.variant = "quiet";
-        rBtn.onclick = () => host.edit(() => resetOverride(host.project(), doc, defs, item.id, f), "Reset channel override");
-        const pBtn = el("button", "Push all", "ui-button");
-        pBtn.type = "button"; pBtn.dataset.size = "sm"; pBtn.dataset.variant = "quiet";
-        pBtn.onclick = () => host.edit(() => pushOverrideToAll(host.project(), doc, defs, item.id, f), "Push override to all channels");
-        btns.append(rBtn, pBtn);
-        dRow.append(infoBox, btns);
-        ovrList.append(dRow);
+        const field = FIELD_LABELS[f] || f, names = overrideNames(field, name, channel.label, masterLabel);
+        const detail = masterLabel + ": " + formatFieldValue(doc, defs, mItem, f, readField(mItem, f));
+        const row = G.document.createElement("div"), text = G.document.createElement("span"), title = G.document.createElement("span"), sub = G.document.createElement("span"), acts = G.document.createElement("span");
+        row.className = "ui-row"; row.setAttribute("role", "listitem"); row.title = field + " overridden · " + detail;
+        text.className = "ui-row-text"; title.className = "ui-row-title"; sub.className = "ui-row-detail"; acts.className = "ui-row-actions";
+        title.textContent = field + " overridden";
+        sub.textContent = detail;
+        acts.append(
+          B("Reset", () => host.edit(() => resetOverride(host.project(), doc, defs, item.id, f), "Reset channel override"), null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
+          B("Push", () => host.edit(() => pushOverrideToAll(host.project(), doc, defs, item.id, f), "Push override to all channels"), null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push}));
+        text.append(title, sub);
+        row.append(text, acts);
+        list.append(row);
       }
-      sec.append(ovrList);
+      sec.append(list);
     }
 
-    const actions = el("div", null, "inspect-actions");
-    const addBtn = (label, onClick) => {
-      const b = el("button", label, "ui-button");
-      b.type = "button"; b.dataset.size = "sm"; b.onclick = onClick;
-      actions.append(b);
-    };
+    const actions = G.document.createElement("div");
+    actions.className = "inspect-actions";
     if (channel.role === "linked") {
-      if (mItem) addBtn("Select " + (master?.label || "CH1") + " part", () => host.select?.([mItem.id], mItem.id));
-      addBtn("Unlink " + channel.label, () => host.edit(() => unlinkChannel(doc, group.id, channel.id), "Unlink " + channel.label));
+      if (mItem) actions.append(ui.button("Select " + masterLabel + " object", () => host.select?.([mItem.id], mItem.id)));
+      actions.append(ui.button("Unlink " + channel.label, () => host.edit(() => unlinkChannel(doc, group.id, channel.id), "Unlink " + channel.label)));
     } else if (channel.role === "unlinked") {
-      addBtn("Relink to " + (master?.label || "CH1"), () => host.edit(() => relinkChannel(host.project(), doc, defs, group.id, channel.id), "Relink " + channel.label));
+      actions.append(ui.button("Relink to " + masterLabel, () => host.edit(() => relinkChannel(host.project(), doc, defs, group.id, channel.id), "Relink " + channel.label)));
     }
-    if (group.channels.length > 1) {
-      addBtn(group.collapsed ? "Expand stack" : "Collapse stack", () => toggleGroupCollapse(group.id));
-    }
-    addBtn("Channel Group…", () => openGroupPopover(group.id, channel.id));
+    if (group.channels.length > 1) actions.append(ui.button(group.collapsed ? "Expand channels" : "Stack channels", () => toggleGroupCollapse(group.id)));
+    actions.append(ui.button("Manage channel group…", () => openGroupPopover(group.id, channel.id)));
     sec.append(actions);
-    panel.append(sec);
+  }
+
+  // ------------------------------------------------------------------ the repeater card
+  // The card's choices outlast it: a card closed without repeating keeps them for the next one.
+  function rememberPrefs(state) {
+    for (const k of Object.keys(lastPrefs)) if (k in state) lastPrefs[k] = state[k];
   }
 
   function closeSession(restoreFocus = false) {
@@ -2682,13 +2662,10 @@ globalThis.WaffleSchChannels = (() => {
     const s = session;
     session = null;
     s.morphTrack?.cancel?.();
-    if (s.card) {
-      const surface = G.WaffleSurfaceMotion;
-      if (surface?.popover) surface.popover(s.card, false, {done: () => s.card.remove()});
-      else s.card.remove();
-    }
+    rememberPrefs(s.state);
+    dismissCard(s.card);
     HOST?.redrawOverlay?.();
-    if (restoreFocus) restoreCanvasFocus();
+    if (restoreFocus) returnFocus(s.opener);
   }
 
   function animatePreview(s, nextPlan) {
@@ -2711,7 +2688,7 @@ globalThis.WaffleSchChannels = (() => {
     }
     s.morphT = 0;
     s.morphTrack = motion.animate({
-      ms: 170,
+      duration: "fast",
       ease: "decelerate",
       kind: "travel",
       fromInput: true,
@@ -2726,6 +2703,51 @@ globalThis.WaffleSchChannels = (() => {
         HOST?.redrawOverlay?.();
       }
     });
+  }
+
+  // The new channels that would land on other objects, or past the edge of a sheet of fixed size.
+  function placementIssues(s, doc, defs, plan) {
+    const key = plan.channels[0].items.map(i => i.id).join(",");
+    if (s.obstacles?.key !== key) {
+      const own = new Set(plan.channels[0].items.map(i => i.id));
+      if (plan.sourceFrame) own.add(plan.sourceFrame.id);
+      s.obstacles = {key, boxes: doc.items.filter(i => !own.has(i.id)).map(i => itemBox(doc, defs, i)).filter(Boolean)};
+    }
+    const SA = G.WaffleSchAppearance, page = SA && !SA.isInfinite?.(doc) ? SA.pageBounds?.(doc, defs) : null;
+    const overlap = [], offSheet = [], issues = new Set();
+    for (const ch of plan.channels.slice(1)) {
+      const r = ch.frameRect, b = [r.x, r.y, r.x + r.w, r.y + r.h];
+      if (page && (b[0] < page[0] || b[1] < page[1] || b[2] > page[2] || b[3] > page[3])) { offSheet.push(ch.label); issues.add(ch.index); }
+      if (s.obstacles.boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1])) { overlap.push(ch.label); issues.add(ch.index); }
+    }
+    return {overlap, offSheet, issues};
+  }
+  const nameList = names => names.length <= 3 ? names.join(", ") : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " more";
+
+  // The free part of the canvas beside the repeater card, in canvas pixels.
+  function freeArea() {
+    const pane = activePane(), card = session?.card;
+    if (!pane?.canvas) return null;
+    const cr = pane.canvas.getBoundingClientRect(), kr = card?.getBoundingClientRect();
+    return {pane, cr, width: kr ? Math.max(0, Math.min(cr.width, kr.left - cr.left - EDGE)) : cr.width};
+  }
+  function inFreeArea(box) {
+    const f = freeArea();
+    if (!f || !box) return true;
+    const a = f.pane.view.worldToScreen([box[0], box[1]]), b = f.pane.view.worldToScreen([box[2], box[3]]);
+    return Math.min(a[0], b[0]) >= 0 && Math.min(a[1], b[1]) >= 0 && Math.max(a[0], b[0]) <= f.width && Math.max(a[1], b[1]) <= f.cr.height;
+  }
+  // Fits the box into the free part of the canvas: widened to the card's side, so it lands beside the card.
+  function fitBeside(box) {
+    const f = freeArea();
+    if (!f || !box) return;
+    const share = f.cr.width ? Math.max(0.3, Math.min(1, f.width / f.cr.width)) : 1, z = [...box];
+    if (share < 0.9) {
+      const w = Math.max(z[2] - z[0], (z[3] - z[1]) * f.cr.width * share / Math.max(1, f.cr.height));
+      z[0] = (z[0] + z[2]) / 2 - w / 2;
+      z[2] = z[0] + w / share;
+    }
+    HOST.zoomTo?.(z, {margin: 0.14});
   }
 
   async function openDialog(seedIdsOverride) {
@@ -2743,8 +2765,8 @@ globalThis.WaffleSchChannels = (() => {
     stopExplosion();
     closeSession();
     ensureRenderer();
+    const opener = G.document.activeElement;
 
-    // Load UI kit and motion helpers lazily
     const [K] = await Promise.all([
       G.WaffleUIKit ? Promise.resolve(G.WaffleUIKit) : G.WaffleLazy?.need("WaffleUIKit"),
       !G.WaffleMotion ? G.WaffleLazy?.need("WaffleMotion").catch(() => null) : Promise.resolve(),
@@ -2754,13 +2776,12 @@ globalThis.WaffleSchChannels = (() => {
 
     const unit = HOST.units?.() || "mm";
     const U = A().units;
-    const grid = doc.grid || 2.54;
     const initialCollect = collectSelection(doc, defs, seedIds, {includeAttached: false});
     if (!initialCollect.items.length) {
       startPicker();
       return;
     }
-    // If selection belongs to an existing single channel group, open its live manager instead of re-repeating
+    // A selection inside one channel group opens that group's card instead.
     const owners = initialCollect.items.map(i => findOwner(doc, i.id)).filter(Boolean);
     if (owners.length) {
       const distinctGroups = new Set(owners.map(o => o.group.id));
@@ -2787,83 +2808,40 @@ globalThis.WaffleSchChannels = (() => {
       sharedNets: new Set()
     };
 
-    // Build floating .ui-popover card inside active canvas stage
-    const stage = activeStage();
     const card = K.el("section", "ui-popover sch-channels-card");
-    card.dataset.anchor = "right";
     card.dataset.modal = "true";
     card.setAttribute("role", "dialog");
-    card.setAttribute("aria-label", "Repeat as Channels");
+    card.setAttribute("aria-label", "Repeat as channels");
 
-    const head = K.el("header", "sch-channels-head");
-    const title = K.el("h2", "sch-channels-title", "Repeat as Channels");
-    const summaryText = K.el("span", "sch-channels-note");
-    const closeBtn = K.closeButton(() => closeSession(true), "Close Repeat as Channels");
-    head.append(title, summaryText, closeBtn);
-
-    const body = K.el("div", "sch-channels-body");
-
-    // Channels count stepper + quick presets
-    const countGroup = K.el("div", "sch-channels-count-group");
+    // The numeric field (WaffleNumericFields) rejects a count out of range and marks the field invalid;
+    // Repeat stays disabled until the field holds a count it accepted.
     const countStepper = K.stepper({
       value: state.count, min: 2, max: MAX_CHANNELS, step: 1, label: "Channels",
-      onInput: v => {
-        const n = Math.round(Number(v));
-        if (n >= 2 && n <= MAX_CHANNELS && n !== state.count) {
-          state.count = n;
-          syncPresets();
-          recompute();
-        }
-      },
-      onChange: v => {
-        const n = Math.max(2, Math.min(MAX_CHANNELS, Math.round(Number(v) || 2)));
-        countStepper.input.value = String(n);
-        if (n !== state.count) { state.count = n; syncPresets(); recompute(); }
+      onChange: (v, input) => {
+        const n = Math.max(2, Math.min(MAX_CHANNELS, Math.round(Number(v)) || state.count));
+        input.value = String(n);
+        state.count = n;
+        recompute();
       }
     });
-    const presetRow = K.el("div", "sch-channels-presets");
-    const presetBtns = [2, 4, 8, 16].map(n => {
-      const c = K.chip(String(n), {
-        pressed: state.count === n,
-        title: n + " channels",
-        onToggle: () => {
-          state.count = n;
-          countStepper.input.value = String(n);
-          syncPresets();
-          recompute();
-        }
-      });
-      presetRow.append(c);
-      return {n, el: c};
-    });
-    function syncPresets() {
-      for (const p of presetBtns) p.el.setAttribute("aria-pressed", String(state.count === p.n));
-    }
-    countGroup.append(countStepper, presetRow);
-    body.append(K.propRow("Channels", countGroup));
-
-    // Channel prefix
+    const countInvalid = () => countStepper.input.getAttribute("aria-invalid") === "true";
+    new MutationObserver(() => { goBtn.disabled = countInvalid() || !session?.plan; }).observe(countStepper.input, {attributes: true, attributeFilter: ["aria-invalid"]});
     const prefixInput = K.field({
       value: state.prefix,
       placeholder: "CH",
       label: "Channel prefix",
       onInput: v => {
         const cleaned = cleanPrefix(v);
-        if (cleaned !== state.prefix) { state.prefix = cleaned; recompute(); }
+        if (cleaned !== state.prefix) { state.prefix = cleaned; renderNets(); recompute(); }
       }
     });
-    body.append(K.propRow("Prefix", prefixInput));
-
-    // Layout mode (Row / Column / Grid)
     const layoutSeg = K.segmented([["row", "Row"], ["col", "Column"], ["grid", "Grid"]], {
       value: state.layout,
       size: "sm",
       label: "Channel layout",
       onChange: v => { state.layout = v; recompute(); }
     });
-    body.append(K.propRow("Layout", layoutSeg));
-
-    // Channel gap field (plain text with unit parsing so arbitrary units & numbers never trigger stepMismatch)
+    // A text field with unit parsing, so any unit and number is accepted without a step mismatch.
     const gapField = K.field({
       value: String(U.value(state.gap, unit)),
       unit,
@@ -2871,19 +2849,12 @@ globalThis.WaffleSchChannels = (() => {
       onInput: v => {
         const parsed = U.parse(v, unit);
         if (Number.isFinite(parsed) && parsed >= 0) { state.gap = parsed; recompute(); }
-      },
-      onChange: v => {
-        const parsed = U.parse(v, unit);
-        if (Number.isFinite(parsed) && parsed >= 0) {
-          state.gap = parsed;
-          gapField.input.value = String(U.value(parsed, unit));
-          recompute();
-        }
       }
     });
-    body.append(K.propRow("Gap", gapField));
-
-    // Designator naming
+    gapField.querySelector("input").addEventListener("change", e => {
+      const parsed = U.parse(e.target.value, unit);
+      if (Number.isFinite(parsed) && parsed >= 0) e.target.value = String(U.value(parsed, unit));
+    });
     const refSelect = K.select([
       ["suffix", "Channel suffix (R1_CH1, R1_CH2…)"],
       ["index", "Channel index (R101, R201…)"],
@@ -2893,12 +2864,8 @@ globalThis.WaffleSchChannels = (() => {
       label: "Designator naming",
       onChange: v => { state.designatorMode = v; recompute(); }
     });
-    body.append(K.propRow("Designators", refSelect));
-
-    // Net labels section (interactive chips!)
-    const netsBox = K.el("div", "sch-channels-nets");
     const netModeSelect = K.select([
-      ["per-channel", "Per-channel (_CH1…)"],
+      ["per-channel", "Per channel (_CH1…)"],
       ["indexed", "Indexed (1, 2…)"],
       ["shared", "Keep all shared"]
     ], {
@@ -2906,113 +2873,108 @@ globalThis.WaffleSchChannels = (() => {
       label: "Net naming",
       onChange: v => { state.netMode = v; renderNets(); recompute(); }
     });
-    netsBox.append(K.propRow("Nets", netModeSelect));
-    const netChipsWrap = K.chips([], "Toggle shared vs per-channel nets");
-    const powerNote = K.el("p", "sch-channels-note");
-    netsBox.append(netChipsWrap, powerNote);
-    body.append(netsBox);
-
-    // Switches
-    const switches = K.el("div", "sch-channels-switches");
+    const netChips = K.chips([], "Nets shared across channels");
+    const netNote = K.el("p", "ui-section-note");
+    // A switch whose caption is short; its accessible name says what it does.
+    const switchProp = (caption, label, checked, onChange) => {
+      const row = K.switchRow("", {checked, onChange});
+      row.firstElementChild.remove();
+      row.querySelector("input").setAttribute("aria-label", label);
+      const prop = K.propRow(caption, row);
+      prop.title = label;
+      return prop;
+    };
     const attachCount = initialCollect.attachedIds.length;
-    let attachSwitch = null;
-    if (attachCount > 0) {
-      attachSwitch = K.switchRow("Include attached wires & labels (+" + attachCount + ")", {
-        checked: state.includeAttached,
-        onChange: on => { state.includeAttached = on; renderNets(); recompute(); }
-      });
-      switches.append(attachSwitch);
+    const options = [
+      ...attachCount ? [switchProp("Attached", "Include " + plural(attachCount, "attached wire or label", "attached wires and labels"), state.includeAttached,
+        on => { state.includeAttached = on; renderNets(); recompute(); })] : [],
+      switchProp("Frames", "Wrap each channel in a frame", state.wrapFrames, on => { state.wrapFrames = on; recompute(); }),
+      switchProp("Fit view", "Fit the view to the channels after repeating", state.fitView, on => { state.fitView = on; })
+    ];
+
+    const summary = K.statusLine("");
+    const warning = K.statusLine("", {tone: "warning"});
+    const cancelBtn = K.button("Cancel", {run: () => closeSession(true)});
+    const goBtn = K.button("Repeat", {variant: "primary", run: () => commit()});
+    const actions = K.el("div", "ui-dialog-actions");
+    actions.append(cancelBtn, goBtn);
+    G.WaffleUI?.orderActions?.(actions);
+
+    card.append(
+      K.section("Repeat as channels", {actions: [K.iconButton("fit", "Show all channels", {size: "sm", run: () => fitBeside(session?.plan?.bounds)})]},
+        K.propRow("Channels", countStepper), K.propRow("Prefix", prefixInput), K.propRow("Layout", layoutSeg),
+        K.propRow("Gap", gapField), K.propRow("Designators", refSelect)),
+      K.section("Nets", {}, K.propRow("Naming", netModeSelect), netChips, netNote),
+      K.section("Options", {}, ...options),
+      summary, warning, actions);
+    activeStage().append(card);
+    placeCard(card);
+
+    session = {docId: doc.id, card, state, opener, plan: null, prevOffsets: null, morphT: 1, morphTrack: null, issues: null, obstacles: null};
+
+    function showSummary(text, tone) {
+      summary.querySelector(".ui-status-text").textContent = text;
+      summary.title = text;
+      if (tone) summary.dataset.tone = tone;
+      else delete summary.dataset.tone;
     }
-    switches.append(K.switchRow("Wrap each channel in a frame", {
-      checked: state.wrapFrames,
-      onChange: on => { state.wrapFrames = on; recompute(); }
-    }));
-    switches.append(K.switchRow("Fit view to exploded channels", {
-      checked: state.fitView,
-      onChange: on => { state.fitView = on; }
-    }));
-    body.append(switches);
-
-    // Footer
-    const foot = K.el("footer", "sch-channels-foot");
-    const status = K.statusLine("");
-    const statusText = status.querySelector(".ui-status-text") || status;
-    const fitBtn = K.button("Fit", {
-      variant: "quiet",
-      size: "sm",
-      title: "Preview all channels in view",
-      run: () => { if (session?.plan?.bounds) HOST.zoomTo?.(session.plan.bounds, {margin: 0.14}); }
-    });
-    const cancelBtn = K.button("Cancel", {
-      variant: "secondary",
-      run: () => closeSession(true)
-    });
-    const goBtn = K.button("Explode " + state.count + " Channels", {
-      variant: "primary",
-      run: () => commit(false)
-    });
-    foot.append(status, fitBtn, cancelBtn, goBtn);
-
-    card.append(head, body, foot);
-    stage.append(card);
-
-    session = {docId: doc.id, card, state, plan: null, prevOffsets: null, morphT: 1, morphTrack: null};
 
     function renderNets() {
       const col = collectSelection(doc, defs, state.seedIds, {includeAttached: state.includeAttached});
       const info = analyzeSelection(doc, defs, col.items);
-      netChipsWrap.replaceChildren();
-      const showNets = info.nets.length > 0;
-      netChipsWrap.hidden = !showNets;
-      if (showNets && state.netMode !== "shared") {
-        for (const n of info.nets) {
-          const isShared = state.sharedNets.has(n.name);
-          const chip = K.chip(n.name + (isShared ? " · shared" : " · " + state.prefix + "n"), {
-            pressed: !isShared,
-            title: isShared ? "Shared across all channels (click to make per-channel)" : "Unique per channel (click to keep shared across all channels)",
-            onToggle: on => {
-              if (on) state.sharedNets.delete(n.name);
-              else state.sharedNets.add(n.name);
-              renderNets();
-              recompute();
-            }
-          });
-          netChipsWrap.append(chip);
-        }
-      }
-      if (info.powerNets.length) {
-        powerNote.textContent = "Power shared automatically: " + info.powerNets.join(", ");
-        powerNote.hidden = false;
-      } else if (showNets && state.netMode !== "shared") {
-        powerNote.textContent = "Click a net chip to toggle shared vs per-channel.";
-        powerNote.hidden = false;
-      } else {
-        powerNote.hidden = true;
-      }
+      const perChannel = info.nets.length > 0 && state.netMode !== "shared";
+      netChips.replaceChildren(...(perChannel ? info.nets.map(n => {
+        const isShared = state.sharedNets.has(n.name);
+        return K.chip(n.name + " · " + (isShared ? "shared" : state.prefix + "n"), {
+          pressed: !isShared,
+          title: isShared ? "Shared by every channel. Press to give each channel its own." : "Each channel has its own. Press to share it across channels.",
+          onToggle: on => {
+            if (on) state.sharedNets.delete(n.name);
+            else state.sharedNets.add(n.name);
+            renderNets();
+            recompute();
+          }
+        });
+      }) : []));
+      netChips.hidden = !perChannel;
+      netNote.textContent = info.powerNets.length ? "Power nets stay shared: " + info.powerNets.join(", ") + "."
+        : perChannel ? "Press a net to share it across channels." : "";
+      netNote.hidden = !netNote.textContent;
     }
 
     function recompute() {
       if (!session) return;
+      let plan;
       try {
-        const plan = buildPlan(project, doc, defs, state.seedIds, state);
-        const partsPerCh = plan.analysis.parts.length;
-        const totalNewParts = partsPerCh * (plan.count - 1);
-        summaryText.textContent = partsPerCh ? partsPerCh + (partsPerCh === 1 ? " part" : " parts") : plan.channels[0].items.length + " items";
-        statusText.textContent = plan.count + " channels · " + (totalNewParts ? "+" + totalNewParts + " parts" : "+" + plan.additions.length + " items");
-        delete statusText.dataset.tone;
-        goBtn.textContent = "Explode " + plan.count + " Channels";
-        goBtn.disabled = false;
-        animatePreview(session, plan);
+        plan = buildPlan(project, doc, defs, state.seedIds, state);
       } catch (e) {
-        statusText.textContent = e.message;
-        statusText.dataset.tone = "danger";
+        showSummary(e.message, "danger");
+        warning.hidden = true;
         goBtn.disabled = true;
+        return;
       }
+      const added = plan.analysis.parts.length * (plan.count - 1);
+      showSummary(plural(plan.count, "channel") + " · +" + (added ? plural(added, "part") : plural(plan.additions.length, "object")));
+      const {overlap, offSheet, issues} = placementIssues(session, doc, defs, plan);
+      const netNames = (plan.netConflicts || []).map(c => typeof c === "string" ? c : c?.name ?? c?.net).filter(Boolean);
+      const notes = [
+        overlap.length && nameList(overlap) + " would overlap other objects",
+        offSheet.length && nameList(offSheet) + " would run off the sheet",
+        netNames.length && (netNames.length === 1 ? netNames[0] + " is" : nameList(netNames) + " are") + " already used on this sheet"
+      ].filter(Boolean);
+      const text = notes.join(" · ") + (notes.length ? "." : "");
+      warning.querySelector(".ui-status-text").textContent = text;
+      warning.title = text;
+      warning.hidden = !notes.length;
+      session.issues = issues;
+      goBtn.textContent = "Repeat " + plural(plan.count, "channel");
+      goBtn.disabled = countInvalid();
+      animatePreview(session, plan);
     }
 
-    function commit(fromKeyboard = false) {
+    function commit() {
       const plan = session?.plan;
-      if (!plan) return;
+      if (!plan || goBtn.disabled || countInvalid()) return;
       const fitBounds = state.fitView ? plan.bounds : null;
       const touched = [...plan.sourceUpdates.map(u => u.item), ...plan.additions];
 
@@ -3021,45 +2983,31 @@ globalThis.WaffleSchChannels = (() => {
         result = applyPlan(HOST.project(), HOST.doc(), plan);
       }, "Repeat " + plan.count + " channels", touched);
       if (ok === false) return;
-
-      Object.assign(lastPrefs, {
-        count: state.count,
-        prefix: state.prefix,
-        layout: state.layout,
-        designatorMode: state.designatorMode,
-        netMode: state.netMode,
-        wrapFrames: state.wrapFrames,
-        fitView: state.fitView,
-        includeAttached: state.includeAttached
-      });
       closeSession(true);
 
       if (result?.allIds?.length) HOST.select?.(result.allIds, result.allIds[0]);
       if (fitBounds) HOST.zoomTo?.(fitBounds, {margin: 0.14});
-      if (!fromKeyboard) startExplosion(doc, plan);
+      startExplosion(doc, plan);
       const hasPcb = HOST.project()?.documents?.some(d => d.kind === "pcb");
-      HOST.info("Created " + plan.count + " channels (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy Room Formats." : ""));
+      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy Room Formats." : ""));
     }
 
+    // Enter repeats from any field, as the Repeat button does.
     card.addEventListener("keydown", e => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeSession(true);
-      } else if (e.key === "Enter" && !e.isComposing && e.target?.tagName !== "BUTTON" && e.target?.tagName !== "SELECT") {
-        e.preventDefault();
-        if (!goBtn.disabled) commit(true);
-      }
+      if (e.key !== "Enter" || e.isComposing || e.target?.closest?.("button,select")) return;
+      e.preventDefault();
+      commit();
     });
 
     renderNets();
     recompute();
-    if (G.WaffleSurfaceMotion?.popover) G.WaffleSurfaceMotion.popover(card, true);
+    if (session.plan && !inFreeArea(session.plan.bounds)) fitBeside(session.plan.bounds);
+    G.WaffleSurfaceMotion?.popover?.(card, true);
     countStepper.input.focus({preventScroll: true});
     countStepper.input.select();
   }
 
-  // ------------------------------------------------------------------ pointer & keyboard wiring for Region Picker
+  // ------------------------------------------------------------------ pointer & keyboard wiring
   function install(host) {
     HOST = host;
     host.registerAction("sch-repeat-channels", () => openDialog());
@@ -3105,9 +3053,7 @@ globalThis.WaffleSchChannels = (() => {
         stopExplosion();
         captureBaselines(host.doc?.());
       }
-      if (groupPopover?.kind === "group" && groupPopover.groupId) {
-        openGroupPopover(groupPopover.groupId, groupPopover.channelId);
-      }
+      if (groupPopover?.groupId) openGroupPopover(groupPopover.groupId, groupPopover.channelId);
     };
     const offDoc = host.on?.("document", onDocChange);
     const offChg = host.on?.("change", onChange);
@@ -3124,16 +3070,20 @@ globalThis.WaffleSchChannels = (() => {
         const padX = touch ? 12 : 2, padY = touch ? 13 : 2;
         return lastPillBoxes.find(p => p.docId === d.id && sx >= p.rect[0] - padX && sx <= p.rect[0] + p.rect[2] + padX && sy >= p.rect[1] - padY && sy <= p.rect[1] + p.rect[3] + padY) || null;
       };
+      // Inside a card: the card, its open option list (appended to the page) or a dialog over it.
+      const insideCard = (card, target) => card.contains(target) || !!G.WaffleSelectPopup?.element?.()?.contains(target) || !!target?.closest?.("dialog[open]");
       const onDown = e => {
         if (explosion && !explosion.reduced) {
           const pane = activePane();
           if (pane && e.target === pane.canvas) stopExplosion();
         }
         const openCard = groupPopover?.card || session?.card;
-        if (openCard && !openCard.contains(e.target)) {
+        if (openCard && !insideCard(openCard, e.target)) {
           const pane = activePane();
-          const hitPill = pane && e.target === pane.canvas ? pillAt(pane, e) : null;
-          if (!hitPill) {
+          const onCanvas = !!pane && e.target === pane.canvas;
+          // A press that pans or zooms the canvas (another button, touch, the Pan tool) leaves the card open.
+          const panning = onCanvas && (e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
+          if (!panning && !(onCanvas && pillAt(pane, e))) {
             if (groupPopover) closeGroupPopover();
             if (session) closeSession();
           }
@@ -3145,7 +3095,7 @@ globalThis.WaffleSchChannels = (() => {
             if (hitPill) {
               e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
               if (hitPill.action === "toggle-collapse") toggleGroupCollapse(hitPill.groupId);
-              else openGroupPopover(hitPill.groupId, hitPill.channelId, hitPill.rect);
+              else openGroupPopover(hitPill.groupId, hitPill.channelId);
               return;
             }
           }
@@ -3195,21 +3145,14 @@ globalThis.WaffleSchChannels = (() => {
           stopPicker(true);
         }
       };
+      // Hovering a pill outlines it; the pointer stays the arrow (only links use the hand).
       const onMove = e => {
         if (!picker && !groupPopover) {
           const pane = activePane();
-          if (pane && e.target === pane.canvas && lastPillBoxes.length && e.pointerType !== "touch") {
-            const hit = pillAt(pane, e);
-            const nextKey = hit ? hit.key : null;
-            if (nextKey !== hoveredPillKey) {
-              hoveredPillKey = nextKey;
-              pane.canvas.style.cursor = hit ? "pointer" : "";
-              HOST.redrawOverlay?.();
-            }
-          } else if (hoveredPillKey) {
-            hoveredPillKey = null;
-            const pane2 = activePane();
-            if (pane2?.canvas?.style.cursor === "pointer") pane2.canvas.style.cursor = "";
+          const hit = pane && e.target === pane.canvas && lastPillBoxes.length && e.pointerType !== "touch" ? pillAt(pane, e) : null;
+          const nextKey = hit ? hit.key : null;
+          if (nextKey !== hoveredPillKey) {
+            hoveredPillKey = nextKey;
             HOST.redrawOverlay?.();
           }
         }
@@ -3234,13 +3177,13 @@ globalThis.WaffleSchChannels = (() => {
         updatePickerHits();
         stopPicker(true);
       };
+      // Escape closes the picker or a card. An open option list or a dialog takes its own Escape first.
       const onKey = e => {
-        if (e.key === "Escape") {
-          if (picker) { e.preventDefault(); e.stopPropagation(); stopPicker(false); }
-          else if (session) { e.preventDefault(); e.stopPropagation(); closeSession(true); }
-          else if (groupPopover) { e.preventDefault(); e.stopPropagation(); closeGroupPopover(true); }
-          else if (explosion) { stopExplosion(); }
-        }
+        if (e.key !== "Escape" || G.WaffleSelectPopup?.isOpen?.() || e.target?.closest?.("dialog[open]")) return;
+        if (picker) { e.preventDefault(); e.stopPropagation(); stopPicker(false); }
+        else if (session) { e.preventDefault(); e.stopPropagation(); closeSession(true); }
+        else if (groupPopover) { e.preventDefault(); e.stopPropagation(); closeGroupPopover(true); }
+        else if (explosion) { stopExplosion(); }
       };
       const onCtx = e => {
         if (picker) { e.preventDefault(); e.stopPropagation(); stopPicker(false); }

@@ -98,9 +98,7 @@
   appearance:none;
   -webkit-appearance:none;
   border-radius:var(--chrome-control-radius);
-  padding-block:1px;
-  line-height:calc(var(--field-height) - 4px);
-  align-content:center;
+  padding-block:1px 0;
   padding-inline-end:calc(var(--s-12) + 2 * var(--s-8));
   text-overflow:ellipsis;
   background-image:linear-gradient(45deg,transparent 38%,var(--muted) 40% 59%,transparent 61%),
@@ -109,7 +107,11 @@
   background-repeat:no-repeat;
   background-position:right var(--s-16) center,right var(--s-12) center;
 }
-:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"])))::picker-icon {display:none}
+/* A select of the field's height centres its one line in the box (WebKit puts it at the top otherwise). The
+   20 px compact field keeps the font's own line. */
+:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:not(.ui-compact-field)) {
+  line-height:calc(var(--field-height) - 3px);
+}
 :where(.statusbar select.status-action) {appearance:none}
 :where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:dir(rtl)) {
   background-position:left var(--s-12) center,left var(--s-16) center;
@@ -640,9 +642,11 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   font-size:var(--fs-12);
   line-height:var(--s-16);
 }
-/* Keep the last action row available in a scrolling, standard-padded dialog. */
-:where(.work-dialog) > :where(.work-actions:not(:has(~ :not(#ui-select-list)))),
-:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:not(:has(~ :not(#ui-select-list)))) {
+/* Keep the last action row available in a scrolling, standard-padded dialog. An open select list
+   (shell/ui/select-popup.js) is appended to the dialog after it; without :has() the row stays sticky only
+   while it is the last child. */
+:where(.work-dialog) > :where(.work-actions:is(:last-child,:has(+ #ui-select-list:last-child))),
+:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:has(+ #ui-select-list:last-child))) {
   position:sticky;
   bottom:calc(-1 * var(--s-16));
   z-index:var(--z-sticky);

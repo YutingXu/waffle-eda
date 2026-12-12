@@ -3318,6 +3318,7 @@
   "personal.text": "Text",
   "personal.thumbnailUnavailable": "Preview unavailable.",
   "personal.unknownCommand": "Choose a command.",
+  "plural.attached_wire_or_label": "{count, plural, one {# attached wire or label} other {# attached wires and labels}}",
   "plural.board": "{count, plural, one {# board} other {# boards}}",
   "plural.bom_line": "{count, plural, one {# BOM line} other {# BOM lines}}",
   "plural.bottom_side_footprint": "{count, plural, one {# bottom-side footprint} other {# bottom-side footprints}}",
