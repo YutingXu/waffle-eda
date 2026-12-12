@@ -39,7 +39,7 @@ globalThis.WaffleImportRules = (() => {
     return list;
   }
   // The rules editor's Replace with supported rules, applied to the board's stored rules.
-  function apply(doc, project, defs = null, original = source(doc)) {
+  function apply(doc, project, defs = null, original = source(doc), options) {
     const RR = R();
     globalThis.WaffleSignals?.attach?.(project); // pour signatures read the board's project (pcb-pours.js)
     if (!RR?.replaceWithSource) throw Error("The design rule engine is not loaded.");
@@ -55,7 +55,7 @@ globalThis.WaffleImportRules = (() => {
     const {kept,repoured}=RR.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
-    });
+    },options);
     return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept};
   }
 
@@ -173,8 +173,9 @@ globalThis.WaffleImportRules = (() => {
 
   // Applies pending board rules directly to a project before editor adoption (default mode "use"),
   // avoiding a spurious post-open undo entry and duplicate foreign-draft encode.
-  async function applyPreAdopt(project, documentIds, sourceOf = source) {
+  async function applyPreAdopt(project, documentIds, sourceOf = source, {deferRepour = false, check = null} = {}) {
     if (!project || await mode() !== "use") return null;
+    check?.();
     const selected = documentIds && new Set(documentIds), list = [];
     for (const doc of project.documents || []) {
       if (doc.kind !== "pcb" || (selected && !selected.has(doc.id)) || converted(project, doc)) continue;
@@ -183,14 +184,24 @@ globalThis.WaffleImportRules = (() => {
     }
     if (!list.length) return null;
     if (!R()?.replaceWithSource && globalThis.WaffleLazy?.need) await WaffleLazy.need("WaffleRules");
+    check?.();
     await prepareUse();
+    check?.();
     const defs = new Map((project.library || []).map(d => [d.id, d]));
-    const done = list.map(x => ({doc: x.doc, count: x.count, tool: x.tool, ...apply(x.doc, project, defs, x.orig)}));
-    return {project, done};
+    const done = [], failed = [];
+    for (const x of list) {
+      check?.();
+      try { done.push({doc: x.doc, count: x.count, tool: x.tool, ...apply(x.doc, project, defs, x.orig, deferRepour ? {deferRepour: true} : undefined)}); }
+      catch (error) {
+        if (error?.name === "AbortError") throw error;
+        failed.push({doc: x.doc, error});
+      }
+    }
+    return {project, done, failed};
   }
   async function notifyUsed(host, applied) {
     if (!applied?.done?.length || host?.project?.() !== applied.project) return null;
-    const {project, done} = applied;
+    const {project, done, failed = []} = applied;
     let seen = offered.get(project); if (!seen) offered.set(project, seen = new Map());
     for (const x of done) {
       const rows = source(x.doc).sourceRules;
@@ -199,14 +210,18 @@ globalThis.WaffleImportRules = (() => {
       versions.add(rows);
     }
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
-    const rows = row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
-      (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : "."));
+    const rows = [
+      ...row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
+        (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
+      ...row(host, project, failed, "Error", x => "Source rules could not be opened: " + (x.error?.message || "unknown error"))
+    ];
     const M = await messages().catch(() => null), ctx = host.messageContext?.() || {info:host.info};
     if (host.project() !== project) return null;
     M?.show(ctx, {title:"Imported board rules", group:GROUP, messages:rows, focus:false,
       actions:[{label:"Review…", title:"Open Design › Rules on the board's converted and source-only rules", run:() => review(host, done[0], project)}]});
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
-      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : ""));
+      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") +
+      (failed.length ? " · " + plural(failed.length, "board") + " could not convert source rules" : ""));
     return "use";
   }
 

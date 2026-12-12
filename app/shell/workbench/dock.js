@@ -489,7 +489,7 @@ globalThis.WaffleDock = (() => {
       if (close) {
         close.tabIndex = on ? 0 : -1;
         const label = "Close " + title(p);
-        if (close.title !== label) { close.title = label; close.setAttribute("aria-label", label); }
+        if (close.getAttribute("aria-label") !== label) { close.title = label; close.setAttribute("aria-label", label); }
       }
     });
   }

@@ -126,10 +126,12 @@ final class DirectTouchRecognizer: NSGestureRecognizer, NSGestureRecognizerDeleg
             // mouse duplicates, canvas-input.js hostDuplicate).
             let active = webKitActive()
             for other in active { other.isEnabled = false; other.isEnabled = true }
-            web?.inputLog.note("WebKit touch recognizers")
+            if !active.isEmpty { web?.inputLog.note("WebKit touch recognizers") }
         } else {
-            route = .system; state = .failed
+            route = .system; ownedUntil = -Double.infinity
+            if !ids.isEmpty { web?.sendTouch("cancel", ids.values.map { ($0, NSPoint.zero) }) }
             web?.evaluateJavaScript("document.documentElement.dataset.pointer='touch'", completionHandler: nil)
+            state = .failed
         }
     }
     override func reset() {
@@ -385,7 +387,7 @@ final class EditorWebView: WKWebView {
     override func mouseDown(with event: NSEvent) {
         if Self.harnessMouseThrough { return super.mouseDown(with: event) }
         swallowing = false
-        if fingers.owning, event.subtype != .tabletPoint, NSEvent.pressedMouseButtons & 1 == 0 {
+        if fingers.owning, event.subtype == .mouseEvent, NSEvent.pressedMouseButtons & 1 == 0 {
             swallowing = true; inputLog.mouse(event, "touch (emulated mouse)", "dropped: fingers already on the canvas"); return
         }
         let origin = touchRoute == nil ? touchOrigin(event) : "touch"

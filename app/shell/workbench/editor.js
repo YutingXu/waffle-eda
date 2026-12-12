@@ -1012,22 +1012,33 @@
   }
   function schWireFinish(d,items,allowSplit=false,beforePolys=[]){
     const W=globalThis.WaffleWireEdit,out=[];if(pcb()||!W)return out;
+    if(items.length)invalidateViews(d,items);
     const ws=items.filter(x=>x.kind==="wire");
     const parts=items.filter(x=>x.kind==="part");
+    const query=b=>view.query(d,defs,b);
     if(allowSplit&&parts.length===1&&items.every(x=>x===parts[0]||x.kind==="wire"||x.kind==="junction")&&W.splitForPart){
-      const sp=W.splitForPart(d,defs,parts[0],{exclude:new Set(ws)});
-      if(sp.changed)out.push(...sp.touched);
+      const sp=W.splitForPart(d,defs,parts[0],{exclude:new Set(ws),query});
+      if(sp.changed){out.push(...sp.touched);invalidateViews(d,sp.touched);}
     }
     const postWs=[...ws,...out.filter(x=>x.kind==="wire")];
     if(postWs.length&&W.autoJunctions)out.push(...W.autoJunctions(d,postWs));
-    if((postWs.length||beforePolys.length)&&W.pruneJunctions)out.push(...W.pruneJunctions(d,defs,postWs,beforePolys));
+    if((postWs.length||beforePolys.length)&&W.pruneJunctions)out.push(...W.pruneJunctions(d,defs,postWs,beforePolys,{query,extraItems:[...items,...out]}));
     return out;
   }
   // A part transform reports its attached wires as well as the part; following designators may move neighbours.
   function editTransform(item,props,follow=false,ghost=false){
     const d=doc();let moved=[],library=false;
     edit(()=>{
-      const beforePolys=pcb()?[]:d.items.filter(i=>i.kind==="wire"&&i.points?.length>=2).map(w=>[w,w.points.map(p=>p.slice())]);
+      const beforePolys=[];
+      if(!pcb()){
+        const seen=new Set(),tol=.02;
+        for(const pin of A.pins(item,defs.get(item.def),"schematic")){
+          const [px,py]=pin.at;
+          for(const i of view.query(d,defs,[px-tol,py-tol,px+tol,py+tol])){
+            if(i.kind==="wire"&&!seen.has(i)&&i.points?.length>=2){seen.add(i);beforePolys.push([i,i.points.map(p=>p.slice())]);}
+          }
+        }
+      }
       moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
       const movedSet=new Set(moved);
       const touchedPolys=beforePolys.filter(([w])=>movedSet.has(w)).map(([,pts])=>pts);
@@ -2432,7 +2443,7 @@
         if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key)drawPointer();
       }else{
         const mg=selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
-        const nextCur=mg?meanderGripCursor(mg):"default";
+        const nextCur=mg?meanderGripCursor(mg):(globalThis.WafflePCBDraw?.handleCursor?.(canvas)||"default");
         if(canvas.style.cursor!==nextCur)canvas.style.cursor=nextCur;
       }
     }

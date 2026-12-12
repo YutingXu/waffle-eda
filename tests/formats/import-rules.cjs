@@ -409,6 +409,21 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(I.pending(project), []);
     assert.equal(WafflePolygonPour.state(doc, library, {project}), "source");
     assert.deepEqual(copper(), artwork);
+    // Pre-adopt with deferRepour keeps stored Altium copper, skips sync repour, and isolates multi-board errors.
+    const rawPre = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const preProj = A.project("PreAdopt"), badBoard = A.sheet("pcb", "Broken");
+    badBoard.sourceRules = [src("Width", "Bad", "MINLIMIT=1mil|MAXLIMIT=2mil")];
+    preProj.documents = [...rawPre.documents, badBoard]; preProj.library = rawPre.library;
+    WaffleImportLink.reconcile(preProj, rawPre.documents);
+    const preBoard = rawPre.documents.find(d => d.kind === "pcb");
+    const badOrig = {sourceRules: new Proxy([badBoard.sourceRules[0]], {get(t, p, r) { if (p === "0") throw Error("injected board failure"); return Reflect.get(t, p, r); }})};
+    const preResult = await I.applyPreAdopt(preProj, [preBoard.id, badBoard.id], d => d === badBoard ? badOrig : d, {deferRepour: true});
+    assert.equal(preResult.done.length, 1);
+    assert.equal(preResult.done[0].doc.id, preBoard.id);
+    assert.equal(preResult.done[0].repoured, 0);
+    assert.equal(preResult.failed.length, 1);
+    assert.equal(preResult.failed[0].doc.id, badBoard.id);
+    assert.equal(WafflePolygonPour.state(preBoard, new Map(preProj.library.map(d => [d.id, d])), {project: preProj}), "source");
     console.log("PASS imported rules compiler failure preserves stored copper and a retry uses the same source rules");
   } finally {
     globalThis.WaffleDesignQuery = compiler;

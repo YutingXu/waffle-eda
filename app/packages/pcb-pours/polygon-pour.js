@@ -7695,7 +7695,7 @@ globalThis.WafflePolygonPour=(()=>{
   // The undo store's touched set for a live commit: apply() edits no item in place (it writes the pours and
   // signatures and drops replaced imported pour tracks from the list); adopting an imported fill can.
   // What a refill writes: the board's drawing (its pours and their markers), no item.
-  const hintFor=doc=>doc.pcbDrawing?.sourceFill?undefined:{doc,items:[],fields:["pcbDrawing"]};
+  const hintFor=doc=>doc.pcbDrawing?.sourceFill||doc.items?.some(i=>i.sourcePour!=null)?undefined:{doc,items:[],fields:["pcbDrawing","sourcePourSignature"]};
   function restamp(doc,seq){
     const J=journalOf();if(seq==null||!J?.changed)return;
     let ch;try{ch=J.recordedChanges?.(doc,seq)??J.changed(doc,seq);}catch{return;}
@@ -9418,7 +9418,7 @@ globalThis.WafflePolygonPour=(()=>{
   // A first board inspection can finish importing stored copper after the project opened.
   // Include those derived fields in the next checkpoint, even if the user edits a different sheet.
   function noteAdoption(doc,hint,liveHost){
-    if(liveHost?.derive){liveHost.derive(()=>{},{source:"pours",touched:hint||hintFor(doc)});return;}
+    if(liveHost?.derive){liveHost.derive(()=>{},{source:"pours",touched:hint});return;}
     const undo=globalThis.WaffleUndoStore,project=undo?.root?.();
     if(project?.documents?.includes(doc))undo.touch(project,hint);
   }
@@ -9507,7 +9507,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(importStamp&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.signature(base(),defs,project);
     }
     let repoured=0;
-    if(rest.length){
+    if(rest.length&&!options.deferRepour){
       const downstream=affected(doc,rest,defs),bare=rest.every(id=>!(drawing?.pours||[]).some(r=>r.polygon===id));
       if(bare){
         apply(doc,defs,{...options,only:rest});
@@ -10512,7 +10512,10 @@ globalThis.WafflePolygonPour=(()=>{
       await queryReady(doc,options);
       if(!still())return;
       if(folderPourDependencies(H,doc,project)){waitForFolder(H,doc,project);return;}
-      if(sourceMode(doc)!=="fill"&&adopt(doc,H.defs?.()||defs,{...options,liveHost:H},false)){revision=H.revision();preparation.revision=revision;}
+      if(sourceMode(doc)!=="fill"){
+        adopt(doc,H.defs?.()||defs,{...options,liveHost:H},false);
+        if(H===live.host&&H.doc()===doc&&H.project()===project){revision=H.revision();preparation.revision=revision;}
+      }
       schedule();
     }).catch(error=>globalThis.WaffleDiagnostics?.failed?.(error)).finally(()=>{
       preparation.promise=null;

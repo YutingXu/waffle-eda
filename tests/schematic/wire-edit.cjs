@@ -141,17 +141,56 @@ const start=[0,0],finish=[12,0],tap=[4,0];
     const byPin=A.connectivity(d,rDefs).byPin;
     assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"duplicate overlapping wires are all split");
   }
-
-  // pruneJunctions cleans orphaned auto-placed junctions on touched paths while keeping imported, off-path, and 3+ ray dots.
+  // Overlapping copy with an extra interior vertex at (5,0): pins must separate in both wire orders.
+  for(const reverse of [false,true]){
+    const wStraight=wire("ov1",[0,0],[10,0]),wMid=wire("ov2",[0,0],[5,0],[10,0]),r=rPart(5,0);
+    const d=doc(...(reverse?[wMid,wStraight]:[wStraight,wMid]),r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,true);
+    const byPin=A.connectivity(d,rDefs).byPin;
+    assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"overlapping wire with interior vertex separates pins regardless of order (reverse="+reverse+")");
+  }
+  // Same overlapping wires with a real T-tap at (5,0): neither wire splits in either order.
+  for(const reverse of [false,true]){
+    const wStraight=wire("ovt1",[0,0],[10,0]),wMid=wire("ovt2",[0,0],[5,0],[10,0]),tap=wire("tap",[5,0],[5,4]),r=rPart(5,0);
+    const d=doc(...(reverse?[wMid,wStraight]:[wStraight,wMid]),tap,r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,false,"real T-tap blocks splitting overlapping wires in both orders (reverse="+reverse+")");
+  }
+  // Spanning wire + overlapping end-to-end pair meeting at (5,0): all three split and separate pins in both orders.
+  for(const reverse of [false,true]){
+    const wStraight=wire("se1",[0,0],[10,0]),wA=wire("se2a",[0,0],[5,0]),wB=wire("se2b",[5,0],[10,0]),r=rPart(5,0);
+    const d=doc(...(reverse?[wA,wB,wStraight]:[wStraight,wA,wB]),r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,true);
+    const byPin=A.connectivity(d,rDefs).byPin;
+    assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"spanning + overlapping end-to-end wires separate pins (reverse="+reverse+")");
+  }
+  // Wire with interior vertex at (5,0) crossed by vertical wire segment (electrically joined in connectivity): must not split and disconnect vertical wire.
   {
-    const bus2=wire("b2",[0,0],[10,0]),leg=wire("l2",[4,0],[4,4]);
-    const jKeep={id:"jk",kind:"junction",x:4,y:0},jOrphan={id:"jo",kind:"junction",x:6,y:0};
+    const wVertex=wire("wv",[0,0],[5,0],[10,0]),wCross=wire("wvc",[5,-4],[5,4]),r=rPart(5,0),d=doc(wVertex,wCross,r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,false,"segment-on-vertex crossing blocks splitForPart");
+  }
+
+  // pruneJunctions cleans orphaned auto-placed junctions on touched paths while keeping manual, imported, off-path, terminal-anchored, and 3+ ray auto dots.
+  {
+    const bus2=wire("b2",[0,0],[10,0]),leg=wire("l2",[6,0],[6,4]),legKeep=wire("l3",[4,0],[4,4]);
     const jImported={id:"ji",kind:"junction",x:8,y:0,schSource:{record:9}};
     const jOffPath={id:"joff",kind:"junction",x:6,y:2};
-    const d=doc(bus2,leg,jKeep,jOrphan,jImported,jOffPath);
-    const pruned=W.pruneJunctions(d,rDefs,[leg],[[[4,0],[9,0],[9,4]]]);
-    assert.deepEqual(pruned.map(j=>j.id),["jo"],"only orphaned non-imported <3-ray junctions on touched paths are pruned");
-    assert.deepEqual(d.items.filter(i=>i.kind==="junction").map(j=>j.id),["jk","ji","joff"]);
+    const d=doc(bus2,leg,legKeep,jImported,jOffPath);
+    const autoMade=W.autoJunctions(d,[leg,legKeep],{force:true});
+    assert.equal(autoMade.length,2,"autoJunctions creates T-junctions at [6,0] and [4,0]");
+    const jOrphan=autoMade.find(j=>j.x===6&&j.y===0), jAutoKeep=autoMade.find(j=>j.x===4&&j.y===0);
+    const manualPlan=W.place(d,"junction",[2,0],.2);
+    assert.equal(manualPlan.changed,true);
+    const [jManual]=manualPlan.apply();
+    // Move leg away from [6,0], orphaning jOrphan while keeping jAutoKeep (still 3 rays at [4,0]), jManual, jImported, and jOffPath.
+    leg.points=[[9,0],[9,4]];
+    const oldPref=globalThis.WafflePref;
+    globalThis.WafflePref={get:(k,fb)=>k==="schematic.autoJunctions"?false:fb};
+    try {
+      assert.deepEqual(W.pruneJunctions(d,rDefs,[leg],[[[0,0],[10,0]],[[6,0],[6,4]]]),[],"pruneJunctions respects schematic.autoJunctions === false");
+    } finally { globalThis.WafflePref=oldPref; }
+    const pruned=W.pruneJunctions(d,rDefs,[leg],[[[0,0],[10,0]],[[6,0],[6,4]]],{force:true,query:b=>d.items.filter(i=>i.kind==="junction"?i.x>=b[0]&&i.x<=b[2]&&i.y>=b[1]&&i.y<=b[3]:true),extraItems:[leg]});
+    assert.deepEqual(pruned.map(j=>j.id),[jOrphan.id],"only orphaned auto-placed <3-ray junctions on touched paths are pruned");
+    assert.deepEqual(d.items.filter(i=>i.kind==="junction").map(j=>j.id),["ji","joff",jAutoKeep.id,jManual.id],"manual, imported, off-path, and 3-ray auto junctions survive");
   }
 }
 const flag=process.argv.indexOf("--fixtures");

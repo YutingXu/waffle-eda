@@ -3132,10 +3132,10 @@ globalThis.WaffleRules = (() => {
   }
   // Accepting the complete original rule set preserves previously unedited source copper.
   // Both Messages and the Rules editor perform this within the same native undo step.
-  function adoptSourcePours(doc,project,defs,commit){
+  function adoptSourcePours(doc,project,defs,commit,options){
     globalThis.WaffleSignals?.attach?.(project);
     const P=globalThis.WafflePolygonPour;
-    if(defs&&P)return P.adoptRuleTransition(doc,defs,{project},commit);
+    if(defs&&P)return P.adoptRuleTransition(doc,defs,{project,...options},commit);
     commit();
     return {kept:0,repoured:0};
   }
