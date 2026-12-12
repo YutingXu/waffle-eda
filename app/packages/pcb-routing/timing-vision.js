@@ -759,6 +759,7 @@ globalThis.WaffleTiming = (() => {
     });
     host.on("change", later);
     host.on("document", later);
+    host.on("replace", later);
     const C = globalThis.WaffleNavCommon;
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live);
     if (typeof document === "undefined") return;
