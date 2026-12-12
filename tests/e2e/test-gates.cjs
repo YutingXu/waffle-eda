@@ -333,6 +333,10 @@ t, f = run.tighten_limits(rep("drill", {"errors": 2, "errorKinds": ["bad MO", "b
 assert k[0]["limit"] == {"errors": 2, "errorKinds": ["bad MO"]}, k[0]  # drops the kind that went, never adds the new one
 assert t == ["drill: errorKinds ['bad AD', 'bad MO'] -> ['bad MO']"] and f == ["drill: errorKinds new ['bad FS']"], (t, f)
 k = copy.deepcopy(entries)
+t, f = run.tighten_limits(rep("drill", {"missing": 0, "extra": 4, "wrongSize": 0, "maxOffsetMm": 0.632, "errorKinds": ["bad MO"]}), k, "p")
+assert k[0] == entries[0] and t == [] and f == ["drill: maxOffsetMm 0.632 > 0 (not in the limit: add it by hand to accept)",
+                                                "drill: errorKinds new ['bad MO'] (not in the limit: add it by hand to accept)"], (t, f)
+k = copy.deepcopy(entries)
 t, f = run.tighten_limits(rep("new", {"errors": 1, "errorKinds": ["bad MO"]}), k, "p")
 assert k[3]["limit"] == {"errors": 1, "errorKinds": ["bad MO"]} and f == [], (t, f)
 clean, moved = rep("pnp", pnp), rep("pnp", {**pnp, "maxOffsetMm": 40.0})

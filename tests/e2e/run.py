@@ -347,6 +347,11 @@ def tighten_limits(report, known, project_id):
             continue
         t, f = [], []
         _tighten(k["limit"], metric, "", t, f)
+        unrecorded = []  # a WORSE metric the limit lacks is bounded at 0 / []; recording it would raise that
+        for key in WORSE:
+            if key not in k["limit"]:
+                _check_extra_worse(key, metric.get(key), k["limit"], unrecorded)
+        f.extend(f"{line} (not in the limit: add it by hand to accept)" for line in unrecorded)
         tightened.extend(f"{r['id']}: {line}" for line in t)
         refused.extend(f"{r['id']}: {line}" for line in f)
     return tightened, refused
