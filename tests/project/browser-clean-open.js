@@ -45,17 +45,22 @@ async function demo(browser) {
     await frames(page);
     const opened = await state(page);
     assert.deepEqual({...opened, autosave: 0}, {dirty: false, dirtied: 0, starter: false, undo: 0, autosave: 0, folder: null}, "the restored copy is saved");
-    // Derived data on a clean project: a library definition, and a refill's marker (persistDerived).
+    // Derived data on a clean project leaves it saved: a library definition asks no autosave; a refill's
+    // marker (persistDerived) is autosaved.
+    await page.evaluate(() => {
+      const H = WaffleNavHost, p = H.project(), def = {id: "clean-open-def", name: "Derived", symbol: {shapes: [], pins: []}};
+      H.derive(() => { p.library.push(def); }, {touched: [{library: [def]}]});
+    });
+    await frames(page);
+    assert.deepEqual(await state(page), opened, "a derived change leaves the project saved and asks no autosave");
     await page.evaluate(async () => {
       await WaffleLazy.need("WafflePourMarker");
-      const H = WaffleNavHost, p = H.project(), board = p.documents.find(d => d.kind === "pcb");
-      const def = {id: "clean-open-def", name: "Derived", symbol: {shapes: [], pins: []}};
-      H.derive(() => { p.library.push(def); }, {touched: [{library: [def]}]});
+      const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb");
       H.derive(() => { WafflePourMarker.write(board.pcbDrawing ||= {annotations: {}}, ["clean-open-pour"]); },
         {source: "pours", touched: {doc: board, items: [], fields: ["pcbDrawing"]}, persistDerived: true});
     });
     await frames(page);
-    assert.deepEqual(await state(page), opened, "derived changes leave the project saved and ask no autosave");
+    assert.deepEqual(await state(page), {...opened, autosave: opened.autosave + 1}, "a kept derived change is autosaved and leaves the project saved");
     await page.evaluate(() => WaffleNavHost.act("close-project"));
     await page.waitForFunction(() => WaffleNavHost.isStarter(), null, {timeout: 5000})
       .catch(() => assert.fail("Close Project of a clean project asks nothing: " + document.querySelector("dialog[open]")?.textContent));
@@ -112,10 +117,11 @@ async function folder(browser) {
   const page = await boot(browser, "starter");
   try {
     await page.evaluate(async () => {
-      const B = await WaffleLazy.need(["WaffleBrowserProject", "WafflePourMarker", "WaffleGenericPartsUI"]).then(() => WaffleBrowserProject);
+      const B = await WaffleLazy.need(["WaffleBrowserProject", "WafflePourMarker", "WaffleGenericPartsUI", "WaffleNumericFields"]).then(() => WaffleBrowserProject);
       const model = WaffleParts.example(), id = kind => model.documents.find(d => d.kind === kind).id;
-      globalThis.__open = async kind => {
-        const stored = WaffleFormat2Model.fromEditor(model, {});
+      globalThis.__model = model;
+      globalThis.__open = async (kind, from = model) => {
+        const stored = WaffleFormat2Model.fromEditor(from, {});
         const files = new Map(stored.files.map(r => [r.path, WaffleFormat2.serialize(r.file)]));
         for (const r of [...stored.models, ...stored.assets]) files.set(r.path, r.bytes);
         if (!await WaffleNavHost.openFiles([{name: stored.manifestPath, folderProject: B.create(stored.manifestPath, files)}])) throw Error("The folder did not open");
@@ -145,7 +151,7 @@ async function folder(browser) {
     const numeric = await page.evaluate(async () => {
       const H = WaffleNavHost, S = H.folderProject, board = await __open("pcb"), track = board.items.find(i => i.kind === "track");
       // Live copper (the hint polygon-pour.js hintFor gives) is read by Save itself: no unsaved change.
-      H.derive(() => {}, {source: "pours", touched: {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}});
+      H.derive(() => { board.sourcePourSignature = "clean-open-copper"; }, {source: "pours", touched: {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}});
       const pours = [H.isDirty(), S().modified(board.id)], width = track.width + .05;
       H.derive(() => { track.width = width; }, {source: "numeric-field", touched: [{doc: board, items: [track]}]});
       const field = [H.isDirty(), S().modified(board.id)], p = await __saved();
@@ -160,6 +166,24 @@ async function folder(browser) {
       return {dirty, saved: WafflePourMarker.read(p.documents.find(d => d.id === board.id).pcbDrawing) ?? null};
     });
     assert.deepEqual(marker, {dirty: true, saved: ["clean-open-pour"]}, "a refill's marker on a clean folder is saved");
+    // A track width set by a numeric field: selecting it reads the field. A file without the field's watches
+    // index stays saved (the index is no change to save); a value that no longer matches the field is one.
+    const numeric2 = async stale => {
+      await page.evaluate(async stale => {
+        const m = JSON.parse(JSON.stringify(__model)), board = m.documents.find(d => d.kind === "pcb"), track = board.items.find(i => i.kind === "track");
+        const r = await WaffleNumericFields.evaluate("=0.3 mm", {unit: "mm", storageUnit: "mm", nanometres: true, target: {scope: "item", documentId: board.id, itemId: track.id, path: ["width"]}}, {project: m});
+        track.width = r.value + (stale ? .1 : 0);
+        const entry = JSON.parse(JSON.stringify(r.entry));
+        if (!stale) delete entry.watches;
+        m.numericExpressions = [entry];
+        await __open("pcb", m);
+        WaffleNavHost.select([track.id], track.id);
+      }, stale);
+      await page.waitForTimeout(1500); await frames(page);
+      return page.evaluate(() => WaffleNavHost.isDirty());
+    };
+    assert.equal(await numeric2(false), false, "a missing watches index leaves the folder saved");
+    assert.equal(await numeric2(true), true, "a stale numeric field value is an unsaved change");
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 }
