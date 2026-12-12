@@ -100,6 +100,12 @@ const byCheck = (res, chk) => res.messages.filter(f => f.check === chk);
   const sNoGrid = {id: "s-ng", kind: "schematic", name: "NoGrid", outline: [], notes: [], items: [nl("nl-on", 1.27, 0, "ON"), nl("nl-off", 1.0, 0, "OFF")]};
   const og = byCheck(E.run(makeProject([sNoGrid])), "offGrid");
   assert.deepEqual(og.map(f => f.objectId), ["nl-off"]);
+
+  // The check follows the sheet's current snap grid (Altium's Off-Grid Object check): a 50 mil offset on a 100 mil sheet is flagged.
+  const sCoarse = sheet("s-coarse", "CoarseGrid", [nl("nl-100", 2.54, 5.08, "OK100"), nl("nl-50", 1.27, 0, "OFF50")], {grid: 2.54});
+  const ogCoarse = byCheck(E.run(makeProject([sCoarse])), "offGrid");
+  assert.deepEqual(ogCoarse.map(f => f.objectId), ["nl-50"]);
+  assert.match(ogCoarse[0].text, /\(grid 2\.54 mm\)/);
 }
 
 // 2b. unplacedGate vs missingPowerGate & 2c. mismatchedPartParams

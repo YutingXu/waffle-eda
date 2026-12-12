@@ -2,7 +2,7 @@
 
 // These sections are populated when their disclosure is first opened in Properties.
 globalThis.WaffleDocumentInspector = (() => {
-  const t=globalThis.WaffleI18n?.define({"props.hop_over_wire_crossings":"Hop-over wire crossings"});
+  const t=globalThis.WaffleI18n?.define({"props.hop_over_wire_crossings":"Hop-over wire crossings","props.match_snap_grid":"Match snap grid"});
   function layers(s,{d,defs,view,hidden,availableCopper,btn,el,toggle}){
       const layers=new Set([...availableCopper(),"Silk","Mechanical"]);
       for(const i of d.items){if(i.layer&&i.layer!=="Multi")layers.add(i.layer);if(i.kind==="part"){const def=defs.get(i.def),g=globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,i):def?.footprint;for(const p of [...(g?.shapes||[]),...(g?.pads||[])])if(p.layer&&p.layer!=="Multi")layers.add(p.layer);}}
@@ -29,7 +29,10 @@ globalThis.WaffleDocumentInspector = (() => {
       field(s,unitLabel(pcb?"Grid":"Snap grid"),d.grid,v=>edit(()=>d.grid=v,fields("grid")),{length:true,min,minMessage:"The snap grid must be at least "+minimum+"."});
       if(!pcb){
         WaffleNavCommon.appendSwitchRow(s,"Snap to grid",d.snapGridOn!==false,on=>edit(()=>{if(on)delete d.snapGridOn;else d.snapGridOn=false;},fields("snapGridOn")));
-        field(s,unitLabel("Visible grid"),d.visibleGrid??Math.max(2.54,d.grid),v=>edit(()=>d.visibleGrid=v,fields("visibleGrid")),{length:true,min,minMessage:"The visible grid must be at least "+minimum+"."});
+        // Blank (no doc.visibleGrid) draws the imported sheet's own grid, else the snap grid ("Match snap grid", as in Preferences).
+        const vis=field(s,unitLabel("Visible grid"),d.visibleGrid,v=>edit(()=>{if(v==null)delete d.visibleGrid;else d.visibleGrid=v;},fields("visibleGrid")),{length:true,allowEmpty:true,min,minMessage:"The visible grid must be at least "+minimum+"."});
+        const imported=globalThis.WaffleSchAppearance?.importedGrid(d);
+        vis.placeholder=imported>0?String(units.value(imported,vis.dataset.unit)):t?t("props.match_snap_grid"):"Match snap grid";
         field(s,"Visible grid style",d.visibleGridStyle==="dots"?"dots":"lines",v=>edit(()=>{if(v==="dots")d.visibleGridStyle="dots";else delete d.visibleGridStyle;},fields("visibleGridStyle")),{values:["lines","dots"]});
         WaffleNavCommon.appendSwitchRow(s,"Electrical grid",d.electricalGridOn!==false,on=>edit(()=>{if(on)delete d.electricalGridOn;else d.electricalGridOn=false;},fields("electricalGridOn")));
         field(s,unitLabel("Electrical range"),d.electricalGrid??1.016,v=>edit(()=>d.electricalGrid=v,fields("electricalGrid")),{length:true,min,minMessage:"The electrical grid range must be at least "+minimum+"."});

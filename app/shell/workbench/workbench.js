@@ -2,7 +2,7 @@
 
 globalThis.WaffleWorkbench = (() => {
   const G = globalThis;
-  G.WaffleI18n?.define({"status.grid": "Grid {value}", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
+  G.WaffleI18n?.define({"status.grid": "Grid {value}", "shell.schematic_points_snap_to_the_grid_change_grid_sp": "Schematic points snap to the grid. Change grid spacing.", "status.snap_off": "Schematic snap grid is off. Change grid spacing.", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
   const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
   const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
   const onDoc = fn => {
@@ -10,7 +10,7 @@ globalThis.WaffleWorkbench = (() => {
     if (G.document) fn({type: "attach", doc: G.document, win: G.window || G});
     return () => {};
   };
-  const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator");
+  const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator"),gridReadout=document.getElementById("grid-value"),schSnap=document.querySelector('.status-snap[data-scope="schematic"]');
   let initialProjectEntry=document.getElementById("documents")?.closest(".project-entry")||null;
   const projectsBody=initialProjectEntry?.parentElement||null, projectOwners=new WeakMap();
   const projectEntryTemplate=initialProjectEntry?.cloneNode(true)||null;
@@ -633,7 +633,7 @@ globalThis.WaffleWorkbench = (() => {
         attributeFilter:["hidden","data-scope","data-dynamic","class"]});
     }
   }
-  function sync(documents,id,select,grid,unit){
+  function sync(documents,id,select,grid,unit,snapOn){
     selectDocument=select;
     const priorKind=document.body.dataset.kind;
     syncTabs(documents,id);
@@ -647,8 +647,13 @@ globalThis.WaffleWorkbench = (() => {
     // The model grid is millimetres. Display it in the same unit as the coordinates.
     const U=globalThis.Waffle?.units,I=globalThis.WaffleI18n;
     const value=U?U.format(grid,unit):Number(grid.toPrecision(5))+" mm";
-    const readout=document.getElementById("grid-value"),label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
-    if(readout.textContent!==label)readout.textContent=label;
+    const label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
+    if(gridReadout&&gridReadout.textContent!==label)gridReadout.textContent=label;
+    // The sheet's Snap item shares the board's path (WaffleNavCommon.statusSnap).
+    if(schSnap&&kind==="schematic"){
+      const on=snapOn!==false,tip=on?"shell.schematic_points_snap_to_the_grid_change_grid_sp":"status.snap_off"; // i18n: shell.schematic_points_snap_to_the_grid_change_grid_sp, status.snap_off
+      G.WaffleNavCommon?.statusSnap(schSnap,on,I?I.t(tip):on?"Schematic points snap to the grid. Change grid spacing.":"Schematic snap grid is off. Change grid spacing.");
+    }
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
   // Show a panel for a command that needs it (the Properties menu item, F2 rename, the DRC inspector, Focus Projects): one

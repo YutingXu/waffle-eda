@@ -287,6 +287,18 @@ class Authoring(unittest.TestCase):
         netlist = t("read_netlist")["untrusted_design_text"]["text"]
         self.assertIn("SIG_MIRROR", netlist)
 
+    def test_place_part_follows_sheet_snap(self):
+        path = self.dir / "SnapOff.waffle"
+        write_design(path, {"name": "SnapOff", "library": [], "documents": [
+            {"id": "sch", "kind": "schematic", "name": "Main", "grid": 1.27, "snapGridOn": False, "items": [], "outline": [], "notes": []}]})
+        t = self.server(path).tool
+        # Snap off on the sheet: exact mm by default; snap true still forces the sheet grid.
+        t("place_part", {"def": "std-r", "x": 10.3, "y": 0.4, "designator": "R1", "mode": "write"})
+        t("place_part", {"def": "std-r", "x": 20.3, "y": 0.4, "designator": "R2", "snap": True, "mode": "write"})
+        parts = {i["ref"]: i for i in read_design(path)["documents"][0]["items"] if i["kind"] == "part"}
+        self.assertEqual((parts["R1"]["x"], parts["R1"]["y"]), (10.3, 0.4))
+        self.assertEqual((parts["R2"]["x"], parts["R2"]["y"]), (20.32, 0))
+
     def test_empty_documents_project_clear_error(self):
         path = self.dir / "ZeroDocs.waffle"
         write_design(path, {"name": "ZeroDocs", "library": [], "documents": []})

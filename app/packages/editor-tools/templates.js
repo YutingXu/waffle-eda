@@ -43,6 +43,11 @@ globalThis.WaffleTemplates = (() => {
     if (pref("general.units") === "mil") p.units = "mil";
     const [sch, pcb] = p.documents;
     if (pref("schematic.grid") > 0) sch.grid = pref("schematic.grid");
+    if (pref("schematic.visibleGrid") > 0) sch.visibleGrid = pref("schematic.visibleGrid");
+    if (pref("schematic.visibleGridStyle") === "dots") sch.visibleGridStyle = "dots";
+    if (pref("schematic.electricalGrid") > 0) sch.electricalGrid = pref("schematic.electricalGrid");
+    if (pref("schematic.electricalGridOn") === false) sch.electricalGridOn = false;
+    if (pref("schematic.hopOvers")) sch.hopOvers = true;
     if (pref("pcb.grid") > 0) pcb.grid = pref("pcb.grid");
     const size = pref("schematic.sheetSize"), block = pref("schematic.titleBlock"), orient = pref("schematic.orientation");
     if (size || block || orient) {

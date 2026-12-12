@@ -197,7 +197,9 @@ function board() {
   // A package change prunes the definition the part left, in place, and only that one: a generic
   // definition no part used before the edit is not the edit's to remove. The list stays the same
   // object when nothing goes.
-  const {part: other} = GP.place(q, q.documents[0], [10, 0], {family: "capacitor", value: "100n"});
+  const {part: other} = GP.place(q, q.documents[0], [11, 0], {family: "capacitor", value: "100n"});
+  // Placement follows the sheet's snap grid (1.27 mm here), like place_part and the canvas.
+  assert.deepEqual([q.documents[0].grid, other.x, other.y], [1.27, 11.43, 0]);
   const spare = q.library.find(d => d.id === other.def), list = q.library, left = rr.def;
   q.documents[0].items.splice(q.documents[0].items.indexOf(other), 1);
   const report = GP.edit(q, rr, {package: "0805"});

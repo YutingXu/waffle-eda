@@ -597,7 +597,7 @@ async function gridLod(page) {
     try {
       const v = WaffleCanvas.create(c), g = c.getContext("2d"), defs = new Map(), out = {};
       for (const kind of ["pcb", "schematic"]) {
-        const d = {id: "lod-" + kind, kind, grid: 1, items: [], outline: []}, opts = {grid: true, origin: false, noReuse: true};
+        const d = {id: "lod-" + kind, kind, grid: kind === "pcb" ? 1 : 2.54, items: [], outline: []}, opts = {grid: true, origin: false, noReuse: true};
         // The pitch doubles below 12 px on boards and below 8 px (sheet grid 2.54 mm) on sheets.
         const pitch = kind === "pcb" ? 12 : 8 / 2.54, shot = s => { v.restoreCamera({...v.camera(), cx: 3.3, cy: kind === "pcb" ? 2.1 : -40.1, scale: s}); v.render(d, defs, opts); return g.getImageData(0, 0, c.width, c.height).data; };
         const above = shot(pitch * 1.00001), below = shot(pitch * .99999);

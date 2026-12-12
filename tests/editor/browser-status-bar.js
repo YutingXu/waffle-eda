@@ -439,12 +439,31 @@ module.exports = async function statusBar(browser) {
         assert.equal(await snap.getAttribute("aria-pressed"), oldSnap);
         await objects.press("Escape");
       } else {
-        assert.equal(await snap.getAttribute("data-snap"), "on");
+        assert.equal(await snap.getAttribute("aria-pressed"), "true");
         await snap.press("Enter");
         const dialog = page.getByRole("dialog", {name:"Schematic snap grid",exact:true});
         await dialog.waitFor();
         await page.keyboard.press("Escape");
         await dialog.waitFor({state:"hidden"});
+        // The sheet's snap switch drives the dot and tooltip; a refresh that changes nothing rewrites no attribute.
+        const onDot = await dot(), setSnap = on => page.evaluate(on => {
+          const h = WaffleNavHost, d = h.doc();
+          h.edit(() => { if (on) delete d.snapGridOn; else d.snapGridOn = false; }, undefined, [{doc:d, items:[], fields:["snapGridOn"]}]);
+        }, on);
+        const pressed = value => page.waitForFunction(value => document.querySelector('.status-snap[data-scope="schematic"]').getAttribute("aria-pressed") === value, value);
+        await setSnap(false);
+        await pressed("false");
+        assert.notEqual(await dot(), onDot);
+        assert.equal(await snap.getAttribute("data-tooltip-label"), "Schematic snap grid is off. Change grid spacing.");
+        await snap.evaluate(n => { const o = new MutationObserver(r => { o.count += r.length; }); o.count = 0; o.observe(n, {attributes:true, subtree:true}); n.writes = o; });
+        await page.locator("#canvas").press("q");
+        await page.waitForFunction(() => / mil$/.test(document.getElementById("grid-value").textContent));
+        await page.locator("#canvas").press("q");
+        await page.waitForFunction(() => / mm$/.test(document.getElementById("grid-value").textContent));
+        assert.equal(await snap.evaluate(n => { n.writes.disconnect(); return n.writes.count; }), 0);
+        await setSnap(true);
+        await pressed("true");
+        assert.equal(await snap.getAttribute("data-tooltip-label"), "Schematic points snap to the grid. Change grid spacing.");
       }
       const zoom = bar.locator("#zoom-value"), initial = await zoom.textContent();
       // The visible percentage is the zoom button's accessible name.

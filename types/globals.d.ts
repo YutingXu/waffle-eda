@@ -230,6 +230,8 @@ interface WaffleModelAPI {
   viaSize(limits: readonly Partial<ViaSizeLimits>[], preferred: ViaDimensions, fixed?: boolean): ViaDimensions & ViaSizeLimits & {legal: boolean};
   /** Snap to a grid step, exact in whole nanometres. A step <= 0 returns v. */
   snap(v: number, step: number): number;
+  /** A document's snap step: doc.grid, or 0 on a schematic sheet whose snap is off. */
+  snapStep(doc: {kind?: string; grid?: number; snapGridOn?: boolean} | null | undefined): number;
   units: {
     MIL: number;
     MIN_GRID: number;

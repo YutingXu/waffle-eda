@@ -118,6 +118,13 @@ globalThis.WaffleNavCommon = (() => {
       if (node.getAttribute("aria-description") !== description) node.setAttribute("aria-description", description);
     } else if (node.hasAttribute("aria-description")) node.removeAttribute("aria-description");
   }
+  // A status-bar Snap item (board and sheet): aria-pressed, its dot's accent tone and the tooltip, written only when they change.
+  function statusSnap(node, on, label, binding) {
+    if (node.getAttribute("aria-pressed") !== String(on)) node.setAttribute("aria-pressed", String(on));
+    const dot = node.querySelector(".status-snap-dot");
+    if (dot && (dot.dataset.tone === "accent") !== on) { if (on) dot.dataset.tone = "accent"; else delete dot.dataset.tone; }
+    shortcutTitle(node, label, binding);
+  }
   function shortcutBadge(container, binding, variant = "inline") {
     const current = container.querySelector(":scope > .ui-shortcut");
     if (!binding) {current?.remove(); return;}
@@ -390,7 +397,7 @@ globalThis.WaffleNavCommon = (() => {
     try { return globalThis.localStorage?.getItem("atrium-cross-select") === "1"; }
     catch { return false; }
   }
-  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

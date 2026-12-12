@@ -413,8 +413,49 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
   const sOff = view.snapPoint(sch, defs, probe);
   assert.ok(!A.same(sOff, pin1.at)); close(sOff[0], A.snap(probe[0], sch.grid));
   sch.snapGridOn = false;
+  assert.equal(A.snapStep(sch), 0, "snapStep returns 0 when schematic snapGridOn is false");
+  assert.equal(A.snap(probe[0], A.snapStep(sch)), probe[0]);
   const sFree = view.snapPoint(sch, defs, probe);
   close(sFree[0], probe[0]); close(sFree[1], probe[1]);
+  sch.snapGridOn = true;
+  assert.equal(A.snapStep(sch), sch.grid, "snapStep returns doc.grid when schematic snapGridOn is true");
+
+  // Visible grid: 10 mil (0.254 mm) coarsens ×5 to 50 mil (1.27 mm), dots stay < spacing,
+  // imported schDrawing.grid wins over doc.grid when doc.visibleGrid is unset, and prefs 0 vs 2.54.
+  const gridRec = () => {
+    const xs = [], rects = [];
+    const ctx = {
+      save(){}, restore(){}, beginPath(){}, stroke(){}, fill(){}, strokeRect(){}, fillRect(){},
+      moveTo(x, y){ this._m = [x, y]; },
+      lineTo(x, y){ if (this._m && Math.abs(this._m[0] - x) < 1e-6 && Math.abs(this._m[1] - y) > 1) xs.push(x); },
+      rect(x, y, w, h){ rects.push([x, y, w, h]); },
+      fillText(){}, setTransform(){}, getTransform(){ return null; }
+    };
+    return {ctx, xs, rects};
+  };
+  const g10 = gridRec();
+  SA.page(g10.ctx, {...sch, grid: .254, visibleGrid: undefined, visibleGridStyle: "lines", sheet: {size: "A4", border: false, titleBlock: "none"}}, 8, true, [0, 0, 10, 10], project);
+  const ux10 = [...new Set(g10.xs.map(v => +v.toFixed(4)))].sort((a, b) => a - b);
+  assert.ok(ux10.length >= 4, "10 mil coarsened grid draws vertical lines");
+  close(ux10[1] - ux10[0], 1.27, 1e-3);
+
+  const gDot10 = gridRec();
+  SA.page(gDot10.ctx, {...sch, grid: .254, visibleGrid: undefined, visibleGridStyle: "dots", sheet: {size: "A4", border: false, titleBlock: "none"}}, 40, true, [0, 0, 2, 2], project);
+  assert.ok(gDot10.rects.length > 0 && gDot10.rects.every(([, , w, h]) => w < .1 && h < .1), "10 mil dot size stays strictly smaller than spacing");
+
+  const gImp = gridRec();
+  SA.page(gImp.ctx, {...sch, grid: 1.27, visibleGrid: undefined, visibleGridStyle: "lines", schDrawing: {width: 100, height: 100, grid: 5.08, border: false}}, 4, true, [0, 0, 30, 30], project);
+  const uxImp = [...new Set(gImp.xs.map(v => +v.toFixed(4)))].sort((a, b) => a - b);
+  assert.ok(uxImp.length >= 3);
+  close(uxImp[1] - uxImp[0], 5.08, 1e-3);
+
+  assert.equal(WafflePrefs.sheetDefaults({kind: "schematic", grid: 1.27, items: []}).visibleGrid, undefined, "default schematic.visibleGrid=0 tracks snap grid");
+  WafflePrefs.set("schematic.visibleGrid", 2.54);
+  try {
+    assert.equal(WafflePrefs.sheetDefaults({kind: "schematic", grid: 1.27, items: []}).visibleGrid, 2.54, "explicit schematic.visibleGrid=2.54 is applied");
+  } finally {
+    WafflePrefs.reset(["schematic.visibleGrid"]);
+  }
 }
 
 // ============================================================================

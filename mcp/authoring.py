@@ -72,7 +72,7 @@ def tools(T, edit, author, page):
     out.append(("place_part", "Place a component on a schematic sheet. Name it with def (a library ID or name, a starter part such as starter-led-0603, "
                 "or a built-in part std-r, std-c, std-opamp, std-j2, std-j3, std-tp), or find it with query and/or match (value, footprint, part number): "
                 "the best match from the project library, then the starter library, then the built-in parts is copied into the project library and placed. "
-                "Use an exact definition ID to choose between matching family packages. matched lists the chosen definition and the runners-up. Positions in mm snap to the sheet grid. Reusing a multi-gate part's designator "
+                "Use an exact definition ID to choose between matching family packages. matched lists the chosen definition and the runners-up. Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator "
                 "places its next gate. Returns the designator and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
                 "pipeline and pass IDs on with $ref." + note, props, ["x", "y"], "edit"))
     pin_ref = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
