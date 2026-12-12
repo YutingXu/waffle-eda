@@ -356,7 +356,7 @@ globalThis.WaffleInspectorHost = (() => {
         if (list.length > FORMS) list.pop();
       }
       gitBlameLine();
-      if (h.selected() && selectedIds.size === 1 && !h.pcb()) G.WaffleConnectionPreview?.properties(panel, d, h.active());
+      if (h.selected() && selectedIds.size === 1 && !h.pcb()) { G.WaffleConnectionPreview?.properties(panel, d, h.active()); G.WaffleSchChannels?.inspectItem?.(panel, d, h.active(), h.navHost()); }
       if (filter && document.activeElement === document.body) panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll: true});
       if (restriction && document.activeElement === document.body) panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll: true});
     }
@@ -392,7 +392,8 @@ globalThis.WaffleInspectorHost = (() => {
         const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
         if (fenceId) G.WaffleViaFence.inspector(panel, {...h.fenceCtx(), fenceId});
         else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
-        else pcbEdit?.inspectMulti(panel, s);
+        else if (pcb) pcbEdit?.inspectMulti(panel, s);
+        else s.append(inspectorButton("Repeat as Channels…", "sch-repeat-channels"));
         return;
       }
       if ((h.routing() && pcb) || h.tool() === "via") {

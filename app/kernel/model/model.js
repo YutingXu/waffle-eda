@@ -1793,6 +1793,11 @@ globalThis.Waffle = (() => {
       if(d.schDrawing!=null){if(d.kind!=="schematic")invalid();sheetDrawing(d.schDrawing);}
       if(d.schRestored!=null){if(d.kind!=="schematic")invalid();restoredDrawing(d.schRestored);}
       for(const k of ["hopOvers","electricalGridOn","snapGridOn"])if(d[k]!=null&&(d.kind!=="schematic"||typeof d[k]!=="boolean"))invalid();
+      if(d.channelGroups!=null){
+        if(d.kind!=="schematic"||!Array.isArray(d.channelGroups)||d.channelGroups.length>256||
+          !d.channelGroups.every(g=>obj(g)&&str(g.id)&&g.id&&Array.isArray(g.channels)))invalid();
+        globalThis.WaffleSchChannels?.validateGroups?.(d.channelGroups,invalid,lenient);
+      }
       for(const k of ["visibleGrid","electricalGrid"])if(d[k]!=null&&(d.kind!=="schematic"||!xy(d[k])||d[k]<=0))invalid();
       if(d.visibleGridStyle!=null&&(d.kind!=="schematic"||!["lines","dots"].includes(d.visibleGridStyle)&&!(lenient&&str(d.visibleGridStyle)&&d.visibleGridStyle.length<=32)))invalid();
       if(d.parameters!=null&&(!obj(d.parameters)||Object.values(d.parameters).some(v=>!str(v)&&!xy(v))))invalid();
@@ -1870,7 +1875,7 @@ globalThis.Waffle = (() => {
         }
         if(i.kind==="label"&&globalThis.WafflePCBText&&!WafflePCBText.valid(i,lenient))invalid();
         if(i.groupId!=null&&!str(i.groupId))invalid();
-        if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)||i.displayMode!=null&&(!Number.isInteger(i.displayMode)||i.displayMode<0)))invalid();
+        if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)||i.channelGroup!=null&&!str(i.channelGroup)||i.displayMode!=null&&(!Number.isInteger(i.displayMode)||i.displayMode<0)))invalid();
         if(i.kind==="part"&&i.partChoices!=null)validPartChoices(i.partChoices);
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);

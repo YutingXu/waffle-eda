@@ -21,6 +21,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/bom/bom.js | modal | 1 | Bill of Materials |
 | app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
+| app/packages/schematic-authoring/channels.js | popover | 3 | Channel Repeater, Channel Group card, and Channel Instance card |
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |

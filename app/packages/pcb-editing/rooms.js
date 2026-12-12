@@ -30,7 +30,7 @@ globalThis.WaffleRooms = (() => {
       if (!r || typeof r !== "object" || !str(r.id) || !r.id || ids.has(r.id) || !str(r.name) || r.name.length > 200) invalid();
       ids.add(r.id);
       if (!Array.isArray(r.points) || r.points.length < 3 || r.points.length > 4096 || !r.points.every(point)) invalid();
-      if (r.channel != null && !str(r.channel) || r.sheet != null && !str(r.sheet)) invalid();
+      if (r.channel != null && !str(r.channel) || r.sheet != null && !str(r.sheet) || r.channelGroup != null && !str(r.channelGroup)) invalid();
       if (r.members != null && (!Array.isArray(r.members) || !r.members.every(str))) invalid();
       if (r.locked != null && typeof r.locked !== "boolean") invalid();
       if (r.componentClass != null && !(str(r.componentClass) && r.componentClass.length <= 200)) invalid();
@@ -62,9 +62,9 @@ globalThis.WaffleRooms = (() => {
     }
     return hit;
   }
-  const make = ({id, name, points, channel, sheet, members, componentClass, color}) => {
+  const make = ({id, name, points, channel, channelGroup, sheet, members, componentClass, color}) => {
     const r = {id:id || A().id(), name:String(name || "Room"), points:points.map(p => [p[0], p[1]])};
-    if (channel) r.channel = channel; if (sheet) r.sheet = sheet; if (members) r.members = [...members]; if (componentClass) r.componentClass = componentClass; if (color) r.color = color;
+    if (channel) r.channel = channel; if (channelGroup) r.channelGroup = channelGroup; if (sheet) r.sheet = sheet; if (members) r.members = [...members]; if (componentClass) r.componentClass = componentClass; if (color) r.color = color;
     return r;
   };
   // The channel a board part belongs to: part.channel, else the deepest room channel that
@@ -109,15 +109,19 @@ globalThis.WaffleRooms = (() => {
   // ECO "Create a room per sheet" (eco.js): rooms around the footprints it just added. The
   // footprints of a multichannel sheet are packed into one block per channel, each with its
   // own room; any others get one room named after the sheet.
-  function ecoRoom(board, {name, sheet, bounds, components = [], project} = {}) {
+  function ecoRoom(board, {name, sheet, channel, channelGroup, bounds, components = [], project} = {}) {
     const M = globalThis.WaffleMultichannel;
-    const made = M && project ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
+    const made = M && project && !channelGroup && !(typeof channel === "string" && channel.startsWith("inline:")) ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
     if (made) return made;
+    if (channel) {
+      const existing = list(board).find(r => r.channel === channel);
+      if (existing) return [existing];
+    }
     const ids = new Set(components), parts = board.items.filter(i => i.kind === "part" && ids.has(i.id));
     const defs = new Map((project?.library || []).map(d => [d.id, d]));
     const points = Array.isArray(bounds) && bounds.length === 4 && bounds.every(finite) ? rectPoints(...bounds) : around(parts, defs, 1);
     if (!points) return [];
-    const room = make({name:uniqueName(board, name || "Room"), points, sheet, members:[...ids]});
+    const room = make({name:uniqueName(board, name || "Room"), points, sheet, ...(channelGroup ? {channelGroup} : {}), ...(channel ? {channel} : {members:[...ids]})});
     (board.rooms ||= []).push(room);
     return [room];
   }

@@ -161,14 +161,29 @@ globalThis.WaffleECO = (() => {
   const unitOf=p=>A.unitOf(p)||1;
   const fail=m=>{throw Error(m);};
   const wanted=(d,item)=>String(item?.footprintName||d?.activeFootprint||d?.footprintName||d?.footprint?.name||"").trim();
+  function inlineChannelInfo(project,p){
+    if(!p||p.mcInstance)return null;
+    const ch=p.channel,cg=p.channelGroup;
+    if(cg&&ch){
+      for(const d of project?.documents||[])if(d.kind==="schematic")for(const g of d.channelGroups||[])if(g.id===cg){
+        const c=g.channels?.find(x=>x.id===ch);if(c)return {raw:c.id,id:c.id,group:g.id,label:c.label};
+      }
+      return {raw:ch,id:ch,group:cg,label:ch};
+    }
+    if(typeof ch==="string"&&ch.startsWith("inline:")){
+      const i=ch.indexOf("/",7);
+      return i>7?{raw:ch,id:ch,group:ch.slice(7,i),label:ch.slice(i+1)}:null;
+    }
+    return null;
+  }
   const changeId=(action,...keys)=>JSON.stringify([action,...keys.map(k=>k??"")]);
   const GROUP_OF={link:"Link Components",addComponent:"Add Components",removeComponent:"Remove Components",ref:"Change Components",
-    channelOverride:"Change Components",value:"Change Components",footprint:"Change Components",param:"Change Components",addNet:"Add Nets",renameNet:"Rename Nets",
+    channelOverride:"Change Components",value:"Change Components",footprint:"Change Components",param:"Change Components",channel:"Change Components",addNet:"Add Nets",renameNet:"Rename Nets",
     removeNet:"Remove Nets",padNet:"Pad Nets",netClass:"Net Classes",diffPair:"Differential Pairs",pcbRule:"Design Rules",room:"Rooms"};
   const GROUPS=[...new Set(Object.values(GROUP_OF))];
-  const RUN_ORDER=["link","removeComponent","ref","channelOverride","value","footprint","param","addComponent","renameNet","addNet","padNet","removeNet","netClass","diffPair","pcbRule","room"];
+  const RUN_ORDER=["link","removeComponent","ref","channelOverride","value","footprint","param","channel","addComponent","renameNet","addNet","padNet","removeNet","netClass","diffPair","pcbRule","room"];
   const ACTION_LABEL={link:"Link",addComponent:"Add",removeComponent:"Remove",ref:"Modify designator",channelOverride:"Override channel designator",value:"Modify comment",footprint:"Change footprint",
-    param:"Modify parameter",addNet:"Add net",renameNet:"Rename net",removeNet:"Remove net",padNet:"Pad net",netClass:"Net class",diffPair:"Differential pair",pcbRule:"Design rule",room:"Add room"};
+    param:"Modify parameter",channel:"Assign channel",addNet:"Add net",renameNet:"Rename net",removeNet:"Remove net",padNet:"Pad net",netClass:"Net class",diffPair:"Differential pair",pcbRule:"Design rule",room:"Add room"};
   // Extra schematic-direction actions and planners (pin-swap.js: pin and gate swaps from the board).
   const SCH_PLANNERS=[];
   function extendSch(action,{group,label,run,plan}){GROUP_OF[action]=group;if(!GROUPS.includes(group))GROUPS.push(group);if(!RUN_ORDER.includes(action))RUN_ORDER.push(action);ACTION_LABEL[action]=label;SCH[action]=run;if(plan&&!SCH_PLANNERS.includes(plan))SCH_PLANNERS.push(plan);}
@@ -297,13 +312,16 @@ globalThis.WaffleECO = (() => {
     for(const c of comps.values()){
       if((++tick&127)===0)yield;
       const g=c.gates[0],p=g.p,channel=p.mcInstance?.id||p.channel||"";
+      const inlineInfo=inlineChannelInfo(project,p);
       c.sourceKey=JSON.stringify([g.sheet.id,p.id,channel]);
       c.channel=channel;
+      c.inlineChannel=inlineInfo;
+      c.sourceLink=p.sourceLink||"";
       c.location={sheet:g.sheet.id,channel,x:p.x,y:p.y};
       for(const link of c.links)groupInto(linkUse,link,c);
       bySource.set(c.sourceKey,c);
       left.push(C.describe(p,c.sd,{key:c.sourceKey,ids:c.gates.map(g=>g.p.id),links:c.links,unit:1,sheet:g.sheet.id,
-        channel,room:up(p.mcInstance?.suffix?.slice(1)||g.sheet.name),plane:g.sheet.id,
+        channel,room:up(p.mcInstance?.suffix?.slice(1)||inlineInfo?.label||g.sheet.name),plane:g.sheet.id,
         footprint:up(c.fp?.name||wanted(c.sd,c)),pins(){
           const m=new Map();
           for(const n of pinTable(c.sd).keys()){const r=c.net(n);if(r.net&&!r.bad)for(const padNum of padsFor(c.sd,n,c))m.set(padNum,r.net);}
@@ -409,8 +427,8 @@ globalThis.WaffleECO = (() => {
       usedLinks.add(link);return link;
     }
     const repeated=new Map();
-    for(const c of comps.values())if(!c.channel&&!c.preferredLink)c.preferredLink=fresh(c);
-    for(const c of comps.values())if(c.channel)groupInto(repeated,JSON.stringify(c.gates.map(g=>g.p.id).sort()),c);
+    for(const c of comps.values())if((!c.channel||c.inlineChannel)&&!c.preferredLink)c.preferredLink=fresh(c);
+    for(const c of comps.values())if(c.channel&&!c.inlineChannel)groupInto(repeated,JSON.stringify(c.gates.map(g=>g.p.id).sort()),c);
     for(const group of repeated.values()){
       // All instances share one schematic link base. Applying the first channel may already
       // have written it when the next channel validates the same underlying schematic gate.
@@ -455,8 +473,13 @@ globalThis.WaffleECO = (() => {
     if(Array.isArray(fp?.courtyard)&&fp.courtyard.length===4&&fp.courtyard.every(Number.isFinite))pts.push([fp.courtyard[0],fp.courtyard[1]],[fp.courtyard[2],fp.courtyard[3]]);
     return A.bounds(pts)||[-0.5,-0.5,0.5,0.5];
   }
-  const clusterOf=e=>{const inst=e.comp.gates.find(g=>g.sheet.id===e.comp.sheet.id)?.p?.mcInstance;return {key:e.comp.sheet.id+(inst?"@"+inst.id:""),
-    name:e.comp.sheet.name+(inst?" "+String(inst.suffix||inst.name||inst.id).replace(/^_/,""):""),channel:inst?.id||null};};
+  const clusterOf=e=>{
+    const p=e.comp.gates.find(g=>g.sheet.id===e.comp.sheet.id)?.p||e.comp.gates[0]?.p;
+    const inst=p?.mcInstance,inline=e.comp.inlineChannel||inlineChannelInfo(e.comp.sheet?{documents:[e.comp.sheet]}:null,p);
+    if(inline)return {key:e.comp.sheet.id+"@"+inline.raw,name:inline.label,channel:inline.raw,channelGroup:inline.group};
+    return {key:e.comp.sheet.id+(inst?"@"+inst.id:""),
+      name:e.comp.sheet.name+(inst?" "+String(inst.suffix||inst.name||inst.id).replace(/^_/,""):""),channel:inst?.id||null,channelGroup:null};
+  };
   // Relative layout of one cluster: schematic positions scaled to the footprints, then each part
   // (largest first) takes the free spot nearest its scaled position. Returns sizes and offsets.
   function packCluster(entries){
@@ -503,7 +526,7 @@ globalThis.WaffleECO = (() => {
       if(x>0&&x+pack.w>wrap){x=0;y+=rowH+SPACE;rowH=0;}
       const ox=snapMm(x0+x),oy=snapMm(y0+y+LABEL);
       for(const q of pack.items)q.e.change.at=[snapMm(ox+q.x-q.b[0]+GAP/2),snapMm(oy+q.y-q.b[1]+GAP/2)];
-      clusters.push({key:g.key,sheet:g.sheet,sheetName:g.name,name:g.name,channel:g.channel,bounds:[ox,oy,snapMm(ox+pack.w),snapMm(oy+pack.h)],ids:pack.items.map(q=>q.e.change.id)});
+      clusters.push({key:g.key,sheet:g.sheet,sheetName:g.name,name:g.name,channel:g.channel,channelGroup:g.channelGroup||null,bounds:[ox,oy,snapMm(ox+pack.w),snapMm(oy+pack.h)],ids:pack.items.map(q=>q.e.change.id)});
       x+=pack.w+SPACE;rowH=Math.max(rowH,pack.h+LABEL);
     }
     return clusters;
@@ -519,7 +542,18 @@ globalThis.WaffleECO = (() => {
       add({...base,action:"link",id:changeId("link",bp.id),object:c.ref,before:bp.link||"",after:link,gateLinks});
   }
   function planPCB(cx,opts){
-    const {board,defs,issues}=cx,changes=[],pinRows=[],fresh=[];
+    const {board,defs,issues,project}=cx,changes=[],pinRows=[],fresh=[],inlineChannels=new Map();
+    const recordInline=(c,matchedId)=>{
+      if(!c.inlineChannel)return;
+      const raw=c.inlineChannel.raw;
+      let entry=inlineChannels.get(raw);
+      if(!entry){
+        entry={raw,label:c.inlineChannel.label,group:c.inlineChannel.group,sheet:c.sheet,
+          channelGroup:c.inlineChannel.group,matchedIds:[]};
+        inlineChannels.set(raw,entry);
+      }
+      if(matchedId)entry.matchedIds.push(matchedId);
+    };
     const add=c=>{c.group=GROUP_OF[c.action];if(c.selected===undefined)c.selected=true;changes.push(c);return c;};
     function pads(c,bp,fp,addId,partId,fpId){
       comparePinPads({
@@ -537,14 +571,27 @@ globalThis.WaffleECO = (() => {
       if(!m){
         const partId=A.id(),overrideFp=c.fd.footprint&&up(c.fp.name)!==up(c.fd.footprint.name)?c.fp.name:null;
         const ch=add({...base,action:"addComponent",id:changeId("addComponent",c.key),object:c.ref,before:"",after:c.fp.name,
-          def:c.fd.id,value:c.value,link:c.preferredLink,partId,at:[0,0],angle:0,...(overrideFp?{footprintName:overrideFp}:{})});
+          def:c.fd.id,value:c.value,link:c.preferredLink,partId,at:[0,0],angle:0,...(overrideFp?{footprintName:overrideFp}:{}),
+          ...(c.inlineChannel?{channel:c.inlineChannel.raw,channelGroup:c.inlineChannel.group,sourceLink:c.sourceLink||c.preferredLink}:{})});
         if(c.parameters&&Object.keys(c.parameters).length)ch.parameters={...c.parameters};
         fresh.push({change:ch,comp:c});
+        recordInline(c,null);
         pads(c,null,c.fp,ch.id,partId,null);
         continue;
       }
       const bp=m.bp,bd=defs.get(bp.def),t={...base,targetId:bp.id};
       addLink(c,bp,t,add);
+      recordInline(c,bp.id);
+      const wantChannel=c.inlineChannel?c.inlineChannel.raw:"";
+      const wantGroup=c.inlineChannel?c.inlineChannel.group:"";
+      const wantSourceLink=c.inlineChannel?(c.sourceLink||c.preferredLink):"";
+      if(wantChannel&&((bp.channel||"")!==wantChannel||(bp.channelGroup||"")!==wantGroup||(bp.sourceLink||"")!==wantSourceLink)){
+        const prevInfo=inlineChannelInfo(project,bp);
+        add({...t,action:"channel",id:changeId("channel",bp.id),object:c.ref,before:prevInfo?.label||bp.channel||"",after:c.inlineChannel.label,channel:wantChannel,channelGroup:wantGroup,sourceLink:wantSourceLink});
+      }else if(!wantChannel&&!c.channel&&(bp.channelGroup||inlineChannelInfo(project,bp))&&!bp.mcInstance){
+        const prevInfo=inlineChannelInfo(project,bp);
+        add({...t,action:"channel",id:changeId("channel",bp.id),object:c.ref,before:prevInfo?.label||bp.channel||"",after:"",channel:"",channelGroup:"",sourceLink:""});
+      }
       if(c.ref!==bp.ref)add({...t,action:"ref",id:changeId("ref",bp.id),object:bp.ref,before:bp.ref,after:c.ref});
       if(c.value!==(bp.value??""))add({...t,action:"value",id:changeId("value",bp.id),object:c.ref,before:bp.value??"",after:c.value});
       let fp=A.resolveFootprint(bd,bp),fpId=null;
@@ -584,7 +631,7 @@ globalThis.WaffleECO = (() => {
       const rows=byBefore.get(b)||[],targets=new Set(rows.filter(r=>r.after).map(r=>r.after));
       if(targets.size!==1)continue;
       const s=[...targets][0];
-      if(boardNets.has(s)||claimed.has(s)||(byBefore.get(s)||[]).length)continue;
+      if(boardNets.has(s)||(byBefore.get(s)||[]).length)continue;
       claimed.add(s);
       // Only the pads the schematic moves to the new name follow it; disconnected pads keep their own row.
       renames.set(b,add({action:"renameNet",id:changeId("renameNet",b),object:b,document:board.name,before:b,after:s,copper:boardNets.get(b).copper,
@@ -617,9 +664,25 @@ globalThis.WaffleECO = (() => {
     directives(cx,add);
     if(opts.rooms){
       const byId=new Map(fresh.map(f=>[f.change.id,f.change]));
+      const existingRooms=new Set((board.rooms||[]).map(r=>r.channel).filter(Boolean));
+      const roomedChannels=new Set();
       // A room is made only when at least one of its footprints is added (requiresAny).
-      for(const cl of clusters)add({action:"room",id:changeId("room",cl.key||cl.sheet),object:cl.sheetName||"Sheet",sheet:cl.sheet,sheetName:cl.sheetName,document:board.name,
-        before:"",after:cl.sheetName,bounds:cl.bounds,members:cl.ids.map(id=>byId.get(id).partId),requiresAny:[...cl.ids]});
+      for(const cl of clusters){
+        const inline=inlineChannels.get(cl.channel);
+        const extra=inline?(inline.matchedIds||[]):[];
+        const newIds=cl.ids.map(id=>byId.get(id).partId);
+        const members=[...new Set([...extra,...newIds])];
+        const ch={action:"room",id:changeId("room",cl.key||cl.sheet),object:inline?inline.label:(cl.sheetName||"Sheet"),sheet:cl.sheet,sheetName:cl.sheetName,document:board.name,
+          before:"",after:inline?inline.label:cl.sheetName,bounds:extra.length?null:cl.bounds,members};
+        if(inline){ch.channel=cl.channel;ch.channelGroup=cl.channelGroup;roomedChannels.add(cl.channel);}
+        if(!extra.length)ch.requiresAny=[...cl.ids];
+        if(!(inline&&existingRooms.has(cl.channel)))add(ch);
+      }
+      for(const [raw,info] of inlineChannels){
+        if(roomedChannels.has(raw)||existingRooms.has(raw)||!info.matchedIds.length)continue;
+        add({action:"room",id:changeId("room",info.sheet.id+"@"+raw),object:info.label,sheet:info.sheet.id,sheetName:info.sheet.name,
+          channel:raw,channelGroup:info.channelGroup,document:board.name,before:"",after:info.label,bounds:null,members:[...info.matchedIds]});
+      }
     }
     return {changes,clusters};
   }
@@ -772,13 +835,13 @@ globalThis.WaffleECO = (() => {
     const add=c=>{c.group=GROUP_OF[c.action];if(c.selected===undefined)c.selected=true;changes.push(c);return c;};
     const finalRefs=new Map(),channels=new Map();
     const logical=c=>JSON.stringify(c.gates.map(g=>g.p.id).sort());
-    for(const c of cx.comps.values())if(c.channel)groupInto(channels,logical(c),c);
+    for(const c of cx.comps.values())if(c.channel&&!c.inlineChannel)groupInto(channels,logical(c),c);
     for(const c of [...cx.comps.values()].filter(c=>!c.skip&&c.inScope).sort((a,b)=>cmp(a.ref,b.ref))){
       const m=cx.matched.get(c.key);
       if(!m){issues.add(c.sheet.name+" / "+c.ref+" has no footprint on "+board.name+". Use Update PCB to add it.");continue;}
       const bp=m.bp,bd=defs.get(bp.def),t={sheet:c.sheet.id,sheetName:c.sheet.name,component:c.ref,sourceIds:c.gates.map(g=>g.p.id),targetId:bp.id,document:c.sheet.name};
       addLink(c,bp,t,add);
-      const group=c.channel?channels.get(logical(c)):null;
+      const group=c.channel&&!c.inlineChannel?channels.get(logical(c)):null;
       if(group&&group[0]!==c)continue;
       const consistent=(read,field)=>{
         if(!group||group.every(x=>{const m=cx.matched.get(x.key);return m&&read(m.bp)===read(bp);}))return true;
@@ -1035,10 +1098,20 @@ globalThis.WaffleECO = (() => {
       expect((own(bp.parameters,c.key)?String(bp.parameters[c.key]):null)===c.before);
       bp.parameters={...(bp.parameters||{}),[c.key]:c.after};
     },
+    channel(env,c){
+      const bp=boardPart(env,c.targetId);
+      if(c.channel)bp.channel=c.channel;else delete bp.channel;
+      if(c.channelGroup)bp.channelGroup=c.channelGroup;else delete bp.channelGroup;
+      if(c.sourceLink)bp.sourceLink=c.sourceLink;else delete bp.sourceLink;
+      return c.after||"";
+    },
     addComponent(env,c){
       expect(!env.parts.has(c.partId),"This component was already added.");
       const d=libDef(env,c.def);expect(A.resolveFootprint(d,c.footprintName?{footprintName:c.footprintName}:null),"Footprint "+c.after+" is not in the library.");
       const gates=schParts(env,c.sourceIds),item=/** @type {Record<string, any>} */ ({id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:{},...(c.footprintName?{footprintName:c.footprintName}:{})});
+      if(c.channel)item.channel=c.channel;
+      if(c.channelGroup)item.channelGroup=c.channelGroup;
+      if(c.sourceLink)item.sourceLink=c.sourceLink;
       if(c.parameters)item.parameters={...c.parameters};
       env.board.items.push(item);env.parts.set(item.id,item);
       for(const g of gates)setSchLink(env,g,c.link);
@@ -1104,17 +1177,23 @@ globalThis.WaffleECO = (() => {
       const members=c.members.filter(id=>env.parts.has(id));
       expect(members.length,"None of this sheet's footprints was added.");
       flush(env);
-      // A plain room already made for this sheet by an earlier ECO takes the new footprints.
-      const rooms=Array.isArray(env.board.rooms)?env.board.rooms:[],mine=rooms.filter(r=>r.sheet===c.sheet);
-      const plain=mine.find(r=>!r.channel&&Array.isArray(r.members));
-      if(plain&&!mine.some(r=>r.channel)){
-        plain.members=[...new Set([...plain.members,...members])];
-        return members.length+" footprint"+(members.length===1?"":"s")+" added to room "+plain.name;
+      const rooms=Array.isArray(env.board.rooms)?env.board.rooms:[];
+      if(c.channel){
+        const existing=rooms.find(r=>r.channel===c.channel);
+        if(existing)return "Already in room "+existing.name;
+      }else{
+        // A plain room already made for this sheet by an earlier ECO takes the new footprints.
+        const mine=rooms.filter(r=>r.sheet===c.sheet);
+        const plain=mine.find(r=>!r.channel&&!r.channelGroup&&Array.isArray(r.members));
+        if(plain&&!mine.some(r=>r.channel&&!r.channelGroup)){
+          plain.members=[...new Set([...plain.members,...members])];
+          return members.length+" footprint"+(members.length===1?"":"s")+" added to room "+plain.name;
+        }
       }
-      // Rooms belong to app/rooms.js (multichannel). Contract: WaffleRooms.ecoRoom(board,{name,sheet,bounds,components,project}).
+      // Rooms belong to app/rooms.js (multichannel). Contract: WaffleRooms.ecoRoom(board,{name,sheet,channelGroup,channel,bounds,components,project}).
       const R=globalThis.WaffleRooms,fn=R&&(R.ecoRoom||R.fromECO||R.addRoom);
       expect(typeof fn==="function","Rooms are not available in this build.");
-      fn.call(R,env.board,{name:c.object,sheet:c.sheet,bounds:c.bounds,components:members,project:env.project});
+      fn.call(R,env.board,{name:c.object,sheet:c.sheet,channelGroup:c.channelGroup||null,channel:c.channel||null,bounds:c.bounds,components:members,project:env.project});
       return members.length+" component"+(members.length===1?"":"s");
     }
   };
@@ -1210,7 +1289,7 @@ globalThis.WaffleECO = (() => {
       ...(project.signals!==undefined?{signals:deep(project.signals)}:{}),
       ...(project.multichannel?{multichannel:deep(project.multichannel)}:{}),
       documents:project.documents.map(d=>d.kind==="pcb"?{...d,items:d.items.map(i=>({...i})),...(d.rooms?{rooms:deep(d.rooms)}:{})}:
-        {...d,items:d.items.map(i=>i.kind==="part"?{...i}:i)})};
+        {...d,items:d.items.map(i=>i.kind==="part"?{...i}:i),...(d.channelGroups?{channelGroups:deep(d.channelGroups)}:{})})};
   }
   // Dry run on a copy: the same checks and order, and the result must still be a valid project.
   function validateChanges(project,ecoPlan,select){
@@ -1308,6 +1387,7 @@ globalThis.WaffleECO = (() => {
       case "value":return c.object+": comment "+b+" → "+a;
       case "footprint":return c.object+": footprint "+b+" → "+a;
       case "param":return c.component+": "+c.key+" "+(c.before==null?"(none)":b)+" → "+a;
+      case "channel":return c.object+": channel "+(c.before?b+" → ":"")+a;
       case "padNet":return !c.before?pin+": connect to "+a:!c.after?pin+": disconnect from "+b:pin+": net "+b+" → "+a;
       case "addNet":return "Add net "+c.object+(c.pins?" ("+c.pins+" pin"+(c.pins===1?"":"s")+")":"");
       case "renameNet":return "Rename net "+b+" → "+a;
@@ -1389,7 +1469,7 @@ globalThis.WaffleECO = (() => {
   // reports) stay as they are. Extension groups (pin and gate swaps) keep their own heading.
   /** @type {Array<[string,string,string[]]>} */
   const KINDS=[["add","Add parts",["addComponent"]],["remove","Remove parts",["removeComponent"]],["footprint","Change footprint",["footprint"]],
-    ["component","Designators and comments",["ref","value"]],["param","Parameters",["param"]],["nets","Change nets",["padNet","addNet","removeNet"]],
+    ["component","Designators and comments",["ref","value","channel"]],["param","Parameters",["param"]],["nets","Change nets",["padNet","addNet","removeNet"]],
     ["rename","Rename nets",["renameNet"]],["classes","Classes",["netClass"]],["rules","Rules",["diffPair"]],["rooms","Rooms",["room"]],["link","Links",["link"]]];
   const KIND_OF=new Map(KINDS.flatMap(([k,,acts])=>acts.map(a=>[a,k])));
   const kindOf=c=>KIND_OF.get(c.action)||"x:"+c.group;
@@ -1534,7 +1614,8 @@ globalThis.WaffleECO = (() => {
     populateDocs();
     const [removeLabel,removeBox]=check("Remove footprints without schematic parts",false,"Lists unlinked board footprints as Remove changes, ticked. Locked footprints are never removed.");
     const roomsAvailable=!!globalThis.WaffleRooms;
-    const [roomsLabel,roomsBox]=check("Create a room per sheet",roomsAvailable&&pref("rooms",false),roomsAvailable?"Adds a room (placement area) around each sheet's new footprints, as Altium does.":"Rooms need the multichannel module.");
+    const hasChannels=sheets.some(s=>s.channelGroups?.length||s.items.some(i=>i.kind==="part"&&inlineChannelInfo(project,i)))||(globalThis.WaffleMultichannel?.channels?.(project)?.length>0);
+    const [roomsLabel,roomsBox]=check(hasChannels?"Create a room per channel / sheet":"Create a room per sheet",roomsAvailable&&pref("rooms",hasChannels),roomsAvailable?"Adds a room (placement area) around each channel or sheet's footprints, enabling Copy Room Formats.":"Rooms need the multichannel module.");
     roomsBox.disabled=!roomsAvailable;
     // After Execute, pack the added footprints inside the outline (arrange.js, Tools › Component Placement).
     const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After Execute, packs the added footprints inside the board outline (Tools › Component Placement › Arrange Within Board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
