@@ -114,6 +114,8 @@ async function pairing(browser, port, relayUrl, label) {
   // An edit travels, and the people list says how Bob is connected.
   await A.evaluate(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => b.items.push({id: "paired-via", kind: "via", x: 5, y: 5, diameter: .8})); });
   const viaSeen = await B.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === "paired-via")), null, {timeout: 8000}).then(() => true, () => false);
+  // A guest who has not edited stays saved: collab-presence alone decides when a peer's edit marks it unsaved (#362).
+  if (viaSeen) assert.equal(await B.evaluate(() => WaffleNavHost.isDirty()), false, label + ": Alice's edit leaves Bob's copy saved");
   const chip = await A.waitForFunction(() => [...document.querySelectorAll("dialog.collab-dialog[open] .collab-chip")].map(c => c.textContent).join("|"), null, {timeout: 8000}).then(h => h.jsonValue());
   assert.match(chip, /Bob · /, label + ": Bob is listed with his connection");
   await dialog(A).locator(".collab-chip").first().press("Enter");
