@@ -233,6 +233,7 @@
     <button type="button" id="status-more" class="status-action ui-chrome-action" data-hover="raised" data-menu-indicator="custom" aria-label="More status controls" title="More status controls"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
   </div>
 </footer>
+<script>/* status bar: saved hidden items, and a saved order held back, before first paint; nav-common.js and status-bar.js (lazy) do the rest */try{const v=JSON.parse(localStorage.getItem("atrium.prefs")||"null")?.values?.["workbench.statusBar"],f=document.querySelector("footer.statusbar");if(v&&f){const h=Array.isArray(v.hidden)?v.hidden:[];for(const n of f.querySelectorAll("[data-sb-item]"))if(h.includes(n.dataset.sbItem))n.setAttribute("data-sb-hidden","");if(v.order)f.dataset.sbPending="";}}catch{}</script>
 
 <dialog id="palette" class="nav-palette ui-dialog" data-return-focus="opener" aria-label="Quick Search">
   <header class="nav-palette-query"><svg class="icon nav-palette-search-icon" aria-hidden="true" viewBox="3 3 18 18"><use href="#i-search" width="24" height="24"/></svg><input type="text" role="combobox" aria-label="Quick Search" placeholder="Search commands, parts, nets, or settings…" aria-autocomplete="list" aria-expanded="false" aria-controls="nav-palette-list" autocomplete="off" spellcheck="false" autofocus><button type="button" class="ui-close nav-palette-clear" aria-label="Clear search" tabindex="-1" hidden>×</button><span class="nav-palette-brand" aria-hidden="true">Quick Search</span></header>

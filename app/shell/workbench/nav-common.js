@@ -380,6 +380,10 @@ globalThis.WaffleNavCommon = (() => {
       for (const n of statusBar.querySelectorAll("[data-sb-item]")) n.toggleAttribute("data-sb-hidden", hidden.includes(n.dataset.sbItem));
       if (saved.order) statusBar.dataset.sbPending = "";
       load().then(S => S.apply(), () => delete statusBar.dataset.sbPending);
+    } else {
+      // The pre-paint script (index.html) read a layout this store does not have: show the default bar.
+      delete statusBar.dataset.sbPending;
+      for (const n of statusBar.querySelectorAll("[data-sb-hidden]")) n.removeAttribute("data-sb-hidden");
     }
     // A settings import or Reset all applies too; Preferences loads once the page has parsed (active-bar.js).
     document.addEventListener("DOMContentLoaded", () => globalThis.WaffleLazy.need("WafflePrefs").then(P =>
