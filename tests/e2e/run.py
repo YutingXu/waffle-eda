@@ -256,7 +256,10 @@ def mutation_coverage(applied, subset):
     return status
 
 
-WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors")
+# Regression-bound metrics. Numbers are worse when higher; lists (kinds of defect) are worse when they
+# gain an entry, so a count cannot hide one defect swapped for another. Mirrors pipeline.cjs WORSE.
+WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors",
+         "maxOffsetMm", "maxRotDeg", "errorKinds")
 
 
 def extract_limit(metric):
@@ -271,6 +274,8 @@ def extract_limit(metric):
                    for sk, sv in v.items() if isinstance(sv, (int, float)) and not isinstance(sv, bool)}
             if sub:
                 out[k] = sub
+        elif isinstance(v, list):
+            out[k] = sorted(v)
     return out
 
 
@@ -281,10 +286,23 @@ def _num(v):
 def _tighten(limit, metric, prefix, tightened, refused):
     """Lower each numeric bound in limit (in place) to the measured value when that is smaller.
     A measured value above its bound (or missing) is never written; it is returned in refused.
-    Every WORSE metric is higher-is-worse, as in worse(); a rise within worse()'s 0.05 mm2 slack
-    is neither a regression nor a tightening and leaves the bound as it is."""
+    Every WORSE number is higher-is-worse, as in worse(); a rise within worse()'s 0.05 mm2 slack
+    is neither a regression nor a tightening and leaves the bound as it is. A list bound drops the
+    entries no longer measured and never gains one."""
     for k, bound in list(limit.items()):
         name = f"{prefix}{k}"
+        if isinstance(bound, list):
+            val = metric.get(k) if isinstance(metric, dict) else None
+            if not isinstance(val, list):
+                refused.append(f"{name} missing/null (limit {bound})")
+                continue
+            new, kept = sorted(set(val) - set(bound)), [x for x in bound if x in val]
+            if new:
+                refused.append(f"{name} new {new}")
+            if len(kept) < len(bound):
+                tightened.append(f"{name} {bound} -> {kept}")
+                limit[k] = kept
+            continue
         if isinstance(bound, dict):
             sub = metric.get(k) if isinstance(metric, dict) else None
             if not isinstance(sub, dict):
@@ -335,11 +353,13 @@ def tighten_limits(report, known, project_id):
 
 
 def _check_extra_worse(prefix, val, limit, out):
-    """Check numeric leaves in val not explicitly bounded in limit against 0 (+0.05 mm2 slack)."""
+    """Check numeric leaves in val not explicitly bounded in limit against 0 (+0.05 mm2 slack), and lists against empty."""
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         slack = 0.05 if prefix.endswith("Mm2") or prefix.split(".")[-1].endswith("Mm2") else 0
         if val > slack:
             out.append(f"{prefix} {val} > 0")
+    elif isinstance(val, list) and val:
+        out.append(f"{prefix} new {sorted(val)}")
     elif isinstance(val, dict):
         for sk, sv in val.items():
             sub_key = f"{prefix}.{sk}"
@@ -348,7 +368,7 @@ def _check_extra_worse(prefix, val, limit, out):
 
 
 def worse(metric, limit):
-    """Return regression descriptions when metric exceeds limit (0.05 mm2 slack on Mm2 keys)."""
+    """Return regression descriptions when metric exceeds limit (0.05 mm2 slack on Mm2 keys; a list may not gain an entry)."""
     if limit is None:
         return ["no recorded limit; run with --update-limits"]
     out = []
@@ -357,7 +377,13 @@ def worse(metric, limit):
     if "reason" in metric and "reason" not in limit:
         out.append("reason: " + str(metric["reason"])[:120])
     for k, bound in limit.items():
-        if isinstance(bound, dict):
+        if isinstance(bound, list):
+            val = metric.get(k)
+            if not isinstance(val, list):
+                out.append(f"{k} missing/null (limit {bound})")
+            elif set(val) - set(bound):
+                out.append(f"{k} new {sorted(set(val) - set(bound))}")
+        elif isinstance(bound, dict):
             sub = metric.get(k)
             if not isinstance(sub, dict):
                 out.append(f"{k} missing/null (limit {bound})")
@@ -399,13 +425,16 @@ def worse(metric, limit):
 def newly_red(clean, mutated):
     """Checks the mutation made red, or (already failing) measurably worse. Mirrors pipeline.cjs newlyRed."""
     before = {r["id"]: r for r in clean.get("results", [])}
+    def grew(k, v, was):
+        if isinstance(v, list) and isinstance(was, list):
+            return bool(set(v) - set(was))
+        return _num(v) and _num(was) and v > was + (0.05 if k.endswith("Mm2") else 0)
     out = []
     for r in mutated.get("results", []):
         if not r["gating"] or r["pass"]:
             continue
         old = before.get(r["id"])
-        if not old or old["pass"] or any(isinstance(r["metric"].get(k), (int, float)) and isinstance(old["metric"].get(k), (int, float))
-                                         and r["metric"][k] > old["metric"][k] + (0.05 if k.endswith("Mm2") else 0) for k in WORSE):
+        if not old or old["pass"] or any(grew(k, r["metric"].get(k), old["metric"].get(k)) for k in WORSE):
             out.append(r["id"])
     return out
 
