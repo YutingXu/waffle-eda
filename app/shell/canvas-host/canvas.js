@@ -2606,7 +2606,7 @@ globalThis.WaffleCanvas = (() => {
             if(d<=tol && !other && (rank>priority || rank===priority && d<distance)){distance=d;priority=rank;hitLayer=opening.layer;}
           }
         }else{
-          if(!visible(i,opts.hidden)){J.distance=Infinity;return J;}
+          if(!visible(i,opts.hidden) || opts.hide?.has(i)){J.distance=Infinity;return J;}
           distance=hitDistance(i,p,defs,doc,tol,scale,opts);
           const entry=i.kind==="sheetsymbol"&&globalThis.WaffleSchObjects?.entryAt(i,p,tol);
           priority=entry?5:drawingOrder(i);
@@ -2712,7 +2712,7 @@ globalThis.WaffleCanvas = (() => {
       }
       const nearby=elecOn ? query(doc,defs,expand([p[0],p[1],p[0],p[1]],distance)) : [];
       if(elecOn)for(const i of nearby){
-        if((doc.kind==="pcb"?!boardVisible(i,opts):!visible(i,opts.hidden)) || i.id===opts.exclude)continue;
+        if((doc.kind==="pcb"?!boardVisible(i,opts):!visible(i,opts.hidden)) || opts.hide?.has(i) || i.id===opts.exclude)continue;
         if(i.kind==="part"){
           const def=getDef(defs,i,doc),b=partBox(i,partGeom(def,doc.kind,i));
           if(p[0]<b[0]-distance || p[0]>b[2]+distance || p[1]<b[1]-distance || p[1]>b[3]+distance)continue;
@@ -2729,7 +2729,7 @@ globalThis.WaffleCanvas = (() => {
       const segTol=elecRange!=null ? elecRange : 5/scale;
       // A junction dropped onto an existing segment must land on that segment.
       if(elecOn)for(const i of nearby){
-        if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts)))continue;
+        if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts)))continue;
         for(let n=1;n<i.points.length;n++){
           const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
           if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
@@ -2742,7 +2742,7 @@ globalThis.WaffleCanvas = (() => {
     function selectable(item,doc,opts,defs){
       const kind=doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(item);
       if(kind && !WaffleMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
-      if(doc.kind!=="pcb")return visible(item,opts.hidden);
+      if(doc.kind!=="pcb")return visible(item,opts.hidden) && !opts.hide?.has(item);
       if(item.kind!=="part")return boardVisible(item,opts) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));
       if(!defs || (!opts.hidden?.size && opts.layerMode!=="single"))return true;
       const def=getDef(defs,item,doc);
