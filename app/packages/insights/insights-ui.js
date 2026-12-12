@@ -401,12 +401,17 @@ globalThis.WaffleInsightsUI = (() => {
   function drawn(d, options, canvas = d) {
     let hidden = options?.hidden;
     if (d.kind === "pcb" && !options && d === host.doc()) hidden = host.hiddenLayers?.();
+    const chHidden = d?.kind === "schematic" ? G.WaffleSchChannels?.hiddenIds?.(d) : null;
     const list = current(d);
-    if (!hidden?.size && options?.layerMode !== "single") return list;
-    const key = JSON.stringify([options?.layer, options?.layerMode, ...(hidden || [])]), old = filtered.get(canvas);
+    if (!hidden?.size && options?.layerMode !== "single" && !chHidden?.size) return list;
+    const chKey = chHidden?.size ? chHidden.size + ":" + (d.channelGroups?.filter(g => g.collapsed).map(g => g.id).join(",") || "") : "";
+    const key = JSON.stringify([options?.layer, options?.layerMode, ...(hidden || []), chKey]), old = filtered.get(canvas);
     if (old?.list === list && old.key === key) return old.rows;
-    const rows = list.filter(x => !x.layer || (options?.layerMode === "single" && G.WafflePCBAppearance ?
-      G.WafflePCBAppearance.visible(x.layer, null, options) : !hidden?.has(x.layer)));
+    const rows = list.filter(x => {
+      if (chHidden?.size && x.objects?.length && (chHidden.has(x.objects[0]) || x.objects.every(id => chHidden.has(id)))) return false;
+      return !x.layer || (options?.layerMode === "single" && G.WafflePCBAppearance ?
+        G.WafflePCBAppearance.visible(x.layer, null, options) : !hidden?.has(x.layer));
+    });
     filtered.set(canvas, {list, key, rows});
     return rows;
   }
