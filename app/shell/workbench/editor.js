@@ -2117,7 +2117,7 @@
     case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog.close();swapFootprint=null;break;
     case "copy":designClipboard.copy(false);break;
     case "cut":
-      if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems()))break;
+      if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems(),{cut:true}))break;
       designClipboard.copy(true);
       break;
     case "paste":designClipboard.paste();break;
@@ -3009,7 +3009,7 @@
     const docView=!!(e.target?.closest?.(".doc-view:not([hidden])")
       || (document.body.classList.contains("document-view-active") && (e.target===document.body||e.target===document.documentElement||e.target===canvas)));
     return {kind:doc().kind,documentId:current,
-      modal:!!(modalOpen()||document.querySelector(".ui-popover[data-modal]")||e.target.closest?.("dialog[open], .ui-popover, .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),docView,canvas:!docView&&e.target===canvas,
+      modal:!!(modalOpen()||document.querySelector(".ui-popover[data-modal]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),docView,canvas:!docView&&e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
       get rotatable(){
         if(pending||drag?.kind==="text"&&drag.t.key||fieldSel&&!drag||movingObject?.item.kind==="part"||tool==="sch-place")return true;

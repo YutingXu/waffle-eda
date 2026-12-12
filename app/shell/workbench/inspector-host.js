@@ -392,8 +392,10 @@ globalThis.WaffleInspectorHost = (() => {
         const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
         if (fenceId) G.WaffleViaFence.inspector(panel, {...h.fenceCtx(), fenceId});
         else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
-        else if (pcb) pcbEdit?.inspectMulti(panel, s);
-        else s.append(inspectorButton("Repeat as Channels…", "sch-repeat-channels"));
+        else {
+          pcbEdit?.inspectMulti(panel, s);
+          if (!pcb) s.append(inspectorButton("Repeat as channels…", "sch-repeat-channels"));
+        }
         return;
       }
       if ((h.routing() && pcb) || h.tool() === "via") {

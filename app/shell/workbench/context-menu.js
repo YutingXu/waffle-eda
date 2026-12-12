@@ -61,7 +61,7 @@ globalThis.WaffleContextMenu = (() => {
   // to the schematic or the board; `when(ctx)` hides it, `enabled(ctx)` greys it out.
   const has = ctx => ctx.sel.length > 0;
   const net = ctx => !!ctx.net;
-  const EDIT = [SEP, ["Cut", "cut", {enabled:has}], ["Copy", "copy", {enabled:has}], ["Duplicate", "duplicate", {enabled:has}], ["Repeat as Channels…", "sch-repeat-channels", {kind:"schematic", enabled:has}], ["Delete", "delete", {enabled:has}]];
+  const EDIT = [SEP, ["Cut", "cut", {enabled:has}], ["Copy", "copy", {enabled:has}], ["Duplicate", "duplicate", {enabled:has}], ["Delete", "delete", {enabled:has}]];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show History of This Object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add Comment", "comment-add", {run:addComment}], ["Cross Select Mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for This…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
   // Filter panel (query.js): the query that matches this object and objects like it.
@@ -214,7 +214,7 @@ globalThis.WaffleContextMenu = (() => {
         ["Unrouted Connections", "unrouted", {kind:"pcb", check:checked}], ["DRC Markers", "drc-markers", {kind:"pcb", check:checked}],
         ["Timing Vision", "timing-vision", {kind:"pcb", check:checked}], ["Rooms", "rooms-show", {kind:"pcb", check:checked, when:hasAction}]]),
       SEP,
-      ["Select All", "select-all"], ["Repeat as Channels…", "sch-repeat-channels", {kind:"schematic"}], ["Filter Panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
+      ["Select All", "select-all"], ["Filter Panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
       ["Update PCB Document…", "eco", {kind:"schematic"}], ["Annotate Schematics…", "annotate", {kind:"schematic"}],
       ["Run Design Rule Check", "drc", {kind:"pcb"}], ["Board Shape…", "board-dimensions", {kind:"pcb"}], ["Board Cutouts…", "board-cutouts", {kind:"pcb"}],
       ["Compare With…", "diff-compare-with"],

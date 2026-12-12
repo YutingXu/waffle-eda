@@ -2,11 +2,12 @@
 // End-to-end Chromium browser test for Channeled Schematics (app/packages/schematic-authoring/channels.js):
 // 1. Triggering Repeat as Channels with no selection enters Region Picker mode; dragging
 //    over the circuit selects it and opens the floating .ui-popover card.
-// 2. Controls (Count stepper/presets, Layout segmented Row/Col/Grid, Net scope chips,
-//    Wrap frames switch) update the live preview.
-// 3. Clicking "Explode 4 Channels" runs the WaffleMotion exploding animation, commits
-//    all 4 channels + frames on the sheet in one undo step, and passes model validation.
-// 4. Single Undo reverts the entire explosion cleanly.
+// 2. Controls (Count stepper, Layout segmented Row/Col/Grid, net chips, option lists) update the live
+//    preview; property rows do not overlap; an option chosen with the mouse keeps the card open.
+// 3. "Repeat 4 channels" runs the WaffleMotion animation, commits all 4 channels + frames on the
+//    sheet in one undo step, and passes model validation.
+// 4. The channel group card stacks and expands; the delete guard is a dialog with Cancel focused;
+//    the undo chain reverts everything; multi-selection Properties and the touch stepper still work.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -74,7 +75,29 @@ async function browserChannels(browser) {
     // Floating .ui-popover card opens
     const card = page.locator(".sch-channels-card");
     await card.waitFor({state: "visible"});
-    assert.equal(await card.locator(".sch-channels-title").textContent(), "Repeat as Channels");
+    assert.equal(await card.locator(".ui-section-title").first().textContent(), "Repeat as channels");
+
+    // The card's property rows, switches included, stack without overlapping.
+    const rows = await card.locator(".ui-prop-row").evaluateAll(list => list.filter(r => r.offsetParent).map(r => r.getBoundingClientRect()).map(r => [r.top, r.bottom]));
+    assert.ok(rows.length >= 7, "card is built from property rows");
+    for (let i = 1; i < rows.length; i++) assert.ok(rows[i][0] >= rows[i - 1][1] - 0.5, "property row " + i + " does not overlap the row above it");
+
+    // Choosing an option with the mouse keeps the card open; Escape with the list open closes only the list.
+    const naming = card.locator('select[aria-label="Designator naming"]');
+    const optionList = page.locator(".ui-select-list");
+    await naming.click();
+    await optionList.waitFor({state: "visible"});
+    await optionList.locator(".ui-select-option", {hasText: "Sequential"}).click();
+    assert.equal(await naming.inputValue(), "sequence", "option chosen with the mouse");
+    assert.ok(await card.isVisible(), "choosing an option keeps the card open");
+    await naming.click();
+    await optionList.waitFor({state: "visible"});
+    await page.keyboard.press("Escape");
+    await optionList.waitFor({state: "hidden"});
+    assert.ok(await card.isVisible(), "Escape closes the option list, not the card");
+    await naming.click();
+    await optionList.locator(".ui-select-option", {hasText: "Channel suffix"}).click();
+    assert.equal(await naming.inputValue(), "suffix");
 
     // 2. Test interactive controls: switch to Grid layout, toggle a net chip, switch back to 4 channels
     await card.locator('.ui-segment:has-text("Grid")').click();
@@ -89,12 +112,26 @@ async function browserChannels(browser) {
       assert.equal(await vinChip.getAttribute("aria-pressed"), before, "net chip restored");
     }
 
-    // Ensure count is 4 via preset chip
-    await card.locator('.sch-channels-presets .ui-chip:has-text("4")').click();
+    // An out-of-range count is clamped, or rejected and marked; Repeat never commits it.
+    const countInput = card.locator(".ui-stepper input").first();
     const goBtn = card.locator('button[data-variant="primary"]');
-    assert.equal(await goBtn.textContent(), "Explode 4 Channels");
+    await countInput.fill("999");
+    await countInput.press("Tab");
+    await countInput.evaluate(i => new Promise(done => { const t = setInterval(() => { if (i.value === "64" || i.getAttribute("aria-invalid") === "true") { clearInterval(t); done(); } }, 20); }));
+    const clamped = await countInput.inputValue();
+    if (clamped === "64") assert.equal(await goBtn.textContent(), "Repeat 64 channels");
+    else {
+      assert.equal(await countInput.getAttribute("aria-invalid"), "true", "out-of-range count is marked");
+      assert.equal(await goBtn.isDisabled(), true, "Repeat is disabled for an out-of-range count");
+    }
+    await countInput.fill("4");
+    await countInput.press("Tab");
+    await countInput.evaluate(i => new Promise(done => { const t = setInterval(() => { if (!i.hasAttribute("aria-invalid")) { clearInterval(t); done(); } }, 20); }));
+    assert.equal(await countInput.getAttribute("aria-invalid"), null, "a count in range is valid again");
+    assert.equal(await goBtn.isDisabled(), false);
+    assert.equal(await goBtn.textContent(), "Repeat 4 channels");
 
-    // 3. Click Explode 4 Channels -> triggers exploding animation and commits
+    // 3. Click Repeat 4 channels -> triggers exploding animation and commits
     await goBtn.click();
     await card.waitFor({state: "hidden"}).catch(() => {});
 
@@ -114,7 +151,7 @@ async function browserChannels(browser) {
     assert.deepEqual(afterState.frames, ["CH1", "CH2", "CH3", "CH4"], "CH1..CH4 frames created");
     for (const k of [1, 2, 3, 4]) assert.ok(afterState.parts.includes("R1_CH" + k), "has R1_CH" + k);
 
-    // 4. Create an override on CH2, open Channel Group popover, verify .ui-list/.ui-row overrides, and toggle 45° collapse/expand
+    // 4. Create an override on CH2, open the channel group card, verify .ui-list/.ui-row overrides, and stack/expand
     const ch2HitWorld = await page.evaluate(() => {
       const H = WaffleNavHost, d = H.doc();
       const g = d.channelGroups[0];
@@ -125,11 +162,11 @@ async function browserChannels(browser) {
       return {x: r1Ch2.x, y: r1Ch2.y, id: r1Ch2.id};
     });
 
-    const groupCard = page.locator(".sch-channel-group-card");
+    const groupCard = page.locator('.sch-channels-card[aria-label^="Channels"]');
     await groupCard.waitFor({state: "visible"});
     assert.ok(await groupCard.locator(".ui-list .ui-row").count() >= 1, "override diff uses standard .ui-list .ui-row");
 
-    // Click Stacked in Display segmented control -> collapses CH2..CH4 into 45° stack
+    // Click Stacked in the Display segmented control -> stacks CH2..CH4 behind CH1
     await groupCard.locator('.ui-segment:has-text("Stacked")').click();
     await page.waitForFunction(() => !globalThis.WaffleSchChannels?.exploding?.(), {timeout: 4000});
 
@@ -172,8 +209,52 @@ async function browserChannels(browser) {
     assert.equal(expandedCheck.hiddenCount, 0, "no hidden items when expanded");
     assert.equal(expandedCheck.hitId, ch2HitWorld.id, "CH2 item is hit-tested again after expanding");
 
-    // Close popover & undo override -> collapse -> expand -> commit (4 undo steps total)
     await page.keyboard.press("Escape");
+    await groupCard.waitFor({state: "hidden"});
+
+    // Deleting in a linked channel asks first, in a dialog whose Cancel has the focus.
+    const guard = page.locator("dialog[open]");
+    const countsNow = () => page.evaluate(() => ({
+      parts: WaffleNavHost.doc().items.filter(i => i.kind === "part").length,
+      frames: WaffleNavHost.doc().items.filter(i => WaffleSchObjects.isFrame(i)).length
+    }));
+    await page.evaluate(id => { WaffleNavHost.select([id], id); WaffleNavHost.act("delete"); }, ch2HitWorld.id);
+    await guard.waitFor({state: "visible"});
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel", "Cancel has the focus");
+    assert.ok(await guard.locator('button[data-variant="danger"]').count() === 1, "delete in all channels is the danger action");
+    await page.keyboard.press("Enter");
+    await guard.waitFor({state: "hidden"});
+    assert.deepEqual(await countsNow(), {parts: origCount * 4, frames: 4}, "Cancel deletes nothing");
+
+    // A linked channel frame deleted in all channels removes every channel's frame.
+    await page.evaluate(() => {
+      const d = WaffleNavHost.doc(), g = d.channelGroups[0], id = g.channels[1].frameId;
+      WaffleNavHost.select([id], id);
+      WaffleNavHost.act("delete");
+    });
+    await guard.locator("button", {hasText: "Delete in all channels"}).click();
+    await guard.waitFor({state: "hidden"});
+    assert.deepEqual(await countsNow(), {parts: origCount * 4, frames: 0}, "every channel frame deleted");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.deepEqual(await countsNow(), {parts: origCount * 4, frames: 4}, "one undo restores the frames");
+
+    // Cutting through the guard copies first.
+    const copied = await page.evaluate(id => {
+      const H = WaffleNavHost, act = H.act, calls = [];
+      H.act = (a, ...rest) => { calls.push(a); return act.call(H, a, ...rest); };
+      globalThis.__channelActs = calls;
+      H.select([id], id);
+      H.act("cut");
+      return calls;
+    }, ch2HitWorld.id);
+    assert.deepEqual(copied, ["cut"]);
+    await guard.locator("button", {hasText: "Unlink and cut here"}).click();
+    await guard.waitFor({state: "hidden"});
+    assert.ok(await page.evaluate(() => __channelActs.includes("copy")), "cut copies before it deletes");
+    assert.equal((await countsNow()).parts, origCount * 4 - 1, "cut removed the object from this channel only");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+
+    // Undo override -> collapse -> expand -> commit (4 undo steps total)
     await page.evaluate(() => {
       WaffleNavHost.act("undo"); // expand
       WaffleNavHost.act("undo"); // collapse
@@ -187,7 +268,40 @@ async function browserChannels(browser) {
     assert.equal(undone.parts, origCount, "undo chain restored original part count");
     assert.equal(undone.frames, 0, "undo chain removed generated frames");
 
+    // Properties for a schematic multi-selection keep the shared fields and offer Repeat as channels.
+    await page.evaluate(() => {
+      const ids = WaffleNavHost.doc().items.filter(i => i.kind === "part").slice(0, 2).map(i => i.id);
+      WaffleNavHost.select(ids, ids[0]);
+    });
+    const inspector = page.locator("#inspector");
+    await inspector.locator("button", {hasText: "Repeat as channels…"}).waitFor();
+    assert.ok(await inspector.locator("input, select").count() > 0, "multi-selection shows shared fields");
+
     assert.deepEqual(errors, [], "no page errors: " + errors.join("; "));
+    // On a touch screen the count stepper still shows its number.
+    const touch = await browser.newContext({viewport: {width: 1024, height: 768}, hasTouch: true});
+    const tpage = await touch.newPage();
+    try {
+      await tpage.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+      await tpage.waitForFunction(() => !!globalThis.WaffleNavHost?.doc?.());
+      const start = tpage.locator("dialog.sp-dialog[open] [data-start-action=demo]");
+      if (await start.count()) {
+        await start.click();
+        await tpage.locator("#doc-name").filter({hasText: "Sensor board"}).waitFor();
+      }
+      await tpage.evaluate(() => {
+        const H = WaffleNavHost, sch = H.project().documents.find(d => d.kind === "schematic");
+        if (H.doc().id !== sch.id) H.selectDocument(sch.id);
+        const ids = H.doc().items.filter(i => i.kind === "part").map(i => i.id);
+        H.select(ids, ids[0]);
+        H.act("sch-repeat-channels");
+      });
+      const value = tpage.locator(".sch-channels-card .ui-stepper-value").first();
+      await value.waitFor({state: "visible"});
+      assert.ok((await value.boundingBox()).width >= 24, "touch stepper keeps room for its number");
+    } finally {
+      await touch.close();
+    }
     console.log("Channeled schematics browser test passed.");
   } finally {
     await page.close();
