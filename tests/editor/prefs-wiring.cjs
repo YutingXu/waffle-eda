@@ -50,7 +50,7 @@ assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref r
   const ed = read("editor.js");
   for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.designatorsFollow", "pcb.hud", "schematic.hopOvers"])
     assert.ok(ed.includes('prefOut("' + k + '"') || ed.includes('?"' + k + '"'), "editor writes " + k);
-  assert.ok(/WafflePrefs\?\.junctions\?\.\(doc\(\)/.test(ed), "finished wires get auto-junctions");
+  assert.ok(/schWireFinish\(doc\(\),\[made\]\)/.test(ed), "finished wires go through schWireFinish (auto-junctions)");
   assert.ok(/WafflePref\?\.get\("general\.units"/.test(ed), "File › New reads the units");
 }
 

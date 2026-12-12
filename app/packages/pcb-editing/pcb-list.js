@@ -96,8 +96,11 @@ globalThis.WafflePCBList = (() => {
     return out;
   }
   function resizeLinkedBox(doc, defs, i, field, num) {
-    const isSym = i.kind === "sheetsymbol", mod = /** @type {any} */ (isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness);
-    const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
+    const mod = /** @type {any} */ (i.kind === "sheetsymbol" ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness);
+    if (globalThis.WaffleSchObjects?.withEntryWires) {
+      return WaffleSchObjects.withEntryWires(doc, defs, i, () => { i[field] = num; mod?.reflow?.(i); });
+    }
+    const wires = i.kind === "sheetsymbol" ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
     i[field] = num; mod?.reflow?.(i); wires?.apply(); wires?.finish();
     return wires ? [i, ...wires.affected] : [i];
   }
@@ -171,10 +174,10 @@ globalThis.WafflePCBList = (() => {
         case "lineWidth": case "width": i.width = num; break;
         case "schSize": i.size = num; break;
         case "mirrored": {
+          const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null, bp = WE?.wireSnapshot?.(doc, defs, [i]) || [];
           moved = A().transformPart(doc, i, def, {mirror: boolVal}, undefined, {defs, avoidPinShorts: true});
           if (!i.mirror) delete i.mirror;
-          const ws = moved.filter(o => o.kind === "wire");
-          if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(doc, ws)];
+          if (WE?.finish) moved = [...moved, ...WE.finish(doc, defs, moved, {allowSplit: want.size === 1, beforePolys: bp})];
           break;
         }
         case "componentKind": setOrDel(i, "componentKind", raw === "standard" ? "" : raw); break;
@@ -200,13 +203,21 @@ globalThis.WafflePCBList = (() => {
           } else i.size = num;
           break;
         case "x": case "y":
-          if (i.kind === "part") moved = A().transformPart(doc, i, def, {[field]: num}, undefined, {defs});
+          if (i.kind === "part") {
+            const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null, bp = WE?.wireSnapshot?.(doc, defs, [i]) || [];
+            moved = A().transformPart(doc, i, def, {[field]: num}, undefined, {defs});
+            if (WE?.finish) moved = [...moved, ...WE.finish(doc, defs, moved, {allowSplit: want.size === 1, beforePolys: bp})];
+          }
           else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3)
             A().moveItem(i, field === "x" ? num - i.points[0][0] : 0, field === "y" ? num - i.points[0][1] : 0);
           else i[field] = num;
           break;
         case "rotation":
-          if (i.kind === "part") moved = A().transformPart(doc, i, def, {angle: num}, undefined, {defs}); else i.angle = num;
+          if (i.kind === "part") {
+            const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null, bp = WE?.wireSnapshot?.(doc, defs, [i]) || [];
+            moved = A().transformPart(doc, i, def, {angle: num}, undefined, {defs});
+            if (WE?.finish) moved = [...moved, ...WE.finish(doc, defs, moved, {allowSplit: want.size === 1, beforePolys: bp})];
+          } else i.angle = num;
           break;
         default: res.skipped++; continue;
       }

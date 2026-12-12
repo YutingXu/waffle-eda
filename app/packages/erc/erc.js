@@ -209,7 +209,7 @@ globalThis.WaffleERC = (() => {
         }
       }
       if (i.kind === "wire" && i.points.length > 1) {
-        const keys = i.points.map(node); for (const k of keys.slice(1)) join(keys[0], k);
+        const keys = (A.wireVertices ? A.wireVertices(i.points) : i.points).map(node); for (const k of keys.slice(1)) join(keys[0], k);
         wires.push([i, keys[0], keys]); if (i.net) names.push([keys[0], i.net, i]);
       }
       if (i.kind === "junction") count(junctions, node([i.x, i.y]));

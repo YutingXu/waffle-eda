@@ -435,11 +435,14 @@ globalThis.WafflePCBEdit = (() => {
     return out;
   }
   function resizeLinkedBox(doc, defs, i, key, val) {
-    const isSym = i.kind === "sheetsymbol", mod = /** @type {any} */ (isSym ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness);
-    const wires = isSym ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
+    const mod = /** @type {any} */ (i.kind === "sheetsymbol" ? globalThis.WaffleSchObjects : globalThis.WaffleSchHarness);
+    if (globalThis.WaffleSchObjects?.withEntryWires) {
+      return WaffleSchObjects.withEntryWires(doc, defs, i, () => { i[key] = val; mod?.reflow?.(i); });
+    }
+    const wires = i.kind === "sheetsymbol" ? mod?.entryWires?.(doc, defs, i) : mod?.connectorWires?.(doc, defs, i);
     i[key] = val; mod?.reflow?.(i);
     wires?.apply(); wires?.finish();
-    return wires?.affected || null;
+    return wires ? [i, ...wires.affected] : [i];
   }
   /**
    * Set `key` to `value` on every selected object of the shared kind (call inside edit()).
@@ -473,7 +476,10 @@ globalThis.WafflePCBEdit = (() => {
         const num = Number(value);
         if (!Number.isFinite(num)) continue;
         const deg = doc?.kind === "schematic" ? norm(Math.round(num / 90) * 90) : norm(num);
-        const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
+        const WE = doc?.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+        const beforePolys = WE?.wireSnapshot?.(doc, defs, [i]) || [];
+        let moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
+        if (WE?.finish) moved = [...moved, ...WE.finish(doc, defs, moved, {allowSplit: s.size === 1, beforePolys})];
         if (o.touched) for (const obj of moved) o.touched.add(obj);
         n++; continue;
       }
@@ -487,17 +493,19 @@ globalThis.WafflePCBEdit = (() => {
         }
         if (key === "direction" && i.kind === "power") {const d = Number(value); if ([0, 1, 2, 3].includes(d)) {i.direction = d; n++;} continue;}
         if (key === "mirror" && i.kind === "part") {
+          const WE = globalThis.WaffleWireEdit, beforePolys = WE?.wireSnapshot?.(doc, defs, [i]) || [];
           let moved = A().transformPart(doc, i, defs.get(i.def), {mirror: !!value}, undefined, {defs, avoidPinShorts: true});
           if (!i.mirror) delete i.mirror;
-          const ws = moved.filter(obj => obj.kind === "wire");
-          if (ws.length && globalThis.WaffleWireEdit?.autoJunctions) moved = [...moved, ...WaffleWireEdit.autoJunctions(doc, ws)];
+          if (WE?.finish) moved = [...moved, ...WE.finish(doc, defs, moved, {allowSplit: s.size === 1, beforePolys})];
           if (o.touched) for (const obj of moved) o.touched.add(obj);
           n++; continue;
         }
         if (key === "x" || key === "y") {
           if (!Number.isFinite(value)) continue;
           if (i.kind === "part") {
-            const moved = A().transformPart(doc, i, defs.get(i.def), {[key]: value}, undefined, {defs});
+            const WE = globalThis.WaffleWireEdit, beforePolys = WE?.wireSnapshot?.(doc, defs, [i]) || [];
+            let moved = A().transformPart(doc, i, defs.get(i.def), {[key]: value}, undefined, {defs});
+            if (WE?.finish) moved = [...moved, ...WE.finish(doc, defs, moved, {allowSplit: s.size === 1, beforePolys})];
             if (o.touched) for (const obj of moved) o.touched.add(obj);
           } else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) {
             const dx = key === "x" ? value - (i.x || 0) : 0, dy = key === "y" ? value - (i.y || 0) : 0;

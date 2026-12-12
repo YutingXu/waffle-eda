@@ -1,0 +1,228 @@
+"use strict";
+// Issue #364: unified schematic wire finish (WaffleWireEdit.finish), orphan auto-junction
+// pruning on delete & transforms, collinear interior wire vertices at bare crossings,
+// and secondary edit/transform/drop/paste paths (numeric-fields, pcb-edit, pcb-list,
+// smart-guides, sch-place, sch-author, commands-headless, library-panel, generic-parts).
+const assert = require("node:assert/strict");
+const {load, defsOf, wire, nl} = require("./support/helpers.cjs");
+
+load([
+  "model", "parts", "theme", "prefs", "sch-objects", "sch-harness", "hierarchy", "erc",
+  "wire-edit", "sch-place", "edit-selection", "sch-author",
+  "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
+  "legacy-command-contract", "commands-headless",
+  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts"
+]);
+
+const A = Waffle, WE = WaffleWireEdit, SA = WaffleSchAuthor, PE = WafflePCBEdit, PL = WafflePCBList;
+const G = WaffleGuides, CH = WaffleCommandsHeadless, GP = WaffleGenericParts, SP = WaffleSchPlace;
+const R_DEF = WaffleParts.catalogue.find(d => d.prefix === "R");
+assert.ok(R_DEF, "built-in resistor def available");
+
+function makeSheet(name = "S1", items = []) {
+  const p = A.project(name, [R_DEF]);
+  const sch = p.documents[0];
+  sch.grid = 1.27;
+  sch.items = items;
+  return {p, sch, defs: defsOf(p)};
+}
+
+function rAt(p, x, y, angle = 0) {
+  return A.instantiate(p, R_DEF, [x, y], angle);
+}
+
+// ============================================================================
+// 1. Collinear interior wire vertices do NOT short bare crossings in
+//    connectivity, hierarchy, ERC, autoJunctions, or hop-overs
+// ============================================================================
+{
+  const wH = wire([0, 0], [5.08, 0], [10.16, 0]);
+  const wV = wire([5.08, -5.08], [5.08, 0], [5.08, 5.08]); // both wires have collinear vertex at (5.08, 0)
+  const lA = nl(0, 0, "NET_A"), lB = nl(5.08, -5.08, "NET_B");
+  const {p, sch, defs} = makeSheet("CollinearCrossing", [wH, wV, lA, lB]);
+  sch.hopOvers = true;
+
+  // Connectivity keeps NET_A and NET_B separate.
+  const conn = A.connectivity(sch, defs);
+  assert.equal(conn.byWire.get(wH.id), "NET_A");
+  assert.equal(conn.byWire.get(wV.id), "NET_B");
+  assert.equal(conn.nets.some(n => n.conflict), false, "no short conflict at bare crossing with collinear vertices");
+
+  // Hierarchy compile keeps NET_A and NET_B separate.
+  const h = WaffleHierarchy.compile(p);
+  const netNames = h.nets.map(n => n.name).sort();
+  assert.ok(netNames.includes("NET_A") && netNames.includes("NET_B"), "hierarchy preserves both nets separately");
+  assert.equal(h.nets.some(n => n.names && n.names.size > 1), false, "hierarchy does not short bare crossing");
+
+  // ERC reports no multipleNames conflict.
+  const erc = WaffleERC.run(p);
+  assert.equal((erc.messages || erc).filter(f => f.check === "multipleNames").length, 0, "ERC does not short bare crossing with collinear vertices");
+
+  // autoJunctions & prefs.junctions emit no dot at bare crossing.
+  assert.equal(WE.autoJunctions(sch, [wH, wV], {force: true}).length, 0, "autoJunctions emits no dot at collinear bare crossing");
+  assert.equal(WafflePrefs.junctions(sch, wH, {force: true}).length, 0, "WafflePrefs.junctions emits no dot at collinear bare crossing");
+
+  // Hop-overs still detect the crossing across the collinear vertex.
+  const hops = WaffleSchObjects.hops(sch, true);
+  assert.ok(hops && hops.size === 1, "hop-over still renders at bare crossing with collinear vertex");
+
+  // A pin or T-wire at the collinear vertex STILL connects cleanly; explicit junction joins both wires.
+  const tap = wire([5.08, 0], [5.08, 10.16]); // ends at (5.08, 0) — real T-tap on wH!
+  const {sch: schT, defs: defsT} = makeSheet("CollinearTap", [wire([0, 0], [5.08, 0], [10.16, 0]), tap, nl(0, 0, "BUS")]);
+  assert.equal(A.connectivity(schT, defsT).byWire.get(tap.id), "BUS", "T-endpoint on collinear vertex still connects");
+  assert.equal(WE.autoJunctions(schT, [tap], {force: true}).length, 1, "T-endpoint on collinear vertex still gets a junction dot");
+
+  // Explicit junction joins both wires cleanly.
+  sch.items.push({id: A.id(), kind: "junction", x: 5.08, y: 0});
+  assert.equal(A.connectivity(sch, defs).byWire.get(wH.id), A.connectivity(sch, defs).byWire.get(wV.id), "explicit junction still joins crossing");
+
+  // 180° foldback preserves its tip vertex in wireVertices.
+  assert.equal(A.wireVertices([[0, 0], [5.08, 0], [0, 0]]).length, 3, "180° foldback keeps its reversal tip");
+  assert.equal(A.wireVertices([[0, 0], [5.08, 0], [10.16, 0]]).length, 2, "straight pass-through vertex is elided");
+  // Long-wire perpendicular deviation exceeding wireContactTolerance is preserved so connectivity and autoJunctions stay aligned.
+  assert.equal(A.wireVertices([[0, 0], [300, 0.00014], [600, 0]]).length, 3, "long wire bent past contact tolerance keeps midpoint vertex");
+  assert.equal(A.wireVertices([[0, 0], [300, 0], [600, 0]]).length, 2, "long straight wire elides exact collinear midpoint");
+}
+
+// ============================================================================
+// 2. Orphaned auto-placed junction pruning on delete (sch-author & wireSnapshot+finish)
+// ============================================================================
+{
+  const {p, sch, defs} = makeSheet("DeletePrune");
+  const w1 = SA.addWire(p, {sheet: sch.id, points: [[0, 0], [10.16, 0]], allowJoin: true});
+  const w2 = SA.addWire(p, {sheet: sch.id, points: [[5.08, 0], [5.08, 5.08]], allowJoin: true});
+  assert.equal(w2.junctions.length, 1, "addWire creates auto-placed T-junction");
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 1);
+
+  // Add a manual junction on the same bus that must NOT be pruned when w2 is deleted.
+  const man = WE.place(sch, "junction", [2.54, 0], 0.2);
+  assert.equal(man.changed, true);
+  const [jManual] = man.apply();
+
+  SA.deleteItems(p, {document: sch.id, ids: [w2.id]});
+  assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => j.id), [jManual.id],
+    "sch-author.deleteItems prunes orphaned auto-junction while keeping manual junction");
+
+  // Verify wireSnapshot + finish (editor deleteSelection path) prunes orphaned auto-junction on wire delete.
+  const w3 = SA.addWire(p, {sheet: sch.id, points: [[7.62, 0], [7.62, 5.08]], allowJoin: true});
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 2);
+  const w3Obj = sch.items.find(i => i.id === w3.id);
+  const bp = WE.wireSnapshot(sch, defs, [w3Obj]);
+  A.takeItems(sch, new Set([w3.id]));
+  const pruned = WE.finish(sch, defs, [], {beforePolys: bp});
+  assert.equal(pruned.length, 1, "deleteSelection finish path returns pruned auto-junction for undo touched");
+  assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => j.id), [jManual.id]);
+}
+
+// ============================================================================
+// 3. Secondary edit/transform paths route through WaffleWireEdit.finish
+// ============================================================================
+// 3a. pcb-edit applyField (Set ids, x/y, angle, mirror, and sheetsymbol w/h includes symbol in touched)
+{
+  const {p, sch, defs} = makeSheet("PcbEditSplit");
+  const w = wire([0, 0], [30.48, 0]);
+  const r = rAt(p, 15.24, 10.16);
+  const sym = WaffleSchObjects.make("sheetsymbol", [40, 10], {w: 15.24, h: 10.16, name: "U_Sub", entries: []});
+  sch.items.push(w, r, sym);
+  const touched = new Set();
+  // Pass a Set (matching Properties inspector ctx.selection()) to verify s.size === 1 enables allowSplit.
+  PE.applyField(sch, p, new Set([r.id]), "y", 0, defs, {touched});
+  const conn = A.connectivity(sch, defs);
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "pcb-edit applyField(Set, y) splits wire under 2-pin part");
+  assert.ok(touched.has(w) && touched.size >= 3, "pcb-edit reports split wires in touched");
+  const symTouched = new Set();
+  PE.applyField(sch, p, new Set([sym.id]), "w", 20.32, defs, {touched: symTouched});
+  assert.ok(symTouched.has(sym), "pcb-edit applyField(w) on sheetsymbol includes the symbol itself in touched");
+}
+
+// 3a2. WaffleWireEdit.finish allowSplit still splits when transformPart carried a pinTag on the part's pin
+{
+  const {p, sch, defs} = makeSheet("CarriedPinTagSplit");
+  const w = wire([0, 0], [30.48, 0]);
+  const r = rAt(p, 15.24, 0, 90); // vertical at x=15.24; rotating to 0 puts both pins on y=0 wire
+  const [p1] = A.pins(r, R_DEF, "schematic").map(x => x.at);
+  const tag = nl(p1[0], p1[1], "SIG_IN");
+  sch.items.push(w, r, tag);
+  const moved = A.transformPart(sch, r, R_DEF, {angle: 0}, undefined, {defs, avoidPinShorts: true});
+  assert.ok(moved.includes(tag), "transformPart carried the lone pin netlabel");
+  WE.finish(sch, defs, moved, {allowSplit: true});
+  const conn = A.connectivity(sch, defs);
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "carried pinTag does not suppress splitForPart");
+}
+
+// 3b. pcb-list apply (x/y, rotation, mirrored)
+{
+  const {p, sch, defs} = makeSheet("PcbListSplit");
+  const w = wire([0, 0], [30.48, 0]);
+  const r = rAt(p, 15.24, 10.16);
+  sch.items.push(w, r);
+  const touched = new Set();
+  PL.apply(sch, defs, [r.id], "y", "0", {unit: "mm", touched});
+  const conn = A.connectivity(sch, defs);
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "pcb-list apply(y) splits wire under 2-pin part");
+  assert.ok(touched.has(w) && touched.size >= 3, "pcb-list reports split wires in touched");
+}
+
+// 3c. smart-guides applyPlan (align resistor onto wire)
+{
+  const {p, sch, defs} = makeSheet("SmartGuidesSplit");
+  const w = wire([0, 0], [30.48, 0]);
+  const r = rAt(p, 15.24, 10.16);
+  sch.items.push(w, r);
+  const touched = new Set();
+  G.applyPlan(sch, defs, {moves: [{id: r.id, dx: 0, dy: -10.16}]}, null, touched);
+  const conn = A.connectivity(sch, defs);
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "smart-guides applyPlan splits wire under 2-pin part");
+  assert.ok(touched.has(w) && touched.size >= 3, "smart-guides reports split wires in touched");
+}
+
+// 3d. sch-place mirrorItems without `touched` argument still finishes stretched wires
+{
+  const {p, sch, defs} = makeSheet("MirrorNoTouched");
+  const r = rAt(p, 10.16, 0);
+  const [p1, p2] = A.pins(r, R_DEF, "schematic").map(x => x.at);
+  const wPin = wire(p1.slice(), [p1[0] - 5.08, p1[1]]);
+  // Place a vertical bus at p2.x so mirroring r across its centre stretches wPin across it or forms a T-join
+  const wBus = wire([p1[0], -10.16], [p1[0], 10.16]);
+  sch.items.push(r, wPin, wBus);
+  // Create auto-junction where wPin meets wBus at p1, then mirror r so wPin moves off p1 without passing touched
+  const jBefore = WE.autoJunctions(sch, [wPin], {force: true});
+  assert.equal(jBefore.length, 1);
+  // Shift pivot so wPin detaches its T-point along wBus
+  SP.mirrorItems(sch, defs, new Set([r.id]), "y", [10.16, 5.08]); // no `touched` arg!
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 0,
+    "sch-place.mirrorItems without touched still prunes orphaned auto-junction on stretched wire");
+}
+
+// 3e. commands-headless edit_components & duplicate
+{
+  const {p, sch, defs} = makeSheet("HeadlessSplit");
+  const w = wire([0, 0], [30.48, 0]);
+  const r = rAt(p, 15.24, 10.16);
+  sch.items.push(w, r);
+  CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}]});
+  const conn = A.connectivity(sch, defs);
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "commands-headless edit_components splits wire under 2-pin part");
+
+  // duplicate a resistor onto a second wire
+  const w2 = wire([0, 12.7], [30.48, 12.7]);
+  sch.items.push(w2);
+  const dup = CH.run(p, "duplicate", {document_id: sch.id, ids: [r.id], dx: 0, dy: 12.7});
+  const r2Id = dup.items.find(x => x.ref)?.id;
+  assert.ok(r2Id);
+  const conn2 = A.connectivity(sch, defs);
+  assert.notEqual(conn2.byPin.get(r2Id + "/1"), conn2.byPin.get(r2Id + "/2"), "commands-headless duplicate splits wire under 2-pin part");
+}
+
+// 3f. generic-parts place splits wire under 2-pin generic resistor
+{
+  const {p, sch} = makeSheet("GenericSplit");
+  const w = wire([0, 0], [30.48, 0]);
+  sch.items.push(w);
+  const {part} = GP.place(p, sch, [15.24, 0], {family: "resistor", value: "10k"});
+  const conn = A.connectivity(sch, defsOf(p));
+  assert.ok(conn.byPin.get(part.id + "/1") && conn.byPin.get(part.id + "/2"));
+  assert.notEqual(conn.byPin.get(part.id + "/1"), conn.byPin.get(part.id + "/2"), "generic-parts.place splits wire under 2-pin resistor");
+}
+
+console.log("PASS wire-finish-unification: collinear crossings, delete pruning, and all secondary schematic finish paths");

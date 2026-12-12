@@ -186,6 +186,41 @@ async function main() {
   assert.equal(joins,1);assert.equal(repaints,0);
   globalThis.WaffleSheetWidgetRuntime={};finish();await Promise.resolve();
   WaffleSchObjects.draw({},widget,{scale:1});assert.equal(repaints,1);assert.equal(joins,1);
+  // Live schematic part geometry move via numeric-fields:
+  // 1) deep-clones wire points so a move rejected by a locked wire leaves live wire points intact;
+  // 2) runs WaffleWireEdit.finish so moving a 2-pin part onto a wire splits it cleanly.
+  require("../../app/packages/schematic-authoring/wire-edit.js");
+  {
+    const stdR = WaffleParts.catalogue.find(d => d.id === "std-r");
+    const fp = Waffle.project("SchNumericWire", [stdR]), [fsch] = fp.documents;
+    fsch.grid = 1.27;
+    const partA = Waffle.instantiate(fp, stdR, [15.24, 10.16]);
+    const [pinA1] = Waffle.pins(partA, stdR, "schematic").map(x => x.at);
+    const lockedW = {id: "nf-locked-w", kind: "wire", points: [[0, pinA1[1]], pinA1.slice()], locked: true};
+    const origLockedPts = lockedW.points.map(q => q.slice());
+    const partB = Waffle.instantiate(fp, stdR, [15.24, 25.4]);
+    const splitW = {id: "nf-split-w", kind: "wire", points: [[0, 0], [30.48, 0]]};
+    const refPart = Waffle.instantiate(fp, stdR, [0, 40]); refPart.ref = "R99"; refPart.parameters = {TargetY: {value: "10", unit: "mm"}};
+    fsch.items.push(partA, lockedW, partB, splitW, refPart);
+    const tA = {scope: "item", documentId: fsch.id, itemId: partA.id, path: ["y"]};
+    const tB = {scope: "item", documentId: fsch.id, itemId: partB.id, path: ["y"]};
+    const bA = await N.evaluate("=R99.TargetY", {...mm, target: tA}, {project: fp});
+    const bB = await N.evaluate("=R99.TargetY", {...mm, target: tB}, {project: fp});
+    assert.ok(bA.ok && bB.ok, "numeric expressions evaluate cleanly");
+    N.remember(fp, tA, bA.entry); N.remember(fp, tB, bB.entry);
+    U.reset(); U.record(fp);
+    let rev = 0;
+    const fh = {project: () => fp, revision: () => rev, derive(fn, {touched}) { fn(); rev++; U.record(fp, touched); }};
+    const fs = N.attachHost(fh);
+    const settleF = async () => { for (let n = 0; n < 100 && (n === 0 || fs.pending.size || fs.batch || fs.queued); n++) await Promise.resolve(); };
+    refPart.parameters.TargetY = {value: "0", unit: "mm"}; rev++; U.record(fp);
+    await settleF();
+    assert.deepEqual(lockedW.points, origLockedPts, "rejected move (locked attached wire) must not mutate live wire points");
+    assert.equal(partA.y, 10.16, "part with locked attached wire did not move");
+    assert.equal(partB.y, 0, "unlocked part moved onto wire");
+    const fConn = Waffle.connectivity(fsch, new Map(fp.library.map(d => [d.id, d])));
+    assert.notEqual(fConn.byPin.get(partB.id + "/1"), fConn.byPin.get(partB.id + "/2"), "numeric-fields move splits wire under 2-pin part");
+  }
   console.log("PASS numeric fields: mixed units, SI grid, dimension errors, full precision, domain limits, local geometry, identity and tolerance.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

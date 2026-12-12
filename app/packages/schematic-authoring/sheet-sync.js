@@ -120,6 +120,8 @@ globalThis.WaffleSheetSync = (() => {
       const parent = docs.get(group[0].parentId), child = docs.get(group[0].childId);
       const symbol = parent?.items.find(i => i.id === group[0].symbolId && i.kind === "sheetsymbol");
       if (!parent || !child || !symbol) continue;
+      const WE = globalThis.WaffleWireEdit;
+      const beforeSym = WE?.wireSnapshot?.(parent, defs, [symbol]) || [];
       const wires = so?.entryWires ? so.entryWires(parent, defs, symbol) : null, newPortsForEntries = [];
       let symbolChanged = false;
       for (const r of group) {
@@ -136,7 +138,12 @@ globalThis.WaffleSheetSync = (() => {
           child.items.push(port); touch(child, port); counts.addedPorts++;
         } else if (r.action === "remove-port" && r.port) {
           const idx = child.items.findIndex(i => i.id === r.port.id);
-          if (idx >= 0) { touch(child, child.items.splice(idx, 1)[0]); counts.removedPorts++; }
+          if (idx >= 0) {
+            const bp = WE?.wireSnapshot?.(child, defs, [child.items[idx]]) || [];
+            touch(child, child.items.splice(idx, 1)[0]);
+            if (WE?.finish && bp.length) for (const j of WE.finish(child, defs, [], {beforePolys: bp})) touch(child, j);
+            counts.removedPorts++;
+          }
         } else if (r.action === "entry-from-port" && r.entry && r.port) {
           const e = symbol.entries.find(x => x.id === r.entry.id);
           if (e) { syncAttrs(e, r.port); symbolChanged = true; counts.updatedEntries++; }
@@ -152,8 +159,12 @@ globalThis.WaffleSheetSync = (() => {
       }
       if (symbolChanged) {
         so.fitSymbol(symbol);
-        if (wires) { const moved = wires.apply(); wires.finish(); for (const w of moved || []) touch(parent, w); }
+        const moved = wires ? (wires.apply(), wires.finish(), wires.affected || []) : [];
+        for (const w of moved) touch(parent, w);
         touch(parent, symbol);
+        if (WE?.finish && (moved.length || beforeSym.length)) {
+          for (const obj of WE.finish(parent, defs, [symbol, ...moved], {beforePolys: beforeSym})) touch(parent, obj);
+        }
       }
     }
     counts.total = counts.addedEntries + counts.addedPorts + counts.removedEntries + counts.removedPorts + counts.updatedEntries + counts.updatedPorts;

@@ -413,8 +413,10 @@ globalThis.WaffleGuides = (() => {
   }
   /** Apply a plan in place. Parts go through A.transformPart so schematic wires follow. */
   function applyPlan(doc, defs, p, wiresOf, touched) {
-    const byId = new Map(doc.items.map(i => [i.id, i])), changed = [], movedImplicit = new Set();
+    const byId = new Map(doc.items.map(i => [i.id, i])), changed = [], movedImplicit = new Set(), affected = new Set();
     const moveIds = new Set(p.moves.map(m => m.id)), doneIds = new Set();
+    const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+    const beforePolys = WE?.wireSnapshot?.(doc, defs, p.moves.map(m => byId.get(m.id)).filter(Boolean)) || [];
     for (const m of p.moves) {
       const item = byId.get(m.id);
       if (!item || movedImplicit.has(item)) continue;
@@ -425,14 +427,20 @@ globalThis.WaffleGuides = (() => {
         const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wires, {defs, selected});
         for (const obj of moved) {
           if (A.isImplicitWire?.(obj)) { movedImplicit.add(obj); doneIds.add(obj.id); }
+          affected.add(obj);
           touched?.add(obj);
         }
       } else {
         A.moveItem(item, m.dx, m.dy);
+        affected.add(item);
         touched?.add(item);
       }
       doneIds.add(m.id);
       changed.push(item);
+    }
+    if (WE?.finish && (affected.size || beforePolys.length)) {
+      const wired = WE.finish(doc, defs, affected, {allowSplit: p.moves.length === 1, beforePolys});
+      for (const obj of wired) touched?.add(obj);
     }
     return changed;
   }

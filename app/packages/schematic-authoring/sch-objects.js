@@ -903,10 +903,13 @@ globalThis.WaffleSchObjects = (() => {
     const fresh = entry => {entry.fresh = true; (globalThis.queueMicrotask || (f => Promise.resolve().then(f)))(() => {entry.fresh = false;}); return entry.map;};
     if (cached?.sig === sig) return fresh(cached);
     const H = [], V = [];
-    for (const w of wires) for (let n = 1; n < w.points.length; n++) {
-      const a = w.points[n - 1], b = w.points[n];
-      if (Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(a[0] - b[0]) > 1e-6) H.push({w, n, y:a[1], x0:Math.min(a[0], b[0]), x1:Math.max(a[0], b[0])});
-      else if (Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) > 1e-6) V.push({w, x:a[0], y0:Math.min(a[1], b[1]), y1:Math.max(a[1], b[1])});
+    for (const w of wires) {
+      const pts = A.wireVertices ? A.wireVertices(w.points) : w.points;
+      for (let n = 1; n < pts.length; n++) {
+        const a = pts[n - 1], b = pts[n];
+        if (Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(a[0] - b[0]) > 1e-6) H.push({w, n, y:a[1], x0:Math.min(a[0], b[0]), x1:Math.max(a[0], b[0])});
+        else if (Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) > 1e-6) V.push({w, x:a[0], y0:Math.min(a[1], b[1]), y1:Math.max(a[1], b[1])});
+      }
     }
     V.sort((p, q) => p.x - q.x);
     const map = new Map(), eps = HOP + 1e-3;
@@ -927,8 +930,8 @@ globalThis.WaffleSchObjects = (() => {
   }
   // Stroke path for a wire with hops. Returns false when the wire has none.
   function hopPath(ctx, wire, doc, map = hops(doc)) {
-    if (!map || !wire.points.some((_, n) => map.has(wire.id + "/" + n))) return false;
-    const P = wire.points;
+    const P = A.wireVertices ? A.wireVertices(wire.points) : wire.points;
+    if (!map || !P.some((_, n) => map.has(wire.id + "/" + n))) return false;
     ctx.beginPath(); ctx.moveTo(...P[0]);
     for (let n = 1; n < P.length; n++) {
       const a = P[n - 1], b = P[n], xs = map.get(wire.id + "/" + n);
@@ -1023,12 +1026,28 @@ globalThis.WaffleSchObjects = (() => {
     }
     return out;
   }
+  // Mutate a sheet symbol or harness connector while keeping entry-attached wires
+  // synced and running canonical schematic wire finish (auto-junctions + orphan pruning).
+  function withEntryWires(doc, defs, box, fn, {selected} = {}) {
+    const WE = globalThis.WaffleWireEdit;
+    const beforePolys = WE?.wireSnapshot?.(doc, defs, [box]) || [];
+    const wires = entryWires(doc, defs, box, selected);
+    fn();
+    wires?.apply(); wires?.finish();
+    const touched = [box, ...(wires?.affected || [])];
+    if (WE?.finish) touched.push(...WE.finish(doc, defs, touched, {beforePolys}));
+    return touched;
+  }
   // Grows the symbol to hold its entries; snug (placement, Fit to entries) sizes it to them exactly,
   // on the grid, no smaller than 4 x 3 grid units. A symbol without entries keeps its size.
   // o.doc, o.defs: the symbol's sheet, whose wires follow the entries.
   // o.touched (optional, with o.doc): a list that receives the symbol and the wires that followed it.
   function fitSymbol(s, o = {}) {
-    if (o.doc) {const w = entryWires(o.doc, o.defs, s); fitSymbol(s, {snug:o.snug}); w.apply(); w.finish(); o.touched?.push(s, ...w.affected); return s;}
+    if (o.doc) {
+      const t = withEntryWires(o.doc, o.defs, s, () => fitSymbol(s, {snug:o.snug}));
+      o.touched?.push(...t);
+      return s;
+    }
     const side = k => s.entries.filter(e => k.includes(e.side));
     const rows = Math.max(0, ...side(["left", "right"]).map(e => e.offset)), cols = Math.max(0, ...side(["top", "bottom"]).map(e => e.offset));
     const wide = k => Math.max(0, ...side([k]).map(e => textWidth(e.name, SIZE * .85) + 4));
@@ -1041,14 +1060,15 @@ globalThis.WaffleSchObjects = (() => {
   // entries that no longer match a port. Returns {added, unmatched}.
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
   function syncEntries(symbol, child, parent, defs = new Map(), touched) {
-    const wires = entryWires(parent, defs, symbol);
     const ports = portsOf(child), names = new Set(ports.map(p => p.name));
-    const added = layoutEntries(ports, symbol.entries);
-    symbol.entries.push(...added);
-    for (const e of symbol.entries) {const p = ports.find(q => q.name === entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
-    fitSymbol(symbol);
-    wires.apply(); wires.finish();
-    touched?.push(symbol, ...wires.affected);
+    let added = [];
+    const changed = withEntryWires(parent, defs, symbol, () => {
+      added = layoutEntries(ports, symbol.entries);
+      symbol.entries.push(...added);
+      for (const e of symbol.entries) {const p = ports.find(q => q.name === entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
+      fitSymbol(symbol);
+    });
+    touched?.push(...changed);
     return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !names.has(entryPort(e.name))).map(e => e.name)};
   }
 
@@ -1125,7 +1145,7 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

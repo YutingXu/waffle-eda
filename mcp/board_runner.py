@@ -138,7 +138,8 @@ MODULES = {
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", optional=True),
-    "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "parts", "eco", "pcb-edit"),
+    "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
+    "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
@@ -349,7 +350,7 @@ MODULES = {
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
     "library-store": _app("packages/library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
-    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store"),
+    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),

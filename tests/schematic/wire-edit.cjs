@@ -163,10 +163,24 @@ const start=[0,0],finish=[12,0],tap=[4,0];
     const byPin=A.connectivity(d,rDefs).byPin;
     assert.notEqual(byPin.get("R1/1"),byPin.get("R1/2"),"spanning + overlapping end-to-end wires separate pins (reverse="+reverse+")");
   }
-  // Wire with interior vertex at (5,0) crossed by vertical wire segment (electrically joined in connectivity): must not split and disconnect vertical wire.
+  // Collinear interior vertex at (5,0) crossed by bare vertical wire: NOT connected, no auto-junction, and splitForPart splits cleanly.
   {
-    const wVertex=wire("wv",[0,0],[5,0],[10,0]),wCross=wire("wvc",[5,-4],[5,4]),r=rPart(5,0),d=doc(wVertex,wCross,r);
-    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,false,"segment-on-vertex crossing blocks splitForPart");
+    const wVertex=wire("wv",[0,0],[5,0],[10,0]),wCross=wire("wvc",[5,-4],[5,4]),d=doc(wVertex,wCross);
+    const conn0=A.connectivity(d,rDefs);
+    assert.notEqual(conn0.byWire.get("wv"),conn0.byWire.get("wvc"),"collinear interior vertex does not short bare perpendicular crossing");
+    assert.equal(W.autoJunctions(d,[wVertex,wCross],{force:true}).length,0,"collinear interior vertex at bare crossing emits no auto-junction");
+    const r=rPart(5,0); d.items.push(r);
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,true,"bare crossing on collinear interior vertex does not block splitForPart");
+    const conn1=A.connectivity(d,rDefs);
+    assert.notEqual(conn1.byPin.get("R1/1"),conn1.byPin.get("R1/2"));
+    assert.notEqual(conn1.byWire.get("wvc"),conn1.byPin.get("R1/1"));
+    assert.notEqual(conn1.byWire.get("wvc"),conn1.byPin.get("R1/2"));
+  }
+  // Real non-collinear corner at (5,0) touched by vertical wire segment (electrically joined): must still block splitForPart.
+  {
+    const wCorner=wire("wc",[0,0],[5,0],[5,2],[7,2],[7,0],[10,0]),wCross=wire("wcc",[5,-4],[5,4]),r=rPart(5,0),d=doc(wCorner,wCross,r);
+    assert.equal(A.connectivity(d,rDefs).byWire.get("wc"),A.connectivity(d,rDefs).byWire.get("wcc"),"real corner on segment is electrically connected");
+    assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,false,"real corner segment-on-vertex crossing still blocks splitForPart");
   }
 
   // pruneJunctions cleans orphaned auto-placed junctions on touched paths while keeping manual, imported, off-path, terminal-anchored, and 3+ ray auto dots.

@@ -233,6 +233,9 @@ globalThis.WaffleSchPlace = (() => {
     const A = Waffle, set = ids instanceof Set ? ids : new Set(ids);
     const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
     if (!items.length) return 0;
+    const WE = globalThis.WaffleWireEdit;
+    const beforePolys = WE?.wireSnapshot?.(doc, defs, items) || [];
+    const changed = new Set(items);
     if (touched) for (const item of items) touched.add(item);
     const c = pivot || pivotOf(doc, defs, items), fx = axis === "x";
     const m = v => +(2 * (fx ? c[0] : c[1]) - v).toFixed(6);
@@ -289,7 +292,7 @@ globalThis.WaffleSchPlace = (() => {
         const before = attached.length || tags.length ? A.pinGroups(doc.items, defs) : null;
         const partImplicit = implicitPlan.get(i) || [];
         const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...regularWires, ...partImplicit, ...tags], {defs, avoidPinShorts, selected: movedIds});
-        for (const obj of moved) { movedIds.add(obj.id); if (touched) touched.add(obj); }
+        for (const obj of moved) { movedIds.add(obj.id); changed.add(obj); if (touched) touched.add(obj); }
         if (!i.mirror) delete i.mirror;
         // Pins that swapped sides drag their wires across each other; when that would join or
         // split nets, each wire leaves its pin outward and loops around instead, if that keeps them.
@@ -297,7 +300,7 @@ globalThis.WaffleSchPlace = (() => {
           const routed = attached.map(w => w.points);
           attached.forEach((w, n) => {w.points = saved[n];});
           detour(doc, defs, i, def, old, attached, saved, before);
-          if (A.sameGroups(before, A.pinGroups(doc.items, defs))) {if (touched) for (const wire of attached) touched.add(wire);}
+          if (A.sameGroups(before, A.pinGroups(doc.items, defs))) {for (const wire of attached) {changed.add(wire); if (touched) touched.add(wire);}}
           else attached.forEach((w, n) => {w.points = routed[n];});
         }
         continue;
@@ -331,7 +334,7 @@ globalThis.WaffleSchPlace = (() => {
             let n = 0;
             for (const o of doc.items) if (!added.has(o)) doc.items[n++] = o;
             doc.items.length = n;
-          } else if (touched) for (const obj of follow.affected) touched.add(obj);
+          } else for (const obj of follow.affected) {changed.add(obj); if (touched) touched.add(obj);}
           break;
         }
         case "textframe": case "image": case "compilemask": case "blanket": {
@@ -350,12 +353,9 @@ globalThis.WaffleSchPlace = (() => {
         }
       }
     }
-    if (globalThis.WaffleWireEdit?.autoJunctions) {
-      const movedWires = (touched ? [...touched] : items).filter(o => o.kind === "wire");
-      if (movedWires.length) {
-        const added = WaffleWireEdit.autoJunctions(doc, movedWires);
-        if (touched) for (const j of added) touched.add(j);
-      }
+    if (WE?.finish) {
+      const finished = WE.finish(doc, defs, changed, {allowSplit: items.length === 1 && items[0].kind === "part", beforePolys});
+      if (touched) for (const j of finished) touched.add(j);
     }
     return items.length;
   }
@@ -689,7 +689,7 @@ globalThis.WaffleSchPlace = (() => {
       invalidateViews(doc());
       drag.lastDelta = null;
       drag.translation = makeTranslation(drag.frameOnly, drag.detach);
-      const nextPolys = drag.translation.affected.filter(i => i.kind === "wire" && i.points?.length >= 2).map(w => w.points.map(p => p.slice()));
+      const nextPolys = globalThis.WaffleWireEdit?.wireSnapshot?.(doc(), defs(), drag.translation.affected) || [];
       drag.beforePolys = drag.beforePolys ? [...drag.beforePolys, ...nextPolys] : nextPolys;
       if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],doc().grid)-v));
       invalidateViews(doc());
