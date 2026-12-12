@@ -509,7 +509,6 @@ globalThis.WaffleQuery = (() => {
     const planKind = f.result.plan.kind;
     const isPartKind = PART_KINDS.has(planKind);
     const withSubs = o.subs !== false && (planKind === "object" || planKind === "pad" || planKind === "pin");
-    const wantParents = planKind !== "pad" && planKind !== "pin";
     const implicitWire = globalThis.Waffle?.isImplicitWire;
     function* subjects() {
       if (planKind === "net") {
@@ -527,7 +526,8 @@ globalThis.WaffleQuery = (() => {
           continue;
         }
         const pk = D.placedKind(doc, item);
-        const matchParent = wantParents && (pk === planKind || (isPartKind && pk === "part"));
+        // A free pad is a pad object of its own; a part's pads and pins come from its terminals.
+        const matchParent = pk === planKind || (isPartKind && pk === "part");
         const matchSub = withSubs && pk === "part";
         if (!matchParent && !matchSub) continue;
         const row = D.subject(doc, item, c, pk);
