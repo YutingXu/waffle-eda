@@ -105,7 +105,8 @@
   border:0;text-align:start;font-size:var(--fs-13);transition:none;
 }
 .erc-nav-item .icon {flex:none;inline-size:16px;block-size:16px;color:var(--muted)}
-.erc-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* Same as the Preferences nav: the library trims button labels to cap height, so the ellipsis label needs room for descenders. */
+.erc-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-block:calc((1lh - 1cap) / 2)}
 .erc-nav-item[aria-selected=true] .icon {color:inherit}
 
 .erc-page {flex:1;min-inline-size:0;overflow:auto;background:var(--erc-content);padding:28px 32px 32px}
