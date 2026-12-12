@@ -1509,7 +1509,7 @@
       const placed=paste;
       // (On a sheet, pasted wires get their junctions and a pasted part splits the wire it lands on.)
       let ids,wired=[];
-      if(!edit(()=>{ids=placed.commit(p);const d=doc();if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>{const t=globalThis.WafflePastePlan?.touched(doc(),ids,placed)||[];return wired.length?[...t,{doc:doc(),items:wired}]:t;}))return;
+      if(!edit(()=>{ids=placed.commit(p);const d=doc();if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>globalThis.WafflePastePlan?.touched(doc(),ids,placed,wired)))return;
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
       if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
       info(count+" placed");return;

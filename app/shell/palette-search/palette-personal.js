@@ -172,16 +172,7 @@ globalThis.WafflePalettePersonal = (() => {
       if(h.doc()!==doc || h.project()!==project)throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids, wired = [];
-      h.edit(() => {
-        ids = plan.commit(point);
-        if (doc.kind === "schematic" && ids?.length && G.WaffleWireEdit?.finishForHost) {
-          const idSet = new Set(ids);
-          wired = G.WaffleWireEdit.finishForHost(doc, h, doc.items.filter(i => idSet.has(i.id)), {allowSplit: true});
-        }
-      }, undefined, () => {
-        const t = G.WafflePastePlan?.touched(doc, ids, plan) || [];
-        return wired.length ? [...t, {doc, items: wired}] : t;
-      });
+      h.edit(() => { ids = plan.commit(point); wired = G.WafflePastePlan?.finish(doc, h, ids) || []; }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan, wired));
       if (ids) {h.select(ids); h.canvas()?.focus();}
     }
     const pending=selection.demand(clip);

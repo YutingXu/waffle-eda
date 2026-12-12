@@ -54,8 +54,9 @@
       try {
         if (!isCurrent()) throw Error("The document changed while preparing the clipboard entry.");
         plan=G.WaffleEditSelection.prepare(owner,doc,clip,host.defs());
-        const applied=host.edit(()=>{ids=plan.commit([args.x,args.y]);}, "Paste from clipboard",
-          ()=>G.WafflePastePlan?.touched(doc,ids,plan), {documents:[doc.id],items:[]});
+        let wired=[];
+        const applied=host.edit(()=>{ids=plan.commit([args.x,args.y]);wired=G.WafflePastePlan?.finish(doc,host,ids)||[];}, "Paste from clipboard",
+          ()=>G.WafflePastePlan?.touched(doc,ids,plan,wired), {documents:[doc.id],items:[]});
         return {ids:applied===false?[]:ids};
       } finally {
         if (plan) plan.cancel?.();

@@ -734,22 +734,20 @@ globalThis.WaffleGenericParts = (() => {
           if (dropWires.size) d.items = d.items.filter(i => !dropWires.has(i.id));
         }
       }
+      // What the wire finish runs on: rerouted wires and the paths they and dropped gates left.
       const afterDefs = new Map(project.library.map(x => [x.id, x]));
+      let rewired = [], beforePolys = dropPolys;
       if (moved.size && Lib?.rewire) {
-        const rewired = [], movedKeys = new Set(froms.keys());
-        const beforePolys = [
-          ...dropPolys,
-          ...wiresBefore.filter(([w, pts]) => !A().isImplicitWire?.(w) && pts?.length >= 2 && (movedKeys.has(A().pointKey(pts[0])) || movedKeys.has(A().pointKey(pts.at(-1))))).map(([, pts]) => pts),
-          ...[...froms.values()].map(pt => [pt.slice(), pt.slice()])
-        ];
-        const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true, finish: false, touched: rewired});
+        const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true, touched: rewired});
         // Rerouted wire ends can run over other pins (a pin that moved to the other side). When any
         // net of the part changed, undo the reroute and join each moved pin by net label instead.
         if (sameNets(netBefore, A().connectivity(d, afterDefs).byPin, list)) {
-          WE?.finish?.(d, afterDefs, rewired, {beforePolys});
+          const ends = w => [w[1][0], w[1].at(-1)].some(p => froms.has(A().pointKey(p)));
+          beforePolys = [...dropPolys, ...wiresBefore.filter(w => !A().isImplicitWire?.(w[0]) && ends(w)).map(w => w[1]), ...[...froms.values()].map(pt => [pt, pt])];
           report.rewired += r.wires; report.stubs += r.stubs;
         }
         else {
+          rewired = [];
           const kept = new Set(wiresBefore.map(([w]) => w));
           d.items = d.items.filter(i => i.kind !== "wire" || kept.has(i));
           const movedImplicitFrom = new Set(), movedImplicitTo = new Set();
@@ -764,11 +762,9 @@ globalThis.WaffleGenericParts = (() => {
           for (const [j, x, y] of dotsBefore) { j.x = x; j.y = y; }
           const labelPins = movedPins.filter(([, p, next]) => !movedImplicitFrom.has(A().pointKey(p.at)) || !movedImplicitTo.has(A().pointKey(next)) || !A().implicitExclusive(d, afterDefs, p.at, touched, null, 0));
           report.labelled = (report.labelled || 0) + labelMoved(d, labelPins, connBefore, def);
-          if (dropPolys.length) WE?.finish?.(d, afterDefs, [], {beforePolys: dropPolys});
         }
-      } else if (dropPolys.length) {
-        WE?.finish?.(d, afterDefs, [], {beforePolys: dropPolys});
       }
+      if (WE && (rewired.length || beforePolys.length)) WE.finish(d, afterDefs, rewired, {beforePolys});
     }
     return report;
   }

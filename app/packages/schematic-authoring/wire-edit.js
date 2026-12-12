@@ -633,7 +633,7 @@ globalThis.WaffleWireEdit = (() => {
     const out=[];
     if(doc?.kind!=="schematic")return out;
     const list=listOf(items);
-    const {allowSplit=false,beforePolys=[],query,invalidate,forceSplit=false,forceJunctions=false}=opts;
+    const {allowSplit=false,beforePolys=[],query,invalidate,forceSplit=false}=opts;
     if(list.length)invalidate?.(list);
     const ws=list.filter(x=>x?.kind==="wire");
     const parts=list.filter(x=>x?.kind==="part");
@@ -650,9 +650,9 @@ globalThis.WaffleWireEdit = (() => {
       }
     }
     const postWs=[...ws,...out.filter(x=>x?.kind==="wire")];
-    if(postWs.length)out.push(...autoJunctions(doc,postWs,{force:forceJunctions}));
+    if(postWs.length)out.push(...autoJunctions(doc,postWs));
     if(postWs.length||beforePolys.length){
-      out.push(...pruneJunctions(doc,defs,postWs,beforePolys,{query,extraItems:[...list,...out],force:forceJunctions}));
+      out.push(...pruneJunctions(doc,defs,postWs,beforePolys,{query,extraItems:[...list,...out]}));
     }
     return out;
   }

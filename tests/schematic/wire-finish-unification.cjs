@@ -11,7 +11,7 @@ load([
   "wire-edit", "sch-place", "edit-selection", "sch-author",
   "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
   "legacy-command-contract", "commands-headless",
-  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "atrium-api"
+  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "atrium-api", "proposal", "ai"
 ]);
 
 const A = Waffle, WE = WaffleWireEdit, SA = WaffleSchAuthor, PE = WafflePCBEdit, PL = WafflePCBList;
@@ -272,6 +272,10 @@ function rAt(p, x, y, angle = 0) {
   sch.items = sch.items.filter(i => i.kind !== "junction").concat(lead2);
   WaffleAPI.applyOps(p, [{op: "transform", id: r.id, set: {y: 5.08}}], sch.id);
   assert.equal(sch.items.filter(i => i.kind === "junction").length, 1, "applyOps transform places the T-junction of the stretched lead");
+  sch.items = sch.items.filter(i => i.kind !== "junction");
+  const proposal = {format: "atrium-ai", version: 1, project: p.name, changes: [{id: r.id, document: sch.id, field: "y", before: r.y, after: 2.54}]};
+  WaffleAI.apply({project: p, defs, edit: fn => fn()}, proposal);
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 1, "an AI proposal's transform finishes the stretched lead");
 }
 
 console.log("PASS wire-finish-unification: collinear crossings, delete pruning, and all secondary schematic finish paths");
