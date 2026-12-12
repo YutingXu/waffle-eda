@@ -247,21 +247,21 @@ function rAt(p, x, y, angle = 0) {
   const r = rAt(p, 15.24, 10.16);
   sch.items.push(w, r);
   const pinNets = () => { const c = A.connectivity(sch, defs); return [c.byPin.get(r.id + "/1"), c.byPin.get(r.id + "/2")]; };
-  // Headless transforms cut a wire only when asked (splitWire, as place_part) and say so.
+  // Headless transforms cut a wire only when asked (split_wire, as place_part) and say so.
   const kept = CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}]});
-  assert.equal(kept.splitWire, undefined);
+  assert.equal(kept.split_wire, undefined);
   assert.equal(new Set(pinNets()).size, 1, "edit_components leaves a wire under the part by default");
-  for (const [cmd, args] of [["rotate", {ids: [r.id], angle: 180, splitWire: true}], ["mirror", {ids: [r.id], axis: "x", splitWire: true}],
-    ["edit_components", {changes: [{component_id: r.id, angle: 0}], splitWire: true}]]) {
+  for (const [cmd, args] of [["rotate", {ids: [r.id], angle: 180, split_wire: true}], ["mirror", {ids: [r.id], axis: "x", split_wire: true}],
+    ["edit_components", {changes: [{component_id: r.id, angle: 0}], split_wire: true}]]) {
     const res = CH.run(p, cmd, {document_id: sch.id, ...args});
-    assert.equal(res.splitWire, undefined, cmd + " in place over the wire it sat on does not cut it, even when asked");
+    assert.equal(res.split_wire, undefined, cmd + " in place over the wire it sat on does not cut it, even when asked");
     assert.equal(new Set(pinNets()).size, 1, cmd + " in place keeps the net whole");
   }
   CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 10.16}]});
-  const cut = CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}], splitWire: true});
-  assert.equal(cut.splitWire, true);
+  const cut = CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}], split_wire: true});
+  assert.equal(cut.split_wire, true);
   const conn = A.connectivity(sch, defs);
-  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "edit_components with splitWire cuts the wire a part newly lands on");
+  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "edit_components with split_wire cuts the wire a part newly lands on");
 
   // duplicate a resistor onto a second wire
   const w2 = wire([0, 12.7], [30.48, 12.7]);

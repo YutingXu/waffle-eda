@@ -92,7 +92,7 @@ globalThis.WaffleSchAuthor = (() => {
     const split = a.splitWire ? wireEdit()?.finish?.(doc, defsOf(p), [item], {allowSplit: true, forceSplit: true}) : null;
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
       def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def),
-      ...(split?.some(x => x.kind === "wire") ? {splitWire: true} : {})};
+      ...(split?.some(x => x.kind === "wire") ? {split_wire: true} : {})};
   }
   function pinAt(p, doc, designator, pin) {
     const defs = defsOf(p), parts = doc.items.filter(i => i.kind === "part" && (up(i.ref) === up(designator) || i.id === designator ||

@@ -1008,9 +1008,9 @@ globalThis.WaffleGenericParts = (() => {
       if (!doc) fail("The project has no schematic" + (a.document_id != null ? " " + clip(a.document_id, 64) : "") + ".");
       if (a.designator && p.documents.some(d => d.items.some(i => i.kind === "part" && i.ref === a.designator))) fail("Designator " + clip(a.designator, 64) + " is already used.");
       const spec = {...(a.parameters_of_family || {}), ...a};
-      const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters});
+      const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters, splitWire: a.split_wire === true});
       ctx.touched();
-      return {document_id: doc.id, ...row(p, def, [part]), ...(wired?.some(x => x.kind === "wire") ? {splitWire: true} : {}), untrusted_design_text: partRow(part, def)};
+      return {document_id: doc.id, ...row(p, def, [part]), ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
     }
     if (op === "edit") {
       const part = findPart(p, a);

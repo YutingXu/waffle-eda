@@ -161,15 +161,15 @@ globalThis.WaffleCommandsHeadless = (() => {
         movedAll.push(...A().transformPart(doc, i, defs.get(i.def), {angle: ((((i.angle || 0) + step) % 360) + 360) % 360}, undefined, {defs}));
         rotated.push(i.id);
       }
-      // splitWire: a lone two-pin part that lands across a wire cuts it (as place_part); never by default.
-      const split = !!a.splitWire && rotated.length === 1, wired = WE?.finish && rotated.length ? WE.finish(doc, defs, movedAll, {allowSplit: split, forceSplit: split, beforePolys}) : [];
+      // split_wire: a lone two-pin part that lands across a wire cuts it (as place_part); never by default.
+      const split = !!a.split_wire && rotated.length === 1, wired = WE?.finish && rotated.length ? WE.finish(doc, defs, movedAll, {allowSplit: split, forceSplit: split, beforePolys}) : [];
       if (doc.kind === "pcb" && PE?.settle && rotated.length) try { PE.settle(doc, p, defs); } catch { /* teardrops stay for DRC to report */ }
-      return {document_id: doc.id, rotated, skipped, angle: step, ...(wired.some(x => x.kind === "wire") ? {splitWire: true} : {})};
+      return {document_id: doc.id, rotated, skipped, angle: step, ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
     }},
     mirror: {run(p, a) {
       const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic");
-      const wired = [], n = S.mirrorItems(doc, defsOf(p), new Set(targets(doc, a)), a.axis, a.pivot || undefined, undefined, {split: !!a.splitWire, wired});
-      return {document_id: doc.id, mirrored: n, axis: a.axis, ...(wired.some(x => x.kind === "wire") ? {splitWire: true} : {})};
+      const wired = [], n = S.mirrorItems(doc, defsOf(p), new Set(targets(doc, a)), a.axis, a.pivot || undefined, undefined, {split: !!a.split_wire, wired});
+      return {document_id: doc.id, mirrored: n, axis: a.axis, ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
     }},
     flip_side: {run(p, a) {
       const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a);
@@ -399,7 +399,7 @@ globalThis.WaffleCommandsHeadless = (() => {
           if (Object.keys(pos).length) {
             const WE = targetDoc.kind === "schematic" ? globalThis.WaffleWireEdit : null;
             let batch = WE ? schBatches.get(targetDoc) : null;
-            if (WE && !batch) schBatches.set(targetDoc, batch = {moved: [], beforePolys: [], single: !!a.splitWire && matches.length === 1 && a.changes.length === 1});
+            if (WE && !batch) schBatches.set(targetDoc, batch = {moved: [], beforePolys: [], single: !!a.split_wire && matches.length === 1 && a.changes.length === 1});
             if (batch) batch.beforePolys.push(...WE.wireSnapshot(targetDoc, defs, [item]));
             const moved = A().transformPart(targetDoc, item, defs.get(item.def), pos, undefined, {defs});
             if (c.mirror === false) delete item.mirror;
@@ -436,17 +436,17 @@ globalThis.WaffleCommandsHeadless = (() => {
         }
       }
       const touchedDocs = new Set(updated.map(u => u.document_id));
-      let splitWire = false; // a.splitWire: a lone part moved across a wire cuts it, as place_part
+      let split = false; // a.split_wire: a lone part moved across a wire cuts it, as place_part
       for (const [sd, batch] of schBatches) {
         const wired = globalThis.WaffleWireEdit?.finish?.(sd, defs, batch.moved, {allowSplit: batch.single, forceSplit: batch.single, beforePolys: batch.beforePolys}) || [];
-        splitWire ||= wired.some(x => x.kind === "wire");
+        split ||= wired.some(x => x.kind === "wire");
       }
       for (const docId of touchedDocs) {
         const d = p.documents.find(x => x.id === docId);
         if (d?.kind === "pcb" && PE?.settle) try { PE.settle(d, p, defs); } catch {}
       }
       A().validate(p, {normalize: false});
-      return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length, ...(splitWire ? {splitWire: true} : {})};
+      return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length, ...(split ? {split_wire: true} : {})};
     }},
 
     // ---------------------------------------------------------------- document settings
