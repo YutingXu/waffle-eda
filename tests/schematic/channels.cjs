@@ -479,6 +479,17 @@ function makeChannelFixture() {
   ch2Frame.x += 10.16; // frameOnly move without moving members
   C.settle(p, sch, defs);
   assert.equal(group.channels[1].dx, prevDx, "frameOnly move leaves channel dx/dy anchored cleanly");
+  // Moving a channel with its frame records the new offset on the sheet's snap grid; with snap off, exactly as dragged.
+  const moveChannel = d => { C.prepareSettle(sch); ch2Frame.x += d; for (const id of Object.values(group.channels[1].members)) { const it = sch.items.find(i => i.id === id); if (it) A.moveItem(it, d, 0); } C.settle(p, sch, defs); };
+  sch.snapGridOn = false;
+  moveChannel(1);
+  const masterFrame = sch.items.find(i => i.id === group.channels[0].frameId);
+  assert.ok(Math.abs(group.channels[1].dx - (ch2Frame.x - masterFrame.x)) < 1e-9 && Math.abs(group.channels[1].dx / sch.grid - Math.round(group.channels[1].dx / sch.grid)) > 1e-3, "snap-off sheet keeps the dragged channel offset");
+  delete sch.snapGridOn;
+  moveChannel(0.3);
+  const raw = ch2Frame.x - masterFrame.x;
+  assert.ok(Math.abs(raw / sch.grid - Math.round(raw / sch.grid)) > 1e-3, "the frame was dropped off the grid");
+  assert.ok(Math.abs(group.channels[1].dx - A.snap(raw, sch.grid)) < 1e-9, "snap-on sheet rounds the recorded offset to its grid");
 
   assert.equal(C.relayoutGroup(sch, group.id, {layout: "grid"}), true);
   assert.equal(group.columns, 2, "switching row -> grid resets columns cleanly");

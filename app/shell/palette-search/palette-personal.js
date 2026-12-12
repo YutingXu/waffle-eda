@@ -164,7 +164,7 @@ globalThis.WafflePalettePersonal = (() => {
       throw Error(t("personal.targetChanged"));
     const center = h.view()?.camera();
     const point = context.point || h.pointer?.() || [center?.cx || 0,center?.cy || 0];
-    return {h,doc,point:point.map(n => G.Waffle.snap(n,doc.grid))};
+    return {h,doc,point:point.map(n => G.Waffle.snap(n,G.Waffle.snapStep(doc)))};
   }
   function placeClip(clip, context) {
     const {h,doc,point} = editor(context,clip.kind), project=h.project(), selection=G.WaffleEditSelection;

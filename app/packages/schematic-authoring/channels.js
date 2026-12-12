@@ -905,7 +905,7 @@ globalThis.WaffleSchChannels = (() => {
       });
 
       if (curMF && base.masterFrame) {
-        const gridSnap = doc.grid || 0.01;
+        const gridSnap = A().snapStep(doc);
         for (const ch of group.channels) {
           if (ch.role !== "linked") continue;
           const cf = ch.frameId ? itemById.get(ch.frameId) : null;

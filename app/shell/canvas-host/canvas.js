@@ -2725,8 +2725,7 @@ globalThis.WaffleCanvas = (() => {
         else if(globalThis.WaffleSchObjects?.KINDS.has(i.kind))WaffleSchObjects.hotspots(i).forEach(consider);
       }
       if(best)return best.slice();
-      const useGrid=opts.grid!==false && (!sch || doc.snapGridOn!==false);
-      const q=!useGrid ? p.slice() : p.map(v=>A.snap(v,doc.grid));
+      const step=opts.grid===false?0:A.snapStep(doc),q=p.map(v=>A.snap(v,step));
       const segTol=elecRange!=null ? elecRange : 5/scale;
       // A junction dropped onto an existing segment must land on that segment.
       if(elecOn)for(const i of nearby){

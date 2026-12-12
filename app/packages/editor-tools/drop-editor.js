@@ -77,7 +77,7 @@ globalThis.WaffleDropEditor = (() => {
       def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
       if (!isPlaceableDef(def, project)) throw Error(obsoleteMessage(def, project));
       if (!A.geometries(def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
-      instance = A.instantiate(project,def,point.map(value=>A.snap(value,doc.grid)));
+      instance = A.instantiate(project,def,point.map(value=>A.snap(value,A.snapStep(doc))));
       if (doc.kind === "schematic" && (A.unitCount(def) || 1) > 1) instance.unit = 1;
       doc.items.push(instance);
     // The placed part and, for a component taken from a library source, its definition and what comes with it.

@@ -29,7 +29,7 @@ globalThis.WafflePrefs = (() => {
   const heldBack = (k, v, allow) => k in GUARDED && (v === true || v === "true" || v === 1) && get(k) !== true && !(allow || []).includes(k);
   const DEFAULTS = Object.freeze({
     "general.language": "system", "general.units": "mm", "general.autosave": true, "general.autosaveMinutes": 5, "general.autoIncrement": true, "general.startPage": "auto",
-    "schematic.grid": 1.27, "schematic.visibleGrid": 2.54, "schematic.visibleGridStyle": "lines", "schematic.electricalGrid": 1.016, "schematic.electricalGridOn": true, "schematic.autoJunctions": true, "schematic.autoSplitWire": true, "schematic.hopOvers": false, "schematic.convertSpecialStrings": true, "schematic.sheetSize": "Altium A4", "schematic.orientation": "landscape", "schematic.titleBlock": "standard",
+    "schematic.grid": 1.27, "schematic.visibleGrid": 0, "schematic.visibleGridStyle": "lines", "schematic.electricalGrid": 1.016, "schematic.electricalGridOn": true, "schematic.autoJunctions": true, "schematic.autoSplitWire": true, "schematic.hopOvers": false, "schematic.convertSpecialStrings": true, "schematic.sheetSize": "Altium A4", "schematic.orientation": "landscape", "schematic.titleBlock": "standard",
     "schematic.afterUpdatePcb": "show", "schematic.singleNegation": true,
     "pcb.grid": .25, "pcb.snapGrid": true, "pcb.snapObjects": true, "pcb.snapRadius": 8, "pcb.rerouteOnDrag": true, "pcb.smartGuides": true, "pcb.hud": false, "pcb.showRatsnest": true,
     "pcb.designatorsFollow": false, "pcb.trackWidth": .25, "pcb.viaDiameter": .6, "pcb.viaDrill": .3, "pcb.importRules": "use",
@@ -70,6 +70,7 @@ globalThis.WafflePrefs = (() => {
     if (typeof d === "number") {
       const n = Number(v), [lo, hi] = RANGES[key] || [-Infinity, Infinity];
       if (!Number.isFinite(n)) throw Error("Enter a number for " + key + ".");
+      if (key === "schematic.visibleGrid" && n <= 0) return 0;
       return Math.min(hi, Math.max(lo, n));
     }
     const s = String(v ?? "");
@@ -162,7 +163,7 @@ globalThis.WafflePrefs = (() => {
     if (!doc) return doc;
     if (doc.kind === "pcb") { if (values["pcb.grid"]) doc.grid = values["pcb.grid"]; return doc; }
     if (values["schematic.grid"]) doc.grid = values["schematic.grid"];
-    if (values["schematic.visibleGrid"]) doc.visibleGrid = values["schematic.visibleGrid"];
+    if (values["schematic.visibleGrid"] > 0) doc.visibleGrid = values["schematic.visibleGrid"];
     if (values["schematic.visibleGridStyle"] === "dots") doc.visibleGridStyle = "dots";
     if (values["schematic.electricalGrid"]) doc.electricalGrid = values["schematic.electricalGrid"];
     if (values["schematic.electricalGridOn"] === false) doc.electricalGridOn = false;
@@ -370,15 +371,16 @@ globalThis.WafflePrefs = (() => {
     row(group(c, "General"), "schematic.singleNegation", "Single “\\” negation", "Draw \\RESET overlined without renaming the net.", {keywords: "overline active low bar backslash"});
     row(group(c, "General"), "schematic.convertSpecialStrings", "Convert special strings on canvas", "Display =Title, =Revision and sheet parameters live on the schematic.", {keywords: "special strings parameters title block"});
     const g = group(c, "New sheets");
-    const schGrids = (globalThis.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54]).slice();
-    const curSchGrid = +get("schematic.grid");
-    if (curSchGrid > 0 && !schGrids.some(v => Math.abs(v - curSchGrid) < 1e-9)) schGrids.push(curSchGrid);
-    schGrids.sort((a, b) => a - b);
-    row(g, "schematic.grid", "Snap grid", null, {options: schGrids.map(v => [v, Math.round(v / .0254 * 100) / 100 + " mil (" + +v.toFixed(3) + " mm)"])});
-    row(g, "schematic.visibleGrid", "Visible grid", null, {options: [[1.27, "50 mil (1.27 mm)"], [2.54, "100 mil (2.54 mm)"], [5.08, "200 mil (5.08 mm)"]]});
+    const milOpts = (list, key) => {
+      const a = list.slice(), cur = key ? +get(key) : 0;
+      if (cur > 0 && !a.some(v => Math.abs(v - cur) < 1e-9)) a.push(cur);
+      return a.sort((x, y) => x - y).map(v => [v, Math.round(v / .0254 * 100) / 100 + " mil (" + +v.toFixed(3) + " mm)"]);
+    };
+    row(g, "schematic.grid", "Snap grid", null, {options: milOpts(globalThis.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54], "schematic.grid")});
+    row(g, "schematic.visibleGrid", "Visible grid", null, {options: [[0, "Match snap grid"], ...milOpts([1.27, 2.54, 5.08], "schematic.visibleGrid")]});
     row(g, "schematic.visibleGridStyle", "Visible grid style", null, {options: [["lines", "Lines"], ["dots", "Dots"]]});
     row(g, "schematic.electricalGridOn", "Electrical grid", "Magnetically snap to pins and wire hotspots within the capture range.");
-    row(g, "schematic.electricalGrid", "Electrical grid range", null, {options: [[.508, "20 mil (0.508 mm)"], [1.016, "40 mil (1.016 mm)"], [2.032, "80 mil (2.032 mm)"]]});
+    row(g, "schematic.electricalGrid", "Electrical grid range", null, {options: milOpts([.508, 1.016, 2.032])});
     const sizes = globalThis.WaffleSchAppearance?.sheetSizes || [{name: "Altium A4"}, {name: "A4"}, {name: "A3"}, {name: "ANSI A"}, {name: "ANSI B"}];
     row(g, "schematic.sheetSize", "Sheet size", null, {options: sizes.map(s => [s.name, s.family && s.label && s.name.startsWith(s.family + " ") ? s.label + " (" + s.family + "® legacy size)" : s.name])});
     row(g, "schematic.orientation", "Orientation", null, {options: [["landscape", "Landscape"], ["portrait", "Portrait"]]});
