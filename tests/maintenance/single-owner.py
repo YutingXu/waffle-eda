@@ -299,7 +299,7 @@ ADAPTERS.update({
     },
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/packages/drc/drc-markers.js"),
-    "UI02": adapter_sites("WaffleShell.openDialog(", r'\bd\.showModal\s*\(',
+    "UI02": adapter_sites(("WaffleShell.openDialog(", "WaffleShell.dialog("), r'\bd\.showModal\s*\(',
         """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
            app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
@@ -776,11 +776,13 @@ def finds(row, path, raw):
                 continue
             end = at + len(body)
             code = code[:at] + blank(code[at:end]) + code[end:]
-        if owner not in code:
-            yield 0, f"missing delegation to {owner}"
+        # A tuple names owners that are one: the shared dialog adopted (openDialog) or built (dialog).
+        owners = (owner,) if isinstance(owner, str) else owner
+        if not any(o in code for o in owners):
+            yield 0, f"missing delegation to {' or '.join(owners)}"
         duplicate = retired.search(code)
         if duplicate:
-            yield duplicate.start(), f"restored local implementation of {owner}"
+            yield duplicate.start(), f"restored local implementation of {' or '.join(owners)}"
         return
     source = IGNORED.sub(lambda m: blank(m[0]), raw)
     names = ROWS[row][path].split()
