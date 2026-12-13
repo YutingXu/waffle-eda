@@ -96,8 +96,186 @@ globalThis.WaffleGeometry = (() => {
       if (r !== s) consider(s, p, q, true);
       return best;
     }
+    const grow = (a, n) => {
+      if (n <= a.length) return a;
+      const b = new a.constructor(Math.max(n, 2 * a.length));
+      b.set(a);
+      return b;
+    };
+    // A uniform hash grid of integer ids over boxes: cell (floor(x / size), floor(y / size)) lists the
+    // ids of the boxes covering it, in insertion order. Cells and lists live in typed arrays. Cells are
+    // found by linear probing with backward-shift deletion (Knuth, TAOCP vol. 3, 6.4, Algorithm R), and
+    // a creation-order chain lets a box over many empty cells test only the stored ones.
+    function boxGrid(size) {
+      let slots = new Int32Array(16), shift = 28, cells = 0, top = 0, free = -1, oldest = -1, newest = -1;
+      let cellX = new Float64Array(8), cellY = new Float64Array(8), head = new Int32Array(8), tail = new Int32Array(8);
+      let older = new Int32Array(8), newer = new Int32Array(8);
+      let ids = new Int32Array(16), next = new Int32Array(16), nodes = 0, spare = -1;
+      let stamp = new Int32Array(0), mark = 0, idTop = 0;
+      const cell = v => Math.floor(v / size);
+      // Each coordinate is spread by its own odd multiplier (the MurmurHash3 fmix32 constants) before the
+      // golden-ratio multiplicative hash takes the top bits (Knuth, TAOCP vol. 3, 6.4).
+      function home(x, y) {
+        const h = Math.imul(x | 0, 0x85ebca6b) ^ Math.imul(y | 0, 0xc2b2ae35);
+        return Math.imul(h ^ h >>> 16, 0x9e3779b1) >>> shift;
+      }
+      function slotOf(x, y) {
+        for (let s = home(x, y), mask = slots.length - 1; ; s = s + 1 & mask) {
+          const c = slots[s] - 1;
+          if (c < 0 || cellX[c] === x && cellY[c] === y) return s;
+        }
+      }
+      function rehash(n) {
+        slots = new Int32Array(n);
+        shift = Math.clz32(n) + 1;
+        for (let c = oldest; c >= 0; c = newer[c]) slots[slotOf(cellX[c], cellY[c])] = c + 1;
+      }
+      function addCell(x, y) {
+        if (2 * (cells + 1) > slots.length) rehash(2 * slots.length);
+        let c = free;
+        if (c >= 0) free = newer[c];
+        else {
+          c = top++;
+          if (top > cellX.length) [cellX, cellY, head, tail, older, newer] = [cellX, cellY, head, tail, older, newer].map(a => grow(a, top));
+        }
+        cellX[c] = x;
+        cellY[c] = y;
+        head[c] = tail[c] = newer[c] = -1;
+        older[c] = newest;
+        if (newest >= 0) newer[newest] = c;
+        else oldest = c;
+        newest = c;
+        slots[slotOf(x, y)] = c + 1;
+        cells++;
+        return c;
+      }
+      function dropCell(s, c) {
+        for (let j = s, mask = slots.length - 1; ; s = j) {
+          slots[s] = 0;
+          for (;;) {
+            j = j + 1 & mask;
+            const moved = slots[j] - 1;
+            if (moved < 0) break;
+            const k = home(cellX[moved], cellY[moved]);
+            if (s <= j ? k <= s || k > j : k <= s && k > j) break;
+          }
+          if (!slots[j]) break;
+          slots[s] = slots[j];
+        }
+        const o = older[c], n = newer[c];
+        if (o >= 0) newer[o] = n;
+        else oldest = n;
+        if (n >= 0) older[n] = o;
+        else newest = o;
+        newer[c] = free;
+        free = c;
+        cells--;
+      }
+      function insert(id, x0, y0, x1, y1) {
+        if (id >= idTop) idTop = id + 1;
+        for (let y = cell(y0), yn = cell(y1), xn = cell(x1); y <= yn; y++) for (let x = cell(x0); x <= xn; x++) {
+          const s = slots[slotOf(x, y)], c = s ? s - 1 : addCell(x, y);
+          let node = spare;
+          if (node >= 0) spare = next[node];
+          else {
+            node = nodes++;
+            ids = grow(ids, nodes);
+            next = grow(next, nodes);
+          }
+          ids[node] = id;
+          next[node] = -1;
+          if (tail[c] >= 0) next[tail[c]] = node;
+          else head[c] = node;
+          tail[c] = node;
+        }
+      }
+      // The box must be the one the id was inserted with.
+      function remove(id, x0, y0, x1, y1) {
+        for (let y = cell(y0), yn = cell(y1), xn = cell(x1); y <= yn; y++) for (let x = cell(x0); x <= xn; x++) {
+          const s = slotOf(x, y), c = slots[s] - 1;
+          let prior = -1, node = c < 0 ? -1 : head[c];
+          while (node >= 0 && ids[node] !== id) {
+            prior = node;
+            node = next[node];
+          }
+          if (node < 0) continue;
+          if (prior >= 0) next[prior] = next[node];
+          else head[c] = next[node];
+          if (tail[c] === node) tail[c] = prior;
+          next[node] = spare;
+          spare = node;
+          if (head[c] < 0) dropCell(s, c);
+        }
+      }
+      function list(c, visit) {
+        for (let node = head[c]; node >= 0; node = next[node]) if (visit(ids[node]) === true) return true;
+        return false;
+      }
+      // Every id of every stored cell the box covers, rows then columns, repeats included. After each
+      // stored cell, done() may stop the walk; so may visit() by returning true.
+      function walk(x0, y0, x1, y1, visit, done) {
+        for (let y = cell(y0), yn = cell(y1), xn = cell(x1); y <= yn; y++) for (let x = cell(x0); x <= xn; x++) {
+          const c = slots[slotOf(x, y)] - 1;
+          if (c >= 0 && (list(c, visit) || done?.() === true)) return true;
+        }
+        return false;
+      }
+      // Each id stored in a cell the box covers, once.
+      function query(x0, y0, x1, y1, visit, done) {
+        stamp = grow(stamp, idTop);
+        if (++mark === 0x7fffffff) {
+          stamp.fill(0);
+          mark = 1;
+        }
+        const now = mark, once = id => {
+          if (stamp[id] === now) return;
+          stamp[id] = now;
+          return visit(id);
+        };
+        const cx0 = cell(x0), cy0 = cell(y0), cx1 = cell(x1), cy1 = cell(y1);
+        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 3 * cells) return walk(x0, y0, x1, y1, once, done);
+        for (let c = oldest; c >= 0; c = newer[c]) {
+          if (cellX[c] >= cx0 && cellX[c] <= cx1 && cellY[c] >= cy0 && cellY[c] <= cy1 && list(c, once)) return true;
+        }
+        return false;
+      }
+      return {insert, remove, walk, query, get cells() { return cells; }};
+    }
+    // The broad phase of the DRC (rules.js pairs(), with its twin engine/src/pairs.rs): visit(i, j) for
+    // each pair of boxes (x0, y0, x1, y1 at 4 i) within reach, in the order those visit them while their
+    // cell keys stay exact (below 2^53). A box over more than 4096 cells meets every other box directly.
+    function boxPairs(boxes, size, reach, visit) {
+      const n = boxes.length >> 2, grid = boxGrid(size), big = [], isBig = new Uint8Array(n), stamp = new Int32Array(n).fill(-1);
+      const cell = v => Math.floor(v / size);
+      const near = (i, j) => !(boxes[4 * j] - boxes[4 * i + 2] > reach || boxes[4 * i] - boxes[4 * j + 2] > reach ||
+        boxes[4 * j + 1] - boxes[4 * i + 3] > reach || boxes[4 * i + 1] - boxes[4 * j + 3] > reach);
+      for (let i = 0; i < n; i++) {
+        const x0 = boxes[4 * i], y0 = boxes[4 * i + 1], x1 = boxes[4 * i + 2], y1 = boxes[4 * i + 3];
+        if ((cell(x1) - cell(x0) + 1) * (cell(y1) - cell(y0) + 1) > 4096) {
+          big.push(i);
+          isBig[i] = 1;
+        } else grid.insert(i, x0, y0, x1, y1);
+      }
+      let count = 0, i = 0;
+      const later = j => {
+        if (j <= i || stamp[j] === i) return;
+        stamp[j] = i;
+        if (!near(i, j)) return;
+        count++;
+        visit(i, j);
+      };
+      for (; i < n; i++) {
+        if (!isBig[i]) grid.walk(boxes[4 * i] - reach, boxes[4 * i + 1] - reach, boxes[4 * i + 2] + reach, boxes[4 * i + 3] + reach, later);
+      }
+      for (const b of big) for (let j = 0; j < n; j++) {
+        if (j === b || isBig[j] && j < b || !near(b, j)) continue;
+        count++;
+        visit(b, j);
+      }
+      return count;
+    }
     return {inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared, pointSegmentDistance,
-      projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments};
+      projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, boxGrid, boxPairs};
   }
   // The STEP export worker embeds only the independent placement operations.
   function createAffine3D() {

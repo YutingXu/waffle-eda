@@ -162,7 +162,7 @@ MODULES = {
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "sch-objects"),
-    "spatial": _app("kernel/model/spatial"),
+    "spatial": _app("kernel/model/spatial", "geometry"),
     "sch-appearance": _app("packages/schematic-authoring/sch-appearance", "model"),
     "sch-curves": _app("packages/schematic-authoring/sch-curves", "model"),
     "canvas": _app("shell/canvas-host/canvas", "model", "pcb-appearance", "pcb-text", "designator-place", "pcb-pours", "spatial", "connectivity",
