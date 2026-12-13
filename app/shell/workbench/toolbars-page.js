@@ -80,6 +80,7 @@ globalThis.WaffleToolbarsPage = (() => {
     switchTabFn = tab => { if (tabs.isConnected) mountTab(tab); };
     into.append(tabs, host);
     mountTab(activeTab);
+    return () => { cleanup?.(); cleanup = null; };
   }
 
   function renderStatusBar(into, api) {
@@ -314,7 +315,7 @@ globalThis.WaffleToolbarsPage = (() => {
     }
     const offs = [B().PREF, B().FACES].map(key => G.WafflePrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
     draw();
-    B().loadIcons?.().then(() => { if (card.isConnected) draw(); });
+    B().loadIcons?.()?.then(() => { if (card.isConnected) draw(); });
     return () => { for (const off of offs) off?.(); };
   }
   return Object.freeze({render, selectTab});
