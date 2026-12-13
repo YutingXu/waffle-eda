@@ -1168,6 +1168,41 @@ globalThis.WaffleRouter = (() => {
     if (W.cutouts) for (const ring of W.cutouts) if (inRingAt(x, y, ring)) return false;
     return !W.outline || inRingAt(x, y, W.outline);
   }
+  // The grid points (x0 + i * pitch, y0 + j * pitch) that inRingAt counts inside `ring`, as runs: run(j, i0, i1).
+  // Scan-line polygon fill (Foley, van Dam, Feiner, Hughes, Computer Graphics: Principles and Practice, 2nd ed.,
+  // section 3.6): rows x edges + cells instead of cells x edges. Same crossings and comparisons as inRingAt.
+  function ringRuns(ring, x0, y0, pitch, nx, ny, run) {
+    const xs = [];
+    for (let j = 0; j < ny; j++) {
+      const y = y0 + j * pitch;
+      xs.length = 0;
+      for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+        const a = ring[i], b = ring[k];
+        if ((a[1] > y) !== (b[1] > y)) xs.push((b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]);
+      }
+      xs.sort((u, v) => u - v);
+      // A point is inside when an odd number of crossings lie strictly right of it: xs[m] <= x < xs[m + 1].
+      for (let m = 0; m + 1 < xs.length; m += 2) {
+        let i0 = Math.min(nx, Math.max(0, Math.ceil((xs[m] - x0) / pitch))), i1 = Math.min(nx - 1, Math.max(-1, Math.ceil((xs[m + 1] - x0) / pitch) - 1));
+        while (i0 > 0 && x0 + (i0 - 1) * pitch >= xs[m]) i0--;
+        while (i0 < nx && x0 + i0 * pitch < xs[m]) i0++;
+        while (i1 >= 0 && x0 + i1 * pitch >= xs[m + 1]) i1--;
+        while (i1 + 1 < nx && x0 + (i1 + 1) * pitch < xs[m + 1]) i1++;
+        if (i0 <= i1) run(j, i0, i1);
+      }
+    }
+  }
+  // Grid points where insideArea is false (off the board, or out of the corridor): 1, else 0; null when nothing bounds the area.
+  function offArea(W, corridor, x0, y0, pitch, nx, ny) {
+    if (!W.outline && !W.cutouts && !corridor) return null;
+    const count = new Uint8Array(nx * ny), need = (W.outline ? 1 : 0) + (corridor ? 1 : 0);
+    const fill = (ring, cutout) => ringRuns(ring, x0, y0, pitch, nx, ny, (j, i0, i1) => { for (let k = j * nx + i0, e = j * nx + i1; k <= e; k++) count[k] = cutout ? 255 : count[k] + 1; });
+    if (W.outline) fill(W.outline, false);
+    if (corridor) fill(corridor, false);
+    for (const ring of W.cutouts || []) fill(ring, true);
+    for (let k = 0; k < count.length; k++) count[k] = count[k] === need ? 0 : 1;
+    return count;
+  }
   // Route corridor (begin/route o.corridor): a closed polygon the route's centreline stays inside (its copper
   // may overhang the edge by half its width, as a room drawn snugly round pads needs). Its edges are walls of
   // the routed layer in the scene: zero-width KEEPOUT capsules owned by WALL, which required() gives a
@@ -3431,7 +3466,8 @@ globalThis.WaffleRouter = (() => {
       }
     }
     for (let l = 0; l < L; l++) raster(ctxs[l], layerIndex(layers[l]), 0, blocked, l * N);
-    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!insideOutline(W, x0 + x * pitch, y0 + y * pitch) || !inCorridor(o.corridor, x0 + x * pitch, y0 + y * pitch)) for (let l = 0; l < L; l++) blocked[l * N + y * nx + x] = 1;
+    const off = offArea(W, o.corridor, x0, y0, pitch, nx, ny);
+    if (off) for (let k = 0; k < N; k++) if (off[k]) for (let l = 0; l < L; l++) blocked[l * N + k] = 1;
     let viaGrid = null;
     const hints = hdiRuleHints(rules, net, W.defs, o);
     const legalTransition = Array.from({length:L}, () => new Uint8Array(L));
@@ -4530,7 +4566,7 @@ globalThis.WaffleRouter = (() => {
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
     hdiRuleHints, staggerDirs, offsetPoint, placeSpan, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
-    boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
+    boundaries, insideOutline, offArea, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
   return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, planHint, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, routingLayers, dragSession, slideSession, slideRefusal, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, slideStatusNames:SLIDE_STATUS, core});
 })();

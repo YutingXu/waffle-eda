@@ -65,7 +65,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
   // ------------------------------------------------------------------ grid
   // Conservative raster of one query window: per layer, cells where a track centre of that
   // layer's width would violate a clearance (exactly, inflated by the cell half diagonal), and
-  // cells where a via would. Outline and cutouts by scanline.
+  // cells where a via would. Outline and cutouts by scan line (WaffleRouter.core.offArea).
   function makeGrid(W, rules, q, layers, widths, via, box, pitch, hints) {
     const R = RT(), C = R.core, L = layers.length;
     const [x0, y0, x1, y1] = box;
@@ -117,33 +117,8 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       });
     }
     const extraViaLayers = extraViaGrid ? extraViaGrid.extra : [];
-    // Board outline and cutouts: scanline fill of the inside, per row.
-    const outside = new Uint8Array(N);
-    const polys = [];
-    if (W.outline) polys.push({pts: W.outline, inside: true});
-    for (const h of W.cutouts || []) polys.push({pts: h, inside: false});
-    if (polys.length) {
-      if (!W.outline) outside.fill(0);
-      else outside.fill(1);
-      const xs = [];
-      for (let y = 0; y < ny; y++) {
-        const py = y0 + y * pitch + 1e-9;
-        for (const P of polys) {
-          xs.length = 0;
-          const pts = P.pts;
-          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-            const a = pts[i], b = pts[j];
-            if ((a[1] > py) !== (b[1] > py)) xs.push((b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]) + a[0]);
-          }
-          xs.sort((u, v) => u - v);
-          for (let k = 0; k + 1 < xs.length; k += 2) {
-            const c0 = Math.max(0, Math.ceil((xs[k] - x0) / pitch)), c1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / pitch));
-            for (let x = c0; x <= c1; x++) outside[y * nx + x] = P.inside ? 0 : 1;
-          }
-        }
-      }
-      for (let l = 0; l < L; l++) for (let i = 0; i < N; i++) if (outside[i]) { blocked[l * N + i] = 1; if (viaFree) viaFree[l * N + i] = 0; }
-    }
+    const off = C.offArea(W, null, x0, y0, pitch, nx, ny);
+    if (off) for (let i = 0; i < N; i++) if (off[i]) for (let l = 0; l < L; l++) { blocked[l * N + i] = 1; if (viaFree) viaFree[l * N + i] = 0; }
     // Exact contexts for the audit (the search contexts carry the rounding margin).
     const exact = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
