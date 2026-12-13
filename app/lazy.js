@@ -467,7 +467,8 @@ globalThis.WaffleLazy = (() => {
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
   register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
   // Impedance plan (app/packages/impedance/impedance-plan.js): the layout transplant's width adaptation reads it.
-  register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance", "WaffleRigidFlex"]});
+  // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.
+  register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance"]});
   // Thermal (docs/thermal.md).
   register("WaffleIPC2152", {scripts: ["packages/thermal/ipc2152.js"], deps: ["WaffleRules", "WaffleCopperSolver", "WafflePDN"]});
   register("WaffleThermal", {scripts: ["packages/thermal/thermal.js"], deps: ["WaffleCopperSolver", "WafflePDN", "WaffleStackup", "WaffleVariants"]});
@@ -930,7 +931,10 @@ globalThis.WaffleLazy = (() => {
   // Files in dependency order, for runners that load them without a DOM.
   function files(names = Object.keys(MODULES)) {
     const out = [];
-    for (const n of closure(names)) for (const s of MODULES[n].scripts) if (!out.includes(s)) out.push(s);
+    for (const n of closure(names)) {
+      if (!MODULES[n]) throw Error(n + " has no entry in lazy.js.");
+      for (const s of MODULES[n].scripts) if (!out.includes(s)) out.push(s);
+    }
     return out;
   }
   const stylesheets = () => [...new Set(Object.values(MODULES).flatMap(m => m.css || []))];
