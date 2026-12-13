@@ -88,7 +88,7 @@
     get settled() { return settled; }, mode, create, install, activate, loadBrowser, finish,
     candidates: Object.freeze(candidates),
     airwires: (nets, names) => current.airwires(nets, names), pourSolve: (task, mode, data) => current.pourSolve(task, mode, data),
-    gridPairs: (boxes, size, reach) => current.gridPairs(boxes, size, reach),
+    gridPairs: (boxes, size, reach, split, owner) => current.gridPairs(boxes, size, reach, split, owner),
     workerSource: () => current.workerSource()
   });
   if (readLocal) loadLocal(readLocal);

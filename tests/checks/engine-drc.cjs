@@ -22,7 +22,7 @@ if (skip) console.log("ok - skipped: no WebAssembly module (" + (mode === "js" ?
 function withoutEngine(fn) { const keep = globalThis.WaffleEngine; globalThis.WaffleEngine = undefined; try { return fn(); } finally { globalThis.WaffleEngine = keep; } }
 let seed = 0x5eed;
 const rnd = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-const visits = (F, reach) => { const out = []; X.pairs(F, reach, (a, b) => out.push(a.k + ">" + b.k)); return out; };
+const visits = (F, reach, split, owner) => { const out = []; X.pairs(F, reach, (a, b) => out.push(a.k + ">" + b.k), split, owner); return out; };
 
 test("the grid (rules.js pairs) visits the same pairs in the same order", () => {
   for (let round = 0; round < 12; round++) {
@@ -41,6 +41,21 @@ test("the grid (rules.js pairs) visits the same pairs in the same order", () => 
     const want = withoutEngine(() => visits(F, reach));
     assert.equal(got.length, want.length, "round " + round + ": the same number of visits");
     assert.ok(got.every((v, i) => v === want[i]), "round " + round + ": the same order");
+    // Two sides: the pairs across them, in the whole list's order, the first side's feature first.
+    const split = Math.floor(F.length * (.2 + .6 * rnd())), side = new Map(F.map((f, i) => [f.k, i < split]));
+    const cross = withoutEngine(() => visits(F, reach, split));
+    assert.ok(cross.length > 0 && cross.length < want.length, "round " + round + ": some pairs cross");
+    assert.deepEqual(cross, want.filter(v => { const [a, b] = v.split(">").map(Number); return side.get(a) !== side.get(b); })
+      .map(v => { const [a, b] = v.split(">"); return side.get(+a) ? v : b + ">" + a; }), "round " + round + ": the JS loop's pairs across the sides");
+    calls = E.stats.calls;
+    assert.deepEqual(visits(F, reach, split), cross, "round " + round + ": the module's pairs across the sides");
+    assert.ok(E.stats.calls > calls, "the module ran for two sides");
+    // Owners: no pair of one owner.
+    const owner = Uint32Array.from(F, () => Math.floor(rnd() * 40)), own = new Map(F.map((f, i) => [f.k, owner[i]]));
+    const apart = withoutEngine(() => visits(F, reach, null, owner));
+    assert.deepEqual(apart, want.filter(v => { const [a, b] = v.split(">").map(Number); return own.get(a) !== own.get(b); }), "round " + round + ": the JS loop skips one owner's pairs");
+    assert.deepEqual(visits(F, reach, null, owner), apart, "round " + round + ": the module skips one owner's pairs");
+    assert.deepEqual(visits(F, reach, split, owner), withoutEngine(() => visits(F, reach, split, owner)), "round " + round + ": two sides and owners");
   }
 });
 
@@ -61,6 +76,12 @@ test("hostile parameters are refused, not trusted", () => {
   assert.equal(E.gridPairs(new Float64Array([0, 0, 1, 1]), NaN, .2), null, "a NaN cell size");
   const p = E.gridPairs(new Float64Array([0, 0, 1, 1, .5, .5, 2, 2]), 1, .2);
   assert.deepEqual([...p], [0, 1]);
+  const two = new Float64Array([0, 0, 1, 1, .5, .5, 2, 2]);
+  assert.equal(E.gridPairs(two, 1, .2, 3), null, "a split past the features");
+  assert.equal(E.gridPairs(two, 1, .2, .5), null, "a fractional split");
+  assert.equal(E.gridPairs(two, 1, .2, null, new Uint32Array(3)), null, "an owner list of the wrong length");
+  assert.deepEqual([...E.gridPairs(two, 1, .2, 1)], [0, 1]);
+  assert.deepEqual([...E.gridPairs(two, 1, .2, null, new Uint32Array([7, 7]))], [], "one owner");
 });
 
 console.log(passed + " engine broad-phase tests passed");

@@ -185,6 +185,23 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   const cross={kind:"graphic",id:"cross",layer:"Silk",points:[[.5,-1.3],[.5,-1.8]],width:0};
   assert.deepEqual(of(run([custom,cross],openings,{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay across a custom pad's mask opening");
 }
+{
+  // The broad phase visits only pairs a check can measure: never two of one role or of one owner.
+  const comb=(id,x,y)=>({kind:"graphic",id,layer:"Silk",width:.1,points:Array.from({length:11},(_,k)=>[x+k*.2,y+k%2*.1])});
+  let out=run([pad("p","N",1,0),comb("a",0,.65),comb("b",0,-1.2)],base,{types:["silkToMask"]});
+  assert.deepEqual(of(out,"silkToMask").map(v=>v.id),["a"]);
+  assert.ok(out.stats.candidates>0&&out.stats.candidates<=20,"silk to mask: overlay segments against the one opening, "+out.stats.candidates);
+  const outline={id:"O",footprint:{pads:[],shapes:[{kind:"path",points:Array.from({length:11},(_,k)=>[k*.2,k%2*.1]),width:.1,style:"silk"}]}};
+  out=run([{kind:"part",id:"U1",ref:"U1",def:"O",x:0,y:0,angle:0},{kind:"part",id:"U2",ref:"U2",def:"O",x:0,y:5,angle:0}],base,{defs:new Map([["O",outline]]),types:["silkToSilk"]});
+  assert.equal(out.stats.candidates,0,"silk to silk: no pair within one part's overlay");
+  const edge=withRules(c=>{c.list.push(rule("boardOutlineClearance","Edge",{gap:.3}));});
+  out=run([track("t","A",[[1,.2],[3,.2]]),track("u","B",[[1,.5],[3,.5]])],edge,{types:["boardOutlineClearance"]},{outline:[[0,0],[10,0],[10,10],[0,10]]});
+  assert.deepEqual(of(out,"boardOutlineClearance").map(v=>v.id),["t"]);
+  assert.ok(out.stats.candidates>0&&out.stats.candidates<=8,"board edge: copper against the outline's four edges, "+out.stats.candidates);
+  const holes=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"track-hole":.4};});
+  out=run([via("v","A",0,0),track("w","B",[[-1,.45],[1,.45]]),track("x","C",[[-1,.75],[1,.75]])],holes,{types:["clearance"]});
+  assert.deepEqual(of(out,"clearance").filter(v=>v.what==="Hole clearance").map(v=>v.otherId),["w"]);
+}
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.
 const pairRules=(f=()=>{})=>withRules(c=>{
