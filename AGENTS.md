@@ -2,6 +2,15 @@
 
 Read [HANDOFF.md](HANDOFF.md) for the code conventions, the startup budget and the verification commands.
 
+## Feature freeze until 0.9.0
+
+From 2026-12-13 until 0.9.0 is cut, `main` takes fixes, polish, tests, performance and memory work, and refactor steps. 0.9.0 is the release where the refactor lands; 0.8.x builds keep shipping until then.
+
+- **Do not start new features.** That means no new commands, panels, file formats, MCP tools or roadmap items that have not started.
+- **One exception:** a rework of an existing feature that future-proofs the product, such as moving it onto one owner or one schema. Say in the pull request why it qualifies.
+- **Polish what you touch.** A change leaves its files smaller or clearer than it found them: no duplicated helpers, parallel code paths, unused options or filler.
+- **If you are unsure whether something is a feature, ask the owner before writing it.**
+
 ## Code & modularity
 
 - **Query the existing owner; never re-list or re-derive.** Before writing any table, geometry/layer helper, or index, search the codebase for the module that already owns it (`WaffleQueryFields`, `WaffleResolvedLand`, `WaffleViaStack`, `WafflePCBAppearance`, `WaffleSignals`, `WaffleSpatial`, etc.) and read its actual return shape before calling it.
