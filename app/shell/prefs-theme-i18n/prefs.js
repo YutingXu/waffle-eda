@@ -8,6 +8,7 @@
 //   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."
 //   WafflePrefs.exportJSON() / importJSON(text)   WafflePrefs.reset(keys?)
 //   WafflePrefs.registerPage({id, title, order, keywords, render(container, api)})
+//     render may return a cleanup, run when its body is discarded; a search renders into a detached one
 //   WafflePrefs.open(pageId?)               WafflePrefs.openStartPage()
 //
 // Storage: one versioned object in localStorage ("atrium.prefs"):
@@ -232,6 +233,7 @@ globalThis.WafflePrefs = (() => {
     energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};
   const childPages = id => pages.filter(p => parents[p.id] === id);
   const catalog = () => pages.filter(p => !Object.hasOwn(parents, p.id));
+  const titleText = p => (p.title + " " + p.keywords).toLowerCase();
   const sections = [
     ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan", toolbars:"select"}],
     ["Design", {schematic:"schematic", pcb:"board", routing:"route", checks:"select", insights:"chip", library:"book"}],
@@ -595,6 +597,7 @@ globalThis.WafflePrefs = (() => {
     const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
     WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, defaultAction:false});
+    d.addEventListener("close", () => discard(main.querySelector(".prf-page-body"))); // the next open builds it again
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); event.stopPropagation(); close();
@@ -640,7 +643,18 @@ globalThis.WafflePrefs = (() => {
     }
     ui.controls?.enhance(container);
   }
-  function refreshSections(body, page) {
+  const cleanups = new WeakMap();
+  function mount(part, into) {
+    try { cleanups.set(into, part.render(into, api)); }
+    catch (e) { into.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
+  }
+  function discard(body) {
+    if (body) for (const node of [body, ...body.querySelectorAll(":scope > [data-prf-section]")]) {
+      const stop = cleanups.get(node); cleanups.delete(node);
+      try { if (typeof stop === "function") stop(); } catch (e) { globalThis.console?.warn?.(e); }
+    }
+  }
+  function refreshSections(body, page, prepare = true) {
     const children = childPages(page.id);
     const mounted = new Map([...body.children].filter(node => node.dataset.prfSection).map(node => [node.dataset.prfSection,node]));
     const sections = children.map(child => {
@@ -648,33 +662,34 @@ globalThis.WafflePrefs = (() => {
       if (existing) { mounted.delete(child.id); return existing; }
       const section = el("div", "prf-page-section");
       section.dataset.prfSection = child.id;
-      section.dataset.search = (child.title + " " + child.keywords).toLowerCase();
+      section.dataset.search = titleText(child);
       section.setAttribute("role", "group");
       section.setAttribute("aria-label", child.title);
       section.tabIndex = -1;
-      try { child.render(section, api); }
-      catch (e) { section.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
-      prepareFields(section);
+      mount(child, section);
+      if (prepare) prepareFields(section);
       return section;
     });
-    for (const obsolete of mounted.values()) obsolete.remove();
+    for (const obsolete of mounted.values()) { discard(obsolete); obsolete.remove(); }
     // Late modules can add sections without detaching any previously rendered editor.
-    let next = body.lastElementChild;
+    let next = body.querySelector(":scope > .prf-page-footer");
     for (const section of sections.reverse()) {
       if (!section.parentNode) body.insertBefore(section,next);
       next = section;
     }
   }
+  // A search renders each page its title does not match on every keystroke: rows read state outside
+  // preferences. Only the shown page gets its title, field controls and footer (finish).
   function pageBody(p) {
-    const c = el("div", "prf-page-body"), head = el("div", "prf-content-head");
-    head.append(el("h3", "prf-page-title", p.title)); c.append(head);
-    try { p.render(c, api); }
-    catch (e) { c.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
-    prepareFields(c);
-    const footer = el("div", "prf-page-footer");
-    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet")); c.append(footer);
-    refreshSections(c,p);
+    const c = el("div", "prf-page-body");
+    mount(p, c); refreshSections(c, p, false);
     return c;
+  }
+  function finish(c, p) {
+    const head = el("div", "prf-content-head"), footer = el("div", "prf-page-footer");
+    head.append(el("h3", "prf-page-title", p.title));
+    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet"));
+    c.prepend(head); c.append(footer); prepareFields(c);
   }
   function pageNavigation(list, shown) {
     const remaining = new Map(shown.map(({p}) => [p.id, p]));
@@ -699,16 +714,15 @@ globalThis.WafflePrefs = (() => {
       addGroup(title, entries);
     }
   }
-  // Only a row search needs to build pages other than the selected one.
   function render(refresh = false, fade = false) {
     const q = ui.search.value.trim().toLowerCase(), list = ui.list, main = ui.main;
-    const navFocused = list.contains(doc.activeElement), shown = [];
+    const navFocused = list.contains(doc.activeElement), shown = [], old = main.querySelector(".prf-page-body"), built = [];
     for (const p of catalog()) {
-      const titleMatch = !q || (p.title + " " + p.keywords).toLowerCase().includes(q);
-      let c = refresh && main.dataset.shown === p.id ? main.querySelector(".prf-page-body") : null;
-      if (c) refreshSections(c,p);
+      const titleMatch = !q || titleText(p).includes(q);
+      let c = refresh && main.dataset.shown === p.id ? old : null;
+      if (c) refreshSections(c, p);
       if (!titleMatch) {
-        c ||= pageBody(p);
+        if (!c) built.push(c = pageBody(p));
         if (![...c.querySelectorAll("[data-search]")].some(n => n.dataset.search.includes(q))) continue;
       }
       shown.push({p, c, titleMatch});
@@ -724,13 +738,16 @@ globalThis.WafflePrefs = (() => {
     ui.jump.disabled = !shown.length;
     if (navFocused) list.querySelector('[aria-current="page"]')?.focus();
     const page = shown.find(x => x.p.id === current);
+    // The shown page keeps the body it matched in; the others are released.
+    const body = page && (page.c || pageBody(page.p));
+    for (const c of [old, ...built]) if (c !== body) discard(c);
     if (!page) {
       main.removeAttribute("aria-label"); delete main.dataset.shown;
       const empty = el("div", "ui-empty"); empty.append(el("p", null, "No preferences match “" + ui.search.value + "”."));
       main.replaceChildren(empty); return;
     }
-    const body = page.c || pageBody(page.p);
     if (body.parentNode !== main) {
+      finish(body, page.p);
       main.setAttribute("aria-label", page.p.title);
       if (main.dataset.shown !== page.p.id) {
         main.dataset.shown = page.p.id; main.scrollTop = 0;
