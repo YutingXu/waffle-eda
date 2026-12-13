@@ -1115,7 +1115,8 @@ globalThis.WaffleDRCOnline = (() => {
       : rulesApi.compiled(doc, {rules: rawRules, defs, project});
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
     const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
-    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, orderedTypes.includes("sameNetClearance") ? {padSlots: true} : undefined) : undefined;
+    const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
     const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
 
