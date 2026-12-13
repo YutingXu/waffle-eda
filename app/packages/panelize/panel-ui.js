@@ -20,7 +20,7 @@ globalThis.WafflePanelUI = (() => {
   const fmt = v => String(r4(v));
   const SVGNS = "http://www.w3.org/2000/svg";
   let H = null;                      // the navigation host (WaffleNavHost)
-  const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, Gsig: "", settle: null, raf: 0, inspector: null};
+  const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, Gsig: "", check: null, settle: null, raf: 0, inspector: null};
 
   function ensureCss() {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/panelize/panel.css"]')) return;
@@ -118,6 +118,15 @@ globalThis.WafflePanelUI = (() => {
     try { G = PN().layout(p, panel ? {...doc, panel} : doc, new Map((p.library || []).map(d => [d.id, d]))); } catch { G = null; }
     if (!panel) { state.G = G; state.Gsig = sig; }
     return G;
+  }
+  // The panel check, kept for the panel parameters, the project revision (board, library and rule
+  // edits) and the fab profiles (stored outside the project); the dialog and the inspector share it.
+  function checkOf(project, doc) {
+    const rev = H?.revision?.();
+    if (rev == null) return PN().check(project, doc);
+    const sig = JSON.stringify(doc.panel) + "|" + rev + "|" + doc.id + "|" + JSON.stringify(globalThis.WaffleFabProfiles?.userProfiles?.() ?? null);
+    if (state.check?.project !== project || state.check.sig !== sig) state.check = {project, sig, result: PN().check(project, doc)};
+    return state.check.result;
   }
 
   // ------------------------------------------------------------------ canvas: handles and hit tests
@@ -660,7 +669,7 @@ globalThis.WafflePanelUI = (() => {
           thvSub.hidden = !(q.thieving || PN().THIEVING).enabled;
           cellBox.replaceChildren(...cellEditor(dd, () => { refresh(); refreshInspector(); }, tDoc()));
           try {
-            const r = PN().check(host.project(), dd);
+            const r = checkOf(host.project(), dd);
             const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
             summary.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " +
               (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs, " + r.bites + " mouse bites");
@@ -777,7 +786,7 @@ globalThis.WafflePanelUI = (() => {
     const doc = host.doc(), ui = host.ui;
     node.append(el("h2", doc.name));
     try {
-      const r = PN().check(host.project(), doc), P = PN().normalize(doc.panel), names = [...new Set((layoutOf(doc)?.instances || []).map(i => i.board.name))];
+      const r = checkOf(host.project(), doc), P = PN().normalize(doc.panel), names = [...new Set((layoutOf(doc)?.instances || []).map(i => i.board.name))];
       const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
       const s = ui?.section ? ui.section(node, "Panel") : node;
       const line = (label, value) => ui?.row ? ui.row(s, label, value) : s.append(el("p", label + ": " + value));
