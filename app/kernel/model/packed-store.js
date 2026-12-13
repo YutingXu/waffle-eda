@@ -34,7 +34,9 @@
 // Revisions. A read that changes a row or a table is one revision. The log holds (revision, slot, op) for
 // each row written since floor; changesSince(r) folds it into added, changed and removed slots (a slot
 // freed and taken again after r is in removed and in added: apply removed first). The log is halved when
-// it outgrows the rows; a revision before its floor answers null (take a snapshot).
+// it outgrows the rows; a revision before its floor answers null (take a snapshot). A read is all or
+// nothing: when an owner throws partway, the store is discarded (its changesSince, delta and snapshot
+// answer null) and the next read builds a new one whose revisions follow the old one's.
 //
 // Coordinates share one pool. A row whose point count changes takes a new span at the end and leaves its
 // old one as garbage. When the pool is full and garbage is at least half of what it holds, the live spans
@@ -67,9 +69,9 @@ globalThis.WafflePackedStore = (() => {
     return lo * stride;
   }
 
-  function create(project, doc) {
+  function create(project, doc, revision) {
     const s = {project, doc, v: null, bounds: null, defs: new Map(), rows: 0, count: 0, slots: new Map(), ids: [], free: [],
-      cols: null, used: 0, garbage: 0, tables: {}, revision: 0, next: 1, floor: 0, log: [], touched: false,
+      cols: null, used: 0, garbage: 0, tables: {}, revision, next: revision + 1, floor: revision, log: [], touched: false, dead: false,
       counts: {rebuilds: 0, derived: 0, moved: 0}};
     for (const name of INTERNED) s.tables[name] = {list: [""], index: new Map([["", 0]]), at: [0]};
     resize(s, 256);
@@ -84,6 +86,8 @@ globalThis.WafflePackedStore = (() => {
       counts: s.counts,
       slot: id => s.slots.get(id) ?? -1,
       id: slot => s.ids[slot],
+      // Kind numbers are this store's own (the kernel has no one kind table yet): ask by name.
+      kind: slot => s.tables.kind.list[s.cols.kind[slot]],
       current: (slot, generation) => s.ids[slot] !== undefined && s.cols.generation[slot] === generation,
       changesSince: r => changesSince(s, r),
       snapshot: () => snapshot(s),
@@ -99,6 +103,9 @@ globalThis.WafflePackedStore = (() => {
     }
     s.cols = cols;
   }
+  // Tables only grow: a receiver holds them by position and a delta sends only their new tail, so
+  // dropping a string would renumber rows a receiver already holds. A store is rebuilt from nothing
+  // only with its document; until then a table holds every distinct value the board has had.
   function intern(s, name, value) {
     const t = s.tables[name];
     let k = t.index.get(value);
@@ -240,10 +247,11 @@ globalThis.WafflePackedStore = (() => {
     const v = U.documentVersions(doc, project, true);
     if (!v) return null;
     let s = stores.get(doc);
-    if (s?.project !== project) stores.set(doc, s = create(project, doc));
+    if (!s || s.dead || s.project !== project) stores.set(doc, s = create(project, doc, s ? s.revision + 1 : 0));
     const was = s.v;
     s.next = s.revision + 1; s.touched = false;
-    if (!refresh(s, U, was, v)) return null;
+    try { if (!refresh(s, U, was, v)) return null; }
+    catch (error) { s.dead = true; throw error; }
     s.v = v;
     if (s.touched) s.revision = s.next;
     // The first build is where followers start: it has no changes to report.
@@ -253,7 +261,7 @@ globalThis.WafflePackedStore = (() => {
   }
 
   function changesSince(s, r) {
-    if (!(r >= s.floor && r <= s.revision)) return null;
+    if (s.dead || !(r >= s.floor && r <= s.revision)) return null;
     const state = new Map(), removed = [], added = [], changed = [], L = s.log;
     for (let k = firstAfter(L, 3, r); k < L.length; k += 3) {
       const slot = L[k + 1], op = L[k + 2];
@@ -290,6 +298,7 @@ globalThis.WafflePackedStore = (() => {
   }));
   // Every slot below rows, free ones included (kind 0), with its id.
   function snapshot(s) {
+    if (s.dead) return null;
     const {columns, transfer} = pack(s, Array.from({length: s.rows}, (_, slot) => slot));
     return {message: {revision: s.revision, rows: s.rows, ids: s.ids.slice(0, s.rows), tables: tables(s, -1), columns}, transfer};
   }

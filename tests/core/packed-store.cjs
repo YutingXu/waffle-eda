@@ -259,6 +259,27 @@ function churn() {
   U.reset();
 }
 
+// An owner that throws partway through a read: nothing of that read shows. The store is discarded (it
+// answers null), the next read builds a new one, and a receiver of the old one starts again from it.
+function discarded() {
+  const {project, board: doc} = demo();
+  U.reset(); U.touch(project); U.sync(project);
+  const store = S.read(project, doc), at = store.revision;
+  const [first, bad] = doc.items.filter(i => i.kind === "via");
+  first.x += .1; bad.x += .1;
+  U.record(project, {doc, items: [first, bad]});
+  globalThis.WafflePCBAppearance = {...PCB, boardLayer: item => { if (item === bad) throw Error("an owner failed"); return PCB.boardLayer(item); }};
+  try { assert.throws(() => S.read(project, doc), /an owner failed/, "the owner's error reaches the reader"); }
+  finally { globalThis.WafflePCBAppearance = PCB; }
+  assert.equal(store.revision, at, "the failed read made no revision");
+  for (const [name, answer] of [["changesSince", store.changesSince(at)], ["delta", store.delta(at)], ["snapshot", store.snapshot()]])
+    assert.equal(answer, null, "a discarded store answers null to " + name);
+  const next = S.read(project, doc);
+  assert.ok(next && next !== store && next.revision > at, "the next read builds a new store after the old one's revisions");
+  equivalent(next, project, doc, "demo, after a failed read");
+  U.reset();
+}
+
 // Bytes held per item: the store, and what it is meant to replace (measured on the same board, each built
 // through its owner's API). Heap after gc plus array buffers; each copy is held until all are measured, so
 // none is credited with another's collection.
@@ -304,6 +325,7 @@ async function released() {
   }
   for (const [label, open] of boards) run(open(), label);
   churn();
+  discarded();
   for (const [label, open] of [["dense board", dense], ...boards.slice(1)]) {
     const bytes = measure(open(), label);
     // The copies the store is to replace: the two workers (DRC, refill) each hold a mirror.
