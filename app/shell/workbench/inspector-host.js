@@ -174,7 +174,14 @@ globalThis.WaffleInspectorHost = (() => {
       else if (whole && form.mark?.parentNode === panel) form.nodes = nodes;
       else forget(form);
     }
-    function dropForms() { forms.clear(); formShown = null; overviewAside = null; stamp = null; selectionBuilt = null; }
+    // The project changed: nothing built for the last one is reused. A hidden Properties panel is emptied
+    // as well, as it is not rebuilt until it shows, and its forms hold the last project's objects (a closed
+    // project would stay alive until then). A shown panel is rebuilt by the next inspect().
+    function dropForms() {
+      forms.clear(); formShown = null; overviewAside = null; stamp = null; selectionBuilt = null;
+      const panel = $("inspector");
+      if (panel?.firstChild && !panel.getClientRects().length) retire(panel);
+    }
 
     const SELECTION_OWN = 2;
     function changedKeys(a, b) {
@@ -361,7 +368,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (restriction && document.activeElement === document.body) panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll: true});
     }
 
-    function inspectBody(panel) {
+    function retire(panel) {
       // A disclosure set aside with the overview or a built form (setAside) keeps its toggle handler, so it
       // opens and fills again when it returns; every other one is retired and releases its handler.
       const held = overviewAside ? [...overviewAside.nodes] : [];
@@ -372,6 +379,9 @@ globalThis.WaffleInspectorHost = (() => {
         if (!held.some(node => node.contains(details))) details.ontoggle = null;
       }
       panel.replaceChildren();
+    }
+    function inspectBody(panel) {
+      retire(panel);
       const A = G.Waffle, U = h.unitsUtil, navHost = h.navHost();
       let item = h.active(), last = null;
       const d = h.doc(), defs = h.defs(), project = h.project();
