@@ -485,4 +485,65 @@ function rAt(p, x, y, angle = 0) {
   assert.match(WE.place(sch, "split-wire", [5.08, 0], .1).message, /bare crossing/, "a bare crossing still refuses");
 }
 
+// ============================================================================
+// 5. #239: a wire passing over a pin end, power port, port, off-sheet connector or sheet entry is joined to
+//    it, and gets an automatic junction there (placed and pruned by the one rule). Nets never change.
+// ============================================================================
+{
+  const g = 2.54, ES = WaffleEditSelection, SO = WaffleSchObjects;
+  const nets = (sch, defs) => { const c = A.connectivity(sch, defs); return JSON.stringify([[...c.byPin].sort(), [...c.byWire].sort()]); };
+  const dots = sch => sch.items.filter(i => i.kind === "junction");
+  // A vertical wire through the point, and something whose terminal sits there.
+  const cases = [
+    ["a pin end", p => { const part = rAt(p, 20 * g, 20 * g), at = A.pins(part, R_DEF, "schematic")[0].at; return {items: [part], at}; }],
+    ["a power port", () => ({items: [{id: A.id(), kind: "power", x: 10 * g, y: 10 * g, text: "VCC", style: "bar", direction: 0}], at: [10 * g, 10 * g]})],
+    ["a port", () => ({items: [{id: A.id(), kind: "port", x: 10 * g, y: 10 * g, text: "IN", io: "input"}], at: [10 * g, 10 * g]})],
+    ["an off-sheet connector", () => ({items: [{id: A.id(), kind: "offsheet", x: 10 * g, y: 10 * g, text: "OUT"}], at: [10 * g, 10 * g]})],
+    ["a sheet entry", () => { const s = SO.make("sheetsymbol", [10 * g, 8 * g], {w: 6 * g, h: 6 * g, name: "Sub", entries: [{id: A.id(), name: "A", side: "left", offset: 2 * g, io: "input"}]}); return {items: [s], at: SO.entryPoint(s, s.entries[0])}; }]
+  ];
+  for (const [name, make] of cases) {
+    const {p, sch, defs} = makeSheet("PassOver");
+    const {items, at} = make(p);
+    const w = wire([at[0], at[1] - 3 * g], [at[0], at[1] + 3 * g]);
+    sch.items.push(...items, w);
+    const before = nets(sch, defs);
+    const [dot] = WE.finish(sch, defs, [w]);
+    assert.deepEqual([dot?.kind, dot?.auto, !!dot && A.same([dot.x, dot.y], at)], ["junction", true, true], "a wire over " + name + " gets an automatic junction");
+    assert.equal(nets(sch, defs), before, name + ": the dot changes no net");
+    assert.deepEqual(WE.finish(sch, defs, [w]), [], name + ": finishing the wire again changes nothing");
+    // The wire moved off the terminal: the dot goes, as it would not be placed.
+    const snap = WE.wireSnapshot(sch, defs, [w]);
+    w.points = w.points.map(([x, y]) => [x + g, y]);
+    const moved = nets(sch, defs);
+    WE.finish(sch, defs, [w], {beforePolys: snap});
+    assert.deepEqual([dots(sch).length, nets(sch, defs)], [0, moved], name + ": moving the wire away prunes the dot and changes no net");
+  }
+  {
+    // A net label names the wire under it: no dot.
+    const w = wire([0, -3 * g], [0, 3 * g]), {sch, defs} = makeSheet("PassLabel", [{id: A.id(), kind: "netlabel", x: 0, y: 0, text: "N1"}, w]);
+    assert.deepEqual(WE.finish(sch, defs, [w]), [], "a wire over a net label gets no dot");
+  }
+  {
+    // A wire that ends on the pin gets no dot; the library is needed for pins (without it there is none).
+    const {p, sch, defs} = makeSheet("PinEnd"), part = rAt(p, 20 * g, 20 * g), at = A.pins(part, R_DEF, "schematic")[0].at;
+    const end = wire(at, [at[0] - 3 * g, at[1]]), over = wire([at[0], at[1] - 3 * g], [at[0], at[1] + 3 * g]);
+    sch.items.push(part, end);
+    assert.deepEqual(WE.finish(sch, defs, [end]), [], "a wire ending on a pin gets no dot");
+    A.takeItems(sch, new Set([end.id])); sch.items.push(over);
+    assert.deepEqual(WE.autoJunctions(sch, [over], {force: true}), [], "without the library a pin does not count");
+    assert.equal(WE.autoJunctions(sch, [over], {force: true, defs}).length, 1, "with it, the wire over the pin gets its dot");
+  }
+  {
+    // Moving parts (no wire) so that a pin lands on a wire's interior gives that pin its dot; nets as connectivity says.
+    const {p, sch, defs} = makeSheet("PinMove"), a = rAt(p, 20 * g, 20 * g), b = rAt(p, 40 * g, 20 * g), at = A.pins(a, R_DEF, "schematic")[0].at;
+    const w = wire([at[0] + 2 * g, at[1] - 3 * g], [at[0] + 2 * g, at[1] + 3 * g]);
+    sch.items.push(a, b, w);
+    const t = ES.translation(sch, defs, [a, b]), snap = WE.wireSnapshot(sch, defs, t.affected);
+    t.apply(2 * g, 0); t.finish();
+    const after = nets(sch, defs), out = WE.finish(sch, defs, t.affected, {beforePolys: snap});
+    assert.deepEqual(out.filter(i => i.kind === "junction").map(j => [A.same([j.x, j.y], [at[0] + 2 * g, at[1]]), j.auto]), [[true, true]], "the moved pin on the wire gets a dot");
+    assert.equal(nets(sch, defs), after, "and no net changes");
+  }
+}
+
 console.log("PASS wire-finish-unification: collinear crossings, delete pruning, and all secondary schematic finish paths");
