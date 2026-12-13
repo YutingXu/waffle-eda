@@ -8,10 +8,12 @@ globalThis.WaffleECOFindings = (() => {
     const out = [];
     if (!plan.changes.length) return out;
     const sheets = p.documents.filter(d => d.kind === "schematic"), bySheet = new Map(sheets.map(s => [s.id, s]));
-    const item = (sheet, id) => {
-      if (!sheet) return;
-      const index = positions?.(sheet);
-      return index ? sheet.items[index.get(id)] : sheet.items.find(row => row.id === id);
+    // Item by id: the caller's position index, else one built per document for this call.
+    const indexes = new Map(), item = (doc, id) => {
+      if (!doc) return;
+      let index = indexes.get(doc);
+      if (!index) indexes.set(doc, index = positions?.(doc) || new Map(doc.items.map((row, k) => [row.id, k])));
+      return doc.items[index.get(id)];
     };
     // Components not on the board yet: one finding per sheet (their pads and nets come with them), not
     // one per component, pad and net. Nets the board lacks: one finding per board.
