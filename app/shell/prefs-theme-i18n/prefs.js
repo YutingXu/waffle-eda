@@ -158,20 +158,21 @@ globalThis.WafflePrefs = (() => {
     if (data.appearance && globalThis.WaffleTheme?.importJSON) try { WaffleTheme.importJSON(JSON.stringify(data.appearance)); } catch { skipped.push("appearance"); }
     return {skipped, held};
   }
-  // Defaults for a sheet the user adds (editor Add schematic sheet / Add PCB layout).
-  function sheetDefaults(doc) {
+  // Defaults for a sheet the user adds (editor Add schematic sheet / Add PCB layout) or a template
+  // builds; `prefs` is a changed() snapshot (WaffleTemplates ctx.prefs), else the live preferences.
+  function sheetDefaults(doc, prefs = values) {
     if (!doc) return doc;
-    if (doc.kind === "pcb") { if (values["pcb.grid"]) doc.grid = values["pcb.grid"]; return doc; }
-    if (values["schematic.grid"]) doc.grid = values["schematic.grid"];
-    if (values["schematic.visibleGrid"] > 0) doc.visibleGrid = values["schematic.visibleGrid"];
-    if (values["schematic.visibleGridStyle"] === "dots") doc.visibleGridStyle = "dots";
-    if (values["schematic.electricalGrid"]) doc.electricalGrid = values["schematic.electricalGrid"];
-    if (values["schematic.electricalGridOn"] === false) doc.electricalGridOn = false;
+    if (doc.kind === "pcb") { if (prefs["pcb.grid"]) doc.grid = prefs["pcb.grid"]; return doc; }
+    if (prefs["schematic.grid"]) doc.grid = prefs["schematic.grid"];
+    if (prefs["schematic.visibleGrid"] > 0) doc.visibleGrid = prefs["schematic.visibleGrid"];
+    if (prefs["schematic.visibleGridStyle"] === "dots") doc.visibleGridStyle = "dots";
+    if (prefs["schematic.electricalGrid"]) doc.electricalGrid = prefs["schematic.electricalGrid"];
+    if (prefs["schematic.electricalGridOn"] === false) doc.electricalGridOn = false;
     const s = {};
-    if (values["schematic.sheetSize"]) s.size = values["schematic.sheetSize"];
-    if (values["schematic.orientation"] === "portrait") s.orientation = "portrait";
-    if (values["schematic.titleBlock"]) s.titleBlock = values["schematic.titleBlock"];
-    if (values["schematic.hopOvers"] && doc.kind === "schematic") doc.hopOvers = true;
+    if (prefs["schematic.sheetSize"]) s.size = prefs["schematic.sheetSize"];
+    if (prefs["schematic.orientation"] === "portrait") s.orientation = "portrait";
+    if (prefs["schematic.titleBlock"]) s.titleBlock = prefs["schematic.titleBlock"];
+    if (prefs["schematic.hopOvers"] && doc.kind === "schematic") doc.hopOvers = true;
     if (Object.keys(s).length) doc.sheet = {...(doc.sheet || {}), ...s};
     return doc;
   }
@@ -199,10 +200,10 @@ globalThis.WafflePrefs = (() => {
   const READERS = Object.freeze({
     "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
     "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": [RP], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
-    "schematic.grid": [RP, "packages/editor-tools/templates.js"], "schematic.visibleGrid": [RP], "schematic.visibleGridStyle": [RP], "schematic.electricalGrid": [RP], "schematic.electricalGridOn": [RP], "schematic.autoJunctions": [RP, "packages/schematic-authoring/wire-edit.js"], "schematic.autoSplitWire": ["packages/schematic-authoring/wire-edit.js"], "schematic.hopOvers": [RP, "shell/workbench/editor.js"], "schematic.convertSpecialStrings": ["packages/schematic-authoring/sch-appearance.js"],
-    "schematic.sheetSize": [RP, "packages/editor-tools/templates.js"], "schematic.orientation": [RP, "packages/editor-tools/templates.js"], "schematic.titleBlock": [RP, "packages/editor-tools/templates.js"],
+    "schematic.grid": [RP], "schematic.visibleGrid": [RP], "schematic.visibleGridStyle": [RP], "schematic.electricalGrid": [RP], "schematic.electricalGridOn": [RP], "schematic.autoJunctions": [RP, "packages/schematic-authoring/wire-edit.js"], "schematic.autoSplitWire": ["packages/schematic-authoring/wire-edit.js"], "schematic.hopOvers": [RP, "shell/workbench/editor.js"], "schematic.convertSpecialStrings": ["packages/schematic-authoring/sch-appearance.js"],
+    "schematic.sheetSize": [RP], "schematic.orientation": [RP], "schematic.titleBlock": [RP],
     "schematic.afterUpdatePcb": ["packages/eco-netlist/eco.js"], "schematic.singleNegation": ["packages/schematic-authoring/sch-appearance.js"],
-    "pcb.grid": [RP, "packages/editor-tools/templates.js"], "pcb.snapGrid": [RP], "pcb.snapObjects": [RP, "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": [RP],
+    "pcb.grid": [RP], "pcb.snapGrid": [RP], "pcb.snapObjects": [RP, "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": [RP],
     "pcb.rerouteOnDrag": ["shell/workbench/editor.js"], "pcb.smartGuides": ["shell/workbench/editor.js"], "pcb.hud": ["shell/workbench/editor.js"], "pcb.showRatsnest": ["shell/workbench/editor.js"], "pcb.designatorsFollow": ["shell/workbench/editor.js"],
     "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],
     "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],

@@ -42,20 +42,8 @@ globalThis.WaffleTemplates = (() => {
     const pref = k => ctx.prefs?.[k];
     if (pref("general.units") === "mil") p.units = "mil";
     const [sch, pcb] = p.documents;
-    if (pref("schematic.grid") > 0) sch.grid = pref("schematic.grid");
-    if (pref("schematic.visibleGrid") > 0) sch.visibleGrid = pref("schematic.visibleGrid");
-    if (pref("schematic.visibleGridStyle") === "dots") sch.visibleGridStyle = "dots";
-    if (pref("schematic.electricalGrid") > 0) sch.electricalGrid = pref("schematic.electricalGrid");
-    if (pref("schematic.electricalGridOn") === false) sch.electricalGridOn = false;
-    if (pref("schematic.hopOvers")) sch.hopOvers = true;
-    if (pref("pcb.grid") > 0) pcb.grid = pref("pcb.grid");
-    const size = pref("schematic.sheetSize"), block = pref("schematic.titleBlock"), orient = pref("schematic.orientation");
-    if (size || block || orient) {
-      sch.sheet = {};
-      if (size) sch.sheet.size = size;
-      if (orient === "portrait") sch.sheet.orientation = "portrait";
-      if (block) sch.sheet.titleBlock = block;
-    }
+    // The new-sheet preferences, mapped by their owner (WafflePrefs, loaded by every caller that passes prefs).
+    if (ctx.prefs) for (const d of [sch, pcb]) globalThis.WafflePrefs?.sheetDefaults(d, ctx.prefs);
     if (ctx.starter) for (const d of ctx.starter) if (!p.library.some(x => x.id === d.id)) p.library.push(d);
     return {project: p, sch, pcb};
   }
