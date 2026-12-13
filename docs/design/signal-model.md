@@ -797,8 +797,8 @@ Where the code differs from the sections above:
   grounds and other signals' seeds.
 - **MCP** `signals` lives in `signals-panel.js` (`headless`), beside the panel's actions.
 
-Not done yet (C7 remainder): the rules editor's Net Classes / Differential Pairs panes still edit the
-legacy keys (their writes are folded back by reconcile); the Constraint Manager keeps its Net Classes /
+The rules editor's Net Classes / Differential Pairs panes are gone: its "Signals and Tags" pane shows the
+model's view and sends edits to the Signals panel. Not done yet (C7 remainder): the Constraint Manager keeps its Net Classes /
 Differential Pairs / xSignals tabs (reading the model's views); the Nets panel's Class column shows tag
 names through `AtriumRules.netClasses()`; no board context-menu entries or route-bar "declare" offer; no
 CMC pin-map suggestion. Pending from the impedance branch: odd-mode pair delay in length tuning,
