@@ -9,6 +9,7 @@
 // flag (0 = text, 1 = binary pin). Rules6 uses a 6-byte head (u16 kind + 4-byte
 // length) and rejects an empty payload. Text is Windows-1252 with %UTF8% fields
 // for characters outside that code page. CFB remains the outer container.
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../geometry-graphics/geometry.js");
 globalThis.WaffleAltiumRecords = (() => {
   const MIL = 0.0254, DXP = 0.254, TICK = 0.00000254; // 127/50 nm per tick
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder(), utf8Enc = new TextEncoder();
@@ -300,21 +301,15 @@ globalThis.WaffleAltiumRecords = (() => {
 
   // ---------------------------------------------------------------- IDs & GUIDs
   function uniqueId(key) {
-    const k = String(key ?? "");
-    let h1 = 2166136261, h2 = 5381;
-    for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
-    let s = "", x = (h1 >>> 0) * 4294967296 + (h2 >>> 0);
+    const [a, b] = WaffleGeometry.fnvDjb2(String(key ?? ""));
+    let s = "", x = a * 4294967296 + b;
     for (let i = 0; i < 8; i++) { s += String.fromCharCode(65 + (x % 26)); x = Math.floor(x / 26); }
     return s;
   }
   // Deterministic 36-char RFC 4122-shaped GUID ({XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}) for Delphi StringToGUID.
   function guid(key) {
-    const hex = seed => {
-      let h = seed >>> 0;
-      const k = String(key ?? "");
-      for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619) >>> 0;
-      return h.toString(16).toUpperCase().padStart(8, "0");
-    };
+    const k = String(key ?? "");
+    const hex = seed => WaffleGeometry.fnv1a(k, seed).toString(16).toUpperCase().padStart(8, "0");
     const a = hex(2166136261), b = hex(2654435761), c = hex(374761393), d = hex(668265263);
     return "{" + a + "-" + b.slice(0, 4) + "-" + b.slice(4) + "-" + c.slice(0, 4) + "-" + c.slice(4) + d + "}";
   }
@@ -437,9 +432,10 @@ globalThis.WaffleAltiumRecords = (() => {
   // island floats outside the custom polygon outline.
   function inscribedPadSize(poly, w, h, drill) {
     let inside = false, minDist = Infinity;
+    const {crosses} = WaffleGeometry;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const [x1, y1] = poly[j], [x2, y2] = poly[i];
-      if ((y1 > 0) !== (y2 > 0) && 0 < (x2 - x1) * (0 - y1) / (y2 - y1) + x1) inside = !inside;
+      if (crosses(0, 0, x1, y1, x2, y2)) inside = !inside;
       const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
       const t = l2 > 0 ? Math.max(0, Math.min(1, (-x1 * dx - y1 * dy) / l2)) : 0;
       minDist = Math.min(minDist, Math.hypot(x1 + t * dx, y1 + t * dy));

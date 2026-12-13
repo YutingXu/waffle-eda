@@ -14,6 +14,7 @@
 // Everything works on typed arrays: a 2000 x 2000 image needs the field and a
 // one-byte mask and visited flag per pixel (about 12 MB) and no per-pixel
 // objects. Output rings are arrays of [x, y] in pixel units with Y down.
+if (!globalThis.WaffleGeometry && typeof require === "function") require("./geometry.js");
 globalThis.WaffleVectorize = (() => {
   const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 
@@ -199,23 +200,7 @@ globalThis.WaffleVectorize = (() => {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) s += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
     return s / 2;
   }
-  function contains(ring, x, y) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[i], b = ring[j];
-      if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-    }
-    return inside;
-  }
-  function containsFlat(p, x, y) {
-    let inside = false;
-    const n = p.length >> 1;
-    for (let i = 0, j = n - 1; i < n; j = i++) {
-      const ax = p[2 * i], ay = p[2 * i + 1], bx = p[2 * j], by = p[2 * j + 1];
-      if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
-    }
-    return inside;
-  }
+  const contains = (ring, x, y) => WaffleGeometry.inRingAt(x, y, ring);
   function boundsFlat(p) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < p.length; i += 2) {
@@ -237,7 +222,7 @@ globalThis.WaffleVectorize = (() => {
       for (const o of outers) {
         const b = o.box;
         if (b[0] > hb[0] || b[1] > hb[1] || b[2] < hb[2] || b[3] < hb[3] || o.area < -hole.area) continue;
-        if (containsFlat(o.ring, x, y)) { o.holes.push(hole); break; }
+        if (WaffleGeometry.inFlatRing(x, y, o.ring)) { o.holes.push(hole); break; }
       }
     }
     outers.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
