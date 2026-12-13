@@ -28,6 +28,9 @@ assert.equal(opts[1].net, "GND");
 assert.deepEqual(C.candidates(board, defs, null, [1, 2]).map(o => o.kind), ["point"]);
 const partAnchor = C.candidates(board, defs, board.items[0], [10, 10])[0];
 assert.equal(partAnchor.kind, "part"); assert.equal(partAnchor.label, "R1");
+// A comment on any net tag (Waffle.isNetTag) names it, not only its kind.
+assert.deepEqual(["netlabel", "power", "port", "offsheet"].map(kind => C.candidates(p.documents[1], defs, {id: "tag-" + kind, kind, x: 0, y: 0, text: "VCC"}, [0, 0])[0].label),
+  ["Net label VCC", "Power port VCC", "Port VCC", "Off-sheet connector VCC"]);
 const t1 = C.add(p, {doc: "board-1", anchor: partAnchor, text: "Check R1 value with @alice and @bob.", author: "Carol", now: "2026-11-01T10:00:00Z", id: "c-one"});
 const t2 = C.add(p, {doc: "board-1", anchor: opts[1], text: "GND stitching looks thin", author: "Dan", now: "2026-11-01T11:00:00Z", id: "c-two"});
 const t3 = C.add(p, {doc: "sheet-1", anchor: {kind: "point", at: [3, 4]}, text: "Pull-up missing?", author: "Eve", now: "2026-11-01T09:00:00Z", id: "c-three"});

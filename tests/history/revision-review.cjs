@@ -63,6 +63,13 @@ assert.ok(R.findRows(report,"","Changed","r47",pcb.id).some(r=>r.name==="R47"));
 assert.deepEqual(R.findRows(report,"","Changed","r47",sch.id),[]);
 assert.deepEqual(R.findRows(report,"PCB","Changed","r47",pcb.id).map(r=>r.key),
   rows.filter(r=>r.name==="R47"&&r.document===pcb.id).map(r=>r.key));
+// Net tags (Waffle.isNetTag) are named by kind and net, so a GND and a VCC power port are told apart.
+{
+  const tagged=A.clone(orig),tags=[["power","GND"],["power","VCC"],["port","CLK"],["offsheet","CLK"],["netlabel","CLK"]];
+  tagged.documents[0].items.push(...tags.map(([kind,text],n)=>({id:"tag"+n,kind,x:n*10,y:90,text})));
+  assert.deepEqual(R.compare(orig,tagged).rows.filter(r=>r.status==="Added").map(r=>r.name),
+    ["Power port GND","Power port VCC","Port CLK","Off-sheet connector CLK","Net label CLK"]);
+}
 // Mix deletions, insertions, a transfer and relative order changes. Number only
 // shared positions in the owning document, retain just the displaced names.
 const ordered=A.project("Ordered"),left=ordered.documents[1];left.name="Left";

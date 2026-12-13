@@ -366,11 +366,8 @@ globalThis.WaffleLinks = (() => {
   }
 
   function netAt(project, doc, item) {
-    const named = item.net ?? (item.kind === "netlabel" ? item.text : undefined);
-    if (typeof named === "string" && named) return named;
-    if (doc.kind !== "schematic" || item.kind !== "wire") return null;
-    const defs = new Map(list(project.library).map(definition => [definition.id, definition]));
-    return G.Waffle?.connectivity?.(doc, defs).byWire.get(item.id) ?? null;
+    const nets = () => G.Waffle.connectivity(doc, new Map(list(project.library).map(definition => [definition.id, definition])));
+    return G.Waffle?.itemNet?.(doc, item, nets) || null;
   }
   function pinIdentity(pin, definitionId) {
     return pin.nativeIdOwner && pin.nativeIdOwner !== definitionId ? undefined : pin.nativeId;

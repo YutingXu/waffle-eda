@@ -108,7 +108,7 @@ globalThis.WaffleCrossProbe = (() => {
   function netOf(doc, defs, item) {
     if (!item) return "";
     if (doc.kind === "pcb") return item.net || "";
-    if (item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") {
+    if (A().isNetTag(item)) {
       const text = item.text || item.name || item.net || "";
       return globalThis.WaffleSchObjects?.isBus?.(text) ? "" : text;
     }
@@ -169,63 +169,11 @@ globalThis.WaffleCrossProbe = (() => {
     const pref = globalThis.Waffle?.preferredDocument?.(project, kind, null);
     return pref ? [pref, ...docs.filter(d => d !== pref)] : docs;
   }
-  function projectChannels(project) {
-    const H = globalThis.WaffleHierarchy, M = globalThis.WaffleMultichannel;
-    let insts = [], known = false;
-    if (H && project) {
-      try {
-        const res = H.instancesCached?.(project) || H.instances?.(project);
-        insts = res?.instances || [];
-        known = !!res && (!!M || insts.some(i => i.suffix));
-      } catch {insts = []; known = false;}
-    }
-    const byDoc = new Map(), suffixes = new Set();
-    for (const inst of insts) {
-      if (!inst.suffix || !inst.doc?.id) continue;
-      suffixes.add(upper(inst.suffix));
-      let list = byDoc.get(inst.doc.id);
-      if (!list) byDoc.set(inst.doc.id, list = []);
-      list.push(inst);
-    }
-    for (const d of project?.documents || []) {
-      if (d.kind !== "pcb") continue;
-      for (const r of d.rooms || []) if (r.channel && r.name) suffixes.add("_" + upper(r.name));
-    }
-    return {byDoc, known, suffixes:[...suffixes].sort((a, b) => b.length - a.length)};
-  }
-  function docSuffixes(channels, docId) {
-    const insts = channels.byDoc.get(docId);
-    if (!insts?.length) return [];
-    return [...new Set(insts.map(i => upper(i.suffix)).filter(Boolean))].sort((a, b) => b.length - a.length);
-  }
-  function stripChannelSuffix(ref, suffixes) {
-    if (!ref) return "";
-    if (suffixes?.length) {
-      for (const s of suffixes) if (ref.length > s.length && ref.endsWith(s)) return ref.slice(0, -s.length);
-      return ref;
-    }
-    const m = /^(.*?)((?:_CH\d+)+)$/i.exec(ref);
-    return m && m[1] ? m[1] : ref;
-  }
-  function channelRefsFor(channels, doc, part, preferredInstanceId) {
-    const ref = cleanRef(part?.ref);
-    if (!ref) return [];
-    const insts = channels.byDoc.get(doc.id);
-    if (!insts?.length) return [];
-    const ordered = preferredInstanceId
-      ? [...insts.filter(i => i.id === preferredInstanceId), ...insts.filter(i => i.id !== preferredInstanceId)]
-      : insts;
-    const out = new Set();
-    for (const inst of ordered) {
-      const r = cleanRef(inst.designator ? inst.designator(part) : ref + inst.suffix);
-      if (r) out.add(r);
-    }
-    if (part?.instanceRefs) {
-      if (preferredInstanceId && part.instanceRefs[preferredInstanceId]) {const r = cleanRef(part.instanceRefs[preferredInstanceId]); if (r) out.add(r);}
-      for (const v of Object.values(part.instanceRefs)) {const r = cleanRef(v); if (r) out.add(r);}
-    }
-    return [...out];
-  }
+  // Channel designators live with the sheet instances (hierarchy.js).
+  const HC = () => globalThis.WaffleHierarchy;
+  const projectChannels = project => HC().projectChannels(project), docSuffixes = (channels, docId) => HC().docSuffixes(channels, docId);
+  const stripChannelSuffix = (ref, suffixes) => HC().stripChannelSuffix(ref, suffixes);
+  const channelRefsFor = (channels, doc, part, preferredInstanceId) => HC().channelRefsFor(channels, doc, part, preferredInstanceId);
   function findPart(project, from, t) {
     const docs = counterparts(project, from);
     const bLink = baseLink(t.link || t.sourceLink || "");

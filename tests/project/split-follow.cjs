@@ -4,7 +4,7 @@
 // against a fake two-pane editor host. The active pane never moves and never takes focus.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
-require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/shell/workbench/editor-motion.js");require("../../app/shell/navigation/split-follow.js");
+require("../../app/kernel/model/hierarchy.js");require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/shell/workbench/editor-motion.js");require("../../app/shell/navigation/split-follow.js");
 const A=Waffle,C=WaffleNavCommon,X=WaffleCrossProbe,F=WaffleSplitFollow,M=WaffleMotion;
 const clone=o=>JSON.parse(JSON.stringify(o));
 const project=WaffleParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));

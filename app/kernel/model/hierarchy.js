@@ -441,6 +441,69 @@ globalThis.WaffleHierarchy = (() => {
     try { const m = compileCached(project, {defs}).byDoc.get(doc.id); if (m) return m; } catch {}
     return A.sheetNets(project, doc, defs);
   }
+  // ------------------------------------------------------------------ channel designators
+  // A part on a repeated sheet is placed once per channel: R1 is R1_CH1 and R1_CH2 on the board
+  // (WaffleMultichannel's designator, else the channel suffix; KiCad's instanceRefs). Cross-probe,
+  // split follow and the cross checks match board and schematic designators with these.
+  const upper = s => String(s || "").trim().toUpperCase();
+  const cleanRef = ref => {const r = upper(ref); return r && !/[?*]/.test(r) ? r : "";};
+  function projectChannels(project) {
+    const M = globalThis.WaffleMultichannel;
+    let insts = [], known = false;
+    if (project) {
+      try {
+        const res = instancesCached(project);
+        insts = res?.instances || [];
+        known = !!res && (!!M || insts.some(i => i.suffix));
+      } catch {insts = []; known = false;}
+    }
+    const byDoc = new Map(), suffixes = new Set();
+    for (const inst of insts) {
+      if (!inst.suffix || !inst.doc?.id) continue;
+      suffixes.add(upper(inst.suffix));
+      let list = byDoc.get(inst.doc.id);
+      if (!list) byDoc.set(inst.doc.id, list = []);
+      list.push(inst);
+    }
+    for (const d of project?.documents || []) {
+      if (d.kind !== "pcb") continue;
+      for (const r of d.rooms || []) if (r.channel && r.name) suffixes.add("_" + upper(r.name));
+    }
+    return {byDoc, known, suffixes:[...suffixes].sort((a, b) => b.length - a.length)};
+  }
+  function docSuffixes(channels, docId) {
+    const insts = channels.byDoc.get(docId);
+    if (!insts?.length) return [];
+    return [...new Set(insts.map(i => upper(i.suffix)).filter(Boolean))].sort((a, b) => b.length - a.length);
+  }
+  function stripChannelSuffix(ref, suffixes) {
+    if (!ref) return "";
+    if (suffixes?.length) {
+      for (const s of suffixes) if (ref.length > s.length && ref.endsWith(s)) return ref.slice(0, -s.length);
+      return ref;
+    }
+    const m = /^(.*?)((?:_CH\d+)+)$/i.exec(ref);
+    return m && m[1] ? m[1] : ref;
+  }
+  function channelRefsFor(channels, doc, part, preferredInstanceId) {
+    const ref = cleanRef(part?.ref);
+    if (!ref) return [];
+    const insts = channels.byDoc.get(doc.id);
+    if (!insts?.length) return [];
+    const ordered = preferredInstanceId
+      ? [...insts.filter(i => i.id === preferredInstanceId), ...insts.filter(i => i.id !== preferredInstanceId)]
+      : insts;
+    const out = new Set();
+    for (const inst of ordered) {
+      const r = cleanRef(inst.designator ? inst.designator(part) : ref + inst.suffix);
+      if (r) out.add(r);
+    }
+    if (part?.instanceRefs) {
+      if (preferredInstanceId && part.instanceRefs[preferredInstanceId]) {const r = cleanRef(part.instanceRefs[preferredInstanceId]); if (r) out.add(r);}
+      for (const v of Object.values(part.instanceRefs)) {const r = cleanRef(v); if (r) out.add(r);}
+    }
+    return [...out];
+  }
   function tree(project, insts = instancesCached(project).instances) {
     const seen = new Map(), out = [];
     for (const inst of insts) {
@@ -451,5 +514,5 @@ globalThis.WaffleHierarchy = (() => {
     }
     return out;
   }
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
+  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
 })();

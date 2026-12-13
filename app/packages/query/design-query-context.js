@@ -96,6 +96,7 @@ globalThis.WaffleDesignQueryContext = (() => {
       const nk = G.Waffle.notebookItemKind?.(src);
       return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
     }
+    if (G.Waffle?.isNoteTextFrame?.(src)) return "note";
     const v = folded(row.kind || row.item?.kind);
     if (row.sub && !v) return row.docKind === "schematic" ? "pin" : "pad";
     return kindAliases[v] || v;

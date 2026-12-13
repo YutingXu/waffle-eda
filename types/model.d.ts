@@ -611,6 +611,8 @@ interface SheetConnectivity {
   byPin: Map<string, string>;
   /** wire id -> net name. */
   byWire: Map<string, string>;
+  /** net tag (Waffle.isNetTag) id -> the net it is on. */
+  byTag: Map<string, string>;
   nets: SheetNet[];
   /** Generated names recognised from this sheet's pin connectivity. */
   autoNames: Set<string>;

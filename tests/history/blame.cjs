@@ -171,6 +171,15 @@ function run() {
   const onNet = i => E.netsOf(i).has(track.net);
   const expected = ["v5", onNet(parts[1]) && "v2", onNet(parts[0]) && "v1"].filter(Boolean);
   assert.deepEqual(net.map(e => e.commit.subject), expected, "net history: the commits that changed objects on the net");
+  // Every net tag kind (Waffle.isNetTag) belongs to its net's history: a moved off-sheet connector or power port.
+  {
+    const q = Waffle.project("Tags", WaffleParts.catalogue), sheet = q.documents.find(d => d.kind === "schematic");
+    sheet.items.push({id: "os", kind: "offsheet", x: 0, y: 0, text: "CLK"}, {id: "pw", kind: "power", x: 5, y: 0, text: "CLK"});
+    const t = [S(q)], tag = id => sheet.items.find(i => i.id === id);
+    tag("os").x += 2.54; t.push(S(q));                         // v1 moves the off-sheet connector
+    tag("pw").y += 2.54; t.push(S(q));                         // v2 moves the power port
+    assert.deepEqual(E.history(history(t).w, {net: "CLK"}).map(e => e.commit.subject), ["v2", "v1"], "net history keeps off-sheet connector and power port changes");
+  }
 
   // An object re-written with the same content in another key order is not a change.
   {

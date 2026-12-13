@@ -1375,7 +1375,8 @@ globalThis.WaffleAPI = (() => {
         const c = A.connectivity(d, defs()), ids = new Set();
         for (const [k, n] of c.byPin) if (n === name) ids.add(k.split("/")[0]);
         for (const [k, n] of c.byWire) if (n === name) ids.add(k);
-        return d.items.filter(i => ids.has(i.id) || (i.kind === "netlabel" && i.text === name)).map(i => pick(i, o.fields));
+        for (const [k, n] of c.byTag) if (n === name) ids.add(k);
+        return d.items.filter(i => ids.has(i.id)).map(i => pick(i, o.fields));
       }],
       "selection.get": [R, () => [...(host.selection?.() || [])]],
       "selection.items": [R, (o = {}) => { const ids = new Set(host.selection?.() || []); return docOf().items.filter(i => ids.has(i.id)).map(i => pick(i, o.fields)); }],

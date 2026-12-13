@@ -121,6 +121,25 @@ test("projection: board problems as one badge per net on the sheet, schematic pr
   K.clear();
 });
 
+// A repeated sheet places U1 as U1_CH1 and U1_CH2 (WaffleHierarchy.channelRefsFor): the pin check and both
+// projections match the board designators to the one schematic symbol.
+test("multichannel: channel designators find their schematic part in the pin check and both projections", () => {
+  const p = design(), [sheet, board] = p.documents, host = {project: () => p, docById: id => p.documents.find(d => d.id === id), doc: () => sheet};
+  p.documents.unshift({kind: "schematic", id: "top", name: "Top", items: [WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: "s"})]});
+  sheet.items = sheet.items.filter(i => i.id !== "su2" && i.id !== "lab2");
+  board.items = [{...board.items[0], id: "bu1", ref: "U1_CH1", link: undefined}, {...board.items[0], id: "bu2", ref: "U1_CH2", x: 30, link: undefined}];
+  K.clear(); K.compiled(p, E.run(p));
+  try {
+    const fp = X.run(p).list.filter(v => v.check === "cross.footprintPins");
+    assert.equal(fp.length, 1, "U1_CH1's footprint is checked against U1's symbol");
+    assert.deepEqual(fp[0].objects.map(o => o.id), ["su1", "bu1"]);
+    K.publish("b", "drc", [{type: "clearance", ruleName: "Clearance", id: "bu2", at: [30, 10], actual: .1, required: .2, title: "Pad"}], v => K.fromDRC(v, "b"));
+    assert.deepEqual(X.projected(host, sheet).filter(b => b._partId).map(b => [b._partId, b.label]), [["su1", "U1_CH2"]], "a problem on U1_CH2 badges U1's symbol");
+    K.publish("s", "erc", [{key: "erc|su1", check: "schematic.test", source: "erc", severity: "warning", domain: "schematic", doc: "s", objects: [{doc: "s", id: "su1"}], at: [], text: "U1 warning"}], v => v);
+    assert.deepEqual(X.projected(host, board).map(b => b.label).sort(), ["U1_CH1", "U1_CH2"], "a problem on U1 badges every channel's footprint");
+  } finally { K.clear(); }
+});
+
 test("PCB projection ignores board-owned ERC and pending schematic hints without removing findings", () => {
   const p = design(), [sheet, board] = p.documents, host = {project: () => p};
   board.items.push({...board.items[0], id:"orphan", ref:"U99", link:"orphan"});
