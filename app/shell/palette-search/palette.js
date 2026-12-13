@@ -1137,8 +1137,8 @@ globalThis.WafflePalette = (() => {
     // Existing slots retain both order and identity on async source/shortcut updates.
     // Refresh their labels and callbacks in place; additions follow the existing rows of their section.
     const fresh = new Map(next.map(e => [e.key,e])), groups = results.groups, selected = results[active]?.key;
-    // A library family can stop matching or an extension contribution can retire.
-    // Remove their rows while keeping the other results in place.
+    // A library family can stop matching, an extension contribution can retire, and a command can be
+    // unregistered (a Butter feature turned off). Remove their rows while keeping the other results in place.
     for (let g = groups.length - 1; g >= 0; g--) {
       const group = groups[g];
       let removed = 0;
@@ -1147,7 +1147,7 @@ globalThis.WafflePalette = (() => {
         const retiredStream = e.stream && !IX.has(e.key);
         const retiredFamily = e.kind === "library" && e.family && !fresh.has(e.key) && IX.get(e.key)?.family !== e.family;
         const retiredDesign = !e.provider && !e.stream && !fresh.has(e.key) && !IX.has(e.key) &&
-          ["component","net","netclass","port","pin","document","notebook"].includes(e.kind);
+          ["command","component","net","netclass","port","pin","document","notebook"].includes(e.kind);
         if (!retiredStream && !retiredFamily && !retiredDesign) continue;
         results.splice(i,1); removed++;
       }
