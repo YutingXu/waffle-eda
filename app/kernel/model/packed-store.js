@@ -31,8 +31,8 @@
 // Following the journal. read() compares the journal's versions of the document (documentVersions) with
 // those of the last read. Item records are applied row by row (recordedChanges); a library change derives
 // again the parts of the definitions it names (libraryChanges, documentItems().uses). What else the
-// geometry reads rebuilds, as resolved-geometry.js advance() does: a new journal floor (Open, a gap), a
-// board field (outer, less meanders and the imported-copper flag), the project or its parameters. A
+// geometry reads rebuilds, as for resolved geometry (WaffleUndoStore.geometryRebuilds: a new journal
+// floor, a board field, the project or its parameters); a drag reads nothing (WaffleUndoStore.liveDrag). A
 // rebuild derives every item again but keeps each id's slot and logs only the rows that came out
 // different, so a follower's delta still holds across it. A read derives every row it will write before
 // it writes any, so when an owner throws the store is as it was.
@@ -67,8 +67,6 @@ globalThis.WafflePackedStore = (() => {
   const BOUND = Object.fromEntries(COLUMNS.filter(([name]) => INTERNED.includes(name)).map(([name, T]) => [name, 2 ** (8 * T.BYTES_PER_ELEMENT)]));
   const NONE = new Int32Array(0), stores = new WeakMap();
   let clock = 0;
-  // What a board's geometry reads of its own fields (resolved-geometry.js outside()).
-  const outside = v => v.outer - v.meanders - v.sourceFill;
   const fits = n => n >= -LIMIT && n <= LIMIT;
   const clamp = n => n < -LIMIT ? -LIMIT : n > LIMIT ? LIMIT : n;
   // How many of the n entries of list (every stride-th value a revision, ascending) are at or before revision r.
@@ -220,7 +218,7 @@ globalThis.WafflePackedStore = (() => {
   // What a read must write, in order: [item] to derive and write, [undefined, slot] to remove; the extent
   // resolver to derive with, and whether this is a rebuild. Null: the geometry cannot be read now.
   function plan(s, U, was, v) {
-    const whole = !was || v.floor !== was.floor || outside(v) !== outside(was) || v.project !== was.project || v.parameters !== was.parameters;
+    const whole = U.geometryRebuilds(was, v);
     const defs = !whole && v.library !== was.library ? U.libraryChanges(was.library, v.library) : null;
     if (whole || v.library !== was.library && !defs) {
       define(s);
@@ -250,8 +248,8 @@ globalThis.WafflePackedStore = (() => {
   // edit not yet recorded, a drag in progress, a rule scope whose query module is not loaded), as
   // WaffleResolvedGeometry.readEditor.
   function read(project, doc) {
-    const U = G.WaffleUndoStore, host = G.WaffleNavHost;
-    if (doc?.kind !== "pcb" || host?.project?.() === project && host.drag?.()?.before) return null;
+    const U = G.WaffleUndoStore;
+    if (doc?.kind !== "pcb" || U.liveDrag(project)) return null;
     const v = U.documentVersions(doc, project, true);
     if (!v) return null;
     let s = stores.get(doc);

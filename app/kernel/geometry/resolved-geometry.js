@@ -246,12 +246,11 @@ globalThis.WaffleResolvedGeometry = (() => {
   function defaultsOf(values = {}) {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
   }
-  // Board fields outside the items that geometry can read. Stored meander records are counted
-  // apart by the Undo store and shape no ink, bore or placement. The imported-copper flag
-  // (pcbDrawing.sourceFill) is counted apart too. Geometry reads it with the board's copper alone,
-  // so a record that sets or clears it is a copper change: the first Repour All of an imported
-  // board resolves the board row again, not every object.
-  const outside = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  // Board fields outside the items that geometry can read (WaffleUndoStore.geometryFields). The
+  // imported-copper flag it leaves out is read with the board's copper alone, so a record that sets
+  // or clears it is a copper change: the first Repour All of an imported board resolves the board row
+  // again, not every object.
+  const outside = v => G.WaffleUndoStore.geometryFields(v);
   // Both counts only grow, so their sum changes when either does. A version without the flag's
   // count (a worker's mirror) compares its pours as before.
   const copperVersion = v => v && (v.sourceFill ? v.pours + v.sourceFill : v.pours);
@@ -265,10 +264,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const key = versions.flatMap(versionKey);
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
   }
-  function liveDrag(project) {
-    const host = G.WaffleNavHost;
-    return host?.project?.() === project && !!host.drag?.()?.before;
-  }
+  const liveDrag = project => !!G.WaffleUndoStore?.liveDrag(project);
   function stale() {
     const error = Error("The resolved board geometry revision has expired");
     error.name = "StaleGeometryError";
@@ -623,10 +619,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       cold(binding, plan);
       return null;
     }
-    const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => {
-      const old = previous.versions.get(doc);
-      return !old || outside(old) !== outside(v) || old.project !== v.project || old.parameters !== v.parameters;
-    });
+    const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => U.geometryRebuilds(previous.versions.get(doc), v));
     if (broadChange) {
       const old = binding.groups;
       cold(binding, plan);

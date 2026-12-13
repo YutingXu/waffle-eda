@@ -1451,6 +1451,19 @@ globalThis.WaffleUndoStore = (() => {
   function documentVersions(doc, project = root?.ref, committedItems = false) {
     return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? versionsOf(doc) : null;
   }
+  // What a document's geometry reads of its own fields: outer, less the records counted apart that no
+  // geometry reads (meanders) or that only the board's copper reads (sourceFill). A version without
+  // them (a worker's mirror) counts outer alone.
+  const geometryFields = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  // Whether geometry derived from a document's items is derived again whole between two of its
+  // versions: a new floor (Open, a gap), its own fields, the project or its parameters.
+  const geometryRebuilds = (old, next) => !old || old.floor !== next.floor || geometryFields(old) !== geometryFields(next) ||
+    old.project !== next.project || old.parameters !== next.parameters;
+  // Whether a drag is moving the project's live objects outside the journal (it records them when it ends).
+  function liveDrag(project) {
+    const host = G.WaffleNavHost;
+    return host?.project?.() === project && !!host.drag?.()?.before;
+  }
   // How often each of the document's own fields changed (outer records, by top-level key), as a copy.
   function documentKeyVersions(doc, project = root?.ref, committedItems = false) {
     return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? {...docVersions.get(doc)?.keys} : null;
@@ -2648,7 +2661,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, geometryFields, geometryRebuilds, liveDrag, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
