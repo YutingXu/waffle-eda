@@ -262,6 +262,36 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.ok(touched.size <= 4, "two hovers tested " + touched.size + " of 400 flashes and draws");
 }
 
+// 5f. Excellon routed arcs (XNC 2021.11, 3.13-3.14: G02/G03 X Y A; I/J centre offsets) and the R repeat.
+{
+  const drill = body => P.parseExcellon("M48\nMETRIC,TZ\nT01C0.2\n%\nG90\nT01\n" + body + "\nM30\n");
+  const ink = (d, x, y) => P.rasterize(P.excellonShapes(d), {x0: x - .005, y0: y - .005, w: 1, h: 1, s: .01})[0];
+  const cw = drill("G00X0Y0\nM15\nG02X2.0Y0A1.0\nM16");
+  assert.deepEqual([cw.slots.length, cw.hits.length, cw.warnings], [1, 0, []], "a routed G02 arc is one slot");
+  assert.deepEqual([ink(cw, 1, 1), ink(cw, 1, -1), ink(cw, 0, 0), ink(cw, 2, 0)], [1, 0, 1, 1], "clockwise from (0,0) to (2,0) passes over the top");
+  const ij = drill("G00X0Y0\nM15\nG02X2.0Y0I1.0J0\nM16");
+  assert.deepEqual(ij.slots, cw.slots, "I/J give the same arc as its radius");
+  const ccw = drill("G00X0Y0\nM15\nG03X2.0Y0A2.0\nM16");
+  const sag = 2 - Math.sqrt(3);
+  assert.deepEqual([ink(ccw, 1, -sag), ink(ccw, 1, sag + .15), ink(ccw, 1, 1)], [1, 0, 0], "A gives the arc of at most a half turn");
+  const modal = drill("G00X0Y0\nM15\nG03X2.0Y0A1.0\nX4.0Y0\nG01X5.0Y0\nM16");
+  assert.deepEqual(modal.slots.map(sl => sl.arc ? Math.round(sl.arc.da / Math.PI * 2) : 0), [2, 2, 0], "G03 and its radius are modal until G01");
+  assert.deepEqual([ink(modal, 1, -1), ink(modal, 3, -1), ink(modal, 4.5, 0)], [1, 1, 1]);
+  const rel = drill("G91\nG00X1.0Y1.0\nM15\nG02X2.0Y0I1.0J0\nM16");
+  assert.deepEqual([rel.slots[0].b, [rel.slots[0].arc.cx, rel.slots[0].arc.cy]], [[3, 1], [2, 1]], "incremental arc end, centre from the start");
+  const lone = drill("G00X0Y0\nM15\nG02X2.0Y0\nM16");
+  assert.deepEqual([lone.slots.length, lone.warnings.length], [0, 1], "an arc without a radius is reported, not drawn");
+  const hover = P.hitInspect({name: "arc.TXT", kind: "drill", parsed: cw}, [1, 1], .01);
+  assert.equal(hover?.kind, "Drill slot");
+  assert.ok(Math.abs(hover.length - (Math.PI + .2)) < 1e-9, "a routed arc's length runs along the arc");
+  assert.equal(P.hitInspect({name: "arc.TXT", kind: "drill", parsed: cw}, [1, 0], .01), null, "the arc's centre is not on the slot");
+  const rep = drill("X1.0Y1.0\nR3X0.5\nR02Y-0.25\nX9.0Y9.0");
+  assert.deepEqual(rep.hits.map(h => [h.x, h.y]), [[1, 1], [1.5, 1], [2, 1], [2.5, 1], [2.5, .75], [2.5, .5], [9, 9]], "R repeats the last hole by its step");
+  assert.deepEqual(rep.warnings, []);
+  const tz = P.parseExcellon("M48\nINCH,LZ\nT1C0.010\n%\nT1\nX01Y01\nR2X0005\nM30\n");
+  assert.deepEqual(tz.hits.map(h => +(h.x / 25.4).toFixed(4)), [1, 1.05, 1.1], "repeat steps use the coordinate format");
+}
+
 // 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)
 globalThis.__testDone = (async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";

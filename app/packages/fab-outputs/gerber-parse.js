@@ -665,11 +665,15 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
 
     // -----------------------------------------------------------------------
-    // Excellon parser. Returns {units, tools: {T: {d, plated}}, hits: [{x, y, d, tool, plated}], slots: [...], warnings}.
+    // Excellon parser. Returns {units, tools: {T: {d, plated}}, hits: [{x, y, d, tool, plated}],
+    // slots: [{a, b, d, tool, plated, arc?: {cx, cy, R, a0, da}}], warnings}.
+    // Body lines are read as words (a letter and its number). Routed arcs follow Ucamco's XNC Format
+    // Specification 2021.11, 3.13-3.14 (G02/G03 X Y A, arc up to a half turn, radius modal), with
+    // I/J as the centre offset from the start; R#X#Y# repeats the last hole # times by that step.
     function parseExcellon(text) {
       const warnings = [], tools = {}, hits = [], slots = [], missingTools = new Set();
       let units = null, zeros = "LZ", fmt = null, header = false, tool = null, cur = [0, 0], plated = null, route = false, routeStart = null, incremental = false;
-      const lines = text.split(/\r?\n/);
+      let motion = 1, radius = null;
       const scale = () => units === "in" ? MM_PER_IN : 1;
       function selectedTool() {
         const cutter = tools[tool];
@@ -686,8 +690,36 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const v = zeros === "LZ" ? +dg.padEnd(f[0] + f[1], "0") / 10 ** f[1] : +dg / 10 ** f[1];
         return (neg ? -v : v) * scale();
       }
-      for (const raw of lines) {
-        let l = raw.trim();
+      // The point a set of X/Y words names from `from`; null when a coordinate is not a number.
+      function target(w, from) {
+        const x = w.X != null ? num(w.X) : null, y = w.Y != null ? num(w.Y) : null;
+        const p = incremental ? [from[0] + (x ?? 0), from[1] + (y ?? 0)] : [x ?? from[0], y ?? from[1]];
+        return p.every(Number.isFinite) ? p : null;
+      }
+      function slot(a, b, arc) {
+        const cutter = selectedTool();
+        if (cutter) slots.push({a, b, d: cutter.d, tool, plated: cutter.plated ?? plated, ...(arc ? {arc} : {})});
+      }
+      // The arc from a to b: centre from I/J (offset from a) or, for the A radius, on the side that
+      // keeps the sweep within a half turn.
+      function routedArc(a, b, w, cw) {
+        let c;
+        if (w.I != null || w.J != null) c = [a[0] + (num(w.I) ?? 0), a[1] + (num(w.J) ?? 0)];
+        else {
+          if (w.A != null) radius = num(w.A);
+          const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+          if (!(radius > 0) || !(d > 0)) { warnings.push("routed arc without a radius or with coincident ends"); return null; }
+          if (d > 2 * radius) warnings.push("routed arc radius is shorter than half its chord; drawn as a half turn");
+          const h = Math.sqrt(Math.max(0, radius * radius - d * d / 4)) * (cw ? -1 : 1);
+          c = [(a[0] + b[0]) / 2 - h * dy / d, (a[1] + b[1]) / 2 + h * dx / d];
+        }
+        if (!c.every(Number.isFinite)) { warnings.push("invalid routed arc"); return null; }
+        const {radius: R, a0, da} = arcPoints(a, b, c, cw, true, CHORD);
+        return {cx: c[0], cy: c[1], R, a0, da};
+      }
+      const WORDS = /^(?:[A-Z][+-]?[\d.]*)+$/;
+      for (const raw of text.split(/\r?\n/)) {
+        const l = raw.trim();
         if (!l) continue;
         if (l.startsWith(";")) {
           const ff = /FILE_FORMAT=(\d):(\d)/.exec(l); if (ff) fmt = [+ff[1], +ff[2]];
@@ -695,66 +727,90 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           const x2 = /TF\.FileFunction,(Plated|NonPlated)/.exec(l); if (x2) plated = x2[1] === "Plated";
           continue;
         }
-        if (l === "M48") { header = true; continue; }
-        if (l === "%" || l === "M95") { header = false; continue; }
+        if (l === "%") { header = false; continue; }
         const u = /^(INCH|METRIC)(?:,(LZ|TZ))?(?:,(0*)\.(0*))?/.exec(l);
         if (u) { units = u[1] === "INCH" ? "in" : "mm"; if (u[2]) zeros = u[2]; if (u[3] != null && u[4] != null && (u[3].length || u[4].length)) fmt = [u[3].length, u[4].length]; continue; }
-        if (l === "M72") { units = "in"; continue; }
-        if (l === "M71") { units = "mm"; continue; }
-        const td = /^T0*(\d+)(?:F\d+)?(?:S\d+)?C([\d.]+)/.exec(l);
-        if (td) {
-          const id = +td[1], d = +td[2] * scale();
-          if (Number.isFinite(d) && d > 0) tools[id] = {d, plated};
-          else { delete tools[id]; warnings.push("T" + id + " has an invalid diameter"); }
-          if (!header) tool = id;
-          continue;
-        }
-        const ts = /^T0*(\d+)$/.exec(l);
-        if (ts) { tool = +ts[1] || null; continue; }
-        if (l === "G90") { incremental = false; continue; }
-        if (l === "G91") { incremental = true; continue; }
         if (l === "ICI,ON") { incremental = true; continue; }
         if (l === "ICI,OFF") { incremental = false; continue; }
-        if (/^(G05|G01|M30|M00|FMAT,\d|VER,\d|DETECT,ON|ATC,ON)$/.test(l)) { if (l === "G05") { routeStart = null; route = false; } continue; }
-        if (l === "G00" || /^G00X|^G00Y/.test(l)) { route = true; l = l.replace(/^G00/, ""); if (!l) continue; }
-        if (l === "M15") { routeStart = cur.slice(); continue; }
-        if (l === "M16" || l === "M17") { routeStart = null; continue; }
-        const sl = /^X([+-]?[\d.]+)?Y?([+-]?[\d.]+)?G85X([+-]?[\d.]+)?Y?([+-]?[\d.]+)?$/.exec(l.replace(/^(X[^Y]*)?(Y[^G]*)?G85(X[^Y]*)?(Y.*)?$/, (all, a, b, c, d2) => "X" + (a ? a.slice(1) : "") + "Y" + (b ? b.slice(1) : "") + "G85X" + (c ? c.slice(1) : "") + "Y" + (d2 ? d2.slice(1) : "")));
-        if (/G85/.test(l) && sl) {
-          const ax = sl[1] ? num(sl[1]) : null, ay = sl[2] ? num(sl[2]) : null;
-          const a = incremental ? [cur[0] + (ax ?? 0), cur[1] + (ay ?? 0)] : [ax ?? cur[0], ay ?? cur[1]];
-          const bx = sl[3] ? num(sl[3]) : null, by = sl[4] ? num(sl[4]) : null;
-          const b = incremental ? [a[0] + (bx ?? 0), a[1] + (by ?? 0)] : [bx ?? a[0], by ?? a[1]];
-          if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) { warnings.push("invalid slot coordinate"); continue; }
-          const cutter = selectedTool();
-          if (cutter) slots.push({a, b, d: cutter.d, tool, plated: cutter.plated ?? plated});
-          cur = b; continue;
+        if (/^(FMAT,\d|VER,\d|DETECT,ON|ATC,ON)$/.test(l)) continue;
+        if (!WORDS.test(l)) { warnings.push("unparsed drill line " + l.slice(0, 24)); continue; }
+        // G and M codes act in line order; X/Y words before a G85 are the slot start, after it the end.
+        let w = {}, start = null, known = true;
+        const codes = [];
+        for (const [, c, v] of l.matchAll(/([A-Z])([+-]?[\d.]*)/g)) {
+          if (c === "G" && +v === 85) { start = w; w = {}; }
+          else if (c === "G" || c === "M") codes.push(c + String(+v).padStart(2, "0"));
+          else if ("XYIJARCFST".includes(c)) w[c] = v;
+          else known = false;
         }
-        const m = /^(?:G01)?(?:X([+-]?[\d.]+))?(?:Y([+-]?[\d.]+))?$/.exec(l);
-        if (m && (m[1] != null || m[2] != null)) {
-          const px = m[1] != null ? num(m[1]) : null, py = m[2] != null ? num(m[2]) : null;
-          const p = incremental ? [cur[0] + (px ?? 0), cur[1] + (py ?? 0)] : [px ?? cur[0], py ?? cur[1]];
-          if (!p.every(Number.isFinite)) { warnings.push("invalid drill coordinate"); continue; }
-          if (routeStart && (/^G01/.test(l) || !route)) {
-            const cutter = selectedTool();
-            if (cutter) slots.push({a: cur.slice(), b: p, d: cutter.d, tool, plated: cutter.plated ?? plated});
-            cur = p; continue;
-          }
-          cur = p;
-          if (route) { route = false; continue; }
-          const cutter = selectedTool();
-          if (cutter) hits.push({x: p[0], y: p[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
+        for (const code of codes) {
+          if (code === "M48") header = true;
+          else if (code === "M95") header = false;
+          else if (code === "M72") units = "in";
+          else if (code === "M71") units = "mm";
+          else if (code === "G90") incremental = false;
+          else if (code === "G91") incremental = true;
+          else if (code === "G00") { route = true; motion = 1; }
+          else if (code === "G01") { route = false; motion = 1; }
+          else if (code === "G02" || code === "G03") { route = false; motion = +code[2]; }
+          else if (code === "G05") { routeStart = null; route = false; motion = 1; }
+          else if (code === "M15") routeStart = cur.slice();
+          else if (code === "M16" || code === "M17") routeStart = null;
+          else if (code !== "M30" && code !== "M00") known = false;
+        }
+        if (!known) { warnings.push("unparsed drill line " + l.slice(0, 24)); continue; }
+        if (w.T != null) {
+          const id = +w.T;
+          if (w.C != null) {
+            const d = +w.C * scale();
+            if (Number.isFinite(d) && d > 0) tools[id] = {d, plated};
+            else { delete tools[id]; warnings.push("T" + id + " has an invalid diameter"); }
+            if (!header) tool = id;
+          } else tool = id || null;
           continue;
         }
-        warnings.push("unparsed drill line " + l.slice(0, 24));
+        if (start) {
+          const a = target(start, cur), b = a && target(w, a);
+          if (!b) { warnings.push("invalid slot coordinate"); continue; }
+          slot(a, b);
+          cur = b; continue;
+        }
+        if (w.R != null) {
+          const n = Math.round(+w.R), dx = num(w.X) ?? 0, dy = num(w.Y) ?? 0;
+          if (!(n >= 0) || !Number.isFinite(dx) || !Number.isFinite(dy)) { warnings.push("invalid drill repeat"); continue; }
+          const cutter = selectedTool();
+          for (let k = 1; k <= n; k++) {
+            cur = [cur[0] + dx, cur[1] + dy];
+            if (cutter) hits.push({x: cur[0], y: cur[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
+          }
+          continue;
+        }
+        if (w.X == null && w.Y == null) continue;
+        const p = target(w, cur);
+        if (!p) { warnings.push("invalid drill coordinate"); continue; }
+        if (routeStart && !route) {
+          const arc = motion > 1 ? routedArc(cur, p, w, motion === 2) : null;
+          if (motion === 1 || arc) slot(cur.slice(), p, arc || undefined);
+          cur = p; continue;
+        }
+        cur = p;
+        if (route) { route = false; continue; }
+        const cutter = selectedTool();
+        if (cutter) hits.push({x: p[0], y: p[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
       }
       return {units, tools, hits, slots, warnings};
     }
 
+    // A drill slot as a shape: an arc stroke for a routed arc, a capsule otherwise.
+    function slotShape(sl, extra) {
+      const r = sl.d / 2;
+      if (sl.arc) return {k: "arc", x1: sl.a[0], y1: sl.a[1], x2: sl.b[0], y2: sl.b[1], ...sl.arc, r, dark: true, ...extra};
+      return {k: "capsule", x1: sl.a[0], y1: sl.a[1], x2: sl.b[0], y2: sl.b[1], r, dark: true, ...extra};
+    }
     function excellonShapes(drill) {
       const out = [];
       for (const h of drill.hits || []) out.push({k: "circle", x: h.x, y: h.y, r: h.d / 2, dark: true, tool: h.tool, plated: h.plated});
-      for (const sl of drill.slots || []) out.push({k: "capsule", x1: sl.a[0], y1: sl.a[1], x2: sl.b[0], y2: sl.b[1], r: sl.d / 2, dark: true, tool: sl.tool, plated: sl.plated});
+      for (const sl of drill.slots || []) out.push(slotShape(sl, {tool: sl.tool, plated: sl.plated}));
       return out;
     }
 
@@ -1042,7 +1098,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const out = [];
       for (const d of drills) {
         for (const h of d.hits) out.push({k: "circle", x: h.x, y: h.y, r: h.d / 2, dark: true});
-        for (const sl of d.slots) out.push({k: "capsule", x1: sl.a[0], y1: sl.a[1], x2: sl.b[0], y2: sl.b[1], r: sl.d / 2, dark: true});
+        for (const sl of d.slots) out.push(slotShape(sl));
       }
       return out;
     }
@@ -1289,7 +1345,6 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       if (ap.type === "B") return `D${ap.code} Block (${ap.name})`;
       return `D${ap.code} Macro ${ap.name}${p.length ? " (" + p.join("×") + ")" : ""}`;
     }
-    const segBox = (a, b, r) => [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r];
     function drawBox(d) {
       const r = (d.width || 0) / 2, b = [Infinity, Infinity, -Infinity, -Infinity];
       for (const p of d.points) {
@@ -1307,7 +1362,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       if (!ix) {
         const index = (list, box) => globalThis.WaffleSpatial.create(list, box, 1);
         ix = Array.isArray(parsed.hits)
-          ? {hits: index(parsed.hits, h => [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2]), slots: index(parsed.slots, sl => segBox(sl.a, sl.b, sl.d / 2))}
+          ? {hits: index(parsed.hits, h => [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2]), slots: index(parsed.slots, sl => shapeBox(slotShape(sl)))}
           : {flashes: index(parsed.flashes, f => bboxOf(f.shapes, false)), draws: index(parsed.draws, drawBox), shapes: index(entry.shapes || parsed.shapes, shapeBox)};
         hoverIndexes.set(parsed, ix);
       }
@@ -1329,11 +1384,12 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
             tool: `T${String(h.tool).padStart(2, "0")} Ø${h.d.toFixed(3)} mm`, plated: h.plated,
             box: [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2]};
         }
-        const sl = topHit(ix.slots, pt, tol, sl => segDist(pt, sl.a, sl.b) <= sl.d / 2 + tol);
+        const sl = topHit(ix.slots, pt, tol, sl => hitShape(slotShape(sl), pt, tol));
         if (!sl) return null;
+        const path = sl.arc ? Math.abs(sl.arc.da) * sl.arc.R : Math.hypot(sl.b[0] - sl.a[0], sl.b[1] - sl.a[1]);
         return {kind: "Drill slot", layer, x: (sl.a[0] + sl.b[0]) / 2, y: (sl.a[1] + sl.b[1]) / 2,
-          diameter: sl.d, length: Math.hypot(sl.b[0] - sl.a[0], sl.b[1] - sl.a[1]) + sl.d, tool: `T${String(sl.tool).padStart(2, "0")} Ø${sl.d.toFixed(3)} mm`, plated: sl.plated,
-          box: segBox(sl.a, sl.b, sl.d / 2)};
+          diameter: sl.d, length: path + sl.d, tool: `T${String(sl.tool).padStart(2, "0")} Ø${sl.d.toFixed(3)} mm`, plated: sl.plated,
+          box: shapeBox(slotShape(sl))};
       }
       // Prefer flashes first, then draws, then shapes (regions) in reverse paint order.
       const f = topHit(ix.flashes, pt, tol, f => f.shapes.some(s => hitShape(s, pt, tol)));
