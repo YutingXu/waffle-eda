@@ -135,8 +135,17 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(["track","graphic","circle","label","text"].includes(i.kind))return boardGraphic(i,p=>p,null);
       return null;
     }
+    // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
+    const masks=pcb?null:WaffleSchObjects.maskedExport(d,c.defs);
     for(const item of d.items) {
       c.check(); owner=item;
+      const masked=masks?.plan(item);
+      if(masked){
+        if(masked.as==="pinless")out.push(sheetItem(item,masks.pinless(c.defs.get(item.def))));
+        else for(const g of masked.items || [])out.push(sheetItem(g,null));
+        add(item.kind,masked.as==="dropped"?"dropped":"approximated",masked.reason);
+        continue;
+      }
       const raw=source?.record(item);
       if (raw) {
         out.push(raw);add(item.kind,"kept","Verified unchanged native object. Original EasyEDA primitive retained.");

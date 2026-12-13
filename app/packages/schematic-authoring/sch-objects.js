@@ -288,6 +288,48 @@ globalThis.WaffleSchObjects = (() => {
     }
     return cache(out);
   }
+  // Compile masks for a format that has none (KiCad, EAGLE, EasyEDA; Altium writes its own record).
+  // The objects a mask covers are written so the target compiles the nets Waffle does: wires, buses,
+  // bus entries, labels, ports, power ports, off-sheet connectors and sheet symbols as plain drawing
+  // (graphic and label items), parts without pins or connections, and junctions and No ERC markers
+  // not at all. The mask itself is drawn as a dashed outline with its caption. plan(item) is null for
+  // an object the exporter writes as usual.
+  const MASK_DRAWN = new Set(["wire", "bus", "busentry", "netlabel", "power", "port", "offsheet", "sheetsymbol"]);
+  const MASK_DROPPED = new Set(["junction", "noerc"]);
+  const MASK_REASON = {
+    drawn: "Inside a compile mask, which this format does not have: written as drawing without connections.",
+    pinless: "Inside a compile mask, which this format does not have: written without pins or connections.",
+    dropped: "Inside a compile mask, which this format does not have: not written.",
+    mask: "This format has no compile mask: written as a dashed outline with its caption."};
+  const pinlessDefs = new WeakMap();
+  function maskedExport(doc, defs) {
+    const ids = maskedIds(doc, defs);
+    const line = (id, points, extra) => ({id, kind: "graphic", points: points.map(p => [...p]), ...extra});
+    const caption = (id, text, x, y) => ({id, kind: "label", text: String(text), x, y});
+    const rect = i => { const [x0, y0, x1, y1] = frameBounds(i); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]; };
+    function drawing(i) {
+      if (i.points) return [line(i.id, i.points)];
+      if (i.kind === "busentry") return [line(i.id, [[i.x, i.y], busEntryEnd(i)])];
+      if (i.kind === "sheetsymbol") return [line(i.id, rect(i), {closed: true}), caption(i.id + "/name", i.name || "Sheet", i.x, frameBounds(i)[1] - .7)];
+      const text = i.text ?? i.name;
+      return text ? [caption(i.id, text, i.x, i.y)] : [];
+    }
+    function plan(i) {
+      if (i.kind === "compilemask") return {as: "drawn", reason: MASK_REASON.mask,
+        items: [line(i.id, rect(i), {closed: true, dash: true}), caption(i.id + "/name", i.text || "Compile mask", frameBounds(i)[0], frameBounds(i)[1] - .7)]};
+      if (!ids.has(i.id)) return null;
+      if (i.kind === "part") return {as: "pinless", reason: MASK_REASON.pinless};
+      if (MASK_DROPPED.has(i.kind)) return {as: "dropped", reason: MASK_REASON.dropped};
+      return MASK_DRAWN.has(i.kind) ? {as: "drawn", reason: MASK_REASON.drawn, items: drawing(i)} : null;
+    }
+    // A masked part's definition without pins, under its own id so a writer keeps it apart from the live one.
+    function pinless(def) {
+      if (!def?.symbol) return def;
+      if (!pinlessDefs.has(def)) pinlessDefs.set(def, {...def, id: def.id + "/masked", symbol: {...def.symbol, pins: []}});
+      return pinlessDefs.get(def);
+    }
+    return {ids, plan, pinless};
+  }
   function pointInRing(pt, poly) {
     let hit = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -1152,7 +1194,7 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

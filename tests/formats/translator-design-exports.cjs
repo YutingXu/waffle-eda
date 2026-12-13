@@ -183,4 +183,64 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
   assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
 }
-console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, and attributed portable library.");
+{
+  // #380: compile masks in every schematic writer. KiCad, EAGLE and EasyEDA have none: each writes what a
+  // mask covers as WaffleSchObjects.maskedExport plans it and reports it so; Altium writes its own mask.
+  // A re-import gives Waffle's nets back, and netlists leave masked parts out, as the BOM does.
+  const M = require("../support/compile-mask.cjs"), m = M.maskedSheet(), want = M.nets(m.project, m.doc);
+  const reimport = (id, files) => {
+    const sources = ["translator-adapters.js", ...WaffleTranslatorRegistry.get(id).modules.import.flatMap(root => WaffleTranslatorWorkerModules[root])];
+    for (const name of sources) require(require("../support/app-source-paths.cjs").appFile(name));
+    const rows = [], model = WaffleTranslatorAdapters[id].import(files, {}, {add: (kind, status, source, reason) => rows.push({kind, status, source, reason}), note() {}, track() {}, produced() {}}).model;
+    return {model, rows};
+  };
+  const reasons = {R3: /without pins or connections/, w3: /as drawing/, l3: /as drawing/, g3: /as drawing/, c3: /as drawing/,
+    j3: /not written/, n3: /not written/, m: /dashed outline/};
+  const status = {R3: "approximated", w3: "approximated", l3: "approximated", g3: "approximated", c3: "approximated", j3: "dropped", n3: "dropped", m: "approximated"};
+  for (const [id, options, kinds] of [["kicad", {scope: "document", documentId: m.doc.id}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}], ["altium", {scope: "document", documentId: m.doc.id}]]) {
+    const out = run(id, "export", m.project, options), label = id + (options.edition ? " " + options.edition : "");
+    const {model: back, rows: readRows} = reimport(id, out.files.map(f => ({name: f.name, bytes: f.bytes ?? Buffer.from(f.text)})));
+    const sheet = back.documents.find(d => d.kind === "schematic");
+    assert.deepEqual(M.nets(back, sheet), want, label + ": the re-imported nets are Waffle's");
+    const rows = new Map(out.rows.filter(r => r.kind === m.doc.items.find(i => i.id === r.source.object.split("/").pop())?.kind)
+      .map(r => [r.source.object.split("/").pop(), r]));
+    if (id === "altium") {
+      // The writer moves the sheet onto Altium's page, so compare the mask with R3.
+      const from = (doc, mask) => { const r3 = doc.items.find(i => i.ref === "R3"); return [mask.x - r3.x, mask.y - r3.y, mask.w, mask.h].map(v => +v.toFixed(2) + 0); };
+      assert.deepEqual(sheet.items.filter(i => i.kind === "compilemask").map(i => from(sheet, i)), [from(m.doc, m.mask)], "Altium keeps the compile mask");
+      assert.deepEqual([...WaffleSchObjects.maskedIds(sheet, new Map(back.library.map(d => [d.id, d])))].map(i => sheet.items.find(x => x.id === i)).map(i => i.ref || i.text || i.kind).sort(),
+        ["GND", "NET_A", "NET_C", "R3", "junction", "noerc", "wire"], "and the objects under it stay as they are");
+      // Altium's own record (corpus garganturam): LOCATION is the lower left, CORNER the upper right.
+      const record = WaffleAltiumExport.exportSchematic(m.project, m.doc).content.split("\r\n").find(l => /^\|RECORD=211\|/.test(l));
+      const field = k => Number(new RegExp("\\|" + k + "=(-?\\d+)").exec(record)?.[1]);
+      assert.deepEqual([field("LOCATION.X") < field("CORNER.X"), field("LOCATION.Y") < field("CORNER.Y"), /\|COLOR=128\|AREACOLOR=16448250\|/.test(record)], [true, true, true], record);
+      const off = A.clone(m.project), offSheet = off.documents.find(d => d.kind === "schematic");
+      offSheet.items.find(i => i.kind === "compilemask").enabled = false;
+      assert.match(WaffleAltiumExport.exportSchematic(off, offSheet).content, /\|RECORD=211\|[^\r]*\|COLLAPSED=T\|/, "a mask that is off is collapsed");
+      assert.equal(rows.get("R3").status, "kept");
+      continue;
+    }
+    // KiCad reads R3 back as an ordinary part and says that KiCad kept it off the BOM and board.
+    if (id === "kicad") assert.deepEqual(readRows.filter(r => /off the BOM or board/.test(r.reason || "")).map(r => [r.kind, r.status]), [["part", "approximated"]]);
+    if (id === "eagle") assert.deepEqual([...out.files.find(f => /\.sch$/.test(f.name)).text.matchAll(/<part name="([^"]*)"/g)].map(p => p[1]).sort(),
+      ["R1", "R2", "R3", "R4", "SUPPLY"], "EAGLE: one supply part, for the live GND port");
+    for (const [object, want] of Object.entries(status))
+      assert.deepEqual([rows.get(object)?.status, reasons[object].test(rows.get(object)?.reason || "")], [want, true], label + " reports " + object + " " + JSON.stringify(rows.get(object)));
+  }
+  {
+    // EasyEDA Pro names a wire's net with an ATTR row on it. A masked label must not take that name from
+    // the live wire that ends where it sits (l3 on w4), and no attribute may name an unwritten object.
+    const out = run("easyeda", "export", m.project, {edition: "pro"}), files = WaffleImportFormats.unzip(out.files[0].bytes);
+    const rows = [...files.keys()].filter(k => /\.esch$/.test(k)).flatMap(k => WaffleImportFormats.utf8(files.get(k)).split("\n").filter(Boolean).map(l => JSON.parse(l)));
+    const written = new Set(rows.filter(r => r[0] !== "ATTR").map(r => r[1]));
+    assert.deepEqual(rows.filter(r => r[0] === "ATTR" && r[2] && !written.has(r[2])).map(r => r[3] + "=" + r[4]), [], "every Pro attribute names a written object");
+    const nets = new Set(rows.filter(r => r[0] === "ATTR" && r[3] === "NET").map(r => r[2]));
+    assert.deepEqual(rows.filter(r => r[0] === "WIRE" && !nets.has(r[1])).length, 0, "every Pro wire has its net");
+  }
+  for (const format of ["netlist-kicad", "netlist-protel", "netlist-csv"]) {
+    const out = run(format, "export", m.project, {source: "schematic"});
+    assert.deepEqual(out.rows.filter(r => r.kind === "Component" && r.status === "dropped").map(r => r.source.object.split("/").pop()), ["R3"], format + " leaves out the masked part");
+    assert.ok(!/\bR3\b/.test(out.files.map(f => f.text ?? Buffer.from(f.bytes).toString()).join("\n")), format + " does not list R3");
+  }
+}
+console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, attributed portable library, and compile masks in every schematic writer.");

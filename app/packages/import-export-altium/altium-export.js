@@ -293,7 +293,7 @@ globalThis.WaffleAltiumExport = (() => {
       } else if (i.kind === "graphic") {
         if (shapeRecords(-1, -1, {...i, kind: "path"}, p => p, 128) >= 0) counts.graphics++;
       } else if (i.kind === "busentry") {
-        const end = globalThis.WaffleSchObjects?.busEntryEnd ? WaffleSchObjects.busEntryEnd(i) : [i.x + (i.size || 2.54), i.y - (i.size || 2.54)];
+        const end = WaffleSchObjects.busEntryEnd(i);
         push([["RECORD", 37], ...at("LOCATION", [i.x, i.y]), ...at("CORNER", end), ["LINEWIDTH", 1], ["COLOR", 8388608]]); counts.graphics++;
       } else if (i.kind === "noerc") {
         push([["RECORD", 22], ...at("LOCATION", [i.x, i.y]), ["COLOR", 255], ["ISACTIVE", "T"]]); counts.graphics++;
@@ -336,6 +336,13 @@ globalThis.WaffleAltiumExport = (() => {
         push([["RECORD",28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",1],["WORDWRAP","T"],["CLIPTORECT","T"],
           ["SHOWBORDER",T(i.border!==false)],["ALIGNMENT",1],["TEXT",text(value.replace(/\r?\n/g,"~1"))]]);counts.graphics++;
         if(rich) report(note?"Notebook content was exported as a static text frame with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
+      } else if (i.kind === "compilemask") {
+        // Altium's own Compile Mask (lower left, upper right); a collapsed one is not applied. The objects it covers stay as they are.
+        const [x0, y0, x1, y1] = WaffleSchObjects.frameBounds(i);
+        push([["RECORD", 211], ...at("LOCATION", [x0, y1]), ...at("CORNER", [x1, y0]), ["COLOR", 128], ["AREACOLOR", 16448250],
+          ...(i.enabled === false ? [["COLLAPSED", "T"]] : []), ["UNIQUEID", uniqueId(i.id)]]);
+        counts.graphics++;
+        if (i.text) report("Altium compile masks have no caption; the caption was dropped.");
       } else if (i.kind === "image") report("Embedded images were omitted.");
       else report("Unsupported sheet item " + i.kind + " omitted.");
     }

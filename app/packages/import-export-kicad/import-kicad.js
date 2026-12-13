@@ -1144,6 +1144,12 @@ globalThis.WaffleKiCadImport = (() => {
         if (fields.Value) { const p = xy(fields.Value, "at"); if (p) item.valueAt = local(p); item.showValue = !hidden(fields.Value); }
         if (Object.keys(parameters).length) item.parameters = parameters;
         if (flag(k, "dnp")) item.dnp = true;
+        // Waffle has no field for a part kept off the BOM and board (a compile mask does that in Waffle),
+        // so the part is read as an ordinary one and the import says so.
+        if (val(k, "in_bom") === "no" || val(k, "on_board") === "no") {
+          loss?.("part", "KiCad keeps this symbol off the BOM or board; Waffle has no such setting, so it is an ordinary part.");
+          notes.add("Symbols kept off the BOM or board in KiCad are ordinary parts");
+        }
         doc.items.push(item);
         // KiCad joins a hidden power-input pin to the global net of its name. A
         // zero-length named wire on the pin makes that connection explicit.

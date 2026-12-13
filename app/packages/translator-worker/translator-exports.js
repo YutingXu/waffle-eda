@@ -490,7 +490,7 @@ globalThis.WaffleTranslatorExports = (() => {
         const sourceName = d?.sourceName || d?.name || p.name || "Waffle";
         const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" : doc.id === n.document);
         for (const subject of subjects) for (const item of subject.items) if (item.kind === "part" && !represented.has(item)) {
-          fidelity.add("Component","dropped",sourceOf(subject,item),"The component was excluded by netlist extraction (missing geometry, unannotated or duplicate designator).");
+          fidelity.add("Component","dropped",sourceOf(subject,item),"The component was excluded by netlist extraction (inside a compile mask, missing geometry, unannotated or duplicate designator).");
         }
         for (const c of n.components) {
           const ref = refSources.get(c.ref) || {file:sourceName,object:c.ref}, connected = c.pins.some(pin => pin.net);

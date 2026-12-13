@@ -126,8 +126,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       if(!meta.devices[did])meta.devices[did]={title:def.name || def.id,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:""};
       return did;
     }
-    function placement(i,def,side,mirror=false) {
-      const p=links.get(i.id), matched=p && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
+    function placement(i,def,side,mirror=false,linked=true) {
+      const p=linked && links.get(i.id), matched=p && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
       const symbolDef=matched?p.sym:def, footprintDef=matched?p.fp:def;
       const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror);
       const key=matched?p.key:uuid("instance/"+i.id);
@@ -135,17 +135,25 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     }
     function schematic(d) {
       const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,font];
+      // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
+      const masks=WaffleSchObjects.maskedExport(d,c.defs);
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
       const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
       const at=(p,kind="wire")=>wires.find(w=>w.kind===kind && w.points.some((b,n)=>n && on(p,w.points[n-1],b)));
       const joints=d.items.filter(i=>i.kind==="junction").map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
       const labelWires=new Map(),named=new Map(), circuit=Waffle.connectivity(d,c.defs);
-      for(const i of d.items)if(i.kind==="netlabel"){
+      for(const i of d.items)if(i.kind==="netlabel" && !masks.ids.has(i.id)){
         const w=at(loc(i)) || at(loc(i),"bus");if(!w)continue;
         labelWires.set(i.id,w);if(!named.has(w.id))named.set(w.id,new Set());named.get(w.id).add(i.text);
       }
       for(const i of d.items){
         c.check();owner=i;let ok=true,why;
+        const masked=masks.plan(i);
+        if(masked && masked.as!=="pinless"){
+          for(const g of masked.items || [])rows.push(g.kind==="label"?["TEXT",id(),...sp(loc(g)),0,g.text,"st2",0]:["POLY",id(),g.points.flatMap(sp),+!!g.closed,"st1",0]);
+          add(i.kind,masked.as==="dropped"?"dropped":"approximated",masked.reason);
+          continue;
+        }
         if(i.kind==="wire" || i.kind==="bus"){
           const k=wireIds.get(i.id), segs=[];
           let current=[];
@@ -169,9 +177,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         } else if(i.kind==="label" || i.kind==="text")rows.push(["TEXT",id(),...sp(loc(i)),-(i.angle || 0),String(i.text || ""),"st2",0]);
         else if(i.kind==="graphic" && i.points?.length>=2)rows.push(["POLY",id(),i.points.flatMap(sp),+!!i.closed,"st1",0]);
         else if(i.kind==="part"){
-          const def=c.defs.get(i.def);if(!def?.symbol)ok=false;
+          const def=masked?masks.pinless(c.defs.get(i.def)):c.defs.get(i.def);if(!def?.symbol)ok=false;
           else {
-            const placed=placement(i,def),k=id(),xy=sp(loc(i));
+            const placed=placement(i,def,undefined,false,!masked),k=id(),xy=sp(loc(i));why=masked?.reason;
             const angle=i.mirror?(i.angle || 0):-(i.angle || 0);
             rows.push(["COMPONENT",k,placed.part,...xy,angle,+!!i.mirror,{},0],attr(id(),k,"Device",placed.did),attr(id(),k,"Symbol",placed.sid),attr(id(),k,"Unique ID",placed.key),
               attr(id(),k,"Designator",i.ref,sp(Waffle.world(i.refAt || [-2.54,-2.54],i)),i.showRef!==false),attr(id(),k,"Value",i.value ?? def.value ?? "",sp(Waffle.world(i.valueAt || [-2.54,2.54],i)),i.showValue!==false));
