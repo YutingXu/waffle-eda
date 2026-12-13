@@ -221,7 +221,7 @@ MODULES = {
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
     "messages": _app("shell/problems-diagnostics/messages"),
     "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records", "sch-curves"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),

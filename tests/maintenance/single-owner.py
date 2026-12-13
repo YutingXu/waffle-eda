@@ -239,6 +239,8 @@ ADAPTERS = {
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
 ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/shell/ui/kit.js"))
+# KiCad Béziers sample through the schematic curve owner, never a local cubic (u * u * u).
+ADAPTERS["IO10"] = adapter_sites("WaffleSchCurves.bezierPoints(", r"\b(\w+)\s*\*\s*\1\s*\*\s*\1\b", KICAD)
 
 
 ADAPTERS.update({

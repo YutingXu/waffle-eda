@@ -95,7 +95,6 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
 // Sheet arcs and Béziers, and board and footprint arcs, keep their exact curve beside the sampled
 // points, and the import report counts them as kept, not approximated.
 {
-  require(require("../support/app-source-paths.cjs").appFile("sch-curves.js"));
   const rows = [], fidelity = {add: (kind, status, source, reason) => rows.push({kind, status, reason}), track: (kind, status, source, object, reason) => rows.push({kind, status, reason}), produced() {}, note() {}};
   const sch = `(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
   (lib_symbols (symbol "X:CURVY" (property "Reference" "U" (at 0 0 0)) (symbol "CURVY_1_1"
@@ -111,6 +110,7 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
   const [sheet, board] = I.readSet([file("curves.kicad_sch", sch), file("curves.kicad_pcb", pcb)], {fidelity});
   const g = sheet.documents[0].items.filter(i => i.kind === "graphic");
   assert.ok(A.pathArc(g[0]) && WaffleSchCurves.bezier(g[1]), "the sheet arc and Bézier are exact");
+  assert.deepEqual(g[1].points.map(p => p.map(v => +v.toFixed(4))), WaffleSchCurves.bezierPoints([[30, 30], [31, 28], [33, 28], [34, 30]], 16).map(p => p.map(v => +v.toFixed(4))), "the sheet Bézier is sampled in 16 even steps");
   const silk = board.documents[0].items.find(i => i.kind === "graphic"), shape = board.library.find(d => d.footprint).footprint.shapes.find(s => s.kind === "path");
   assert.ok(A.pathArc(silk) && A.pathArc(shape), "the board and footprint arcs are exact");
   assert.deepEqual(rows.filter(r => r.kind === "graphic").map(r => r.status), ["kept", "kept", "kept", "kept", "kept", "kept"], JSON.stringify(rows.filter(r => r.kind === "graphic")));

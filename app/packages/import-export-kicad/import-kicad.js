@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
+if (!globalThis.WaffleSchCurves) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/schematic-authoring/sch-curves.js"); else if (typeof require === "function") require("../schematic-authoring/sch-curves.js"); }
 // KiCad 6–9 importer: .kicad_pcb boards, .kicad_sch sheets and .kicad_pro project
 // settings, read from the publicly documented S-expression file format.
 // Coordinates are millimetres with Y down in both programs, so points carry over
@@ -146,17 +147,12 @@ globalThis.WaffleKiCadImport = (() => {
     return {points, arc: {x: g.c[0], y: g.c[1], r: g.r, start, end: start + Math.abs(A.arcSweep(g))}};
   }
   // ------------------------------------------------------------ shared geometry
-  // A cubic Bézier as even samples beside its control points relative to the first (sch-curves.js bezier).
+  // A cubic Bézier as 16 even steps beside its control points relative to the first, sampled by
+  // the schematic curve owner so the points always match the curve it recovers (sch-curves.js).
+  const bezier = c => c.length === 4 ? WaffleSchCurves.bezierPoints(c, 16) : c;
   function bezierPath(c) {
     if (c.length !== 4) return {points: c};
     return {points: bezier(c).map(P), bezier: {controlPoints: c.map(q => P([q[0] - c[0][0], q[1] - c[0][1]]))}};
-  }
-  function bezier(c) {
-    if (c.length !== 4) return c;
-    return Array.from({length: 17}, (_, i) => {
-      const t = i / 16, u = 1 - t;
-      return [0, 1].map(k => u * u * u * c[0][k] + 3 * u * u * t * c[1][k] + 3 * u * t * t * c[2][k] + t * t * t * c[3][k]);
-    });
   }
   // (pts (xy x y) ... (arc (start) (mid) (end))) -> points.
   function pts(n) {
