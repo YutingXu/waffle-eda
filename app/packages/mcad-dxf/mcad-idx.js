@@ -510,7 +510,8 @@ globalThis.WaffleIDX = (() => {
   }
   function area(P) { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; }
   function bounds(P) { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const p of P) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); } return b; }
-  const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 128).slice(0, -1);
+  // A full circle ends on its start point, like a closed PolyLine: shapesOf drops that one repeat.
+  const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 1024);
   // Points along the arc a -> m -> b (Y up), ending at b; a straight line when the three are collinear.
   function arcPoints(a, m, b) {
     const cc = G.WaffleImportFormats.geom.circle3(a, m, b);
