@@ -42,8 +42,12 @@ globalThis.WaffleTemplates = (() => {
     const pref = k => ctx.prefs?.[k];
     if (pref("general.units") === "mil") p.units = "mil";
     const [sch, pcb] = p.documents;
-    // The new-sheet preferences, mapped by their owner (WafflePrefs, loaded by every caller that passes prefs).
-    if (ctx.prefs) for (const d of [sch, pcb]) globalThis.WafflePrefs?.sheetDefaults(d, ctx.prefs);
+    // The new-sheet preferences, mapped by their owner, as for a sheet added to a project.
+    if (ctx.prefs && Object.keys(ctx.prefs).length) {
+      const P = globalThis.WafflePrefs;
+      if (!P) throw Error("New-project preferences need WafflePrefs (prefs.js).");
+      for (const d of [sch, pcb]) P.sheetDefaults(d, ctx.prefs);
+    }
     if (ctx.starter) for (const d of ctx.starter) if (!p.library.some(x => x.id === d.id)) p.library.push(d);
     return {project: p, sch, pcb};
   }
