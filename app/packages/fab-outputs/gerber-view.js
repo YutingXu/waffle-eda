@@ -658,7 +658,7 @@ globalThis.WaffleGerberViewer = (() => {
       const paintLayers = orderedLayers();
       const gpuLayers = paintLayers.map(layer => ({
         visible: layer.visible,
-        shapes: layer.entry.shapes,
+        shapes: parser.chordShapes(layer.entry.shapes),
         color: layer.color,
         opacity: layer.opacity,
         negative: layer.negative,

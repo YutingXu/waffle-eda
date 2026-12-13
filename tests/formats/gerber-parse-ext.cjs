@@ -181,6 +181,87 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.ok(hit && hit.polarity === "Clear (LPC)", "hitInspect inspects clear-only shapes");
 }
 
+// 5c. A round-pen arc draw is one arc shape, boxed, rasterized and hit exactly; renderers that
+// only draw capsules get the chord chain the parser used to emit (chordShapes).
+{
+  const H = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG75*\n";
+  const quarter = P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\nM02*");
+  assert.equal(quarter.shapes.length, 1, "one shape per arc draw, not one capsule per chord");
+  const [arc] = quarter.shapes;
+  assert.equal(arc.k, "arc");
+  assert.deepEqual(P.shapeBox(arc).map(v => +v.toFixed(9)), [-0.05, -0.05, 1.05, 1.05], "the box is the ends plus the half width");
+  const half = P.parseGerber(H + "X1000000Y0D02*\nG03X-1000000Y0I-1000000J0D01*\nM02*").shapes[0];
+  assert.deepEqual(P.shapeBox(half).map(v => +v.toFixed(9)), [-1.05, -0.05, 1.05, 1.05], "the box takes the circle's top within the sweep");
+  const at = (shapes, x, y) => P.rasterize(shapes, {x0: x - .0005, y0: y - .0005, s: .001, w: 1, h: 1})[0];
+  const c45 = Math.SQRT1_2;
+  assert.equal(at(quarter.shapes, c45 * 1.049, c45 * 1.049), 1, "inside the outer edge");
+  assert.equal(at(quarter.shapes, c45 * 1.051, c45 * 1.051), 0, "outside the outer edge");
+  assert.equal(at(quarter.shapes, c45 * .951, c45 * .951), 1, "inside the inner edge");
+  assert.equal(at(quarter.shapes, c45 * .949, c45 * .949), 0, "outside the inner edge");
+  assert.equal(at(quarter.shapes, -.3, -.3), 0, "the rest of the circle stays empty");
+  assert.equal(at(quarter.shapes, 1.03, -.03), 1, "round start cap");
+  assert.equal(at(quarter.shapes, -.03, 1.03), 1, "round end cap");
+  assert.equal(at([half], 0, -1), 0, "the lower half of a counter-clockwise half turn stays empty");
+  const cw = P.parseGerber(H + "X1000000Y0D02*\nG02X-1000000Y0I-1000000J0D01*\nM02*").shapes;
+  assert.equal(at(cw, 0, -1), 1, "a clockwise half turn covers the lower half");
+  assert.equal(at(cw, 0, 1), 0);
+  const most = P.parseGerber(H + "X1000000Y0D02*\nG03X0Y-1000000I-1000000J0D01*\nM02*").shapes;
+  assert.ok([[0, 1], [-1, 0], [-c45, -c45]].every(([x, y]) => at(most, x, y) === 1), "three quarters of a turn");
+  assert.equal(at(most, c45, -c45), 0, "the last quarter stays empty");
+  const mostEntry = {name: "arc.gbr", kind: "gerber", parsed: {flashes: [], draws: [], shapes: most}};
+  assert.equal(P.hitInspect(mostEntry, [-c45, -c45], 0.01)?.kind, "Segment", "the arc shape itself is hit within its sweep");
+  assert.equal(P.hitInspect(mostEntry, [c45, -c45], 0.01), null);
+  const full = P.parseGerber(H + "X1000000Y0D02*\nG03X1000000Y0I-1000000J0D01*\nM02*").shapes;
+  assert.ok([[0, 1], [-1, 0], [0, -1]].every(([x, y]) => at(full, x, y) === 1), "G75 with equal ends is a full circle");
+  const hit = P.hitInspect({name: "arc.gbr", kind: "gerber", parsed: quarter, shapes: quarter.shapes}, [c45, c45], 0.01);
+  assert.equal(hit?.kind, "Arc draw");
+  const chords = P.chordShapes(quarter.shapes);
+  assert.equal(chords.length, quarter.draws[0].points.length - 1, "one capsule per chord of the parsed draw");
+  assert.ok(chords.every((s, i) => s.k === "capsule" && s.r === .05 && s.x1 === quarter.draws[0].points[i][0] && s.y2 === quarter.draws[0].points[i + 1][1]));
+  assert.equal(P.chordShapes(quarter.shapes), chords, "flattened once per shape list");
+  const flashes = P.parseGerber(H + "X0Y0D03*\nM02*").shapes;
+  assert.equal(P.chordShapes(flashes), flashes, "lists without arcs pass through");
+  // An aperture block with an arc, flashed mirrored and stepped: the arc moves and reverses.
+  const block = P.parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ABD20*%\n%ADD10C,0.1*%\nD10*\nG75*\nX1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\n%AB*%\n%SRX2Y1I10J0*%\n%LMX*%\nD20*\nX5000000Y0D03*\n%SR*%\nM02*");
+  assert.deepEqual(block.shapes.map(s => s.k), ["arc", "arc"]);
+  for (const dx of [0, 10]) {
+    assert.equal(at(block.shapes, dx + 5 - c45, c45), 1, "mirrored arc copy at +" + dx);
+    assert.equal(at(block.shapes, dx + 5 + c45, c45), 0, "nothing where the unmirrored arc would be");
+  }
+  assert.equal(P.hitInspect({name: "block.gbr", kind: "gerber", parsed: block, shapes: block.shapes}, [15 - c45, c45], 0.01)?.kind, "Flash", "the flashed block's arc is hit exactly");
+  assert.equal(P.hitInspect({name: "block.gbr", kind: "gerber", parsed: block, shapes: block.shapes}, [15 - .5, .5], 0.01), null, "inside the arc's circle is empty");
+  assert.equal(P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\nM02*", {chord: .05}).shapes[0].k, "arc");
+  // A radius mismatch beyond the chord keeps the chord-by-chord sweep of the authored spiral.
+  assert.ok(P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1100000I-1000000J0D01*\nM02*").shapes.every(s => s.k === "capsule"));
+}
+
+// 5d. Thermals follow the chord tolerance like every other curve.
+{
+  const g = P.parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%AMTH*7,0,0,2,1,0.2,0*%\n%ADD10TH*%\nD10*\nX0Y0D03*\nM02*");
+  assert.equal(g.shapes.length, 4);
+  assert.ok(g.shapes[0].rings[0].length <= 60, "a 2 mm thermal ring has " + g.shapes[0].rings[0].length + " points, not 362");
+  const at = (x, y) => P.rasterize(g.shapes, {x0: x - .005, y0: y - .005, s: .01, w: 1, h: 1})[0];
+  assert.equal(at(.75, 0), 0, "gap");
+  assert.equal(at(.53, .53), 1, "ring");
+}
+
+// 5e. Hover tests only the items whose box is near the pointer.
+{
+  const rows = [];
+  for (let k = 0; k < 200; k++) rows.push("X" + k * 1000000 + "Y0D03*", "X" + k * 1000000 + "Y5000000D02*", "X" + (k * 1000000 + 500000) + "Y5000000D01*");
+  const g = P.parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.3*%\nD10*\n" + rows.join("\n") + "\nM02*");
+  const touched = new Set();
+  const count = list => list.map(item => new Proxy(item, {get(t, k) { if (k === "shapes" || k === "points") touched.add(t); return t[k]; }}));
+  g.flashes = count(g.flashes);
+  g.draws = count(g.draws);
+  const entry = {name: "grid.gbr", kind: "gerber", parsed: g, shapes: g.shapes};
+  assert.equal(P.hitInspect(entry, [100.1, 0])?.kind, "Flash");
+  touched.clear();
+  assert.equal(P.hitInspect(entry, [50.25, 5])?.kind, "Draw");
+  assert.equal(P.hitInspect(entry, [50.5, 2.5]), null);
+  assert.ok(touched.size <= 4, "two hovers tested " + touched.size + " of 400 flashes and draws");
+}
+
 // 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)
 globalThis.__testDone = (async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";
