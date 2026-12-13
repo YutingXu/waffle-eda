@@ -348,11 +348,11 @@ globalThis.WaffleRouteSuggest = (() => {
         if (plan?.add?.length) items = items.concat(plan.add.filter(i => i.kind === "via"));
       } catch { /* keep the board as is */ }
     }
-    // The board's other fields (drawing, 3D bodies, stack-up) change only with its revision: send()
-    // posts them once per revision. The worker reads a board copy outside the project, so they carry
-    // the board's rules (project-rules.js).
+    // The board's other fields (drawing, stack-up) change only with its revision: send() posts them once
+    // per revision. Nothing the worker loads reads the 3D bodies (bodyModels), the larger part of a board.
+    // The worker reads a board copy outside the project, so it carries the board's rules (project-rules.js).
     const board = {};
-    for (const k of Object.keys(doc)) if (k !== "items") board[k] = doc[k];
+    for (const k of Object.keys(doc)) if (k !== "items" && k !== "bodyModels") board[k] = doc[k];
     const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, defs, q.net, q, project);

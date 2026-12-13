@@ -237,7 +237,7 @@ function scriptWorker() {
   scope.importScripts("route-suggest-worker.js");
   return scope;
 }
-test("a hover posts the board's drawing and 3D bodies once per revision; the worker keeps them", async () => {
+test("a hover posts the board's drawing once per revision and never its 3D bodies; the worker keeps them", async () => {
   const priorWorker = globalThis.Worker, json = m => JSON.stringify(m).length;
   globalThis.WafflePower = {visible: () => true, efficient: () => false};
   const hover = async (h, posts) => {
@@ -247,7 +247,7 @@ test("a hover posts the board's drawing and 3D bodies once per revision; the wor
     while (!(posts.length > n && RS.visible()) && Date.now() < end) await sleep(10);
     assert.ok(RS.visible(), "the worker answered the hover");
   };
-  // The same board, its drawing carrying 4 KB or 400 KB of pour text, as an imported pour region does.
+  // The same board, its drawing and its 3D bodies each carrying 4 KB or 400 KB, as an import does.
   async function hovers(pourText) {
     const {d, defs} = board({wall: true}), posts = [];
     d.pcbDrawing = {pours: [{layer: "Top", data: "A".repeat(pourText)}]};
@@ -265,32 +265,36 @@ test("a hover posts the board's drawing and 3D bodies once per revision; the wor
       await hover(h, posts); await hover(h, posts);
       const again = RS.current();
       h.edit(() => {}); await hover(h, posts);
-      // A board sent with a message that is dropped for a newer one before it runs still reaches the worker:
-      // here a board outline that leaves no room for the route.
-      const replies = [];
+      // A board and a definition sent with a message that is dropped for a newer one before it runs still
+      // reach the worker: here a board outline that leaves no room for the route.
+      const replies = [], used = [], engine = scope.WaffleRouteSuggestEngine;
       scope.postMessage = reply => replies.push(structuredClone(reply));
+      scope.WaffleRouteSuggestEngine = {...engine, suggest: (b, defs, ...rest) => { used.push([...defs.keys()]); return engine.suggest(b, defs, ...rest); }};
       const [first, , last] = posts, q = RS._state.query, built = RS._build(q);
-      scope.onmessage({data: structuredClone({...last, id: 901, board: {...built.board, outline: [[0, 0], [1, 0], [1, 1], [0, 1]]}})});
-      scope.onmessage({data: structuredClone({...last, id: 902, board: null})});
+      scope.onmessage({data: structuredClone({...last, id: 901, board: {...built.board, outline: [[0, 0], [1, 0], [1, 1], [0, 1]]}, defs: [{id: "def-901", name: "Dropped"}], defIds: ["def-901"]})});
+      scope.onmessage({data: structuredClone({...last, id: 902, board: null, defs: [], defIds: ["def-901"]})});
       const end = Date.now() + 20000;
       while (!replies.some(r => r.id === 902 && !r.partial) && Date.now() < end) await sleep(10);
-      return {posts, first, again, d, defs, replies};
+      return {posts, first, again, d, defs, replies, used};
     } finally { RS.probe(null); RS.stopWorker(); RS._state.installed = false; delete globalThis.WaffleNavHost; }
   }
   try {
     const small = await hovers(4000), large = await hovers(400000);
     for (const run of [small, large]) {
       const [first, second, edited] = run.posts;
-      assert.ok(first.board?.pcbDrawing && first.board.bodyModels, "the first hover carries the board's drawing and bodies");
+      assert.ok(first.board?.pcbDrawing, "the first hover carries the board's drawing");
+      assert.ok(!("bodyModels" in first.board), "and not its 3D bodies, which the worker does not read");
       assert.equal(second.board, null, "a second hover on the same revision posts only its copper window");
       assert.deepEqual(second.defs, []);
       assert.ok(edited.board?.pcbDrawing, "an edit sends the board again");
       assert.ok(legal(run.d, run.defs, run.again, "SIG"), "the worker routes the second hover with the board it kept");
       assert.deepEqual(run.replies.find(r => r.id === 901), {type: "result", id: 901, stale: true});
       assert.equal(run.replies.find(r => r.id === 902 && !r.partial)?.result?.ok, false, "the newest query runs with the board of the dropped one");
+      assert.deepEqual(run.used, [["def-901"]], "and with the definition the dropped one carried");
     }
     assert.equal(json(large.posts[1]), json(small.posts[1]), "a hover query's size does not grow with the board's drawing");
-    assert.ok(json(large.posts[0]) - json(small.posts[0]) > 700000, "the first post carries the drawing");
+    const grown = json(large.posts[0]) - json(small.posts[0]);
+    assert.ok(grown > 390000 && grown < 400000, "the first post carries the drawing, not the bodies: " + grown);
   } finally {
     delete globalThis.WafflePower;
     if (priorWorker) globalThis.Worker = priorWorker; else delete globalThis.Worker;
