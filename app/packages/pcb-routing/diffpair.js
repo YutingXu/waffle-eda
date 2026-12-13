@@ -92,7 +92,7 @@ globalThis.WaffleDiffPair = (() => {
   }
   // Pad, via, or open track-endpoint centres of each net nearest p, on the routing layer.
   function terminals(W, p, idP, idN, li, radius = 6, skip) {
-    const m = C.candidates(W, p[0], p[1], p[0], p[1], radius, li, li), list = Array.from(W.qb.subarray(0, m));
+    const m = C.candidates(W, p[0], p[1], p[0], p[1], radius, li, li), list = W.qb.slice(0, m);
     let bp = null, bn = null, dp = Infinity, dn = Infinity;
     const seenTrack = new Set();
     for (const f of list) {

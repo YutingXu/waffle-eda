@@ -127,7 +127,7 @@ globalThis.WaffleDragReroute = (() => {
       if ((rec.kind !== "pad" && rec.kind !== "via") || rec.net < 0) continue;
       for (let f = rec.first; f < rec.first + rec.count; f++) {
         const cx = (W.x0[f] + W.x1[f]) / 2, cy = (W.y0[f] + W.y1[f]) / 2, rad = Math.hypot(W.x1[f] - W.x0[f], W.y1[f] - W.y0[f]) / 2 + 0.01;
-        const m = C.candidates(W, cx, cy, cx, cy, rad, W.lo[f], W.hi[f]), list = Array.from(W.qb.subarray(0, m));
+        const m = C.candidates(W, cx, cy, cx, cy, rad, W.lo[f], W.hi[f]), list = W.qb.slice(0, m);
         for (const g of list) {
           const to = W.own[g]; if (to < 0 || movingSet.has(to)) continue;
           const tr = W.owners[to]; if (!tr || tr.kind !== "track" || tr.net !== rec.net || W.net[f] !== rec.net) continue;
