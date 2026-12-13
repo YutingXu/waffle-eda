@@ -7,7 +7,9 @@
 // dropped and answered {stale:true}. A query's best route is posted as soon as it is found
 // ({partial:true}), then the full result with the alternatives. A search is bounded by its budget;
 // the page terminates and restarts the worker when a newer query waits too long.
-// In:  {type:"suggest", id, board, defs:[...], query, options}   Out: {type:"result", id, result, partial?} | {type:"error", id, message}
+// The board's fields beside its items and the definitions come only when the board's revision changed
+// (board: null and defs: [] otherwise); they are kept on arrival, since a waiting message can be dropped.
+// In:  {type:"suggest", id, board, items, defs:[...], defIds, query, options}   Out: {type:"result", id, result, partial?} | {type:"error", id, message}
 globalThis.WaffleRouteSuggestWorker = (() => {
   let loaded = false;
   function load() {
@@ -19,17 +21,16 @@ globalThis.WaffleRouteSuggestWorker = (() => {
     loaded = true;
   }
   if (typeof self === "undefined" || typeof importScripts !== "function" || typeof document !== "undefined") return {};
-  let queued = null, busy = false;
+  let queued = null, busy = false, board = null;
   const defsCache = new Map();
   function run() {
     if (busy || !queued) return;
     const msg = queued; queued = null; busy = true;
     try {
       load();
-      for (const d of msg.defs || []) defsCache.set(d.id, d);
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
       const E = globalThis.WaffleRouteSuggestEngine, q = msg.query;
-      const result = E.suggest(msg.board, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})});
+      const result = E.suggest({...board, items: msg.items}, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})});
       self.postMessage({type: "result", id: msg.id, result});
       busy = false; run();
     } catch (e) {
@@ -41,6 +42,8 @@ globalThis.WaffleRouteSuggestWorker = (() => {
     const m = e.data || {};
     if (m.type === "ping") { try { load(); self.postMessage({type: "ready"}); } catch (err) { self.postMessage({type: "error", id: 0, message: String(err?.message || err)}); } return; }
     if (m.type === "suggest") {
+      if (m.board) board = m.board;
+      for (const d of m.defs || []) defsCache.set(d.id, d);
       if (queued) self.postMessage({type: "result", id: queued.id, stale: true});
       queued = m; setTimeout(run, 0); // drain waiting messages first: only the newest runs
     }
