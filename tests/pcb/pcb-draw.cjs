@@ -166,6 +166,41 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.equal(hits([part, via("v2", 5, 2.5)]).length, 1, "the alternate footprint's own keep-out");
 }
 
+// A copper fill started on a pad takes the pad's net: the pad of the part's chosen alternate footprint,
+// where the canvas draws it (the tool's netUnder reads the drawn footprint).
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw}, listeners = {};
+  globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
+  globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
+  const file = appFile("pcb-draw.js");
+  delete require.cache[require.resolve(file)]; require(file);
+  const RD = globalThis.WafflePCBDraw, acts = {};
+  const pad = x => ({kind: "pad", number: "1", x, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"});
+  const base = {name: "Default", pads: [pad(0)], shapes: []}, defs = new Map([["alt", {id: "alt", name: "Alt", footprint: base, footprints: [base, {name: "Shifted", pads: [pad(5)], shapes: []}]}]]);
+  const part = {id: "u1", kind: "part", def: "alt", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {"1": "VCC"}};
+  const d = {...A.sheet("pcb", "Net under"), items: [part]};
+  const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
+  let tool = "select";
+  const host = {doc: () => d, project: () => ({documents: [d], library: [...defs.values()]}), defs: () => defs, selection: () => [], currentId: () => d.id,
+    activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
+    pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info() {}, redraw() {}, inspect() {}, canvas: () => canvas, hit: () => ({item: part}),
+    view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
+    edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
+  const ev = (x, y) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}});
+  const clickAt = (x, y) => { for (const t of ["pointerdown", "pointerup"]) for (const fn of listeners[t] || []) fn(ev(x, y)); };
+  try {
+    RD.install(host);
+    acts["pcb-fill"](); clickAt(5, 0); clickAt(7, 2);
+    const fill = d.items.find(i => i.kind === "graphic" && i.fill);
+    assert.ok(fill, "the fill is placed");
+    assert.equal(fill.net, "VCC", "the fill takes the net of the drawn pad");
+  } finally {
+    for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+    globalThis.WafflePCBDraw = saved.D;
+  }
+}
+
 // ---------------------------------------------------------------- keep-outs: DRC rows and obstacles
 {
   const {d, defs} = board();
