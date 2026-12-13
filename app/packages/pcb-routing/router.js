@@ -3349,6 +3349,8 @@ globalThis.WaffleRouter = (() => {
   }
   // Weighted A* (Hart, Nilsson and Raphael 1968; weight epsilon after Pohl 1970) over the (cell, layer) states of a
   // raster G {nx, ny, N, L, pitch, x0, y0, blocked, near}; the grid router and Route Suggestions differ only in P.
+  // Turn costs are approximate: the heading is not part of the state, so a cell keeps the heading of its cheapest
+  // arrival. Exact turns need (cell, layer, heading) states: about 5x the expansions and 117 instead of 14 bytes a cell.
   // P: layerMul and dirPref per layer, dir (cost against the preferred direction), near (per mm next to copper),
   // turn[t] (cost of a turn of t x 45 degrees; Infinity forbids it), ortho, epsilon, exitAxis/exit and
   // fanCentre/fan (start preferences), viaOK(l, k, cell) and viaCost(l, k) (null viaOK: no layer changes).
