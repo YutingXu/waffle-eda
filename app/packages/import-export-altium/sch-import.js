@@ -102,6 +102,8 @@ globalThis.WaffleSCH = (() => {
   function stroke(r,fallback="#800000"){
     return {ink:ink(r.COLOR,fallback),width:pens[numeric(r.LINEWIDTH)]||smallPen,fill:ink(r.AREACOLOR,"#ffffb0")};
   }
+  // Altium leaves a false flag out of the sheet record. Without a sheet record the defaults (on) hold.
+  const sheetFlag=(r,key)=>r.RECORD===undefined||isTrue(r[key]);
   function sheetSettings(r) {
     const standard=sheetSizes[numeric(r.SHEETSTYLE)]||sheetSizes[0];
     let [w,h]=standard.map(v=>v*.254);
@@ -112,8 +114,10 @@ globalThis.WaffleSCH = (() => {
       family:(r["FONTNAME"+i]||"Arial").slice(0,100),size:Math.max(.4,Math.min(50,numeric(r["SIZE"+i],10)*.2032)),
       bold:isTrue(r["BOLD"+i]),italic:isTrue(r["ITALIC"+i]),underline:isTrue(r["UNDERLINE"+i])
     };
+    // BORDERON stays on when absent: the three template sheets that leave it out still show Altium's
+    // zones, and Waffle draws zones only inside the border.
     return {width:w,height:h,paper:ink(r.AREACOLOR,"#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
-      grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:r.VISIBLEGRIDON===undefined||isTrue(r.VISIBLEGRIDON),
+      grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:sheetFlag(r,"VISIBLEGRIDON"),
       zonesX:Math.max(1,Math.min(32,numeric(r.CUSTOMXZONES,6))),zonesY:Math.max(1,Math.min(26,numeric(r.CUSTOMYZONES,4))),
       zones:r.SHEETNUMBERSPACESIZE!==undefined?numeric(r.SHEETNUMBERSPACESIZE)>0:!isTrue(r.HIDEZONES),
       font:fonts,frame:[]};
@@ -180,7 +184,14 @@ globalThis.WaffleSCH = (() => {
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
       if(settings && textPlacement && streams && doc)settings.textPlacement=textPlacement;
-      if(doc&&settings){doc.schDrawing=settings;if(mm(sheet,"SNAPGRIDSIZE")>0)doc.grid=mm(sheet,"SNAPGRIDSIZE");if(sheet.SNAPGRIDON!==undefined&&!isTrue(sheet.SNAPGRIDON))doc.snapGridOn=false;}
+      if(doc&&settings){
+        // The snap grid and the electrical (hotspot) grid, whose size is the capture range.
+        doc.schDrawing=settings;
+        if(mm(sheet,"SNAPGRIDSIZE")>0)doc.grid=mm(sheet,"SNAPGRIDSIZE");
+        if(!sheetFlag(sheet,"SNAPGRIDON"))doc.snapGridOn=false;
+        if(mm(sheet,"HOTSPOTGRIDSIZE")>0)doc.electricalGrid=mm(sheet,"HOTSPOTGRIDSIZE");
+        if(!sheetFlag(sheet,"HOTSPOTGRIDON"))doc.electricalGridOn=false;
+      }
       const fonts=settings?.font||[], sheetParams=new Map();
       const pinFont=textPlacement===2 && doc && fonts[numeric(sheet.SYSTEMFONT,1)-1];
       let activeLibraryRoot=-1,recognized=0;

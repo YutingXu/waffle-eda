@@ -294,7 +294,25 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   ({rec, back} = roundTrip(d => { d.schDrawing = {width: 297, height: 210, grid: 2.54, showGrid: false, frame: []}; }));
   assert.equal(rec.VISIBLEGRIDON, "F", "a hidden imported grid stays hidden");
   assert.equal(back.schDrawing.showGrid, false);
-  console.log("PASS Altium sheet grids: snap on/off, snap and visible size, metric fraction, visible grid on/off");
+  // The electrical (hotspot) grid: its range and on/off state, metric with _FRAC; unset, Altium's default 4.
+  ({rec, back} = roundTrip(d => { d.electricalGrid = 2; d.electricalGridOn = false; }));
+  assert.deepEqual([rec.HOTSPOTGRIDON, rec.HOTSPOTGRIDSIZE, rec.HOTSPOTGRIDSIZE_FRAC], ["F", "7", "87402"], "a 2 mm electrical grid, off");
+  assert.ok(near(back.electricalGrid, 2, 3e-6) && back.electricalGridOn === false, "the electrical grid and its state come back");
+  ({rec, back} = roundTrip(() => {}));
+  assert.deepEqual([rec.HOTSPOTGRIDON, rec.HOTSPOTGRIDSIZE, back.electricalGrid, back.electricalGridOn], ["T", "4", 1.016, undefined], "an unset electrical grid is Altium's default");
+  // Altium leaves a false flag out of the sheet record, so a missing ON flag is off, the same as =F.
+  const out = X.exportSchematic(WaffleParts.example(), WaffleParts.example().documents.find(d => d.kind === "schematic"));
+  const reread = edit => {
+    const content = out.content.replace(/^.*\|RECORD=31\|.*$/m, edit);
+    return WaffleIO.read(out.name, WaffleAltiumRecords.encodeCp1252(content, true)).documents[0];
+  };
+  for (const [flag, value] of [["absent", ""], ["=F", "=F"]]) {
+    const d = reread(line => line.replace(/\|(SNAPGRIDON|VISIBLEGRIDON|HOTSPOTGRIDON)=T/g, value ? "|$1" + value : ""));
+    assert.deepEqual([d.snapGridOn, d.schDrawing.showGrid, d.electricalGridOn], [false, false, false], "grid flags " + flag + " are off");
+  }
+  const on = reread(line => line);
+  assert.deepEqual([on.snapGridOn, on.schDrawing.showGrid, on.electricalGridOn], [undefined, true, undefined], "grid flags =T are on");
+  console.log("PASS Altium sheet grids: snap, visible and electrical grids, on/off (absent is off), metric fraction");
 }
 
 // ------------------------------------------------------------------ 2. the real Altium fixture
