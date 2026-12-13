@@ -305,12 +305,12 @@
   // A component value such as 33R, 4k7, 22Ω, 10nF, 100n, 1uH, 0R → number (base units), or NaN.
   function value(text) {
     let s = String(text ?? "").trim().replace(/[Ωω]|ohms?/gi, "").replace(/[µμ]/g, "u").replace(/\s+/g, "");
-    const rk = /^(\d+)([RKkMmunp])(\d+)$/.exec(s);
+    const rk = /^(\d+)([RrKkMmUuNnPp])(\d+)$/.exec(s);
     if (rk) s = rk[1] + "." + rk[3] + (/[Rr]/.test(rk[2]) ? "" : rk[2]);
     const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|[TGMKkmunpfR])?(F|H|R)?$/i.exec(s);
     if (!m) return NaN;
-    const mult = {meg: 1e6, T: 1e12, G: 1e9, M: 1e6, K: 1e3, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15, R: 1, r: 1}[m[2] === undefined ? "" : /^meg$/i.test(m[2]) ? "meg" : m[2]] ?? 1;
-    // An upper-case M on a resistor means mega; on a capacitor or inductor milli is unlikely either way.
+    const mult = {meg: 1e6, T: 1e12, G: 1e9, M: 1e6, K: 1e3, k: 1e3, m: 1e-3, u: 1e-6, U: 1e-6, n: 1e-9, N: 1e-9, p: 1e-12, P: 1e-12, f: 1e-15, R: 1, r: 1}[m[2] === undefined ? "" : /^meg$/i.test(m[2]) ? "meg" : m[2]] ?? 1;
+    // p, n and u read in either case; M is mega and m milli, as written on a schematic (SPICE text is spice/export.js).
     return Number(m[1]) * mult;
   }
   // Rail voltage from a net name: GND → 0, +3V3 / 3V3 / 3.3V / VCC_1V8 → the voltage, VTT → null.
