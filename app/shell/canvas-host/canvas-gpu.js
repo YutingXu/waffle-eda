@@ -4337,7 +4337,7 @@ void main(){
       freeScene(st, st.scene); st.scene = null; hide(I, st);
     }
     const exactMatched = !!(st.exact && matches(st.exact.doc));
-    if (exactMatched) { cancelSettle(st); st.exact = null; }
+    if (exactMatched) { cancelSettle(st); dropExact(st); }
     if (activeMatched || exactMatched || (st.wide && matches(st.wide.doc))) freeWide(st);
     if (st.revealCopy && matches(st.revealCopy.doc)) releaseRevealCopy(st);
     if (st.over && matches(st.over.doc)) st.over = null;
