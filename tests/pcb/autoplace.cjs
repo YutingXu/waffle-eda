@@ -14,6 +14,8 @@ require("../../app/packages/pcb-autorouter/fanout.js");
 require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");
+require("../../app/packages/thermal/ipc2152.js");
+require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (index.html WaffleAutoplace deps)
 require("../../app/kernel/transactions/proposal.js");
 require("../../app/kernel/runtime/atrium-api.js");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;

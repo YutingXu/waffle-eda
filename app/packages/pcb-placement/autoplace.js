@@ -1065,7 +1065,6 @@ globalThis.WaffleAutoplace = (() => {
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
     const doc = boardOf(h), defs = h.defs();
-    try { if (!globalThis.WaffleCalc && globalThis.WaffleLazy?.modules?.().includes("WaffleCalc")) await WaffleLazy.need("WaffleCalc"); } catch { /* IPC-2221 fallback */ }
     const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
     const {dlg, body, msg, footer} = modal("Plan Power Planes");

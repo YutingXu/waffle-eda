@@ -14,6 +14,8 @@ require("../../app/packages/pcb-editing/rooms.js");
 require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");
+require("../../app/packages/thermal/ipc2152.js");
+require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (index.html WaffleAutoplace deps)
 const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
 const RP = globalThis.WaffleRoutePlanner, PL = globalThis.WafflePlanePlanner, AP = globalThis.WaffleAutoplace;
 
@@ -118,11 +120,16 @@ test("plane plan: Plane-type layers get plane pours, other layers positive pours
   assert.deepEqual(Object.keys(PL.summary(p).assignments[0]).sort(), ["current_a", "exists", "index", "kind", "layer", "pour_index", "region", "track_width_mm", "vertices"], "propose_planes keeps its fields");
 });
 
-test("IPC track width: wider for more current, IPC-2221 fallback without WaffleCalc", () => {
+test("IPC-2152 track width through WaffleCalc; without WaffleCalc or IPC-2152 planning fails", () => {
   const a = PL.trackWidth(1, 10, 0.035, false), b = PL.trackWidth(3, 10, 0.035, false);
   assert.ok(b.width > a.width);
-  assert.match(a.method, /IPC-2221/);
-  assert.ok(Math.abs(a.width - 0.304) < 0.02, "1 A, 10 °C, 1 oz external ≈ 0.30 mm (IPC-2221): " + a.width);
+  assert.equal(a.method, "IPC-2152 (Brooks & Adam, WaffleCalc)");
+  assert.equal(a.width, WaffleCalc.calculate("track_width", {current: 1, rise: 10, copper: 1, layer: "external"}).values.width);
+  for (const [name, message] of [["WaffleCalc", /calculators module \(calculators\.js\), which is not loaded/], ["WaffleIPC2152", /IPC-2152 module \(ipc2152\.js\) is not loaded/]]) {
+    const loaded = globalThis[name];
+    delete globalThis[name];
+    try { assert.throws(() => PL.trackWidth(1, 10, 0.035, false), message, name); } finally { globalThis[name] = loaded; }
+  }
 });
 
 test("place then route: a 30-part design is placed inside the board and fully routed", () => {
