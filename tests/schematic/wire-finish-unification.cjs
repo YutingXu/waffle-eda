@@ -315,7 +315,8 @@ function rAt(p, x, y, angle = 0) {
 
 // ============================================================================
 // 4. #382: an automatic junction is marked auto, so pruning finds it after a reload, a paste and a
-//    collaboration round trip; a junction placed by hand or imported (no mark) stays.
+//    collaboration round trip; a junction placed by hand or imported (no mark) stays. Placing and
+//    pruning ask one rule.
 // ============================================================================
 {
   // A saved T with its auto junction, beside a manual junction on a bare crossing (tests/fixtures/format-2).
@@ -329,6 +330,9 @@ function rAt(p, x, y, angle = 0) {
   SA.deleteItems(p, {document: sch.id, ids: [id(11)]});
   assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => j.id), [id(14)],
     "after a reload, deleting the T wire prunes its auto junction and keeps the manual one");
+  // The manual dot stays when a wire through it goes too: pruning removes automatic junctions only.
+  SA.deleteItems(p, {document: sch.id, ids: [id(13)]});
+  assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => j.id), [id(14)], "a manual junction on an edited wire stays");
 }
 {
   const {p, sch, defs} = makeSheet("PastePrune");
@@ -350,6 +354,25 @@ function rAt(p, x, y, angle = 0) {
   SA.deleteItems(p, {document: sch.id, ids: [stem.id]});
   assert.ok(!sch.items.includes(copy), "deleting the pasted T wire prunes the pasted junction");
   assert.ok(sch.items.includes(dot), "the original T keeps its junction");
+  // A junction placed by hand on an automatic one makes it manual, in one step and without a second dot.
+  const made = WE.place(sch, "junction", [5.08, 0], .2).apply();
+  assert.deepEqual([made.length, made[0] === dot, dot.auto, sch.items.filter(i => i.kind === "junction" && A.same([i.x, i.y], [5.08, 0])).length], [1, true, undefined, 1]);
+  SA.deleteItems(p, {document: sch.id, ids: [v.id]});
+  assert.ok(sch.items.includes(dot), "the junction made manual stays when its T wire goes");
+}
+{
+  // Placing and pruning are one rule (needsJunction): a wire ending on a pin that a through-wire crosses
+  // gets a dot; when the through-wire goes, the dot goes too, as the remaining wire would get none.
+  const {p, sch, defs} = makeSheet("PinDot"), part = rAt(p, 20.32, 20.32), pin = A.pins(part, R_DEF, "schematic")[0].at;
+  sch.items.push(part);
+  const through = wire([pin[0], pin[1] - 5.08], [pin[0], pin[1] + 5.08]), lead = wire(pin, [pin[0] - 5.08, pin[1]]);
+  sch.items.push(through, lead);
+  WE.finish(sch, defs, [through, lead]);
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 1, "the lead ending on the through-wire gets a dot");
+  SA.deleteItems(p, {document: sch.id, ids: [through.id]});
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 0, "with the through-wire gone the dot goes, as it would not be placed");
+  WE.finish(sch, defs, [lead]);
+  assert.equal(sch.items.filter(i => i.kind === "junction").length, 0, "and placement agrees");
 }
 {
   // Splitting a wire at a crossing where a power port, a port or an off-sheet connector already joins the
@@ -362,6 +385,13 @@ function rAt(p, x, y, angle = 0) {
     assert.equal(nets.get(a.id), nets.get(b.id), kind + " at the crossing joins both wires");
     const plan = WE.place(sch, "split-wire", [5.08, 0], .1);
     assert.equal(plan.changed, true, kind + " on the crossing: the split is allowed (" + plan.message + ")");
+  }
+  // A part's pin on the crossing joins the wires too; the editor passes the library (editor.js).
+  {
+    const {p, sch, defs} = makeSheet("SplitPin"), part = rAt(p, 20.32, 20.32), at = A.pins(part, R_DEF, "schematic")[0].at;
+    sch.items.push(part, wire([at[0] - 5.08, at[1]], [at[0] + 5.08, at[1]]), wire([at[0], at[1] - 5.08], [at[0], at[1] + 5.08]));
+    const plan = WE.place(sch, "split-wire", at, .1, undefined, defs);
+    assert.equal(plan.changed, true, "a pin on the crossing: the split is allowed (" + plan.message + ")");
   }
   const {sch} = makeSheet("SplitBare", [wire([0, 0], [10.16, 0]), wire([5.08, -5.08], [5.08, 5.08])]);
   assert.match(WE.place(sch, "split-wire", [5.08, 0], .1).message, /bare crossing/, "a bare crossing still refuses");

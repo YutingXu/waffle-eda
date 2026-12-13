@@ -200,7 +200,7 @@
   {
    "contract": "fac6f65f8d7d9347",
    "version": "2.0",
-   "why": "native compatibility corpus updated"
+   "why": "Optional junction field auto (an automatic junction, #382) in the folder record schema; new immutable fixture format-2/auto-junctions"
   }
  ],
  "history": [

@@ -1127,8 +1127,8 @@ globalThis.Waffle = (() => {
     }
     return arms;
   }
-  // Where a schematic object makes an electrical contact (the nodes connectivity() joins wires at): a part's pins,
-  // a junction, a net label, and the net sources of power ports, ports, off-sheet connectors and sheet entries.
+  // Where a schematic object touches a wire electrically: a part's pins, a junction, a net label that is not a
+  // bus label, and the net sources of power ports, ports, off-sheet connectors, sheet entries and harness entries.
   function terminalContacts(item, defs) {
     if (item.kind === "part") return pins(item, defs.get(item.def), "schematic").map(p => p.at);
     if (item.kind === "junction" || item.kind === "netlabel" && !globalThis.WaffleSchObjects?.isBus(item.text)) return [[item.x, item.y]];
