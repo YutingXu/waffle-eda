@@ -178,13 +178,8 @@ globalThis.WaffleEagleImport = (() => {
   function trackPath(a) {
     const coords = wireCoordinates(a);
     if (!coords) throw Error("Invalid Eagle wire coordinates.");
-    const [x1, y1, x2, y2] = coords, curve = num(a.curve), chord = Math.hypot(x2 - x1, y2 - y1);
-    if (!curve || !(chord > 0) || Math.abs(curve) >= 360) return {points: wirePoints(a)};
-    const r = chord / 2 / Math.sin(Math.abs(curve) * Math.PI / 360), h = Math.sqrt(Math.max(0, r * r - chord * chord / 4)) * Math.sign(curve) * (Math.abs(curve) > 180 ? -1 : 1);
-    const c = [(x1 + x2) / 2 - (y2 - y1) / chord * h, (y1 + y2) / 2 + (x2 - x1) / chord * h];
-    if (!(r < 1e8) || c.some(v => !(Math.abs(v) < 1e8))) return {points: wirePoints(a)};
-    const start = Math.atan2(y1 - c[1], x1 - c[0]) * 180 / Math.PI;
-    const arc = {kind: /** @type {"arc"} */ ("arc"), c: [c[0], -c[1]], r, start, end: start + curve, ccw: curve > 0};
+    const [x1, y1, x2, y2] = coords, arc = G().arcFromChord([x1, -y1], [x2, -y2], num(a.curve));
+    if (!arc) return {points: wirePoints(a)};
     const points = A.arcProjection(arc);
     F().spend(points.length);
     points[0] = [x1, -y1 + 0]; points[points.length - 1] = [x2, -y2 + 0];

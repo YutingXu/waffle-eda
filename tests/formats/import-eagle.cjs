@@ -8,6 +8,30 @@ const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", 
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 
+// ------------------------------------------------------------------ one arc from a chord, one from three points
+// Every importer builds its arcs with WaffleImportFormats.geom: a chord and an included angle (Eagle,
+// EasyEDA, IDF) gives the native arc whose ends are the chord's, and the three-point constructor
+// through those ends and the arc's middle gives the same circle back.
+{
+  const g = I.geom;
+  let seed = 11;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 200; i++) {
+    const a = [rnd() * 20 - 10, rnd() * 20 - 10], b = [rnd() * 20 - 10, rnd() * 20 - 10], angle = (rnd() - .5) * 700;
+    const arc = g.arcFromChord(a, b, angle);
+    assert.ok(arc && A.pathArc({kind: "graphic", points: A.arcProjection(arc), arc}), "a valid native arc for " + angle);
+    assert.ok(nearP(A.arcPoint(arc, arc.start), a, 1e-9) && nearP(A.arcPoint(arc, arc.end), b, 1e-9), "its ends are the chord's");
+    assert.ok(near(A.arcSweep(arc), angle, 1e-9), "it turns the included angle");
+    const m = A.arcPoint(arc, arc.start + angle / 2), back = g.arcFrom3(a, m, b);
+    assert.ok(back && nearP(back.c, arc.c, 1e-5 * arc.r) && near(back.r, arc.r, 1e-6 * arc.r) && back.ccw === arc.ccw, "the three-point arc is the same arc " + JSON.stringify([arc, back]));
+    const flat = g.arcByAngle([a[0], -a[1]], [b[0], -b[1]], angle);
+    assert.ok(flat.every(p => near(Math.hypot(p[0] - arc.c[0], -p[1] - arc.c[1]), arc.r, 1e-5)), "the Y-up polyline lies on it");
+  }
+  assert.equal(g.arcFromChord([0, 0], [1, 0], 0), null);
+  assert.equal(g.arcFromChord([0, 0], [0, 0], 90), null);
+  for (const turn of [360, -360, 800]) assert.equal(g.arcFromChord([0, 0], [1, 0], turn), null, "no arc turns a full circle or more");
+}
+
 // ------------------------------------------------------------------ curved wires keep their arc
 // A curved package wire (also on a mirrored element) and a curved board drawing keep the exact arc
 // beside the sampled points, through the same ends and middle as Eagle's curve.
