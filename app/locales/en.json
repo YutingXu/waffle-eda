@@ -5065,6 +5065,7 @@
   "update.saved": "Checked and saved. {how}",
   "update.the_release_manifest_is_not_signed_so_it_was_ign": "The release manifest is not signed, so it was ignored.",
   "update.the_release_manifest_is_not_valid_json": "The release manifest is not valid JSON.",
+  "update.the_release_manifest_is_too_large": "The release manifest is too large.",
   "update.the_release_manifest_s_signature_is_not_valid_so": "The release manifest's signature is not valid, so it was ignored.",
   "update.this_build_has_no_configured_release_feed": "This build has no configured release feed.",
   "update.this_build_has_no_release_signing_key_so_it_can": "This build has no release signing key, so it can't check for updates safely. Check the releases page instead.",

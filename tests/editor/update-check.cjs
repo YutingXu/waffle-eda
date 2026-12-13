@@ -99,6 +99,30 @@ async function checkManifestBuilder() {
     const beta = build(installers, ["--version", "0.8.0-beta.1"]);
     assert.equal(beta.status, 1, "a pre-release version is never published to the updater");
     assert.match(beta.stderr, /plain version/);
+    // Nothing a Waffle reader would refuse is written: 51 downloads, or one listed twice.
+    const many = Array.from({length: 51}, (_, i) => asset(`part-${i}.zip`, "part " + i));
+    const tooMany = build(many);
+    assert.equal(tooMany.status, 1, tooMany.stderr);
+    assert.match(tooMany.stderr, /would not read this manifest/);
+    const twice = build([installers[0], installers[0]]);
+    assert.equal(twice.status, 1, twice.stderr);
+    assert.match(twice.stderr, /listed twice/);
+    assert.equal(fs.existsSync(output), false, "a refused manifest is never written");
+    // keygen creates the key file private from the first byte. openssl is replaced: no key is made here.
+    const keygen = spawnSync(python, ["-B", "-c", [
+      "import importlib.util, os, sys",
+      "spec = importlib.util.spec_from_file_location('release_manifest', sys.argv[1])",
+      "rm = importlib.util.module_from_spec(spec); spec.loader.exec_module(rm)",
+      "rm.openssl = lambda *args, **options: b'placeholder, not a key\\n'",
+      "rm.public_hex = lambda path: '00' * 32",
+      "fdopen = os.fdopen",
+      "def checked(fd, *args): assert os.name == 'nt' or os.fstat(fd).st_mode & 0o777 == 0o600, oct(os.fstat(fd).st_mode); return fdopen(fd, *args)",
+      "rm.os.fdopen = checked",
+      "os.umask(0)",
+      "rm.main(['keygen', sys.argv[2]])",
+      "print(oct(os.stat(sys.argv[2]).st_mode & 0o777))"].join("\n"), script, path.join(dir, "signing.pem")], {encoding: "utf8"});
+    assert.equal(keygen.status, 0, keygen.stderr);
+    if (process.platform !== "win32") assert.match(keygen.stdout, /^public key[^\n]*\n0o600\n$/, keygen.stdout);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
@@ -139,6 +163,10 @@ globalThis.__testDone = (async () => {
     try { U.readManifest(Uint8Array.from(Buffer.from(c.base64, "base64"))); } catch { ok = false; }
     assert.equal(ok, c.ok, "manifest: " + c.name);
   }
+  // At most 512 KiB, as the hosts.
+  const padded = size => { const m = bytes("atrium-release.json"), out = new Uint8Array(size).fill(0x20); out.set(m); return out; };
+  assert.equal(U.readManifest(padded(512 * 1024)).app, "0.5.0", "a manifest of 512 KiB is read");
+  assert.throws(() => U.readManifest(padded(512 * 1024 + 1)), /too large/, "one byte more is not");
 
   // ---- the shipped build trusts nothing until the maintainer sets a key ------------------------------------------------
   assert.equal(U.PUBLIC_KEY === "" || /^[0-9a-f]{64}$/.test(U.PUBLIC_KEY), true);
@@ -181,10 +209,11 @@ globalThis.__testDone = (async () => {
   await assert.rejects(U.download(asset, {fetch: async () => response(200, evil), save: async () => assert.fail("must not save"), noSubtle: true}), /does not match the signed checksum/);
   await assert.rejects(U.download(asset, {fetch: async () => response(200, enc("short")), save: async () => assert.fail("must not save"), noSubtle: true}), /wrong size/);
   // ---- Install Update: only through a host that installs, with the exact signed bytes ---------------------------------------
-  assert.equal(await U.installer({host: {capabilities: {toolWindows: true}}}), null, "macOS and browsers have no installer");
-  assert.equal(await U.installer({host: {capabilities: {installUpdate: true}, updateCapability: async () => { throw Error("gone"); }}}), null);
-  const can = {canInstall: true, platform: "windows", reason: null};
-  assert.deepEqual(await U.installer({host: {capabilities: {installUpdate: true}, updateCapability: async () => can}}), can);
+  assert.equal(await U.installer("0.5.0", {host: {capabilities: {toolWindows: true}}}), null, "macOS and browsers have no installer");
+  assert.equal(await U.installer("0.5.0", {host: {capabilities: {installUpdate: true}, updateCapability: async () => { throw Error("gone"); }}}), null);
+  const can = {canInstall: true, platform: "windows", reason: null, asset: "Atrium-0.5.0-windows.zip"}, askedFor = [];
+  assert.deepEqual(await U.installer("0.5.0", {host: {capabilities: {installUpdate: true}, updateCapability: async v => { askedFor.push(v); return can; }}}), can);
+  assert.deepEqual(askedFor, ["0.5.0"], "the host is asked about the offered version");
   const handed = [];
   const installing = {capabilities: {installUpdate: true}, installUpdate: async request => { handed.push(request); return {outcome: "restarting"}; }};
   assert.deepEqual(r.signed.manifest, manifest, "check() keeps the exact signed bytes");
@@ -213,18 +242,26 @@ globalThis.__testDone = (async () => {
   globalThis.WaffleShell = {dialog: options => (dialog = options)};
   try {
     const dialogFiles = {...files, "Atrium-macOS.zip": bytes("Atrium-macOS.zip")};
-    const opened = async outcome => {
+    const offer = async capability => {
       const asked = [];
-      const host = {capabilities: {installUpdate: true}, updateCapability: async () => ({...can, platform: "macos"}),
-        installUpdate: async request => { asked.push(request); return outcome; }};
+      const host = {capabilities: {installUpdate: true}, updateCapability: async () => capability,
+        installUpdate: async request => { asked.push(request); return host.outcome; }};
       U.open(null, {fetch: server(dialogFiles), publicKey: TEST_KEY, url: FEED, current: "0.4.0", host, noSubtle: true});
       const [, , now, status, result] = dialog.body;
       await now.onclick();
-      const install = result.children.find(b => b.tag === "button" && /^Install/.test(b.textContent));
-      assert.ok(install, "Install Update is offered through an installing host");
-      await install.onclick();
-      return {install, now, status, asked};
+      return {install: result.children.find(b => b.tag === "button" && /^Install/.test(b.textContent)), now, status, asked, host, result};
     };
+    const opened = async outcome => {
+      const shown = await offer({...can, platform: "macos", asset: "Atrium-macOS.zip"});
+      assert.ok(shown.install, "Install Update is offered through an installing host");
+      shown.host.outcome = outcome;
+      await shown.install.onclick();
+      return shown;
+    };
+    // The host names the download it installs; the page never picks one by the platform label.
+    assert.equal((await offer({...can, canInstall: false, reason: "Download it.", asset: "Atrium-macOS.zip"})).install, undefined, "no Install where the host can't install");
+    assert.equal((await offer({...can, asset: "Waffle-0.5.0-windows.zip"})).install, undefined, "no Install when the named download isn't offered");
+    assert.match((await offer(can)).install.textContent, /^Install/, "Install for the download the host names, whatever this browser reports");
     const restarting = await opened({outcome: "restarting"});
     assert.equal(restarting.asked.length, 1);
     assert.equal(restarting.status.textContent, "Restarting Waffle…");

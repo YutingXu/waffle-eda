@@ -31,7 +31,7 @@
     // whose preparation failed reports nothing, so the previous version is restored.
     function reportUpdateReady() {
       const workbench = globalThis.WaffleNavHost;
-      if (failed || typeof workbench?.prepareWorkbench !== "function") return;
+      if (typeof workbench?.prepareWorkbench !== "function") return;
       Promise.resolve().then(() => workbench.prepareWorkbench()).then(() => { if (!failed) send('{"action":"updateReady"}'); }, () => {});
     }
     function present(editor) {
@@ -77,11 +77,15 @@
       }
       const dialogs = new MutationObserver(check);
       dialogs.observe(d, {subtree:true, attributeFilter:["open"]});
-      // An updated version keeps looking, more slowly, so a slow healthy start still reports ready.
+      // An updated version keeps looking, more slowly, for as long as the host waits (about two
+      // minutes, src/Core/SelfUpdate.cs ReadyTimeout), so a slow healthy start still reports ready.
       const tick = () => {
         check();
-        if (!ready && (++checks < 125 || window.__waffleUpdateReady)) setTimeout(tick, checks < 125 ? 16 : 250);
-        else dialogs.disconnect();
+        if (!ready && (++checks < 125 || window.__waffleUpdateReady && checks < 605)) { setTimeout(tick, checks < 125 ? 16 : 250); return; }
+        dialogs.disconnect();
+        if (ready || !window.__waffleUpdateReady) return;
+        const editor = globalThis.WaffleNavHost, message = "Waffle didn't finish starting after the update.";
+        if (typeof editor?.info === "function") editor.info(message); else console.warn(message);
       };
       tick();
     }
@@ -714,7 +718,7 @@
     capabilities: Object.freeze({ toolWindows: true, ...(window.__waffleUpdateInstall ? {installUpdate: true} : {}) }),
     ...(window.__waffleUpdateInstall ? {
       // Help › Check for Updates… (update-check.js). The host checks the signed manifest and the bytes itself.
-      updateCapability(){return request("updateCapability");},
+      updateCapability(version){return request("updateCapability", {version});},
       installUpdate({manifest, signature, data}){
         return request("installUpdate", {manifest:encodeBytes(manifest), signature, data:encodeBytes(data)}, undefined, false);
       },

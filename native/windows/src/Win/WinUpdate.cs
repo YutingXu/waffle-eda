@@ -98,6 +98,18 @@ namespace Waffle.Windows
 
         public void Move(string from, string to) => Directory.Move(from, to);
 
+        // SetNamedSecurityInfo applies the folder's DACL and passes its inheritable rules down to every file in it.
+        public void CopyAccess(string from, string to, bool inherit)
+        {
+            var model = Directory.GetAccessControl(from, AccessControlSections.Access);
+            if (inherit && model.AreAccessRulesProtected) return;   // the copy before the swap is already exact
+            var copy = new DirectorySecurity();
+            copy.SetSecurityDescriptorBinaryForm(model.GetSecurityDescriptorBinaryForm(), AccessControlSections.Access);
+            // Before the swap: every rule `from` has, inherited ones too, as the folder's own.
+            if (!inherit) copy.SetAccessRuleProtection(true, true);
+            Directory.SetAccessControl(to, copy);
+        }
+
         public bool OwnedByCurrentUser(string path)
         {
             try { return Directory.GetAccessControl(path, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)) == WindowsIdentity.GetCurrent().User; }
@@ -150,6 +162,11 @@ namespace Waffle.Windows
             Next(true);
         }
 
-        public void Quit() => Application.Exit();
+        public bool Quit()
+        {
+            var quitting = new CancelEventArgs();
+            Application.Exit(quitting);
+            return !quitting.Cancel;
+        }
     }
 }

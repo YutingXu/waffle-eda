@@ -166,6 +166,13 @@ def test_offer():
         except su.UpdateError:
             accepted = False
         assert accepted is case["ok"], "manifest rule: " + case["name"]
+    # At most 512 KiB, as the page and the Windows host.
+    small = manifest("0.9.0", asset("linux", "waffle-eda_0.9.0_all.deb", package))
+    assert su.parse_manifest(small.ljust(su.MAX_MANIFEST))["app"] == "0.9.0", "a manifest of 512 KiB is read"
+    raises(lambda: su.parse_manifest(small.ljust(su.MAX_MANIFEST + 1)), "not usable", "a manifest one byte over 512 KiB")
+    big = small.ljust(su.MAX_MANIFEST + 1)
+    raises(lambda: su.verify_offer(big, signed(big), KEY, "0.8.5"), "not usable", "a signed manifest over 512 KiB")
+    assert su.package_name("0.9.0") == "waffle-eda_0.9.0_all.deb" and su.package_name("0.9.0-beta") is None and su.package_name(None) is None
     with tempfile.TemporaryDirectory() as folder:
         install_tree(Path(folder), "0.8.5", key=None)
         raises(lambda: su.public_key(folder), "no release signing key", "a build without a key")
@@ -179,6 +186,21 @@ def test_offer():
             except su.UpdateError:
                 read = False
             assert read is readable, "key line: " + what
+
+
+def test_committed_key():
+    """scripts/compat-guard.py checks a committed PUBLIC_KEY once: canonical and of prime order."""
+    spec = importlib.util.spec_from_file_location("waffle_compat_guard", NATIVE.parent / "scripts/compat-guard.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    problems = lambda key: guard.release_key_problems(f'"use strict";\n  const PUBLIC_KEY = "{key}";\n')
+    assert problems("") == [] and problems(KEY.hex()) == [], "no key, or the RFC 8032 key"
+    for key, what in (("01" + "00" * 31, "the identity"), ("9158312a9a8d6e3b34c891d6d61444f8b8211c5117ebad15bdb0bd68b07e0245", "a mixed-order key"),
+                      ("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", "an order-2 point"),
+                      ("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", "y = p, not canonical"),
+                      ("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa", "an order-8 point")):
+        assert problems(key) and "prime order" in problems(key)[0], what
+    assert "exactly as" in guard.release_key_problems('  const PUBLIC_KEY = "AB";\n')[0]
 
 
 def test_control_and_plan():
@@ -220,7 +242,8 @@ def test_control_and_plan():
             su.SEALING = True
             assert su.install_plan(root, offer, package, listed()) is None, "the installed .deb can install the new one"
             assert su.system_plan(root, listed()) == (None, "python3, gir1.2-webkit2-4.1")
-            assert su.Installer(root, None, system=lambda r: su.system_plan(r, listed())).capability() == {"canInstall": True, "platform": "linux", "reason": None}
+            assert su.Installer(root, None, system=lambda r: su.system_plan(r, listed())).capability("0.9.0") == {
+                "canInstall": True, "platform": "linux", "reason": None, "asset": "waffle-eda_0.9.0_all.deb"}, "the one download it installs"
             assert "doesn't match" in su.install_plan(root, offer, package, listed(status="rc"))
             assert "doesn't match" in su.Installer(root, None, system=lambda r: su.system_plan(r, listed(status="rc"))).capability()["reason"]
             assert "doesn't match" in su.install_plan(root, offer, package, listed(version="0.8.4"))
@@ -265,7 +288,8 @@ def test_install_codes():
     assert ran[0][0][:3] == [su.PKEXEC, su.DPKG, "--install"] and ran[0][0][3].endswith("/fd/7") and ran[0][1]["stdin"] == subprocess.DEVNULL
     assert su.install(7, run(126)) == "cancelled", "a dismissed polkit prompt is a cancel"
     raises(lambda: su.install(7, run(127)), "didn't get permission", "not authorized")
-    raises(lambda: su.install(7, run(1, "dpkg: error: something\nlast line")), "could not install the update: dpkg: error: something last line", "dpkg failed")
+    raises(lambda: su.install(7, run(1, "dpkg: error: something\nlast line")), "could not install the update (dpkg: error: something last line)", "dpkg failed")
+    raises(lambda: su.install(7, run(1, "")), "sudo dpkg --configure -a", "a failed dpkg says how to repair the package")
 
 
 class FakeUi:
@@ -373,8 +397,38 @@ def test_installer():
         refused(dict(request, data=base64.b64encode(package[:-1]).decode()), "wrong size", "truncated download through the flow")
         refused(dict(request, signature=signed(m, OTHER)), "signature is not valid", "wrong key through the flow")
         refused(dict(request, data="not base64!"), "not valid", "garbled data")
+        refused(dict(request, data=request["data"][:8] + "!" + request["data"][8:]), "not valid", "base64 with a character outside its alphabet")
+        refused(dict(request, manifest="A" * ((su.MAX_MANIFEST + 2) // 3 * 4 + 4)), "not valid", "a manifest longer than any the host reads")
         capability = su.Installer(root, None).capability()
-        assert capability == {"canInstall": False, "platform": "linux", "reason": "This copy of Waffle was not installed from the Debian package. Download the update and install it yourself."}
+        assert capability == {"canInstall": False, "platform": "linux", "asset": None,
+                              "reason": "This copy of Waffle was not installed from the Debian package. Download the update and install it yourself."}
+
+
+def test_question():
+    """waffle.py's native question (Install Update, conflict choices, external programs and tools): Cancel is the default."""
+    spec = importlib.util.spec_from_file_location("waffle_linux_question", NATIVE / "linux" / "waffle.py")
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    made = []
+
+    class Dialog:
+        def __init__(self, **options):
+            self.options, self.buttons, self.default, self.destroyed = options, None, None, False
+            made.append(self)
+        def format_secondary_text(self, text): self.detail = text
+        def add_buttons(self, *buttons): self.buttons = buttons
+        def set_default_response(self, response): self.default = response
+        def run(self): return self.default    # Enter
+        def destroy(self): self.destroyed = True
+
+    class Gtk:
+        MessageDialog = Dialog
+        class MessageType:
+            QUESTION = "question"
+        class ResponseType:
+            CANCEL, YES = "cancel", "yes"
+    assert host.question(Gtk, None, "Restart Waffle to install Waffle 0.9.0?", "detail", "Restart") is False, "Enter at the question cancels"
+    assert made[0].default == Gtk.ResponseType.CANCEL and made[0].buttons == ("Cancel", "cancel", "Restart", "yes") and made[0].destroyed
 
 
 def test_relaunch():
@@ -393,6 +447,6 @@ def test_relaunch():
         assert marker.read_text().strip() == "started", "the relaunch starts the new version once the old process is gone"
 
 
-for test in (test_ed25519, test_offer, test_control_and_plan, test_sealed_copy, test_install_codes, test_installer, test_relaunch):
+for test in (test_ed25519, test_offer, test_committed_key, test_control_and_plan, test_sealed_copy, test_install_codes, test_installer, test_question, test_relaunch):
     test()
 print("self_update: ok")

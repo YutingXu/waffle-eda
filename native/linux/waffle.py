@@ -1153,6 +1153,17 @@ class SaveToClose:
         self.pending = False
 
 
+def question(Gtk, window, text, detail, accept):
+    """A native question that only `accept` approves. Cancel is the default, so Enter never approves."""
+    alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION, text=text)
+    alert.format_secondary_text(detail)
+    alert.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.YES)
+    alert.set_default_response(Gtk.ResponseType.CANCEL)
+    response = alert.run()
+    alert.destroy()
+    return response == Gtk.ResponseType.YES
+
+
 def main():
     parser = argparse.ArgumentParser(prog="waffle", description="Open the offline Waffle EDA electronics editor.")
     parser.add_argument("project", type=project_path, nargs="?", help="Waffle project to open")
@@ -2344,13 +2355,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     # run:external: the user picks the program (or confirms a detected path) in a native dialog,
     # and approves each program's exact command once per extension before it first runs.
     def ask(text, detail, accept):
-        alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION, text=text)
-        alert.format_secondary_text(detail)
-        alert.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.YES)
-        alert.set_default_response(Gtk.ResponseType.CANCEL)
-        response = alert.run()
-        alert.destroy()
-        return response == Gtk.ResponseType.YES
+        return question(Gtk, window, text, detail, accept)
 
     def choose_external(request):
         tool_id, name, path = str(request.get("toolId") or ""), str(request.get("name") or "")[:80], request.get("path")
@@ -2876,7 +2881,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 return
             if action == "updateCapability":
                 request_id = request["id"]
-                update_ui.background(self_update.Installer(ROOT, None).capability, lambda value: reply(request_id, value))
+                version = request.get("version")
+                update_ui.background(lambda: self_update.Installer(ROOT, None).capability(version), lambda value: reply(request_id, value))
                 return
             if action == "installUpdate":
                 request_id = request["id"]

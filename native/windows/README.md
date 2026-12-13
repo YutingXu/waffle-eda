@@ -46,7 +46,7 @@ src/Win/                Windows only
   Dialogs.cs            alert / confirm / prompt and the close confirmation
   DnsSdDiscovery.cs     _waffle._tcp announcements and searches with dnsapi (Windows 10 1903+)
   Native.cs             P/Invoke declarations
-  WinUpdate.cs          Install Update's processes, private folder, restart question and Save All across windows
+  WinUpdate.cs          Install Update's processes, private folder and access copy, restart question, Save All
 window-caption.js       Waffle's title bar in the page: window controls, moving, resizing (staged beside bridge.js)
 packaging/              AppxManifest.xml and logo assets for the MSIX
 tests/                  net8.0 console tests for src/Core (PortableFs stands in for WinFs); FolderWorker.cs

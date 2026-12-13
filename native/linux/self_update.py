@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import lzma
+import math
 import os
 from pathlib import Path
 import re
@@ -151,14 +152,31 @@ def _refuse(constant):
     raise ValueError(constant)
 
 
+def _finite(text):
+    """A JSON number as every reader holds it: a double, so 1e400 or 400 digits is no number."""
+    if math.isinf(float(text)):
+        raise ValueError(text)
+    return float(text) if any(c in text for c in ".eE") else int(text)
+
+
+def _readable(value, depth=0):
+    """No value more than 64 levels below the top, as the Windows host's JSON reader."""
+    if depth > 64:
+        return False
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return all(_readable(child, depth + 1) for child in children)
+
+
 def parse_manifest(data):
-    """WaffleUpdate.parseManifest's rules, or UpdateError."""
+    """WaffleUpdate.readManifest's rules, or UpdateError."""
     unusable = UpdateError("The release manifest is not usable, so nothing was installed.")
+    if not isinstance(data, bytes) or len(data) > MAX_MANIFEST:
+        raise unusable
     try:
-        m = json.loads(data.decode("utf-8"), parse_constant=_refuse)
+        m = json.loads(data.decode("utf-8"), parse_constant=_refuse, parse_float=_finite, parse_int=_finite)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise unusable from None
-    if (not isinstance(m, dict) or m.get("format") != "atrium-release" or not _integer(m.get("version"), 1, 1) or
+    if (not _readable(m) or not isinstance(m, dict) or m.get("format") != "atrium-release" or not _integer(m.get("version"), 1, 1) or
             parse_version(m.get("app")) is None or not isinstance(m.get("assets"), list) or len(m["assets"]) > 50):
         raise unusable
     for asset in m["assets"]:
@@ -179,7 +197,7 @@ def verify_offer(manifest, signature, key, installed):
     """The signed offer of the .deb, or UpdateError: a bad or missing signature, another key, an
     unusable manifest, the same or an older version, or no single Debian package."""
     raw = signature_bytes(signature)
-    if not isinstance(manifest, bytes) or len(manifest) > MAX_MANIFEST or raw is None or not verify(manifest, raw, key):
+    if not isinstance(manifest, bytes) or raw is None or not verify(manifest, raw, key):
         raise UpdateError("The release manifest's signature is not valid, so nothing was installed.")
     m = parse_manifest(manifest)
     app = m["app"]
@@ -190,11 +208,16 @@ def verify_offer(manifest, signature, key, installed):
         raise UpdateError(f"Waffle {app} is already installed.")
     if offered < current:
         raise UpdateError(f"Waffle {app} is older than this Waffle ({installed}), so it was not installed.")
-    name = f"{PACKAGE}_{app}_all.deb"   # scripts/build-deb.py
+    name = package_name(app)
     matches = [a for a in m["assets"] if a["name"] == name]
     if len(matches) != 1 or matches[0].get("platform") != "linux":
         raise UpdateError(f"The signed release has no single Debian package for Waffle {app}.")
     return {"version": app, "name": name, "size": int(matches[0]["size"]), "sha256": matches[0]["sha256"]}
+
+
+def package_name(version):
+    """The .deb's name for a plain x.y.z version (scripts/build-deb.py), else None."""
+    return f"{PACKAGE}_{version}_all.deb" if parse_version(version) else None
 
 
 def check_package(offer, data):
@@ -313,7 +336,9 @@ def install(fd, run=subprocess.run):
     if done.returncode == 127:
         raise UpdateError("Waffle didn't get permission to install the update. Download it and install it with your package manager.")
     detail = " ".join((done.stderr or "").strip().splitlines()[-3:])[:400]
-    raise UpdateError("The package manager could not install the update" + (": " + detail if detail else "."))
+    # dpkg may stop part-way through unpacking or configuring; its own repair finishes or undoes that.
+    raise UpdateError("The package manager could not install the update" + (f" ({detail})" if detail else "") +
+                      ". If Waffle no longer starts, run “sudo dpkg --configure -a” in a terminal to repair it.")
 
 
 # Relaunch after this process exits: GtkApplication would otherwise hand the new launch to this instance.
@@ -338,8 +363,8 @@ class Installer:
     def __init__(self, root, ui, plan=install_plan, seal=sealed_copy, run=install, system=system_plan):
         self.root, self.ui, self.plan, self.seal, self.run, self.system = Path(root), ui, plan, seal, run, system
 
-    def capability(self):
-        """Runs dpkg-query: call it off the main thread."""
+    def capability(self, version=None):
+        """Runs dpkg-query: call it off the main thread. asset: the one download for `version` it installs."""
         try:
             public_key(self.root)
             reason = self.system(self.root)[0]
@@ -347,7 +372,7 @@ class Installer:
             reason = str(error)
         except Exception as error:   # noqa: BLE001 - runs on a thread: always answer
             reason = f"Waffle can't check whether it can install updates ({error})."
-        return {"canInstall": reason is None, "platform": "linux", "reason": reason}
+        return {"canInstall": reason is None, "platform": "linux", "reason": reason, "asset": package_name(version)}
 
     def start(self, request, done):
         if Installer.busy:

@@ -386,8 +386,9 @@ async function updateBridge() {
   const api = window.WaffleHost;
   assert.equal(api.capabilities.installUpdate, true);
   assert.equal(api.capabilities.toolWindows, true);
-  const asked = api.updateCapability();
+  const asked = api.updateCapability("0.9.0");
   assert.equal(calls.at(-1).action, "updateCapability");
+  assert.equal(calls.at(-1).version, "0.9.0", "the host is asked about the offered version");
   host({id:calls.at(-1).id, result:{canInstall:true, platform:"windows", reason:null}, error:null});
   assert.equal((await asked).canInstall, true);
   const installing = api.installUpdate({manifest:new TextEncoder().encode("{}"), signature:"c2ln", data:new Uint8Array([1, 2, 3])});
@@ -446,6 +447,14 @@ async function updateBridge() {
   slow.timers.find(timer => timer.delay === 100).callback();
   await settle();
   assert.deepEqual(slow.calls, ready, "a slow healthy start still reports ready");
+  // ... but not forever: after about two minutes it stops, and says so.
+  const stuck = load({launch:true, flags:{__waffleUpdateReady:true}}), said = [];
+  stuck.context.document.readyState = "interactive";
+  stuck.context.WaffleNavHost = {info: message => said.push(message)};
+  let ticks = 0;
+  for (; ticks < 1000 && stuck.timers.length; ticks++) stuck.timers.shift().callback();
+  assert.ok(ticks > 600 && ticks < 610 && stuck.timers.length === 0, "an updated launch that never settles stops looking: " + ticks);
+  assert.deepEqual(said, ["Waffle didn't finish starting after the update."]);
 }
 
 async function main() {

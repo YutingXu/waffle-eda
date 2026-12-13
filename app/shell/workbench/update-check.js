@@ -155,10 +155,15 @@ globalThis.WaffleUpdate = (() => {
   // native/linux/self_update.py): a strict x.y.z version, integer values, and one canonical signature.
   const VERSION_OK = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/, SIGNATURE_OK = /^[A-Za-z0-9+/]{85}[AQgw]==$/;
   const URL_OK = /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//;
+  const MAX_MANIFEST = 512 * 1024;
+  // As the hosts' JSON readers: every number finite, and no value more than 64 levels below the top.
+  const readable = (v, depth = 0) => depth <= 64 &&
+    (typeof v === "number" ? Number.isFinite(v) : !v || typeof v !== "object" || Object.values(v).every(x => readable(x, depth + 1)));
   function parseManifest(text) {
     let m;
     try { m = JSON.parse(text); } catch { throw Error("The release manifest is not valid JSON."); }
     const bad = why => { throw Error("The release manifest is not usable: " + why + "."); };
+    if (!readable(m)) bad("a number or nesting no Waffle host reads");
     if (!m || m.format !== "atrium-release") bad("unknown format");
     if (m.version !== 1) bad("version " + m.version + " needs a newer Waffle to read");
     if (typeof m.app !== "string" || !VERSION_OK.test(m.app)) bad("no app version");
@@ -174,8 +179,9 @@ globalThis.WaffleUpdate = (() => {
   const signatureText = text => { const s = text.replace(/[ \t\r\n]+$/, ""); return SIGNATURE_OK.test(s) ? s : null; };
   const b64 = s => Uint8Array.from(G.atob(s), c => c.charCodeAt(0));
   const utf8 = bytes => new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
-  // The manifest's bytes: strict UTF-8, no byte-order mark, then parseManifest's rules.
+  // The manifest's bytes: at most 512 KiB of strict UTF-8, no byte-order mark, then parseManifest's rules.
   function readManifest(bytes) {
+    if (bytes.length > MAX_MANIFEST) throw Error("The release manifest is too large.");
     let text;
     try { text = utf8(bytes); } catch { throw Error("The release manifest is not valid JSON."); }
     return parseManifest(text);
@@ -245,12 +251,12 @@ globalThis.WaffleUpdate = (() => {
     const saved = await save(asset.name, bytes);
     return {saved: saved !== false, how: HOW[asset.platform] || HOW.source};
   }
-  // The host's install capability: {canInstall, platform, reason}, or null where the host has none
-  // (macOS, a browser). o.host: tests.
-  async function installer(o = {}) {
+  // The host's install capability for an offered version: {canInstall, platform, reason, asset}, asset
+  // naming the one download it installs; null where the host has none (macOS, a browser). o.host: tests.
+  async function installer(version, o = {}) {
     const h = o.host || G.WaffleHost;
     if (!h?.capabilities?.installUpdate) return null;
-    try { return await h.updateCapability(); } catch { return null; }
+    try { return await h.updateCapability(version); } catch { return null; }
   }
   // Only on click of a version the user was shown: the host checks the signed manifest and the bytes
   // again, asks to restart (Save All first), and answers {outcome: "restarting" | "cancelled" | "download", reason?}.
@@ -373,9 +379,9 @@ globalThis.WaffleUpdate = (() => {
         const list = el("ul", null, "update-notes"); for (const n of [...(m.notes || []), ...r.notes]) list.append(el("li", n));
         result.append(list);
         const mine = m.assets.filter(a => a.platform === platform()), shown = mine.length ? mine : m.assets;
-        const can = mine.length === 1 ? await installer(o) : null;
-        if (can?.canInstall) {
-          const a = mine[0], b = el("button", t("update.install", {size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
+        const can = await installer(m.app, o), named = can?.canInstall ? m.assets.filter(a => a.name === can.asset) : [];
+        if (named.length === 1) {
+          const a = named[0], b = el("button", t("update.install", {size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
           b.onclick = async () => {
             b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
             let restarting = false;
@@ -399,7 +405,7 @@ globalThis.WaffleUpdate = (() => {
           };
           result.append(b);
         }
-        result.append(el("p", t(can?.canInstall ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK}), "side-note"));
+        result.append(el("p", t(named.length === 1 ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK}), "side-note"));
       } catch (e) { status.textContent = e.message; }
       finally { now.disabled = !toggle.checked; }
     };

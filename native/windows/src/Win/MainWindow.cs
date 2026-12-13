@@ -543,7 +543,7 @@ namespace Waffle.Windows
                     Reveal();
                     return;
                 }
-                if (text == "{\"action\":\"updateReady\"}" && Policy.TrustedSource(a.Source))
+                if (PortableUpdate.Readiness.IsReport(a.Source, text))
                 {
                     var readiness = UpdateReadiness;
                     UpdateReadiness = null;
