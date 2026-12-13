@@ -351,4 +351,20 @@ function rAt(p, x, y, angle = 0) {
   assert.ok(!sch.items.includes(copy), "deleting the pasted T wire prunes the pasted junction");
   assert.ok(sch.items.includes(dot), "the original T keeps its junction");
 }
+{
+  // Splitting a wire at a crossing where a power port, a port or an off-sheet connector already joins the
+  // crossing wires adds no connection, so it is not refused as a bare crossing (#239).
+  for (const kind of ["power", "port", "offsheet"]) {
+    const a = wire([0, 0], [10.16, 0]), b = wire([5.08, -5.08], [5.08, 5.08]);
+    const tag = {id: A.id(), kind, x: 5.08, y: 0, text: "VCC", ...(kind === "power" ? {style: "bar", direction: 0} : kind === "port" ? {io: "bidirectional"} : {})};
+    const {sch, defs} = makeSheet("Split" + kind, [a, b, tag]);
+    const nets = A.connectivity(sch, defs).byWire;
+    assert.equal(nets.get(a.id), nets.get(b.id), kind + " at the crossing joins both wires");
+    const plan = WE.place(sch, "split-wire", [5.08, 0], .1);
+    assert.equal(plan.changed, true, kind + " on the crossing: the split is allowed (" + plan.message + ")");
+  }
+  const {sch} = makeSheet("SplitBare", [wire([0, 0], [10.16, 0]), wire([5.08, -5.08], [5.08, 5.08])]);
+  assert.match(WE.place(sch, "split-wire", [5.08, 0], .1).message, /bare crossing/, "a bare crossing still refuses");
+}
+
 console.log("PASS wire-finish-unification: collinear crossings, delete pruning, and all secondary schematic finish paths");

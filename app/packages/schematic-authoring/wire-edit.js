@@ -215,16 +215,17 @@ globalThis.WaffleWireEdit = (() => {
     }
     if(!target.inside)return no("Choose a point between the wire ends.");
     if(!junction){
-      // Splitting creates an endpoint. At a bare crossing it would also
-      // join two previously distinct signals under schematic contact rules.
+      // Splitting creates an endpoint. At a bare crossing it would also join two previously distinct
+      // signals under schematic contact rules, unless a wire vertex or another object's contact (a net
+      // label, power port, port, off-sheet connector or sheet entry: Waffle.terminalContacts) joins them there.
+      // A part's pins are not known here without its definitions.
       let connects=false,crossed=false;
       for(const i of candidates){
         if(i.kind==="wire"){
           const pts=A.wireVertices(i.points);
           if(pts.some(point=>same(point,at)))connects=true;
           if(i!==wire && pts.some((point,j)=>j>0&&on(at,pts[j-1],point)))crossed=true;
-        }
-        if(i.kind==="netlabel"&&same([i.x,i.y],at))connects=true;
+        }else if(i.kind!=="part"&&A.terminalContacts(i).some(point=>same(point,at)))connects=true;
       }
       if(crossed&&!connects)return no("This is a bare crossing. Place a junction to connect it, or split the wire away from the crossing.");
     }
