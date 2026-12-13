@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Installing an update from the Debian package (native/linux/self_update.py), without GTK, root or dpkg.
+
+The host's own checks: the manifest's Ed25519 signature against the installed key (RFC 8032 vectors),
+the version, the platform's asset, the size and SHA-256, the package's control fields, and the
+sealed in-memory copy dpkg reads. The flow: Cancel, Save All cancelled, the polkit prompt dismissed,
+dpkg failing, and success with the relaunch. The sealed copy needs Linux; elsewhere it is skipped.
+"""
+import base64
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+NATIVE = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("waffle_self_update", NATIVE / "linux" / "self_update.py")
+su = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(su)
+
+
+def unhex(text):
+    return bytes.fromhex(text)
+
+
+# A test-only RFC 8032 signer over the module's own arithmetic; the host only verifies.
+def _scalar(seed):
+    h = bytearray(hashlib.sha512(seed).digest()[:32])
+    h[0] &= 248
+    h[31] &= 127
+    h[31] |= 64
+    return int.from_bytes(h, "little")
+
+
+def public_of(seed):
+    return su._encode(su._times(su.BASE, _scalar(seed)))
+
+
+def sign(seed, message):
+    prefix = hashlib.sha512(seed).digest()[32:]
+    r = su._hash(prefix, message)
+    big_r = su._encode(su._times(su.BASE, r))
+    s = (r + su._hash(big_r, public_of(seed), message) * _scalar(seed)) % su.L
+    return big_r + s.to_bytes(32, "little")
+
+
+RELEASE = unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")   # RFC 8032 test 1
+OTHER = unhex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")     # RFC 8032 test 2
+KEY = public_of(RELEASE)
+
+
+def manifest(app, *assets):
+    return json.dumps({"format": "atrium-release", "version": 1, "app": app, "notes": [], "assets": list(assets)}).encode()
+
+
+def asset(platform, name, data):
+    return {"platform": platform, "name": name, "url": "https://github.com/example/waffle/releases/download/v/" + name,
+            "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def signed(m, seed=RELEASE):
+    return base64.b64encode(sign(seed, m)).decode()
+
+
+def deb(version, package="waffle-eda", depends="python3, gir1.2-webkit2-4.1", compress="gz"):
+    """A minimal .deb: ar with debian-binary, control.tar.{gz,xz} and an empty data.tar."""
+    control = f"Package: {package}\nVersion: {version}\nArchitecture: all\nDepends: {depends}\nDescription: Waffle\n multi-line\n".encode()
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:" + compress) as tar:
+        info = tarfile.TarInfo("./control")
+        info.size = len(control)
+        tar.addfile(info, io.BytesIO(control))
+    members = [("debian-binary", b"2.0\n"), ("control.tar." + compress, raw.getvalue()), ("data.tar", b"\0" * 1024)]
+    out = b"!<arch>\n"
+    for name, body in members:
+        out += f"{name + '/':<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(body):<10}`\n".encode() + body + (b"\n" if len(body) & 1 else b"")
+    return out
+
+
+def install_tree(root, version, key=KEY):
+    (root / "app/shell/workbench").mkdir(parents=True)
+    (root / "app/VERSION").write_text(version + "\n")
+    (root / "app/shell/workbench/update-check.js").write_text(
+        "\"use strict\";\n" + (f'  const PUBLIC_KEY = "{key.hex()}";\n' if key else '  const PUBLIC_KEY = "";\n'))
+
+
+def raises(fn, fragment, what):
+    try:
+        fn()
+    except su.UpdateError as error:
+        assert fragment in str(error), (what, str(error))
+        return
+    raise AssertionError(what + ": no error")
+
+
+def test_ed25519():
+    assert su.verify(b"", unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"),
+                     unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
+    assert su.verify(unhex("72"), unhex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
+                     unhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"))
+    assert su.verify(unhex("af82"), unhex("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
+                     unhex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"))
+    abc = hashlib.sha512(b"abc").digest()
+    good = unhex("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704")
+    assert su.verify(abc, good, unhex("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf"))
+    assert not su.verify(abc[:-1], good, unhex("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf"))
+    assert KEY.hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    assert sign(RELEASE, b"").hex().startswith("e5564300c360ac72")
+    high = bytearray(sign(RELEASE, b"x"))
+    high[63] |= 0xF0
+    assert not su.verify(b"x", bytes(high), KEY), "a non-canonical S is refused"
+    assert not su.verify(b"x", sign(RELEASE, b"x")[:63], KEY) and not su.verify(b"x", bytes(64), KEY)
+
+
+def test_offer():
+    package = deb("0.9.0")
+    m = manifest("0.9.0", asset("windows", "Waffle-0.9.0-windows.zip", b"zip"), asset("linux", "waffle-eda_0.9.0_all.deb", package))
+    offer = su.verify_offer(m, signed(m), KEY, "0.8.5")
+    assert offer == {"version": "0.9.0", "name": "waffle-eda_0.9.0_all.deb", "size": len(package), "sha256": hashlib.sha256(package).hexdigest()}
+    tampered = m.replace(b"0.9.0_all", b"0.9.1_all")
+    raises(lambda: su.verify_offer(tampered, signed(m), KEY, "0.8.5"), "signature is not valid", "tampered manifest")
+    raises(lambda: su.verify_offer(m, None, KEY, "0.8.5"), "signature is not valid", "missing signature")
+    raises(lambda: su.verify_offer(m, "!!", KEY, "0.8.5"), "signature is not valid", "garbled signature")
+    raises(lambda: su.verify_offer(m, signed(m, OTHER), KEY, "0.8.5"), "signature is not valid", "another key")
+    raises(lambda: su.verify_offer(m, signed(m), KEY, "0.9.0"), "already installed", "same version")
+    raises(lambda: su.verify_offer(m, signed(m), KEY, "0.10.0"), "older than this Waffle", "downgrade, numerically")
+    windows_only = manifest("0.9.0", asset("windows", "Waffle-0.9.0-windows.zip", package))
+    raises(lambda: su.verify_offer(windows_only, signed(windows_only), KEY, "0.8.5"), "no linux package", "wrong platform asset")
+    relabelled = manifest("0.9.0", asset("windows", "waffle-eda_0.9.0_all.deb", package))
+    raises(lambda: su.verify_offer(relabelled, signed(relabelled), KEY, "0.8.5"), "no linux package", "asset labelled for another platform")
+    beta = manifest("0.9.0-beta", asset("linux", "waffle-eda_0.9.0-beta_all.deb", package))
+    raises(lambda: su.verify_offer(beta, signed(beta), KEY, "0.8.5"), "not usable", "non-numeric version")
+    su.check_package(offer, package)
+    raises(lambda: su.check_package(offer, package[:-1]), "wrong size", "truncated download")
+    raises(lambda: su.check_package(offer, package[:-1] + b"x"), "signed checksum", "wrong hash")
+    with tempfile.TemporaryDirectory() as folder:
+        install_tree(Path(folder), "0.8.5", key=None)
+        raises(lambda: su.public_key(folder), "no release signing key", "a build without a key")
+
+
+def test_control_and_plan():
+    for compress in ("gz", "xz"):
+        fields = su.deb_control(deb("0.9.0", compress=compress))
+        assert fields["Package"] == "waffle-eda" and fields["Version"] == "0.9.0" and fields["Depends"] == "python3, gir1.2-webkit2-4.1", fields
+        assert fields["Description"] == "Waffle\nmulti-line"
+    raises(lambda: su.deb_control(b"PK\3\4 not a deb"), "not a Debian package", "not a .deb")
+    broken = deb("0.9.0").replace(b"control.tar.gz/", b"control.tar.xz/")
+    raises(lambda: su.deb_control(broken), "not a Debian package", "a damaged control archive")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder) / "waffle"
+        install_tree(root, "0.8.5")
+        tools = Path(folder) / "bin"
+        tools.mkdir()
+        for name in ("pkexec", "dpkg", "dpkg-query"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
+        package = deb("0.9.0")
+        offer = {"version": "0.9.0", "name": "waffle-eda_0.9.0_all.deb", "size": len(package), "sha256": hashlib.sha256(package).hexdigest()}
+        listed = lambda status="ii", version="0.8.5", depends="python3, gir1.2-webkit2-4.1": (
+            lambda: subprocess.CompletedProcess([], 0, f"{status}\t{version}\t{depends}", ""))
+        assert "not installed from the Debian package" in su.install_plan(root, offer, package, listed())
+        saved = su.INSTALLED, su.PKEXEC, su.DPKG, su.DPKG_QUERY, su.SEALING
+        su.INSTALLED = root.resolve()
+        try:
+            su.PKEXEC = str(tools / "missing")
+            su.DPKG, su.DPKG_QUERY = str(tools / "dpkg"), str(tools / "dpkg-query")
+            assert "needs pkexec and dpkg" in su.install_plan(root, offer, package, listed())
+            su.PKEXEC = str(tools / "pkexec")
+            su.SEALING = False
+            assert "can't hand the update" in su.install_plan(root, offer, package, listed())
+            su.SEALING = True
+            assert su.install_plan(root, offer, package, listed()) is None, "the installed .deb can install the new one"
+            assert "doesn't match" in su.install_plan(root, offer, package, listed(status="rc"))
+            assert "doesn't match" in su.install_plan(root, offer, package, listed(version="0.8.4"))
+            assert "needs other system packages" in su.install_plan(root, offer, package, listed(depends="python3"))
+            other = deb("0.9.0", package="something-else")
+            raises(lambda: su.install_plan(root, offer, other, listed()), "not the waffle-eda 0.9.0 package", "another package")
+            raises(lambda: su.install_plan(root, offer, deb("0.9.1"), listed()), "not the waffle-eda 0.9.0 package", "another version inside")
+        finally:
+            su.INSTALLED, su.PKEXEC, su.DPKG, su.DPKG_QUERY, su.SEALING = saved
+
+
+def test_sealed_copy():
+    if not hasattr(os, "memfd_create"):
+        print("self_update: sealed copy skipped (needs Linux memfd)")
+        return
+    data = deb("0.9.0")
+    offer = {"version": "0.9.0", "name": "waffle-eda_0.9.0_all.deb", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    fd = su.sealed_copy(data, offer)
+    try:
+        for change in (lambda: os.pwrite(fd, b"x", 0), lambda: os.ftruncate(fd, 1), lambda: os.write(fd, b"more")):
+            try:
+                change()
+            except PermissionError:
+                continue
+            raise AssertionError("the sealed copy changed")
+        with open(f"/proc/{os.getpid()}/fd/{fd}", "rb") as path:
+            assert path.read() == data, "dpkg reads exactly the checked bytes"
+        assert su.install_command(fd) == ["/usr/bin/pkexec", "/usr/bin/dpkg", "--install", f"/proc/{os.getpid()}/fd/{fd}"]
+    finally:
+        os.close(fd)
+    raises(lambda: su.sealed_copy(data[:-1] + b"x", offer), "signed checksum", "the copy is checked again")
+
+
+def test_install_codes():
+    ran = []
+    def run(code, stderr=""):
+        def runner(command, **options):
+            ran.append((command, options))
+            return subprocess.CompletedProcess(command, code, "", stderr)
+        return runner
+    assert su.install(7, run(0)) == "installed"
+    assert ran[0][0][:3] == [su.PKEXEC, su.DPKG, "--install"] and ran[0][0][3].endswith("/fd/7") and ran[0][1]["stdin"] == subprocess.DEVNULL
+    assert su.install(7, run(126)) == "cancelled", "a dismissed polkit prompt is a cancel"
+    raises(lambda: su.install(7, run(127)), "didn't get permission", "not authorized")
+    raises(lambda: su.install(7, run(1, "dpkg: error: something\nlast line")), "could not install the update: dpkg: error: something last line", "dpkg failed")
+
+
+class FakeUi:
+    def __init__(self, approve=True, saved=True):
+        self.approve, self.saved, self.locks, self.restarted, self.asked = approve, saved, [], 0, None
+
+    def confirm(self, version, done):
+        self.asked = version
+        done(self.approve)
+
+    def save_all(self, done):
+        done(self.saved)
+
+    def lock(self, locked):
+        self.locks.append(locked)
+
+    def background(self, work, then):
+        then(work())
+
+    def restart(self):
+        self.restarted += 1
+
+
+def test_installer():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        install_tree(root, "0.8.5")
+        package = deb("0.9.0")
+        m = manifest("0.9.0", asset("linux", "waffle-eda_0.9.0_all.deb", package))
+        request = {"manifest": base64.b64encode(m).decode(), "signature": signed(m), "data": base64.b64encode(package).decode()}
+        seals = []
+
+        def seal(data, offer):
+            seals.append(data)
+            return os.open(os.devnull, os.O_RDONLY)
+
+        def run_flow(ui, outcome="installed", plan=lambda *_: None, req=request):
+            answers = []
+            su.Installer(root, ui, plan=plan, seal=seal, run=lambda fd: outcome if isinstance(outcome, str) else outcome()).start(
+                req, lambda value, error: answers.append((value, error)))
+            return answers
+
+        ui = FakeUi(approve=False)
+        assert run_flow(ui) == [({"outcome": "cancelled"}, None)] and ui.asked == "0.9.0" and not seals, "Cancel at the question"
+        ui = FakeUi(saved=False)
+        assert run_flow(ui) == [({"outcome": "cancelled"}, None)] and not seals and not ui.locks, "Save All cancelled"
+        ui = FakeUi()
+        assert run_flow(ui, "cancelled") == [({"outcome": "cancelled"}, None)] and ui.locks == [True, False] and not ui.restarted, "polkit dismissed"
+
+        def failed():
+            raise su.UpdateError("The package manager could not install the update.")
+        ui = FakeUi()
+        assert run_flow(ui, failed) == [(None, "The package manager could not install the update.")] and ui.locks == [True, False], "dpkg failed"
+        ui = FakeUi()
+        assert run_flow(ui, plan=lambda *_: "Download it instead.") == [({"outcome": "download", "reason": "Download it instead."}, None)] and ui.asked is None
+        ui = FakeUi()
+        assert run_flow(ui) == [({"outcome": "restarting"}, None)] and ui.locks == [True] and ui.restarted == 1 and seals[-1] == package, "installed"
+        assert not su.Installer.busy
+        bad = dict(request, data=base64.b64encode(package[:-1]).decode())
+        raises(lambda: run_flow(FakeUi(), req=bad), "wrong size", "truncated download through the flow")
+        raises(lambda: run_flow(FakeUi(), req=dict(request, signature=signed(m, OTHER))), "signature is not valid", "wrong key through the flow")
+        raises(lambda: run_flow(FakeUi(), req=dict(request, data="not base64!")), "not valid", "garbled data")
+        capability = su.Installer(root, None).capability()
+        assert capability == {"canInstall": False, "platform": "linux", "reason": "This copy of Waffle was not installed from the Debian package."}
+
+
+def test_relaunch():
+    started = []
+    su.relaunch("/usr/bin/python3", popen=lambda args, **options: started.append((args, options)))
+    args, options = started[0]
+    assert args[:3] == ["/usr/bin/python3", "-I", "-c"] and args[4:] == [str(os.getpid()), su.LAUNCHER] and options["start_new_session"]
+    with tempfile.TemporaryDirectory() as folder:
+        marker = Path(folder) / "started"
+        target = Path(folder) / "waffle"
+        target.write_text(f"#!/bin/sh\necho started > '{marker}'\n")
+        target.chmod(0o755)
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        subprocess.run([sys.executable, "-I", "-c", su.RELAUNCH, str(gone.pid), str(target)], timeout=30, check=True)
+        assert marker.read_text().strip() == "started", "the relaunch starts the new version once the old process is gone"
+
+
+for test in (test_ed25519, test_offer, test_control_and_plan, test_sealed_copy, test_install_codes, test_installer, test_relaunch):
+    test()
+print("self_update: ok")

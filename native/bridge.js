@@ -19,11 +19,14 @@
   let settleWorkspaceLaunch;
   if (window.__waffleLaunchSettle) {
     const d = window.document;
-    let ready = false, posted = false;
+    let ready = false, posted = false, failed = false;
     function post() {
       if (posted) return;
       posted = true;
       send('{"action":"launchReady"}');
+      // A new version started by Install Update: the host keeps it only once the editor itself has
+      // started (src/Core/SelfUpdate.cs). A launch whose preparation failed reports nothing.
+      if (window.__waffleUpdateReady && !failed && typeof globalThis.WaffleNavHost?.isDirty === "function") send('{"action":"updateReady"}');
     }
     function present(editor) {
       if (ready) return;
@@ -35,9 +38,9 @@
       };
       try {
         const prepared = editor?.prepareLaunch?.();
-        if (prepared?.then) prepared.then(paint, error => {editor.info?.(error.message); paint();});
+        if (prepared?.then) prepared.then(paint, error => {failed = true; editor.info?.(error.message); paint();});
         else paint();
-      } catch (error) {editor?.info?.(error.message); paint();}
+      } catch (error) {failed = true; editor?.info?.(error.message); paint();}
     }
     if (window.__waffleWorkspaceLaunch) {
       settleWorkspaceLaunch = () => {
@@ -68,7 +71,12 @@
       }
       const dialogs = new MutationObserver(check);
       dialogs.observe(d, {subtree:true, attributeFilter:["open"]});
-      const tick = () => { check(); if (!ready && ++checks < 125) setTimeout(tick, 16); else dialogs.disconnect(); };
+      // An updated version keeps looking, more slowly, so a slow healthy start still reports ready.
+      const tick = () => {
+        check();
+        if (!ready && (++checks < 125 || window.__waffleUpdateReady)) setTimeout(tick, checks < 125 ? 16 : 250);
+        else dialogs.disconnect();
+      };
       tick();
     }
   }
@@ -697,7 +705,14 @@
   };
   const host = Object.freeze({
     ...(typeof window.__waffleMcpServerPath === "string" ? {mcpServerPath: window.__waffleMcpServerPath} : {}),
-    capabilities: Object.freeze({ toolWindows: true }),
+    capabilities: Object.freeze({ toolWindows: true, ...(window.__waffleUpdateInstall ? {installUpdate: true} : {}) }),
+    ...(window.__waffleUpdateInstall ? {
+      // Help › Check for Updates… (update-check.js). The host checks the signed manifest and the bytes itself.
+      updateCapability(){return request("updateCapability");},
+      installUpdate({manifest, signature, data}){
+        return request("installUpdate", {manifest:encodeBytes(manifest), signature, data:encodeBytes(data)}, undefined, false);
+      },
+    } : {}),
     toolWindow(payload){return request("toolWindow", payload);},
     workspaceWindow(payload){return request("workspaceWindow", payload);},
     chooseProjectFolder(payload){return request("chooseProjectFolder", payload);},

@@ -39,6 +39,8 @@
     <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.18362.2007" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <!-- ZipArchive for installing an update (src/Core/SelfUpdate.cs); part of .NET Framework 4.8. -->
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="tests/**" />

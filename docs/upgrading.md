@@ -48,13 +48,24 @@ compatibility notes above.
   its signature with a public key built into the app. A manifest that is unsigned, or whose
   signature doesn't match, is ignored. A build with no signing key (development builds) cannot
   check for updates and says so.
-- **Never installs by itself.** When an update is available, Waffle shows its notes and a
+- **Installs only when you click.** When an update is available, Waffle shows its notes and a
   download button. The download starts only when you click; Waffle checks its size and SHA-256
   against the signed manifest and discards it if they differ; then it asks where to save it.
   You install it yourself:
   - macOS: open the download and move Waffle.app to Applications, replacing the old one.
   - Linux: install the downloaded `waffle-eda_<version>_all.deb` with `sudo apt install ./<downloaded-file>.deb`.
   - Windows: unzip it and replace the old Waffle folder.
+- **Install Update (Windows portable ZIP, Linux Debian package).** These builds also show
+  **Install Update**. Waffle checks the manifest's signature, the version and the download again
+  itself, refuses an older or the same version, and asks to restart. Waffle saves your open
+  documents first; Cancel leaves everything as it was.
+  - Windows: Waffle quits, swaps the new folder in beside the old one and starts the new version.
+    If the new version doesn't start, Waffle puts the previous one back and says so. Your settings
+    and the WebView2 data in `%LOCALAPPDATA%\Waffle` are not touched. Install Update isn't offered
+    for a folder Waffle can't write, a folder holding files Waffle didn't ship, or an MSIX install.
+  - Linux: your system asks for permission (polkit), then `dpkg` installs the package and Waffle
+    restarts. A release that needs other system packages, or a copy not installed from the
+    Debian package, offers the download instead.
 - **What's New.** The first time a new version starts, it shows Help › What's New with a line
   saying which version you updated from.
 
@@ -63,7 +74,8 @@ compatibility notes above.
 To go back to an earlier Waffle:
 
 1. Quit Waffle.
-2. Install the earlier build from a trusted copy. Replace Waffle.app, install the earlier Debian package with your package manager, or extract the earlier Windows ZIP.
+2. Install the earlier build from a trusted copy. Replace Waffle.app, install the earlier Debian package with your package manager, or extract the earlier Windows ZIP. Install Update never installs an older version.
+   If a Windows update stopped part-way, the previous version is in the `.waffle-update-…` folder beside the Waffle folder.
 3. Check that the installed version supports your project format before opening the project. Apricot Preview is the first supported release for native 2.0. Keep the original source EDA project and a copy of the complete saved folder.
 4. Export your settings from Preferences › General › Settings sync before updating if you may roll back. An older
    Waffle refuses a settings file from a newer one rather than applying part of it.

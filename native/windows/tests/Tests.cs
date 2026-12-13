@@ -144,6 +144,7 @@ namespace Waffle.Windows.Tests
                 CollabLockTests(scratch);
                 LanTests(scratch);
                 ExternalApprovalTests(scratch);
+                SelfUpdateTests(scratch);
             }
             catch (Exception e) { failed++; Console.WriteLine("FAIL " + group + ": unexpected " + e); }
             finally { try { Directory.Delete(scratch, true); } catch (Exception) { } }

@@ -78,6 +78,12 @@ namespace Waffle.Windows
         }
 
         internal bool HasWorkspaceFolder(string project, string grant) => host.IsWorkspaceFolder(project,grant);
+        // Help › Check for Updates… › Install Update (src/Core/SelfUpdate.cs). Readiness: this window
+        // reports the started page of a new version, so the update worker keeps it.
+        internal IUpdateUi UpdateUi { set => host.UpdateUi = value; }
+        internal PortableUpdate.Readiness UpdateReadiness;
+        internal bool HasUnsavedChanges => host.Dirty;
+        internal void SaveForUpdate(Action<bool> done) => host.SaveForUpdate(done);
         internal string WorkspacePath => host.DesignPath;
         internal void PostWorkspace(Dictionary<string,object> data) => Post(Json.Write(new Dictionary<string,object> {
             ["type"]="workspaceWindow", ["event"]=data }));
@@ -537,6 +543,13 @@ namespace Waffle.Windows
                     Reveal();
                     return;
                 }
+                if (text == "{\"action\":\"updateReady\"}" && Policy.TrustedSource(a.Source))
+                {
+                    var readiness = UpdateReadiness;
+                    UpdateReadiness = null;
+                    if (readiness != null) { readiness.Report(); System.Threading.Tasks.Task.Run(() => readiness.Tidy()); }
+                    return;
+                }
                 if (text == "{\"action\":\"workspaceLaunchFailed\"}" && Policy.TrustedSource(a.Source))
                 {
                     FailWorkspaceLaunch();
@@ -577,6 +590,8 @@ namespace Waffle.Windows
                          File.ReadAllText(Path.Combine(root, "bridge.js"), Encoding.UTF8);
             if (OpeningDetached)
                 bridge = "if(window.top===window)window.__waffleWorkspaceLaunch=true;\n" + bridge;
+            if (UpdateReadiness != null) bridge = "if(window.top===window)window.__waffleUpdateReady=true;\n" + bridge;
+            if (!qualification) bridge = "if(window.top===window)window.__waffleUpdateInstall=true;\n" + bridge;
             if (openingAtStartup || OpeningDetached)
                 bridge = "if(window.top===window)window.__waffleOpeningProject=true;\n" + bridge;
             if (captionScript != null)

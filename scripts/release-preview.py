@@ -237,7 +237,8 @@ def verify_debian(path, source, expected, mac_app):
         for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
             installed.pop(name)
         for name in ("native/linux/waffle.py", "native/linux/folder_project.py", "native/linux/notebook_media.py",
-                     "native/external_tools.py", "native/linux/lan_relay.py", "collab/relay/waffle_relay.py"):
+                     "native/external_tools.py", "native/linux/lan_relay.py", "native/linux/self_update.py",
+                     "collab/relay/waffle_relay.py"):
             installed[name] = (source / name).read_bytes()
         root = Path(stage)
         prefix = root / "usr/share/waffle"
@@ -276,6 +277,8 @@ def main():
     parser = argparse.ArgumentParser(prog="scripts/release-preview.sh", description=__doc__)
     parser.add_argument("output", nargs="?", type=Path,
                         help="New or empty output directory (default: dist/preview-<version>)")
+    parser.add_argument("--repository", metavar="OWNER/REPO",
+                        help="GitHub repository whose releases carry the signed update manifest (release-manifest.py configure)")
     args = parser.parse_args()
     require(sys.platform == "darwin", "The complete preview needs macOS with Xcode for the universal app and disk image")
     revision = run("git", "rev-parse", "HEAD", capture=True).decode().strip()
@@ -295,6 +298,8 @@ def main():
         source.mkdir()
         products.mkdir()
         archive_source(source, revision)
+        if args.repository:
+            script(source, "scripts/release-manifest.py", "configure", args.repository)
         version = script(source, "scripts/release-version.py", "--check", capture=True).decode().strip()
         name = script(source, "scripts/release-version.py", "--name", capture=True).decode().strip()
         flavour = script(source, "scripts/release-version.py", "--flavour", capture=True).decode().strip()

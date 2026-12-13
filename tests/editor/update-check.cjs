@@ -14,7 +14,9 @@ const enc = s => new TextEncoder().encode(s), hexOf = b => Array.from(b, x => x.
 const unhex = s => Uint8Array.from(s.match(/../g), b => parseInt(b, 16));
 const TEST_KEY = fs.readFileSync(path.join(REL, "test-public-key.txt"), "utf8").trim().split("\n").pop();
 if (!globalThis.atob) globalThis.atob = s => Buffer.from(s, "base64").toString("binary");
-const response = (status, body) => ({ok: status >= 200 && status < 300, status, arrayBuffer: async () => (typeof body === "string" ? enc(body) : body).buffer.slice(0)});
+// A body reads once, as with fetch().
+const response = (status, body) => { let read = false; return {ok: status >= 200 && status < 300, status, arrayBuffer: async () => {
+  assert.equal(read, false, "a response body is read once"); read = true; return (typeof body === "string" ? enc(body) : body).buffer.slice(0); }}; };
 
 async function checkManifestBuilder() {
   const {spawnSync} = require("node:child_process");
@@ -161,6 +163,24 @@ globalThis.__testDone = (async () => {
   const evil = bytes("Atrium-macOS.zip").slice(); evil[0] ^= 1;
   await assert.rejects(U.download(asset, {fetch: async () => response(200, evil), save: async () => assert.fail("must not save"), noSubtle: true}), /does not match the signed checksum/);
   await assert.rejects(U.download(asset, {fetch: async () => response(200, enc("short")), save: async () => assert.fail("must not save"), noSubtle: true}), /wrong size/);
+  // ---- Install Update: only through a host that installs, with the exact signed bytes ---------------------------------------
+  assert.equal(await U.installer({host: {capabilities: {toolWindows: true}}}), null, "macOS and browsers have no installer");
+  assert.equal(await U.installer({host: {capabilities: {installUpdate: true}, updateCapability: async () => { throw Error("gone"); }}}), null);
+  const can = {canInstall: true, platform: "windows", reason: null};
+  assert.deepEqual(await U.installer({host: {capabilities: {installUpdate: true}, updateCapability: async () => can}}), can);
+  const handed = [];
+  const installing = {capabilities: {installUpdate: true}, installUpdate: async request => { handed.push(request); return {outcome: "restarting"}; }};
+  assert.deepEqual(r.signed.manifest, manifest, "check() keeps the exact signed bytes");
+  assert.equal(r.signed.signature, new TextDecoder().decode(bytes("atrium-release.json.sig")).trim());
+  const offered = r.manifest.assets.find(a => a.platform === "macos");
+  const done = await U.install(offered, r.signed, {host: installing, fetch: async () => response(200, bytes("Atrium-macOS.zip")), noSubtle: true});
+  assert.deepEqual(done, {outcome: "restarting"});
+  assert.equal(handed.length, 1); assert.deepEqual(handed[0].manifest, manifest); assert.deepEqual(handed[0].data, bytes("Atrium-macOS.zip"));
+  assert.equal(handed[0].signature, r.signed.signature);
+  await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(200, evil), noSubtle: true}), /does not match the signed checksum/);
+  await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(200, enc("short")), noSubtle: true}), /wrong size/);
+  await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(503, ""), noSubtle: true}), /could not be downloaded \(503\)/);
+  assert.equal(handed.length, 1, "a truncated or changed download never reaches the host");
   if (process.versions.node) await checkManifestBuilder();
 
   // ---- startup: What's New after an update; no network unless enabled ---------------------------------------------------

@@ -8,9 +8,12 @@
 //   GitHub Release and verifies the signature with PUBLIC_KEY, embedded below. With no key (the
 //   placeholder until the maintainer sets one) nothing is fetched and nothing is trusted; a
 //   manifest whose signature is missing or wrong is ignored.
-// - Never installs anything. A download starts only on click; its size and SHA-256 must match the
-//   signed manifest; then the file is handed to the user (a save panel) to run the platform's
-//   installer. Rolling back is documented in docs/upgrading.md.
+// - A download starts only on click; its size and SHA-256 must match the signed manifest. Then
+//   the file is handed to the user (a save panel) to run the platform's installer, or, where the
+//   host can install it (WaffleHost.capabilities.installUpdate: the Windows portable zip and the
+//   Linux .deb), Install Update hands the signed manifest and the bytes to the host, which checks
+//   them again itself before it asks to restart (native/windows/src/Core/SelfUpdate.cs,
+//   native/linux/self_update.py). Rolling back is documented in docs/upgrading.md.
 //
 // The loader requests startup() on a version change or when an opted-in daily check is due.
 globalThis.WaffleUpdate = (() => {
@@ -44,9 +47,11 @@ globalThis.WaffleUpdate = (() => {
     "update.available": "Waffle {version} is available.",
     "update.available_on": "Waffle {version} is available ({date}\u0029.",
     "update.download": "Download {file} ({size} MB)",
+    "update.install": "Install Update ({size} MB)",
     "update.downloading": "Downloading {file}…",
     "update.saved": "Checked and saved. {how}",
-    "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}."
+    "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
+    "update.installs_on_click": "Waffle installs an update only when you click Install Update. To go back to this version later, see {where}."
   });
 
   // ---- versions --------------------------------------------------------------------------------------
@@ -173,11 +178,14 @@ globalThis.WaffleUpdate = (() => {
     if (!doc.ok) throw Error("The release manifest could not be downloaded (" + doc.status + ").");
     if (!sig.ok) throw Error("The release manifest is not signed, so it was ignored.");
     const body = await bytesOf(doc);
+    const signatureText = new TextDecoder().decode(await bytesOf(sig)).trim();
     let signature;
-    try { signature = b64(new TextDecoder().decode(await bytesOf(sig))); } catch { signature = null; }
+    try { signature = b64(signatureText); } catch { signature = null; }
     if (!signature || !verify(body, signature, key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
     const manifest = parseManifest(new TextDecoder().decode(body));
-    return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest)};
+    // signed: the exact bytes and signature, for a host that checks them itself before installing.
+    return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest),
+      signed: {manifest: body, signature: signatureText}};
   }
 
   // ---- compatibility notes ------------------------------------------------------------------------------------
@@ -205,8 +213,8 @@ globalThis.WaffleUpdate = (() => {
     windows: "Unzip it and replace the old Waffle folder. Quit Waffle first.",
     source: "Unpack it in place of the old copy."
   };
-  // Only on click. Verifies size and SHA-256 against the signed manifest, then saves the file for the user.
-  async function download(asset, o = {}) {
+  // Only on click. Verifies size and SHA-256 against the signed manifest.
+  async function fetchChecked(asset, o) {
     const get = o.fetch || G.fetch?.bind(G);
     const res = await get(asset.url, request);
     if (!res.ok) throw Error(asset.name + " could not be downloaded (" + res.status + ").");
@@ -214,9 +222,27 @@ globalThis.WaffleUpdate = (() => {
     if (bytes.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
     const digest = G.crypto?.subtle && !o.noSubtle ? Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") : sha256(bytes);
     if (digest !== asset.sha256) throw Error(asset.name + " does not match the signed checksum, so it was discarded.");
+    return bytes;
+  }
+  // Saves the checked file for the user.
+  async function download(asset, o = {}) {
+    const bytes = await fetchChecked(asset, o);
     const save = o.save || ((name, data) => G.WaffleIO.exportFile(name, data));
     const saved = await save(asset.name, bytes);
     return {saved: saved !== false, how: HOW[asset.platform] || HOW.source};
+  }
+  // The host's install capability: {canInstall, platform, reason}, or null where the host has none
+  // (macOS, a browser). o.host: tests.
+  async function installer(o = {}) {
+    const h = o.host || G.WaffleHost;
+    if (!h?.capabilities?.installUpdate) return null;
+    try { return await h.updateCapability(); } catch { return null; }
+  }
+  // Only on click of a version the user was shown: the host checks the signed manifest and the bytes
+  // again, asks to restart (Save All first), and answers {outcome: "restarting" | "cancelled" | "download", reason?}.
+  async function install(asset, signed, o = {}) {
+    const bytes = await fetchChecked(asset, o);
+    return (o.host || G.WaffleHost).installUpdate({manifest: signed.manifest, signature: signed.signature, data: bytes});
   }
 
   // ---- state ------------------------------------------------------------------------------------------------------
@@ -332,6 +358,20 @@ globalThis.WaffleUpdate = (() => {
         const list = el("ul", null, "update-notes"); for (const n of [...(m.notes || []), ...r.notes]) list.append(el("li", n));
         result.append(list);
         const mine = m.assets.filter(a => a.platform === platform()), shown = mine.length ? mine : m.assets;
+        const can = mine.length === 1 ? await installer() : null;
+        if (can?.canInstall) {
+          const a = mine[0], b = el("button", t("update.install", {size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
+          b.onclick = async () => {
+            b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
+            try {
+              const done = await install(a, r.signed);
+              status.textContent = done?.outcome === "restarting" ? "Restarting Waffle…" :
+                done?.outcome === "download" ? done.reason : "Install cancelled.";
+            } catch (e) { status.textContent = e.message; }
+            finally { b.disabled = false; }
+          };
+          result.append(b);
+        } else if (can?.reason) result.append(el("p", can.reason, "side-note"));
         for (const a of shown) {
           const b = el("button", t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
           b.onclick = async () => {
@@ -342,7 +382,7 @@ globalThis.WaffleUpdate = (() => {
           };
           result.append(b);
         }
-        result.append(el("p", t("update.never_installs", {where: ROLLBACK}), "side-note"));
+        result.append(el("p", t(can?.canInstall ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK}), "side-note"));
       } catch (e) { status.textContent = e.message; }
       finally { now.disabled = !toggle.checked; }
     };
@@ -353,5 +393,5 @@ globalThis.WaffleUpdate = (() => {
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
   return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, check, notes, download,
-    platform, startup, open});
+    installer, install, platform, startup, open});
 })();

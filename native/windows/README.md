@@ -36,6 +36,7 @@ src/Core/               platform-independent, shared with the tests
   HostFiles.cs          Native file handles, Altium source copies, recent projects and library reads
   FolderProject.cs      Durable format-2 folder transaction and staged assets
   WindowState.cs        remembered window frame and the off-screen rules
+  SelfUpdate.cs         Install Update: Ed25519 and manifest checks, safe extraction, the swap worker, restore
   Json.cs               a small JSON reader and writer
 src/Win/                Windows only
   Program.cs            entry point: Waffle.exe [Design.waffle]
@@ -45,6 +46,7 @@ src/Win/                Windows only
   Dialogs.cs            alert / confirm / prompt and the close confirmation
   DnsSdDiscovery.cs     _waffle._tcp announcements and searches with dnsapi (Windows 10 1903+)
   Native.cs             P/Invoke declarations
+  WinUpdate.cs          Install Update's processes, restart question and Save All across windows
 window-caption.js       Waffle's title bar in the page: window controls, moving, resizing (staged beside bridge.js)
 packaging/              AppxManifest.xml and logo assets for the MSIX
 tests/                  net8.0 console tests for src/Core (PortableFs stands in for WinFs); FolderWorker.cs

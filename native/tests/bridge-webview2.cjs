@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../bridge.js"), "utf8");
 const appSource = name => fs.readFileSync(path.join(__dirname,"../../app",name),"utf8");
 
-function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false, mcpServerPath = null} = {}) {
+function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false, mcpServerPath = null, flags = {}} = {}) {
   const calls = [], events = [], listeners = [];
   const webview = {postMessage(s) { calls.push(JSON.parse(s)); }, addEventListener(type, fn) { if (type === "message") listeners.push(fn); }};
   const windowEvents = new EventTarget(), document = new EventTarget();
@@ -18,6 +18,7 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
   const window = {...native, dispatchEvent(e) { events.push(e); },
     addEventListener: windowEvents.addEventListener.bind(windowEvents), removeEventListener: windowEvents.removeEventListener.bind(windowEvents)};
   window.top = top ? window : {};
+  Object.assign(window, flags);
   if (mcpServerPath !== null) window.__waffleMcpServerPath = mcpServerPath;
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
   const context = {window, document, innerWidth:800, innerHeight:600, AbortController, DOMException, File, atob, btoa,
@@ -373,8 +374,62 @@ async function typedDrops() {
   assert.deepEqual(unsupportedEvents[0].files, ["slides.pptx"]);
 }
 
+// Install Update (app/shell/workbench/update-check.js): only a host that sets __waffleUpdateInstall offers it;
+// a version started by the updater reports updateReady only once its editor has started.
+async function updateBridge() {
+  for (const options of [{}, {gtk:true}, {mac:true}]) {
+    const plain = load(options).window.WaffleHost;
+    assert.equal(plain.capabilities.installUpdate, undefined, "no install capability by default");
+    assert.equal(plain.installUpdate, undefined);
+  }
+  const {window, calls, host} = load({flags:{__waffleUpdateInstall:true}});
+  const api = window.WaffleHost;
+  assert.equal(api.capabilities.installUpdate, true);
+  assert.equal(api.capabilities.toolWindows, true);
+  const asked = api.updateCapability();
+  assert.equal(calls.at(-1).action, "updateCapability");
+  host({id:calls.at(-1).id, result:{canInstall:true, platform:"windows", reason:null}, error:null});
+  assert.equal((await asked).canInstall, true);
+  const installing = api.installUpdate({manifest:new TextEncoder().encode("{}"), signature:"c2ln", data:new Uint8Array([1, 2, 3])});
+  assert.deepEqual({...calls.at(-1), id:0}, {id:0, action:"installUpdate", manifest:"e30=", signature:"c2ln", data:"AQID"});
+  host({id:calls.at(-1).id, result:{outcome:"cancelled"}, error:null});
+  assert.deepEqual(await installing, {outcome:"cancelled"});
+  const refused = api.installUpdate({manifest:new Uint8Array(1), signature:"", data:new Uint8Array(1)});
+  host({id:calls.at(-1).id, result:null, error:"The release manifest's signature is not valid, so nothing was installed."});
+  await assert.rejects(refused, /signature is not valid/);
+
+  const started = async (prepareLaunch, flags = {__waffleUpdateReady:true}) => {
+    const w = load({launch:true, flags});
+    w.context.document.readyState = "complete";
+    w.context.WaffleNavHost = {isStarter: () => false, isDirty: () => false, prepareLaunch};
+    w.timers.shift().callback();
+    await new Promise(resolve => setImmediate(resolve));
+    w.timers.find(timer => timer.delay === 100).callback();
+    return w.calls;
+  };
+  assert.deepEqual(await started(() => {}), [{action:"launchReady"}, {action:"updateReady"}], "a started editor reports ready");
+  assert.deepEqual(await started(() => Promise.reject(Error("Properties failed"))), [{action:"launchReady"}],
+    "a launch whose preparation failed is revealed but never reported ready");
+  assert.deepEqual(await started(() => { throw Error("Properties failed"); }), [{action:"launchReady"}]);
+  assert.deepEqual(await started(() => {}, {}), [{action:"launchReady"}], "an ordinary launch never reports updateReady");
+
+  const slow = load({launch:true, flags:{__waffleUpdateReady:true}}), ordinary = load({launch:true});
+  for (const w of [slow, ordinary]) {
+    w.context.document.readyState = "interactive";
+    for (let i = 0; i < 200 && w.timers.length; i++) w.timers.shift().callback();
+  }
+  assert.equal(ordinary.timers.length, 0, "an ordinary launch stops looking after about two seconds");
+  assert.equal(slow.timers.length, 1, "a version started by the updater keeps looking");
+  assert.equal(slow.timers[0].delay, 250, "more slowly");
+  slow.context.WaffleNavHost = {isStarter: () => false, isDirty: () => false};
+  slow.timers.shift().callback();
+  slow.timers.find(timer => timer.delay === 100).callback();
+  assert.deepEqual(slow.calls, [{action:"launchReady"}, {action:"updateReady"}], "a slow healthy start still reports ready");
+}
+
 async function main() {
   await launchSettle();
+  await updateBridge();
   await currentFolderActions(false);
   await currentFolderActions(true);
   await typedDrops();
