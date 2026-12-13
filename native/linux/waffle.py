@@ -2347,6 +2347,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION, text=text)
         alert.format_secondary_text(detail)
         alert.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.YES)
+        alert.set_default_response(Gtk.ResponseType.CANCEL)
         response = alert.run()
         alert.destroy()
         return response == Gtk.ResponseType.YES
@@ -2874,7 +2875,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 reply(request["id"], None)
                 return
             if action == "updateCapability":
-                reply(request["id"], self_update.Installer(ROOT, None).capability())
+                request_id = request["id"]
+                update_ui.background(self_update.Installer(ROOT, None).capability, lambda value: reply(request_id, value))
                 return
             if action == "installUpdate":
                 request_id = request["id"]
@@ -3597,9 +3599,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             done(saved)
 
     def save_for_update(done):
-        if closed or renderer_failed:
-            done(False)
-        elif not dirty:
+        # A window whose renderer crashed has nothing left to save, as on Windows.
+        if closed or renderer_failed or not dirty:
             done(True)
         elif update_save["done"] is not None or save_to_close.pending or closing["asking"]:
             done(False)
@@ -3613,18 +3614,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         @staticmethod
         def confirm(version, done):
             unsaved = any(peer["dirty"]() for peer in windows.values())
-            alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION,
-                                      buttons=Gtk.ButtonsType.NONE, text=f"Restart Waffle to install Waffle {version}?")
-            alert.format_secondary_text(("Waffle saves your open documents first. " if unsaved else "") +
-                                        "Your system asks for permission to install the package.")
-            alert.add_buttons("_Cancel", Gtk.ResponseType.CANCEL,
-                              "_Save All and Restart" if unsaved else "_Restart", Gtk.ResponseType.ACCEPT)
-            alert.set_default_response(Gtk.ResponseType.ACCEPT)
-            try:
-                response = alert.run()
-            finally:
-                alert.destroy()
-            done(response == Gtk.ResponseType.ACCEPT)
+            done(ask(f"Restart Waffle to install Waffle {version}?",
+                     ("Waffle saves your open documents first. " if unsaved else "") + "Your system asks for permission to install the package.",
+                     "Save All and Restart" if unsaved else "Restart"))
 
         @staticmethod
         def save_all(done):
@@ -3647,7 +3639,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
         @staticmethod
         def background(work, then):
-            threading.Thread(target=lambda: GLib.idle_add(then, work()), daemon=True).start()
+            # work must not raise (self_update.Installer wraps its own); then runs once on GTK's thread.
+            threading.Thread(target=lambda: GLib.idle_add(lambda result: then(result) and False, work()), daemon=True).start()
 
         @staticmethod
         def restart():
@@ -3659,7 +3652,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     update_ui = UpdateUi()
 
     windows[window] = {"scope": workspace_scope, "follow": follow_link, "present": present,
-                       "dirty": lambda: dirty, "save_for_update": save_for_update,
+                       "dirty": lambda: dirty and not (closed or renderer_failed), "save_for_update": save_for_update,
                        "opening": lambda: project_open.opening_path or (startup[0].resolve() if len(startup) == 1 else None),
                        "writer": lambda: workspace_group is None or workspace_group.writer is workspace_peer}
 

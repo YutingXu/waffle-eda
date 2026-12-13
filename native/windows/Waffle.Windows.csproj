@@ -75,6 +75,8 @@
     <Copy SourceFiles="@(WaffleLoader)" DestinationFolder="$(WaffleStage)/runtimes/%(WaffleLoader.Dir)/native" />
     <Copy SourceFiles="@(WaffleApp)" DestinationFiles="@(WaffleApp->'$(WaffleStage)/app/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Exec Command="&quot;$(WafflePython)&quot; -B &quot;$(WaffleRoot)/scripts/package_payload.py&quot; stage &quot;$(WaffleStage)&quot; --preserve-times" />
+    <!-- Last before zipping: the list of every shipped file (src/Core/SelfUpdate.cs PortableUpdate.FileList). -->
+    <Exec Command="&quot;$(WafflePython)&quot; -B &quot;$(WaffleRoot)/scripts/package_payload.py&quot; inventory &quot;$(WaffleStage)&quot;" />
     <Delete Files="$(WaffleDist)/Waffle-$(Version)-windows.zip" />
     <ZipDirectory SourceDirectory="$(WaffleStage)" DestinationFile="$(WaffleDist)/Waffle-$(Version)-windows.zip" />
     <Message Importance="high" Text="$(WaffleDist)/Waffle-$(Version)-windows.zip" />

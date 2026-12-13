@@ -17,7 +17,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from package_payload import companion_paths
+from package_payload import FILE_LIST, companion_paths
 
 
 def require(test, message):
@@ -195,8 +195,11 @@ def verify_windows(path, source, version, expected):
     with zipfile.ZipFile(path) as package:
         damaged = package.testzip()
         require(damaged is None, f"Windows ZIP: {damaged} failed its CRC check")
-        files = (info.filename for info in package.infolist() if not info.is_dir())
+        files = [info.filename for info in package.infolist() if not info.is_dir()]
         verify_payload(package.read, files, expected, "Windows ZIP")
+        listed = package.read(FILE_LIST).decode("utf-8").splitlines()
+        require(listed == sorted(name for name in files if name != FILE_LIST),
+                f"Windows ZIP: {FILE_LIST} differs from the files it ships")
         machine, directory, read = pe(package.read("Waffle.exe"), "Waffle.exe")
         clr, _ = directory(14)
         flags, = struct.unpack("<I", read(clr + 16, 4))

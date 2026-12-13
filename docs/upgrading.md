@@ -62,7 +62,9 @@ compatibility notes above.
   - Windows: Waffle quits, swaps the new folder in beside the old one and starts the new version.
     If the new version doesn't start, Waffle puts the previous one back and says so. Your settings
     and the WebView2 data in `%LOCALAPPDATA%\Waffle` are not touched. Install Update isn't offered
-    for a folder Waffle can't write, a folder holding files Waffle didn't ship, or an MSIX install.
+    for a folder Waffle can't write, an MSIX install, or a folder holding anything Waffle didn't
+    ship: the Waffle folder lists every file it installed, and Waffle names the first other file or
+    folder it finds, at any depth, so you can move it out.
   - Linux: your system asks for permission (polkit), then `dpkg` installs the package and Waffle
     restarts. A release that needs other system packages, or a copy not installed from the
     Debian package, offers the download instead.
@@ -75,7 +77,7 @@ To go back to an earlier Waffle:
 
 1. Quit Waffle.
 2. Install the earlier build from a trusted copy. Replace Waffle.app, install the earlier Debian package with your package manager, or extract the earlier Windows ZIP. Install Update never installs an older version.
-   If a Windows update stopped part-way, the previous version is in the `.waffle-update-…` folder beside the Waffle folder.
+   If a Windows update stopped part-way (for example, power was lost), the next start of Waffle finishes or undoes it. If the Waffle folder is missing, the previous version is in the `.waffle-update-…` folder beside where it was, as `previous` or `previous.ready`: rename that folder back to the Waffle folder's name. The new version, if you want it instead, is `stage.ready` or `stage`.
 3. Check that the installed version supports your project format before opening the project. Apricot Preview is the first supported release for native 2.0. Keep the original source EDA project and a copy of the complete saved folder.
 4. Export your settings from Preferences › General › Settings sync before updating if you may roll back. An older
    Waffle refuses a settings file from a newer one rather than applying part of it.

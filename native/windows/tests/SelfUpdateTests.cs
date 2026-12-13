@@ -19,11 +19,19 @@ namespace Waffle.Windows.Tests
         public readonly List<(string program, IList<string> args)> Launched = new List<(string, IList<string>)>();
         public readonly List<string> Reports = new List<string>();
         public int OtherInstances;
+        /// Processes that never exit; folders another user created.
+        public readonly HashSet<int> Stuck = new HashSet<int>();
+        public readonly HashSet<string> NotOwned = new HashSet<string>();
+        public readonly List<string> PrivateFolders = new List<string>();
+        /// Folders something holds a file in, as Windows refuses to rename them (a scanner, a sync client).
+        public readonly HashSet<string> Held = new HashSet<string>();
+        /// Called by Instances and Stamp: the test's way to fail at a chosen moment.
+        public Action<string> Fault = where => { };
         /// What a launched editor does: the test's stand-in for the new version starting.
         public Func<string, IList<string>, int, bool> OnLaunch = (program, args, pid) => true;
         int next = 1000;
-        public string Stamp(int pid) => Running.TryGetValue(pid, out var s) ? s : null;
-        public bool WaitForExit(int pid, string stamp, TimeSpan timeout) { Running.Remove(pid); return true; }
+        public string Stamp(int pid) { Fault("stamp"); return Running.TryGetValue(pid, out var s) ? s : null; }
+        public bool WaitForExit(int pid, string stamp, TimeSpan timeout) { if (Stuck.Contains(pid)) return false; Running.Remove(pid); return true; }
         public int Launch(string program, IList<string> arguments)
         {
             int pid = ++next;
@@ -33,9 +41,21 @@ namespace Waffle.Windows.Tests
             return pid;
         }
         public void Kill(int pid) => Running.Remove(pid);
-        public int Instances(string folder, int except) => OtherInstances;
+        public int Instances(string folder, int except) { Fault("instances"); return OtherInstances; }
         public void Sleep(TimeSpan time) => System.Threading.Thread.Sleep(2);
         public void Report(string message) => Reports.Add(message);
+        public void CreatePrivateFolder(string path)
+        {
+            if (Directory.Exists(path)) throw new IOException("exists");
+            Directory.CreateDirectory(path);
+            PrivateFolders.Add(path);
+        }
+        public bool OwnedByCurrentUser(string path) => !NotOwned.Contains(Path.GetFileName(path));
+        public void Move(string from, string to)
+        {
+            if (Held.Contains(Path.GetFileName(from))) throw new IOException("The process cannot access the file because it is being used by another process.");
+            Directory.Move(from, to);
+        }
     }
 
     sealed class FakeUpdateUi : IUpdateUi
@@ -103,10 +123,18 @@ namespace Waffle.Windows.Tests
 
         static (string, byte[], int) Entry(string name, string text) => (name, Encoding.UTF8.GetBytes(text), 0);
 
-        static byte[] WindowsPackage(string version, params (string, byte[], int)[] extra) => Zip(new[] {
-            Entry("Waffle.exe", "new exe " + version), Entry("bridge.js", "bridge"), Entry("app/index.html", "<!doctype html>"),
-            Entry("app/VERSION", version + "\n"), Entry("app/shell/workbench/update-check.js", "new"), Entry("runtimes/win-x64/native/WebView2Loader.dll", "loader")
-        }.Concat(extra).ToArray());
+        static (string, byte[], int) FileList(IEnumerable<string> names) =>
+            Entry(PortableUpdate.FileList, string.Concat(names.OrderBy(x => x, StringComparer.Ordinal).Select(x => x + "\n")));
+
+        /// The portable zip, with its file list naming every file (scripts/package_payload.py inventory).
+        static byte[] WindowsPackage(string version, params (string, byte[], int)[] extra)
+        {
+            var entries = new[] {
+                Entry("Waffle.exe", "new exe " + version), Entry("bridge.js", "bridge"), Entry("app/index.html", "<!doctype html>"),
+                Entry("app/VERSION", version + "\n"), Entry("app/shell/workbench/update-check.js", "new"), Entry("runtimes/win-x64/native/WebView2Loader.dll", "loader")
+            }.Concat(extra).ToArray();
+            return Zip(entries.Concat(new[] { FileList(entries.Where(e => !e.Item1.EndsWith("/")).Select(e => e.Item1)) }).ToArray());
+        }
 
         static string KeyFile(byte[] key) => "\"use strict\";\n  const PUBLIC_KEY = \"" + UpdateTrust.HexOf(key) + "\";\n";
 
@@ -121,7 +149,15 @@ namespace Waffle.Windows.Tests
             File.WriteAllText(Path.Combine(install, "app", "index.html"), "<!doctype html>");
             File.WriteAllText(Path.Combine(install, "app", "VERSION"), version + "\n");
             File.WriteAllText(Path.Combine(install, "app", "shell", "workbench", "update-check.js"), key == null ? "  const PUBLIC_KEY = \"\";\n" : KeyFile(key));
+            WriteList(install);
             return install;
+        }
+
+        static void WriteList(string install)
+        {
+            var names = Directory.GetFiles(install, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(install, f).Replace('\\', '/'))
+                .Where(f => f != PortableUpdate.FileList);
+            File.WriteAllBytes(Path.Combine(install, PortableUpdate.FileList), FileList(names.ToList()).Item2);
         }
 
         static byte[] Manifest(string app, params Dictionary<string, object>[] assets) => Encoding.UTF8.GetBytes(Json.Write(new Dictionary<string, object> {
@@ -131,74 +167,153 @@ namespace Waffle.Windows.Tests
             ["platform"] = platform, ["name"] = name, ["url"] = "https://github.com/example/waffle/releases/download/v/" + name,
             ["size"] = (double)data.Length, ["sha256"] = UpdateTrust.HexOf(SHA256.Create().ComputeHash(data)) };
 
+        static string Signed(byte[] manifest, byte[] seed = null) => Convert.ToBase64String(Sign(seed ?? ReleaseSeed, manifest));
+
+        /// The zip with one entry's recorded uncompressed size changed, in its local header and the central directory.
+        static byte[] WithListedSize(byte[] zip, string name, int size)
+        {
+            var bytes = (byte[])zip.Clone();
+            var wanted = Encoding.UTF8.GetBytes(name);
+            bool At(int offset, int length) => length == wanted.Length && offset + length <= bytes.Length && bytes.Skip(offset).Take(length).SequenceEqual(wanted);
+            for (int i = 0; i + 46 < bytes.Length; i++)
+            {
+                var signature = BitConverter.ToUInt32(bytes, i);
+                if (signature == 0x04034b50 && At(i + 30, BitConverter.ToUInt16(bytes, i + 26))) BitConverter.GetBytes(size).CopyTo(bytes, i + 22);
+                if (signature == 0x02014b50 && At(i + 46, BitConverter.ToUInt16(bytes, i + 28))) BitConverter.GetBytes(size).CopyTo(bytes, i + 24);
+            }
+            return bytes;
+        }
+
+        static Dictionary<string, object> Fixture(string name) =>
+            (Dictionary<string, object>)Json.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", name)));
+
+        static void SetJournal(string folder, string key, object value)
+        {
+            var path = Path.Combine(folder, "journal.json");
+            var journal = (Dictionary<string, object>)Json.Parse(File.ReadAllText(path));
+            journal[key] = value;
+            File.WriteAllText(path, Json.Write(journal));
+        }
+
         static void SelfUpdateTests(string scratch)
         {
             group = "self-update Ed25519";
-            Check(Ed25519.Verify(new byte[0], Unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"),
-                Unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")), "RFC 8032 test 1");
-            Check(Ed25519.Verify(Unhex("72"), Unhex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
-                Unhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")), "RFC 8032 test 2");
-            Check(Ed25519.Verify(Unhex("af82"), Unhex("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
-                Unhex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025")), "RFC 8032 test 3");
-            byte[] abc; using (var sha = SHA512.Create()) abc = sha.ComputeHash(Encoding.ASCII.GetBytes("abc"));
-            Check(Ed25519.Verify(abc, Unhex("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704"),
-                Unhex("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf")), "RFC 8032 test SHA(abc)");
-            Check(!Ed25519.Verify(Unhex("73"), Unhex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
-                Unhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")), "another message fails");
+            // The cases every verifier shares (update-check.js and native/linux/self_update.py read the same file): RFC 8032,
+            // non-canonical S, R and A, the eight small-order points as key and as R, small-order keys refused, mixed order.
+            var vectors = (List<object>)Fixture("ed25519-vectors.json")["vectors"];
+            Check(vectors.Count > 60, "the shared vectors load");
+            foreach (Dictionary<string, object> v in vectors)
+                Check(Ed25519.Verify(Unhex((string)v["msg"]), Unhex((string)v["sig"]), Unhex((string)v["pub"])) == (bool)v["expect"], "vector " + v["name"]);
             var key = PublicOf(ReleaseSeed);
             Check(UpdateTrust.HexOf(key) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "test signer derives the RFC public key");
             Check(UpdateTrust.HexOf(Sign(ReleaseSeed, new byte[0])).StartsWith("e5564300c360ac72"), "test signer reproduces RFC test 1");
-            var shortSig = Sign(ReleaseSeed, abc).Take(63).ToArray();
-            Check(!Ed25519.Verify(abc, shortSig, key) && !Ed25519.Verify(abc, new byte[64], key), "short and zero signatures fail");
-            var highS = Sign(ReleaseSeed, abc); highS[63] |= 0xf0;
-            Check(!Ed25519.Verify(abc, highS, key), "a non-canonical S is refused");
 
             group = "self-update manifest";
             var zip = WindowsPackage("0.9.0");
-            var manifest = Manifest("0.9.0", Asset("windows", "Waffle-0.9.0-windows.zip", zip), Asset("linux", "waffle-eda_0.9.0_all.deb", new byte[] { 1 }));
-            var sig = Convert.ToBase64String(Sign(ReleaseSeed, manifest));
-            var offer = UpdateTrust.Verify(manifest, sig, key, "0.8.5", "windows");
-            Check(offer.Version == "0.9.0" && offer.Name == "Waffle-0.9.0-windows.zip" && offer.Size == zip.Length, "a signed newer manifest offers this platform's zip");
-            Check(UpdateTrust.Verify(manifest, sig, key, "0.8.5", "linux").Name == "waffle-eda_0.9.0_all.deb", "Linux gets the .deb from the same manifest");
+            const string zipName = "Waffle-0.9.0-windows.zip";
+            var manifest = Manifest("0.9.0", Asset("windows", zipName, zip), Asset("linux", "waffle-eda_0.9.0_all.deb", new byte[] { 1 }));
+            var sig = Signed(manifest);
+            var offer = UpdateTrust.Verify(manifest, sig, key, "0.8.5");
+            Check(offer.Version == "0.9.0" && offer.Name == zipName && offer.Size == zip.Length, "a signed newer manifest offers the portable zip");
+            Check(UpdateTrust.Verify(manifest, sig + "\r\n", key, "0.8.5").Name == zipName, "the .sig file's trailing newline is allowed");
             var tampered = (byte[])manifest.Clone(); tampered[20] ^= 1;
-            Throws(() => UpdateTrust.Verify(tampered, sig, key, "0.8.5", "windows"), "signature is not valid", "tampered manifest");
-            Throws(() => UpdateTrust.Verify(manifest, null, key, "0.8.5", "windows"), "signature is not valid", "missing signature");
-            Throws(() => UpdateTrust.Verify(manifest, "not base64 !!", key, "0.8.5", "windows"), "signature is not valid", "garbled signature");
-            Throws(() => UpdateTrust.Verify(manifest, Convert.ToBase64String(Sign(OtherSeed, manifest)), key, "0.8.5", "windows"), "signature is not valid", "signed with another key");
-            Throws(() => UpdateTrust.Verify(manifest, sig, key, "0.9.0", "windows"), "already installed", "the same version");
-            Throws(() => UpdateTrust.Verify(manifest, sig, key, "0.10.0", "windows"), "older than this Waffle", "a downgrade (numeric order)");
+            Throws(() => UpdateTrust.Verify(tampered, sig, key, "0.8.5"), "signature is not valid", "tampered manifest");
+            Throws(() => UpdateTrust.Verify(manifest, null, key, "0.8.5"), "signature is not valid", "missing signature");
+            Throws(() => UpdateTrust.Verify(manifest, "not base64 !!", key, "0.8.5"), "signature is not valid", "garbled signature");
+            Throws(() => UpdateTrust.Verify(manifest, sig.Substring(0, 40) + "\n" + sig.Substring(40), key, "0.8.5"), "signature is not valid", "a wrapped signature");
+            Throws(() => UpdateTrust.Verify(manifest, sig.TrimEnd('='), key, "0.8.5"), "signature is not valid", "an unpadded signature");
+            Throws(() => UpdateTrust.Verify(manifest, Signed(manifest, OtherSeed), key, "0.8.5"), "signature is not valid", "signed with another key");
+            var identity = Unhex("0100000000000000000000000000000000000000000000000000000000000000");
+            Throws(() => UpdateTrust.Verify(manifest, Convert.ToBase64String(identity.Concat(new byte[32]).ToArray()), identity, "0.8.5"),
+                "signature is not valid", "a small-order key verifies nothing");
+            Throws(() => UpdateTrust.Verify(manifest, sig, key, "0.9.0"), "already installed", "the same version");
+            Throws(() => UpdateTrust.Verify(manifest, sig, key, "0.10.0"), "older than this Waffle", "a downgrade (numeric order)");
             var linuxOnly = Manifest("0.9.0", Asset("linux", "waffle-eda_0.9.0_all.deb", zip));
-            Throws(() => UpdateTrust.Verify(linuxOnly, Convert.ToBase64String(Sign(ReleaseSeed, linuxOnly)), key, "0.8.5", "windows"), "no windows package", "no asset for this platform");
-            var mislabelled = Manifest("0.9.0", Asset("linux", "Waffle-0.9.0-windows.zip", zip));
-            Throws(() => UpdateTrust.Verify(mislabelled, Convert.ToBase64String(Sign(ReleaseSeed, mislabelled)), key, "0.8.5", "windows"), "no windows package", "an asset labelled for another platform");
+            Throws(() => UpdateTrust.Verify(linuxOnly, Signed(linuxOnly), key, "0.8.5"), "no single Windows package", "no Windows asset");
+            var mislabelled = Manifest("0.9.0", Asset("linux", zipName, zip));
+            Throws(() => UpdateTrust.Verify(mislabelled, Signed(mislabelled), key, "0.8.5"), "no single Windows package", "the zip labelled for another platform");
+            var twice = Manifest("0.9.0", Asset("windows", zipName, zip), Asset("windows", zipName, new byte[] { 1 }));
+            Throws(() => UpdateTrust.Verify(twice, Signed(twice), key, "0.8.5"), "no single Windows package", "two assets with the package's name");
             var prerelease = Manifest("0.9.0-beta", Asset("windows", "Waffle-0.9.0-beta-windows.zip", zip));
-            Throws(() => UpdateTrust.Verify(prerelease, Convert.ToBase64String(Sign(ReleaseSeed, prerelease)), key, "0.8.5", "windows"), "not usable", "only numeric release versions install");
+            Throws(() => UpdateTrust.Verify(prerelease, Signed(prerelease), key, "0.8.5"), "not usable", "only numeric release versions install");
             UpdateTrust.CheckPackage(offer, zip);
             Throws(() => UpdateTrust.CheckPackage(offer, zip.Take(zip.Length - 1).ToArray()), "wrong size", "truncated download");
             var changed = (byte[])zip.Clone(); changed[changed.Length / 2] ^= 1;
             Throws(() => UpdateTrust.CheckPackage(offer, changed), "signed checksum", "wrong hash");
+            // The .sig and manifest rules the page and the Linux host apply identically (manifest-rules.json).
+            var rules = Fixture("manifest-rules.json");
+            foreach (Dictionary<string, object> c in (List<object>)rules["signatures"])
+                Check((UpdateTrust.Signature((string)c["text"]) != null) == (bool)c["ok"], "signature rule: " + c["name"]);
+            foreach (Dictionary<string, object> c in (List<object>)rules["manifests"])
+            {
+                bool accepted;
+                try { UpdateTrust.Manifest(Convert.FromBase64String((string)c["base64"])); accepted = true; }
+                catch (HostError) { accepted = false; }
+                Check(accepted == (bool)c["ok"], "manifest rule: " + c["name"]);
+            }
+            var keyed = Directory.CreateDirectory(Path.Combine(scratch, "key-line", "shell", "workbench")).Parent.Parent.FullName;
+            foreach (var (line, readable, what) in new[] {
+                ("  const PUBLIC_KEY = \"" + UpdateTrust.HexOf(key) + "\";", true, "the exact key line"),
+                ("  const PUBLIC_KEY = \"" + UpdateTrust.HexOf(key).ToUpperInvariant() + "\";", false, "upper-case key hex"),
+                ("  const PUBLIC_KEY = \"" + UpdateTrust.HexOf(key) + "\"; // release key", false, "a comment after the key"),
+                ("const PUBLIC_KEY = \"" + UpdateTrust.HexOf(key) + "\";", false, "another indentation") })
+            {
+                File.WriteAllText(Path.Combine(keyed, "shell", "workbench", "update-check.js"), "\"use strict\";\n" + line + "\n");
+                bool read;
+                try { read = UpdateTrust.PublicKey(keyed).SequenceEqual(key); } catch (HostError) { read = false; }
+                Check(read == readable, "key line: " + what);
+            }
 
             group = "self-update extraction";
             int n = 0;
-            void Refused(byte[] package, string why)
+            void Refused(byte[] package, string reason, string why)
             {
                 var stage = Path.Combine(scratch, "extract-" + (++n));
-                Throws(() => PortableUpdate.Extract(package, stage, "0.9.0"), "not safe to install", why);
+                Throws(() => PortableUpdate.Extract(package, stage, "0.9.0"), "not safe to install (" + reason, why);
                 Check(!Directory.EnumerateFileSystemEntries(scratch).Any(p => Path.GetFileName(p) == "escaped"), why + ": nothing written outside the stage");
             }
-            Refused(WindowsPackage("0.9.0", Entry("../escaped", "x")), "zip-slip ..");
-            Refused(WindowsPackage("0.9.0", Entry("app/../../escaped", "x")), "zip-slip inside a path");
-            Refused(WindowsPackage("0.9.0", Entry("..\\escaped", "x")), "zip-slip with backslashes");
-            Refused(WindowsPackage("0.9.0", Entry("/escaped", "x")), "absolute path");
-            Refused(WindowsPackage("0.9.0", Entry("C:/escaped", "x")), "drive path");
-            Refused(WindowsPackage("0.9.0", Entry("app/index.html:stream", "x")), "alternate data stream");
-            Refused(WindowsPackage("0.9.0", Entry("app/NUL.txt", "x")), "device name");
-            Refused(WindowsPackage("0.9.0", ("app/link", Encoding.UTF8.GetBytes("../../escaped"), unchecked((int)0xA1FF0000))), "symbolic link entry");
-            Refused(WindowsPackage("0.9.0", ("app/junction", new byte[0], 0x400)), "reparse point entry");
-            Refused(WindowsPackage("0.9.0", Entry("APP/index.html", "again")), "duplicate names differing in case");
-            Refused(WindowsPackage("0.8.9"), "a package of another version");
-            Refused(Zip(Entry("readme.txt", "not Waffle")), "a zip without Waffle in it");
-            Refused(Encoding.UTF8.GetBytes("not a zip"), "not a zip");
+            Refused(WindowsPackage("0.9.0", Entry("../escaped", "x")), "the path", "zip-slip ..");
+            Refused(WindowsPackage("0.9.0", Entry("app/../../escaped", "x")), "the path", "zip-slip inside a path");
+            Refused(WindowsPackage("0.9.0", Entry("..\\escaped", "x")), "a character", "zip-slip with backslashes");
+            Refused(WindowsPackage("0.9.0", Entry("/escaped", "x")), "the path", "absolute path");
+            Refused(WindowsPackage("0.9.0", Entry("C:/escaped", "x")), "a character", "drive path");
+            Refused(WindowsPackage("0.9.0", Entry("app/index.html:stream", "x")), "a character", "alternate data stream");
+            foreach (var device in new[] { "NUL.txt", "con", "CONIN$", "CONOUT$", "COM¹", "lpt²", "CLOCK$", "nul .txt", "COM9.log", "Aux.tar.gz" })
+                Refused(WindowsPackage("0.9.0", Entry("app/" + device, "x")), "a device name", "device name " + device);
+            Refused(WindowsPackage("0.9.0", Entry("app/notes.", "x")), "a name ending in a dot or space", "a trailing dot");
+            Refused(WindowsPackage("0.9.0", Entry("app/notes ", "x")), "a name ending in a dot or space", "a trailing space");
+            Refused(WindowsPackage("0.9.0", Entry("WAFFLE~1.EXE", "x")), "a short name", "an 8.3 short name");
+            Refused(WindowsPackage("0.9.0", ("app/link", Encoding.UTF8.GetBytes("../../escaped"), unchecked((int)0xA1FF0000))), "a link", "symbolic link entry");
+            Refused(WindowsPackage("0.9.0", ("app/junction", new byte[0], 0x400)), "a link", "reparse point entry");
+            Refused(WindowsPackage("0.9.0", Entry("APP/index.html", "again")), "a duplicate", "duplicate names differing in case");
+            Refused(WindowsPackage("0.8.9"), "not Waffle 0.9.0", "a package of another version");
+            Refused(Zip(Entry("readme.txt", "not Waffle")), "no file list", "a zip without a file list");
+            Refused(Zip(Entry("readme.txt", "not Waffle"), FileList(new[] { "readme.txt" })), "not Waffle", "a zip without Waffle in it");
+            Refused(Encoding.UTF8.GetBytes("not a zip"), "not a zip", "not a zip");
+            var shipped = new[] { "Waffle.exe", "bridge.js", "app/index.html", "app/VERSION" };
+            var exact = shipped.Select(f => Entry(f, f == "app/VERSION" ? "0.9.0" : "x")).ToArray();
+            Refused(Zip(exact.Concat(new[] { Entry("app/extra.js", "x"), FileList(shipped) }).ToArray()), "files that differ", "a file the list does not name");
+            Refused(Zip(exact.Concat(new[] { FileList(shipped.Concat(new[] { "app/missing.js" })) }).ToArray()), "files that differ", "a listed file that is missing");
+            Check(Try(() => PortableUpdate.Extract(Zip(exact.Concat(new[] { FileList(shipped) }).ToArray()), Path.Combine(scratch, "extract-exact"), "0.9.0")), "exactly the listed files extract");
+            var limit = PortableUpdate.MaxEntries;
+            PortableUpdate.MaxEntries = 3;
+            Refused(WindowsPackage("0.9.0"), "too many files", "more entries than the limit");
+            PortableUpdate.MaxEntries = limit;
+            var cap = PortableUpdate.MaxExtracted;
+            PortableUpdate.MaxExtracted = 40;
+            Refused(WindowsPackage("0.9.0"), "too large", "more bytes than the limit");
+            PortableUpdate.MaxExtracted = cap;
+            // .NET Framework's zip reader does not stop at the listed size; the copy does.
+            Throws(() => PortableUpdate.CopyExactly(new MemoryStream(new byte[10]), new MemoryStream(), 5), "a file larger than listed", "more bytes than the zip lists");
+            Throws(() => PortableUpdate.CopyExactly(new MemoryStream(new byte[10]), new MemoryStream(), 15), "a truncated file", "fewer bytes than the zip lists");
+            var bigger = Path.Combine(scratch, "extract-bigger");
+            Check(!Try(() => PortableUpdate.Extract(WithListedSize(WindowsPackage("0.9.0"), "bridge.js", 2), bigger, "0.9.0")) ||
+                  new FileInfo(Path.Combine(bigger, "bridge.js")).Length == 2, "a file larger than listed is refused or cut to its listed size");
+            Refused(WithListedSize(WindowsPackage("0.9.0"), "bridge.js", 600), "a ", "a file smaller than its listed size");
+            var root = Path.GetFullPath(Path.Combine(scratch, "inside", "stage")) + Path.DirectorySeparatorChar;
+            Check(PortableUpdate.Inside(root, "app/index.html") == Path.Combine(root, "app", "index.html"), "a path inside the stage");
+            Check(PortableUpdate.Inside(root, "../stage-sibling/x") == null && PortableUpdate.Inside(root, "../x") == null && PortableUpdate.Inside(root, "") == null,
+                "a path outside the stage, or a sibling sharing its prefix, is refused");
             var good = Path.Combine(scratch, "extract-good");
             PortableUpdate.Extract(WindowsPackage("0.9.0"), good, "0.9.0");
             Check(File.ReadAllText(Path.Combine(good, "Waffle.exe")) == "new exe 0.9.0" && File.Exists(Path.Combine(good, "runtimes", "win-x64", "native", "WebView2Loader.dll")), "a safe package extracts");
@@ -220,8 +335,9 @@ namespace Waffle.Windows.Tests
                     "data", data == null ? null : Convert.ToBase64String(data)));
                 return ui.Posts.LastOrDefault(p => p.TryGetValue("id", out var i) && i is double d && d == id);
             }
+            Dictionary<string, object> Capability() => (Dictionary<string, object>)Ask("updateCapability", null, null, null)["result"];
             string[] Leftovers() => Directory.GetDirectories(parent, ".waffle-update-*");
-            var capability = (Dictionary<string, object>)Ask("updateCapability", null, null, null)["result"];
+            var capability = Capability();
             Check((bool)capability["canInstall"] && (string)capability["platform"] == "windows", "a writable portable install advertises Install");
             void Refuses(byte[] m, string s, byte[] data, string fragment, string what, bool asked = false)
             {
@@ -231,18 +347,19 @@ namespace Waffle.Windows.Tests
             }
             Refuses(tampered, sig, zip, "signature is not valid", "tampered manifest");
             Refuses(manifest, null, zip, "signature is not valid", "missing signature");
-            Refuses(manifest, Convert.ToBase64String(Sign(OtherSeed, manifest)), zip, "signature is not valid", "wrong key");
+            Refuses(manifest, Signed(manifest, OtherSeed), zip, "signature is not valid", "wrong key");
             Refuses(manifest, sig, zip.Take(10).ToArray(), "wrong size", "truncated download");
             Refuses(manifest, sig, changed, "signed checksum", "wrong hash");
-            Refuses(linuxOnly, Convert.ToBase64String(Sign(ReleaseSeed, linuxOnly)), zip, "no windows package", "wrong platform asset");
+            Refuses(linuxOnly, Signed(linuxOnly), zip, "no single Windows package", "wrong platform asset");
             var same = Manifest("0.8.5", Asset("windows", "Waffle-0.8.5-windows.zip", zip));
-            Refuses(same, Convert.ToBase64String(Sign(ReleaseSeed, same)), zip, "already installed", "same version");
+            Refuses(same, Signed(same), zip, "already installed", "same version");
             var older = Manifest("0.8.4", Asset("windows", "Waffle-0.8.4-windows.zip", zip));
-            Refuses(older, Convert.ToBase64String(Sign(ReleaseSeed, older)), zip, "older than this Waffle", "downgrade");
+            Refuses(older, Signed(older), zip, "older than this Waffle", "downgrade");
             var slip = WindowsPackage("0.9.0", Entry("../escaped", "x"));
-            var slipManifest = Manifest("0.9.0", Asset("windows", "Waffle-0.9.0-windows.zip", slip));
-            Refuses(slipManifest, Convert.ToBase64String(Sign(ReleaseSeed, slipManifest)), slip, "not safe to install", "zip-slip package");
+            var slipManifest = Manifest("0.9.0", Asset("windows", zipName, slip));
+            Refuses(slipManifest, Signed(slipManifest), slip, "not safe to install", "zip-slip package");
             Check(!File.Exists(Path.Combine(parent, "escaped")), "zip-slip wrote nothing beside the install");
+            Check(((FakeUpdateSystem)updates.System).PrivateFolders.Count > 0, "the update folder is created private to this user");
 
             updates.Approve = false;
             Check((string)((Dictionary<string, object>)Ask("installUpdate", manifest, sig, zip)["result"])["outcome"] == "cancelled" && updates.Asked == "0.9.0" && Leftovers().Length == 0,
@@ -264,24 +381,64 @@ namespace Waffle.Windows.Tests
             Refuses(manifest, sig, zip, "Another copy of Waffle", "another Waffle running from this folder", asked: true);
             ((FakeUpdateSystem)updates.System).OtherInstances = 0;
 
-            File.WriteAllText(Path.Combine(install, "notes.txt"), "the user's file");
-            Check((string)((Dictionary<string, object>)Ask("installUpdate", manifest, sig, zip)["result"])["outcome"] == "download", "a folder holding other files is never replaced");
-            File.Delete(Path.Combine(install, "notes.txt"));
+            // Only what the installed version shipped (its waffle-files.txt) may be replaced: anything else, at any depth, stays.
+            void Foreign(string relative, string named, string what)
+            {
+                var path = Path.Combine(install, relative.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, "the user's file");
+                var reply = (Dictionary<string, object>)Ask("installUpdate", manifest, sig, zip)["result"];
+                Check((string)reply["outcome"] == "download" && ((string)reply["reason"]).Contains("“" + named.Replace('/', Path.DirectorySeparatorChar) + "”") &&
+                      !(bool)Capability()["canInstall"] && File.Exists(path) && Leftovers().Length == 0,
+                      what + " is never replaced, and is named: " + reply["reason"]);
+                var added = Path.Combine(install, named.Replace('/', Path.DirectorySeparatorChar));
+                if (Directory.Exists(added)) Directory.Delete(added, true); else File.Delete(added);
+            }
+            Foreign("notes.txt", "notes.txt", "a file beside Waffle.exe");
+            Foreign("app/libraries/MyParts.SchLib", "app/libraries", "a library folder inside app");
+            Foreign("Projects/Board/board.waffle", "Projects", "a project folder inside the install");
+            Foreign("app/shell/workbench/mine.js", "app/shell/workbench/mine.js", "a file in a shipped folder");
+            Directory.CreateDirectory(Path.Combine(install, "app", "__pycache__"));
+            File.WriteAllText(Path.Combine(install, "app", "__pycache__", "tool.cpython-312.pyc"), "cache");
+            Check((bool)Capability()["canInstall"], "Python's caches beside shipped files may go with the old version");
+            Foreign("app/__pycache__/notes.txt", "app/__pycache__/notes.txt", "a non-cache file in __pycache__");
+            Directory.Delete(Path.Combine(install, "app", "__pycache__"), true);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.CreateSymbolicLink(Path.Combine(install, "app", "linked"), scratch);
+                var linked = (Dictionary<string, object>)Ask("installUpdate", manifest, sig, zip)["result"];
+                File.Delete(Path.Combine(install, "app", "linked"));
+                Check((string)linked["outcome"] == "download" && Directory.Exists(scratch), "a link inside the install is never followed or replaced");
+                // A shipped file replaced by a link to the user's own file.
+                var mine = Path.Combine(scratch, "linked-target.txt");
+                File.WriteAllText(mine, "the user's file");
+                File.Move(Path.Combine(install, "bridge.js"), Path.Combine(scratch, "bridge.js.saved"));
+                File.CreateSymbolicLink(Path.Combine(install, "bridge.js"), mine);
+                linked = (Dictionary<string, object>)Ask("installUpdate", manifest, sig, zip)["result"];
+                File.Delete(Path.Combine(install, "bridge.js"));
+                File.Move(Path.Combine(scratch, "bridge.js.saved"), Path.Combine(install, "bridge.js"));
+                Check((string)linked["outcome"] == "download" && ((string)linked["reason"]).Contains("“bridge.js”") && File.Exists(mine),
+                    "a shipped name that is now a link is never replaced");
+            }
+            var list = File.ReadAllText(Path.Combine(install, PortableUpdate.FileList));
+            File.Delete(Path.Combine(install, PortableUpdate.FileList));
+            Check(((string)Capability()["reason"]).Contains("no list of its files"), "an install without a file list does not advertise Install");
+            File.WriteAllText(Path.Combine(install, PortableUpdate.FileList), list);
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserExecute);
                 var readOnly = Ask("installUpdate", manifest, sig, zip);
-                capability = (Dictionary<string, object>)Ask("updateCapability", null, null, null)["result"];
+                capability = Capability();
                 File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 Check(readOnly["result"] is Dictionary<string, object> ro && (string)ro["outcome"] == "download" && ((string)ro["reason"]).Contains("can't write"),
                     "a non-writable location falls back to Download");
                 Check(!(bool)capability["canInstall"], "a non-writable location does not advertise Install");
             }
             updates.Packaged = true;
-            Check(!(bool)((Dictionary<string, object>)Ask("updateCapability", null, null, null)["result"])["canInstall"], "an MSIX install does not advertise Install");
+            Check(!(bool)Capability()["canInstall"], "an MSIX install does not advertise Install");
             updates.Packaged = false;
             File.WriteAllText(Path.Combine(install, "app", "shell", "workbench", "update-check.js"), "  const PUBLIC_KEY = \"\";\n");
-            Check(!(bool)((Dictionary<string, object>)Ask("updateCapability", null, null, null)["result"])["canInstall"], "a build without a release key does not advertise Install");
+            Check(!(bool)Capability()["canInstall"], "a build without a release key does not advertise Install");
             Refuses(manifest, sig, zip, "no release signing key", "a build without a release key installs nothing");
             File.WriteAllText(Path.Combine(install, "app", "shell", "workbench", "update-check.js"), KeyFile(key));
 
@@ -289,6 +446,11 @@ namespace Waffle.Windows.Tests
             var editorSystem = (FakeUpdateSystem)updates.System;
             Check(restarting["result"] is Dictionary<string, object> ok && (string)ok["outcome"] == "restarting" && updates.Quits == 1 && editorSystem.Launched.Count == 1,
                 "an approved install starts the worker, then quits: " + restarting["error"]);
+            updates.Asked = null;
+            var again = Ask("installUpdate", manifest, sig, zip);
+            Check(again["error"] is string busy && busy.Contains("already installing") && updates.Asked == null && updates.Quits == 1 &&
+                  editorSystem.Launched.Count == 1 && Leftovers().Length == 1, "a second click while Waffle quits installs nothing");
+            Host.installingUpdate = 0;
             host.Closing();
 
             group = "self-update worker";
@@ -306,6 +468,7 @@ namespace Waffle.Windows.Tests
                 Check(PortableUpdate.Recover(install, system) == null, "the worker's folder is never tidied while it runs");
                 var readiness = PortableUpdate.ForLaunch(install, args[1], new FakeUpdateSystem { CurrentProcess = pid, Running = { [50] = "worker" } });
                 readiness.Report();
+                Check(Directory.Exists(Path.Combine(Leftovers().Single(), "previous")), "while the worker runs, it alone commits");
                 return true;
             };
             Check(PortableUpdate.Worker(system, worker.args) == 0, "the worker installs the update");
@@ -313,87 +476,159 @@ namespace Waffle.Windows.Tests
             Check(!Directory.Exists(Path.Combine(Leftovers().Single(), "previous")), "the previous version is deleted once the new one is ready");
             Check(File.ReadAllText(Path.Combine(support, "WebView2", "Local State")) == "browser profile" && File.ReadAllText(Path.Combine(support, "window.json")) == "{\"settings\":true}",
                 "the WebView2 user-data folder and settings are untouched");
+            Check(PortableUpdate.Unavailable(install, false) == null, "the new version's own file list describes the new install");
             system.Running.Remove(50);
             Check(PortableUpdate.Recover(install, system) == null && Leftovers().Length == 0, "the next launch removes the finished update folder");
 
+            // One staged update per case below, in its own folder.
+            int cases = 0;
+            PortableUpdate Staged(out FakeUpdateSystem quitting)
+            {
+                install = FakeInstall(Directory.CreateDirectory(Path.Combine(scratch, "worker-" + (++cases))).FullName, "0.8.5", key);
+                parent = Path.GetDirectoryName(install);
+                quitting = new FakeUpdateSystem();
+                var update = PortableUpdate.Prepare(install, offer, zip, "0.8.5", quitting);
+                update.HandOff(quitting);
+                return update;
+            }
+            FakeUpdateSystem Worker() { var w = new FakeUpdateSystem { CurrentProcess = 50 }; w.Running[50] = "worker"; return w; }
+            bool Old() => File.ReadAllText(Path.Combine(install, "Waffle.exe")) == "old exe 0.8.5";
+            bool Reopened(FakeUpdateSystem w, string code) => w.Launched.Last().args.SequenceEqual(new[] { PortableUpdate.FailedFlag, code }) &&
+                w.Launched.Last().program == Path.Combine(install, "Waffle.exe");
+
             // The new version never reports ready: it is stopped and the previous version restored.
-            install = FakeInstall(Directory.CreateDirectory(Path.Combine(scratch, "restore-parent")).FullName, "0.8.5", key);
-            parent = Path.GetDirectoryName(install);
-            var staged = PortableUpdate.Prepare(install, offer, zip, "0.8.5");
-            var editor = new FakeUpdateSystem();
-            staged.HandOff(editor);
-            system = new FakeUpdateSystem { CurrentProcess = 50 };
-            system.Running[50] = "worker";
+            var staged = Staged(out var editor);
+            system = Worker();
             system.OnLaunch = (program, args, pid) => args[0] != PortableUpdate.ReadyFlag;
             Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1, "a new version that never starts is not committed");
-            Check(File.ReadAllText(Path.Combine(install, "Waffle.exe")) == "old exe 0.8.5", "the previous version is restored");
-            Check(system.Launched.Last().args.SequenceEqual(new[] { PortableUpdate.FailedFlag, "restored" }) && system.Launched.Last().program == Path.Combine(install, "Waffle.exe"),
-                "the restored version reopens and explains what happened");
+            Check(Old() && Reopened(system, "restored"), "the previous version is restored, reopens and explains what happened");
             Check(PortableUpdate.FailureMessage("restored").Contains("previous version was restored"), "the explanation names the restore");
             system.Running.Clear();
             PortableUpdate.Recover(install, system);
             Check(Directory.GetDirectories(parent, ".waffle-update-*").Length == 0, "the failed update is tidied at the next launch");
 
+            // A failure before the install moves: the installed version reopens.
+            staged = Staged(out editor);
+            system = Worker();
+            system.Fault = where => { if (where == "instances") throw new UnauthorizedAccessException("Access denied."); };
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && Old() && Reopened(system, "not-installed") &&
+                  !Directory.Exists(Path.Combine(staged.Folder, "stage")), "an exception before the swap reopens the installed version");
+            // A failure after the install moved out: the restore runs.
+            staged = Staged(out editor);
+            system = Worker();
+            system.OnLaunch = (program, args, pid) => { if (args[0] == PortableUpdate.ReadyFlag) system.Fault = where => throw new IOException("lost"); return true; };
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && Old() && Reopened(system, "restored"), "an exception after the swap restores the previous version");
+            // The editor never quits: nothing moves.
+            staged = Staged(out editor);
+            system = Worker();
+            system.Stuck.Add(100);
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && Old() && system.Reports.Last().Contains("didn't quit") && system.Launched.Count == 0,
+                "an editor that never quits keeps the installed version");
+            // Something holds a file in the new version: it is proven movable first, so the install never leaves its path.
+            staged = Staged(out editor);
+            system = Worker();
+            system.Held.Add("stage");
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && Old() && Reopened(system, "not-installed") &&
+                  system.Launched.All(l => l.args[0] != PortableUpdate.ReadyFlag), "a new version that can't be moved keeps the installed version in place");
+            // Something holds a file in the previous version: the restore proves it movable first, so the new one stays at the install path.
+            staged = Staged(out editor);
+            system = Worker();
+            var stagedFolder = staged.Folder;
+            system.OnLaunch = (program, args, pid) => { system.Held.Add("previous"); return false; };
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && File.ReadAllText(Path.Combine(install, "Waffle.exe")) == "new exe 0.9.0" &&
+                  File.ReadAllText(Path.Combine(stagedFolder, "previous", "Waffle.exe")) == "old exe 0.8.5" && system.Reports.Last().Contains(Path.Combine(stagedFolder, "previous")),
+                "a restore that can't start leaves a working install and names the previous copy");
+            // Another user's folder: the worker does nothing.
+            staged = Staged(out editor);
+            system = Worker();
+            system.NotOwned.Add(staged.Name);
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 2 && Old() && Directory.Exists(Path.Combine(staged.Folder, "stage")), "a folder this user doesn't own is never used");
+
             // The folder cannot be renamed when the worker runs: nothing changes.
             if (!OperatingSystem.IsWindows())
             {
-                staged = PortableUpdate.Prepare(install, offer, zip, "0.8.5");
-                editor = new FakeUpdateSystem();
-                staged.HandOff(editor);
-                system = new FakeUpdateSystem { CurrentProcess = 50 };
-                system.Running[50] = "worker";
+                staged = Staged(out editor);
+                system = Worker();
                 File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserExecute);
                 int code = PortableUpdate.Worker(system, editor.Launched.Single().args);
                 File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                Check(code == 1 && File.ReadAllText(Path.Combine(install, "Waffle.exe")) == "old exe 0.8.5" &&
-                      system.Launched.Last().args.SequenceEqual(new[] { PortableUpdate.FailedFlag, "not-installed" }), "a folder that can't be renamed keeps the installed version");
-                system.Running.Clear();
-                PortableUpdate.Recover(install, system);
+                Check(code == 1 && Old() && Reopened(system, "not-installed"), "a folder that can't be renamed keeps the installed version");
             }
 
             // Another copy opened while the editor was quitting: nothing is swapped.
-            staged = PortableUpdate.Prepare(install, offer, zip, "0.8.5");
-            editor = new FakeUpdateSystem();
-            staged.HandOff(editor);
+            staged = Staged(out editor);
             system = new FakeUpdateSystem { CurrentProcess = 50, OtherInstances = 1 };
-            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && File.ReadAllText(Path.Combine(install, "Waffle.exe")) == "old exe 0.8.5" &&
-                  system.Launched.Last().args[1] == "busy", "another Waffle running from the folder stops the swap");
-            PortableUpdate.Recover(install, new FakeUpdateSystem());
+            Check(PortableUpdate.Worker(system, editor.Launched.Single().args) == 1 && Old() && system.Launched.Last().args[1] == "busy", "another Waffle running from the folder stops the swap");
 
             group = "self-update interrupted swap";
-            // The worker stopped right after moving the new version in.
-            staged = PortableUpdate.Prepare(install, offer, zip, "0.8.5");
-            editor = new FakeUpdateSystem();
-            staged.HandOff(editor);
-            Directory.Move(install, Path.Combine(staged.Folder, "previous"));
-            Directory.Move(Path.Combine(staged.Folder, "stage"), install);
-            var journalPath = Path.Combine(staged.Folder, "journal.json");
-            File.WriteAllText(journalPath, File.ReadAllText(journalPath).Replace("\"prepared\"", "\"swapping\""));
             var nobody = new FakeUpdateSystem { CurrentProcess = 77 };
             nobody.Running.Clear();
+            // The worker stopped right after moving the new version in.
+            staged = Staged(out editor);
+            Directory.Move(Path.Combine(staged.Folder, "stage"), Path.Combine(staged.Folder, "stage.ready"));
+            Directory.Move(install, Path.Combine(staged.Folder, "previous"));
+            Directory.Move(Path.Combine(staged.Folder, "stage.ready"), install);
+            SetJournal(staged.Folder, "phase", "swapping");
             var found = PortableUpdate.Recover(install, nobody);
             Check(found != null && Directory.Exists(Path.Combine(staged.Folder, "previous")), "the next launch finds the interrupted swap and keeps the previous version");
+            SetJournal(staged.Folder, "worker", 50.0); SetJournal(staged.Folder, "workerStamp", "worker");
+            var alive = new FakeUpdateSystem { CurrentProcess = 77 };
+            alive.Running.Clear(); alive.Running[50] = "worker";
+            PortableUpdate.ForLaunch(install, staged.Name, alive);
+            Check(PortableUpdate.Recover(install, alive) == null, "a running worker's folder is left to the worker");
             found.Report();
             Check(!Directory.Exists(Path.Combine(staged.Folder, "previous")) && File.ReadAllText(Path.Combine(install, "Waffle.exe")) == "new exe 0.9.0",
                 "the new version commits once its page reports ready");
             PortableUpdate.Recover(install, nobody);
             Check(Directory.GetDirectories(parent, ".waffle-update-*").Length == 0, "and the folder is then tidied");
-            // Stopped after the old version moved out and before the new one moved in: Recover never deletes the old copy.
-            install = FakeInstall(Directory.CreateDirectory(Path.Combine(scratch, "half-parent")).FullName, "0.8.5", key);
-            staged = PortableUpdate.Prepare(install, offer, zip, "0.8.5");
-            journalPath = Path.Combine(staged.Folder, "journal.json");
-            File.WriteAllText(journalPath, File.ReadAllText(journalPath).Replace("\"prepared\"", "\"swapping\""));
+            // Readiness with the worker still running: only the worker commits.
+            staged = Staged(out editor);
             Directory.Move(install, Path.Combine(staged.Folder, "previous"));
-            Directory.CreateDirectory(install);
-            Check(PortableUpdate.Recover(install, nobody) == null && File.ReadAllText(Path.Combine(staged.Folder, "previous", "Waffle.exe")) == "old exe 0.8.5",
-                "a half-finished swap keeps both copies for the user");
-            // A stage prepared but never handed off (the editor quit or crashed first) is removed.
-            install = FakeInstall(Directory.CreateDirectory(Path.Combine(scratch, "stale-parent")).FullName, "0.8.5", key);
-            PortableUpdate.Prepare(install, offer, zip, "0.8.5");
+            Directory.Move(Path.Combine(staged.Folder, "stage"), install);
+            SetJournal(staged.Folder, "phase", "swapped"); SetJournal(staged.Folder, "worker", 50.0); SetJournal(staged.Folder, "workerStamp", "worker");
+            var early = PortableUpdate.ForLaunch(install, staged.Name, alive);
+            early.Report();
+            Check(Directory.Exists(Path.Combine(staged.Folder, "previous")), "a new editor never commits while the worker that started it runs");
+            // Stopped after the old version moved out and before the new one moved in: Recover never deletes the old copy.
+            staged = Staged(out editor);
+            SetJournal(staged.Folder, "phase", "swapping");
+            Directory.Move(Path.Combine(staged.Folder, "stage"), Path.Combine(staged.Folder, "stage.ready"));
+            Directory.Move(install, Path.Combine(staged.Folder, "previous"));
+            Check(PortableUpdate.Recover(install, nobody) == null && File.ReadAllText(Path.Combine(staged.Folder, "previous", "Waffle.exe")) == "old exe 0.8.5" &&
+                  Directory.Exists(Path.Combine(staged.Folder, "stage.ready")), "a half-finished swap keeps both copies for the user");
+            // Stopped between the restore's two renames: both copies stay.
+            staged = Staged(out editor);
+            SetJournal(staged.Folder, "phase", "restoring");
+            Directory.Move(install, Path.Combine(staged.Folder, "previous.ready"));
+            Check(PortableUpdate.Recover(install, nobody) == null && File.Exists(Path.Combine(staged.Folder, "previous.ready", "Waffle.exe")), "a half-finished restore keeps the previous copy");
+            // Stopped after marking the swap and before anything moved: the stage is tidied.
+            staged = Staged(out editor);
+            SetJournal(staged.Folder, "phase", "swapping");
             PortableUpdate.Recover(install, nobody);
-            Check(Directory.GetDirectories(Path.GetDirectoryName(install), ".waffle-update-*").Length == 0, "a stale prepared stage is removed at launch");
+            Check(Old() && !Directory.Exists(staged.Folder), "a swap that never moved anything is tidied");
+            // A stage prepared but never handed off.
+            install = FakeInstall(Directory.CreateDirectory(Path.Combine(scratch, "stale-parent")).FullName, "0.8.5", key);
+            var asking = new FakeUpdateSystem();
+            var question = PortableUpdate.Prepare(install, offer, zip, "0.8.5", asking);
+            PortableUpdate.Recover(install, asking);
+            Check(Directory.Exists(Path.Combine(question.Folder, "stage")), "a second Waffle leaves the stage of an editor still asking to restart");
+            PortableUpdate.Recover(install, nobody);
+            Check(Directory.GetDirectories(Path.GetDirectoryName(install), ".waffle-update-*").Length == 0, "a stage whose editor quit or crashed is removed at launch");
+            // Another user's folders are never read or removed.
+            var foreign = PortableUpdate.Prepare(install, offer, zip, "0.8.5", asking);
+            SetJournal(foreign.Folder, "phase", "swapped");
+            nobody.NotOwned.Add(foreign.Name);
+            Check(PortableUpdate.Recover(install, nobody) == null && PortableUpdate.ForLaunch(install, foreign.Name, nobody) == null && Directory.Exists(foreign.Folder),
+                "a folder this user doesn't own is skipped");
+            nobody.NotOwned.Clear();
             Check(PortableUpdate.ForLaunch(install, "../escape", nobody) == null && PortableUpdate.ForLaunch(install, ".waffle-update-0000000000000000", nobody) == null,
                 "a readiness flag naming another folder is ignored");
+        }
+
+        static bool Try(Action action)
+        {
+            try { action(); return true; }
+            catch (Exception e) { Console.WriteLine("  " + e.Message); return false; }
         }
     }
 }

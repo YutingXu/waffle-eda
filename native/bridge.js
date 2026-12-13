@@ -24,9 +24,15 @@
       if (posted) return;
       posted = true;
       send('{"action":"launchReady"}');
-      // A new version started by Install Update: the host keeps it only once the editor itself has
-      // started (src/Core/SelfUpdate.cs). A launch whose preparation failed reports nothing.
-      if (window.__waffleUpdateReady && !failed && typeof globalThis.WaffleNavHost?.isDirty === "function") send('{"action":"updateReady"}');
+      if (window.__waffleUpdateReady) reportUpdateReady();
+    }
+    // A new version started by Install Update: the host keeps it only once the workbench itself has
+    // started, whatever the launch shows, the start page included (src/Core/SelfUpdate.cs). A launch
+    // whose preparation failed reports nothing, so the previous version is restored.
+    function reportUpdateReady() {
+      const workbench = globalThis.WaffleNavHost;
+      if (failed || typeof workbench?.prepareWorkbench !== "function") return;
+      Promise.resolve().then(() => workbench.prepareWorkbench()).then(() => { if (!failed) send('{"action":"updateReady"}'); }, () => {});
     }
     function present(editor) {
       if (ready) return;

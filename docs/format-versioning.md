@@ -53,7 +53,7 @@ The Git panel, CLI or MCP can act on Git only through their explicit commands.
 Recovery descriptors, archive discovery, proposals and user stores have independent
 versions. [Durable save and recovery](format-2.md#durable-save-and-roll-forward-recovery)
 
-The desktop release table in `app/update-check.js` and the headless writer registry
+The desktop release table in `app/shell/workbench/update-check.js` and the headless writer registry
 in `mcp/automation.py` identify the first release of a public format. Update both,
 the schema, the independent reader checks and the guards when publishing a change
 to the contract. Add physical fixtures with new digests. Keep released fixtures,
@@ -160,18 +160,23 @@ new key, so a rollback still finds its data.
 
 ## Updates
 
-`app/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What's New after an update
+`app/shell/workbench/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What's New after an update
 and runs the opt-in update check (docs/upgrading.md). Release side:
 
 ```sh
-scripts/release-manifest.py keygen signing.pem          # once; put the printed key in PUBLIC_KEY
+# once, outside the repository; put the printed key in PUBLIC_KEY (64 lower-case hex digits)
+scripts/release-manifest.py keygen ~/waffle-release-signing.pem
 scripts/release-manifest.py build --version 0.5.0 --out waffle-release.json \
   --url-base https://github.com/OWNER/REPO/releases/download/v0.5.0 dist/*
-scripts/release-manifest.py sign --key signing.pem waffle-release.json
+scripts/release-manifest.py sign --key ~/waffle-release-signing.pem waffle-release.json
 ```
+
+Keep the private key out of the repository and its backups; `*.pem` is ignored so it is never
+committed by accident. The Windows and Linux hosts read `PUBLIC_KEY` from that one line to check
+Install Update, and `scripts/compat-guard.py` checks its format.
 
 Upload `waffle-release.json` and `waffle-release.json.sig` with the release. The manifest lists
 each file's SHA-256 and size, the project format the release writes and the extension API versions
 it provides; the app shows the compatibility notes from it. `PUBLIC_KEY` is empty until the
 maintainer sets it, and then nothing is fetched or trusted. When releasing a new format, add it to
-`FORMATS` in `app/update-check.js` with the first Waffle version that writes it.
+`FORMATS` in `app/shell/workbench/update-check.js` with the first Waffle version that writes it.

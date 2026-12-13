@@ -38,6 +38,8 @@ DER_PREFIX = bytes.fromhex("302a300506032b6570032100")  # SubjectPublicKeyInfo f
 # Match WaffleUpdate.parseManifest before writing a manifest that will be signed.
 ASSET_BASENAME = re.compile(r"[A-Za-z0-9_.+-]{1,120}")
 MAX_ASSET_BYTES = 2_000_000_000
+# What every reader accepts (update-check.js parseManifest, the Install Update hosts): x.y.z, no pre-release.
+APP_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 
 def openssl(*args, data=None):
@@ -68,6 +70,10 @@ def versions():
 
 
 def build(args):
+    if not APP_VERSION.fullmatch(args.version):
+        sys.exit(f"Cannot publish {args.version!r} to the updater. Use a plain version such as 0.9.0.")
+    if any(len(note.encode("utf-16-le", "surrogatepass")) > 1000 for note in args.notes or []):
+        sys.exit("Each --notes line must be at most 500 characters.")
     fmt, api = versions()
     assets = []
     for f in args.files:

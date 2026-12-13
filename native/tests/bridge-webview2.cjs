@@ -398,20 +398,40 @@ async function updateBridge() {
   host({id:calls.at(-1).id, result:null, error:"The release manifest's signature is not valid, so nothing was installed."});
   await assert.rejects(refused, /signature is not valid/);
 
-  const started = async (prepareLaunch, flags = {__waffleUpdateReady:true}) => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  // workbench: the page's prepareWorkbench; startPage: the launch shows the start page, so prepareLaunch never runs.
+  const started = async ({prepareLaunch = () => {}, workbench = async () => {}, startPage = false, flags = {__waffleUpdateReady:true}} = {}) => {
     const w = load({launch:true, flags});
     w.context.document.readyState = "complete";
-    w.context.WaffleNavHost = {isStarter: () => false, isDirty: () => false, prepareLaunch};
+    if (startPage) w.context.document.querySelector = selector => selector === "dialog[open]" ? {matches: s => s === ".sp-dialog.sp-launch"} : null;
+    let launches = 0;
+    w.context.WaffleNavHost = {isStarter: () => startPage, isDirty: () => false, prepareWorkbench: workbench,
+      prepareLaunch: () => { launches++; return prepareLaunch(); }};
     w.timers.shift().callback();
-    await new Promise(resolve => setImmediate(resolve));
+    await settle();
     w.timers.find(timer => timer.delay === 100).callback();
-    return w.calls;
+    await settle();
+    return {calls: w.calls, launches};
   };
-  assert.deepEqual(await started(() => {}), [{action:"launchReady"}, {action:"updateReady"}], "a started editor reports ready");
-  assert.deepEqual(await started(() => Promise.reject(Error("Properties failed"))), [{action:"launchReady"}],
+  const ready = [{action:"launchReady"}, {action:"updateReady"}], revealed = [{action:"launchReady"}];
+  assert.deepEqual((await started()).calls, ready, "a started workbench reports ready");
+  assert.deepEqual((await started({prepareLaunch: () => Promise.reject(Error("Properties failed"))})).calls, revealed,
     "a launch whose preparation failed is revealed but never reported ready");
-  assert.deepEqual(await started(() => { throw Error("Properties failed"); }), [{action:"launchReady"}]);
-  assert.deepEqual(await started(() => {}, {}), [{action:"launchReady"}], "an ordinary launch never reports updateReady");
+  assert.deepEqual((await started({prepareLaunch: () => { throw Error("Properties failed"); }})).calls, revealed);
+  assert.deepEqual((await started({workbench: async () => { throw Error("workbench failed"); }})).calls, revealed,
+    "a workbench that fails to load is never reported ready");
+  const home = await started({startPage: true});
+  assert.equal(home.launches, 0, "the start page does not prepare a project launch");
+  assert.deepEqual(home.calls, ready, "the start page reports ready once the workbench has loaded");
+  assert.deepEqual((await started({startPage: true, workbench: async () => { throw Error("workbench failed"); }})).calls, revealed,
+    "on the start page too, a workbench that fails to load is never reported ready");
+  let finishLoading;
+  const pending = await started({startPage: true, workbench: () => new Promise(resolve => { finishLoading = resolve; })});
+  assert.deepEqual(pending.calls, revealed, "ready waits for the workbench, not for the start page");
+  finishLoading();
+  await settle();
+  assert.deepEqual(pending.calls, ready);
+  assert.deepEqual((await started({flags: {}})).calls, revealed, "an ordinary launch never reports updateReady");
 
   const slow = load({launch:true, flags:{__waffleUpdateReady:true}}), ordinary = load({launch:true});
   for (const w of [slow, ordinary]) {
@@ -421,10 +441,11 @@ async function updateBridge() {
   assert.equal(ordinary.timers.length, 0, "an ordinary launch stops looking after about two seconds");
   assert.equal(slow.timers.length, 1, "a version started by the updater keeps looking");
   assert.equal(slow.timers[0].delay, 250, "more slowly");
-  slow.context.WaffleNavHost = {isStarter: () => false, isDirty: () => false};
+  slow.context.WaffleNavHost = {isStarter: () => false, isDirty: () => false, prepareWorkbench: async () => {}};
   slow.timers.shift().callback();
   slow.timers.find(timer => timer.delay === 100).callback();
-  assert.deepEqual(slow.calls, [{action:"launchReady"}, {action:"updateReady"}], "a slow healthy start still reports ready");
+  await settle();
+  assert.deepEqual(slow.calls, ready, "a slow healthy start still reports ready");
 }
 
 async function main() {

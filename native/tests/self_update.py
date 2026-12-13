@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Installing an update from the Debian package (native/linux/self_update.py), without GTK, root or dpkg.
 
-The host's own checks: the manifest's Ed25519 signature against the installed key (RFC 8032 vectors),
-the version, the platform's asset, the size and SHA-256, the package's control fields, and the
-sealed in-memory copy dpkg reads. The flow: Cancel, Save All cancelled, the polkit prompt dismissed,
-dpkg failing, and success with the relaunch. The sealed copy needs Linux; elsewhere it is skipped.
+The host's own checks: the manifest's Ed25519 signature against the installed key (the vectors and
+manifest rules in tests/fixtures/compat/release/ that update-check.js and the Windows host share),
+the version, the .deb asset, the size and SHA-256, the package's control fields, and the sealed
+in-memory copy dpkg reads. The flow: Cancel, Save All cancelled, the polkit prompt dismissed, dpkg
+failing, any exception on the way, and success with the relaunch. The sealed copy needs Linux;
+elsewhere it is skipped.
 """
 import base64
 import hashlib
@@ -19,6 +21,7 @@ import tarfile
 import tempfile
 
 NATIVE = Path(__file__).resolve().parents[1]
+RELEASE_FIXTURES = NATIVE.parent / "tests/fixtures/compat/release"
 spec = importlib.util.spec_from_file_location("waffle_self_update", NATIVE / "linux" / "self_update.py")
 su = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(su)
@@ -111,10 +114,12 @@ def test_ed25519():
     assert not su.verify(abc[:-1], good, unhex("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf"))
     assert KEY.hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
     assert sign(RELEASE, b"").hex().startswith("e5564300c360ac72")
-    high = bytearray(sign(RELEASE, b"x"))
-    high[63] |= 0xF0
-    assert not su.verify(b"x", bytes(high), KEY), "a non-canonical S is refused"
     assert not su.verify(b"x", sign(RELEASE, b"x")[:63], KEY) and not su.verify(b"x", bytes(64), KEY)
+    # RFC 8032, non-canonical S, R and A, the eight small-order points as key and as R, small-order keys refused, mixed order.
+    vectors = json.loads((RELEASE_FIXTURES / "ed25519-vectors.json").read_text())["vectors"]
+    assert len(vectors) > 60
+    for v in vectors:
+        assert su.verify(unhex(v["msg"]), unhex(v["sig"]), unhex(v["pub"])) is v["expect"], v["name"]
 
 
 def test_offer():
@@ -122,25 +127,58 @@ def test_offer():
     m = manifest("0.9.0", asset("windows", "Waffle-0.9.0-windows.zip", b"zip"), asset("linux", "waffle-eda_0.9.0_all.deb", package))
     offer = su.verify_offer(m, signed(m), KEY, "0.8.5")
     assert offer == {"version": "0.9.0", "name": "waffle-eda_0.9.0_all.deb", "size": len(package), "sha256": hashlib.sha256(package).hexdigest()}
+    assert su.verify_offer(m, signed(m) + "\n", KEY, "0.8.5") == offer, "the .sig file's trailing newline is allowed"
     tampered = m.replace(b"0.9.0_all", b"0.9.1_all")
     raises(lambda: su.verify_offer(tampered, signed(m), KEY, "0.8.5"), "signature is not valid", "tampered manifest")
     raises(lambda: su.verify_offer(m, None, KEY, "0.8.5"), "signature is not valid", "missing signature")
     raises(lambda: su.verify_offer(m, "!!", KEY, "0.8.5"), "signature is not valid", "garbled signature")
+    raises(lambda: su.verify_offer(m, signed(m)[:40] + "\n" + signed(m)[40:], KEY, "0.8.5"), "signature is not valid", "wrapped signature")
+    raises(lambda: su.verify_offer(m, signed(m).rstrip("="), KEY, "0.8.5"), "signature is not valid", "unpadded signature")
     raises(lambda: su.verify_offer(m, signed(m, OTHER), KEY, "0.8.5"), "signature is not valid", "another key")
+    identity = bytes([1]) + bytes(31)
+    raises(lambda: su.verify_offer(m, base64.b64encode(identity + bytes(32)).decode(), identity, "0.8.5"), "signature is not valid",
+           "a small-order key verifies nothing")
     raises(lambda: su.verify_offer(m, signed(m), KEY, "0.9.0"), "already installed", "same version")
     raises(lambda: su.verify_offer(m, signed(m), KEY, "0.10.0"), "older than this Waffle", "downgrade, numerically")
     windows_only = manifest("0.9.0", asset("windows", "Waffle-0.9.0-windows.zip", package))
-    raises(lambda: su.verify_offer(windows_only, signed(windows_only), KEY, "0.8.5"), "no linux package", "wrong platform asset")
+    raises(lambda: su.verify_offer(windows_only, signed(windows_only), KEY, "0.8.5"), "no single Debian package", "no .deb")
     relabelled = manifest("0.9.0", asset("windows", "waffle-eda_0.9.0_all.deb", package))
-    raises(lambda: su.verify_offer(relabelled, signed(relabelled), KEY, "0.8.5"), "no linux package", "asset labelled for another platform")
+    raises(lambda: su.verify_offer(relabelled, signed(relabelled), KEY, "0.8.5"), "no single Debian package", "the .deb labelled for another platform")
+    twice = manifest("0.9.0", asset("linux", "waffle-eda_0.9.0_all.deb", package), asset("linux", "waffle-eda_0.9.0_all.deb", b"x"))
+    raises(lambda: su.verify_offer(twice, signed(twice), KEY, "0.8.5"), "no single Debian package", "two assets with the package's name")
     beta = manifest("0.9.0-beta", asset("linux", "waffle-eda_0.9.0-beta_all.deb", package))
     raises(lambda: su.verify_offer(beta, signed(beta), KEY, "0.8.5"), "not usable", "non-numeric version")
+    whole = json.loads(m)
+    whole["assets"][1]["size"] = float(len(package))
+    as_float = json.dumps(whole).encode()
+    assert type(su.verify_offer(as_float, signed(as_float), KEY, "0.8.5")["size"]) is int, "a size written as 5.0 is the integer 5"
     su.check_package(offer, package)
     raises(lambda: su.check_package(offer, package[:-1]), "wrong size", "truncated download")
     raises(lambda: su.check_package(offer, package[:-1] + b"x"), "signed checksum", "wrong hash")
+    # The .sig and manifest rules the page and the Windows host apply identically.
+    rules = json.loads((RELEASE_FIXTURES / "manifest-rules.json").read_text())
+    for case in rules["signatures"]:
+        assert (su.signature_bytes(case["text"]) is not None) is case["ok"], "signature rule: " + case["name"]
+    for case in rules["manifests"]:
+        try:
+            su.parse_manifest(base64.b64decode(case["base64"]))
+            accepted = True
+        except su.UpdateError:
+            accepted = False
+        assert accepted is case["ok"], "manifest rule: " + case["name"]
     with tempfile.TemporaryDirectory() as folder:
         install_tree(Path(folder), "0.8.5", key=None)
         raises(lambda: su.public_key(folder), "no release signing key", "a build without a key")
+        script = Path(folder) / "app/shell/workbench/update-check.js"
+        for line, readable, what in ((f'  const PUBLIC_KEY = "{KEY.hex()}";', True, "the exact key line"),
+                                     (f'  const PUBLIC_KEY = "{KEY.hex().upper()}";', False, "upper-case key hex"),
+                                     (f'  const PUBLIC_KEY = "{KEY.hex()}"; // release key', False, "a comment after the key")):
+            script.write_text('"use strict";\n' + line + "\n")
+            try:
+                read = su.public_key(folder) == KEY
+            except su.UpdateError:
+                read = False
+            assert read is readable, "key line: " + what
 
 
 def test_control_and_plan():
@@ -164,18 +202,27 @@ def test_control_and_plan():
         listed = lambda status="ii", version="0.8.5", depends="python3, gir1.2-webkit2-4.1": (
             lambda: subprocess.CompletedProcess([], 0, f"{status}\t{version}\t{depends}", ""))
         assert "not installed from the Debian package" in su.install_plan(root, offer, package, listed())
+        assert "not installed from the Debian package" in su.system_plan(root, listed())[0]
         saved = su.INSTALLED, su.PKEXEC, su.DPKG, su.DPKG_QUERY, su.SEALING
         su.INSTALLED = root.resolve()
         try:
-            su.PKEXEC = str(tools / "missing")
             su.DPKG, su.DPKG_QUERY = str(tools / "dpkg"), str(tools / "dpkg-query")
-            assert "needs pkexec and dpkg" in su.install_plan(root, offer, package, listed())
+            for missing in ("PKEXEC", "DPKG", "DPKG_QUERY"):
+                kept = getattr(su, missing)
+                setattr(su, missing, str(tools / "missing"))
+                assert "needs pkexec and dpkg" in su.install_plan(root, offer, package, listed()), missing
+                assert "needs pkexec and dpkg" in su.Installer(root, None).capability()["reason"], "capability: " + missing
+                setattr(su, missing, kept)
             su.PKEXEC = str(tools / "pkexec")
             su.SEALING = False
             assert "can't hand the update" in su.install_plan(root, offer, package, listed())
+            assert "can't hand the update" in su.Installer(root, None).capability()["reason"]
             su.SEALING = True
             assert su.install_plan(root, offer, package, listed()) is None, "the installed .deb can install the new one"
+            assert su.system_plan(root, listed()) == (None, "python3, gir1.2-webkit2-4.1")
+            assert su.Installer(root, None, system=lambda r: su.system_plan(r, listed())).capability() == {"canInstall": True, "platform": "linux", "reason": None}
             assert "doesn't match" in su.install_plan(root, offer, package, listed(status="rc"))
+            assert "doesn't match" in su.Installer(root, None, system=lambda r: su.system_plan(r, listed(status="rc"))).capability()["reason"]
             assert "doesn't match" in su.install_plan(root, offer, package, listed(version="0.8.4"))
             assert "needs other system packages" in su.install_plan(root, offer, package, listed(depends="python3"))
             other = deb("0.9.0", package="something-else")
@@ -222,8 +269,10 @@ def test_install_codes():
 
 
 class FakeUi:
+    """As waffle.py's UpdateUi: background work runs, then its callback runs later from the main loop."""
     def __init__(self, approve=True, saved=True):
-        self.approve, self.saved, self.locks, self.restarted, self.asked = approve, saved, [], 0, None
+        self.approve, self.saved, self.locks, self.restarted, self.asked, self.threads = approve, saved, [], 0, None, 0
+        self.idle, self.escaped = [], []
 
     def confirm(self, version, done):
         self.asked = version
@@ -236,7 +285,17 @@ class FakeUi:
         self.locks.append(locked)
 
     def background(self, work, then):
-        then(work())
+        self.threads += 1
+        self.idle.append((then, work()))
+
+    def main_loop(self):
+        """GLib logs an exception that escapes an idle callback and carries on; the page then waits forever."""
+        while self.idle:
+            then, result = self.idle.pop(0)
+            try:
+                then(result)
+            except Exception as error:   # noqa: BLE001
+                self.escaped.append(error)
 
     def restart(self):
         self.restarted += 1
@@ -255,10 +314,12 @@ def test_installer():
             seals.append(data)
             return os.open(os.devnull, os.O_RDONLY)
 
-        def run_flow(ui, outcome="installed", plan=lambda *_: None, req=request):
+        def run_flow(ui, outcome="installed", plan=lambda *_: None, req=request, sealing=seal):
             answers = []
-            su.Installer(root, ui, plan=plan, seal=seal, run=lambda fd: outcome if isinstance(outcome, str) else outcome()).start(
+            su.Installer(root, ui, plan=plan, seal=sealing, run=lambda fd: outcome if isinstance(outcome, str) else outcome()).start(
                 req, lambda value, error: answers.append((value, error)))
+            ui.main_loop()
+            assert not ui.escaped, ui.escaped
             return answers
 
         ui = FakeUi(approve=False)
@@ -272,17 +333,48 @@ def test_installer():
             raise su.UpdateError("The package manager could not install the update.")
         ui = FakeUi()
         assert run_flow(ui, failed) == [(None, "The package manager could not install the update.")] and ui.locks == [True, False], "dpkg failed"
+        # Any other exception, on a thread or on the main thread, still unlocks the windows and answers once.
+        def undecodable():
+            b"\xff".decode("utf-8")
+        ui = FakeUi()
+        answers = run_flow(ui, undecodable)
+        assert len(answers) == 1 and "couldn't install the update" in answers[0][1] and ui.locks == [True, False] and not su.Installer.busy, answers
+
+        def broken_seal(data, offer):
+            raise MemoryError("no memory for the sealed copy")
+        ui = FakeUi()
+        answers = run_flow(ui, sealing=broken_seal)
+        assert len(answers) == 1 and answers[0][0] is None and ui.locks == [True, False] and not su.Installer.busy, answers
+
+        class FailingQuestion(FakeUi):
+            def confirm(self, version, done):
+                raise RuntimeError("no display")
+        answers = run_flow(FailingQuestion())
+        assert len(answers) == 1 and "no display" in answers[0][1] and not su.Installer.busy, answers
         ui = FakeUi()
         assert run_flow(ui, plan=lambda *_: "Download it instead.") == [({"outcome": "download", "reason": "Download it instead."}, None)] and ui.asked is None
         ui = FakeUi()
         assert run_flow(ui) == [({"outcome": "restarting"}, None)] and ui.locks == [True] and ui.restarted == 1 and seals[-1] == package, "installed"
-        assert not su.Installer.busy
-        bad = dict(request, data=base64.b64encode(package[:-1]).decode())
-        raises(lambda: run_flow(FakeUi(), req=bad), "wrong size", "truncated download through the flow")
-        raises(lambda: run_flow(FakeUi(), req=dict(request, signature=signed(m, OTHER))), "signature is not valid", "wrong key through the flow")
-        raises(lambda: run_flow(FakeUi(), req=dict(request, data="not base64!")), "not valid", "garbled data")
+        assert ui.threads == 2, "the checks and dpkg both run off the main thread"
+        assert su.Installer.busy, "Waffle is quitting: a second click installs nothing"
+        assert run_flow(FakeUi()) == [(None, "Waffle is already installing an update.")]
+        su.Installer.busy = False
+
+        class FailingRestart(FakeUi):
+            def restart(self):
+                raise OSError("no python")
+        ui = FailingRestart()
+        assert run_flow(ui) == [({"outcome": "restarting"}, None)] and ui.locks == [True, False] and not su.Installer.busy, \
+            "a relaunch that fails unlocks the windows; the new version starts next time"
+
+        def refused(req, fragment, what):
+            answers = run_flow(FakeUi(), req=req)
+            assert len(answers) == 1 and answers[0][0] is None and fragment in answers[0][1] and not su.Installer.busy, (what, answers)
+        refused(dict(request, data=base64.b64encode(package[:-1]).decode()), "wrong size", "truncated download through the flow")
+        refused(dict(request, signature=signed(m, OTHER)), "signature is not valid", "wrong key through the flow")
+        refused(dict(request, data="not base64!"), "not valid", "garbled data")
         capability = su.Installer(root, None).capability()
-        assert capability == {"canInstall": False, "platform": "linux", "reason": "This copy of Waffle was not installed from the Debian package."}
+        assert capability == {"canInstall": False, "platform": "linux", "reason": "This copy of Waffle was not installed from the Debian package. Download the update and install it yourself."}
 
 
 def test_relaunch():

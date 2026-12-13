@@ -89,6 +89,14 @@ def folder_problems(recorded, now):
     return errors
 
 
+def release_key_problems(source):
+    """The Windows and Linux hosts read PUBLIC_KEY from this exact line (Install Update)."""
+    exact = re.findall(r'^  const PUBLIC_KEY = "(?:[0-9a-f]{64})?";$', source, re.M)
+    if len(exact) != 1 or source.count("const PUBLIC_KEY") != 1:
+        return ['update-check.js must declare PUBLIC_KEY once, exactly as `  const PUBLIC_KEY = "<64 lower-case hex digits, or empty>";`.']
+    return []
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -99,7 +107,7 @@ def main(argv):
     recorded = json.loads(GUARD.read_text())
     folder, files = folder_state(), corpus_files()
     previous = recorded["folder"]
-    errors = folder_problems(previous, folder)
+    errors = folder_problems(previous, folder) + release_key_problems(DESKTOP_RELEASE.read_text())
     for name, expected in recorded["files"].items():
         if files.get(name) != expected:
             errors.append("Immutable compatibility fixture changed or disappeared: " + name)

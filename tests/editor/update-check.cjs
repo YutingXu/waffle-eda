@@ -11,7 +11,7 @@ const U = WaffleUpdate, REL = path.join(__dirname, "../fixtures/compat/release")
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(REL, name)));
 const FEED = "https://github.com/example/waffle/releases/latest/download/waffle-release.json";
 const enc = s => new TextEncoder().encode(s), hexOf = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
-const unhex = s => Uint8Array.from(s.match(/../g), b => parseInt(b, 16));
+const unhex = s => Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16));
 const TEST_KEY = fs.readFileSync(path.join(REL, "test-public-key.txt"), "utf8").trim().split("\n").pop();
 if (!globalThis.atob) globalThis.atob = s => Buffer.from(s, "base64").toString("binary");
 // A body reads once, as with fetch().
@@ -96,6 +96,9 @@ async function checkManifestBuilder() {
     assert.equal(emptyResult.status, 1, emptyResult.stderr);
     assert.match(emptyResult.stderr, /optional\.zip.*size/);
     assert.equal(fs.existsSync(output), false, "invalid input does not publish a new manifest");
+    const beta = build(installers, ["--version", "0.8.0-beta.1"]);
+    assert.equal(beta.status, 1, "a pre-release version is never published to the updater");
+    assert.match(beta.stderr, /plain version/);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
@@ -122,6 +125,20 @@ globalThis.__testDone = (async () => {
   assert.equal(U.verify(tampered, sig, TEST_KEY), false, "a changed byte fails");
   assert.equal(U.verify(manifest, sig, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"), false, "another key fails");
   assert.equal(U.verify(manifest, sig.slice(0, 63), TEST_KEY), false); assert.equal(U.verify(manifest, sig, ""), false);
+  assert.equal(U.verify(manifest, sig, TEST_KEY.toUpperCase()), false, "the key is lower-case hex, as the hosts read it");
+  // The cases every verifier shares (the hosts' tests read the same file): RFC 8032, non-canonical S, R and A,
+  // the eight small-order points as key and as R, small-order keys refused, mixed order.
+  const vectors = JSON.parse(fs.readFileSync(path.join(REL, "ed25519-vectors.json"), "utf8")).vectors;
+  assert.ok(vectors.length > 60);
+  for (const v of vectors) assert.equal(U.verify(unhex(v.msg), unhex(v.sig), unhex(v.pub)), v.expect, v.name);
+  // The .sig file and manifest rules the hosts apply identically.
+  const rules = JSON.parse(fs.readFileSync(path.join(REL, "manifest-rules.json"), "utf8"));
+  for (const c of rules.signatures) assert.equal(U.signatureText(c.text) !== null, c.ok, "signature: " + c.name);
+  for (const c of rules.manifests) {
+    let ok = true;
+    try { U.readManifest(Uint8Array.from(Buffer.from(c.base64, "base64"))); } catch { ok = false; }
+    assert.equal(ok, c.ok, "manifest: " + c.name);
+  }
 
   // ---- the shipped build trusts nothing until the maintainer sets a key ------------------------------------------------
   assert.equal(U.PUBLIC_KEY === "" || /^[0-9a-f]{64}$/.test(U.PUBLIC_KEY), true);
@@ -182,6 +199,44 @@ globalThis.__testDone = (async () => {
   await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(503, ""), noSubtle: true}), /could not be downloaded \(503\)/);
   assert.equal(handed.length, 1, "a truncated or changed download never reaches the host");
   if (process.versions.node) await checkManifestBuilder();
+
+  // ---- the dialog: Install Update once, and never again once Waffle is restarting ---------------------------------------
+  const element = tag => ({tag, textContent: "", children: [], disabled: false, attributes: {},
+    append(...c) { this.children.push(...c); }, prepend(c) { this.children.unshift(c); }, replaceChildren(...c) { this.children = c; },
+    setAttribute(k, v) { this.attributes[k] = v; }});
+  const globals = {navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator"), common: globalThis.WaffleNavCommon,
+    shell: globalThis.WaffleShell, document: globalThis.document};
+  Object.defineProperty(globalThis, "navigator", {value: {userAgent: "Macintosh"}, configurable: true, writable: true});
+  globalThis.document = {};
+  globalThis.WaffleNavCommon = {elementIn: (d, tag, text, cls) => Object.assign(element(tag), {textContent: text ?? "", className: cls})};
+  let dialog;
+  globalThis.WaffleShell = {dialog: options => (dialog = options)};
+  try {
+    const dialogFiles = {...files, "Atrium-macOS.zip": bytes("Atrium-macOS.zip")};
+    const opened = async outcome => {
+      const asked = [];
+      const host = {capabilities: {installUpdate: true}, updateCapability: async () => ({...can, platform: "macos"}),
+        installUpdate: async request => { asked.push(request); return outcome; }};
+      U.open(null, {fetch: server(dialogFiles), publicKey: TEST_KEY, url: FEED, current: "0.4.0", host, noSubtle: true});
+      const [, , now, status, result] = dialog.body;
+      await now.onclick();
+      const install = result.children.find(b => b.tag === "button" && /^Install/.test(b.textContent));
+      assert.ok(install, "Install Update is offered through an installing host");
+      await install.onclick();
+      return {install, now, status, asked};
+    };
+    const restarting = await opened({outcome: "restarting"});
+    assert.equal(restarting.asked.length, 1);
+    assert.equal(restarting.status.textContent, "Restarting Waffle…");
+    assert.equal(restarting.install.disabled, true, "Install stays disabled once Waffle is restarting");
+    assert.equal(restarting.now.disabled, true, "and so does Check Now");
+    const cancelled = await opened({outcome: "cancelled"});
+    assert.equal(cancelled.status.textContent, "Install cancelled.");
+    assert.equal(cancelled.install.disabled, false, "a cancelled install can be tried again");
+  } finally {
+    if (globals.navigator) Object.defineProperty(globalThis, "navigator", globals.navigator); else delete globalThis.navigator;
+    Object.assign(globalThis, {WaffleNavCommon: globals.common, WaffleShell: globals.shell, document: globals.document});
+  }
 
   // ---- startup: What's New after an update; no network unless enabled ---------------------------------------------------
   const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};

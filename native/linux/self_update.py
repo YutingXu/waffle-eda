@@ -2,11 +2,12 @@
 
 app/shell/workbench/update-check.js owns the flow and asks only after the user clicks Install Update.
 The host trusts nothing the page says about the package. It verifies the release manifest's Ed25519
-signature with the key in the installed update-check.js, checks the version and the .deb asset, checks
-the bytes against the signed size and SHA-256, and then hands the package manager a sealed in-memory
-copy that no process can change: pkexec runs dpkg as root on it, with the normal polkit prompt. Nothing
-else runs as root. The package manager's own atomicity is the rollback story. The Windows host makes
-the same checks (native/windows/src/Core/SelfUpdate.cs).
+signature with the key in the installed update-check.js, applies the page's manifest rules, checks the
+version and the .deb asset, checks the bytes against the signed size and SHA-256, and then hands the
+package manager a sealed in-memory copy that no process can change: pkexec runs dpkg as root on it,
+with the normal polkit prompt. Nothing else runs as root. The package manager's own atomicity is the
+rollback story. The Windows host makes the same checks (native/windows/src/Core/SelfUpdate.cs), and
+tests/fixtures/compat/release/ holds the cases all three share.
 """
 import base64
 import fcntl
@@ -28,6 +29,9 @@ LAUNCHER = "/usr/bin/waffle"
 KEY_LINE = re.compile(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', re.M)
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+SIGNATURE = re.compile(r"[A-Za-z0-9+/]{85}[AQgw]==")   # 64 bytes, padded, canonical last character
+ASSET_NAME = re.compile(r"[A-Za-z0-9_.+-]{1,120}")
+ASSET_URL = re.compile(r"https://(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)/")
 MAX_MANIFEST = 512 * 1024
 MAX_ASSET = 2_000_000_000
 SEALING = hasattr(os, "memfd_create") and hasattr(fcntl, "F_ADD_SEALS")   # Linux 3.17+
@@ -93,14 +97,16 @@ def _hash(*parts):
 
 
 BASE = _decode(bytes([0x58] + [0x66] * 31))
+IDENTITY = bytes([1]) + bytes(31)
 
 
 def verify(message, signature, public_key):
-    """True only for a valid signature of message by public_key (32 bytes)."""
+    """True only for a valid signature of message by public_key (32 bytes). A small-order key, which
+    with R = identity and S = 0 would verify any message, is refused."""
     if not isinstance(signature, bytes) or len(signature) != 64 or not isinstance(public_key, bytes) or len(public_key) != 32:
         return False
     a, r, s = _decode(public_key), _decode(signature[:32]), int.from_bytes(signature[32:], "little")
-    if a is None or r is None or s >= L:
+    if a is None or r is None or s >= L or _encode(_times(a, 8)) == IDENTITY:
         return False
     return _encode(_times(BASE, s)) == _encode(_add(r, _times(a, _hash(signature[:32], public_key, message))))
 
@@ -130,44 +136,65 @@ def installed_version(root):
     return text
 
 
-def asset_name(platform, version):
-    """The package each host installs (scripts/release-manifest.py lists both)."""
-    return {"windows": f"Waffle-{version}-windows.zip", "linux": f"{PACKAGE}_{version}_all.deb"}.get(platform)
+def signature_bytes(text):
+    """The .sig file's text: None unless it is exactly one canonical signature (trailing whitespace allowed)."""
+    trimmed = text.rstrip(" \t\r\n") if isinstance(text, str) else None
+    return base64.b64decode(trimmed) if trimmed is not None and SIGNATURE.fullmatch(trimmed) else None
 
 
-def verify_offer(manifest, signature, key, installed, platform="linux"):
-    """The signed offer for this platform, or UpdateError: a bad or missing signature, another key,
-    an unusable manifest, the same or an older version, or no package for this platform."""
-    try:
-        raw = base64.b64decode(signature.strip(), validate=True) if isinstance(signature, str) and len(signature) <= 128 else None
-    except ValueError:
-        raw = None
-    if not isinstance(manifest, bytes) or len(manifest) > MAX_MANIFEST or raw is None or not verify(manifest, raw, key):
-        raise UpdateError("The release manifest's signature is not valid, so nothing was installed.")
+def _integer(value, low, high):
+    """A JSON number with an integer value, as JavaScript's Number.isInteger: 5 and 5.0, never true."""
+    return (type(value) is int or (type(value) is float and value.is_integer())) and low <= value <= high
+
+
+def _refuse(constant):
+    raise ValueError(constant)
+
+
+def parse_manifest(data):
+    """WaffleUpdate.parseManifest's rules, or UpdateError."""
     unusable = UpdateError("The release manifest is not usable, so nothing was installed.")
     try:
-        m = json.loads(manifest.decode("utf-8"))
+        m = json.loads(data.decode("utf-8"), parse_constant=_refuse)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise unusable from None
-    if not isinstance(m, dict) or m.get("format") != "atrium-release" or m.get("version") != 1:
+    if (not isinstance(m, dict) or m.get("format") != "atrium-release" or not _integer(m.get("version"), 1, 1) or
+            parse_version(m.get("app")) is None or not isinstance(m.get("assets"), list) or len(m["assets"]) > 50):
         raise unusable
-    app, assets = m.get("app"), m.get("assets")
+    for asset in m["assets"]:
+        if (not isinstance(asset, dict) or not isinstance(asset.get("name"), str) or not ASSET_NAME.fullmatch(asset["name"]) or
+                not isinstance(asset.get("url"), str) or not ASSET_URL.match(asset["url"]) or
+                not isinstance(asset.get("sha256"), str) or not HEX64.fullmatch(asset["sha256"]) or
+                not _integer(asset.get("size"), 1, MAX_ASSET)):
+            raise unusable
+    notes = m.get("notes")
+    # The page counts UTF-16 units.
+    if notes is not None and not (isinstance(notes, list) and all(
+            isinstance(n, str) and len(n.encode("utf-16-le", "surrogatepass")) <= 1000 for n in notes)):
+        raise unusable
+    return m
+
+
+def verify_offer(manifest, signature, key, installed):
+    """The signed offer of the .deb, or UpdateError: a bad or missing signature, another key, an
+    unusable manifest, the same or an older version, or no single Debian package."""
+    raw = signature_bytes(signature)
+    if not isinstance(manifest, bytes) or len(manifest) > MAX_MANIFEST or raw is None or not verify(manifest, raw, key):
+        raise UpdateError("The release manifest's signature is not valid, so nothing was installed.")
+    m = parse_manifest(manifest)
+    app = m["app"]
     offered, current = parse_version(app), parse_version(installed)
-    if offered is None or current is None or not isinstance(assets, list) or len(assets) > 50:
-        raise unusable
+    if current is None:
+        raise UpdateError("This build's version could not be read.")
     if offered == current:
         raise UpdateError(f"Waffle {app} is already installed.")
     if offered < current:
         raise UpdateError(f"Waffle {app} is older than this Waffle ({installed}), so it was not installed.")
-    name = asset_name(platform, app)
-    matches = [a for a in assets if isinstance(a, dict) and a.get("name") == name]
-    if len(matches) != 1 or matches[0].get("platform") != platform:
-        raise UpdateError(f"The signed release has no {platform} package for Waffle {app}.")
-    asset = matches[0]
-    size, sha = asset.get("size"), asset.get("sha256")
-    if type(size) is not int or not 1 <= size <= MAX_ASSET or not isinstance(sha, str) or not HEX64.fullmatch(sha):
-        raise unusable
-    return {"version": app, "name": name, "size": size, "sha256": sha}
+    name = f"{PACKAGE}_{app}_all.deb"   # scripts/build-deb.py
+    matches = [a for a in m["assets"] if a["name"] == name]
+    if len(matches) != 1 or matches[0].get("platform") != "linux":
+        raise UpdateError(f"The signed release has no single Debian package for Waffle {app}.")
+    return {"version": app, "name": name, "size": int(matches[0]["size"]), "sha256": matches[0]["sha256"]}
 
 
 def check_package(offer, data):
@@ -212,23 +239,32 @@ def _control(data):
     raise ValueError("no control archive")
 
 
-def install_plan(root, offer, data, query=None):
-    """None when this host can install the .deb itself, or why not (the page then offers Download)."""
+def system_plan(root, query=None):
+    """(None, the installed package's Depends) when this host can run dpkg itself, or (why not, None).
+    Runs dpkg-query: call it off the main thread."""
     if Path(root).resolve() != INSTALLED:
-        return "This copy of Waffle was not installed from the Debian package. Download the update and install it yourself."
+        return "This copy of Waffle was not installed from the Debian package. Download the update and install it yourself.", None
     if not all(os.access(path, os.X_OK) for path in (PKEXEC, DPKG, DPKG_QUERY)):
-        return "Installing needs pkexec and dpkg. Download the update and install it with your package manager."
+        return "Installing needs pkexec and dpkg. Download the update and install it with your package manager.", None
     if not SEALING:
-        return "This system can't hand the update to the package manager safely. Download the update and install it yourself."
+        return "This system can't hand the update to the package manager safely. Download the update and install it yourself.", None
     run = query or (lambda: subprocess.run([DPKG_QUERY, "-W", "-f", "${db:Status-Abbrev}\t${Version}\t${Depends}", PACKAGE],
-                                           capture_output=True, text=True, timeout=30))
+                                           capture_output=True, text=True, errors="replace", timeout=30))
     try:
         listed = run()
     except (OSError, subprocess.SubprocessError):
         listed = None
     status, version, depends = ((listed.stdout.split("\t") + ["", "", ""])[:3] if listed and listed.returncode == 0 else ("", "", ""))
     if status.strip() != "ii" or version != installed_version(root):
-        return "The installed Debian package doesn't match this copy of Waffle. Download the update and install it yourself."
+        return "The installed Debian package doesn't match this copy of Waffle. Download the update and install it yourself.", None
+    return None, depends
+
+
+def install_plan(root, offer, data, query=None):
+    """None when this host can install the .deb itself, or why not (the page then offers Download)."""
+    reason, depends = system_plan(root, query)
+    if reason:
+        return reason
     fields = deb_control(data)
     if (fields.get("Package"), fields.get("Version"), fields.get("Architecture")) != (PACKAGE, offer["version"], "all"):
         raise UpdateError(f"The update is not the {PACKAGE} {offer['version']} package, so nothing was installed.")
@@ -267,7 +303,7 @@ def install_command(fd):
 def install(fd, run=subprocess.run):
     """'installed', 'cancelled' (the prompt was dismissed), or UpdateError with dpkg's reason."""
     try:
-        done = run(install_command(fd), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        done = run(install_command(fd), stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
     except OSError as error:
         raise UpdateError(f"The package manager could not be started: {error.strerror}.") from None
     if done.returncode == 0:
@@ -293,23 +329,70 @@ def relaunch(python, popen=subprocess.Popen):
 class Installer:
     """One Install Update click: verify, confirm with the version, Save All, pkexec dpkg on the sealed
     copy, then quit and relaunch. ui supplies confirm(version, done), save_all(done), lock(locked),
-    background(work, then) and restart(). done(value, error) answers the page once."""
+    background(work, then) and restart(). The checks, the sealed copy and dpkg run in ui.background,
+    never on the main thread. done(value, error) answers the page exactly once, and any failure
+    unlocks the windows first."""
 
     busy = False
 
-    def __init__(self, root, ui, plan=install_plan, seal=sealed_copy, run=install):
-        self.root, self.ui, self.plan, self.seal, self.run = Path(root), ui, plan, seal, run
+    def __init__(self, root, ui, plan=install_plan, seal=sealed_copy, run=install, system=system_plan):
+        self.root, self.ui, self.plan, self.seal, self.run, self.system = Path(root), ui, plan, seal, run, system
 
     def capability(self):
+        """Runs dpkg-query: call it off the main thread."""
         try:
             public_key(self.root)
+            reason = self.system(self.root)[0]
         except UpdateError as error:
-            return {"canInstall": False, "platform": "linux", "reason": str(error)}
-        if self.root.resolve() != INSTALLED:
-            return {"canInstall": False, "platform": "linux", "reason": "This copy of Waffle was not installed from the Debian package."}
-        return {"canInstall": True, "platform": "linux", "reason": None}
+            reason = str(error)
+        except Exception as error:   # noqa: BLE001 - runs on a thread: always answer
+            reason = f"Waffle can't check whether it can install updates ({error})."
+        return {"canInstall": reason is None, "platform": "linux", "reason": reason}
 
     def start(self, request, done):
+        if Installer.busy:
+            done(None, "Waffle is already installing an update.")
+            return
+        Installer.busy = True
+        state = {"locked": False, "answered": False}
+
+        def answer(value, error=None, restarting=False):
+            try:
+                if state["locked"] and not restarting:
+                    state["locked"] = False
+                    self.ui.lock(False)
+            finally:
+                Installer.busy = restarting
+                if not state["answered"]:
+                    state["answered"] = True
+                    done(value, error)
+
+        def failed(error):
+            answer(None, str(error) if isinstance(error, UpdateError) else f"Waffle couldn't install the update ({error}).")
+
+        def attempt(work):
+            """For ui.background: the result or the exception, never a dead thread."""
+            def run():
+                try:
+                    return True, work()
+                except Exception as error:   # noqa: BLE001 - every failure must reach the page
+                    return False, error
+            return run
+
+        def step(then, background=False):
+            """A step on the main thread; any failure there or in its background work answers the page."""
+            def run(result=None):
+                try:
+                    if background:
+                        ok, result = result
+                        if not ok:
+                            raise result
+                    then(result)
+                except Exception as error:   # noqa: BLE001
+                    failed(error)
+                return False   # GLib.idle_add: run once
+            return run
+
         def decoded(key, cap):
             text = request.get(key)
             if not isinstance(text, str) or len(text) > (cap + 2) // 3 * 4:
@@ -318,57 +401,58 @@ class Installer:
                 return base64.b64decode(text, validate=True)
             except ValueError:
                 raise UpdateError("The update request is not valid.") from None
-        offer = verify_offer(decoded("manifest", MAX_MANIFEST), request.get("signature"), public_key(self.root),
-                             installed_version(self.root))
-        data = decoded("data", MAX_ASSET)
-        check_package(offer, data)
-        reason = self.plan(self.root, offer, data)
-        if reason:
-            done({"outcome": "download", "reason": reason}, None)
-            return
-        if Installer.busy:
-            raise UpdateError("Waffle is already installing an update.")
-        Installer.busy = True
 
-        def finish(value, error=None):
-            Installer.busy = False
-            done(value, error)
+        def check():
+            offer = verify_offer(decoded("manifest", MAX_MANIFEST), request.get("signature"), public_key(self.root),
+                                 installed_version(self.root))
+            data = decoded("data", MAX_ASSET)
+            check_package(offer, data)
+            return offer, data, self.plan(self.root, offer, data)
 
-        def confirmed(approved):
-            if not approved:
-                finish({"outcome": "cancelled"})
+        def checked(result):
+            offer, data, reason = result
+            if reason:
+                answer({"outcome": "download", "reason": reason})
                 return
-            self.ui.save_all(saved)
 
-        def saved(ok):
-            if not ok:
-                finish({"outcome": "cancelled"})
+            def confirmed(approved):
+                if not approved:
+                    answer({"outcome": "cancelled"})
+                    return
+                self.ui.save_all(step(saved))
+
+            def saved(ok):
+                if not ok:
+                    answer({"outcome": "cancelled"})
+                    return
+                # The editor stays open but locked while dpkg replaces its files, so nothing new is typed.
+                state["locked"] = True
+                self.ui.lock(True)
+
+                def work():
+                    fd = self.seal(data, offer)
+                    try:
+                        return self.run(fd)
+                    finally:
+                        os.close(fd)
+                self.ui.background(attempt(work), step(installed, background=True))
+
+            self.ui.confirm(offer["version"], step(confirmed))
+
+        def installed(outcome):
+            if outcome != "installed":
+                answer({"outcome": "cancelled"})
                 return
+            # Waffle is quitting: it stays locked and busy, so a second click can't install again.
+            answer({"outcome": "restarting"}, restarting=True)
             try:
-                fd = self.seal(data, offer)
-            except (OSError, UpdateError) as error:
-                finish(None, str(error))
-                return
-            # The editor stays open but locked while dpkg replaces its files, so nothing new is typed.
-            self.ui.lock(True)
-
-            def work():
-                try:
-                    return self.run(fd), None
-                except UpdateError as error:
-                    return None, str(error)
-                finally:
-                    os.close(fd)
-
-            self.ui.background(work, installed)
-
-        def installed(result):
-            outcome, error = result
-            if outcome == "installed":
-                finish({"outcome": "restarting"})
                 self.ui.restart()
-                return
-            self.ui.lock(False)
-            finish({"outcome": "cancelled"} if outcome == "cancelled" else None, error)
+            except Exception:   # noqa: BLE001 - the new version is installed and starts next time
+                state["locked"] = False
+                Installer.busy = False
+                self.ui.lock(False)
 
-        self.ui.confirm(offer["version"], confirmed)
+        try:
+            self.ui.background(attempt(check), step(checked, background=True))
+        except Exception as error:   # noqa: BLE001
+            failed(error)

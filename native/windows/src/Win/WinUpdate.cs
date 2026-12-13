@@ -6,6 +6,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -80,6 +82,28 @@ namespace Waffle.Windows
 
         public void Report(string message) => MessageBox.Show(message, "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
+        // A protected DACL: the folder does not inherit its parent's (a volume root lets every user write).
+        public void CreatePrivateFolder(string path)
+        {
+            if (Directory.Exists(path)) throw new IOException("The update folder already exists.");
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(true, false);
+            const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            foreach (var sid in new[] { WindowsIdentity.GetCurrent().User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                                        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+                security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+            security.SetOwner(WindowsIdentity.GetCurrent().User);
+            Directory.CreateDirectory(path, security);
+        }
+
+        public void Move(string from, string to) => Directory.Move(from, to);
+
+        public bool OwnedByCurrentUser(string path)
+        {
+            try { return Directory.GetAccessControl(path, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)) == WindowsIdentity.GetCurrent().User; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is IdentityNotMappedException) { return false; }
+        }
+
         /// An MSIX install updates through its package, never in place.
         public static bool Packaged()
         {
@@ -109,7 +133,7 @@ namespace Waffle.Windows
             done(Dialogs.Ask(owner, "Restart Waffle to install Waffle " + version + "?",
                 (unsaved ? "Waffle saves your open documents first. " : "") +
                 "If the new version doesn't start, Waffle puts this version back.",
-                unsaved ? "Save All and Restart" : "Restart", "Cancel"));
+                unsaved ? "Save All and Restart" : "Restart", "Cancel", acceptIsDefault: false));
         }
 
         public void SaveAll(Action<bool> done)
