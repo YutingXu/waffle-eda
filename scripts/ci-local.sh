@@ -195,6 +195,7 @@ for step in $steps; do
              run "extension registry publisher" python3 -B tests/extensions/registry-entry.py
              run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
              run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
+             run "format --check (Prettier, scripts/format-paths.txt)" scripts/format.sh --check
              run "typecheck (tsc --noEmit, types/baseline.json)" scripts/typecheck.sh ;;
     swift)   run "swift typecheck native/macos" swift_typecheck
              run "macOS folder transaction and conflict recovery" folder_transactions
