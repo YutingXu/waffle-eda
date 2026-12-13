@@ -394,10 +394,11 @@ globalThis.WaffleWireEdit = (() => {
     if(added.length || removed.length || modified.length)return finish(added,removed,modified);
     return empty;
   }
-  const autoPlacedIds=new Set();
   // Automatic junctions for any touched schematic wires (route commit, wire drag, part move/rotate/mirror,
   // paste). Places a junction where a wire end or corner lands strictly on another wire's interior (T-join),
   // or where 3+ wire arms meet at a vertex. Bare 4-way crossings of continuous segments never get a dot.
+  // Each is marked auto: pruning removes only those (#382), so it applies after a paste, a channel copy or
+  // a reload too. A junction placed by hand or imported has no mark and stays.
   function autoJunctions(doc,wires=null,opts={}){
     const out=[];
     if(doc?.kind!=="schematic")return out;
@@ -448,8 +449,7 @@ globalThis.WaffleWireEdit = (() => {
     const add=p=>{
       const k=A.pointKey(p);if(at.has(k))return;
       at.add(k);
-      const j={id:A.id(),kind:"junction",x:p[0],y:p[1]};
-      autoPlacedIds.add(j.id);
+      const j={id:A.id(),kind:"junction",x:p[0],y:p[1],auto:true};
       doc.items.push(j);out.push(j);
       if(Array.isArray(opts.touched))opts.touched.push(j);
     };
@@ -507,11 +507,11 @@ globalThis.WaffleWireEdit = (() => {
     }
     return out;
   }
-  // Remove auto-placed (non-imported, non-manual) junctions left orphaned on touched wire paths when no
-  // non-wire terminal sits on the dot and fewer than 3 distinct outgoing wire directions remain.
+  // Remove auto junctions left orphaned on touched wire paths when no non-wire terminal sits on the dot
+  // and fewer than 3 distinct outgoing wire directions remain.
   function pruneJunctions(doc,defs,wires,extraPolys=[],opts={}){
     const removed=[];
-    if(doc?.kind!=="schematic"||!autoPlacedIds.size)return removed;
+    if(doc?.kind!=="schematic")return removed;
     if(!opts.force && globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return removed;
     const polys=[];
     for(const pts of extraPolys)if(pts?.length>=2)polys.push(pts);
@@ -526,7 +526,7 @@ globalThis.WaffleWireEdit = (() => {
     });
     const candidates=[];
     for(const item of doc.items){
-      if(item.kind!=="junction"||item.schSource||!autoPlacedIds.has(item.id))continue;
+      if(item.kind!=="junction"||item.auto!==true)continue;
       if(onTouched([item.x,item.y]))candidates.push(item);
     }
     if(!candidates.length)return removed;
@@ -541,13 +541,8 @@ globalThis.WaffleWireEdit = (() => {
     };
     const allWires=query?null:doc.items.filter(i=>i.kind==="wire"&&!A.isImplicitWire?.(i)&&i.points?.length>=2);
     const wireBoxes=allWires?allWires.map(w=>A.bounds(w.points)):null;
-    const defOf=id=>defs?.get?defs.get(id):defs?.[id];
-    const hasTerminal=(p,items)=>items.some(i=>{
-      if(i.kind==="wire"||i.kind==="junction")return false;
-      if(i.kind==="part")return A.pins(i,defOf(i.def),"schematic").some(pin=>same(pin.at,p));
-      if(i.kind==="netlabel")return same([i.x,i.y],p);
-      return (globalThis.WaffleSchObjects?.netSources?.(i)||[]).some(([q])=>same(q,p));
-    });
+    const defMap=defs?.get?defs:{get:id=>defs?.[id]};
+    const hasTerminal=(p,items)=>items.some(i=>i.kind!=="wire"&&i.kind!=="junction"&&A.terminalContacts(i,defMap).some(q=>same(q,p)));
     const rayCount=(p,items)=>{
       const dirs=[];
       const push=(dx,dy)=>{

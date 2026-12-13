@@ -20,6 +20,8 @@
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
+   "tests/fixtures/format-2/auto-junctions/Auto Junctions.waffle": "fa9e9586ab8da8417e8c195349eb5a9c6d6312ed7c11d72855c32678b952a007",
+   "tests/fixtures/format-2/auto-junctions/Junctions.wsch": "eb6b0e5362af7770a6f224aaf8c9b649d45bb013c5cfed76d61a94d82948abb5",
    "tests/fixtures/format-2/butter-project-metadata/Input.wsch": "04d7f03e775da57ff1aac498ee6e0f64532d662d502f7aabad8e0f877a8e908c",
    "tests/fixtures/format-2/butter-project-metadata/Project Metadata.waffle": "07606291e8caae3302b29088761f21c16c6befc9135b68940fd2fa78450a65ed",
    "tests/fixtures/format-2/butter-project-metadata/libraries/Resistor.wlib": "4fa8472da0e167e137dcae3e4f9783ccef6a5f93b306a11adc66b514c2120d16",
@@ -60,7 +62,7 @@
    "tests/fixtures/format-2/notebook/Notebook.wsch": "30c252f57b44e39292d9667588a5457e4346c712a26c70aac3898c63737a967f",
    "tests/fixtures/format-2/notebook/assets/3f398475326a2f4eb876a239f691a7e20eb7c308c41ff80620f0f314adcf7104": "3f398475326a2f4eb876a239f691a7e20eb7c308c41ff80620f0f314adcf7104",
    "tests/fixtures/format-2/notebook/assets/7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840": "7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840",
-   "tests/fixtures/format-2/projects.json": "beb29b8719beb5f0b4c61dd11355a3779de5eee5004e19dcd441ea6491593275",
+   "tests/fixtures/format-2/projects.json": "c315cc4a8990204d181d3af1b71dcce9c002dfcc3fccd6af3ec6c727068f5c8f",
    "tests/fixtures/format-2/query-parameter/Board.wpcb": "185bc24573c4a6215d3d29766879f45ecd73337a374d9d3433f7db65fef73625",
    "tests/fixtures/format-2/query-parameter/Parameters.waffle": "962544db6cdeb6dfdbe884e66d7ecd44c883c74d462e4d584b76ca4c2ab86647",
    "tests/fixtures/format-2/schematic-curves/Curves.wsch": "07577953bf8fe496c7f532b1c40afcf1523dde1be9e0bb4e0d5ac63bdff56107",
@@ -76,7 +78,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "262f56606326baa184b615abe5410b8454029ab17a24cf028232162e25599e0f",
+  "schema": "bb87e1c7b0274064e74995f8cd385c81edff5a4e687ad5a3408b91e1e26d7a12",
   "version": "2.0"
  },
  "folderHistory": [
@@ -194,6 +196,11 @@
    "contract": "fac6f65f8d7d9347",
    "version": "2.0",
    "why": "Publish scope2 for Same-Net Clearance and Relative Delay rules in the folder record schema, matching twoScopeRules; native bytes and fixtures unchanged"
+  },
+  {
+   "contract": "fac6f65f8d7d9347",
+   "version": "2.0",
+   "why": "native compatibility corpus updated"
   }
  ],
  "history": [

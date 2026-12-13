@@ -272,7 +272,8 @@ interface NetLabelItem extends ItemCommon {
   /** Generated label retaining the pin-based automatic net name in each repeated channel. */
   autoName?: {part: string; pin: string; style: AutoNetNameStyle};
 }
-interface JunctionItem extends ItemCommon { kind: "junction"; x: number; y: number; }
+/** auto: placed by automatic junctioning (WaffleWireEdit.autoJunctions), so pruning may remove it; absent is manual. */
+interface JunctionItem extends ItemCommon { kind: "junction"; x: number; y: number; auto?: boolean; }
 interface ViaItem extends ItemCommon {
   kind: "via";
   x: number; y: number;

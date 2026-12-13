@@ -11,7 +11,8 @@ load([
   "wire-edit", "sch-place", "edit-selection", "sch-author",
   "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
   "legacy-command-contract", "commands-headless",
-  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "atrium-api", "proposal", "ai"
+  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "atrium-api", "proposal", "ai",
+  "paste-plan", "sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "collab-crdt"
 ]);
 
 const A = Waffle, WE = WaffleWireEdit, SA = WaffleSchAuthor, PE = WafflePCBEdit, PL = WafflePCBList;
@@ -312,4 +313,42 @@ function rAt(p, x, y, angle = 0) {
   assert.equal(sch.items.filter(i => i.kind === "junction").length, 1, "an AI proposal's transform finishes the stretched lead");
 }
 
+// ============================================================================
+// 4. #382: an automatic junction is marked auto, so pruning finds it after a reload, a paste and a
+//    collaboration round trip; a junction placed by hand or imported (no mark) stays.
+// ============================================================================
+{
+  // A saved T with its auto junction, beside a manual junction on a bare crossing (tests/fixtures/format-2).
+  const fs = require("node:fs"), path = require("node:path"), M = WaffleFormat2Model;
+  const dir = path.join(__dirname, "../fixtures/format-2/auto-junctions"), read = f => new Uint8Array(fs.readFileSync(path.join(dir, f)));
+  const {project: p, members} = M.manifest(M.parse(read("Auto Junctions.waffle")));
+  for (const m of members) p.documents.push(M.document(M.parse(read(m.path)), {name: m.name}));
+  A.validate(p);
+  const sch = p.documents[0], id = n => "01900000-0000-7000-8000-0000000002" + n;
+  assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => [j.id, j.auto]), [[id(12), true], [id(14), undefined]]);
+  SA.deleteItems(p, {document: sch.id, ids: [id(11)]});
+  assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => j.id), [id(14)],
+    "after a reload, deleting the T wire prunes its auto junction and keeps the manual one");
+}
+{
+  const {p, sch, defs} = makeSheet("PastePrune");
+  const h = SA.addWire(p, {sheet: sch.id, points: [[0, 0], [10.16, 0]], allowJoin: true});
+  const v = SA.addWire(p, {sheet: sch.id, points: [[5.08, 0], [5.08, 5.08]], allowJoin: true});
+  const dot = sch.items.find(i => i.kind === "junction");
+  assert.equal(dot.auto, true, "an automatic junction is marked auto");
+  assert.equal(WE.place(sch, "junction", [2.54, 0], .2).apply()[0].auto, undefined, "a junction placed by hand is not");
+  // A collaboration record carries the mark to another replica.
+  const R = WaffleCollabCRDT, a = R.create({replica: "a", project: makeSheet("Empty").p}), b = R.create({replica: "b", project: makeSheet("Empty").p});
+  b.receive(JSON.parse(JSON.stringify(a.commit(JSON.parse(JSON.stringify(p))))));
+  assert.equal(b.project().documents[0].items.find(i => i.id === dot.id)?.auto, true, "a collaboration record carries the auto mark");
+  // A pasted copy of the T keeps the mark, so deleting its stem prunes the pasted junction.
+  const clip = WaffleEditSelection.capture(sch, defs, new Set([h.id, v.id, dot.id]), false, null, p);
+  const pasted = new Set(WaffleEditSelection.prepare(p, sch, clip, defs).commit([20.32, 0]));
+  const copy = sch.items.find(i => pasted.has(i.id) && i.kind === "junction");
+  assert.equal(copy?.auto, true, "a pasted auto junction stays auto");
+  const stem = sch.items.find(i => pasted.has(i.id) && i.kind === "wire" && i.points[0][0] === i.points.at(-1)[0]);
+  SA.deleteItems(p, {document: sch.id, ids: [stem.id]});
+  assert.ok(!sch.items.includes(copy), "deleting the pasted T wire prunes the pasted junction");
+  assert.ok(sch.items.includes(dot), "the original T keeps its junction");
+}
 console.log("PASS wire-finish-unification: collinear crossings, delete pruning, and all secondary schematic finish paths");

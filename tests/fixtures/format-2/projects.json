@@ -63,5 +63,10 @@
     "directory": "schematic-curves",
     "manifest": "Schematic Curves.waffle",
     "sha256": "e22584964191cb50a8d5b8937208380a47f8a8e6d7485abc422518ddea707912"
+  },
+  {
+    "directory": "auto-junctions",
+    "manifest": "Auto Junctions.waffle",
+    "sha256": "3730aed42ef2200d724e46c9b7398109f89e082695c27aa93dd84107dd38dfe3"
   }
 ]

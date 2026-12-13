@@ -351,6 +351,7 @@ interface WaffleModelAPI {
   /** Number of non-zero wire arms meeting at `p` along `points`. */
   wireArms(p: Point, points: Point[]): number;
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
+  terminalContacts(item: Item, defs?: Map<string, Definition>): Point[];
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
   /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */
   isImplicitWire(item: Item | null | undefined): boolean;
