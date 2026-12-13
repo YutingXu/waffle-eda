@@ -173,7 +173,9 @@ globalThis.WaffleAutoplace = (() => {
     const out = [], D = globalThis.WafflePCBDraw;
     for (const i of doc.items) {
       const ko = D?.isKeepout ? D.isKeepout(i) : (i.kind !== "part" && (i.keepout === true || /^keep-?out/i.test(i.layer || "")));
-      if (!ko) continue;
+      // A keep-out holds footprints off only when it restricts pads (Waffle.keepoutBlocks); one for vias,
+      // tracks or copper alone lets a part sit on it, as in Altium.
+      if (!ko || !A().keepoutBlocks(i, "smdPad") && !A().keepoutBlocks(i, "throughPad")) continue;
       let b = null;
       if (Array.isArray(i.points) && i.points.length) b = bbox(i.points);
       else if (Array.isArray(i.a) && Array.isArray(i.b)) b = bbox([i.a, i.b]);

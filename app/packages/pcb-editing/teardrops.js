@@ -112,7 +112,7 @@ globalThis.WaffleTeardrops = (() => {
       const ctx = C.makeContext(W, rules, {layer, hw: 0, net: nid, netName: net});
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
-      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li);
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li, "copper");
       for (const f of Array.from(W.qb.subarray(0, m))) {
         if (W.own[f] < 0 || C.required(ctx, f) < 0) continue;
         if (inside([W.ax[f], W.ay[f]], pts)) return true;
@@ -122,7 +122,7 @@ globalThis.WaffleTeardrops = (() => {
     // A failed check skips the teardrop: output copper is never added unchecked.
     const legal = (pts, layer, net) => {
       if (!world || !rules) return !(o.strict && o.clearance);
-      try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
+      try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net, target: "copper"}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
     };
     const emit = (anchorId, owner, c, r, track, end, u, room) => {
       const key = pairs && endKey(track.id, anchorId, end === 0 ? 0 : 1);

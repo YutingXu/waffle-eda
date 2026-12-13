@@ -204,6 +204,25 @@ test("forced positions, keep-outs and a region are respected", () => {
   assert.ok(reg.moves.every(m => m.to[0] > 30));
 });
 
+// Keep-out restrictions (Waffle.keepoutBlocks): a via-only keep-out does not hold footprints off; a pad
+// keep-out does, and the DRC (WafflePCBDraw.keepoutViolations) finds no placed pad in it.
+test("keep-outs hold footprints off only when they restrict pads", () => {
+  for (const m of ["spatial", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = restrictions => {
+    const {doc, defs, project} = design({ics: 2});
+    doc.items.push({id: "ko", kind: "graphic", layer: "Keepout", points: [[0, 0], [30, 0], [30, 40], [0, 40]], closed: true, fill: true, width: 0, keepoutRestrictions: restrictions});
+    const best = P.propose(project, doc, defs, {seed: 1}).alternatives[0];
+    const {copy} = check(doc, defs, best), moved = new Set(best.moves.map(m => m.id));
+    return {left: best.moves.filter(m => m.to[0] < 30).length, rows: WafflePCBDraw.keepoutViolations(copy, defs, {limit: Infinity}).filter(v => moved.has(v.id))};
+  };
+  const bits = A.keepoutBits;
+  const pads = run(bits.smdPad | bits.throughPad);
+  assert.equal(pads.left, 0, "no footprint under a pad keep-out");
+  assert.deepEqual(pads.rows, []);
+  const vias = run(bits.via);
+  assert.ok(vias.left > 0, "footprints use the board under a via-only keep-out");
+  assert.deepEqual(vias.rows, []);
+});
 test("rooms keep their channel's footprints together", () => {
   const {doc, defs, project} = design({ics: 2, perIc: 2, headers: 0});
   doc.rooms = [{id: "ra", name: "A", points: [[0, 0], [30, 0], [30, 40], [0, 40]], members: doc.items.filter(i => /^(U1|C1|C2|R1\d)$/.test(i.ref)).map(i => i.id)},
