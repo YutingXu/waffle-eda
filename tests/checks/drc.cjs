@@ -164,6 +164,27 @@ out=run([part("U1",0,0),part("U2",0,1.15)],base,{defs:lib});
 assert.deepEqual(of(out,"silkToSilk").map(v=>[v.id,v.otherId].sort()),[["U1","U2"]]);
 close(of(out,"silkToSilk")[0].actual,.05);
 assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],width:.1},{kind:"graphic",id:"g2",layer:"Silk",points:[[1,0],[1,1]],width:.1}]),"silkToSilk").length,0,"free lines may touch");
+{
+  // A filled overlay graphic is ink over its whole area, convex or not; an exact region's cutout is not ink.
+  const ink=(points,extra)=>({kind:"graphic",id:"ink",layer:"Silk",fill:true,closed:true,width:0,points,...extra});
+  const inside=(graphic,x=2,y=2)=>of(run([pad("p","N",x,y),graphic],base,{types:["silkToMask"]}),"silkToMask");
+  const square=[[0,0],[10,0],[10,10],[0,10]],ell=[[0,0],[10,0],[10,4],[4,4],[4,10],[0,10]];
+  assert.equal(inside(ink(square)).length,1,"a pad under a filled square");
+  assert.deepEqual(inside(ink(ell)).map(v=>v.actual),[0],"a pad deep inside a filled L");
+  assert.equal(inside(ink(ell),7,7).length,0,"a pad in the L's notch");
+  const hole=[[7,7],[3,7],[3,3],[7,3]],contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
+  const ring=ink(square,{regionShape:{version:1,sig:WaffleBoardShape.signature(square),contour:contour(square),cutouts:[contour(hole)]}});
+  assert.equal(inside(ring,5,5).length,0,"a pad in an open cutout of the region");
+  assert.deepEqual(inside(ring,1.2,5).map(v=>v.actual),[0],"a pad under the region's rim");
+  const silk=out=>of(out,"silkToSilk").map(v=>[v.id,v.otherId,v.actual]);
+  assert.deepEqual(silk(run([part("U1",2,2),part("U2",1,8),ink(ell)],base,{defs:lib,types:["silkToSilk"]})),
+    [["U1","ink",0],["U1","ink",0],["U2","ink",0],["U2","ink",0]],"parts' overlay deep inside each arm of a free filled L");
+  // A custom pad's mask opening is its expanded outline, not its land's pieces.
+  const openings=withRules(c=>{Object.assign(c.list.find(r=>r.type==="silkToMask"),{gap:.1,exposedCopper:false});});
+  const custom={...pad("c","N",0,0,2,2,"custom"),poly:[[-1,-1],[1,-1],[1,0],[0,0],[0,1],[-1,1]],maskExpansion:.5};
+  const cross={kind:"graphic",id:"cross",layer:"Silk",points:[[.5,-1.3],[.5,-1.8]],width:0};
+  assert.deepEqual(of(run([custom,cross],openings,{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay across a custom pad's mask opening");
+}
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.
 const pairRules=(f=()=>{})=>withRules(c=>{
