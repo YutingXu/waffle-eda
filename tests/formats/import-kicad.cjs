@@ -92,6 +92,31 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
     assert.equal(types.get("3"),4,"unknown pin types are passive, not power");
   }
 }
+// Sheet arcs and Béziers, and board and footprint arcs, keep their exact curve beside the sampled
+// points, and the import report counts them as kept, not approximated.
+{
+  require(require("../support/app-source-paths.cjs").appFile("sch-curves.js"));
+  const rows = [], fidelity = {add: (kind, status, source, reason) => rows.push({kind, status, reason}), track: (kind, status, source, object, reason) => rows.push({kind, status, reason}), produced() {}, note() {}};
+  const sch = `(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
+  (lib_symbols (symbol "X:CURVY" (property "Reference" "U" (at 0 0 0)) (symbol "CURVY_1_1"
+   (arc (start 2.54 0) (mid 0 2.54) (end -2.54 0) (stroke (width 0.254) (type default)) (fill (type none)))
+   (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) (stroke (width 0.254) (type default)) (fill (type none))))))
+  (symbol (lib_id "X:CURVY") (at 50 50 0) (unit 1) (uuid "44444444-4444-4444-4444-444444444444") (property "Reference" "U1" (at 50 45 0)))
+  (arc (start 10 10) (mid 15 5) (end 20 10) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "22222222-2222-2222-2222-222222222222"))
+  (bezier (pts (xy 30 30) (xy 31 28) (xy 33 28) (xy 34 30)) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "33333333-3333-3333-3333-333333333333")))`;
+  const pcb = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user)) (net 0 "")
+  (footprint "X:ARCY" (layer "F.Cu") (at 20 20) (fp_arc (start -2 0) (mid 0 -2) (end 2 0) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))
+  (gr_arc (start 5 30) (mid 10 25) (end 15 30) (stroke (width 0.15) (type solid)) (layer "F.SilkS")))`;
+  const [sheet, board] = I.readSet([file("curves.kicad_sch", sch), file("curves.kicad_pcb", pcb)], {fidelity});
+  const g = sheet.documents[0].items.filter(i => i.kind === "graphic");
+  assert.ok(A.pathArc(g[0]) && WaffleSchCurves.bezier(g[1]), "the sheet arc and Bézier are exact");
+  const silk = board.documents[0].items.find(i => i.kind === "graphic"), shape = board.library.find(d => d.footprint).footprint.shapes.find(s => s.kind === "path");
+  assert.ok(A.pathArc(silk) && A.pathArc(shape), "the board and footprint arcs are exact");
+  assert.deepEqual(rows.filter(r => r.kind === "graphic").map(r => r.status), ["kept", "kept", "kept", "kept", "kept", "kept"], JSON.stringify(rows.filter(r => r.kind === "graphic")));
+  console.log("PASS KiCad sheet, board and footprint curves import as exact curves");
+}
+
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -993,3 +1018,4 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   }
   console.log("PASS KiCad import regressions for cases " + [...new Set(status)].sort((a, b) => a - b).join(", ") + " (2 is in tests/automation/mcp.py)");
 }
+
