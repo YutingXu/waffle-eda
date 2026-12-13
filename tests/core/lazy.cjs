@@ -18,6 +18,10 @@ const html = read("index.html");
 const eager = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
 const eagerCss = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
 
+// Every dependency names a registered module or an alias of one. need() would reject the
+// dependent module in the editor ("... is not available in this build") and files() throws.
+for (const name of L.modules()) assert.doesNotThrow(() => L.files(name), name + " depends only on registered modules");
+
 const landContours = "kernel/geometry/land-contours.js";
 const curveKernel = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(landContours), "physical land contours are absent from cold canvas startup");
