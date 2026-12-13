@@ -218,11 +218,12 @@ globalThis.WaffleBars = (() => {
       if (icon && D.getElementById("i-" + icon)) c.icon = icon;
     }
   }
-  // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks).
+  // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks);
+  // null once it has loaded.
   function loadIcons() {
-    const L = G.WaffleLazy;
-    return tableLoad ??= L.need("WafflePalette").then(P => P.actionIcons()).then(icons => { table = icons; }, () => { table = {}; })
-      .then(() => pairIcons());
+    if (table) return null;
+    return tableLoad ??= G.WaffleLazy.need("WafflePalette").then(P => P.actionIcons()).then(icons => icons, () => ({}))
+      .then(icons => { table = icons; pairIcons(); });
   }
   function needIcons(ids) {
     if (table || !ids.some(id => !template(id) && !id.startsWith("power:") && command(id) && !command(id).icon)) return null;

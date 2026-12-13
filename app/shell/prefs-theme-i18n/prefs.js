@@ -232,8 +232,6 @@ globalThis.WafflePrefs = (() => {
   const childPages = id => pages.filter(p => parents[p.id] === id);
   const catalog = () => pages.filter(p => !Object.hasOwn(parents, p.id));
   const titleText = p => (p.title + " " + p.keywords).toLowerCase();
-  // Row search text per page (searchText), built once per open: cleared on open, refresh and registerPage.
-  const searchIndex = new Map();
   const sections = [
     ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan", toolbars:"select"}],
     ["Design", {schematic:"schematic", pcb:"board", routing:"route", checks:"select", insights:"chip", library:"book"}],
@@ -244,8 +242,8 @@ globalThis.WafflePrefs = (() => {
     if (!spec?.id || typeof spec.render !== "function") throw Error("A preferences page needs an id and render().");
     const i = pages.findIndex(p => p.id === spec.id), page = {order: 100, keywords: "", ...spec};
     if (i >= 0) pages[i] = page; else pages.push(page);
-    pages.sort((a, b) => a.order - b.order); searchIndex.clear();
-    return {dispose() { const k = pages.indexOf(page); if (k >= 0) pages.splice(k, 1); searchIndex.clear(); }};
+    pages.sort((a, b) => a.order - b.order);
+    return {dispose() { const k = pages.indexOf(page); if (k >= 0) pages.splice(k, 1); }};
   }
   function resetPage(page) {
     if (!page) return;
@@ -597,6 +595,7 @@ globalThis.WafflePrefs = (() => {
     const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
     WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, defaultAction:false});
+    d.addEventListener("close", () => discard(main.querySelector(".prf-page-body"))); // the next open builds it again
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); event.stopPropagation(); close();
@@ -642,7 +641,19 @@ globalThis.WafflePrefs = (() => {
     }
     ui.controls?.enhance(container);
   }
-  function refreshSections(body, page) {
+  // A render may return a cleanup, run when its body is discarded.
+  const cleanups = new WeakMap();
+  function mount(part, into) {
+    try { const stop = part.render(into, api); if (typeof stop === "function") cleanups.set(into, stop); }
+    catch (e) { into.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
+  }
+  function discard(body) {
+    if (body) for (const node of [body, ...body.querySelectorAll(":scope > [data-prf-section]")]) {
+      const stop = cleanups.get(node); cleanups.delete(node);
+      try { stop?.(); } catch (e) { globalThis.console?.warn?.(e); }
+    }
+  }
+  function refreshSections(body, page, prepare = true) {
     const children = childPages(page.id);
     const mounted = new Map([...body.children].filter(node => node.dataset.prfSection).map(node => [node.dataset.prfSection,node]));
     const sections = children.map(child => {
@@ -654,29 +665,30 @@ globalThis.WafflePrefs = (() => {
       section.setAttribute("role", "group");
       section.setAttribute("aria-label", child.title);
       section.tabIndex = -1;
-      try { child.render(section, api); }
-      catch (e) { section.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
-      prepareFields(section);
+      mount(child, section);
+      if (prepare) prepareFields(section);
       return section;
     });
-    for (const obsolete of mounted.values()) obsolete.remove();
+    for (const obsolete of mounted.values()) { discard(obsolete); obsolete.remove(); }
     // Late modules can add sections without detaching any previously rendered editor.
-    let next = body.lastElementChild;
+    let next = body.querySelector(":scope > .prf-page-footer");
     for (const section of sections.reverse()) {
       if (!section.parentNode) body.insertBefore(section,next);
       next = section;
     }
   }
+  // A search renders each page its title does not match on every keystroke: rows read state outside
+  // preferences. Only the shown page gets its title, field controls and footer (finish).
   function pageBody(p) {
-    const c = el("div", "prf-page-body"), head = el("div", "prf-content-head");
-    head.append(el("h3", "prf-page-title", p.title)); c.append(head);
-    try { p.render(c, api); }
-    catch (e) { c.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
-    prepareFields(c);
-    const footer = el("div", "prf-page-footer");
-    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet")); c.append(footer);
-    refreshSections(c,p);
+    const c = el("div", "prf-page-body");
+    mount(p, c); refreshSections(c, p, false);
     return c;
+  }
+  function finish(c, p) {
+    const head = el("div", "prf-content-head"), footer = el("div", "prf-page-footer");
+    head.append(el("h3", "prf-page-title", p.title));
+    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet"));
+    c.prepend(head); c.append(footer); prepareFields(c);
   }
   function pageNavigation(list, shown) {
     const remaining = new Map(shown.map(({p}) => [p.id, p]));
@@ -701,29 +713,18 @@ globalThis.WafflePrefs = (() => {
       addGroup(title, entries);
     }
   }
-  // The search text of a page's rows and sections: the page's own render (and its sections') into
-  // a detached box, without the field controls. A keystroke then builds only the page it shows.
-  function searchText(p) {
-    let text = searchIndex.get(p);
-    if (!text) {
-      text = [];
-      for (const part of [p, ...childPages(p.id)]) {
-        const box = el("div");
-        if (part !== p) text.push(titleText(part));
-        try { part.render(box, api); } catch { /* pageBody shows the failure */ }
-        for (const n of box.querySelectorAll("[data-search]")) text.push(n.dataset.search);
-      }
-      searchIndex.set(p, text);
-    }
-    return text;
-  }
   function render(refresh = false, fade = false) {
     const q = ui.search.value.trim().toLowerCase(), list = ui.list, main = ui.main;
-    const navFocused = list.contains(doc.activeElement), shown = [];
-    if (refresh) searchIndex.clear();
+    const navFocused = list.contains(doc.activeElement), shown = [], old = main.querySelector(".prf-page-body"), built = [];
     for (const p of catalog()) {
       const titleMatch = !q || titleText(p).includes(q);
-      if (titleMatch || searchText(p).some(s => s.includes(q))) shown.push({p, titleMatch});
+      let c = refresh && main.dataset.shown === p.id ? old : null;
+      if (c) refreshSections(c, p);
+      if (!titleMatch) {
+        if (!c) built.push(c = pageBody(p));
+        if (![...c.querySelectorAll("[data-search]")].some(n => n.dataset.search.includes(q))) continue;
+      }
+      shown.push({p, c, titleMatch});
     }
     ui.searchBox.setCount?.(q ? String(shown.length) : null);
     if (!shown.some(x => x.p.id === current)) current = shown[0]?.p.id || current;
@@ -736,14 +737,16 @@ globalThis.WafflePrefs = (() => {
     ui.jump.disabled = !shown.length;
     if (navFocused) list.querySelector('[aria-current="page"]')?.focus();
     const page = shown.find(x => x.p.id === current);
+    // The shown page keeps the body it matched in; the others are released.
+    const body = page && (page.c || pageBody(page.p));
+    for (const c of [old, ...built]) if (c !== body) discard(c);
     if (!page) {
       main.removeAttribute("aria-label"); delete main.dataset.shown;
       const empty = el("div", "ui-empty"); empty.append(el("p", null, "No preferences match “" + ui.search.value + "”."));
       main.replaceChildren(empty); return;
     }
-    let body = refresh && main.dataset.shown === page.p.id ? main.querySelector(".prf-page-body") : null;
-    if (body) refreshSections(body, page.p); else body = pageBody(page.p);
     if (body.parentNode !== main) {
+      finish(body, page.p);
       main.setAttribute("aria-label", page.p.title);
       if (main.dataset.shown !== page.p.id) {
         main.dataset.shown = page.p.id; main.scrollTop = 0;
@@ -771,7 +774,7 @@ globalThis.WafflePrefs = (() => {
     if (!doc?.body) return null;
     if (!dialog) build();
     loadWindowControls();
-    const request = ++opening; pendingPage = page; searchIndex.clear();
+    const request = ++opening; pendingPage = page;
     if (page) { ui.search.value = ""; selectPage(page); }
     render(); status("");
     if (!dialog.open) {
