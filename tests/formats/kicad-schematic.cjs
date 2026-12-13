@@ -216,6 +216,13 @@ try{
       assert.deepEqual(units.map(i=>[child(i,"in_bom")[1],child(i,"on_board")[1],children(i,"property").some(p=>p[1]==="Sim.Enable")]),[["yes","yes",false],["yes","yes",false]],"U1 stays on the BOM and board");
       const back=WaffleKiCadImport.readSheet(out.name,out.content);
       assert.deepEqual(M.nets(back,back.documents[0]),M.nets(u.project,u.doc),"the masked unit's pins stay out of the re-imported nets");
+      // With the masked unit on a sheet of its own, each sheet's file still agrees on U1.
+      const split=M.maskedUnits(true);
+      for(const sheet of split.project.documents.filter(d=>d.kind==="schematic")){
+        const r=parse(K.exportSheet(split.project,sheet).content),u1=children(r,"symbol").find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
+        const def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===child(u1,"lib_id")[1]);
+        assert.deepEqual([child(u1,"in_bom")[1],JSON.stringify(def).match(/\["number","[^"]*"/g)?.map(x=>x.split('"')[3]).sort()],["yes",["1","2"]],sheet.name+": U1 as on the other sheet");
+      }
     }
   }
   {

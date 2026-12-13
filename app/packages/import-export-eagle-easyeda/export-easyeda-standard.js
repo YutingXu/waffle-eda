@@ -137,7 +137,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return null;
     }
     // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
-    const masks=pcb?null:WaffleSchObjects.maskedExport(d,c.defs,{docs:c.project.documents});
+    const masks=pcb?null:WaffleSchObjects.maskedExport(d,c.defs);
     for(const item of d.items) {
       c.check(); owner=item;
       const masked=masks?.plan(item);
@@ -152,7 +152,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
         out.push(raw);add(item.kind,"kept","Verified unchanged native object. Original EasyEDA primitive retained.");
         if(item.layer)layer(item.layer);
       } else {
-        const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,masks.partDef(item,c.defs.get(item.def)));
+        const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,c.defs.get(item.def));
         if(!value){add(item.kind,"dropped","No corresponding editable Standard primitive for this geometry or layer.");continue;}
         out.push(value);
         const approx=["polygon","keepout","port"].includes(item.kind) || item.keepout || item.layer==="Keepout" || item.arc;

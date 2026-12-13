@@ -61,9 +61,10 @@ function maskedHierarchy() {
   return {project, parent, child, sheet};
 }
 
-// A two-unit part U1: unit A (pins 1, 2) live and wired to R1 as NET_A; unit B (pins 3, 4) inside a compile
-// mask and wired out of it to R2. Waffle compiles U1 with pins 1 and 2 only.
-function maskedUnits() {
+// A two-unit part U1, linked to a part on the board: unit A (pins 1, 2) live and wired to R1 as NET_A; unit B
+// (pins 3, 4) inside a compile mask and wired out of it to R2. Waffle compiles U1 with pins 1 and 2 only.
+// split: unit B, R2 and the mask on a second sheet.
+function maskedUnits(split = false) {
   const project = A().project("Units", globalThis.WaffleParts.catalogue), doc = project.documents.find(d => d.kind === "schematic");
   const res = project.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || ""));
   const dual = structuredClone(res), [p1, p2] = dual.symbol.pins;
@@ -72,10 +73,16 @@ function maskedUnits() {
   dual.symbol.shapes = (dual.symbol.shapes || []).flatMap(g => [{...g, part: 1}, {...g, part: 2}]);
   project.library.push(dual);
   const defs = new Map(project.library.map(d => [d.id, d]));
-  const put = (id, def, ref, x, y, unit) => { const i = {id, kind: "part", def: def.id, ref, value: "v", x, y, angle: 0, ...(unit ? {unit} : {})}; doc.items.push(i); return A().pins(i, def, "schematic").map(q => q.at); };
+  const put = (id, def, ref, x, y, unit) => { const i = {id, kind: "part", def: def.id, ref, value: "v", x, y, angle: 0, ...(unit ? {unit, link: "link-" + ref} : {})}; doc.items.push(i); return A().pins(i, def, "schematic").map(q => q.at); };
   const ua = put("u1a", dual, "U1", 50.8, 50.8, 1), ub = put("u1b", dual, "U1", 50.8, 101.6, 2), r1 = put("r1", res, "R1", 101.6, 50.8), r2 = put("r2", res, "R2", 101.6, 101.6);
   doc.items.push({id: "wa", kind: "wire", points: [ua[1], r1[0]]}, {id: "la", kind: "netlabel", x: ua[1][0], y: ua[1][1], text: "NET_A"},
     {id: "wb", kind: "wire", points: [ub[1], r2[0]]}, {id: "m", kind: "compilemask", x: ub[0][0] - 5, y: ub[0][1] - 6, w: ub[1][0] - ub[0][0] + 10, h: 12});
+  if (split) {
+    const other = A().sheet("schematic", "Unit B");
+    project.documents.push(other);
+    for (const id of ["u1b", "r2", "wb", "m"]) other.items.push(...doc.items.splice(doc.items.findIndex(i => i.id === id), 1));
+  }
+  project.documents.find(d => d.kind === "pcb").items.push({id: "b-U1", kind: "part", def: dual.id, ref: "U1", value: "v", link: "link-U1", x: 10, y: 10, angle: 0, pinNets: {}});
   return {project, doc, defs, dual};
 }
 

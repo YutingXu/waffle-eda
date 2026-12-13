@@ -128,10 +128,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       if(!meta.devices[did])meta.devices[did]={title:def.name || def.id,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:""};
       return did;
     }
-    // masks: a schematic part's compile masks. A part with no live unit is not linked to the board, and a
-    // linked symbol loses the pins of masked units as def has.
+    // masks: the schematic's compile masks; a linked symbol loses the pins of masked units as def has.
     function placement(i,def,side,mirror=false,masks=null) {
-      const p=!masks?.offBoard(i) && links.get(i.id), matched=p && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
+      const p=links.get(i.id), matched=p && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
       const symbolDef=matched?(masks?masks.partDef(i,p.sym):p.sym):def, footprintDef=matched?p.fp:def;
       const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror);
       const key=matched?p.key:uuid("instance/"+i.id);

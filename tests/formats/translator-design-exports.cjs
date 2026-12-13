@@ -258,15 +258,28 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   }
   {
     // A sheet symbol inside a mask: Waffle still compiles its child sheet and cuts only the entries. A
-    // two-unit part with one unit masked: every unit is written from one definition without that unit's pins.
-    const H = M.maskedHierarchy(), U = M.maskedUnits(), files = out => out.files.map(f => ({name: f.name, bytes: f.bytes ?? Buffer.from(f.text)}));
+    // two-unit part with one unit masked, on one sheet or two: every unit is written from one definition
+    // without that unit's pins.
+    const H = M.maskedHierarchy(), U = M.maskedUnits(), split = M.maskedUnits(true).project;
+    split.name = "Units on two sheets";
+    const files = out => out.files.map(f => ({name: f.name, bytes: f.bytes ?? Buffer.from(f.text)}));
     const writers = [["kicad", {scope: "project"}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}], ["altium", {scope: "project"}]];
-    for (const project of [H.project, U.project]) for (const [id, options] of writers) {
+    for (const project of [H.project, U.project, split]) for (const [id, options] of writers) {
       const out = run(id, "export", project, options), label = project.name + " " + id + (options.edition ? " " + options.edition : "");
-      assert.deepEqual(M.projectNets(reimport(id, files(out))), M.projectNets(project), label + ": the re-imported netlist is Waffle's");
+      const back = M.projectNets(reimport(id, files(out)));
+      // EasyEDA Standard reads a unit on a sheet of its own back as a part U1.1, without a mask as well.
+      if (project === split && id === "easyeda" && !options.edition) assert.deepEqual(back.filter(n => /\bU1(\.\d)?\.[34]\b/.test(n)), [], label + ": unit B's pins are on no net");
+      else assert.deepEqual(back, M.projectNets(project), label + ": the re-imported netlist is Waffle's");
       const row = object => out.rows.find(r => ["part", "sheetsymbol"].includes(r.kind) && r.source?.object?.split("/").pop() === object);
       if (project === H.project) assert.match(row("S1")?.reason || "", {kicad: /without its entries.*child sheet is still compiled/, altium: /^$/}[id] || /as drawing/, label + " reports S1");
-      if (project === U.project && id !== "altium") assert.match(row("u1b")?.reason || "", /without pins or connections/, label + " reports the masked unit");
+      if (project !== H.project && id !== "altium") assert.match(row("u1b")?.reason || "", /without pins or connections/, label + " reports the masked unit");
+      // The units of U1 are one EAGLE part and one Pro device on either sheet.
+      if (project === split && id === "eagle") assert.deepEqual([...out.files.find(f => /\.sch$/.test(f.name)).text.matchAll(/<part name="(U[^"]*)"/g)].map(p => p[1]), ["U1"], label + ": one part U1");
+      if (project === split && options.edition) {
+        const rows = proRows(out.files), attr = (k, name) => rows.find(r => r[0] === "ATTR" && r[2] === k && r[3] === name)?.[4];
+        const u1 = rows.filter(r => r[0] === "COMPONENT" && attr(r[1], "Designator") === "U1").map(r => attr(r[1], "Device"));
+        assert.deepEqual([u1.length, new Set(u1).size], [2, 1], label + ": both units of U1 from one device");
+      }
     }
     // EAGLE writes U1 as one part, both gates from one device, and reports what it changed besides the mask.
     const turned = A.clone(U.project);
