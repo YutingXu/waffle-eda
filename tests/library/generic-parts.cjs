@@ -419,8 +419,9 @@ function board() {
 }
 {
   // A retarget whose rerouted wires would change the part's nets is refused and falls back to net
-  // labels. The wire finish runs before that check (it added a junction where pin A's rerouted
-  // wire met wc); the refusal undoes it, so every object that was there before is as it was.
+  // labels. The wire finish runs before that check (it added junctions where pin A's rerouted wire
+  // meets wc, and where wa, rerouted to pin A, passes over pin B's end); the refusal undoes them, so
+  // every object that was there before is as it was.
   const box = {type: "rect", x: -5.08, y: -5.08, w: 10.16, h: 10.16};
   const symDef = (id, pins) => ({id, name: id, prefix: "U", value: id, symbol: {shapes: [box], pins}});
   const oldDef = symDef("sw-old", [{number: "1", name: "A", x: -7.62, y: 0, orientation: "left"}, {number: "2", name: "B", x: 7.62, y: 0, orientation: "right"}]);
@@ -435,7 +436,8 @@ function board() {
   WaffleWireEdit.finish = (...args) => { const r = finish(...args); finished.push(...r); return r; };
   let r;
   try { r = GP.retarget(p, u, newDef); } finally { WaffleWireEdit.finish = finish; }
-  assert.deepEqual(finished.map(x => x.kind), ["junction"], "the finish ran before the net check");
+  assert.deepEqual(finished.map(x => [x.kind, ...[x.x, x.y].map(n => Math.round(n * 100) / 100)]), [["junction", 33.02, 27.94], ["junction", 17.78, 27.94]],
+    "the finish ran before the net check");
   assert.equal(r.rewired, 0); assert.equal(r.labelled, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(d.items.filter(i => ids.has(i.id)))), before, "the objects that were there are as they were");
   assert.ok(d.items.every(i => i === u || ids.has(i.id) || i.kind === "netlabel" || i.kind === "wire"), "only the label fallback adds objects");
