@@ -210,23 +210,24 @@ globalThis.WaffleIPC2152 = (() => {
   // ---------------------------------------------------------------- PDN currents
   // Per-object currents from the PDN Analyzer setups saved with the board (doc.pdn): tracks
   // (max |I| over their pieces; wide tracks on the grid: J·w·t sampled along the centreline) and
-  // vias (barrel current). Cached per board by a fingerprint of the setup and the copper.
+  // vias (barrel current). Cached per board, keyed on the solver jobs themselves (WafflePDN.job:
+  // every input of the solve and of the per-object mapping below), so no board edit can leave a
+  // stale entry. Two independent 32-bit hashes make a 64-bit key.
   const pdnCache = new WeakMap();
-  function fingerprint(doc) {
-    let h = 2166136261 >>> 0;
-    const mix = v => { const s = typeof v === "number" ? Math.round(v * 1e4) : String(v); const str = String(s); for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0; };
-    mix(JSON.stringify(doc.pdn || null)); mix((doc.items || []).length);
-    for (const i of doc.items || []) { if (i.kind !== "track" && i.kind !== "via" && i.kind !== "polygon" && i.kind !== "part") continue; mix(i.id); mix(i.x || 0); mix(i.y || 0); mix(i.width || 0); mix(i.net || ""); if (i.points) for (const p of i.points) { mix(p[0]); mix(p[1]); } }
-    mix((doc.pcbDrawing?.pours || []).length);
-    return h;
+  function fingerprint(jobs) {
+    const s = JSON.stringify(jobs, (k, v) => ArrayBuffer.isView(v) ? Array.from(v) : v);
+    let a = 2166136261, b = 5381;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
+    return (a >>> 0) + ":" + (b >>> 0) + ":" + s.length;
   }
   function pdnCurrents(doc, defs, opts = {}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], ran: false};
     if (!P) { out.notes.push("PDN currents need the PDN Analyzer module (pdn.js)."); return out; }
-    const fp = fingerprint(doc), hit = pdnCache.get(doc);
-    if (hit && hit.fp === fp && !opts.fresh) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
+    const jobs = setup.map(n => { const j = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } }; return [j("supply"), n.returnNet ? j("return") : null]; });
+    const fp = fingerprint([saved, jobs]), hit = pdnCache.get(doc);
+    if (hit && hit.fp === fp && !opts.fresh) return hit.out;
     if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN Analyzer…), so there are no analysed currents."); pdnCache.set(doc, {fp, out}); return out; }
     const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
@@ -244,11 +245,11 @@ globalThis.WaffleIPC2152 = (() => {
           put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net});
         }
         // Wide tracks (on the grid): sample J along the centreline.
-        const wide = new Set();
+        const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
         for (let k = 0; k < ch.n; k++) wide.add(ch.track[k]);
         (doc.items || []).forEach(it => {
           if (it.kind !== "track" || it.net !== m.net || it.fill || !Array.isArray(it.points)) return;
-          const k = ids.tracks.indexOf(it.id);
+          const k = trackIndex.get(it.id) ?? -1;
           if (k < 0 || wide.has(k)) return;
           const li = res.layers.findIndex(l => l.key === (it.layer || "Top")), g = li >= 0 ? res.layers[li].grid : null;
           if (!g) return;
@@ -278,6 +279,13 @@ globalThis.WaffleIPC2152 = (() => {
   // rule?}) or null. Returns rows (all checked objects) and the failing ones.
   function evaluate(doc, defs, {ruleFor, set, notes = []}) {
     const {layers, board} = layersOf(doc, defs), rows = [];
+    // A board has few distinct conductor inputs (width, layer, rule), so each is solved once.
+    const solved = new Map(), solve = o => {
+      const key = [o.width, o.current, o.rise, o.thickness, o.internal, o.board, o.plane, o.k, o.method].join();
+      let r = solved.get(key);
+      if (!r) solved.set(key, r = conductor(o));
+      return r;
+    };
     let pdn = null;
     const pdnFor = () => pdn || (pdn = pdnCurrents(doc, defs));
     const spanOf = key => { const i = key === "Top" ? 0 : key === "Bottom" ? 127 : +String(key).slice(6); return [i, i]; };
@@ -298,8 +306,8 @@ globalThis.WaffleIPC2152 = (() => {
       if (!r) continue;
       const c = currentFor(r, it.net, "track", it.id);
       if (!(c.current > 0)) continue;
-      const res = conductor({width: +it.width, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
-      const rise = c.current > 0 ? conductor({width: +it.width, current: c.current, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise : 0;
+      const res = solve({width: +it.width, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
+      const rise = c.current > 0 ? solve({width: +it.width, current: c.current, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise : 0;
       let at = c.at;
       if (!at) { let bi = 1, bl = -1; for (let s = 1; s < it.points.length; s++) { const a = it.points[s - 1], b = it.points[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = it.points[bi - 1], b = it.points[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
       rows.push({kind: "track", id: it.id, net: it.net, layer: key, label: "Track (" + layerName(key) + ") " + it.net, width: +it.width, thickness: L.t, internal: L.internal,
@@ -335,8 +343,8 @@ globalThis.WaffleIPC2152 = (() => {
         if (!r || r.checkPads === false || r.source === "pdn") continue;
         const cur = requiredCurrent(set, r, net);
         if (!(cur > 0)) continue;
-        const res = conductor({width: w, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
-        const rise = conductor({width: w, current: cur, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise;
+        const res = solve({width: w, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
+        const rise = solve({width: w, current: cur, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise;
         rows.push({kind: "pad", id: parent?.id || p.id, net, layer: L.key, label: "Pad " + (parent ? (parent.ref || "") + "-" : "") + (p.number ?? "?") + " " + net, width: w, thickness: L.t,
           current: cur, basis: "required", allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: cur <= res.current * (1 + 1e-9)});
       }

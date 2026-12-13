@@ -150,6 +150,44 @@ const rules = (props, extra = {}) => {
   assert.equal(mcp.rows.length, 1); assert.equal(mcp.rows[0].id, "t1"); assert.equal(mcp.rows[0].current_basis, "pdn");
   log("PDN-driven: t1 carries " + v[0].current.actual + " A (fails), t2 0.2 A (passes); check() " + chk.summary.ms + " ms");
 }
+// ---- 7. the PDN current cache is keyed on the solver input: any edit the solve sees misses it
+{
+  const doc = board(.25, [{id: "t3", kind: "track", net: "VBUS", layer: "Top", width: .25, points: [[10, 15], [10, 5], [50, 5], [50, 15]]}]);
+  doc.pdn = P.normalize({nets: [{net: "VBUS", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 3}]}]});
+  const item = (d, id) => d.items.find(i => i.id === id);
+  const amps = r => JSON.stringify([[...r.tracks].map(([id, v]) => [id, v.current]), [...r.vias].map(([id, v]) => [id, v.current]), r.notes]);
+  const split = C.pdnCurrents(doc, defs);
+  assert.equal(C.pdnCurrents(doc, defs), split, "an unchanged board is a cache hit");
+  assert.ok(split.tracks.get("t1").current < 2.5 && split.tracks.get("t3").current > .5, "two parallel tracks share the 3 A");
+  const edits = [["detour track moved to Bottom", d => { item(d, "t3").layer = "Bottom"; }],
+    ["load part flipped to Bottom", d => { item(d, "u1").layer = "Bottom"; }],
+    ["load pin moved to another net", d => { item(d, "u1").pinNets = {1: "OTHER"}; }],
+    ["Top copper thickened", d => { d.stackup.layers.find(l => l.key === "Top").thickness = .07; }]];
+  for (const [label, edit] of edits) {
+    const d = structuredClone(doc);
+    C.pdnCurrents(d, defs);
+    edit(d);
+    assert.equal(amps(C.pdnCurrents(d, defs)), amps(C.pdnCurrents(d, defs, {fresh: true})), label + ": the cached currents are the fresh solve");
+  }
+  const moved = structuredClone(doc);
+  C.pdnCurrents(moved, defs); item(moved, "t3").layer = "Bottom";
+  near(C.pdnCurrents(moved, defs).tracks.get("t1").current, 3, 1e-3, "the disconnected detour leaves all 3 A on t1");
+  assert.deepEqual(R.drc(moved, defs, rules({source: "pdn", current: 0}), {types: ["currentCapacity"]}).violations.map(v => v.id), ["t1"], "the DRC flags t1 only");
+  log("PDN cache: " + edits.length + " edits each miss the cache; t1 " + split.tracks.get("t1").current.toFixed(3) + " A → 3 A after the detour leaves Top");
+}
+// ---- 8. one conductor solve per distinct input: rows are bit-identical to a direct solve
+{
+  const tracks = [.25, .5, .25, 1, .5, .25].map((w, k) => ({id: "w" + k, kind: "track", net: "VBUS", layer: k % 2 ? "Bottom" : "Top", width: w, points: [[10, 15 + k], [50, 15 + k]]}));
+  const doc = board(.25, tracks), {layers, board: thick} = C.layersOf(doc, defs);
+  const ck = C.check(doc, defs, {currents: {VBUS: 3}, source: "rule", max_rise: 10});
+  assert.ok(ck.rows.filter(r => r.kind === "track").length === 7 && ck.rows.some(r => r.kind === "pad"), "tracks and pads are checked");
+  for (const r of ck.rows) {
+    if (r.kind === "via") continue;
+    const L = layers.get(r.layer), o = {width: r.width, thickness: L.t, internal: L.internal, board: thick, plane: L.plane, k: .2, method: r.method};
+    assert.ok(Object.is(r.allowed, C.conductor({...o, rise: r.maxRise}).current) && Object.is(r.rise, C.conductor({...o, current: r.current}).rise), r.id + " is bit-identical to a direct solve");
+  }
+  log("Conductor memo: " + ck.rows.length + " rows bit-identical to direct solves");
+}
 // Equal physical cross-sections, one in mil² and one in mm², plus the internal/external ratio.
 {
   const ext = (aMil2, dT) => .048 * Math.pow(dT, .44) * Math.pow(aMil2, .725);
