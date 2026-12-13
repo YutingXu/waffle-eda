@@ -148,6 +148,24 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   void p;
 }
 
+// ---------------------------------------------------------------- a part's chosen alternate footprint
+// Measure and the keep-out check read the footprint the canvas draws (footprintName), not the default.
+{
+  const pad = x => ({kind: "pad", number: "1", x, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"});
+  const fence = {kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[4.5, 2], [5.5, 2], [5.5, 3], [4.5, 3]]};
+  const base = {name: "Default", pads: [pad(0)], shapes: []}, alt = {id: "alt", name: "Alt", footprint: base, footprints: [base, {name: "Shifted", pads: [pad(5)], shapes: [fence]}]};
+  const defs = new Map([[alt.id, alt]]), part = {id: "u1", kind: "part", def: alt.id, ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {}};
+  const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .5, drill: .25});
+  assert.deepEqual(WafflePCBAppearance.readDefinition(defs, part.def, null, part).footprint.pads.map(q => q.x), [5], "the canvas draws the pad at x = 5");
+  const doc = {kind: "pcb", items: [part, via("v1", 5, 0)], outline: []};
+  assert.equal(D.measure(doc, defs, part, doc.items[1]).d, 0, "the via on the drawn pad touches it");
+  const keepAt = x => D.keepoutItem({type: "fill", a: [x - 1, -1], b: [x + 1, 1]}, {layer: "Top"});
+  const hits = items => D.keepoutViolations({kind: "pcb", items, outline: []}, defs).map(v => v.id + ":" + v.title);
+  assert.deepEqual(hits([part, keepAt(5)]), ["u1:U1 pad in keep-out (Top)"], "a keep-out over the drawn pad");
+  assert.deepEqual(hits([part, keepAt(0)]), [], "a keep-out where the default footprint's pad would be");
+  assert.equal(hits([part, via("v2", 5, 2.5)]).length, 1, "the alternate footprint's own keep-out");
+}
+
 // ---------------------------------------------------------------- keep-outs: DRC rows and obstacles
 {
   const {d, defs} = board();

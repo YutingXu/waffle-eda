@@ -174,6 +174,8 @@ globalThis.WafflePCBDraw = (() => {
     return it;
   }
   const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
+  // The footprint a placed part draws with (its chosen alternate, legacy mirrors), as the renderers read it.
+  const footprintOf = (part, defs, doc) => globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part)?.footprint;
   const keepoutLayers = i => i.keepout === true && isCopper(i.layer) ? [i.layer] : "all";
 
   // ------------------------------------------------------------------ dimensions
@@ -607,7 +609,7 @@ globalThis.WafflePCBDraw = (() => {
     } else if (i.kind === "pad") {
       out.push(...padFeatures(i, null, doc, defs));
     } else if (i.kind === "part") {
-      const fp = defs?.get?.(i.def)?.footprint;
+      const fp = footprintOf(i, defs, doc);
       for (const p of fp?.pads || []) for (const f of padFeatures(p, i, doc, defs)) {
         out.push({...f, restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
@@ -655,7 +657,7 @@ globalThis.WafflePCBDraw = (() => {
     const keeps = doc.items.filter(i => isKeepout(i) && Array.isArray(i.points)).map(k => ({k, f: itemFeatures(k, defs)[0]})).filter(x => x.f);
     const byFootprint = new Map();
     for (const part of doc.items) if (part.kind === "part") {
-      const fp = defs?.get?.(part.def)?.footprint;
+      const fp = footprintOf(part, defs, doc);
       if (!fp) continue;
       if (!byFootprint.has(fp)) byFootprint.set(fp, (fp.shapes || []).filter(s => isKeepout(s) && s.points?.length));
       const shapes = byFootprint.get(fp);
@@ -1093,7 +1095,7 @@ globalThis.WafflePCBDraw = (() => {
     const q = worldOf(e), layer = regionLayer(), defs = H.defs();
     if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
-    const pads = parent ? defs.get(it.def)?.footprint?.pads || [] : [it];
+    const pads = parent ? footprintOf(it, defs, H.doc())?.pads || [] : [it];
     for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
       if (!f.drillOnly && layersMeet(f.layers, [layer]) && featureGap(f, {pts:[q], r:0}).d <= 0) return parent?.pinNets?.[p.number] ?? p.net ?? "";
     }
