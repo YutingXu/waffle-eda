@@ -221,3 +221,10 @@ module.exports = async function crashSafety(browser) {
     console.log("PASS crash safety: failing commands roll back, errors are logged privately and told once, diagnostics report, worker watchdog");
   } finally { await page.close(); }
 };
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"},
+    browser => module.exports(browser),
+    error => {console.error(error); process.exitCode = 1;});
+}
