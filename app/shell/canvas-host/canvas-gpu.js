@@ -4334,7 +4334,8 @@ void main(){
       freeScene(st, st.scene); st.scene = null; hide(I, st);
     }
     const exactMatched = !!(st.exact && matches(st.exact.doc));
-    if (exactMatched) { cancelSettle(st); st.exact = null; }
+    // (overlayV and ovAt describe the exact frame's overlay: its paint closures hold the board)
+    if (exactMatched) { cancelSettle(st); st.exact = st.overlayV = st.ovAt = null; }
     if (activeMatched || exactMatched || (st.wide && matches(st.wide.doc))) freeWide(st);
     if (st.revealCopy && matches(st.revealCopy.doc)) releaseRevealCopy(st);
     if (st.over && matches(st.over.doc)) st.over = null;

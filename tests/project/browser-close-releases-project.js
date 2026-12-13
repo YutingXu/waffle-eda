@@ -3,6 +3,9 @@
 // the lazy checks, markers, pours and the design worker have all seen it, and the project is closed. After a
 // forced collection the project and its board must be gone: a cache that still points at either keeps every
 // derived structure of a large board alive (several hundred megabytes on a 70,000-item board).
+// Then the same for the 25,600-item benchmark board (tests/pcb/dense-board.js) with nets, checked by DRC so
+// its markers are drawn, with Properties shown for it: the project, the board and a sample of its objects
+// must all be collected once it is closed.
 // Run with NODE_PATH for Playwright Core; CHROME names a Chrome executable.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
@@ -67,7 +70,54 @@ async function run() {
     }
     assert.deepEqual(held, {project: false, board: false}, "a closed project and its board are collected");
     assert.deepEqual(errors, []);
-    console.log("PASS browser-close-releases-project: the closed demo project and its board were collected");
+    await page.close();
+    await denseBoard(browser);
+    console.log("PASS browser-close-releases-project: the closed demo project and its board were collected, and the closed 25,600-item board with DRC findings and every sampled object of it");
   } finally { await browser.close(); }
+}
+
+async function denseBoard(browser) {
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
+  const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(60000);
+  await page.goto(url);
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost && document.readyState === "complete");
+  await page.addScriptTag({path: path.join(__dirname, "../pcb/dense-board.js")});
+  const shown = await page.evaluate(async () => {
+    for (const g of document.querySelectorAll("dialog[open]")) try { g.close(); } catch { /* closed */ }
+    const H = WaffleNavHost, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const built = makeWaffleBenchmarkBoard(), source = Waffle.project("Dense board");
+    source.documents = [built.d]; source.library = [...built.defs.values()];
+    let k = 0;
+    for (const i of built.d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else i.net = "N" + (k % 64); k++; }
+    await H.openProject(source, {copy: true, dirty: false});
+    const project = H.project(), board = project.documents.find(d => d.kind === "pcb");
+    await H.selectDocument(board.id);
+    await H.act("drc");
+    for (let n = 0; n < 150 && !(globalThis.WaffleChecks?.summary?.()?.total > 0); n++) await wait(200);
+    await wait(2000);
+    // Properties for a part, a via, a track and the board's overview.
+    for (const kind of ["part", "via", "track", null]) { const o = kind && board.items.find(i => i.kind === kind); H.select(o ? [o.id] : []); H.flushChrome(); await wait(200); }
+    const sample = board.items.filter((_, j) => j % 257 === 0);
+    globalThis.__closed = {project: new WeakRef(project), board: new WeakRef(board), items: sample.map(i => new WeakRef(i)), name: project.name};
+    return {items: board.items.length, problems: globalThis.WaffleChecks?.summary?.()?.total || 0, sample: sample.length};
+  });
+  assert.equal(shown.items, 25600);
+  assert.ok(shown.problems > 0, "DRC has findings on the dense board");
+  await page.waitForTimeout(2000);
+  await page.locator('[data-action="close-project"]').first().evaluate(button => button.click());
+  await page.waitForFunction(() => WaffleNavHost.project()?.name !== __closed.name);
+  await page.waitForTimeout(3000);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("HeapProfiler.enable");
+  let held;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await cdp.send("HeapProfiler.collectGarbage");
+    held = await page.evaluate(() => ({project: !!__closed.project.deref(), board: !!__closed.board.deref(), items: __closed.items.filter(r => r.deref()).length}));
+    if (!held.project && !held.board && !held.items) break;
+    await page.waitForTimeout(1000);
+  }
+  assert.deepEqual(held, {project: false, board: false, items: 0}, "a closed dense board, its project and its sampled objects are collected (" + shown.sample + " sampled)");
+  assert.deepEqual(errors, []);
+  await page.close();
 }
 run().catch(error => { console.error(error); process.exit(1); });
