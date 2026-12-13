@@ -154,7 +154,19 @@ const callers = [
   ["project/browser-split-controls.js", "fixedExit", {log: "split controls: ok"}],
   ["editor/browser-workbench-tree.js", "workbench"],
   ["editor/browser-preferences-layout.js", "preferences"],
+  ["project/browser-crash-safety.js", "chromeEnv"],
+  ["pcb/browser-bus-reroute.cjs", "chromeEnv"],
 ];
+// A browser suite in the Node inventory that only exports its run function exits 0 without running,
+// so the inventory would count it as passed. Each one has a standalone main.
+{
+  const inventory = require("node:child_process").execFileSync("python3", ["-B", path.join(__dirname, "suite-paths.py"), "node"], {encoding: "utf8"});
+  for (const rel of inventory.split("\n").filter(f => f.endsWith(".cjs"))) {
+    const source = fs.readFileSync(path.join(__dirname, "../..", rel), "utf8");
+    if (/^module\.exports\s*=\s*async\s*(?:function\b[^(]*)?\(\s*browser\b/m.test(source))
+      assert.ok(/\nif \(require\.main === module\)/.test(source), rel + " exports a browser suite without a standalone main");
+  }
+}
 
 function specFor(entry) {
   const spec = {...policies[entry[1]], ...(entry[2] || {})};
@@ -261,8 +273,8 @@ async function checkRejection(rel, spec) {
 }
 
 async function main() {
-  assert.equal(callers.length, 23);
-  assert.equal(new Set(callers.map(entry => entry[0])).size, 23);
+  assert.equal(callers.length, 25);
+  assert.equal(new Set(callers.map(entry => entry[0])).size, 25);
   if (mutant) {
     await checkRejection("editor/browser-panel-chrome.js", policies.panel);
     throw Error("mutant still closed the browser");
@@ -277,7 +289,7 @@ async function main() {
     const quiet = await runCaller(entry[0], {argv: nodeArgv(), env: {}, asMain: false});
     assert.deepEqual(quiet.trace, [], "tests/" + entry[0] + " stays quiet unless it is the main module");
   }
-  console.log("23 standalone callers; explicit and default launch precedence; one close on success and rejection; exit and exitCode reporting");
+  console.log(callers.length + " standalone callers; Node inventory browser suites have a main; explicit and default launch precedence; one close on success and rejection; exit and exitCode reporting");
 }
 
 main().catch(error => {
