@@ -178,7 +178,8 @@ MODULES = {
     "pdf": _app("shared/pdf-fonts/pdf", "path-record"),
     "notebook-output": _app("packages/fab-outputs/notebook-output"),
     "stix-math-data": _app("shared/pdf-fonts/vendor/stix-two-math"),
-    "math-font": _app("packages/notebook-authoring/math-font", "base64", "stix-math-data"),
+    "truetype": _app("shared/pdf-fonts/truetype"),
+    "math-font": _app("packages/notebook-authoring/math-font", "base64", "truetype", "stix-math-data"),
     "math-tex": _app("packages/notebook-authoring/math-tex"),
     "math-pdf": _app("packages/notebook-authoring/math-pdf"),
     "math": _app("packages/notebook-authoring/math", "math-font", "math-tex", "math-pdf"),
@@ -214,7 +215,7 @@ MODULES = {
     "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
-    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "pdf", "dejavu"),
+    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "truetype", "pdf", "dejavu"),
     "drawing-fab": _app("packages/drawings/drawing-fab", "stackup", "viastack", "impedance", optional=True),
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
