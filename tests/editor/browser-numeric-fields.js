@@ -42,6 +42,8 @@ async function heldBeforeNumericFields(browser) {
   await page.close();
   console.log("PASS a held Properties rebuild waits for numeric-fields.js and the length committing on blur");
 }
+// Properties follows a selection, an Undo or a Redo in the next frame. The suite types right after one, so it
+// brings Properties at once (flushChrome), as a user sees it before typing.
 // A press that leaves a number field while its value is still evaluating (here every calculation answers
 // 150 ms late) waits for that value, which lands through the Tab path on the object, document and selection
 // it was typed for. Then the press acts: it selects, drags or opens what it pressed, as its own Undo step.
@@ -91,10 +93,10 @@ async function leftByPress(browser) {
   const board=()=>page.evaluate(()=>{const h=WaffleNavHost,d=h.project().documents.find(d=>d.kind==="pcb"),it=id=>d.items.find(i=>i.id===id);
     return {a:it("a").w,b:[it("b").x,it("b").y],tracks:[it("t1").width,it("t2").width],selection:h.selection().join(),open:h.doc().kind};});
   const toBoard=()=>page.evaluate(()=>{const h=WaffleNavHost;h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);});
-  const undo=()=>page.evaluate(()=>WaffleNavHost.act("undo")),redo=()=>page.evaluate(()=>WaffleNavHost.act("redo"));
+  const undo=()=>page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();}),redo=()=>page.evaluate(()=>{WaffleNavHost.act("redo");WaffleNavHost.flushChrome();});
   const settled=()=>page.evaluate(async()=>{await WaffleLazy.finishNumericEdits();await new Promise(r=>setTimeout(r,100));});
   const typeIn=async(ids,label,text)=>{
-    await toBoard();await page.evaluate(ids=>WaffleNavHost.select(ids),ids);
+    await toBoard();await page.evaluate(ids=>{WaffleNavHost.select(ids);WaffleNavHost.flushChrome();},ids);
     const field=page.getByRole("textbox",{name:label});await field.fill(text);return field;
   };
   const padWidth=/^X size/;
@@ -297,7 +299,7 @@ async function demoLeftByPress(browser) {
     return {sheetId:docs.find(d=>d.kind==="schematic").id,boardId:docs.find(d=>d.kind==="pcb").id,names:Object.fromEntries(docs.map(d=>[d.id,d.name]))};});
   const open=id=>page.evaluate(id=>WaffleNavHost.selectDocument(id),id);
   const settled=()=>page.evaluate(async()=>{await WaffleLazy.finishNumericEdits();await new Promise(r=>setTimeout(r,100));});
-  const undoOn=id=>page.evaluate(id=>{WaffleNavHost.selectDocument(id);WaffleNavHost.act("undo");},id);
+  const undoOn=id=>page.evaluate(id=>{WaffleNavHost.selectDocument(id);WaffleNavHost.act("undo");WaffleNavHost.flushChrome();},id);
   const items=(doc,kind)=>page.evaluate(([d,k])=>Object.fromEntries(WaffleNavHost.project().documents.find(x=>x.id===d).items.filter(i=>i.kind===k)
     .map(i=>[i.id,JSON.parse(JSON.stringify({x:i.x,y:i.y,points:i.points,angle:i.angle||0,locked:!!i.locked}))])),[doc,kind]);
   const pointOn=id=>page.evaluate(id=>{
@@ -311,7 +313,7 @@ async function demoLeftByPress(browser) {
   for(const id of parts){if(await pointOn(id))pair.push(id);if(pair.length===2)break;}
   assert.equal(pair.length,2,"two demo parts are on screen");
   const before=await items(sheetId,"part"),grid=await page.evaluate(()=>WaffleNavHost.doc().grid||1);
-  await page.evaluate(id=>WaffleNavHost.select([id]),pair[0]);
+  await page.evaluate(id=>{WaffleNavHost.select([id]);WaffleNavHost.flushChrome();},pair[0]);
   const partX=page.locator('#inspector input[aria-label^="X ("]').first();
   await partX.fill(String(Number(await partX.inputValue())+grid*2));
   await page.mouse.click(...await pointOn(pair[1]));await settled();
@@ -323,7 +325,7 @@ async function demoLeftByPress(browser) {
   // A wire vertex, left by opening the board in the Projects tree.
   const wire=await page.evaluate(id=>WaffleNavHost.project().documents.find(d=>d.id===id).items.find(i=>i.kind==="wire" && i.points?.length===2)?.id,sheetId);
   assert.ok(wire,"the demo sheet has a two-point wire");
-  await page.evaluate(id=>WaffleNavHost.select([id]),wire);
+  await page.evaluate(id=>{WaffleNavHost.select([id]);WaffleNavHost.flushChrome();},wire);
   const vertices=page.locator("#inspector details").filter({has:page.locator("summary",{hasText:"Vertices"})});
   if(!await vertices.evaluate(d=>d.open))await vertices.locator("summary").click();
   const wires=await items(sheetId,"wire"),x1=page.locator('#inspector input[aria-label^="X1"]').first();
@@ -337,7 +339,7 @@ async function demoLeftByPress(browser) {
   const boardParts=Object.keys(await items(boardId,"part")),rotated=boardParts.slice(0,2);
   await page.evaluate(([d,ids])=>{const h=WaffleNavHost;h.selectDocument(d);h.edit(()=>{for(const i of h.doc().items)if(ids.includes(i.id))i.locked=true;},"Lock");},[boardId,rotated]);
   const locked=await items(boardId,"part"),angle=[90,180,270,45].find(a=>rotated.every(id=>locked[id].angle!==a));
-  await page.evaluate(ids=>WaffleNavHost.select(ids),rotated);
+  await page.evaluate(ids=>{WaffleNavHost.select(ids);WaffleNavHost.flushChrome();},rotated);
   await page.locator('#inspector input[aria-label^="Rotation"]').first().fill(String(angle));
   const empty=await page.evaluate(()=>{const h=WaffleNavHost,c=h.canvas(),b=c.getBoundingClientRect();
     for(let sy=40;sy<c.clientHeight-40;sy+=20)for(let sx=40;sx<c.clientWidth-40;sx+=20)if(!h.hitAt(h.view().screenToWorld([sx,sy])))return [sx+b.left,sy+b.top];return null;});
@@ -346,19 +348,19 @@ async function demoLeftByPress(browser) {
   await page.locator(".pcb-lock-cue").waitFor({timeout:3000});
   assert.match(await page.locator("#status").textContent(),/locked/i);
   assert.deepEqual(await items(boardId,"part"),locked,"a rotation over locked parts left by a click leaves them unchanged");
-  await page.evaluate(ids=>WaffleNavHost.select(ids),rotated);
+  await page.evaluate(ids=>{WaffleNavHost.select(ids);WaffleNavHost.flushChrome();},rotated);
   const again=page.locator('#inspector input[aria-label^="Rotation"]').first();
   await again.fill(String((angle+90)%360));await again.press("Tab");
   await settled();
   assert.equal(await page.locator("dialog.pcb-edit-lock[open]").count(),0);
   assert.deepEqual(await items(boardId,"part"),locked,"pressing Tab over locked parts also refuses in place");
   // Restoring a rejected draft on a type="number" part field converts it to text without stealing focus, then restores type="number" on Escape + blur.
-  await page.evaluate(id=>WaffleNavHost.select([id]),boardParts[0]);
+  await page.evaluate(id=>{WaffleNavHost.select([id]);WaffleNavHost.flushChrome();},boardParts[0]);
   const numRot=page.locator('#inspector input[aria-label^="Rotation"]').first();
   assert.equal(await numRot.evaluate(el=>el.type),"number");
   await numRot.focus();await numRot.fill("3 V");
   await page.mouse.click(...empty);await settled();
-  await page.evaluate(id=>WaffleNavHost.select([id]),boardParts[0]);await settled();
+  await page.evaluate(id=>{WaffleNavHost.select([id]);WaffleNavHost.flushChrome();},boardParts[0]);await settled();
   assert.deepEqual(await numRot.evaluate(el=>[el.type,el.value,el.getAttribute("aria-invalid"),document.activeElement!==el]),
     ["text","3 V","true",true],"type=number part input restores rejected text without stealing focus");
   await numRot.focus();await numRot.press("Escape");
@@ -463,7 +465,7 @@ async function run() {
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.354);
       assert.equal(await page.locator(".numeric-field-preview,.numeric-field-chip").count(),0);
       assert.equal(await page.locator('link[href$="/numeric-fields.css"]').count(),0);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===10);
       assert.equal(await page.evaluate(()=>!!WaffleKeymap.command("butter.numericFields.evaluate")),false);
       const broker=await page.evaluate(async()=>{
@@ -480,7 +482,7 @@ async function run() {
       });
       assert.deepEqual(broker,{commands:[true,true,true,true],measured:.354,plan:1,applied:1,before:10});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.425);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===10);
       const before=await snap();
       await x.fill("10mil + 0.1mm");
@@ -490,8 +492,8 @@ async function run() {
       const item=(k,id="r7")=>page.evaluate(([id,k])=>WaffleNavHost.doc().items.find(i=>i.id===id)[k],[id,k]);
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.354);
       assert.equal((await snap()).h,before.h+1);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===10);
-      await page.evaluate(()=>WaffleNavHost.act("redo"));await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.354);
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===10);
+      await page.evaluate(()=>{WaffleNavHost.act("redo");WaffleNavHost.flushChrome();});await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.354);
       await x.fill("=1 V");await x.press("Enter");
       await page.waitForFunction(()=>document.querySelector('#inspector input[aria-label^="X ("]')?.getAttribute("aria-invalid")==="true");
       assert.equal(await x.getAttribute("data-error-start"),"1");assert.equal(await item("x"),.354);
@@ -505,27 +507,27 @@ async function run() {
         h.edit(()=>{r.value="22k";},"Edit source without selecting target",[r]);
       });
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="22000");
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="10000");
-      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.select(["r7"]);});
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.select(["r7"]);WaffleNavHost.flushChrome();});
       await source.fill("10k ±1%");await source.press("Tab");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="10k ±1%");
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await source.fill("47 kΩ");await source.press("Tab");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="47 kΩ");
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="1k");
       await source.fill("= R5.Value");await source.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.project().numericExpressions?.length===1);
       assert.equal(await item("value"),"10000");
       await page.getByRole("button",{name:/Edit live expression/}).waitFor();
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="1k");assert.equal(await page.evaluate(()=>WaffleNavHost.project().numericExpressions?.length || 0),0);
-      await page.evaluate(()=>WaffleNavHost.act("redo"));
+      await page.evaluate(()=>{WaffleNavHost.act("redo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.project().numericExpressions?.length===1);
       await page.evaluate(()=>{const h=WaffleNavHost,r=h.doc().items.find(i=>i.id==="r5");h.edit(()=>{r.ref="R8";r.value="22k";},"Change source",[r]);});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="22000");
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").value==="10000");
       assert.equal(await item("ref","r5"),"R5");
       const idle=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
@@ -537,7 +539,7 @@ async function run() {
       await page.waitForFunction(()=>{const h=WaffleNavHost,e=h.project().numericExpressions?.[0];return e && WaffleNumericFields.issue(h.project(),e.target)?.code==="missing";});
       assert.equal(await item("value"),"10000");
       assert.ok(await page.locator("#inspector .numeric-field-preview.is-error").count());
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>{const h=WaffleNavHost,e=h.project().numericExpressions?.[0];return e && !WaffleNumericFields.issue(h.project(),e.target);});
       await page.evaluate(async()=>{await WaffleLazy.need("WaffleKeymapPresets");await WaffleLazy.need("WaffleCommandBar");WaffleCommandBar.show();});
       const command=page.getByRole("textbox",{name:"Command",exact:true});
@@ -551,7 +553,7 @@ async function run() {
       await x.fill("count(part) * 0.1 mm");await x.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.2);
       assert.equal(await page.evaluate(()=>!!globalThis.WaffleDesignQuery),true);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       const cycle=await page.evaluate(async()=>{
         const h=WaffleNavHost,project=h.project(),r7=h.doc().items.find(i=>i.id==="r7");
         const target={scope:"item",documentId:"s",itemId:"r7",path:["value"]};
@@ -574,9 +576,9 @@ async function run() {
       await idle();const stabilized=await page.evaluate(()=>WaffleNumericFields.stats(WaffleNavHost).evaluations);
       await page.clock.runFor(650);
       assert.equal(await page.evaluate(()=>WaffleNumericFields.stats(WaffleNavHost).evaluations),stabilized);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===0);
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       const oldGrid=await page.evaluate(()=>WaffleNavHost.doc().grid);
       await page.evaluate(()=>WaffleNavHost.executeKey("grid-custom"));
       const grid=page.getByRole("dialog",{name:"Schematic snap grid"});
@@ -584,7 +586,7 @@ async function run() {
       await grid.getByRole("button",{name:"Apply"}).click();
       await page.waitForFunction(()=>WaffleNavHost.doc().grid===.1508);
       assert.equal(await page.evaluate(()=>WaffleNavHost.project().numericExpressions.find(e=>e.target.path[0]==="grid")?.source),"2mil + 0.1mm");
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(grid=>WaffleNavHost.doc().grid===grid,oldGrid);
       const calcId=await page.evaluate(async()=>{
         await WaffleLazy.need(["WaffleSheetWidgetEditor","WaffleCalc"]);
@@ -607,7 +609,7 @@ async function run() {
       await gap.fill("=10mil + 0.1mm");await rules.getByRole("button",{name:"OK",exact:true}).click();
       await page.waitForFunction(()=>WaffleNavHost.project().numericExpressions?.some(e=>e.target.scope==="rule"));
       assert.ok(await page.evaluate(()=>WaffleNavHost.project().rules.list.some(r=>r.type==="clearance" && r.gap===.354)));
-      await page.evaluate(()=>WaffleNavHost.act("undo"));
+      await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});
       await page.waitForFunction(()=>!WaffleNavHost.project().numericExpressions?.some(e=>e.target.scope==="rule"));
       await page.evaluate(()=>{
         const h=WaffleNavHost;
