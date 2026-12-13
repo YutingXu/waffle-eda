@@ -12,7 +12,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, X = WaffleAltiumExport, R = WaffleRules;
 const near = (a, b, tol = 2e-4) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 2e-4) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
@@ -272,6 +272,29 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(near(clr.gap, R.effective(board, project).list.find(r => r.type === "clearance").gap, 3e-6), "clearance gap");
   console.log("PASS Altium ASCII example: sheet " + s.parts + " parts, " + s.pins + " pins, " + s.nets + " nets; board " + b.parts + " parts, " + b.pads + " pads, " +
     b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours; " + converted.length + " of " + b2.sourceRules.length + " rules convert back");
+}
+
+// Sheet grids (#379): the snap grid, its on/off switch and the visible grid travel in the sheet
+// record, including a metric grid, which Altium writes with _FRAC.
+{
+  const sheetRecord = out => parseRawSchRecord(out.content.split(/\r?\n/).find(l => /\|RECORD=31\|/.test(l)));
+  const roundTrip = edit => {
+    const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
+    edit(sheet);
+    const out = X.exportSchematic(project, sheet), back = WaffleIO.read(out.name, out.bytes).documents[0];
+    return {rec: sheetRecord(out), back};
+  };
+  let {rec, back} = roundTrip(d => { d.grid = 1.27; d.snapGridOn = false; d.visibleGrid = 5.08; });
+  assert.deepEqual([rec.SNAPGRIDON, rec.SNAPGRIDSIZE, rec.VISIBLEGRIDON, rec.VISIBLEGRIDSIZE], ["F", "5", "T", "20"], "snap off on 50 mil, visible 200 mil");
+  assert.deepEqual([back.grid, back.snapGridOn, WaffleSchAppearance.visibleGrid(back)], [1.27, false, 5.08], "the snap state and both grids come back");
+  ({rec, back} = roundTrip(d => { d.grid = 1; d.visibleGrid = 2; }));
+  assert.deepEqual([rec.SNAPGRIDON, rec.SNAPGRIDSIZE, rec.SNAPGRIDSIZE_FRAC], ["T", "3", "93701"], "a 1 mm snap grid in DXP units and fraction, as Altium writes it");
+  // Altium keeps lengths to one tick (2.54 nm), so 1 mm comes back as 3.93701 DXP units.
+  assert.ok(near(back.grid, 1, 3e-6) && back.snapGridOn === undefined && near(WaffleSchAppearance.visibleGrid(back), 2, 3e-6), "metric grids come back, snap on");
+  ({rec, back} = roundTrip(d => { d.schDrawing = {width: 297, height: 210, grid: 2.54, showGrid: false, frame: []}; }));
+  assert.equal(rec.VISIBLEGRIDON, "F", "a hidden imported grid stays hidden");
+  assert.equal(back.schDrawing.showGrid, false);
+  console.log("PASS Altium sheet grids: snap on/off, snap and visible size, metric fraction, visible grid on/off");
 }
 
 // ------------------------------------------------------------------ 2. the real Altium fixture

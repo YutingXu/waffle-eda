@@ -495,8 +495,9 @@ function checkField(M, e, target, normName) {
   }
 
   if (rec === 31) {
-    if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|SYSTEMFONT|DISPLAY_UNIT|USEMBCS|ISBOC|HOTSPOTGRIDON|HOTSPOTGRIDSIZE|BORDERON|SHEETNUMBERSPACESIZE|VISIBLEGRIDON|VISIBLEGRIDSIZE|SNAPGRIDON|SHOWTEMPLATEGRAPHICS|TEMPLATEFILENAME|USECUSTOMSHEET|CUSTOMXZONES|CUSTOMYZONES|CUSTOMMARGINWIDTH)$/.test(normName))
+    if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|SYSTEMFONT|DISPLAY_UNIT|USEMBCS|ISBOC|HOTSPOTGRIDON|HOTSPOTGRIDSIZE|BORDERON|SHEETNUMBERSPACESIZE|VISIBLEGRIDON|VISIBLEGRIDSIZE|SHOWTEMPLATEGRAPHICS|TEMPLATEFILENAME|USECUSTOMSHEET|CUSTOMXZONES|CUSTOMYZONES|CUSTOMMARGINWIDTH)$/.test(normName))
       return {outside:"Sheet template/display/font table preference, held on schDrawing when appearance is enabled."};
+    if (normName === "SNAPGRIDON") return (target.snapGridOn !== false) === /^(T|true|1)$/i.test(f.SNAPGRIDON) ? {held:true} : {lost:"snap grid on/off"};
     if (normName === "SNAPGRIDSIZE") return near(target.grid, mm({X:f.SNAPGRIDSIZE, X_FRAC:0}, "X")) ? {held:true} : {lost:"snap grid size"};
     if (["SHEETSTYLE", "CUSTOMX", "CUSTOMY", "WORKSPACEORIENTATION"].includes(normName)) return {outside:"Schematic paper size/orientation formatting."};
   }

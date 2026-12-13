@@ -180,7 +180,7 @@ globalThis.WaffleSCH = (() => {
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
       if(settings && textPlacement && streams && doc)settings.textPlacement=textPlacement;
-      if(doc&&settings){doc.schDrawing=settings;if(mm(sheet,"SNAPGRIDSIZE")>0)doc.grid=mm(sheet,"SNAPGRIDSIZE");}
+      if(doc&&settings){doc.schDrawing=settings;if(mm(sheet,"SNAPGRIDSIZE")>0)doc.grid=mm(sheet,"SNAPGRIDSIZE");if(sheet.SNAPGRIDON!==undefined&&!isTrue(sheet.SNAPGRIDON))doc.snapGridOn=false;}
       const fonts=settings?.font||[], sheetParams=new Map();
       const pinFont=textPlacement===2 && doc && fonts[numeric(sheet.SYSTEMFONT,1)-1];
       let activeLibraryRoot=-1,recognized=0;
