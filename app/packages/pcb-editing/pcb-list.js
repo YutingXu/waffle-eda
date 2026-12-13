@@ -33,8 +33,7 @@ globalThis.WafflePCBList = (() => {
   };
   const parseBool = raw => /^(1|y|yes|true|t|on)$/i.test(raw) ? true : /^(0|n|no|false|f|off)$/i.test(raw) ? false : null;
   const setOrDel = (obj, k, val) => { if (val) obj[k] = val; else delete obj[k]; };
-  const schNetOf = (i, _doc, ctx) => i.kind === "wire" ? (ctx?.conn?.byWire?.get(i.id) || i.net || "")
-    : i.kind === "bus" ? (i.net || "") : (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") ? (i.text || "") : "";
+  const schNetOf = (i, doc, ctx) => doc?.kind !== "schematic" ? "" : i.kind === "bus" ? (i.net || "") : A().itemNet(doc, i, ctx?.nets);
 
   const FIELDS = [
     {key: "sheet", label: "Sheet", sch: true, read: (i, doc) => doc?.name || ""},
@@ -75,11 +74,11 @@ globalThis.WafflePCBList = (() => {
     return !((field === "w" || field === "h") && item.kind === "blanket" && Array.isArray(item.points));
   }
 
-  function rows(doc, defs, {kinds = null, ids = null, conn = null} = {}) {
+  function rows(doc, defs, {kinds = null, ids = null, conn = null, project = null} = {}) {
     const want = ids ? new Set(ids) : null, ks = kinds ? new Set(kinds) : null, out = [];
-    const needConn = doc?.kind === "schematic" && !conn && (!ks || ks.has("wire")) && doc.items.some(i => i.kind === "wire");
-    const c = needConn ? (() => { try { return A().connectivity(doc, defs || new Map()); } catch { return null; } })() : conn;
-    const ctx = {defs, conn: c};
+    // The sheet's nets by their compiled names (WaffleHierarchy.sheetNets), read on the first row that needs one.
+    let c = conn || undefined;
+    const ctx = {defs, nets: () => c ??= (() => { try { return globalThis.WaffleHierarchy.sheetNets(project, doc, defs || new Map()); } catch { return null; } })()};
     for (const i of doc.items) {
       if (want && !want.has(i.id)) continue;
       const k = itemKind(doc, i);
@@ -92,7 +91,7 @@ globalThis.WafflePCBList = (() => {
   }
   function projectRows(project, defs, {kinds = null, ids = null, docIds = null} = {}) {
     const allowed = docIds ? new Set(docIds) : null, out = [];
-    for (const d of project?.documents || []) if (d.kind === "schematic" && (!allowed || allowed.has(d.id))) out.push(...rows(d, defs, {kinds, ids}));
+    for (const d of project?.documents || []) if (d.kind === "schematic" && (!allowed || allowed.has(d.id))) out.push(...rows(d, defs, {kinds, ids, project}));
     return out;
   }
   function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
@@ -263,7 +262,7 @@ globalThis.WafflePCBList = (() => {
     else {
       base = d.kind === "schematic" && state.scope === "all-sheets" && proj
         ? projectRows(proj, host.defs(), {kinds: state.kind ? [state.kind] : null})
-        : rows(d, host.defs(), {kinds: state.kind ? [state.kind] : null, ids: sel});
+        : rows(d, host.defs(), {kinds: state.kind ? [state.kind] : null, ids: sel, project: proj});
       rawCache = rev != null ? {project: proj, doc: d, rev, scope: state.scope, kind: state.kind, selSig, rows: base} : null;
     }
     activeCols = columns();

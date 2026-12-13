@@ -1397,7 +1397,7 @@ globalThis.WaffleAPI = (() => {
         const d = docOf(o.doc);
         if (d.kind === "pcb") return withFeature("connectivity", f => toPlain(f(d, defs())));
         const c = A.connectivity(d, defs());
-        return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire)};
+        return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire), byTag: Object.fromEntries(c.byTag)};
       }],
       "rules.query": [R, (type, o = {}) => withFeature("rules", f => toPlain(f(board(o.doc), type, o, {project: project()})))],
       "rules.get": [R, (o = {}) => { const d = docOf(o.doc); return globalThis.WaffleRules?.stored(d, project()) || globalThis.WaffleRules?.defaults() || null; }],

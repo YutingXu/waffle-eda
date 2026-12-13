@@ -79,7 +79,9 @@ globalThis.WaffleHistoryPanel = (() => {
   }
 
   // ------------------------------------------------------------------ labels (pure)
-  const nameOf = i => i?.kind === "part" && i.ref ? i.ref : i?.kind === "netlabel" && i.text ? i.text : i?.name || KIND[i?.kind] || i?.kind || "object";
+  // A net label reads as its net; another net tag (Waffle.isNetTag) as its kind and net: power port GND.
+  const nameOf = i => i?.kind === "part" && i.ref ? i.ref : i?.kind === "netlabel" && i.text ? i.text
+    : G.Waffle.isNetTag(i) && i.text ? (KIND[i.kind] || G.WaffleSchObjects.LABELS[i.kind].toLowerCase()) + " " + i.text : i?.name || KIND[i?.kind] || i?.kind || "object";
   function names(list, word = "object") {
     const refs = [], kinds = new Map();
     for (const i of list) if (i?.kind === "part" && i.ref) refs.push(i.ref); else kinds.set(KIND[i?.kind] || word, (kinds.get(KIND[i?.kind] || word) || 0) + 1);

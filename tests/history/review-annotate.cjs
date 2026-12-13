@@ -35,7 +35,7 @@ assert.equal(N.describe({kind: "track", width: .25}, "GND", "mm"), "Track · 0.2
 assert.equal(N.describe({kind: "via", diameter: .6}, "GND", "mm"), "Via · 0.6 mm · GND");
 // Every net tag (Waffle.isNetTag) reads with its name; schematic text and text frames by their kind word.
 assert.deepEqual([{kind: "offsheet", text: "CLK"}, {kind: "power", text: "GND"}, {kind: "label", text: "Rev A"}, {kind: "textframe", text: "Notes"}].map(i => N.describe(i, "", "mm")),
-  ["Off-sheet connector CLK", "Power port GND", "Text", "Text frame"]);
+  ["Off sheet connector CLK", "Power port GND", "Text", "Text frame"]);
 
 // ---- the hierarchy: pad/pin → part → net → room
 const p = project(), board = p.documents[0], defs = new Map(p.library.map(d => [d.id, d]));

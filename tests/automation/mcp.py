@@ -147,6 +147,31 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(self.request("unknown", {})["error"]["code"], -32601)
         self.assertEqual(authored_files(self.path.parent), self.original)
 
+    def test_net_tags_name_nets_as_the_app_does(self):
+        # list_items(net=) and list_nets read power ports, ports and off-sheet connectors as net labels;
+        # server.net_tag_name must agree with Waffle.isNetTag and Waffle.netTagName (app/kernel/model/model.js).
+        sys.path.insert(0, str(SERVER.parent))
+        import server
+        texts = [("GND", {}), (" D[0..7] ", {}), ("USB{DP DM}", {}), ("H1", {"harnessType": "USB"}), ("", {}), (7, {})]
+        kinds = sorted(server.NET_TAG_KINDS | {"wire", "part", "label", "textframe", "bus", "busentry", "sheetsymbol", "junction", "harnessconnector"})
+        samples = [{"kind": k, "text": t, **extra} for k in kinds for t, extra in texts]
+        setup = "".join("require(" + json.dumps(str(path)) + ");\n" for _, path in resolve(("sch-objects",)))
+        script = "console.log(JSON.stringify(" + json.dumps(samples) + ".map(i => [Waffle.isNetTag(i), Waffle.netTagName(i)])))"
+        app = json.loads(subprocess.run(["node", "-"], input=setup + script, text=True, capture_output=True, check=True).stdout)
+        self.assertEqual([[i["kind"] in server.NET_TAG_KINDS, server.net_tag_name(i)] for i in samples], app)
+        items = [{"kind": "wire", "id": "w", "points": [[0, 0], [40, 0]]},
+                 {"kind": "netlabel", "id": "nl", "x": 0, "y": 0, "text": "GND"},
+                 {"kind": "power", "id": "pw", "x": 10, "y": 0, "text": "GND", "style": "ground"},
+                 {"kind": "port", "id": "pt", "x": 20, "y": 0, "text": "GND", "io": "unspecified"},
+                 {"kind": "offsheet", "id": "os", "x": 30, "y": 0, "text": "GND"},
+                 {"kind": "power", "id": "vcc", "x": 50, "y": 0, "text": "VCC"}]
+        self.design["documents"].append({"id": "sheet", "kind": "schematic", "name": "Sheet", "items": items})
+        write_design(self.path, self.design)
+        self.open_project(self.path)
+        self.initialize()
+        self.assertEqual(sorted(i["id"] for i in self.tool("list_items", {"document_id": "sheet", "net": "GND"})["items"]), ["nl", "os", "pt", "pw"])
+        self.assertEqual([(n["name"], n["objects"]) for n in self.tool("list_nets", {"document_id": "sheet"})["items"]], [("GND", 4), ("VCC", 1)])
+
     def test_headless_performance_session_uses_the_shared_snapshot(self):
         self.open_project(make_sample(Path(self.temp.name) / "performance", "Sensor.waffle"),
                           "--read-only", "--enable-butter", "motion")

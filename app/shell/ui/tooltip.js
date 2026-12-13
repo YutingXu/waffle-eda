@@ -246,7 +246,7 @@ globalThis.WaffleTooltip = (() => {
     if (!hit?.item || !canvasHover.preferred("object",canvas,x,y,hit)) return;
     const {doc:design,item,point,pane:{view}} = hit;
     const A = G.Waffle, defs = nav.defs(), board = design.kind === "pcb", origin = canvas.getBoundingClientRect();
-    const nets = board ? null : A.sheetNets(nav.project(),design,defs,nav);
+    const nets = board ? null : G.WaffleHierarchy.sheetNets(nav.project(),design,defs,nav);
     const netFor = row => A.itemNet(design,row,() => nets);
     const pinNet = (row,pin) => board ? row.pinNets?.[pin.number] ?? pin.net : nets?.byPin.get(row.id+"/"+pin.number);
     const definition = item.kind === "part" ? defs.get(item.def) : null;

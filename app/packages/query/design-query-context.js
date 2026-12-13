@@ -96,7 +96,6 @@ globalThis.WaffleDesignQueryContext = (() => {
       const nk = G.Waffle.notebookItemKind?.(src);
       return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
     }
-    if (G.Waffle?.isNoteTextFrame?.(src)) return "note";
     const v = folded(row.kind || row.item?.kind);
     if (row.sub && !v) return row.docKind === "schematic" ? "pin" : "pad";
     return kindAliases[v] || v;
@@ -292,13 +291,12 @@ globalThis.WaffleDesignQueryContext = (() => {
       const fallback = raw(row,"net.name",doc,defs);
       if (!derivedNets || row.kind === "net") return fallback;
       const item = row.item || row;
-      if (["netlabel","power","port","offsheet"].includes(item.kind)) return item.text ?? item.name ?? fallback;
-      if (row.kind !== "pin" && item.kind !== "wire") return fallback;
+      if (row.kind !== "pin" && item.kind !== "wire" && item.kind !== "junction" && !G.Waffle.isNetTag(item)) return fallback;
       if (schematicNets === undefined) {
         schematicNets = occurrence ? G.WaffleHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(occurrence.id) : null;
         schematicNets ??= G.Waffle?.sheetNets?.(project,doc,defs) ?? null;
       }
-      return (row.kind === "pin" ? schematicNets?.byPin.get(row.ownerId+"/"+row.pin) : schematicNets?.byWire.get(item.id)) ?? fallback;
+      return (row.kind === "pin" ? schematicNets?.byPin.get(row.ownerId+"/"+row.pin) : G.Waffle.itemNet(doc,item,() => schematicNets)) || fallback;
     }
     function classMembers(name) {
       const members = signalEnv()?.classes?.get(name);

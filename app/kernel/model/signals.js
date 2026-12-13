@@ -832,7 +832,7 @@ globalThis.WaffleSignals = (() => {
               else if (p0[0] === p1[0]) pushMap(wireV, Math.round(p0[0] * 100), seg);
               else wireDiag.push(seg);
             }
-          } else if (o.kind === "netlabel" || o.kind === "port" || o.kind === "power" || o.kind === "offsheet") {
+          } else if (A?.isNetTag(o)) {
             if (Number.isFinite(o.x) && Number.isFinite(o.y)) pushMap(labelsAt, pKey([o.x, o.y]), o);
           } else if (o.kind === "part" && A?.pins) {
             const def = defs?.get?.(o.def);

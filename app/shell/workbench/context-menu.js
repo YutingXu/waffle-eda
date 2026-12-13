@@ -381,7 +381,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon Pour Cutout" : "Polygon Pour", region:"Region", room:"Room", wire:{netlabel:"Net Label", power:"Power Port", port:"Port", offsheet:"Off Sheet Connector"}[i?.kind] || "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon Pour Cutout" : "Polygon Pour", region:"Region", room:"Room", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.LABELS[i.kind].replace(/\b\w/g, c => c.toUpperCase()) : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 

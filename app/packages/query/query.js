@@ -237,11 +237,7 @@ globalThis.WaffleQuery = (() => {
   }
   function netOf(c, o) {
     if (o.sub) return c.kind === "pcb" ? o.net || "" : c.schNets()?.byPin?.get(o.ownerId + "/" + o.pin) || "";
-    const i = o;
-    if (c.kind === "pcb") return i.net || "";
-    if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") return i.text || i.name || i.net || "";
-    if (i.kind === "wire") return c.schNets()?.byWire?.get(i.id) || i.net || "";
-    return i.net || "";
+    return A().itemNet(c.doc, o, c.schNets);
   }
   function layerOf(c, o) {
     if (c.kind !== "pcb") return null;

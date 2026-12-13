@@ -51,16 +51,11 @@ globalThis.WaffleChecksCross = (() => {
   // ---------------------------------------------------------------- the checks
   const defsOf = p => new Map((p.library || []).map(d => [d.id, d]));
   const partsOf = d => d.items.filter(i => i.kind === "part");
-  // The board designators of schematic part i on sheet s: one per channel of a repeated sheet
-  // (WaffleHierarchy.channelRefsFor: R1 places R1_CH1 and R1_CH2), else its own. Channels are read on first use.
+  // The board designators of schematic part i on sheet s (WaffleHierarchy.boardRefs: on a repeated sheet R1
+  // places R1_CH1 and R1_CH2, or a plain R1). Channels are read on first use.
   function boardRefs(p) {
-    const H = G.WaffleHierarchy;
     let channels;
-    return (s, i) => {
-      if (channels === undefined) channels = H?.projectChannels?.(p) || null;
-      const refs = channels ? H.channelRefsFor(channels, s, i) : [];
-      return refs.length ? refs : [up(i.ref)];
-    };
+    return (s, i) => G.WaffleHierarchy.boardRefs(channels ??= G.WaffleHierarchy.projectChannels(p), s, i);
   }
   // A board's comparison is reused while the sheets, library and board comparison inputs hold: the
   // synchronous checks keep the plan, the live client the worker's findings. Only the presence of

@@ -4,18 +4,18 @@ globalThis.WaffleSchSimilar = (() => {
   const A = () => globalThis.Waffle;
   const LABELS = {part: "Components", pin: "Pins", wire: "Wires", bus: "Buses", netlabel: "Net labels", power: "Power ports", port: "Ports", offsheet: "Off-sheet connectors",
     junction: "Junctions", text: "Texts", label: "Texts", sheetsymbol: "Sheet symbols", busentry: "Bus entries", noerc: "No ERC markers", directive: "Directives", graphic: "Drawing objects"};
-  const NAMED = new Set(["netlabel", "power", "port", "offsheet"]);
   const ELECTRICAL = ["Input", "I/O", "Output", "Open Collector", "Passive", "HiZ", "Open Emitter", "Power"];
 
-  function netCache() {
+  // Each sheet's nets by their compiled names (WaffleHierarchy.sheetNets), as the board and ECO name them.
+  function netCache(project) {
     const m = new Map();
     return (doc, defs) => {
-      if (!m.has(doc)) { let cn = null; try { cn = A().connectivity(doc, defs); } catch {} m.set(doc, cn || {byPin: new Map(), byWire: new Map()}); }
+      if (!m.has(doc)) { let cn = null; try { cn = globalThis.WaffleHierarchy.sheetNets(project, doc, defs); } catch {} m.set(doc, cn || {byPin: new Map(), byWire: new Map(), byTag: new Map()}); }
       return m.get(doc);
     };
   }
-  const netOf = (item, doc, defs, nets) => item.kind === "wire" ? (nets(doc, defs).byWire.get(item.id) || item.net || "")
-    : item.kind === "bus" ? (item.net || item.text || "") : NAMED.has(item.kind) ? String(item.text ?? "") : undefined;
+  const netOf = (item, doc, defs, nets) => item.kind === "bus" ? (item.net || item.text || "")
+    : item.kind === "wire" || A().isNetTag(item) ? A().itemNet(doc, item, () => nets(doc, defs)) : undefined;
   const pinsOf = (part, defs) => { const def = defs.get(part.def); try { return def ? A().pins(part, def, "schematic") : []; } catch { return []; } };
   const resolvePin = (item, defs, pinNum) => {
     if (pinNum == null) return null;
@@ -57,11 +57,11 @@ globalThis.WaffleSchSimilar = (() => {
   }
 
   function props(project, doc, defs, item, o = {}) {
-    return values(item, doc, defs, netCache(), resolvePin(item, defs, o.pin)).map(([key, label, value]) => ({key, label, value}));
+    return values(item, doc, defs, netCache(project), resolvePin(item, defs, o.pin)).map(([key, label, value]) => ({key, label, value}));
   }
 
   function find(project, doc, defs, item, criteria = {}, o = {}) {
-    const nets = netCache(), pin = resolvePin(item, defs, o.pin);
+    const nets = netCache(project), pin = resolvePin(item, defs, o.pin);
     const reference = values(item, doc, defs, nets, pin).filter(([k]) => k !== "kind" && k !== "sheet").map(([key, , value]) => ({key, value}));
     const sheet = criteria.sheet || "same";
     const sheets = (project?.documents || [doc]).filter(d => d.kind === "schematic" && (sheet === "any" || (sheet === "same") === (d === doc || d.id === doc.id)));

@@ -416,9 +416,9 @@ async function coreSecurityAndFieldsRegressions() {
   assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,"IsNetLabel").ids,["nl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsText").ids,["plbl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsNetLabel").ids,[]);
-  // text is the stored label (Altium's IsText), textframe parses, and a note frame (Waffle.isNoteTextFrame) is a note.
+  // text is the stored label (Altium's IsText), textframe parses, and a note frame (Waffle.isNoteTextFrame) is also a note.
   labelSheet.items.push({id:"tf",kind:"textframe",x:0,y:0,w:20,h:10,text:"Frame"},{id:"nt",kind:"textframe",x:0,y:20,w:20,h:10,text:"Check",note:true});
-  for (const [source,expected] of [["text",["txt"]],["textframe",["tf"]],["note",["nt"]],["text where x > 5 mm",["txt"]]]) {
+  for (const [source,expected] of [["text",["txt"]],["textframe",["tf","nt"]],["note",["nt"]],["text where x > 5 mm",["txt"]]]) {
     const compiled=Q.compile(source,Q.context(labelProj,labelSheet));
     assert.ok(compiled.ok,source+" "+JSON.stringify(compiled.diagnostics));
     assert.deepEqual(labelSheet.items.filter(compiled.plan.matches).map(i=>i.id),expected,source);

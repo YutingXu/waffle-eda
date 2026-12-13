@@ -804,7 +804,8 @@ globalThis.WaffleSearchIndex = (() => {
             ix.put({key,kind:"notebook",label,kw,detail:"Notebook · " + d.name,docId:d.id,target:{type:"item",docId:d.id,id:i.id}});
           } else if (LABEL_KINDS[i.kind] && (i.kind !== "label" || (d.kind === "schematic" && !i.hidden)) && (i.kind !== "textframe" || isPlainTextFrame(i)) && (i.text || i.name)) {
             const text = i.text || i.name;
-            if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") nets.add(text);
+            const net = globalThis.Waffle.netTagName(i);
+            if (net) nets.add(net);
             const lblKind = i.kind === "textframe" && i.note ? "note" : i.kind;
             key = "lbl:" + d.id + ":" + i.id; fp = lblKind + SEP + text;
             seen.add(key);

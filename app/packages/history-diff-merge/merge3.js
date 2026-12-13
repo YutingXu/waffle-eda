@@ -120,13 +120,12 @@ globalThis.WaffleMerge3 = (() => {
   }
 
   // ------------------------------------------------------------------ net renames
-  const isNetTag = item => globalThis.Waffle.isNetTag(item);
   function netsOf(item) {
     const out = [];
     if (!isObj(item)) return out;
     if (typeof item.net === "string" && item.net) out.push(item.net);
     if (isObj(item.pinNets)) for (const v of Object.values(item.pinNets)) if (typeof v === "string" && v) out.push(v);
-    if (isNetTag(item) && typeof item.text === "string" && item.text) out.push(item.text);
+    if (globalThis.Waffle.isNetTag(item) && typeof item.text === "string" && item.text) out.push(item.text);
     return out;
   }
   // {old: new} for nets every base object renamed consistently on this side, to a name the base did not use.
@@ -163,7 +162,7 @@ globalThis.WaffleMerge3 = (() => {
     if (!isObj(item)) return m;
     if (typeof item.net === "string") m.set("net", item.net);
     if (isObj(item.pinNets)) for (const [k, v] of Object.entries(item.pinNets)) if (typeof v === "string") m.set("pin:" + k, v);
-    if (isNetTag(item) && typeof item.text === "string") m.set("text", item.text);
+    if (globalThis.Waffle.isNetTag(item) && typeof item.text === "string") m.set("text", item.text);
     return m;
   }
   function applyRenames(item, map) {
@@ -176,7 +175,7 @@ globalThis.WaffleMerge3 = (() => {
       for (const [k, v] of Object.entries(pins)) if (typeof v === "string" && map[v]) { pins[k] = map[v]; changed = true; }
       out.pinNets = pins;
     }
-    if (isNetTag(out) && typeof out.text === "string" && map[out.text]) { out.text = map[out.text]; changed = true; }
+    if (globalThis.Waffle.isNetTag(out) && typeof out.text === "string" && map[out.text]) { out.text = map[out.text]; changed = true; }
     return changed ? out : item;
   }
 

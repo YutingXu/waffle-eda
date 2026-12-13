@@ -366,7 +366,7 @@ globalThis.WaffleLinks = (() => {
   }
 
   function netAt(project, doc, item) {
-    const nets = () => G.Waffle.connectivity(doc, new Map(list(project.library).map(definition => [definition.id, definition])));
+    const nets = () => G.WaffleHierarchy.sheetNets(project, doc, new Map(list(project.library).map(definition => [definition.id, definition])));
     return G.Waffle?.itemNet?.(doc, item, nets) || null;
   }
   function pinIdentity(pin, definitionId) {

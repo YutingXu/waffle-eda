@@ -1478,7 +1478,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     for (const doc of targetProject.documents) {
       for (const i of doc.items) {
         if (i.net) existingNets.add(i.net);
-        if ((i.kind === "netlabel" || i.kind === "power") && i.text) existingNets.add(i.text);
+        if (A().netTagName(i)) existingNets.add(A().netTagName(i));
         for (const n of Object.values(i.pinNets || {})) if (n) existingNets.add(n);
       }
     }

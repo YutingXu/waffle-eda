@@ -3,8 +3,7 @@
 globalThis.WaffleRevisionReview = (() => {
   const missing = Symbol("absent");
   const none = new Set();
-  const isNetTag = data => globalThis.Waffle.isNetTag(data);
-  const kinds = {part:"Component", track:"Track", wire:"Wire", via:"Via", pad:"Pad", netlabel:"Net label", power:"Power port", port:"Port", offsheet:"Off-sheet connector", label:"Text", junction:"Junction", graphic:"Graphic"};
+  const kinds = {part:"Component", track:"Track", wire:"Wire", via:"Via", pad:"Pad", netlabel:"Net label", label:"Text", junction:"Junction", graphic:"Graphic"};
   const titles = {ref:"Designator", value:"Value", angle:"Rotation", def:"Library definition", link:"Component link", text:"Text", name:"Name", net:"Net", layer:"Layer", fromLayer:"Start layer", toLayer:"End layer", width:"Width", diameter:"Diameter", drill:"Drill", w:"Width", h:"Height", grid:"Grid", size:"Size", shape:"Shape", footprint:"Footprint", symbol:"Symbol", prefix:"Designator prefix", clearance:"Copper clearance", trackWidth:"Track width", viaDrill:"Via drill", defaults:"Board defaults", nets:"Net overrides", sourceName:"Source file", min:"Minimum", max:"Maximum"};
   const lengths = new Set(["diameter","drill","w","h","width","grid","clearance","trackWidth","viaDrill","thickness","r"]);
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -106,8 +105,9 @@ globalThis.WaffleRevisionReview = (() => {
   const identitySkip=new Set(["id"]);
   function memberName(data,doc){
     if(!doc)return data.name;
-    const kind=kinds[data.kind]||data.kind;
-    return data.ref || (isNetTag(data)?kind+(data.text?" "+data.text:""):kind+(data.net?" · "+data.net:"")) || kind;
+    // A net label reads as its net; another net tag keeps its kind (WaffleSchObjects.LABELS: Power port GND).
+    const kind=kinds[data.kind]||globalThis.WaffleSchObjects?.LABELS?.[data.kind]||data.kind;
+    return data.ref || (data.kind==="netlabel"?data.text:globalThis.Waffle.isNetTag(data)?kind+(data.text?" "+data.text:""):kind+(data.net?" · "+data.net:"")) || kind;
   }
   class Member {
     constructor(data,doc){
@@ -146,7 +146,7 @@ globalThis.WaffleRevisionReview = (() => {
     const repeatedNames=new Map();
     function displayName(entry){
       const name=entry.name;
-      if(!entry.data.kind || entry.data.ref || !entry.data.net || isNetTag(entry.data))return name;
+      if(!entry.data.kind || entry.data.ref || !entry.data.net || globalThis.Waffle.isNetTag(entry.data))return name;
       const found=repeatedNames.get(name);
       if(found!==undefined)return found;
       if(repeatedNames.size<1024)repeatedNames.set(name,name);

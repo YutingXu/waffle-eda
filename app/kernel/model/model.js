@@ -935,21 +935,20 @@ globalThis.Waffle = (() => {
   }
   // Net tags: schematic objects whose text names the net at their point (Altium's net label, power
   // port, port and off-sheet connector). Code that asks whether an object names a net asks here.
-  const netTagKinds = new Set(["netlabel", "power", "port", "offsheet"]);
+  const NET_TAG_KINDS = Object.freeze(["netlabel", "power", "port", "offsheet"]), netTagKinds = new Set(NET_TAG_KINDS);
   const isNetTag = item => netTagKinds.has(item?.kind);
   // The net name a tag gives its point, as connectivity reads it: "" for a bus name, a harness port or no text.
   function netTagName(item) {
     if (!isNetTag(item) || item.harnessType || typeof item.text !== "string" || !item.text) return "";
     return globalThis.WaffleSchObjects?.isBus?.(item.text) ? "" : item.text;
   }
-  // The net one object is on: a board object's own net; on a sheet, a net tag's own name, else the net
-  // nets() (a connectivity result: sheetNets, or a compiled channel's maps) gives the tag, wire or junction.
+  // The net one object is on: on a sheet, the net nets() gives a wire, net tag or junction, else the object's
+  // stored net. nets() is WaffleHierarchy.sheetNets (the compiled names the board and ECO use) or one compiled
+  // instance's maps; a sheet-local connectivity only where the drawn sheet is the point. netTagName is a tag's own text.
   function itemNet(doc, item, nets) {
     if (!item) return "";
-    if (doc?.kind !== "schematic") return item.net || "";
-    if (isNetTag(item)) return netTagName(item) || nets?.()?.byTag?.get(item.id) || "";
-    const at = [item.x, item.y], wire = item.kind === "wire" ? item : item.kind === "junction" && doc.items.find(w => w.kind === "wire" && w.points?.some(p => same(p, at)));
-    return wire ? nets?.()?.byWire?.get(wire.id) || wire.net || "" : item.net || "";
+    const map = doc?.kind !== "schematic" ? null : item.kind === "wire" ? "byWire" : isNetTag(item) || item.kind === "junction" ? "byTag" : null;
+    return (map && nets?.()?.[map]?.get(item.id)) || item.net || "";
   }
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
   function connectivity(doc, defs) {
@@ -969,8 +968,8 @@ globalThis.Waffle = (() => {
         const keys=wireVertices(i.points).map(node); for(const k of keys.slice(1))join(keys[0],k);
         wires.push([i,keys[0]]); if(i.net)names.push([keys[0],i.net]);
       }
-      if (i.kind==="junction") node([i.x,i.y]);
-      if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) {const k=node([i.x,i.y]);names.push([k,i.text]);tags.push([k,i.id]);}
+      if (i.kind==="junction") tags.push([node([i.x,i.y]),i.id]);
+      if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) {const k=node([i.x,i.y]);if(i.text)names.push([k,i.text]);tags.push([k,i.id]);}
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
       if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
@@ -1013,7 +1012,7 @@ globalThis.Waffle = (() => {
       rootNet.set(r,name);
       nets.push({name,pins:g.pins.length,wires:g.wires.length,conflict:g.names.size>1});
     }
-    // byTag: the net each net tag is on (a tag in a name conflict reads the name its net took).
+    // byTag: the net each net tag and junction is on (a tag in a name conflict reads the name its net took).
     for(const [k,id] of tags){const name=rootNet.get(root(k));if(name)byTag.set(id,name);}
     return {byPin,byWire,byTag,nets,autoNames};
   }
@@ -2068,5 +2067,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
 })();

@@ -194,7 +194,7 @@ globalThis.WaffleReviewComments = (() => {
     if (item.kind === "via") return item.net ? item.net + " via" : "Via";
     if (item.kind === "pad") return "Pad " + (item.number || "") + (item.net ? " · " + item.net : "");
     if (item.kind === "wire") return item.net ? item.net + " wire" : "Wire";
-    if (A().isNetTag(item)) return {netlabel: "Net label", power: "Power port", port: "Port", offsheet: "Off-sheet connector"}[item.kind] + (item.text ? " " + item.text : "");
+    if (A().isNetTag(item)) return globalThis.WaffleSchObjects.LABELS[item.kind] + (item.text ? " " + item.text : "");
     if (item.kind === "polygon") return (item.net ? item.net + " " : "") + "pour";
     return item.kind[0].toUpperCase() + item.kind.slice(1);
   }

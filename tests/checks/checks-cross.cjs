@@ -137,6 +137,10 @@ test("multichannel: channel designators find their schematic part in the pin che
     assert.deepEqual(X.projected(host, sheet).filter(b => b._partId).map(b => [b._partId, b.label]), [["su1", "U1_CH2"]], "a problem on U1_CH2 badges U1's symbol");
     K.publish("s", "erc", [{key: "erc|su1", check: "schematic.test", source: "erc", severity: "warning", domain: "schematic", doc: "s", objects: [{doc: "s", id: "su1"}], at: [], text: "U1 warning"}], v => v);
     assert.deepEqual(X.projected(host, board).map(b => b.label).sort(), ["U1_CH1", "U1_CH2"], "a problem on U1 badges every channel's footprint");
+    // A board that keeps the plain designator still matches the repeated sheet's symbol (WaffleHierarchy.boardRefs).
+    board.items = [{...board.items[0], ref: "U1"}];
+    K.clear(); K.compiled(p, E.run(p));
+    assert.deepEqual(X.run(p).list.filter(v => v.check === "cross.footprintPins").map(v => v.objects.map(o => o.id)), [["su1", "bu1"]], "plain U1 is checked against U1's symbol");
   } finally { K.clear(); }
 });
 
