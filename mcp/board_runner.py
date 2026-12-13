@@ -29,8 +29,29 @@ def _app(name, *deps, optional=False):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
 
-# name -> (file, dependencies, optional)
-MODULES = {
+class ModuleTable(dict):
+    """The engine module table: name -> (file, dependencies, optional). Each name is registered once, by any route
+    (item assignment, update, |=): a second entry raises instead of replacing the first or being dropped (#218, #239)."""
+
+    def __setitem__(self, name, entry):
+        if name in self:
+            raise KeyError(f"Engine module {name!r} is registered twice.")
+        super().__setitem__(name, entry)
+
+    def update(self, *tables, **entries):
+        for table in (*tables, entries):
+            for name, entry in dict(table).items():
+                self[name] = entry
+
+    def __ior__(self, table):
+        self.update(table)
+        return self
+
+    def setdefault(self, name, entry):
+        raise TypeError(f"Register engine module {name!r} with MODULES[name] = entry; setdefault would hide a second entry.")
+
+
+MODULES = ModuleTable({
     "headless": (HERE / "headless.js", (), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
@@ -322,7 +343,7 @@ MODULES = {
     # registered after the schematic checks, as the editor loads them.
     "net-intent-index": _app("packages/insights/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
     "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
-    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", "ipc2152", optional=True),
+    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", optional=True),
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
@@ -358,7 +379,7 @@ MODULES = {
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),
-}
+})
 
 
 def resolve(names):

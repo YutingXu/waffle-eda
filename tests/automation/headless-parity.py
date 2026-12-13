@@ -145,36 +145,35 @@ class Inventory(unittest.TestCase):
         self.assertFalse(set(C.COMMANDS) & set(C.ALIASES))
 
     def test_each_engine_module_is_registered_once(self):
-        # MODULES.setdefault keeps the first entry for a name and silently drops a second one with the
-        # dependencies it lists (#218 via_fence, #239 propose_planes lost ipc2152 and fell back to IPC-2221).
-        # Every way an entry reaches the table counts: board_runner's dict, MODULES[name] = ...,
-        # MODULES.setdefault / update, loops over a dict that call setdefault, and the MODULES dict of a
-        # Butter adapter, which butter_commands.module_plan merges with setdefault.
+        # board_runner.ModuleTable raises on a second entry for a name, whatever route it arrives by (#218 via_fence,
+        # #239 propose_planes lost ipc2152). So import every MCP module, in both orders, in a fresh interpreter, and
+        # register every Butter adapter's table as module_plan does. The table cannot see a key repeated inside one
+        # dict display (Python keeps the last), so that is checked in the source (pyflakes F601).
         import ast
-        where = {}
-
-        def names(node):
-            return node.keys if isinstance(node, ast.Dict) else [node]
-
+        names = sorted(f.stem for f in (ROOT / "mcp").glob("*.py"))
+        script = (
+            "import importlib, sys\n"
+            "sys.path[:0] = sys.argv[1:3]\n"
+            "import board_runner, butter_commands\n"
+            "for name in sys.argv[3:]:\n"
+            "    table = getattr(importlib.import_module(name), 'MODULES', None)\n"
+            "    if name.startswith('butter_') and isinstance(table, dict) and table is not board_runner.MODULES:\n"
+            "        for key, entry in table.items():\n"
+            "            butter_commands._register(key, entry)\n"
+        )
+        for order in (names, names[::-1]):
+            run = subprocess.run([sys.executable, "-B", "-c", script, str(ROOT / "mcp"), str(ROOT / "native"), *order],
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        repeated = []
         for f in sorted((ROOT / "mcp").glob("*.py")):
-            tree = ast.parse(f.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                keys = []
-                is_table = lambda n: isinstance(n, ast.Name) and n.id == "MODULES"
-                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) and any(map(is_table, node.targets)):
-                    keys = node.value.keys
-                elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
-                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    keys = [t.slice for t in targets if isinstance(t, ast.Subscript) and is_table(t.value)]
-                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and is_table(node.func.value) and node.args:
-                    keys = node.args[:1] if node.func.attr == "setdefault" else names(node.args[0]) if node.func.attr == "update" else []
-                elif isinstance(node, ast.For) and isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Attribute) \
-                        and isinstance(node.iter.func.value, ast.Dict) and "MODULES.setdefault" in ast.unparse(node.body):
-                    keys = node.iter.func.value.keys
-                for k in keys:
-                    if isinstance(k, ast.Constant):
-                        where.setdefault(k.value, []).append(f"{f.name}:{k.lineno}")
-        self.assertEqual({k: v for k, v in where.items() if len(v) > 1}, {})
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Dict):
+                    keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
+                    repeated += [f"{f.name}:{node.lineno} {k!r}" for k in sorted(set(keys), key=str) if keys.count(k) > 1]
+        self.assertEqual(repeated, [])
+        with self.assertRaisesRegex(KeyError, "registered twice"):
+            MODULES["model"] = MODULES["model"]
         self.assertIn("ipc2152", MODULES["calculators"][1], "track width and via current calculators need IPC-2152")
 
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):

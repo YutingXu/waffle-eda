@@ -22,13 +22,12 @@ import re
 from board_runner import MODULES, APP
 
 # ---------------------------------------------------------------- engine modules
-# Registered here (not in board_runner.py) because only these commands need them. Register each
-# name once: setdefault ignores a second entry and the dependencies it lists (#218, #239).
+# Registered here (not in board_runner.py) because only these commands need them.
 def _mod(name, *deps, optional=True):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
 
-for _name, _spec in {
+MODULES.update({
     "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
     "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
@@ -58,8 +57,7 @@ for _name, _spec in {
     "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
-}.items():
-    MODULES.setdefault(_name, _spec)
+})
 
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731

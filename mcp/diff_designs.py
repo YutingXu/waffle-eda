@@ -19,7 +19,7 @@ from board_runner import MODULES, HERE
 from folder_design import FolderProject
 from folder_files import FolderFiles, is_folder_selection
 
-MODULES.setdefault("diff-runner", (HERE / "diff-runner.js", ("diff",), False))
+MODULES["diff-runner"] = (HERE / "diff-runner.js", ("diff",), False)
 
 EMPTY = b'{"format":"atrium","version":1,"name":"(none)","library":[],"documents":[]}'
 REF = re.compile(r"(?!-)[A-Za-z0-9._/@{}~^+-]{1,200}\Z")
