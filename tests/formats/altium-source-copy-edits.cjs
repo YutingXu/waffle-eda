@@ -574,6 +574,8 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
     const rJ = readSch(out.name, out.bytes).documents[0].items.filter(i => i.kind === "junction" && close(i.x, 25) && close(i.y, -20));
     assert.equal(rJ.length, 1, "the copy has the junction");
+    dot.auto = "yes";
+    assert.throws(() => WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj}), /cannot be written/, "auto is true or absent");
     console.log("PASS SchDoc appended automatic junction");
   }
 }

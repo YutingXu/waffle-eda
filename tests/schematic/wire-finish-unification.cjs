@@ -326,6 +326,10 @@ function rAt(p, x, y, angle = 0) {
   for (const m of members) p.documents.push(M.document(M.parse(read(m.path)), {name: m.name}));
   A.validate(p);
   const sch = p.documents[0], id = n => "01900000-0000-7000-8000-0000000002" + n;
+  for (const bad of ["yes", false, 1]) {
+    const q = structuredClone(p); q.documents[0].items.find(i => i.id === id(12)).auto = bad;
+    assert.throws(() => A.validate(q), undefined, "auto is true or absent, not " + JSON.stringify(bad));
+  }
   assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => [j.id, j.auto]), [[id(12), true], [id(14), undefined]]);
   SA.deleteItems(p, {document: sch.id, ids: [id(11)]});
   assert.deepEqual(sch.items.filter(i => i.kind === "junction").map(j => j.id), [id(14)],
@@ -345,11 +349,13 @@ function rAt(p, x, y, angle = 0) {
   const R = WaffleCollabCRDT, a = R.create({replica: "a", project: makeSheet("Empty").p}), b = R.create({replica: "b", project: makeSheet("Empty").p});
   b.receive(JSON.parse(JSON.stringify(a.commit(JSON.parse(JSON.stringify(p))))));
   assert.equal(b.project().documents[0].items.find(i => i.id === dot.id)?.auto, true, "a collaboration record carries the auto mark");
-  // A pasted copy of the T keeps the mark, so deleting its stem prunes the pasted junction.
+  // A pasted copy of the T keeps the mark (the paste finishes as the editor's does), so deleting its stem
+  // prunes the pasted junction.
   const clip = WaffleEditSelection.capture(sch, defs, new Set([h.id, v.id, dot.id]), false, null, p);
-  const pasted = new Set(WaffleEditSelection.prepare(p, sch, clip, defs).commit([20.32, 0]));
+  const ids = WaffleEditSelection.prepare(p, sch, clip, defs).commit([20.32, 0]), pasted = new Set(ids);
+  WafflePastePlan.finish(sch, {defs: () => defs}, ids);
   const copy = sch.items.find(i => pasted.has(i.id) && i.kind === "junction");
-  assert.equal(copy?.auto, true, "a pasted auto junction stays auto");
+  assert.equal(copy?.auto, true, "a pasted auto junction with its wires stays auto");
   const stem = sch.items.find(i => pasted.has(i.id) && i.kind === "wire" && i.points[0][0] === i.points.at(-1)[0]);
   SA.deleteItems(p, {document: sch.id, ids: [stem.id]});
   assert.ok(!sch.items.includes(copy), "deleting the pasted T wire prunes the pasted junction");
@@ -359,6 +365,88 @@ function rAt(p, x, y, angle = 0) {
   assert.deepEqual([made.length, made[0] === dot, dot.auto, sch.items.filter(i => i.kind === "junction" && A.same([i.x, i.y], [5.08, 0])).length], [1, true, undefined, 1]);
   SA.deleteItems(p, {document: sch.id, ids: [v.id]});
   assert.ok(sch.items.includes(dot), "the junction made manual stays when its T wire goes");
+}
+{
+  // A junction the user's edit moved or pasted where the rule places none (a bare crossing) is their choice:
+  // it becomes manual, so a later edit of a crossing wire does not prune it and split the net. One moved
+  // or pasted with its wires, where the rule holds, stays automatic.
+  const g = 2.54, ES = WaffleEditSelection;
+  const sheet = () => {
+    const s = makeSheet("Chosen", [wire([0, 0], [4 * g, 0]), wire([2 * g, 0], [2 * g, 2 * g]), wire([8 * g, 0], [12 * g, 0]), wire([10 * g, -2 * g], [10 * g, 2 * g])]);
+    WE.finish(s.sch, s.defs, s.sch.items.slice(0, 2));
+    const [bar, stem, H, V] = s.sch.items, dot = s.sch.items.find(i => i.kind === "junction");
+    assert.equal(dot?.auto, true);
+    return {...s, bar, stem, H, V, dot, joined: () => { const n = A.connectivity(s.sch, s.defs).byWire; return n.get(H.id) === n.get(V.id); }};
+  };
+  // The editor's move: snapshot, translate (with what is attached), finish.
+  const move = (s, objects, dx, dy) => {
+    const t = ES.translation(s.sch, s.defs, objects), before = WE.wireSnapshot(s.sch, s.defs, t.affected);
+    t.apply(dx, dy); t.finish();
+    return WE.finish(s.sch, s.defs, t.affected, {allowSplit: objects.length === 1, beforePolys: before});
+  };
+  const stretch = (s, w, points) => { const before = WE.wireSnapshot(s.sch, s.defs, [w]); w.points = points; WE.finish(s.sch, s.defs, [w], {beforePolys: before}); };
+  {
+    const s = sheet();
+    assert.equal(s.joined(), false, "the crossing is bare");
+    assert.ok(move(s, [s.dot], 8 * g, 0).includes(s.dot), "finish reports the junction it marked");
+    assert.deepEqual([s.dot.x, s.dot.y, s.dot.auto, s.joined()], [10 * g, 0, undefined, true], "a dot moved onto a bare crossing is manual and joins it");
+    stretch(s, s.V, [[10 * g, -2 * g], [10 * g, 3 * g]]);
+    assert.ok(s.sch.items.includes(s.dot) && s.joined(), "stretching a crossing wire keeps the moved dot and the net");
+  }
+  {
+    const s = sheet(), clip = ES.capture(s.sch, s.defs, new Set([s.dot.id]), false, null, s.p);
+    const ids = ES.prepare(s.p, s.sch, clip, s.defs).commit([10 * g, 0]);
+    WafflePastePlan.finish(s.sch, {defs: () => s.defs}, ids);
+    const copy = s.sch.items.find(i => i.id === ids[0]);
+    assert.deepEqual([copy.kind, copy.x, copy.y, copy.auto, s.joined()], ["junction", 10 * g, 0, undefined, true], "a dot pasted onto a bare crossing is manual");
+    stretch(s, s.H, [[7 * g, 0], [12 * g, 0]]);
+    assert.ok(s.sch.items.includes(copy) && s.joined(), "stretching a crossing wire keeps the pasted dot and the net");
+    assert.equal(s.dot.auto, true, "the T's own dot is untouched");
+  }
+  {
+    const s = sheet();
+    move(s, [s.bar, s.stem, s.dot], 0, 4 * g);
+    assert.deepEqual([s.dot.y, s.dot.auto], [4 * g, true], "a dot moved with its wires stays automatic");
+    SA.deleteItems(s.p, {document: s.sch.id, ids: [s.stem.id]});
+    assert.ok(!s.sch.items.includes(s.dot), "so deleting the moved T's stem prunes it");
+  }
+  {
+    const s = sheet(), made = WE.place(s.sch, "junction", [9 * g, 0], .2).apply()[0];
+    assert.equal(made.auto, undefined);
+    move(s, [made], g, 0);
+    A.takeItems(s.sch, new Set([s.dot.id]));
+    assert.deepEqual([made.x, made.auto], [10 * g, undefined], "a manual dot moved onto a bare crossing stays manual");
+    move(s, [made], -8 * g, 0);
+    assert.deepEqual([A.same([made.x, made.y], [2 * g, 0]), made.auto], [true, true], "moved onto a T it becomes automatic");
+  }
+}
+{
+  // An edit dots only the junctions its wires take part in: a T elsewhere that has no dot (as imported)
+  // gets none from a wire that only overlaps one of its arms.
+  const g = 2.54, X = wire([0, 0], [2 * g, 0]), Y = wire([2 * g, -2 * g], [2 * g, 2 * g]), W = wire([g, 0], [4 * g, 0]);
+  const {sch, defs} = makeSheet("OnlyTouched", [X, Y, W]);
+  assert.deepEqual(WE.finish(sch, defs, [W]), [], "finishing W places no dot on the T of X and Y");
+  assert.equal(WE.finish(sch, defs, [X]).length, 1, "finishing X does");
+}
+{
+  // The rule's threshold: a dot stays only where three directions meet; each of these leaves two.
+  for (const [name, wires, gone] of [
+    ["T split into 3 wires, delete stem", [wire([0, 0], [5.08, 0]), wire([5.08, 0], [10.16, 0]), wire([5.08, 0], [5.08, 5.08])], 2],
+    ["T with a bend at the dot, delete stem", [wire([0, 0], [5.08, 0], [5.08, -5.08]), wire([5.08, 0], [10.16, 0])], 1],
+    ["end-to-end collinear wires and a stem, delete stem", [wire([0, 0], [5.08, 0]), wire([5.08, 0], [10.16, 0]), wire([5.08, 0], [5.08, 5.08])], 2]
+  ]) {
+    const {p, sch} = makeSheet("Threshold", wires);
+    WE.autoJunctions(sch);
+    assert.equal(sch.items.filter(i => i.kind === "junction").length, 1, name + ": the dot is placed");
+    SA.deleteItems(p, {document: sch.id, ids: [wires[gone].id]});
+    assert.equal(sch.items.filter(i => i.kind === "junction").length, 0, name + ": the dot goes");
+  }
+}
+{
+  // wireSnapshot records a junction's point and the wires that end there, so finish prunes along them.
+  const w1 = wire([0, 0], [5.08, 0]), w2 = wire([5.08, 0], [5.08, 5.08]), w3 = wire([0, 2.54], [5.08, 2.54]), dot = {id: A.id(), kind: "junction", x: 5.08, y: 0};
+  const {sch, defs} = makeSheet("Snap", [w1, w2, w3, dot]);
+  assert.deepEqual(WE.wireSnapshot(sch, defs, [dot]), [[[5.08, 0], [5.08, 0]], w1.points, w2.points]);
 }
 {
   // Placing and pruning are one rule (needsJunction): a wire ending on a pin that a through-wire crosses

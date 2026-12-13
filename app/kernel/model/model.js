@@ -1916,6 +1916,7 @@ globalThis.Waffle = (() => {
         if(i.width!=null&&(!xy(i.width)||i.width<0))invalid();
         if(i.kind==="part"&&(i.footprintName!=null&&!str(i.footprintName)||!geometries(defs.get(i.def),d.kind,i)||!str(i.ref)||!str(i.value)))invalid();
         if((i.kind==="label"||i.kind==="netlabel")&&!str(i.text))invalid();
+        if(i.kind==="junction"&&i.auto!==undefined&&i.auto!==true)invalid();
         if(i.autoName!==undefined){
           if(d.kind==="schematic"&&i.kind==="netlabel"){
             const a=i.autoName;
