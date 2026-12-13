@@ -267,7 +267,7 @@
     }finally{restoringSession=false;syncActiveEntry();}
     importSessionChanged();
     notifyGitBindingChanged(false);
-    globalThis.WaffleExtensions?.notify("documentChanged");
+    changed({switched:true});
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
   }
   async function activateProject(target,o={}){
@@ -609,10 +609,14 @@
     refreshDefs(false,source!=="pours");followAsked=markAsked=true;
     const markDirty=!derived||wasDirty;
     if(markDirty||persistDerived)autosaveAsked=true;
-    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source,touched});
+    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();changed({source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
+  // The one "change" the modules hear: after an edit (applyChange), and once after every project switch, also one
+  // that edits nothing (a workspace tab, a clean folder: switched), so a module that refreshes on "change" follows
+  // the switch. A module that keeps each project's state warm across switches skips a switched one (palette.js).
+  function changed(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
   const snapshot=()=>{followJournal();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture()};
@@ -1843,7 +1847,7 @@
     }
   }
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
-  // document views stay (doc-views.js). clean: a folder's saved project, shown without a change. quiet: a project
+  // document views stay (doc-views.js). clean: a folder's saved project, shown without an edit. quiet: a project
   // that opens without unsaved changes (the Starter, a copy opened clean), announced as a derived change.
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,nextStarter=false}={}){
     const oldProject=project, replacement=p!==project;
@@ -1856,10 +1860,8 @@
     if(clean||quiet)dirtyState(false,starter);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
-    if(clean){
-      revision++;refreshDefs(true);refresh();
-      globalThis.WaffleExtensions?.notify("documentChanged");
-    }else change({derived:quiet});
+    if(clean){revision++;refreshDefs(true);refresh();changed({switched:true});}
+    else change({derived:quiet});
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     if(!deferFit)fit();
   }

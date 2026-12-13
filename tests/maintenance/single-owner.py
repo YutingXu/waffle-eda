@@ -429,6 +429,16 @@ ADAPTERS["ES04"] = {
     **adapter_sites("WaffleEditSummary", OWN_JOURNAL, "app/kernel/model/signals.js"),
 }
 
+# The modules hear "change" from one place, the editor's changed(): after an edit (applyChange) and once after
+# every project switch, also one that edits nothing (a workspace tab: restoreProjectEntry; a clean folder:
+# showProject). A switch that emits only "replace" leaves the modules that refresh on "change" on the old
+# project (#378). The switch paths have nothing to retire, only the call to keep.
+EDITOR = "app/shell/workbench/editor.js"
+ADAPTERS["ED05"] = adapter_sites("changed(", r'\bnavEmit\(\s*"change"|\bnotify\(\s*"documentChanged"', EDITOR)
+ADAPTER_OWNERS["ED05", EDITOR] = ("changed",)
+ADAPTERS["ED06"] = adapter_sites("changed(", r"(?!)", EDITOR)
+ADAPTER_SCOPES["ED06", EDITOR] = ("applyChange", "restoreProjectEntry", "showProject")
+
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
 # Codex enables each row or exact path in the integration commit that retires its copies.
 # Review settings here only. The migration worktree cannot grant itself an exception.
@@ -930,6 +940,8 @@ def controls():
          'command(view, "Fit Document", "0", "fit")'),
         ("ED04", "app/shell/workbench/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
          "for (const v of owned) { if (v.points) v.item.points = v.points.map(move); else v.item.x = v.x + dx; }"),
+        ("ED05", EDITOR, 'function changed(d){G.WaffleExtensions?.notify("documentChanged");navEmit("change",d);} function applyChange(o){changed(o);}',
+         'function restoreProjectEntry(e){navEmit("replace");G.WaffleExtensions?.notify("documentChanged");}'),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
@@ -966,6 +978,10 @@ def controls():
     for row, path, delegate, restored in behavior:
         if list(finds(row, path, delegate)) or not list(finds(row, path, delegate + "\n" + restored)):
             raise SystemExit(f"single-owner {row} behavior control failed: {path}")
+    switch = 'function applyChange(o){changed(o);} function restoreProjectEntry(e){navEmit("replace");changed({});} '
+    shown = 'function showProject(p){navEmit("replace");if(clean)changed({});else change();}'
+    if list(finds("ED06", EDITOR, switch + shown)) or not list(finds("ED06", EDITOR, switch + shown.replace("changed({})", "refresh()"))):
+        raise SystemExit("single-owner ED06 project switch control failed")
     preview = "function generate() { return captureRun(p, o, settings, s => s.run(set)); }"
     package = "function release() { return captureRun(p, o, settings, s => s.run(set)); }"
     restored = preview.replace("return", "J().settle?.(p, set, o); return")

@@ -204,6 +204,7 @@ case $step in
     run "Foreign import recovery in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-foreign-drafts.js
     run "Leave-project prompts, cancels and recovery copy in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-leave-project.js
     run "Clean opens stay saved; derived folder changes are saved, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-clean-open.js
+    run "Project switches tell change-only views, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-switch.js
     run "Multi-project window support in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-multi-project.js
     run "A closed project is released in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-close-releases-project.js
     run "Remembered foreign export targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-export-target.cjs

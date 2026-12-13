@@ -1788,9 +1788,11 @@ globalThis.WaffleConstraints = (() => {
     };
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !hasEditor()) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools
+    // Its board gone (deleted, or another project in front): the dialog closes with it.
     let rt = 0;
-    const off = [host?.on?.("change", () => { clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
-      host?.on?.("document", () => { if (boardId && host.currentId?.() !== boardId && !project().documents.some(x => x.id === boardId)) d.close(); })];
+    const gone = () => boardId && !project().documents.some(x => x.id === boardId);
+    const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
+      host?.on?.("document", () => { if (boardId && host.currentId?.() !== boardId && gone()) d.close(); })];
     document.body.append(d);
     openDialog = d;
     globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
