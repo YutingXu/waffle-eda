@@ -364,4 +364,23 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert(fp.shapes.some(s=>s.cutout));fp.shapes=fp.shapes.filter(s=>!s.cutout);
   assert(JSON.stringify(withGuide)===JSON.stringify(pdf()),"adding an editor cutout leaves printed assembly strokes identical");
 }
+// A polygon pour reads its vertices and arcs as the board outline does: the same points and exact
+// shape, and an arc whose ends miss its vertices is the straight edge the outline reads.
+{
+  const rec=(cx=1000)=>({POLYGONTYPE:"Polygon",LAYER:"TOP",NET:"0",VX0:"0mil",VY0:"0mil",KIND0:"0",
+    VX1:"1000mil",VY1:"0mil",KIND1:"1",CX1:cx+"mil",CY1:"500mil",SA1:"270",EA1:"90",R1:"500mil",VX2:"1000mil",VY2:"1000mil",KIND2:"0",VX3:"0mil",VY3:"1000mil",KIND3:"0"});
+  for(const [cx,arcs] of [[1000,1],[1002,0]]){
+    const q=WafflePCB.polygon(rec(cx),{toLayer:l=>l==="TOP"?"Top":l}),edge=WafflePCB.outline(rec(cx),false,true);
+    assert.deepEqual(q.points,edge.points,"the pour's points are the outline's (centre at "+cx+" mil)");
+    assert.equal((q.regionShape?.contour||[]).filter(g=>g.kind==="arc").length,arcs);
+    assert.equal(q.minPrimLength,undefined,"an absent length sets nothing");
+  }
+  // Altium ends a pour with a copy of its first vertex, sometimes flagged as an arc about an unrelated
+  // centre (antmicro-usp PCB.PcbDoc, AntmicroLogo). It is the same closed pour, with no loop out to that centre.
+  const open=WafflePCB.polygon(rec(),{toLayer:()=>"Top"});
+  for(const end of [{KIND4:"0"},{KIND4:"1",CX4:"200mil",CY4:"100mil",SA4:"63",EA4:"0",R4:"500mil"}]){
+    const closed=WafflePCB.polygon({...rec(),VX4:"0mil",VY4:"0mil",...end},{toLayer:()=>"Top"});
+    assert.deepEqual([closed.points,closed.regionShape.contour],[open.points,open.regionShape.contour],"closing vertex "+JSON.stringify(end));
+  }
+}
 console.log("PASS binary and ASCII regions, source twins, curved manufacturing artwork, scoped keepouts and footprint polygon cutouts.");

@@ -626,32 +626,15 @@ globalThis.WafflePCB = (() => {
   // the rules (Clearance, Polygon Connect Style), so they are left unset.
   /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean}} [options] */
   function polygon(p,{toLayer,netName,planes,binary=false}={}){
-    const length=s=>{
-      if(s===undefined||s==="")return NaN;
-      const m=/^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um)?\s*$/i.exec(String(s));
-      return m?+m[1]*({mm:1,um:.001,in:25.4,inch:25.4,mil:.0254})[(m[2]||"mil").toLowerCase()]:NaN;
-    };
-    const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase(),pts=[];
-    let curved=false;
+    // An optional length: NaN when absent or unreadable.
+    const length=s=>{try{return s===undefined||s===""?NaN:mm(s);}catch{return NaN;}};
+    const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase();
     const plane=type==="split plane"?planes?.[String(p.LAYER).toUpperCase()]:null;
     if(type!=="polygon"&&!plane)return null;
-    for(let i=0;p["VX"+i]!=null&&p["VY"+i]!=null;i++){
-      const a=[length(p["VX"+i]),-length(p["VY"+i])];pts.push(a);
-      // Arc segment, as pcb-import reads the board outline: Altium sweeps
-      // counter-clockwise (y up) from SA to EA; orient it from a to the next vertex.
-      if(Number(p["KIND"+i])===1&&p["CX"+i]!=null){
-        curved=true;
-        const cx=length(p["CX"+i]),cy=-length(p["CY"+i]),r=Math.hypot(a[0]-cx,a[1]-cy),sa=+p["SA"+i],ea=+p["EA"+i];
-        if(!ok(sa+ea+r)||!r)continue;
-        const edge={kind:"arc",center:[cx,cy],radius:r,start:sa,sweep:sweep(sa,ea)};
-        const arc=WaffleGeometryCurves.project([edge],.005,{minSegments:2,maxSegments:360,maxStep:5});
-        const u=arc[0],v=arc.at(-1);
-        if(Math.hypot(u[0]-a[0],u[1]-a[1])>Math.hypot(v[0]-a[0],v[1]-a[1]))arc.reverse();
-        pts.push(...arc.slice(1,-1));
-      }
-    }
-    const points=pts.filter(q=>q.every(ok));
-    if(points.length>2&&Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<1e-9)points.pop();
+    // The vertices and arcs as the board outline reads them (one parse, one flattening, one arc rule).
+    let o;
+    try{o=outline(p,false,true);}catch{return null;}
+    const points=o.points;
     const layer=plane||(toLayer?toLayer(p.LAYER):p.LAYER);
     if(points.length<3||!/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(layer||""))return null;
     const raw=String(p.NAME||""),coded=/^\d{1,5}(?:,\d{1,5})*$/.test(raw)&&(raw.includes(",")||p.INDEXFORSAVE!=null);
@@ -663,14 +646,9 @@ globalThis.WafflePCB = (() => {
     // the precise choice while the corresponding editable setting is intact.
     if(p.POUROVER!=null&&/^[012]$/.test(p.POUROVERSTYLE||""))
       fields.sourcePourOver={style:Number(p.POUROVERSTYLE),sameNet:fields.pourOverSameNet};
-    if(curved){
-      const shape=outline(p).shape;
-      if(shape){
-        const last=shape.contour.at(-1);
-        if(last.kind==="line"&&last.a[0]===last.b[0]&&last.a[1]===last.b[1])shape.contour.pop();
-        if(globalThis.WaffleBoardShape)shape.sig=WaffleBoardShape.signature(points);
-        fields.regionShape=shape;
-      }
+    if(o.shape){
+      if(globalThis.WaffleBoardShape)o.shape.sig=WaffleBoardShape.signature(points);
+      fields.regionShape=o.shape;
     }
     if(plane){
       if(!fields.net||yes(p.KEEPOUT))return null;
