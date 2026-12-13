@@ -579,6 +579,35 @@ test("auto-tune keeps differential pairs coupled and removes their skew", () => 
   }
 });
 
+test("tuning honours keep-out restrictions like the router: only keep-outs that restrict tracks stop meanders", () => {
+  // Keep-outs fill the space beside the tuned copper. Restricted to vias they let the meanders through
+  // (Altium: an object-specific keep-out blocks only the objects it names); restricted to tracks or
+  // to all objects they stop them.
+  const fence = (restrict, y0, y1) => ({id: id(), kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0,
+    points: [[-3, y0], [33, y0], [33, y1], [-3, y1]], ...(restrict == null ? {} : {keepoutRestrictions: restrict})});
+  const B = A.keepoutBits;
+  for (const [label, restrict, tunes] of [["vias only", B.via, true], ["tracks", B.track, false], ["all objects", null, false]]) {
+    const single = board([part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 30, 0, {"1": "S"}), track("S", "Top", [[0, 0], [30, 0]]),
+      part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 36, 20, {"1": "REF"}), track("REF", "Top", [[0, 20], [36, 20]]),
+      fence(restrict, .2, 8), fence(restrict, -8, -.2)]);
+    single.lengthTuning = {version: 1, groups: [{name: "G", members: ["S", "REF"], tolerance: .1}], targets: {}};
+    const r = L.autoTune(single, defs, {style: "mitered", amplitude: 1.5, maxAmplitude: 3, gap: .3});
+    L.applyPlan(single, r.plan);
+    const s = L.evaluate(single, defs)[0].members.find(m => m.name === "S");
+    assert.equal(s.status === "pass", tunes, label + ": single net " + JSON.stringify([s.length, s.status, r.failed]));
+    const d = .35, pair = board([part("TX", "pad1", 0, 0, {"1": "L_P"}), part("RX", "pad1", 30, 0, {"1": "L_P"}), part("TXN", "pad1", 0, d, {"1": "L_N"}), part("RXN", "pad1", 30, d, {"1": "L_N"}),
+      track("L_P", "Top", [[0, 0], [30, 0]]), track("L_N", "Top", [[0, d], [30, d]]),
+      part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 36, 20, {"1": "REF"}), track("REF", "Top", [[0, 20], [36, 20]]),
+      fence(restrict, d + .2, 8), fence(restrict, -8, -.2)]);
+    pair.lengthTuning = {version: 1, groups: [{name: "G", members: ["L_P", "L_N", "REF"], tolerance: .1, pairTolerance: .02}], targets: {}};
+    const rp = L.autoTune(pair, defs, {style: "mitered", amplitude: 1.5, maxAmplitude: 3, gap: .3});
+    L.applyPlan(pair, rp.plan);
+    const g = L.evaluate(pair, defs)[0];
+    assert.equal(g.pairs.length, 1, "the pair is detected");
+    assert.equal(g.members.filter(m => m.name !== "REF").every(m => m.status === "pass"), tunes, label + ": pair " + JSON.stringify(g.members.map(m => [m.name, m.length, m.status])));
+  }
+});
+
 test("sawtooth rounding: 0–50 % in 5 % steps, still reaches the target", () => {
   assert.equal(L.roundingOf(23), 25); assert.equal(L.roundingOf(70), 50); assert.equal(L.roundingOf(-3), 0);
   const seg = {a: [0, 0], b: [20, 0], width: .2};
