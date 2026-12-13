@@ -88,6 +88,35 @@ p.library.push(real);
   console.log("PASS mapping by function: units in order, inferred tags, coverage of connected pins, candidates ranked");
 }
 {
+  // A library of 600 op-amps ahead of the placeholder: each call mapped every one after finding the placeholder
+  // in the library again (361,802 visits here), and inferred every pin's function again on every call.
+  const many = [];
+  for (let k = 0; k < 600; k++) { const d = clone(real); d.id = "amp" + k; d.name = "AMP" + k; if (k % 3) d.symbol.pins[k % 8].name = "NC"; many.push(d); }
+  const big = {...p, library: [...many, ...p.library]}, find = big.library.find;
+  let visits = 0, inferred = 0;
+  big.library.find = function (fn, self) { return find.call(this, (d, i, a) => (visits++, fn.call(self, d, i, a))); };
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function (...a) { inferred++; return normalize.apply(this, a); };
+  const names = list => list.map(c => c.def_id + ":" + c.score);
+  let version = 1, unrecorded = false;
+  try {
+    const plain = names(PH.candidates(big, ua, {sources: false, complete: false}));
+    globalThis.WaffleUndoStore = {libraryVersion: () => version, unrecorded: () => unrecorded};
+    visits = 0; inferred = 0;
+    assert.deepEqual(names(PH.candidates(big, ua, {sources: false, complete: false})), plain, "the same ranking");
+    assert.ok(visits <= big.library.length, visits + " library visits for " + big.library.length + " definitions");
+    inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.equal(inferred, 0, "the pins' functions are kept while the library is unchanged");
+    // A library edit: the next call reads the pins again.
+    many[0].symbol.pins[0].name = "NC"; version++;
+    const edited = names(PH.candidates(big, ua, {sources: false, complete: false}));
+    assert.ok(inferred > 0 && !edited.includes(plain.find(x => x.startsWith("amp0:"))), "an edited definition is mapped again");
+    unrecorded = true; inferred = 0; PH.candidates(big, ua, {sources: false, complete: false}); const live = inferred;
+    inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.ok(live > 0 && inferred === live, "nothing is kept while an edit is unrecorded");
+  } finally { delete globalThis.WaffleUndoStore; String.prototype.normalize = normalize; }
+}
+{
   const nets = () => { const c = A.connectivity(sch, new Map(p.library.map(d => [d.id, d]))).byPin; return [ua, ub].map(i => [...c].filter(([k]) => k.startsWith(i.id + "/")).map(([k, v]) => k.slice(i.id.length + 1) + "=" + v).sort()); };
   const before = nets(), snapshot = clone(p);
   const r = PH.resolve(p, ua, "opa2333");
