@@ -223,6 +223,10 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
     assert.equal(C.first("width",at("u"+i,"A","Top",.4)),null,"a wide track of the same net and layer");
   }
   assert.equal(calls(),40,"a scope that reads a track's width is asked for each track");
+  // Scopes that read nothing (All) are not keyed: a key would cost more than the matcher it saves.
+  C=R.kit.compile(R.migrate(base),{doc:board([])});calls=counted(C);
+  for(let i=0;i<50;i++){assert.equal(C.first("width",at("t"+i,"A")).name,"Width");assert.equal(C.clearanceRule(at("a"+i,"A"),at("b"+i,"B")).name,"Clearance");}
+  assert.equal(calls(),150,"All scopes are asked each time, as without the cache");
   // Subjects that share a key but differ in what an uncached scope reads: each is answered for itself.
   const lib=new Map([["res",{id:"res",kind:"part",name:"R",generic:{family:"resistor"},footprint:{pads:[]}}],["ic",{id:"ic",kind:"part",name:"IC",footprint:{pads:[]}}]]);
   for(const [source,yes,no] of [
