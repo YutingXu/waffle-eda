@@ -1720,7 +1720,7 @@ void main(){
     st.canvas.style.display = "none";
     I.canvas.style.position = st.position;
     releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
-    st.exact = null;
+    st.exact = st.overlayV = st.ovAt = null;
     st.shown = false;
   }
   function destroy(I) {
