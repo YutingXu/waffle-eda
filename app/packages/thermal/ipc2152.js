@@ -210,9 +210,12 @@ globalThis.WaffleIPC2152 = (() => {
   // ---------------------------------------------------------------- PDN currents
   // Per-object currents from the PDN Analyzer setups saved with the board (doc.pdn): tracks
   // (max |I| over their pieces; wide tracks on the grid: J·w·t sampled along the centreline) and
-  // vias (barrel current). Cached per board, keyed on the solver jobs themselves (WafflePDN.job:
-  // every input of the solve and of the per-object mapping below), so no board edit can leave a
-  // stale entry. Two independent 32-bit hashes make a 64-bit key.
+  // vias (barrel current). Cached per board. With the undo journal's committed versions of the
+  // board and of all it reads (other documents, project, library), the key is those versions with
+  // the items array and defs, and a hit builds nothing. Without them (an edit pending, a drag, a
+  // board outside the journal's project), the key is the solver jobs themselves (WafflePDN.job:
+  // every input of the solve and of the per-object mapping below), hashed by two independent 32-bit
+  // hashes into a 64-bit key. Either way no board edit can leave a stale entry.
   const pdnCache = new WeakMap();
   function fingerprint(jobs) {
     const s = JSON.stringify(jobs, (k, v) => ArrayBuffer.isView(v) ? Array.from(v) : v);
@@ -220,23 +223,35 @@ globalThis.WaffleIPC2152 = (() => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
     return (a >>> 0) + ":" + (b >>> 0) + ":" + s.length;
   }
+  function journalStamp(doc) {
+    const host = globalThis.WaffleNavHost;
+    if (host?.doc?.() === doc && host.drag?.()?.before) return null;
+    const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, undefined, true);
+    return v ? Object.values(v).join("/") : null;
+  }
   function pdnCurrents(doc, defs, opts = {}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], ran: false};
     if (!P) { out.notes.push("PDN currents need the PDN Analyzer module (pdn.js)."); return out; }
+    const stamp = journalStamp(doc), hit = !opts.fresh && pdnCache.get(doc);
+    if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     const jobs = setup.map(n => { const j = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } }; return [j("supply"), n.returnNet ? j("return") : null]; });
-    const fp = fingerprint([saved, jobs]), hit = pdnCache.get(doc);
-    if (hit && hit.fp === fp && !opts.fresh) return hit.out;
-    if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN Analyzer…), so there are no analysed currents."); pdnCache.set(doc, {fp, out}); return out; }
+    const fp = stamp ? null : fingerprint([saved, jobs]);
+    if (fp && hit?.fp === fp) return hit.out;
+    const entry = {stamp, items: doc.items, defs, fp, out};
+    if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN Analyzer…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
     const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
-    for (const n of setup) {
-      let r;
-      try { r = P.analyze(doc, defs, n, saved); } catch (e) { out.notes.push("PDN " + n.net + ": " + e.message); continue; }
+    // The jobs built for the key are the ones solved (as WafflePDN.analyze does): a supply job that
+    // fails is a note, a return job that fails is skipped. A job that could not be built is its error.
+    const solve = j => { if (typeof j === "string") return j; try { return Object.assign(P.core.solve(j), {meta: j.meta}); } catch (e) { return e.message; } };
+    for (const [ni, n] of setup.entries()) {
+      const supply = solve(jobs[ni][0]);
+      if (typeof supply === "string") { out.notes.push("PDN " + n.net + ": " + supply); continue; }
       out.ran = true;
-      for (const res of [r.supply, r.ret]) {
-        if (!res) continue;
+      for (const res of [supply, jobs[ni][1] && solve(jobs[ni][1])]) {
+        if (!res || typeof res === "string") continue;
         const m = res.meta, ids = m.ids, ch = res.chain;
         out.nets.add(m.net);
         for (let k = 0; k < ch.n; k++) {
@@ -269,7 +284,7 @@ globalThis.WaffleIPC2152 = (() => {
         res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net}); });
       }
     }
-    pdnCache.set(doc, {fp, out});
+    pdnCache.set(doc, entry);
     return out;
   }
 
