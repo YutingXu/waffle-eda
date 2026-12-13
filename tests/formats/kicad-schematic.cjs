@@ -217,12 +217,31 @@ try{
       const back=WaffleKiCadImport.readSheet(out.name,out.content);
       assert.deepEqual(M.nets(back,back.documents[0]),M.nets(u.project,u.doc),"the masked unit's pins stay out of the re-imported nets");
       // With the masked unit on a sheet of its own, each sheet's file still agrees on U1.
-      const split=M.maskedUnits(true);
+      const split=M.maskedUnits({split:true});
       for(const sheet of split.project.documents.filter(d=>d.kind==="schematic")){
         const r=parse(K.exportSheet(split.project,sheet).content),u1=children(r,"symbol").find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
         const def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===child(u1,"lib_id")[1]);
         assert.deepEqual([child(u1,"in_bom")[1],JSON.stringify(def).match(/\["number","[^"]*"/g)?.map(x=>x.split('"')[3]).sort()],["yes",["1","2"]],sheet.name+": U1 as on the other sheet");
       }
+      // The pins each unit of a library symbol has, by unit (KiCad names a unit's symbol <name>_<unit>_<style>).
+      const byUnit=lib=>Object.fromEntries(children(lib,"symbol").map(u=>[u[1].split("_").at(-2),children(u,"pin").map(n=>child(n,"number")[1]).sort()]).filter(([,p])=>p.length));
+      // Hidden power pins every unit shares stay connected through the live unit, and the masked unit has no pin
+      // at all, so KiCad compiles one U1 from one library symbol, with pins 1, 2, 5 and 6, whichever unit is masked.
+      for(const masked of ["u1b","u1a"]){
+        const sh=M.maskedUnits({shared:true}),sheet=sh.doc;
+        if(masked==="u1a"){const box=sheet.items.find(i=>i.id==="m"),a=sheet.items.find(i=>i.id==="u1a"),b=sheet.items.find(i=>i.id==="u1b");box.y+=a.y-b.y;}
+        const r=parse(K.exportSheet(sh.project,sheet).content),u1=children(r,"symbol").filter(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
+        const libs=[...new Set(u1.map(i=>child(i,"lib_id")[1]))],def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===libs[0]);
+        assert.deepEqual([libs.length,byUnit(def)],[1,masked==="u1b"?{1:["1","2","5","6"]}:{2:["3","4","5","6"]}],masked+" masked: one symbol, the shared pins on the live unit");
+        const back=WaffleKiCadImport.readSheet("Shared.kicad_sch",K.exportSheet(sh.project,sheet).content);
+        assert.deepEqual(M.nets(back,back.documents[0]),M.nets(sh.project,sheet),masked+" masked: KiCad's nets are Waffle's");
+      }
+      // An unannotated U? is a part of its own: masking one leaves the other's pins as they are.
+      const loose=M.maskedUnits();
+      for(const i of loose.doc.items)if(i.ref==="U1")i.ref="U?";
+      const lr=parse(K.exportSheet(loose.project,loose.doc).content),lu=children(lr,"symbol").filter(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&/^U/.test(v)));
+      const pinsOf=i=>byUnit(children(child(lr,"lib_symbols"),"symbol").find(d=>d[1]===child(i,"lib_id")[1]));
+      assert.deepEqual(lu.map(i=>[child(i,"unit")[1],pinsOf(i),child(i,"in_bom")[1]]),[["1",{1:["1","2"],2:["3","4"]},"yes"],["2",{},"no"]],"U? units are parts of their own");
     }
   }
   {

@@ -771,7 +771,8 @@ globalThis.WaffleEagleExport = (() => {
         part.name !== item.ref ? "The reference was assigned a unique EAGLE name." :
         item.alt ? "The placed alternate symbol was written as a separate EAGLE device." :
         passive.size ? POWER_PIN_REASON : undefined;
-      const approximation = [masked?.reason,written].filter(Boolean).join(" ") || undefined;
+      const offBoard = masked && masks.get(doc).offBoard(item) ? "It stays on the BOM and board: this writer has no way to leave it out." : "";
+      const approximation = [masked?.reason,offBoard,written].filter(Boolean).join(" ") || undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
     }
     const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),

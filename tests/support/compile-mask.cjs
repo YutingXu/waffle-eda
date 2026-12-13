@@ -5,7 +5,8 @@
 // port at q, the stub from q with a NET_A label at its end, a junction on the stub and a No ERC marker on
 // R3.2, a NET_A off-sheet connector at q and a bus with a bus entry. Waffle compiles none of them, so R2.2 is
 // on a net of its own; a format that wrote any of them live would join it to GND, NET_C or NET_A. R3 is linked
-// to a part on the board, whose symbol has R3's pins.
+// to a part on the board, whose symbol has R3's pins. Two live wires from R5.2 and R6.2 cross inside the mask
+// at a junction; the junction is masked, so Waffle compiles them as two nets.
 // Needs model, parts and sch-objects loaded.
 const A = () => globalThis.Waffle;
 
@@ -36,8 +37,13 @@ function maskedSheet() {
     {id: "o3", kind: "offsheet", x: q[0], y: q[1], text: "NET_A", angle: 0},
     {id: "b3", kind: "bus", points: [[b[0], b[1] + 12], [r3[1][0], b[1] + 12]]}, {id: "e3", kind: "busentry", x: q[0], y: b[1] + 12},
     mask);
+  // The crossing: R5.2 runs right into the mask at y = -10 and R6.2 runs down through it at x = cross.
+  const cross = b[0] - 4, pinAt = (id, k, at) => { const pins = place(id, 0, at[1]); doc.items.at(-1).x += at[0] - pins[k][0]; return at; };
+  const r5 = pinAt("R5", 1, [b[0] - 20, b[1] - 10]), r6 = pinAt("R6", 1, [cross, b[1] - 25]);
+  doc.items.push({id: "w5", kind: "wire", points: [r5, [b[0], r5[1]]]}, {id: "w6", kind: "wire", points: [r6, [cross, b[1] - 5]]},
+    {id: "jx", kind: "junction", x: cross, y: r5[1]});
   const rect = [mask.x, mask.y, mask.x + mask.w, mask.y + mask.h];
-  return {project, doc, defs, mask, rect, masked: ["R3", "b3", "c3", "e3", "g3", "j3", "l3", "n3", "o3", "w3"]};
+  return {project, doc, defs, mask, rect, masked: ["R3", "b3", "c3", "e3", "g3", "j3", "jx", "l3", "n3", "o3", "w3"]};
 }
 
 // Two sheets: on the parent a sheet symbol S1 inside a compile mask, its entries SIGA and SIGB wired to R5.1
@@ -63,13 +69,15 @@ function maskedHierarchy() {
 
 // A two-unit part U1, linked to a part on the board: unit A (pins 1, 2) live and wired to R1 as NET_A; unit B
 // (pins 3, 4) inside a compile mask and wired out of it to R2. Waffle compiles U1 with pins 1 and 2 only.
-// split: unit B, R2 and the mask on a second sheet.
-function maskedUnits(split = false) {
+// split: unit B, R2 and the mask on a second sheet. shared: U1 also has hidden power pins VCC (5) and GND (6)
+// that every unit shares, with VCC and GND power ports on R3. all: unit A is masked too.
+function maskedUnits({split = false, shared = false, all = false} = {}) {
   const project = A().project("Units", globalThis.WaffleParts.catalogue), doc = project.documents.find(d => d.kind === "schematic");
   const res = project.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || ""));
   const dual = structuredClone(res), [p1, p2] = dual.symbol.pins;
   Object.assign(dual, {id: "dual", name: "Dual", prefix: "U", unitCount: 2});
-  dual.symbol.pins = [{...p1, number: "1", name: "A1", part: 1}, {...p2, number: "2", name: "A2", part: 1}, {...p1, number: "3", name: "B1", part: 2}, {...p2, number: "4", name: "B2", part: 2}];
+  dual.symbol.pins = [{...p1, number: "1", name: "A1", part: 1}, {...p2, number: "2", name: "A2", part: 1}, {...p1, number: "3", name: "B1", part: 2}, {...p2, number: "4", name: "B2", part: 2},
+    ...(shared ? [{...p1, y: (p1.y || 0) - 5.08, number: "5", name: "VCC", part: 0, hidden: true, electrical: 7}, {...p2, y: (p2.y || 0) - 5.08, number: "6", name: "GND", part: 0, hidden: true, electrical: 7}] : [])];
   dual.symbol.shapes = (dual.symbol.shapes || []).flatMap(g => [{...g, part: 1}, {...g, part: 2}]);
   project.library.push(dual);
   const defs = new Map(project.library.map(d => [d.id, d]));
@@ -77,6 +85,11 @@ function maskedUnits(split = false) {
   const ua = put("u1a", dual, "U1", 50.8, 50.8, 1), ub = put("u1b", dual, "U1", 50.8, 101.6, 2), r1 = put("r1", res, "R1", 101.6, 50.8), r2 = put("r2", res, "R2", 101.6, 101.6);
   doc.items.push({id: "wa", kind: "wire", points: [ua[1], r1[0]]}, {id: "la", kind: "netlabel", x: ua[1][0], y: ua[1][1], text: "NET_A"},
     {id: "wb", kind: "wire", points: [ub[1], r2[0]]}, {id: "m", kind: "compilemask", x: ub[0][0] - 5, y: ub[0][1] - 6, w: ub[1][0] - ub[0][0] + 10, h: 12});
+  if (shared) {
+    const r3 = put("r3", res, "R3", 101.6, 25.4);
+    doc.items.push({id: "gv", kind: "power", x: r3[0][0], y: r3[0][1], text: "VCC", style: "bar", direction: 1}, {id: "gg", kind: "power", x: r3[1][0], y: r3[1][1], text: "GND", style: "gnd", direction: 3});
+  }
+  if (all) doc.items.push({id: "m2", kind: "compilemask", x: ua[0][0] - 5, y: ua[0][1] - 6, w: ua[1][0] - ua[0][0] + 10, h: 12});
   if (split) {
     const other = A().sheet("schematic", "Unit B");
     project.documents.push(other);
@@ -89,7 +102,6 @@ function maskedUnits(split = false) {
 // The project netlist: the pins on each net, and the net's name unless a tool made it up from a pin (Net-R5-1, NetR5_1).
 const projectNets = project => globalThis.WaffleNetlist.extract(project, {source: "schematic"}).nets
   .map(n => n.nodes.map(q => q.ref + "." + q.pin).sort().join(" ") + (/^Net[-_]?[A-Z]+\d+[-_]/.test(n.name) ? "" : " @" + n.name)).sort();
-
 
 // The pins on each net (by designator) and the named nets: what a re-import must give back.
 function nets(project, doc) {

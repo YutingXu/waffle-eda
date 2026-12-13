@@ -94,7 +94,10 @@ globalThis.WaffleNetIntentIndex = (() => {
       e.n++; e[kind === "power" ? "power" : kind === "port" || kind === "offsheet" ? "port" : kind === "wire" ? "wire" : "label"]++;
       if (e.items.length < 64) e.items.push({id: item.id, kind, at: at ? [at[0], at[1]] : null, doc: sheet.id, item});
     };
+    // What a compile mask covers is not compiled, so it gives no name or pin.
+    const masked = S?.maskedIds ? S.maskedIds(sheet, defs) : new Set();
     for (const i of sheet.items) {
+      if (masked.has(i.id)) continue;
       if (i.kind === "part") {
         const def = defs.get(i.def);
         if (S?.notElectrical?.(i, def)) continue;

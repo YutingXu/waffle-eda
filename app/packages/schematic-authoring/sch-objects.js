@@ -294,9 +294,9 @@ globalThis.WaffleSchObjects = (() => {
   // items), junctions and No ERC markers not at all, and parts without the pins of their masked units.
   // A masked sheet symbol's entries do not connect, but its child sheet is still compiled
   // (hierarchy.js): a format with sheets ({sheets: true}) writes it without entries and draws them, and
-  // a format without draws the whole symbol. The mask is a dashed outline with its caption. plan(item)
-  // is null for an object written as usual. docs lists every schematic sheet, so that the units of one
-  // reference agree across sheets.
+  // a format without draws the whole symbol. The mask is a dashed outline with its caption, which says
+  // when the mask is off, as the editor does (maskCaption). plan(item) is null for an object written as
+  // usual. docs lists every document of the project, so that the units of one reference agree across sheets.
   const MASK_DRAWN = new Set(["wire", "bus", "busentry", "netlabel", "power", "port", "offsheet"]);
   const MASK_DROPPED = new Set(["junction", "noerc"]);
   const MASK_REASON = {
@@ -306,16 +306,17 @@ globalThis.WaffleSchObjects = (() => {
     sheet: "Inside a compile mask, which this format does not have: written without its entries, which are drawn and not connected. Its child sheet is still compiled, as in Waffle.",
     mask: "This format has no compile mask: written as a dashed outline with its caption."};
   const maskedDefs = new WeakMap();
+  const maskCaption = i => (i.text || "Compile Mask") + (i.enabled === false ? " (off)" : "");
   function maskedExport(doc, defs, {docs = [doc], sheets = false} = {}) {
     const ids = maskedIds(doc, defs);
     const line = (id, points, extra) => ({id, kind: "graphic", points: points.map(p => [...p]), ...extra});
     const caption = (id, text, x, y) => ({id, kind: "label", text: String(text), x, y});
     const rect = i => { const [x0, y0, x1, y1] = frameBounds(i); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]; };
     // The units of a multi-unit reference are one part; any other part stands alone.
-    const keyOf = (d, i) => (A.unitCount(defs?.get?.(i.def)) || 1) > 1 && i.ref && !i.ref.includes("?") ? "ref " + i.ref : "item " + d.id + "/" + i.id;
+    const keyOf = (d, i) => (A.unitCount(defs.get(i.def)) || 1) > 1 && i.ref && !i.ref.includes("?") ? "ref " + i.ref : "item " + d.id + "/" + i.id;
     const refs = new Map();
-    for (const d of docs.includes(doc) ? docs : [doc, ...docs]) {
-      if (d?.kind !== "schematic") continue;
+    for (const d of docs) {
+      if (d.kind !== "schematic") continue;
       const masked = d === doc ? ids : maskedIds(d, defs);
       for (const i of d.items) if (i.kind === "part") {
         const k = keyOf(d, i), r = refs.get(k) || {masked: new Set(), live: false};
@@ -326,8 +327,7 @@ globalThis.WaffleSchObjects = (() => {
     function drawing(i) {
       if (i.points) return [line(i.id, i.points)];
       if (i.kind === "busentry") return [line(i.id, [[i.x, i.y], busEntryEnd(i)])];
-      const text = i.text ?? i.name;
-      return text ? [caption(i.id, text, i.x, i.y)] : [];
+      return i.text ? [caption(i.id, i.text, i.x, i.y)] : [];
     }
     function sheetSymbol(i) {
       const entries = (i.entries || []).map(e => caption(i.id + "/" + e.id, e.name, ...entryPoint(i, e)));
@@ -336,23 +336,26 @@ globalThis.WaffleSchObjects = (() => {
     }
     function plan(i) {
       if (i.kind === "compilemask") return {as: "drawn", reason: MASK_REASON.mask,
-        items: [line(i.id, rect(i), {closed: true, dash: true}), caption(i.id + "/name", i.text || "Compile mask", frameBounds(i)[0], frameBounds(i)[1] - .7)]};
+        items: [line(i.id, rect(i), {closed: true, dash: true}), caption(i.id + "/name", maskCaption(i), frameBounds(i)[0], frameBounds(i)[1] - .7)]};
       if (!ids.has(i.id)) return null;
       if (i.kind === "part") return {as: "pinless", reason: MASK_REASON.pinless};
       if (i.kind === "sheetsymbol") return sheetSymbol(i);
       if (MASK_DROPPED.has(i.kind)) return {as: "dropped", reason: MASK_REASON.dropped};
       return MASK_DRAWN.has(i.kind) ? {as: "drawn", reason: MASK_REASON.drawn, items: drawing(i)} : null;
     }
-    // The definition every unit of a part is written with: without the pins of its masked units, or
-    // without any pin when no unit is live, under its own id so a writer keeps it apart from the full one.
+    // The definition every unit of a part is written with, under its own id so a writer keeps it apart
+    // from the full one: without the pins of its masked units, and with the pins every unit shares
+    // (part 0) given to each live unit instead, so a masked unit has no pin at all. Waffle compiles the
+    // shared pins through the live units only. With no live unit the part has no pins.
     function partDef(i, def) {
       const r = refs.get(keyOf(doc, i));
       if (!r?.masked.size || !def?.symbol) return def;
-      const units = [...r.masked].sort((a, b) => a - b), sig = r.live ? units.join(",") : "all";
+      const n = A.unitCount(def) || 1, units = [...r.masked].sort((a, b) => a - b), sig = r.live ? units.join(",") : "all";
+      const live = Array.from({length: n}, (_, k) => k + 1).filter(u => !r.masked.has(u));
       if (!maskedDefs.has(def)) maskedDefs.set(def, new Map());
       const byUnits = maskedDefs.get(def);
       if (!byUnits.has(sig)) byUnits.set(sig, {...def, id: def.id + "/masked" + (r.live ? ":" + sig : ""),
-        symbol: {...def.symbol, pins: r.live ? def.symbol.pins.filter(p => !(p.part > 0 && r.masked.has(p.part))) : []}});
+        symbol: {...def.symbol, pins: r.live ? def.symbol.pins.flatMap(p => !(p.part > 0) && n > 1 ? live.map(u => ({...p, part: u})) : r.masked.has(p.part) ? [] : [p]) : []}});
       return byUnits.get(sig);
     }
     // Every unit of the part is masked: the formats that can keep it off the BOM and board do.
@@ -829,7 +832,7 @@ globalThis.WaffleSchObjects = (() => {
         ctx.strokeStyle = ink(on ? "#b45309" : "#94a3b8"); ctx.lineWidth = Math.max(.22, 1.1 / scale);
         ctx.setLineDash(on ? [4 / scale, 2.5 / scale] : [2 / scale, 3 / scale]);
         ctx.strokeRect(x0, y0, w, h); ctx.setLineDash([]);
-        const caption = (i.text || "Compile Mask") + (on ? "" : " (off)");
+        const caption = maskCaption(i);
         if (w > 4 && h > 2.4) text(ctx, caption, x0 + 1.2, y0 + 1.4, {size:SIZE * .82, baseline:"top", ink:ink(on ? "#92400e" : "#64748b"), bold:true}, scale);
         ctx.restore();
         break;

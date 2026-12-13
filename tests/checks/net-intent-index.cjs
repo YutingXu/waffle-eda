@@ -231,7 +231,7 @@ test("netless board edits preserve the merged facts with a complete journal", ()
   } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
 });
 
-test("a compile mask placed, switched or resized re-reads the sheet: its parts' pins leave their nets", () => {
+test("a compile mask placed, switched or resized re-reads the sheet: its parts' pins and labels leave the facts", () => {
   const D = design([{def:"two",ref:"R1",nets:["VIN","EN"]}]), file = require("../support/app-source-paths.cjs").appFile("undo-store.js");
   delete require.cache[require.resolve(file)]; require(file);
   const U = globalThis.WaffleUndoStore, project = D.p, part = D.sch.items.find(i => i.kind === "part");
@@ -239,10 +239,13 @@ test("a compile mask placed, switched or resized re-reads the sheet: its parts' 
   const pinned = F => [...F.pins].flatMap(([net, set]) => [...set].map(q => q.ref + "." + q.number + "@" + net)).sort();
   const fresh = () => pinned(X.facts(structuredClone(project)));
   const mask = {id: "mask", kind: "compilemask", x: part.x - 20, y: part.y - 20, w: 40, h: 40};
+  D.sch.items.push({id: "loose", kind: "netlabel", text: "VMASKED", x: part.x + 5, y: part.y + 5});
   U.reset(); U.touch(project); U.sync(project);
   try {
     assert.deepEqual(pinned(X.facts(project)), ["R1.1@VIN", "R1.2@EN"]);
+    assert.ok(X.facts(project).names.has("VMASKED"));
     assert.deepEqual(pinned(edit(() => D.sch.items.push(mask))), [], "a mask over R1 takes its pins off VIN and EN");
+    assert.ok(!X.facts(project).names.has("VMASKED"), "a masked label is no name");
     assert.deepEqual(pinned(edit(() => { mask.enabled = false; })), ["R1.1@VIN", "R1.2@EN"], "a mask switched off");
     assert.deepEqual(pinned(edit(() => { delete mask.enabled; })), fresh(), "and on again");
     assert.deepEqual(pinned(edit(() => { mask.w = mask.h = 1; })), ["R1.1@VIN", "R1.2@EN"], "a mask resized off R1");
