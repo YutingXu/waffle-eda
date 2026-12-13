@@ -242,8 +242,8 @@ globalThis.WaffleDocTabs = (() => {
     if (host === h) return;
     host = h;
     h.on?.("dirty", v => { captureGen++; cancelCapture(); if (!v) later(); });
-    // A change that leaves the project saved (a project switch or open, a derived change) leaves the saved moment to take.
-    h.on?.("change", d => { if (d?.source !== "pours") { pendingImports.delete(h.project()); captureGen++; cancelCapture(); if (!base && !h.isDirty?.()) later(); } });
+    // (A project shown is no edit: the saved moment its "replace" asked for is still to take.)
+    h.onEdit?.(d => { if (d?.source !== "pours") { pendingImports.delete(h.project()); captureGen++; cancelCapture(); } });
     h.on?.("replace", () => {
       captureGen++; cancelCapture();
       const p = h.project();

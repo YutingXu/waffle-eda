@@ -1788,11 +1788,14 @@ globalThis.WaffleConstraints = (() => {
     };
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !hasEditor()) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools
-    // Its board gone (deleted, or another project in front): the dialog closes with it.
+    // The manager belongs to the project it was opened on: it closes when another project is shown (leaving the
+    // project first commits a cell being edited, as its blur would), or when its board is deleted.
     let rt = 0;
     const gone = () => boardId && !project().documents.some(x => x.id === boardId);
     const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
-      host?.on?.("document", () => { if (boardId && host.currentId?.() !== boardId && gone()) d.close(); })];
+      host?.on?.("document", () => { if (gone()) d.close(); }),
+      host?.on?.("replace", detail => { if (!detail?.sameProject) d.close(); }),
+      globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.onblur?.(); return true; }})];
     document.body.append(d);
     openDialog = d;
     globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();

@@ -98,5 +98,26 @@ globalThis.__testDone = (async () => {
   assert.deepEqual(commands,["edit"]);
   assert.equal(await client.forward("save",{all:true}),true);
   assert.deepEqual(commands,["edit","save"]);
-  console.log("Window workspaces preserve tab ownership, recover removed documents, and refresh after writer replacement");
+
+  // The writer tells its detached windows about its own edits only: a project shown in the main window (a
+  // workspace tab, an open) edits nothing they show, so it is not published as a "change" for them to refetch.
+  const heard = {}, broadcasts = [], session = {grant:"grant", setView:async () => true,
+    localState:{projectWindows:{version:W.version, project, owner:primary, current:detached, saved:[]}}};
+  globalThis.WafflePrefs = {get:key => key === "butter.windows"};
+  globalThis.WaffleNavHost = {on(type, f) { (heard[type] ||= []).push(f); }, onEdit(f) { (heard.edit ||= []).push(f); },
+    folderProject:() => session, project:() => ({id:project}), authoredRevision:() => 7, info:message => { throw Error(message); }};
+  globalThis.WaffleHost = {async workspaceWindow(request) {
+    if (request.operation === "describe") return {writer:true, project, window:primary, tab:board};
+    if (request.operation === "broadcast") broadcasts.push(request.value.type);
+    return true;
+  }};
+  const writerClient = "../../app/shell/project-io-staging/project-window-client.js";
+  delete require.cache[require.resolve(writerClient)];
+  require(writerClient);
+  await WaffleProjectWindowClient.discardPending();
+  for (const f of heard.change || []) f({shown:true});
+  assert.deepEqual(broadcasts, [], "a project shown in the writer is not published to its windows");
+  for (const f of heard.edit || []) f({});
+  assert.deepEqual(broadcasts, ["change"], "the writer's edit is");
+  console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -205,7 +205,7 @@ require("../../app/packages/pcb-editing/pcb-draw.js");
 {
   let displayUnits = "mil";
   WafflePCBDraw.install({
-    registerAction() {}, addRenderer() {}, on() {}, units: () => displayUnits,
+    registerAction() {}, addRenderer() {}, on() {}, onEdit() {}, units: () => displayUnits,
     doc: () => null, view: () => null, canvas: () => null, info() {}, redraw() {}
   });
   const item = WafflePCBDraw.dimensionItem("radial", [[0, 0], [25.4, 0]], {id: "dim", units: "auto", textHeight: 2, layer: "Mechanical 2"});

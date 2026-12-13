@@ -36,6 +36,7 @@ const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d
   view:()=>({camera:()=>camera}), boardGeometry:root=>WaffleResolvedGeometry.read({kind:"editor",project,root}),
   // Every listener hears an event, as on the editor host (the check scheduler and the DRC view both listen).
   on(name, fn) {const prev = events.get(name); events.set(name, prev ? (...a) => {prev(...a); fn(...a);} : fn);},
+  onEdit(f, o) { return this.on("change", f, o); },
   stageEdit(phase, key, fn) {
     const job = {phase, key, fn}; jobs.set(key, job);
     return {cancel() {if (jobs.get(key) === job) jobs.delete(key);}};

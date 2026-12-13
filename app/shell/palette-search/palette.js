@@ -1681,9 +1681,9 @@ globalThis.WafflePalette = (() => {
     warmCountFn = () => { pruneWarm(); return warmIndexes.size; };
     host.on("document", () => resetIndex());
     host.on("replace", detail => resetIndex(detail || {switched: true}));
-    host.on("change",detail => {
-      // A switch that edits nothing: the project's warm index came back with its "replace".
-      if (detail?.source === "pours" || detail?.switched) return;
+    // (A project shown edits nothing: its warm index came back with its "replace".)
+    host.onEdit(detail => {
+      if (detail?.source === "pours") return;
       indexChanges++; legacyDirty = true; stopIndex(); requestIndex();
       if (query?.answer) quickAnswer();
       if (query?.designQuery && !query.hydrating) update();

@@ -280,7 +280,7 @@ function harness(project, panes) {
   globalThis.WafflePower = {visible: () => visible, efficient: () => false, onChange: fn => { powerFns.add(fn); return () => powerFns.delete(fn); }};
   const host = {project: () => project.value, doc: () => panes.value[0], panes: () => panes.value.map(d => ({docId: d.id})), docById: id => project.value.documents.find(d => d.id === id),
     defs: () => defsOf(project.value), invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info() {},
-    on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
+    on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); }, onEdit(f, o) { return this.on("change", f, o); },
     stageEdit(phase, key, fn) { const job = {phase, key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
   return host;
 }

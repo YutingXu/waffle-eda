@@ -179,7 +179,7 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
     edit: fn => { fn(); return true; },
     redraw() {}, info() {},
     inspect() { inspectCount++; },
-    registerAction() {}, addRenderer() {}, on() {}
+    registerAction() {}, addRenderer() {}, on() {}, onEdit() {}
   };
   globalThis.WaffleNavHost = {
     ui: {

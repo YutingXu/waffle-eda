@@ -2434,8 +2434,9 @@ globalThis.WafflePCBDraw = (() => {
     // board the tally last found without one keeps none through an edit that declares its objects and names
     // no dimension among them: the tally then catches up in the frame (dimensionsBehind). An undo or redo
     // restores a state in which the dimensions stood on their objects already: it is followed in the frame
-    // too. (Its declaration names only what the editor changed after the restore.)
-    host.on("change", detail => {
+    // too. (Its declaration names only what the editor changed after the restore.) A project shown keeps them
+    // where its last edit left them.
+    host.onEdit(detail => {
       try {
         const d = H.doc();
         if (d.kind !== "pcb") return;
@@ -2444,7 +2445,7 @@ globalThis.WafflePCBDraw = (() => {
         if (syncDimensions(d, {project: H.project()})) H.view()?.invalidate?.(d);
       } catch {}
     });
-    host.on("change", () => {
+    host.onEdit(() => {
       const d = dimensionsBehind;
       dimensionsBehind = null;
       try { if (d && H.doc() === d && syncDimensions(d, {project: H.project()})) H.view()?.invalidate?.(d); } catch {}

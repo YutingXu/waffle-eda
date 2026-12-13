@@ -29,13 +29,15 @@
   let editedAsked=false,editedReuse=true,dirtyAsked=false,markAsked=false,autosaveAsked=false;
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
+  const SHOWN=Object.freeze({shown:true});// a "change" that edits nothing (announceChange)
   function navEmit(t,detail){if(t==="replace")rotateProjectScope(detail);if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
     if(frameListeners.get(t)?.size)frameEmit(t,detail);}
   // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
-  // same one (the same object, or objects with the same source), else with none.
+  // same one (the same object, or objects with the same source), else with none. An edit and a project shown
+  // (SHOWN) in one frame reach it as the edit.
   function frameEmit(t,detail){
     if(!framed.has(t))framed.set(t,detail);
-    else{const was=framed.get(t);if(was!==detail)framed.set(t,was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
+    else{const was=framed.get(t);if(was!==detail)framed.set(t,was===SHOWN?detail:detail===SHOWN?was:was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}
     viewsLater();
   }
   function navRender(d,info){let o=null;for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else if(k==="hide"&&r.hide)o.hide=o.hide?new Set([...o.hide,...r.hide]):r.hide;else o[k]=r[k];}}return o;}
@@ -267,7 +269,7 @@
     }finally{restoringSession=false;syncActiveEntry();}
     importSessionChanged();
     notifyGitBindingChanged(false);
-    changed({switched:true});
+    announceChange(SHOWN);
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
   }
   async function activateProject(target,o={}){
@@ -571,16 +573,16 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
-  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived}={}){
+  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
         const after=r.mirror.copyProject(project);
         project=UNDO?.reject(r.state) ?? revive(r.state);current=r.state.current;
         if(source!=="pours")r.mirror.submit(project,after,r.label).catch(e=>info(e.message));
-        assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();return;
+        assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();announceChange(SHOWN);return;
       }
-      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();globalThis.WaffleRevisions?.guard?.(project);return;}
+      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();globalThis.WaffleRevisions?.guard?.(project);announceChange(SHOWN);return;}
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
@@ -609,14 +611,15 @@
     refreshDefs(false,source!=="pours");followAsked=markAsked=true;
     const markDirty=!derived||wasDirty;
     if(markDirty||persistDerived)autosaveAsked=true;
-    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();changed({source,touched});
+    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
-  // The one "change" the modules hear: after an edit (applyChange), and once after every project switch, also one
-  // that edits nothing (a workspace tab, a clean folder: switched), so a module that refreshes on "change" follows
-  // the switch. A module that keeps each project's state warm across switches skips a switched one (palette.js).
-  function changed(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
+  // Every path that changes the project or shows one announces it here, once: "change" means "what you show may
+  // be stale". An edit's detail is {source,touched}. SHOWN marks one that edits nothing in this window: a project
+  // shown (a workspace tab, an open, a window's refresh from its owner) or put back as it was (a refused edit, a
+  // branch that was not there); a module that works only after edits subscribes with onEdit and never sees it.
+  function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
   const snapshot=()=>{followJournal();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture()};
@@ -646,7 +649,8 @@
     if(tree)navEmit("replace",{sameProject:true,reason:"branch"});/* a private branch of this project */
     const source=n>0?future:history,target=n>0?history:future;
     if(!tree&&!source.length)return;
-    const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;if(!saved)return;
+    const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;
+    if(!saved){if(tree)announceChange(SHOWN);return;}
     if(switching)rememberDocumentView();
     const restored=UNDO?UNDO.root():JSON.parse(saved.project);
     // The display units stay as they were: a change the restore did not make, declared as such.
@@ -1847,8 +1851,8 @@
     }
   }
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
-  // document views stay (doc-views.js). clean: a folder's saved project, shown without an edit. quiet: a project
-  // that opens without unsaved changes (the Starter, a copy opened clean), announced as a derived change.
+  // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
+  // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,nextStarter=false}={}){
     const oldProject=project, replacement=p!==project;
     project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
@@ -1860,8 +1864,8 @@
     if(clean||quiet)dirtyState(false,starter);
     navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
-    if(clean){revision++;refreshDefs(true);refresh();changed({switched:true});}
-    else change({derived:quiet});
+    if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
+    else change({derived:quiet,shown:true});
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     if(!deferFit)fit();
   }
@@ -3299,6 +3303,8 @@
     stageEdit:editPipeline?.stage,holdEditFrom:editPipeline?.holdFrom,
     // {frame:true}: the listener shows something and need not run in the task that changed it (frameEmit).
     on(t,f,o){const all=o?.frame?frameListeners:navListeners;if(!all.has(t))all.set(t,new Set());all.get(t).add(f);return ()=>all.get(t).delete(f);},
+    // Edits only: the "change" of an edit, without those that show a project (announceChange).
+    onEdit(f,o){return navHost.on("change",d=>{if(d!==SHOWN)f(d);},o);},
     routeSelectedNet(net){
       if(!pcb()||!net)return;
       if(!ensureCopperLayer())return;

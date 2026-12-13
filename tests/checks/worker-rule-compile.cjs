@@ -486,7 +486,7 @@ async function testPourWorkerRescope() {
   const emit = source => { revision++; for (const fn of listeners) fn({source}); };
   const host = {
     project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
-    on(name, fn) { if (name === "change") listeners.add(fn); },
+    on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(f, o) { return this.on("change", f, o); },
     info() {},
     edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); },
     derive(fn) { fn(); U.record(project); emit("pours"); }

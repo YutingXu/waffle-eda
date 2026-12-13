@@ -34,7 +34,7 @@ const board = {id: "pcb1", kind: "pcb", items: [{id: "a", kind: "track", x: 0, y
 let current = board;
 const host = {
   addRenderer: f => { renderers.push(f); return () => {}; },
-  on: (t, f) => { (listeners[t] ||= []).push(f); return () => {}; },
+  on: (t, f) => { (listeners[t] ||= []).push(f); return () => {}; }, onEdit(f, o) { return this.on("change", f, o); },
   doc: () => current, defs: () => new Map(), selection: () => selection, drag: () => null, liveRoute: () => null,
   canvas: () => null, view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1})}), redrawOverlay: () => { overlayFrames++; },
 };

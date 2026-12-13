@@ -898,7 +898,8 @@ globalThis.WaffleChecks = (() => {
         try { if (bindProject()) notifyDocument(); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }
         catch (e) { G.console?.error?.(e); }
       };
-      h.on?.("change", () => {
+      // (A project shown is planned by its "replace".)
+      h.onEdit?.(() => {
         edits++;
         if (owed) return;
         owed = true;
@@ -908,7 +909,7 @@ globalThis.WaffleChecks = (() => {
         if (post) post.port2.postMessage(0); else setTimeout(planEdits, 0);
       });
       // A frame that plans edits sends the request of its interval: the next edit waits for the frame after it.
-      h.on?.("change", () => {
+      h.onEdit?.(() => {
         if (!owed) { sent = false; return; }
         planEdits();
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { sent = false; }); else sent = false;

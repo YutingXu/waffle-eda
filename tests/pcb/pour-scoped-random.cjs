@@ -529,7 +529,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   const host = {
     project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
     ...(withRaf && {drag: () => drag, selection: () => sel}),
-    on(name, fn) { if (name === "change") listeners.add(fn); },
+    on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(f, o) { return this.on("change", f, o); },
     stageEdit(phase, key, fn) {
       const job = {phase, done: false, current: () => staged.get(key) === job, run: () => { job.done = true; fn(job.current); }, cancel() {}};
       staged.set(key, job);
