@@ -2270,10 +2270,27 @@ globalThis.WaffleSchChannels = (() => {
     if (!d || d.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
     ensureRenderer();
     picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
-    const pane = activePane();
-    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
+    markPicker();
     HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
+  }
+  function markPicker() {
+    const pane = activePane();
+    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
+  }
+  // A refresh of the same project (a workspace window's mirror after every edit, a History branch switch,
+  // Save As reopening its folder) keeps the picker on its sheet, as it keeps Lasso and Annotate (#381).
+  // The editor resets its tools (resetTools, which calls cancel()) in the same task right after each
+  // replace, so the followed picker stays through that one reset.
+  let followed = null;
+  function followPicker() {
+    if (!picker) return;
+    if (picker.docId !== HOST.currentId()) { stopPicker(false); return; }
+    markPicker();
+    updatePickerHits();
+    HOST.redrawOverlay?.();
+    followed = picker;
+    queueMicrotask(() => { followed = null; });
   }
 
   // ------------------------------------------------------------------ floating cards
@@ -3213,8 +3230,8 @@ globalThis.WaffleSchChannels = (() => {
     }
 
     if (unbindEvents) return;
-    const onDocChange = () => {
-      if (picker) stopPicker(false);
+    const onDocChange = replaced => {
+      if (replaced?.sameProject) followPicker(); else if (picker) stopPicker(false);
       if (session) closeSession();
       closeGroupPopover();
       hoveredPillKey = null;
@@ -3235,8 +3252,16 @@ globalThis.WaffleSchChannels = (() => {
     };
     const offDoc = host.on?.("document", onDocChange);
     const offChg = host.on?.("change", onChange);
-    const offRep = host.on?.("replace", () => { groupBaselines.clear(); onDocChange(); });
+    const offRep = host.on?.("replace", replaced => { groupBaselines.clear(); onDocChange(replaced); });
     onDocChange();
+    // The Edit menu entry says what it does to the selection, as the canvas menu and Properties do.
+    const offMenu = G.WaffleWorkbench?.onOpen?.(menu => {
+      const entry = menu?.dataset?.menu === "edit" && menu.querySelector('[data-action="sch-repeat-channels"]');
+      if (!entry) return;
+      const label = managesGroup(host.doc?.(), host.defs?.(), host.selection?.()) ? "Manage Channel Group…" : "Repeat as Channels…";
+      const text = G.WaffleI18n?.text?.(label, "menu") ?? label, node = [...entry.childNodes].find(n => n.nodeType === 3);
+      if (node) node.nodeValue = text; else entry.prepend(text);
+    });
 
     if (typeof window !== "undefined") {
       const pillAt = (pane, e) => {
@@ -3370,7 +3395,7 @@ globalThis.WaffleSchChannels = (() => {
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("contextmenu", onCtx, true);
       unbindEvents = () => {
-        offDoc?.(); offChg?.(); offRep?.();
+        offDoc?.(); offChg?.(); offRep?.(); offMenu?.();
         window.removeEventListener("pointerdown", onDown, true);
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", onUp, true);
@@ -3381,7 +3406,8 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   function cancel() {
-    if (picker) stopPicker(false);
+    if (picker && picker !== followed) stopPicker(false);
+    followed = null;
     if (session) closeSession();
     closeGroupPopover();
     stopExplosion();

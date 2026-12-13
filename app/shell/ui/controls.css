@@ -107,10 +107,12 @@
   background-repeat:no-repeat;
   background-position:right var(--s-16) center,right var(--s-12) center;
 }
-/* A select of the field's height centres its one line in the box (WebKit puts it at the top otherwise). The
-   20 px compact field keeps the font's own line. */
+/* A select of the field's height centres its one line in the box (WebKit puts it at the top otherwise): the line
+   fills the box inside the border, with no padding to push it off centre. The 20 px compact field keeps the font's
+   own line. */
 :where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:not(.ui-compact-field)) {
-  line-height:calc(var(--field-height) - 3px);
+  padding-block:0;
+  line-height:calc(var(--field-height) - 2px);
 }
 :where(.statusbar select.status-action) {appearance:none}
 :where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:dir(rtl)) {

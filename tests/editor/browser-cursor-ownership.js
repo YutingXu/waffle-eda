@@ -270,6 +270,27 @@ async function mirrorRefresh(page) {
   assert.deepEqual(await page.evaluate(() => [WaffleLasso.active(), WaffleNavHost.canvas().style.cursor]), [true, "crosshair"], "a same-project refresh keeps a Lasso");
   await page.evaluate(() => WaffleLasso.cancel());
   assert.equal(await cursor(page), "default");
+  // The Repeat as Channels picker (#381) keeps its first corner through a refresh, then finishes the region.
+  await go(page, "schematic");
+  await page.evaluate(() => WaffleLazy.need("WaffleSchChannels"));
+  await page.evaluate(() => WaffleSchChannels.startPicker());
+  // Two corners around most of the fitted sheet, clear of the canvas controls along its edges.
+  const corners = await page.evaluate(() => {
+    const r = WaffleNavHost.canvas().getBoundingClientRect();
+    return [[r.left + r.width * .15, r.top + r.height * .2], [r.left + r.width * .85, r.top + r.height * .85]];
+  });
+  await page.mouse.click(...corners[0]);
+  await mirror(page);
+  assert.deepEqual(await page.evaluate(() => [WaffleSchChannels.active(), WaffleNavHost.canvas().style.cursor]), [true, "crosshair"], "a same-project refresh keeps the channel picker");
+  await page.mouse.click(...corners[1]);
+  await page.locator(".sch-channels-card").waitFor();
+  assert.equal(await cursor(page), "default", "the picker gives the cursor back when it opens the repeater");
+  await page.evaluate(() => WaffleSchChannels.cancel());
+  // Another project still ends it.
+  await page.evaluate(() => WaffleSchChannels.startPicker());
+  await page.evaluate(async () => { const h = WaffleNavHost; if (!await h.replaceProject({...structuredClone(h.project()), id: "other-project"}, {force: true, dirty: false})) throw Error("replace refused"); });
+  assert.deepEqual(await page.evaluate(() => [WaffleSchChannels.active(), WaffleNavHost.canvas().style.cursor]), [false, "default"], "another project ends the channel picker");
+  await go(page, "pcb");
 }
 
 async function toolEvents(page) {

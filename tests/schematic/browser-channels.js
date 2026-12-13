@@ -379,6 +379,25 @@ async function browserChannels(browser) {
         WaffleNavHost.select(list, list[0]);
       });
       await spage.locator("#inspector button", {hasText: "Manage channel group…"}).waitFor();
+      // The Edit menu says the same (#387), and goes back to Repeat for objects of no group.
+      const editLabel = async () => {
+        await spage.locator('.work-menu[data-menu="edit"] > summary').click();
+        const label = await spage.evaluate(() => WaffleNavCommon.menuLabel(document.querySelector('.work-menu[data-menu="edit"] [data-action="sch-repeat-channels"]')));
+        await spage.keyboard.press("Escape");
+        return label;
+      };
+      assert.equal(await editLabel(), "Manage Channel Group…", "the Edit menu manages the selection's group");
+      // A channel's frame shows Manage channel group… once, in its Channel section.
+      await spage.evaluate(() => { const id = WaffleNavHost.doc().channelGroups[0].channels[1].frameId; WaffleNavHost.select([id], id); });
+      await spage.locator("#inspector button", {hasText: "Unlink "}).waitFor();
+      assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 1, "a channel frame shows Manage channel group… once");
+      assert.equal(await spage.locator("#inspector button", {hasText: "Repeat frame as channels…"}).count(), 0);
+      await spage.evaluate(() => {
+        const d = WaffleNavHost.doc(), owned = new Set(d.channelGroups.flatMap(g => g.channels.flatMap(c => [c.frameId, ...Object.values(c.members || {})])));
+        const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
+        WaffleNavHost.select([free.id], free.id);
+      });
+      assert.equal(await editLabel(), "Repeat as Channels…", "the Edit menu repeats objects of no group");
       assert.deepEqual(serrors, [], "no page errors: " + serrors.join("; "));
     } finally {
       await small.close();
