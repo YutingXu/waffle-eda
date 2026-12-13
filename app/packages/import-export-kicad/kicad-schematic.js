@@ -121,6 +121,8 @@ globalThis.WaffleKiCadSchematic = (() => {
       "(symbol "+q(entry+"_1_1"),"(pin power_in line (at 0 0 "+(down?270:90)+") (length 0) hide (name "+q(net)+" "+effects()+") (number \"1\" "+effects()+"))",")",
       ")"].join("\n      ");
   }
+  // Electrical objects a compile mask covers; junctions and No ERC markers inside one are left out.
+  const MASKED_AS_GRAPHICS = new Set(["wire", "bus", "busentry", "junction", "netlabel", "power", "port", "offsheet", "sheetsymbol", "noerc"]);
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
   function exportSheet(project, requested, observer, hierarchy, snapshot) {
@@ -190,6 +192,14 @@ globalThis.WaffleKiCadSchematic = (() => {
         linked.set(i.link,linked.has(i.link)?null:(A.resolveFootprint(bd,i)?.name||i.footprintName||bd?.footprint?.name));
       }
     const refs=new Set();
+    // KiCad has no compile mask (Altium: objects inside one are not compiled). Masked objects are written
+    // as graphics without connections, and masked parts as pinless symbols left off the BOM and board,
+    // so KiCad sees the nets Waffle compiles.
+    const masked=globalThis.WaffleSchObjects?.maskedIds?.(doc,defs)||new Set();
+    const line=(id,ps,type="default")=>{objects.push("(polyline "+pts(ps)+" "+KR.stroke(0,type,{precision:4})+" "+stamp(id)+")");counts.graphics++;};
+    const outline=(id,i)=>line(id,[[i.x,i.y],[i.x+i.w,i.y],[i.x+i.w,i.y+i.h],[i.x,i.y+i.h],[i.x,i.y]].map(page),"dash");
+    const caption=(id,text,p)=>{objects.push("(text "+q(text)+" "+pos(page(p),0)+" "+effects(1.27,"left bottom")+" "+stamp(id)+")");counts.graphics++;};
+    if(masked.size)report("Compile masks have no KiCad counterpart. The objects they cover were written as graphics without connections, and masked parts as pinless symbols left off the BOM and board.");
     for (const i of observer ? observer.items(doc,doc.items,() => objects.length) : doc.items) {
       const art=observer?.notebook?.(doc,i);
       if(art?.type==="child"){
@@ -211,7 +221,14 @@ globalThis.WaffleKiCadSchematic = (() => {
         }
         counts.graphics++;continue;
       }
-      if(i.kind==="wire"){
+      if(masked.has(i.id)&&MASKED_AS_GRAPHICS.has(i.kind)){
+        if(i.points)line(i.id,i.points.map(page));
+        else if(i.kind==="busentry")line(i.id,[[i.x,i.y],WaffleSchObjects.busEntryEnd(i)].map(page));
+        else if(i.kind==="sheetsymbol"){outline(i.id,i);caption(i.id+"/name",i.name||"Sheet",[i.x,i.y-.7]);}
+        else if(i.text)caption(i.id,i.text,[i.x,i.y]);
+      }else if(i.kind==="compilemask"){
+        outline(i.id,i);caption(i.id+"/name",i.text||"Compile mask",[i.x,Math.min(i.y,i.y+i.h)-.7]);
+      }else if(i.kind==="wire"){
         A.wireVertices(i.points).forEach(p=>anchor(page(p)));
         if(i.net && i.points.length)addLabel(i.net,page(i.points[0]),i.id+"/net");
       }else if(i.kind==="junction"){
@@ -235,9 +252,9 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(bake)report("Non-cardinal placements use orientation-specific embedded symbols to preserve their electrical endpoints.");
         const unit=(A.unitCount(def)||1)>1?(A.unitOf(i)||1):1;if(refs.has(i.ref+"\u0000"+unit)||!i.ref||i.ref.includes("?"))report("Duplicate or unannotated references require annotation or unit assignment in KiCad.");
         refs.add(i.ref+"\u0000"+unit);
-        const origin=page([i.x,i.y]);
+        const origin=page([i.x,i.y]),off=masked.has(i.id),symbolDef=off?{...def,symbol:{...def.symbol,pins:[]}}:def;
         const local=p=>{const r=A.rotate(i.mirror?[-p[0],p[1]]:p,bake);return [rounded(r[0]),rounded(-r[1])];};
-        for(const pin of A.pins(i,def,"schematic"))if(pin.number){const p=page(pin.at);anchor(p);pinsAt.set(point(p),(pinsAt.get(point(p))||0)+1);}
+        if(!off)for(const pin of A.pins(i,def,"schematic"))if(pin.number){const p=page(pin.at);anchor(p);pinsAt.set(point(p),(pinsAt.get(point(p))||0)+1);}
         const pinPoints=def.symbol.pins.map(pin=>{
           const p=page(A.world([pin.x,pin.y],i));
           const r=A.rotate([p[0]-origin[0],p[1]-origin[1]],-cardinal);
@@ -246,15 +263,15 @@ globalThis.WaffleKiCadSchematic = (() => {
         // KiCad joins a hidden power_in pin to the global net named after the pin. When the pin is wired
         // to a different net (or uses connectTo), write it as passive so KiCad preserves its actual net.
         const passive=new Set();
-        for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
+        for(const [j,p] of symbolDef.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
         const multiMode=A.displayModesOf(def.symbol).length>1,partMode=multiMode?A.partDisplayMode(i):0,forcedMode=partMode>=2?partMode:null;
         if(forcedMode!=null)report("KiCad supports at most 2 symbol body styles (Normal and De Morgan); display mode "+(forcedMode+1)+" was exported as a mode-specific embedded library symbol.");
-        const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(forcedMode!=null?["mode",forcedMode]:[]),...(passive.size?[[...passive]]:[])]);
+        const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(forcedMode!=null?["mode",forcedMode]:[]),...(passive.size?[[...passive]]:[]),...(off?["masked"]:[])]);
         let entry=entries.get(key);
         if(!entry){
           entry=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_")+"_"+KR.uid(key).slice(0,8);
-          entries.set(key,entry);lib.set(entry,makeLibrary(def,entry,local,pinPoints,report,passive,forcedMode));
+          entries.set(key,entry);lib.set(entry,makeLibrary(symbolDef,entry,local,pinPoints,report,passive,forcedMode));
         }
         const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
         const fallback=(j)=>vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
@@ -266,8 +283,8 @@ globalThis.WaffleKiCadSchematic = (() => {
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),
           property("Footprint",footprint?KR.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",datasheet(def),origin,0,1.27,true)];
         const uuid=KR.symbolUuid(doc,i);
-        const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
-        objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+" (in_bom yes) (on_board yes) (uuid "+uuid+")",
+        const pinIds=symbolDef.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
+        objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+(off?" (in_bom no) (on_board no)":" (in_bom yes) (on_board yes)")+" (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;
       }else if(i.kind==="power"){
@@ -336,7 +353,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     for(const p of anchors.values()){add(rows,p[1],p);add(cols,p[0],p);}
     const edges=new Set();
     function neighbor(p,k){const key=point(p);if(!degree.has(key))degree.set(key,new Set());degree.get(key).add(k);}
-    const wires=doc.items.filter(i=>i.kind==="wire");
+    const wires=doc.items.filter(i=>i.kind==="wire"&&!masked.has(i.id));
     for(const w of observer?observer.items(doc,wires,()=>objects.length,"wire"):wires){
       const P=A.wireVertices(w.points);
       for(let n=1;n<P.length;n++){

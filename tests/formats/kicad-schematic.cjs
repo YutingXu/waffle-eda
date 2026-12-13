@@ -161,6 +161,29 @@ try{
     A.transformPart(ts,u1,tdefs.get(u1.def),{angle:((u1.angle||0)+180)%360},undefined,{defs:tdefs});
     roundTrip(turned,ts,"example with U1 turned 180 degrees keeps its nets");
     verify(turned,ts,dir);
+    {
+      // #380: a compile mask takes the objects inside it out of connectivity (Altium Compile Mask). KiCad has
+      // none, so a masked part, wire or net label written as live joined the nets around it on re-import
+      // (garganturam: masked parts and wiring joined VDD and GND).
+      require(require("../support/app-source-paths.cjs").appFile("sch-objects.js"));
+      const mp=A.project("Masked",WaffleParts.catalogue),ms=mp.documents[0],mdefs=new Map(mp.library.map(d=>[d.id,d]));
+      const res=mp.library.find(d=>d.symbol?.pins?.length===2&&/^R/.test(d.prefix||""));
+      const place=(id,x)=>{const i={id,kind:"part",def:res.id,ref:id,value:"1k",x,y:0,angle:0};ms.items.push(i);return A.pins(i,res,"schematic").map(q=>q.at);};
+      const r1=place("R1",0),r2=place("R2",20),r3=place("R3",60);
+      const [a,b]=[r2[1],r3[0]],mid=[(a[0]+b[0])/2,a[1]+10];
+      ms.items.push({id:"w1",kind:"wire",points:[r1[1],r2[0]]},{id:"l1",kind:"netlabel",x:r1[1][0],y:r1[1][1],text:"NET_A"},
+        // Live: R2.2 runs into the mask to R3.1. Masked: R3, and a stub from R3.1 carrying the label NET_A.
+        {id:"w2",kind:"wire",points:[a,b]},{id:"w3",kind:"wire",points:[b,[b[0],mid[1]]]},{id:"l2",kind:"netlabel",x:b[0],y:mid[1],text:"NET_A"},
+        {id:"m",kind:"compilemask",x:b[0]-2,y:b[1]-15,w:r3[1][0]-b[0]+4,h:30});
+      const masked=WaffleSchObjects.maskedIds(ms,mdefs);
+      assert.deepEqual([...masked].sort(),["R3","l2","w3"],"the mask covers R3, its stub and label");
+      assert.deepEqual(nets(mp,ms).pins,["R1.2 R2.1","R2.2"],"Waffle leaves masked objects out of connectivity");
+      const out=roundTrip(mp,ms,"masked objects stay out of the re-imported nets");
+      assert.match(out.diagnostics.join(" "),/Compile masks have no KiCad counterpart/);
+      const root=parse(out.content),r3sym=children(root,"symbol").find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="R3"));
+      assert.deepEqual([children(r3sym,"pin").length,child(r3sym,"in_bom"),child(r3sym,"on_board")],[0,["in_bom","no"],["on_board","no"]],"R3 is a pinless symbol off the BOM and board");
+      assert.equal(children(root,"label").filter(l=>l[1]==="NET_A").length,1,"only the live NET_A label is a KiCad label");
+    }
   }
   {
     const pwr=A.project("PowerPin"), ps=pwr.documents[0];
