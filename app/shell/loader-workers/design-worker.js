@@ -249,6 +249,7 @@
         load("shared/encoding-crypto/sha256.js","kernel/format2/source-file.js","kernel/format2/format-2-codec.js","packages/pcb-routing/length-tuning.js",
           "packages/query/query-presentation.js","packages/query/query-service.js");
         if (operation==="query-selection") load("shell/workbench/nav-common.js","shell/navigation/crossprobe.js");
+        if (operation==="query-lint") load("packages/query/query-lint.js");
       }
       load("packages/query/design-query-worker.js");
       return G.WaffleDesignQueryWorker;

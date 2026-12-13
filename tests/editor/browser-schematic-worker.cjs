@@ -93,6 +93,12 @@ async function search(page, cdp) {
     assert.equal(await query.inputValue(), "part where WorkerTolerance ");
   });
   sameProjection(fields, "query-fields");
+  // Lint notes (#358) come from the worker too: a contradiction is reported without a renderer parse.
+  const linted = await observed(page, "query-lint", {operations:["query-search", "query-lint"], input:"input"}, async () => {
+    await query.fill('part where designator = "' + refs[0] + '" and not designator = "' + refs[0] + '"');
+    await page.locator(".ui-notice", {hasText:"a condition and its negation"}).waitFor();
+  });
+  sameProjection(linted, "query-lint");
 
   await page.evaluate(() => WaffleNavHost.act("find-replace"));
   const dialog = page.locator("dialog.fr-dialog[open]"), find = dialog.locator(".fr-find");
