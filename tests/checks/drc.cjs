@@ -10,7 +10,7 @@ globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
 }};
 require("../../app/packages/drc/rules.js");
 globalThis.WaffleGeometry = geometry;
-require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");require("../../app/packages/drc/parallel-segment.js");
 const R=WaffleRules, scope=WaffleDesignQueryRecord.selector, defs=new Map();
 const base=R.create();
 const withRules=(f,set=base)=>{const c=JSON.parse(JSON.stringify(set));f(c);R.validate(c);return c;};
@@ -201,6 +201,53 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   const holes=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"track-hole":.4};});
   out=run([via("v","A",0,0),track("w","B",[[-1,.45],[1,.45]]),track("x","C",[[-1,.75],[1,.75]])],holes,{types:["clearance"]});
   assert.deepEqual(of(out,"clearance").filter(v=>v.what==="Hole clearance").map(v=>v.otherId),["w"]);
+}
+{
+  // A rule type whose scopes read only what a subject key holds (net, class, kind, layer, component
+  // class) answers once per pair of keys; a scope that reads anything else is asked every time.
+  const counted=compiled=>{let calls=0;for(const r of Object.values(compiled.byType).flat())for(const k of ["m1","m2"])if(r[k]){const f=r[k];r[k]=o=>(calls++,f(o));}return ()=>calls;};
+  const keyed=withRules(c=>{c.netClasses={HV:["A","B"]};c.list.find(r=>r.type==="clearance").priority=2;c.list.push(rule("clearance","HV",{gap:.5,scope:scope("netclass","HV"),scope2:{languageVersion:1,source:"track on layer 'Top'"}}));});
+  let C=R.kit.compile(R.migrate(keyed),{doc:board([])}),calls=counted(C);
+  const at=(id,net,layer="Top",width=.2)=>({kind:"track",id,net,layer,span:layer==="Top"?[0,0]:[127,127],width,item:{kind:"track",id,net,layer,width}});
+  for(let i=0;i<50;i++){
+    assert.equal(C.clearanceRule(at("a"+i,"A"),at("c"+i,"C")).name,"HV");
+    assert.equal(C.clearanceRule(at("c"+i,"C"),at("a"+i,"B")).name,"HV","either way round");
+    assert.equal(C.clearanceRule(at("a"+i,"A"),at("c"+i,"C","Bottom")).name,"Clearance","the layer is in the key");
+    assert.equal(C.first("clearance",at("d"+i,"D")).name,"Clearance");
+  }
+  assert.ok(calls()<=24,"the keyed scopes ran "+calls()+" times for 200 answers");
+  const measured=withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source:"track where width < 0.3 mm"};});
+  C=R.kit.compile(R.migrate(measured),{doc:board([])});calls=counted(C);
+  for(let i=0;i<20;i++){
+    assert.equal(C.first("width",at("t"+i,"A","Top",.2))?.name,"Width","a thin track");
+    assert.equal(C.first("width",at("u"+i,"A","Top",.4)),null,"a wide track of the same net and layer");
+  }
+  assert.equal(calls(),40,"a scope that reads a track's width is asked for each track");
+  // Subjects that share a key but differ in what an uncached scope reads: each is answered for itself.
+  const lib=new Map([["res",{id:"res",kind:"part",name:"R",generic:{family:"resistor"},footprint:{pads:[]}}],["ic",{id:"ic",kind:"part",name:"IC",footprint:{pads:[]}}]]);
+  for(const [source,yes,no] of [
+    ["net where length > 50 mm",{kind:"net",name:"A",net:"A",length:60},{kind:"net",name:"A",net:"A",length:10}],
+    ["pad on layer 'Bottom'",{kind:"pad",id:"p",net:"A",layer:"Top",drill:.3},{kind:"pad",id:"q",net:"A",layer:"Top",drill:0}],
+    ["object on layer 'Silk'",{kind:"track",net:"A",layer:"Silk",span:[0,0]},{kind:"track",net:"A",layer:"Top",span:[0,0]}],
+    ["via on layer 'Bottom'",{kind:"via",net:"A",layer:"Multi",span:[0,127]},{kind:"via",net:"A",layer:"Multi",span:[0,0]}],
+    ["resistor",{kind:"part",def:"res",layer:"Top",span:[0,0]},{kind:"part",def:"ic",layer:"Top",span:[0,0]}]]){
+    C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source};})),{doc:board([]),defs:lib});
+    assert.deepEqual([yes,no,yes].map(o=>C.first("width",o)?.name??null),["Width",null,"Width"],source);
+  }
+  // A footprint's own pad pairs are skipped per pair, after the cached rule.
+  C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.name==="Clearance").ignoreFootprintPadPairs=true;},keyed)),{doc:board([])});
+  const pin=id=>({kind:"pad",ck:"pad",id,net:"A",layer:"Top",span:[0,0],component:"U1"});
+  assert.equal(C.clearanceRule(pin("1"),pin("1")),null,"one pad of one footprint");
+  assert.equal(C.clearanceRule(pin("1"),pin("2"))?.name,"Clearance","two pads of one footprint");
+}
+{
+  // Parallel Segment takes the highest-priority rule whose scopes match, as every two-scope rule does;
+  // that rule's layer setting then says whether the pair is checked (Altium: one rule per pair).
+  const P=WaffleParallelSegment,b=board([track("Z","N1",[[0,5],[10,5]]),track("W","N2",[[0,5.1],[10,5.1]],.2,"Bottom"),track("P","N1",[[0,0],[10,0]]),track("Q","N2",[[0,.35],[10,.35]])]);
+  const set=withRules(c=>{c.list.push(rule("parallelSegment","Same",{priority:1,gap:.25,limit:5,layers:"same",accumulate:false}),rule("parallelSegment","Broadside",{priority:2,gap:.25,limit:5,layers:"adjacent",accumulate:false}));});
+  const hits=of(R.drc(b,defs,set,{types:["parallelSegment"]}),"parallelSegment");
+  assert.deepEqual(hits.map(v=>[v.ruleName,v.relation]),[["Same","same"]],"the broadside pair's rule is Same, which checks one layer only");
+  assert.ok(P.drc);
 }
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.
