@@ -1117,19 +1117,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
     function compareOutlines(ref, out, step = .05) {
       const A = outlineSegments(ref), B = outlineSegments(out);
-      const one = (P, Q) => {
-        let max = 0;
-        for (const [a, b] of P) {
-          const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
-          for (let k = 0; k <= n; k++) {
-            const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
-            let d = Infinity; for (const [c, e] of Q) d = Math.min(d, segDist(p, c, e));
-            max = Math.max(max, d);
-          }
-        }
-        return max;
-      };
       const box = segs => segs.length ? segs.flat().reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]) : null;
+      // pathDeviation's grid search, with a cap that spans both outlines so every distance is exact.
+      const all = box([...A, ...B]), cap = all ? Math.hypot(all[2] - all[0], all[3] - all[1]) : 0;
+      const one = (P, Q) => !P.length ? 0 : !Q.length ? Infinity : pathDeviation(P.map(seg => ({seg})), Q.map(seg => ({seg})), {step, cap}).max;
       const len = segs => segs.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
       return {refBox: box(A), outBox: box(B), refLength: len(A), outLength: len(B), maxDev: Math.max(one(A, B), one(B, A)),
         refWidth: strokes(ref)[0]?.r * 2 || 0, outWidth: strokes(out)[0]?.r * 2 || 0};
