@@ -3,7 +3,7 @@
 // Independent reader for the ODB++ 8.1 subset emitted by Waffle. Format
 // reference: Siemens ODB++Design 8.1 Update 4, pp. 32–39, 58–63, 138–141,
 // 164–180 and Appendix A. Keep the product exporter out of this module.
-const {bboxOf, chordShapes, gridFor, rasterize} = require("../formats/gerber-compare.cjs");
+const {bboxOf, flatShapes, gridFor, rasterize} = require("../formats/gerber-compare.cjs");
 const numberPattern = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const idPattern = /^\d+$/;
 const tokenPattern = /^[A-Za-z0-9_.+\-]+$/;
@@ -306,7 +306,7 @@ function layerXor(actual, reference, {pixel = .005, phase = .371} = {}) {
   check(grid.w * grid.h < 8e9, "Comparison raster exceeds test budget");
   const height = Math.min(grid.h, Math.max(1, Math.floor(8e6 / grid.w)));
   // This reader flattens ODB++ arcs at the Gerber parser's chord; flatten Gerber arcs the same way.
-  const begin = plot => chordShapes(plot.shapes).map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([box]) => box);
+  const begin = plot => flatShapes(plot.shapes).map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([box]) => box);
   const planes = [begin(actual), begin(reference)];
   let differ = 0, first;
   for (let row = 0; row < grid.h; row += height) {

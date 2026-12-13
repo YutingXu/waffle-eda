@@ -182,7 +182,7 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
 }
 
 // 5c. A round-pen arc draw is one arc shape, boxed, rasterized and hit exactly; renderers that
-// only draw capsules get the chord chain the parser used to emit (chordShapes).
+// only draw capsules get the chord chain the parser used to emit (flatShapes).
 {
   const H = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG75*\n";
   const quarter = P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\nM02*");
@@ -215,12 +215,12 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.ok([[0, 1], [-1, 0], [0, -1]].every(([x, y]) => at(full, x, y) === 1), "G75 with equal ends is a full circle");
   const hit = P.hitInspect({name: "arc.gbr", kind: "gerber", parsed: quarter, shapes: quarter.shapes}, [c45, c45], 0.01);
   assert.equal(hit?.kind, "Arc draw");
-  const chords = P.chordShapes(quarter.shapes);
+  const chords = P.flatShapes(quarter.shapes);
   assert.equal(chords.length, quarter.draws[0].points.length - 1, "one capsule per chord of the parsed draw");
   assert.ok(chords.every((s, i) => s.k === "capsule" && s.r === .05 && s.x1 === quarter.draws[0].points[i][0] && s.y2 === quarter.draws[0].points[i + 1][1]));
-  assert.equal(P.chordShapes(quarter.shapes), chords, "flattened once per shape list");
+  assert.equal(P.flatShapes(quarter.shapes), chords, "flattened once per shape list");
   const flashes = P.parseGerber(H + "X0Y0D03*\nM02*").shapes;
-  assert.equal(P.chordShapes(flashes), flashes, "lists without arcs pass through");
+  assert.equal(P.flatShapes(flashes), flashes, "lists without arcs pass through");
   // An aperture block with an arc, flashed mirrored and stepped: the arc moves and reverses.
   const block = P.parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ABD20*%\n%ADD10C,0.1*%\nD10*\nG75*\nX1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\n%AB*%\n%SRX2Y1I10J0*%\n%LMX*%\nD20*\nX5000000Y0D03*\n%SR*%\nM02*");
   assert.deepEqual(block.shapes.map(s => s.k), ["arc", "arc"]);

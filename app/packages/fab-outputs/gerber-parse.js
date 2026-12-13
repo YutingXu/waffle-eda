@@ -87,13 +87,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       return out;
     }
-    const chordMemo = new WeakMap();
-    function chordShapes(shapes) {
+    const flatMemo = new WeakMap();
+    function flatShapes(shapes) {
       if (!shapes) return shapes;
-      let flat = chordMemo.get(shapes);
+      let flat = flatMemo.get(shapes);
       if (!flat) {
         flat = shapes.some(s => s.k === "arc") ? shapes.flatMap(s => s.k === "arc" ? arcChords(s) : [s]) : shapes;
-        chordMemo.set(shapes, flat);
+        flatMemo.set(shapes, flat);
       }
       return flat;
     }
@@ -975,7 +975,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         missing: m.missing.map(h => ({at: [h.x, h.y], d: h.d})), extra: m.extra.map(h => ({at: [h.x, h.y], d: h.d})), wrong, maxPosDev: pos, maxDiaDev: dia,
         slots: {ref: ref.slots.length, out: out.slots.length}};
     }
-    const strokes = parsed => chordShapes(parsed.shapes).filter(s => s.k === "capsule");
+    const strokes = parsed => flatShapes(parsed.shapes).filter(s => s.k === "capsule");
     function outlineSegments(parsed) {
       return strokes(parsed).filter(s => s.dark).map(s => [[s.x1, s.y1], [s.x2, s.y2]]);
     }
@@ -1594,7 +1594,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       rasterize, gridFor, compareImages, compareLayer, compareFlashes, compareDrills, compareOutlines,
       holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isExcellonText, isGerberText,
       CAM_ACCEPT, CAM_EXT_RE, CAM_DOC_IGNORE_RE,
-      paintLayerBuffer, chordShapes, createCamView, camViewportFor,
+      paintLayerBuffer, flatShapes, createCamView, camViewportFor,
       count, evalExpr, bboxOf, shapeBox, MM_PER_IN, _runWorkerTask: runWorkerTask
     });
   }

@@ -119,7 +119,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const mc = ensureModelCache(state.blend === "mismatch", doc);
     const model = mc?.model;
     const [ox, oy] = datumFor(model);
-    const visible = state.layers.filter(l => l.visible && l.entry?.shapes?.length), flat = P().chordShapes;
+    const visible = state.layers.filter(l => l.visible && l.entry?.shapes?.length), flat = P().flatShapes;
     if (state.blend === "mismatch" && mc?.refByLayer) {
       const [refOx, refOy] = FAB()?.originFor ? FAB().originFor(model, { origin: "auto" }) : [ox, oy];
       return {

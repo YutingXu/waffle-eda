@@ -413,7 +413,7 @@ globalThis.WaffleGerberDiff = (() => {
       const bg = tokenColor("--canvas-bg", stage) || "#000000";
       const layerColor = color || colorFor(entry, 0);
       const alpha = transparent ? state.onion : 0.92;
-      const layers = entry?.shapes?.length ? [{ visible: true, shapes: parser.chordShapes(entry.shapes), color: layerColor, opacity: 1 }] : [];
+      const layers = entry?.shapes?.length ? [{ visible: true, shapes: parser.flatShapes(entry.shapes), color: layerColor, opacity: 1 }] : [];
       const gpuDrawn = !!gpu?.render?.(layers, { ...cam, dpr }, { bg, transparent, alpha });
 
       ctx.save();
@@ -458,7 +458,7 @@ globalThis.WaffleGerberDiff = (() => {
       const colorA = tokenColor("--danger", root) || "#f0706a";
       const colorB = tokenColor("--ok-ink", root) || "#9fe0b0";
       const colorMatch = tokenColor("--muted", root) || "#b9b9b9";
-      const gpuPair = { a: { shapes: parser.chordShapes(pair?.a?.shapes) }, b: { shapes: parser.chordShapes(pair?.b?.shapes) } };
+      const gpuPair = { a: { shapes: parser.flatShapes(pair?.a?.shapes) }, b: { shapes: parser.flatShapes(pair?.b?.shapes) } };
       const gpuDrawn = !!gpu?.renderDiff?.(gpuPair, { ...cam, dpr }, {
         bg, colorA, colorB, colorMatch, matchAlpha: 0.28, diffAlpha: 0.95
       });
