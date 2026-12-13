@@ -351,9 +351,9 @@ MODULES = {
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
     "library-store": _app("packages/library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
-    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit"),
+    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
-    "footprint-packages": _app("packages/library/footprint-packages", optional=True),
+    "footprint-packages": _app("packages/library/footprint-packages", "spatial", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),
 }
 
