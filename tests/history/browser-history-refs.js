@@ -557,7 +557,8 @@ async function run(browser) {
     const derivedHistory = await demoHistoryDirty(browser);
     const clean = {modelDirty:false,dotVisible:false,announcedDirty:false};
     assert.deepEqual({save:historyAfterSave, derived:derivedHistory}, {
-      save:clean, derived:{...clean,transitions:[true,false]}
+      // A derived refresh leaves the saved state alone (#367): no dirty announcement, not even a passing one.
+      save:clean, derived:{...clean,transitions:[]}
     }, "History shows and announces the editor's clean state after Save and a derived refresh");
     await pickerSearch(page);
     assert.deepEqual(errors, []);

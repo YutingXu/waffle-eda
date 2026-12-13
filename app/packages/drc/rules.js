@@ -3982,7 +3982,7 @@ globalThis.WaffleRules = (() => {
       search.type="search";search.placeholder=what==="net"?"Find nets":"Find pairs";search.setAttribute("aria-label",search.placeholder);
       function paintMembers(){
         const set=new Set(classes[chosen]),rawQ=search.value.trim(),q=rawQ.toLowerCase();
-        const qf=rawQ&&what==="net"?globalThis.WaffleQueryFilter?.compile?.(rawQ,project,doc,{defs,domain:"nets"}):null;
+        const qf=rawQ&&what==="net"?globalThis.WaffleQueryFilter?.compile?.(rawQ,project,doc,{defs:ctx.defs,domain:"nets"}):null;
         const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
         const shown=members.filter(n=>useQuery?qf.matchesNet(n):n.toLowerCase().includes(q));
         count.textContent=set.size+" of "+members.length+(what==="net"?" nets":" pairs")+" in "+chosen+(shown.length>500?". Showing 500 matches.":"");

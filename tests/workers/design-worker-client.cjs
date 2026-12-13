@@ -102,6 +102,12 @@ globalThis.__testDone=(async()=>{
     const sch = {id:"sch1", kind:"schematic", items:[{id:"p1", kind:"part", ref:"R1"}]};
     const pcb = {id:"pcb1", kind:"pcb", items:[{id:"p2", kind:"part", ref:"R1"}]};
     const panel = {id:"pan1", kind:"panel", items:[{id:"x1"}]};
+    // A warm posts its run after the delay and the streamed seed, which JavaScriptCore's polled timers
+    // can take longer than a fixed wait to reach: wait for the run, then for the reply.
+    const warmed = async () => {
+      for (const end = Date.now() + 2000; Date.now() < end && !messages.some(m => m.type === "run");) await new Promise(r => setTimeout(r, 5));
+      await new Promise(r => setTimeout(r, 35));
+    };
     let activeDoc = sch, rev = 1, dragging = false;
     const project = {library:[], documents:[sch, pcb, panel]};
     const h = {
@@ -125,7 +131,7 @@ globalThis.__testDone=(async()=>{
     // Warms schematic sheet with only part + net partitions.
     dragging = false;
     WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
-    await new Promise(r => setTimeout(r, 35));
+    await warmed();
     let runs = messages.filter(m => m.type === "run");
     assert.equal(runs.length, 1);
     assert.equal(runs[0].operation, "query-warm");
@@ -135,7 +141,7 @@ globalThis.__testDone=(async()=>{
     messages.length = 0;
     activeDoc = pcb; emit("document");
     WaffleDesignWorker.warm(h, undefined, {delayMs: 5});
-    await new Promise(r => setTimeout(r, 35));
+    await warmed();
     runs = messages.filter(m => m.type === "run");
     assert.equal(runs.length, 1);
     assert.equal(runs[0].args.documentId, "pcb1");
@@ -159,7 +165,7 @@ globalThis.__testDone=(async()=>{
     assert.equal(messages.filter(m => m.type === "run").length, 0, "cancelWarm cancels pending warm");
     WaffleDesignWorker.warm(h, sch.id, {delayMs: 10});
     WaffleDesignWorker.warm(h, sch.id, {delayMs: 10});
-    await new Promise(r => setTimeout(r, 40));
+    await warmed();
     runs = messages.filter(m => m.type === "run");
     assert.equal(runs.length, 1, "duplicate warm for same key runs once");
     assert.equal(runs[0].coalesce, true);

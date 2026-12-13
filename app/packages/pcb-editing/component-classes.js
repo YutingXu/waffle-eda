@@ -372,7 +372,7 @@ globalThis.WaffleComponentClasses = (() => {
     const doc0 = host.doc();
     if (doc0?.kind !== "pcb") { host.info("Open a board layout to edit its component classes."); return null; }
 
-    let closed = false, offs = [], paintFn = null, paintMapFn = null, winFn = () => globalThis.window;
+    let closed = false, offs = [], paintFn = null, paintMapFn = null, disposeSearchQF = null, winFn = () => globalThis.window;
 
     return globalThis.WaffleShell.openTool({
       id: "component-classes",
@@ -648,7 +648,6 @@ globalThis.WaffleComponentClasses = (() => {
         }
         paintFn = paint;
 
-        let disposeSearchQF = null;
         function paintMain(c) {
           disposeSearchQF?.(); disposeSearchQF = null;
           main.replaceChildren();

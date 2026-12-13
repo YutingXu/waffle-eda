@@ -846,6 +846,8 @@ class Server:
         if not self._server_tool_allowed(name, scope):
             if self.foreign_source:
                 raise ToolError("Source designs are read-only. Use import_design with mode \"save-as\" (or target_format \"2.0\") to create an editable native Waffle project.", "read_only")
+            if name == "git_commit" and not self.automation.allow_write:
+                raise ToolError("Committing staged paths needs an explicit write with --allow-write.", "write_not_allowed")
             raise ToolError("Unknown tool: " + str(name), "unknown_tool")
         if not isinstance(a, dict):
             raise ToolError("Tool arguments must be a JSON object.", "invalid_arguments")
