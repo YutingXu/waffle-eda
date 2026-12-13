@@ -15,12 +15,10 @@ from pathlib import Path
 import re
 import sys
 
-from board_runner import MODULES, APP, HERE
+from board_runner import MODULES, HERE
 from folder_design import FolderProject
 from folder_files import FolderFiles, is_folder_selection
 
-MODULES.setdefault("waivers", (APP / "kernel/records/waivers.js", ("headless",), False))  # waivers: the "waivers" diff category
-MODULES.setdefault("diff", (APP / "packages/history-diff-merge/diff.js", ("headless", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "notebook"), False))  # signals: model-level signal and tag diffs (format 1.4)
 MODULES.setdefault("diff-runner", (HERE / "diff-runner.js", ("diff",), False))
 
 EMPTY = b'{"format":"atrium","version":1,"name":"(none)","library":[],"documents":[]}'

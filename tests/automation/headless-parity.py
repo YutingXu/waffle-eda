@@ -144,6 +144,30 @@ class Inventory(unittest.TestCase):
                 self.assertIn(target, C.COMMANDS, action)
         self.assertFalse(set(C.COMMANDS) & set(C.ALIASES))
 
+    def test_each_engine_module_is_registered_once(self):
+        # MODULES.setdefault keeps the first entry for a name and silently drops a second one with the
+        # dependencies it lists (#218 via_fence, #239 propose_planes lost ipc2152 and fell back to IPC-2221).
+        import ast
+        where = {}
+        for f in sorted((ROOT / "mcp").glob("*.py")):
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                keys = []
+                if f.name == "board_runner.py" and isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) \
+                        and any(isinstance(t, ast.Name) and t.id == "MODULES" for t in node.targets):
+                    keys = node.value.keys
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setdefault" \
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "MODULES" and node.args:
+                    keys = node.args[:1]
+                elif isinstance(node, ast.For) and isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Attribute) \
+                        and isinstance(node.iter.func.value, ast.Dict) and "MODULES.setdefault" in ast.unparse(node.body):
+                    keys = node.iter.func.value.keys
+                for k in keys:
+                    if isinstance(k, ast.Constant):
+                        where.setdefault(k.value, []).append(f"{f.name}:{k.lineno}")
+        self.assertEqual({k: v for k, v in where.items() if len(v) > 1}, {})
+        self.assertIn("ipc2152", MODULES["calculators"][1], "track width and via current calculators need IPC-2152")
+
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})

@@ -67,7 +67,8 @@ MODULES = {
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),
     "electrical-material": _app("shared/engineering-constants/electrical-material"),
-    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material"),
+    # As the editor's WaffleCalc (index.html): track width, via current and impedance need these solvers.
+    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material", "stackup", "impedance", "ipc2152"),
     "calculation-records": _app("kernel/records/calculation-records", "note-fields"),
     "calculation-display": _app("packages/calculations/calculation-display", "calculation-records", "calculation-core"),
     "calculation-intent": _app("packages/calculations/calculation-intent"),
@@ -299,6 +300,8 @@ MODULES = {
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "waivers": _app("kernel/records/waivers", "model", optional=True),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
+    # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
+    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
