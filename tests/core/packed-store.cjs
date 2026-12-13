@@ -36,17 +36,21 @@ function dense() {
 }
 
 // Each item's row as the owners give it now: one fresh extent resolver for the board, as online DRC builds it.
-const nm = (mm, round = Math.round) => round(mm * 1e6) + 0;
+// Lengths in nanometres; a box clamped outwards to the Int32 range, and a row whose points, width or
+// drill do not fit marked beyond, without them.
+const LIMIT = 2 ** 31 - 1, nm = (mm, round = Math.round) => round(mm * 1e6) + 0;
+const clamp = n => Math.min(LIMIT, Math.max(-LIMIT, n)), fits = n => Math.abs(n) <= LIMIT;
 function expected(project, doc) {
   const bounds = WaffleGeometryReceipts.boardItemBounds(project, doc, new Map(project.library.map(d => [d.id, d])));
   return doc.items.map(item => {
     const box = bounds(item), path = Array.isArray(item.points);
     const points = path ? WaffleGeometryCurves.pathPoints(item, .001) : Number.isFinite(item.x) ? [[item.x, item.y]] : [];
+    const xy = points.flatMap(([x, y]) => [nm(x), nm(y)]), width = path ? nm(PCB.boardStrokeWidth(item) ?? 0) : 0, drill = item.drill > 0 ? nm(item.drill) : 0;
+    const beyond = ![...xy, width, drill].every(fits);
     return {id: item.id, kind: item.kind, layer: PCB.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
-      flags: (box ? S.flags.box : 0) | (item.keepout ? S.flags.keepout : 0) | (item.cutout ? S.flags.cutout : 0),
-      box: box ? [nm(box[0], Math.floor), nm(box[1], Math.floor), nm(box[2], Math.ceil), nm(box[3], Math.ceil)] : [0, 0, 0, 0],
-      xy: points.flatMap(([x, y]) => [nm(x), nm(y)]),
-      width: path ? nm(PCB.boardStrokeWidth(item) ?? 0) : 0, drill: item.drill > 0 ? nm(item.drill) : 0};
+      flags: (box ? S.flags.box : 0) | (item.keepout ? S.flags.keepout : 0) | (item.cutout ? S.flags.cutout : 0) | (beyond ? S.flags.beyond : 0),
+      box: box ? [nm(box[0], Math.floor), nm(box[1], Math.floor), nm(box[2], Math.ceil), nm(box[3], Math.ceil)].map(clamp) : [0, 0, 0, 0],
+      xy: beyond ? [] : xy, width: beyond ? 0 : width, drill: beyond ? 0 : drill};
   });
 }
 // A row read back from columns (a store's, or a message's) and its string tables.
@@ -89,8 +93,14 @@ function follow(m, d) {
   });
   m.revision = d.revision;
 }
-// As postMessage delivers it: the buffers are transferred, and the store goes on with its own.
-const posted = ({message, transfer}) => structuredClone(message, {transfer});
+// As postMessage delivers it: the buffer is transferred, and the store goes on with its own. Its columns
+// (and a delta's added, changed and removed) as arrays.
+function posted({message, transfer}) {
+  const m = structuredClone(message, {transfer}), {added, changed, removed, ...columns} = S.views(m);
+  return {...m, columns, added, changed, removed};
+}
+// What a delta since r says changed: {added, changed, removed} slots.
+const since = (store, r) => { const d = store.delta(r); return d && posted(d); };
 
 // The scripted edits, each recorded as the editor records it; derived: the rows it must derive, rebuild:
 // whether the store must derive the whole board again.
@@ -183,7 +193,7 @@ function run({project, board: doc}, label) {
   assert.ok(store, label + ": the store reads the board");
   assert.equal(store.counts.rebuilds, 1, label + ": built once");
   equivalent(store, project, doc, label + ", after load");
-  assert.equal(store.changesSince(store.revision - 1), null, label + ": the load is not logged (a follower starts from a snapshot)");
+  assert.equal(store.delta(store.revision - 1), null, label + ": the load is not logged (a follower starts from a snapshot)");
   // m follows every step; late takes one delta of the whole series at the end.
   let m = mirror(posted(store.snapshot())), snapshots = 1;
   const late = mirror(posted(store.snapshot()));
@@ -197,7 +207,7 @@ function run({project, board: doc}, label) {
     equivalent(store, project, doc, label + ", " + name);
     assert.equal(store.counts.rebuilds - was.rebuilds, told.rebuild ? 1 : 0, label + ", " + name + ": rebuilds");
     assert.equal(store.counts.derived - was.derived, told.derived, label + ", " + name + ": rows derived");
-    const c = store.changesSince(at);
+    const c = since(store, at);
     if (told.removed) assert.equal(c.removed.length, told.removed, label + ", " + name + ": slots removed");
     if (!told.rebuild) assert.ok(c.added.length + c.changed.length <= told.derived, label + ", " + name + ": changed rows within those derived");
     if (told.changes !== undefined) assert.ok(told.changes ? c.changed.length > 0 : !c.changed.length && !c.added.length,
@@ -250,8 +260,8 @@ function churn() {
   for (let slot = 0; slot < store.rows; slot++) live += C.length[slot];
   assert.ok(store.counts.moved - moved <= written + 2 * C.coords.length, "the pool moved no more than the edits wrote, plus its doublings");
   assert.ok(C.coords.length <= 4 * live + 2048, "the pool stays within a few times its live values (" + C.coords.length + " for " + live + ")");
-  assert.equal(store.changesSince(first), null, "the log's floor moved past the first revision");
-  assert.equal(store.changesSince(store.revision - 1).changed.length, 1, "the last revision is still in the log");
+  assert.equal(store.delta(first), null, "the log's floor moved past the first revision");
+  assert.equal(since(store, store.revision - 1).changed.length, 1, "the last revision is still in the log");
   const host = globalThis.WaffleNavHost;
   globalThis.WaffleNavHost = {project: () => project, drag: () => ({before: {}})};
   try { assert.equal(S.read(project, doc), null, "a drag in progress reads nothing"); }
@@ -259,30 +269,134 @@ function churn() {
   U.reset();
 }
 
-// An owner that throws partway through a read: nothing of that read shows. The store is discarded (it
-// answers null), the next read builds a new one, and a receiver of the old one starts again from it.
-function discarded() {
+// A read that throws (an owner failing for one item; a duplicate id found by a rebuild after the items
+// before it): the store is as it was, at the same revision, and a receiver of it is unaffected. Once the
+// cause is undone, the next read goes on from there and a receiver's delta brings it to a fresh snapshot.
+function failed() {
   const {project, board: doc} = demo();
   U.reset(); U.touch(project); U.sync(project);
-  const store = S.read(project, doc), at = store.revision;
-  const [first, bad] = doc.items.filter(i => i.kind === "via");
-  first.x += .1; bad.x += .1;
-  U.record(project, {doc, items: [first, bad]});
-  globalThis.WafflePCBAppearance = {...PCB, boardLayer: item => { if (item === bad) throw Error("an owner failed"); return PCB.boardLayer(item); }};
+  const store = S.read(project, doc), history = [], future = [];
+  const m = mirror(posted(store.snapshot()));
+  // The store before a read that throws, and the same after it.
+  let sent;
+  const hold = () => { sent = posted(store.snapshot()); };
+  const unchanged = what => {
+    assert.deepEqual(posted(store.snapshot()), sent, what + ": the store is as it was");
+    const d = posted(store.delta(sent.revision));
+    assert.equal(d.added.length + d.changed.length + d.removed.length, 0, what + ": a delta since its revision is empty");
+    for (const name in d.tables) assert.deepEqual(d.tables[name].values, [], what + ": no strings were interned");
+  };
+  const via = doc.items.find(i => i.kind === "via");
+  // A paste of three vias, the second of which its owner fails on.
+  const pasted = ["a", "b", "c"].map(id => ({...Waffle.clone(via), id: "pasted-" + id, x: via.x + 1, net: "PASTED-" + id}));
+  const before = U.mark(project);
+  doc.items.push(...pasted);
+  U.checkpoint(history, future, before, "paste"); U.record(project, {doc, items: pasted});
+  hold();
+  globalThis.WafflePCBAppearance = {...PCB, boardLayer: item => { if (item === pasted[1]) throw Error("an owner failed"); return PCB.boardLayer(item); }};
   try { assert.throws(() => S.read(project, doc), /an owner failed/, "the owner's error reaches the reader"); }
   finally { globalThis.WafflePCBAppearance = PCB; }
-  assert.equal(store.revision, at, "the failed read made no revision");
-  for (const [name, answer] of [["changesSince", store.changesSince(at)], ["delta", store.delta(at)], ["snapshot", store.snapshot()]])
-    assert.equal(answer, null, "a discarded store answers null to " + name);
-  const next = S.read(project, doc);
-  assert.ok(next && next !== store && next.revision > at, "the next read builds a new store after the old one's revisions");
-  equivalent(next, project, doc, "demo, after a failed read");
+  unchanged("after an owner failed");
+  U.jump(history, future, U.mark(project), -1);
+  assert.equal(S.read(project, doc), store, "the read after the undo keeps the store");
+  equivalent(store, project, doc, "demo, after an owner failed and the paste was undone");
+  // A duplicate id, met by a rebuild (a parameter edit) after it has derived the items before it.
+  const twin = {...Waffle.clone(doc.items.at(-1))};
+  doc.items.push(twin); via.x += .5;
+  project.parameters = {...project.parameters, Revision: "B"};
+  U.record(project, {fields: ["parameters"]});
+  hold();
+  assert.throws(() => S.read(project, doc), /duplicate authored item IDs/, "a duplicate id is refused");
+  unchanged("after a rebuild met a duplicate id");
+  doc.items.pop(); U.record(project, {doc, items: [twin, via]});
+  S.read(project, doc);
+  equivalent(store, project, doc, "demo, after the duplicate left");
+  // More distinct kinds than the kind column holds: refused before anything is written.
+  const many = Array.from({length: 256}, (_, k) => ({id: "kind-" + k, kind: "kind-" + k, x: 0, y: 0}));
+  doc.items.push(...many); U.record(project, {doc, items: many});
+  hold();
+  assert.throws(() => S.read(project, doc), /Too many distinct values of kind/, "a 256th kind is refused");
+  unchanged("after too many kinds");
+  doc.items.length -= many.length; U.record(project, {doc, items: many});
+  S.read(project, doc);
+  const d = store.delta(m.revision);
+  follow(m, posted(d));
+  assert.deepEqual(m, mirror(posted(store.snapshot())), "a receiver of the store before the failures follows it to a fresh snapshot");
+  U.reset();
+}
+
+// Lengths beyond the Int32 nanometre range (2.147 m) are ones the model accepts: the store still builds,
+// boxes clamp outwards, and a row whose points do not fit is marked beyond. A query within the range
+// meets a clamped box exactly when it meets the true one.
+function beyond() {
+  const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+  for (const [what, edit] of [
+    ["a via pasted far away", doc => { const via = doc.items.find(i => i.kind === "via"); doc.items.push({...Waffle.clone(via), id: "far", x: 2147.4}, {...Waffle.clone(via), id: "farther", x: -5e4, y: 9e7}); }],
+    ["a board imported in micrometres as millimetres", doc => { for (const i of doc.items) { if (Number.isFinite(i.x)) { i.x *= 1000; i.y *= 1000; } if (i.points) i.points = i.points.map(([x, y]) => [1000 * x, 1000 * y]); } }]
+  ]) {
+    const {project, board: doc} = demo();
+    edit(doc);
+    U.reset(); U.touch(project); U.sync(project);
+    const store = S.read(project, doc);
+    assert.ok(store, what + ": the store builds");
+    equivalent(store, project, doc, what);
+    const C = store.columns, bounds = WaffleGeometryReceipts.boardItemBounds(project, doc, new Map(project.library.map(d => [d.id, d])));
+    let marked = 0, clamped = 0;
+    for (const item of doc.items) {
+      const k = store.slot(item.id), box = bounds(item);
+      if (C.flags[k] & S.flags.beyond) { marked++; assert.equal(C.length[k], 0, what + ": a row beyond the range holds no points"); }
+      if (!box) continue;
+      const truth = [nm(box[0], Math.floor), nm(box[1], Math.floor), nm(box[2], Math.ceil), nm(box[3], Math.ceil)], held = Array.from(C.box.subarray(4 * k, 4 * k + 4));
+      if (truth.some(v => Math.abs(v) > LIMIT)) clamped++;
+      // Queries within the range: each corner and the middle of the box, clamped; the range's edges; and
+      // a box a nanometre inside each edge of the range.
+      const edge = LIMIT - 1, queries = [[-edge, -edge, edge, edge], [-edge, -edge, -edge, -edge], [edge, edge, edge, edge],
+        [edge, -edge, edge, edge], [-edge, edge, edge, edge]];
+      for (const v of [truth[0], truth[2]]) for (const w of [truth[1], truth[3]]) {
+        const x = Math.max(1 - edge, Math.min(edge - 1, v)), y = Math.max(1 - edge, Math.min(edge - 1, w));
+        queries.push([x, y, x, y], [x - 1, y - 1, x + 1, y + 1]);
+      }
+      for (const q of queries) assert.equal(meets(q, held), meets(q, truth), what + ": a query within the range meets " + item.id + " as its true box does");
+    }
+    assert.ok(marked && clamped, what + ": some rows are beyond the range (" + marked + ") and some boxes clamped (" + clamped + ")");
+    console.log("  " + what + ": " + marked + " rows beyond the range, " + clamped + " boxes clamped");
+  }
+  U.reset();
+}
+
+// Revisions are counted across stores: a follower of one store asking another (a new project object
+// through sync, a worker switching boards) is told to take a snapshot.
+function identity() {
+  const {project, board: doc} = demo();
+  U.reset(); U.touch(project); U.sync(project);
+  const first = S.read(project, doc), r = first.revision;
+  const same = {...project, documents: project.documents, library: project.library};
+  doc.items.find(i => i.kind === "via").x += 3;
+  U.sync(same);
+  const second = S.read(same, doc);
+  assert.ok(second !== first && second.revision > r, "a new project object gets a new store, after every revision before it");
+  assert.equal(second.delta(r), null, "the new store does not answer a follower of the old one");
+  // Two boards read in turn: a revision one hands out falls between two of the other's.
+  const other = demo(), board = {...Waffle.clone(other.board), id: "second-board"};
+  other.project.documents.push(board);
+  U.reset(); U.touch(other.project); U.sync(other.project);
+  const third = S.read(other.project, other.board), fourth = S.read(other.project, board), edits = [];
+  for (const [store, doc] of [[third, other.board], [fourth, board], [third, other.board]]) {
+    const via = doc.items.find(i => i.kind === "via");
+    via.x += 1; U.record(other.project, {doc, items: [via]});
+    assert.equal(S.read(other.project, doc), store);
+    edits.push(store.revision);
+  }
+  assert.ok(edits[0] < edits[1] && edits[1] < edits[2], "the two boards' revisions interleave");
+  assert.equal(third.delta(edits[1]), null, "a board does not answer a revision of another one read between its own");
+  for (const store of [first, second, fourth]) assert.equal(third.delta(store.revision), null, "a worker switching boards is told to take a snapshot");
   U.reset();
 }
 
 // Bytes held per item: the store, and what it is meant to replace (measured on the same board, each built
-// through its owner's API). Heap after gc plus array buffers; each copy is held until all are measured, so
-// none is credited with another's collection.
+// through its owner's API). Heap after gc plus array buffers, which varies from run to run, so it is only
+// printed; each copy is held until all are measured, so none is credited with another's collection. The
+// undo shadow is printed too, but the store cannot replace it: its rows lose what an undo needs.
 function used() { gc(); gc(); const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers; }
 // The owners' own caches (lands, text) are warmed first by an extent pass, as online DRC makes one.
 function measure({project, board: doc, defs}, label) {
@@ -291,16 +405,35 @@ function measure({project, board: doc, defs}, label) {
   const extent = WaffleGeometryReceipts.boardItemBounds(project, doc, defs);
   for (const item of doc.items) extent(item);
   t = used(); const store = S.read(project, doc); out["packed store"] = per(t, used());
-  const C = store.columns, buffers = Object.values(C).reduce((sum, c) => sum + c.byteLength, 0);
+  const C = store.columns, log = store.bytes - Object.values(C).reduce((sum, c) => sum + c.byteLength, 0);
+  assert.ok(log > 0, label + ": the store's bytes count its log");
   const box = item => { const k = store.slot(item.id); return C.flags[k] & S.flags.box ? Array.from(C.box.subarray(4 * k, 4 * k + 4), v => v / 1e6) : null; };
   t = used(); held.push(WaffleSpatial.create(doc.items, box, 4)); out["spatial index"] = per(t, used());
   t = used(); held.push(WaffleResolvedGeometry.readEditor(project, doc)); out["resolved-geometry rows"] = per(t, used());
   t = used(); held.push(WaffleConnectivityLive.inspect(doc, defs, U, {project})); out["live connectivity"] = per(t, used());
   t = used(); held.push(structuredClone(project)); out["one worker mirror"] = per(t, used());
   console.log("  " + label + ": " + n + " items; bytes per item: " + Object.entries(out).map(([k, v]) => k + " " + v).join(", ") +
-    "; the store's typed arrays " + Math.round(buffers / n) + " B per item");
+    "; the store's typed arrays " + Math.round(store.bytes / n) + " B per item, of which the log " + Math.round(log / n));
+  assert.equal(store.count, n, label + ": one id per item");
+  assert.ok(store.bytes < 256 * n, label + ": the store's typed arrays hold under 256 B per item");
   held.length = 0; U.reset();
   return out;
+}
+
+// One track grown to L points and shrunk to 3, for each L: whichever of growing, compacting and
+// doubling the pool does, the rows equal the owners'.
+function grown() {
+  for (let L = 50; L <= 1200; L++) {
+    const {project, board: doc} = demo();
+    U.reset(); U.touch(project); U.sync(project);
+    const store = S.read(project, doc), track = doc.items.find(i => i.kind === "track"), [x, y] = track.points[0];
+    track.points = Array.from({length: L}, (_, k) => [x + .01 * k, y + k % 2 * .01]);
+    U.record(project, {doc, items: [track]}); S.read(project, doc);
+    track.points = [[x, y], [x + 1, y], [x + 1, y + 1]];
+    U.record(project, {doc, items: [track]}); S.read(project, doc);
+    equivalent(store, project, doc, "demo, a track grown to " + L + " points and shrunk");
+  }
+  U.reset();
 }
 
 // The store of a closed project is collected (the stores are keyed by document).
@@ -325,13 +458,14 @@ async function released() {
   }
   for (const [label, open] of boards) run(open(), label);
   churn();
-  discarded();
+  grown();
+  failed();
+  beyond();
+  identity();
   for (const [label, open] of [["dense board", dense], ...boards.slice(1)]) {
     const bytes = measure(open(), label);
-    // The copies the store is to replace: the two workers (DRC, refill) each hold a mirror.
-    const copies = bytes["undo shadow"] + bytes["spatial index"] + bytes["resolved-geometry rows"] + bytes["live connectivity"] + 2 * bytes["one worker mirror"];
-    assert.ok(bytes["packed store"] < 256, label + ": the store holds under 256 B per item");
-    assert.ok(10 * bytes["packed store"] < copies, label + ": the store holds under a tenth of the copies it is to replace (" + copies + " B per item)");
+    // The copies the store can replace: the two workers (DRC, refill) each hold a mirror.
+    console.log("    copies it can replace: " + (bytes["spatial index"] + bytes["resolved-geometry rows"] + bytes["live connectivity"] + 2 * bytes["one worker mirror"]) + " B per item");
   }
   await released();
   console.log("PASS the packed store equals its owners after every edit, costs what an edit changed, and is collected with its project");

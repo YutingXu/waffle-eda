@@ -2,26 +2,31 @@
 // WafflePackedStore: a board's items as packed columns, one store per document, kept current from the
 // undo journal. The items stay plain objects. The store records what consumers derive from them, so the
 // copies each consumer keeps of it (spatial index boxes, connectivity features, worker mirrors, the undo
-// shadow, resolved-geometry rows) can move onto one copy, and a worker can be sent that copy as
-// transferable buffers (snapshot) and then only the rows that changed (delta).
+// shadow, resolved-geometry rows) can move onto one copy, and a worker can be sent that copy as one
+// transferable buffer (snapshot) and then only the rows that changed (delta).
 //
 // Rows. A row is a dense integer slot. A freed slot is reused and its generation goes up, so a held
 // (slot, generation) pair that no longer names the same item is detected (current). id -> slot is one
 // Map, slot -> id one array. Each column is a typed array that doubles when full:
-//   kind        Uint8    index into tables.kind (0: a free slot)
+//   kind        Uint8    index into tables.kind (0: a free slot); kind(slot) reads it by name
 //   layer       Uint16   index into tables.layer: WafflePCBAppearance.boardLayer
 //   net         Uint32   index into tables.net (0: no net)
-//   flags       Uint8    flags.box (box holds the extent), flags.keepout, flags.cutout
+//   flags       Uint8    flags.box (box holds the extent), flags.keepout, flags.cutout, flags.beyond
 //   box         Int32 ×4 the physical extent [x0, y0, x1, y1], WaffleGeometryReceipts.boardItemBounds rounded outwards
-//   start       Uint32   where the row's points begin in coords: the path as WaffleGeometryCurves.pathPoints
-//   length      Uint32   flattens it, else the placement [x, y]; x, y alternate (length counts both)
+//   start       Uint32   the row's points in coords: the path as WaffleGeometryCurves.pathPoints flattens
+//   length      Uint32   it, else the placement [x, y]; x, y alternate (length counts both)
 //   width       Int32    a path's stroke width: WafflePCBAppearance.boardStrokeWidth (0: none)
 //   drill       Int32    a via's or pad's drill
 //   generation  Uint32
 // Lengths are integer nanometres (millimetres × 10^6, the grid Waffle.units snaps to). Int32 holds
-// ±2.147 m about the origin; a length outside that throws. Strings are interned per store in append-only
-// tables whose entry 0 is "". A poured polygon has no extent of its own (its copper belongs to the board,
-// whose pour state online DRC reads it from), so its row has no box flag.
+// ±LIMIT nm (2.147 m) about the origin; the model accepts more. A box is clamped outwards to ±LIMIT: a
+// query box within ±(LIMIT - 1) nm meets the clamped box exactly when it meets the true one (a box wholly
+// beyond clamps onto the limit, which no such query reaches). A row whose points, width or drill do not
+// fit has flags.beyond and no points, width or drill: a consumer that needs them asks the owner. Strings
+// are interned per store in append-only tables whose entry 0 is "". A poured polygon has no extent of
+// its own (its copper belongs to the board, whose pour state online DRC reads it from), so its row has
+// no box flag. counts is the work done (rebuilds, rows derived, pool values moved), which tests measure
+// cost by.
 //
 // Following the journal. read() compares the journal's versions of the document (documentVersions) with
 // those of the last read. Item records are applied row by row (recordedChanges); a library change derives
@@ -29,49 +34,53 @@
 // geometry reads rebuilds, as resolved-geometry.js advance() does: a new journal floor (Open, a gap), a
 // board field (outer, less meanders and the imported-copper flag), the project or its parameters. A
 // rebuild derives every item again but keeps each id's slot and logs only the rows that came out
-// different, so a follower's delta still holds across it.
+// different, so a follower's delta still holds across it. A read derives every row it will write before
+// it writes any, so when an owner throws the store is as it was.
 //
-// Revisions. A read that changes a row or a table is one revision. The log holds (revision, slot, op) for
-// each row written since floor; changesSince(r) folds it into added, changed and removed slots (a slot
-// freed and taken again after r is in removed and in added: apply removed first). The log is halved when
-// it outgrows the rows; a revision before its floor answers null (take a snapshot). A read is all or
-// nothing: when an owner throws partway, the store is discarded (its changesSince, delta and snapshot
-// answer null) and the next read builds a new one whose revisions follow the old one's.
+// Revisions. A read that changes a row is one revision. Revisions are counted across all stores, so a
+// revision one store handed out is never another's: delta(r) answers null for a revision this store did
+// not hand out or no longer logs (take a snapshot). The log holds (revision, slot and op) for each row
+// written since floor, and is halved once it holds more than two entries per row. A delta folds it into
+// added, changed and removed slots (a slot freed and taken again after r is in removed and in added:
+// apply removed first).
 //
-// Coordinates share one pool. A row whose point count changes takes a new span at the end and leaves its
-// old one as garbage. When the pool is full and garbage is at least half of what it holds, the live spans
-// are copied into a fresh pool; otherwise it doubles. A copy moves no more values than the changes since
-// the last one discarded, so a change costs amortised O(its size) (the dynamic-table argument, CLRS §17.4).
+// Pool. Coordinates share one pool. A row whose point count changes takes a new span at the end and
+// leaves its old one as garbage. When the pool is full and garbage is at least half of what it holds,
+// the live spans are copied into a fresh pool; otherwise it doubles. A copy moves no more values than
+// the changes since the last one discarded, so a change costs amortised O(its size) (the dynamic-table
+// argument, CLRS §17.4).
 //
-// Shared memory later. Growth and compaction never resize a buffer: each allocates a new one and copies,
-// which works unchanged with SharedArrayBuffer (allocate the next one shared and hand workers the new
-// buffers with the next delta).
+// Messages. snapshot() and delta() send one buffer and the list of its columns ([name, type, byte offset,
+// length], widest elements first so each is aligned); views(message) gives them as arrays. The buffer is
+// a copy: the store goes on with its own. Shared memory (a SharedArrayBuffer read in place by workers)
+// is not this: rows are written in place and slots reused, so a concurrent reader would see torn rows.
+// It would take a publication protocol, double buffering with an atomic generation (a reader takes the
+// published half and never waits on the writer); and WebKit under Waffle's custom scheme has no
+// SharedArrayBuffer (issue 252; loopback has it).
 globalThis.WafflePackedStore = (() => {
   const G = globalThis, NM = 1e6, LIMIT = 2147483647, TOLERANCE = .001;
-  const BOX = 1, KEEPOUT = 2, CUTOUT = 4, CHANGE = 0, ADD = 1, REMOVE = 2;
+  const BOX = 1, KEEPOUT = 2, CUTOUT = 4, BEYOND = 8, CHANGE = 0, ADD = 1, REMOVE = 2;
   const COLUMNS = [["kind", Uint8Array, 1], ["layer", Uint16Array, 1], ["net", Uint32Array, 1], ["flags", Uint8Array, 1],
     ["box", Int32Array, 4], ["start", Uint32Array, 1], ["length", Uint32Array, 1], ["width", Int32Array, 1],
     ["drill", Int32Array, 1], ["generation", Uint32Array, 1]];
   const INTERNED = ["kind", "layer", "net"];
-  const stores = new WeakMap();
+  const BOUND = Object.fromEntries(COLUMNS.filter(([name]) => INTERNED.includes(name)).map(([name, T]) => [name, 2 ** (8 * T.BYTES_PER_ELEMENT)]));
+  const NONE = new Int32Array(0), stores = new WeakMap();
+  let clock = 0;
   // What a board's geometry reads of its own fields (resolved-geometry.js outside()).
   const outside = v => v.outer - v.meanders - v.sourceFill;
-
-  function nm(mm, round = Math.round) {
-    const n = round(mm * NM);
-    if (n >= -LIMIT && n <= LIMIT) return n;
-    throw RangeError("A board length of " + mm + " mm is beyond the packed store's ±2.147 m");
-  }
-  // The first entry of list (every stride-th value a revision, ascending) after revision r.
-  function firstAfter(list, stride, r) {
-    let lo = 0, hi = list.length / stride;
+  const fits = n => n >= -LIMIT && n <= LIMIT;
+  const clamp = n => n < -LIMIT ? -LIMIT : n > LIMIT ? LIMIT : n;
+  // How many of the n entries of list (every stride-th value a revision, ascending) are at or before revision r.
+  function upTo(list, stride, n, r) {
+    let lo = 0, hi = n;
     while (lo < hi) { const m = lo + hi >> 1; if (list[m * stride] > r) hi = m; else lo = m + 1; }
-    return lo * stride;
+    return lo;
   }
 
-  function create(project, doc, revision) {
+  function create(project, doc) {
     const s = {project, doc, v: null, bounds: null, defs: new Map(), rows: 0, count: 0, slots: new Map(), ids: [], free: [],
-      cols: null, used: 0, garbage: 0, tables: {}, revision, next: revision + 1, floor: revision, log: [], touched: false, dead: false,
+      cols: null, used: 0, garbage: 0, tables: {}, revision: 0, next: 0, floor: 0, log: new Uint32Array(2048), logged: 0,
       counts: {rebuilds: 0, derived: 0, moved: 0}};
     for (const name of INTERNED) s.tables[name] = {list: [""], index: new Map([["", 0]]), at: [0]};
     resize(s, 256);
@@ -82,6 +91,8 @@ globalThis.WafflePackedStore = (() => {
       get count() { return s.count; },
       // Reread after each read(): a column that grew is a new array.
       get columns() { return s.cols; },
+      // The bytes its typed arrays hold (columns, points and log).
+      get bytes() { return Object.values(s.cols).reduce((sum, column) => sum + column.byteLength, s.log.byteLength); },
       tables: Object.freeze(Object.fromEntries(INTERNED.map(name => [name, s.tables[name].list]))),
       counts: s.counts,
       slot: id => s.slots.get(id) ?? -1,
@@ -89,7 +100,6 @@ globalThis.WafflePackedStore = (() => {
       // Kind numbers are this store's own (the kernel has no one kind table yet): ask by name.
       kind: slot => s.tables.kind.list[s.cols.kind[slot]],
       current: (slot, generation) => s.ids[slot] !== undefined && s.cols.generation[slot] === generation,
-      changesSince: r => changesSince(s, r),
       snapshot: () => snapshot(s),
       delta: r => delta(s, r)
     });
@@ -109,45 +119,45 @@ globalThis.WafflePackedStore = (() => {
   function intern(s, name, value) {
     const t = s.tables[name];
     let k = t.index.get(value);
-    if (k === undefined) {
-      k = t.list.length;
-      if (k >= 2 ** (8 * s.cols[name].BYTES_PER_ELEMENT)) throw RangeError("Too many distinct values of " + name + " for the packed store");
-      t.list.push(value); t.at.push(s.next); t.index.set(value, k);
-      s.touched = true;
-    }
+    if (k === undefined) { k = t.list.length; t.list.push(value); t.at.push(s.next); t.index.set(value, k); }
     return k;
   }
 
-  // The row of an item, from the owners of each derivation.
-  function derive(s, item) {
-    const PCB = G.WafflePCBAppearance, path = Array.isArray(item.points), extent = s.bounds(item);
+  // The row of an item, from the owners of each derivation; its strings are interned when it is written.
+  function derive(bounds, item) {
+    const PCB = G.WafflePCBAppearance, path = Array.isArray(item.points), extent = bounds(item);
     const points = path ? G.WaffleGeometryCurves.pathPoints(item, TOLERANCE) :
       Number.isFinite(item.x) && Number.isFinite(item.y) ? [[item.x, item.y]] : [];
-    const xy = new Int32Array(points.length * 2);
-    for (let k = 0; k < points.length; k++) { xy[2 * k] = nm(points[k][0]); xy[2 * k + 1] = nm(points[k][1]); }
-    return {kind: intern(s, "kind", item.kind), layer: intern(s, "layer", PCB.boardLayer(item)),
-      net: intern(s, "net", typeof item.net === "string" ? item.net : ""),
-      flags: (extent ? BOX : 0) | (item.keepout ? KEEPOUT : 0) | (item.cutout ? CUTOUT : 0),
-      box: extent ? [nm(extent[0], Math.floor), nm(extent[1], Math.floor), nm(extent[2], Math.ceil), nm(extent[3], Math.ceil)] : [0, 0, 0, 0],
-      width: path ? nm(PCB.boardStrokeWidth(item) ?? 0) : 0, drill: item.drill > 0 ? nm(item.drill) : 0, xy};
+    let xy = new Int32Array(points.length * 2), beyond = false;
+    for (let k = 0; k < points.length; k++) {
+      const x = Math.round(points[k][0] * NM), y = Math.round(points[k][1] * NM);
+      if (!fits(x) || !fits(y)) beyond = true;
+      xy[2 * k] = x; xy[2 * k + 1] = y;
+    }
+    let width = path ? Math.round((PCB.boardStrokeWidth(item) ?? 0) * NM) : 0, drill = item.drill > 0 ? Math.round(item.drill * NM) : 0;
+    if (beyond || !fits(width) || !fits(drill)) { beyond = true; xy = NONE; width = drill = 0; }
+    return {kind: item.kind, layer: PCB.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
+      flags: (extent ? BOX : 0) | (item.keepout ? KEEPOUT : 0) | (item.cutout ? CUTOUT : 0) | (beyond ? BEYOND : 0),
+      box: extent ? [clamp(Math.floor(extent[0] * NM)), clamp(Math.floor(extent[1] * NM)), clamp(Math.ceil(extent[2] * NM)),
+        clamp(Math.ceil(extent[3] * NM))] : [0, 0, 0, 0], width, drill, xy};
   }
-  function same(C, slot, row) {
-    if (C.kind[slot] !== row.kind || C.layer[slot] !== row.layer || C.net[slot] !== row.net || C.flags[slot] !== row.flags ||
-        C.width[slot] !== row.width || C.drill[slot] !== row.drill || C.length[slot] !== row.xy.length) return false;
+  function same(s, slot, row) {
+    const C = s.cols, T = s.tables;
+    if (C.kind[slot] !== T.kind.index.get(row.kind) || C.layer[slot] !== T.layer.index.get(row.layer) ||
+        C.net[slot] !== T.net.index.get(row.net) || C.flags[slot] !== row.flags || C.width[slot] !== row.width ||
+        C.drill[slot] !== row.drill || C.length[slot] !== row.xy.length) return false;
     for (let k = 0; k < 4; k++) if (C.box[4 * slot + k] !== row.box[k]) return false;
     const at = C.start[slot];
     for (let k = 0; k < row.xy.length; k++) if (C.coords[at + k] !== row.xy[k]) return false;
     return true;
   }
-  function write(s, item) {
-    s.counts.derived++;
-    const row = derive(s, item);
+  function write(s, item, row) {
     let slot = s.slots.get(item.id), op = CHANGE;
     if (slot === undefined) { slot = take(s, item.id); op = ADD; }
-    else if (same(s.cols, slot, row)) return;
+    else if (same(s, slot, row)) return;
     const C = s.cols;
-    C.kind[slot] = row.kind; C.layer[slot] = row.layer; C.net[slot] = row.net; C.flags[slot] = row.flags;
-    C.width[slot] = row.width; C.drill[slot] = row.drill;
+    C.kind[slot] = intern(s, "kind", row.kind); C.layer[slot] = intern(s, "layer", row.layer); C.net[slot] = intern(s, "net", row.net);
+    C.flags[slot] = row.flags; C.width[slot] = row.width; C.drill[slot] = row.drill;
     C.box.set(row.box, 4 * slot);
     if (C.length[slot] !== row.xy.length) {
       s.garbage += C.length[slot]; C.length[slot] = 0;
@@ -188,55 +198,53 @@ globalThis.WafflePackedStore = (() => {
     }
     s.used = at; s.garbage = 0;
   }
+  // The log: (revision, slot × 4 + op) per row written, in a typed array that doubles when full.
   function log(s, slot, op) {
-    s.log.push(s.next, slot, op);
-    s.touched = true;
+    if (s.logged + 2 > s.log.length) { const was = s.log; s.log = new Uint32Array(2 * was.length); s.log.set(was); }
+    s.log[s.logged++] = s.next; s.log[s.logged++] = slot * 4 + op;
   }
-  // Drop the older half of the log once it holds more entries than four per row, at a revision boundary.
+  // Drop the older half of the log once it holds more than two entries per row, at a revision boundary.
   function trim(s) {
-    if (s.log.length <= 3 * (4 * s.count + 1024)) return;
-    let k = Math.floor(s.log.length / 6) * 3;
-    const floor = s.log[k - 3];
-    while (k < s.log.length && s.log[k] === floor) k += 3;
-    s.floor = floor; s.log = s.log.slice(k);
+    const n = s.logged / 2;
+    if (n <= 2 * s.count + 1024) return;
+    let k = n >> 1;
+    const floor = s.log[2 * k - 2];
+    while (k < n && s.log[2 * k] === floor) k++;
+    s.floor = floor; s.log.copyWithin(0, 2 * k, s.logged); s.logged -= 2 * k;
   }
 
   function define(s) {
     s.defs.clear();
     for (const def of s.project.library || []) s.defs.set(def.id, def);
   }
-  // Every item derived again; the slots of ids that stay are kept. False: the geometry cannot be read now.
-  function rebuild(s) {
-    define(s);
-    const bounds = G.WaffleGeometryReceipts.boardItemBounds(s.project, s.doc, s.defs);
-    if (!bounds) return false;
-    s.bounds = bounds; s.counts.rebuilds++;
-    if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length);
-    const seen = new Set();
-    for (const item of s.doc.items) {
-      if (seen.has(item.id)) throw Error("A board has duplicate authored item IDs");
-      seen.add(item.id);
-      write(s, item);
+  // What a read must write, in order: [item] to derive and write, [undefined, slot] to remove; the extent
+  // resolver to derive with, and whether this is a rebuild. Null: the geometry cannot be read now.
+  function plan(s, U, was, v) {
+    const whole = !was || v.floor !== was.floor || outside(v) !== outside(was) || v.project !== was.project || v.parameters !== was.parameters;
+    const defs = !whole && v.library !== was.library ? U.libraryChanges(was.library, v.library) : null;
+    if (whole || v.library !== was.library && !defs) {
+      define(s);
+      const bounds = G.WaffleGeometryReceipts.boardItemBounds(s.project, s.doc, s.defs);
+      if (!bounds) return null;
+      const seen = new Set(), ops = [];
+      for (const item of s.doc.items) {
+        if (seen.has(item.id)) throw Error("A board has duplicate authored item IDs");
+        seen.add(item.id); ops.push([item]);
+      }
+      for (let slot = 0; slot < s.rows; slot++) if (s.ids[slot] !== undefined && !seen.has(s.ids[slot])) ops.push([undefined, slot]);
+      return {bounds, ops, rebuild: true};
     }
-    for (let slot = 0; slot < s.rows; slot++) if (s.ids[slot] !== undefined && !seen.has(s.ids[slot])) remove(s, slot);
-    return true;
-  }
-  function refresh(s, U, was, v) {
-    if (!was || v.floor !== was.floor || outside(v) !== outside(was) || v.project !== was.project ||
-        v.parameters !== was.parameters) return rebuild(s);
-    const change = v.items !== was.items ? U.recordedChanges(s.doc, was.seq, Infinity) : null;
-    const defs = v.library !== was.library ? U.libraryChanges(was.library, v.library) : null;
-    if (change && !change.ids || v.library !== was.library && !defs) return rebuild(s);
+    const ops = [], change = v.items !== was.items ? U.recordedChanges(s.doc, was.seq, Infinity) : null;
     if (defs?.size) define(s);
     if (change) for (const id of change.ids) {
       const item = change.items.get(id), slot = s.slots.get(id);
-      if (item) write(s, item); else if (slot !== undefined) remove(s, slot);
+      if (item) ops.push([item]); else if (slot !== undefined) ops.push([undefined, slot]);
     }
     if (defs?.size) {
       const uses = U.documentItems(s.doc, s.project).uses;
-      for (const id of defs) for (const part of uses.get(id)?.values() || []) write(s, part);
+      for (const id of defs) for (const part of uses.get(id)?.values() || []) ops.push([part]);
     }
-    return true;
+    return {bounds: s.bounds, ops, rebuild: false};
   }
   // The board's store, brought up to the journal; null when the journal cannot place the board now (an
   // edit not yet recorded, a drag in progress, a rule scope whose query module is not loaded), as
@@ -247,72 +255,94 @@ globalThis.WafflePackedStore = (() => {
     const v = U.documentVersions(doc, project, true);
     if (!v) return null;
     let s = stores.get(doc);
-    if (!s || s.dead || s.project !== project) stores.set(doc, s = create(project, doc, s ? s.revision + 1 : 0));
-    const was = s.v;
-    s.next = s.revision + 1; s.touched = false;
-    try { if (!refresh(s, U, was, v)) return null; }
-    catch (error) { s.dead = true; throw error; }
-    s.v = v;
-    if (s.touched) s.revision = s.next;
+    if (s?.project !== project) stores.set(doc, s = create(project, doc));
+    const was = s.v, p = plan(s, U, was, v);
+    if (!p) return null;
+    const rows = p.ops.map(([item]) => item && derive(p.bounds, item));
+    for (const name of INTERNED) {
+      const t = s.tables[name], fresh = new Set();
+      for (const row of rows) if (row && !t.index.has(row[name])) fresh.add(row[name]);
+      if (t.list.length + fresh.size > BOUND[name]) throw RangeError("Too many distinct values of " + name + " for the packed store");
+    }
+    // Every row derived: now write.
+    s.bounds = p.bounds; s.v = v; s.next = clock + 1;
+    if (p.rebuild) { s.counts.rebuilds++; if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length); }
+    const logged = s.logged;
+    p.ops.forEach(([item, slot], k) => { if (item) { s.counts.derived++; write(s, item, rows[k]); } else remove(s, slot); });
+    if (s.logged !== logged || !was) clock = s.revision = s.next;
     // The first build is where followers start: it has no changes to report.
-    if (!was) { s.log = []; s.floor = s.revision; }
+    if (!was) { s.logged = 0; s.floor = s.revision; }
     trim(s);
     return s.api;
   }
 
-  function changesSince(s, r) {
-    if (s.dead || !(r >= s.floor && r <= s.revision)) return null;
+  // Whether r is a revision this store handed out and still logs.
+  function own(s, r) {
+    if (r === s.floor) return true;
+    if (!(r > s.floor && r <= s.revision)) return false;
+    const k = upTo(s.log, 2, s.logged / 2, r - 1);
+    return 2 * k < s.logged && s.log[2 * k] === r;
+  }
+  function changes(s, r) {
     const state = new Map(), removed = [], added = [], changed = [], L = s.log;
-    for (let k = firstAfter(L, 3, r); k < L.length; k += 3) {
-      const slot = L[k + 1], op = L[k + 2];
+    for (let k = 2 * upTo(L, 2, s.logged / 2, r); k < s.logged; k += 2) {
+      const slot = L[k + 1] >>> 2, op = L[k + 1] & 3;
       // Removed: an item that was there at r (not one that came after it) left.
       if (op === REMOVE && state.get(slot) !== ADD) removed.push(slot);
       if (op !== CHANGE || !state.has(slot)) state.set(slot, op);
     }
     for (const [slot, op] of state) if (s.ids[slot] !== undefined) (op === ADD ? added : changed).push(slot);
     const sorted = list => Int32Array.from(list).sort();
-    return {revision: s.revision, added: sorted(added), changed: sorted(changed), removed: sorted(removed)};
+    return {added: sorted(added), changed: sorted(changed), removed: sorted(removed)};
   }
-  // The rows of slots (in that order) as fresh columns, their points rebased into one coords array, with
-  // the list of buffers to transfer.
-  function pack(s, slots) {
-    const C = s.cols, columns = {};
-    for (const [name, T, width] of COLUMNS) {
-      const out = columns[name] = new T(slots.length * width), from = C[name];
-      for (let k = 0; k < slots.length; k++) for (let j = 0; j < width; j++) out[k * width + j] = from[slots[k] * width + j];
-    }
+  // The rows of slots (in that order; all: every slot, from 0), their points rebased, and any lists, in one buffer.
+  function pack(s, slots, lists, all = false) {
+    const C = s.cols;
     let n = 0;
     for (const slot of slots) n += C.length[slot];
-    const coords = columns.coords = new Int32Array(n);
+    const specs = [...COLUMNS.map(([name, T, width]) => [name, T, slots.length * width]), ["coords", Int32Array, n],
+      ...Object.entries(lists).map(([name, list]) => [name, list.constructor, list.length])]
+      .sort((a, b) => b[1].BYTES_PER_ELEMENT - a[1].BYTES_PER_ELEMENT);
+    let bytes = 0;
+    const columns = specs.map(([name, T, length]) => { const at = bytes; bytes += length * T.BYTES_PER_ELEMENT; return [name, T.name, at, length]; });
+    const buffer = new ArrayBuffer(bytes), out = views({buffer, columns});
+    for (const [name, , width] of COLUMNS) {
+      const to = out[name], from = C[name];
+      if (all) to.set(from.subarray(0, slots.length * width));
+      else for (let k = 0; k < slots.length; k++) for (let j = 0; j < width; j++) to[k * width + j] = from[slots[k] * width + j];
+    }
     for (let k = 0, at = 0; k < slots.length; k++) {
       const slot = slots[k], length = C.length[slot];
-      coords.set(C.coords.subarray(C.start[slot], C.start[slot] + length), at);
-      columns.start[k] = at; at += length;
+      out.coords.set(C.coords.subarray(C.start[slot], C.start[slot] + length), at);
+      out.start[k] = at; at += length;
     }
-    return {columns, transfer: Object.values(columns).map(column => column.buffer)};
+    for (const [name, list] of Object.entries(lists)) out[name].set(list);
+    return {buffer, columns};
+  }
+  // A message's columns as arrays over its buffer.
+  function views({buffer, columns}) {
+    return Object.fromEntries(columns.map(([name, type, at, length]) => [name, new G[type](buffer, at, length)]));
   }
   // The strings interned after revision r: {kind: {from, values}, …}.
   const tables = (s, r) => Object.fromEntries(INTERNED.map(name => {
-    const t = s.tables[name], from = firstAfter(t.at, 1, r);
+    const t = s.tables[name], from = upTo(t.at, 1, t.at.length, r);
     return [name, {from, values: t.list.slice(from)}];
   }));
   // Every slot below rows, free ones included (kind 0), with its id.
   function snapshot(s) {
-    if (s.dead) return null;
-    const {columns, transfer} = pack(s, Array.from({length: s.rows}, (_, slot) => slot));
-    return {message: {revision: s.revision, rows: s.rows, ids: s.ids.slice(0, s.rows), tables: tables(s, -1), columns}, transfer};
+    const {buffer, columns} = pack(s, Array.from({length: s.rows}, (_, slot) => slot), {}, true);
+    return {message: {revision: s.revision, rows: s.rows, ids: s.ids.slice(0, s.rows), tables: tables(s, -1), buffer, columns}, transfer: [buffer]};
   }
-  // The rows added and changed since revision r (columns hold added then changed), the ids of the added
-  // ones and the removed slots; null when r is before the log's floor.
+  // The rows added and changed since revision r (the columns hold added then changed), the ids of the
+  // added ones and the removed slots (columns added, changed and removed); null when r is not a revision
+  // this store handed out and still logs.
   function delta(s, r) {
-    const c = changesSince(s, r);
-    if (!c) return null;
-    const {columns, transfer} = pack(s, [...c.added, ...c.changed]);
-    transfer.push(c.added.buffer, c.changed.buffer, c.removed.buffer);
-    return {message: {revision: c.revision, since: r, added: c.added, changed: c.changed, removed: c.removed,
-      ids: Array.from(c.added, slot => s.ids[slot]), tables: tables(s, r), columns}, transfer};
+    if (!own(s, r)) return null;
+    const c = changes(s, r), {buffer, columns} = pack(s, [...c.added, ...c.changed], c);
+    return {message: {revision: s.revision, since: r, ids: Array.from(c.added, slot => s.ids[slot]), tables: tables(s, r), buffer, columns},
+      transfer: [buffer]};
   }
 
-  return Object.freeze({read, flags: Object.freeze({box: BOX, keepout: KEEPOUT, cutout: CUTOUT})});
+  return Object.freeze({read, views, flags: Object.freeze({box: BOX, keepout: KEEPOUT, cutout: CUTOUT, beyond: BEYOND})});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedStore;
