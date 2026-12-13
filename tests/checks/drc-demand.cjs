@@ -24,7 +24,6 @@ const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d
   docById:id => project.documents.find(d => d.id === id), defs:() => defs, units:() => "mm", invalidate() {}, invalidateDocument() {},
   registerAction() {}, addRenderer(fn) {paint = fn;}, info() {},
   on(name, fn) {if (!events.has(name)) events.set(name, []); events.get(name).push(fn);},
-  onEdit(f, o) { return this.on("change", f, o); },
   connections:() => WaffleConnectivity.inspect(panes[0], defs),
   stageEdit(phase, key, fn) {
     const job = {key, fn}; jobs.set(key, job);

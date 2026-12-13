@@ -660,7 +660,7 @@ globalThis.WaffleMotion = (() => {
     host.addRenderer((d, info) => fxCount && info?.active && (fx.fade || d?.id === doc$) ? OVERLAY : null);
     // (In the edit's task: a cross-fade copies the canvas before the frame paints the edit, and an undo is
     // told from other edits.)
-    host.onEdit?.(onChange);
+    host.on?.("change", onChange);
     for (const type of ["document", "replace"]) host.on?.(type, () => {
       cancelFade(); end("pulse"); end("gone"); end("settle"); end("halo"); sync(host.doc?.());
     });

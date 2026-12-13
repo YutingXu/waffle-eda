@@ -42,7 +42,7 @@ const host = {
   view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false}), worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
   derive(fn) { fn(); }, markUnsaved() {}, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
   async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; return true; },
-  on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); }, onEdit(f, o) { return this.on("change", f, o); },
+  on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
   registerAction() {}, addRenderer: () => () => {}
 };
 require("../../app/shell/workbench/nav-common.js");

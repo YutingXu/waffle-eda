@@ -18,7 +18,7 @@ const project = {format: "atrium", name: "Owed", library: [], documents: [board]
 // The editor host the checks attach to (its stageEdit queue is run by hand below).
 globalThis.WaffleNavHost = {project: () => project, doc: () => board, panes: () => [{docId: board.id}], docById: id => project.documents.find(d => d.id === id),
   defs: () => new Map(), invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info() {},
-  on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); }, onEdit(f, o) { return this.on("change", f, o); },
+  on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
   stageEdit(phase, key, fn) { const job = {phase, key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",

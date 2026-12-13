@@ -30,11 +30,12 @@
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   const SHOWN=Object.freeze({shown:true});// a "change" that edits nothing (announceChange)
-  function navEmit(t,detail){if(t==="replace")rotateProjectScope(detail);if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+  function navEmit(t,detail){if(t==="replace"){rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
     if(frameListeners.get(t)?.size)frameEmit(t,detail);}
   // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
-  // (SHOWN) in one frame reach it as the edit.
+  // (SHOWN) in one frame reach it as the edit. An edit of the project left for another (navEmit "replace") is not
+  // this one's: what the frame owes for it reaches its listeners as SHOWN.
   function frameEmit(t,detail){
     if(!framed.has(t))framed.set(t,detail);
     else{const was=framed.get(t);if(was!==detail)framed.set(t,was===SHOWN?detail:detail===SHOWN?was:was&&detail&&typeof was==="object"&&typeof detail==="object"&&was.source===detail.source?detail:undefined);}

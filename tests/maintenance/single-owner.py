@@ -436,14 +436,16 @@ ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
 # ED05: one announceChange, and no "change" or "documentChanged" emitted anywhere else in the editor.
 # ED06: each path that changes or shows the project calls it.
 # ED07: a module that works only after edits subscribes with the host's onEdit, which leaves out the changes that
-# show a project. A raw "change" listener that tells them apart itself (reads shown, switched or SHOWN) copies
-# that filter. An edit-only listener that filters nothing still passes: a review question, not one for a text check.
+# show a project. A raw "change" listener that tells them apart itself (reads shown or SHOWN, also when it is
+# subscribed in a loop over event names or destructures its detail) copies that filter. An edit-only listener that filters nothing still passes: a review question, not one for a text check.
 # These are text checks: they keep the owner and its calls in place, not that a call is reached.
 EDITOR = "app/shell/workbench/editor.js"
 ANNOUNCED = ("applyChange", "restoreProjectEntry", "showProject", "undo")
 RAW_CHANGE = re.compile(r"""\bnavEmit\s*\(\s*["'`]change["'`]|\bnotify\s*(?:\?\.\s*)?\(\s*["'`]documentChanged["'`]""")
-CHANGE_LISTENER = re.compile(r"""\.\s*on\s*(?:\?\.\s*)?\(\s*["'`]change["'`]\s*,\s*""")
-EDIT_FILTER = re.compile(r"\.\s*(?:shown|switched)\b|\bSHOWN\b")
+CHANGE_LISTENER = re.compile(r"""\.\s*on\s*(?:\?\.\s*)?(?P<call>\()\s*["'`]change["'`]\s*,\s*"""
+                             r"""|for\s*\(\s*(?:const|let|var)\s+(?P<v>[A-Za-z_$][\w$]*)\s+of\s*\[[^\]]*["'`]change["'`][^\]]*\]\s*\)"""
+                             r"""[^;{]*?\.\s*on\s*(?:\?\.\s*)?(?P<loop>\()\s*(?P=v)\s*,\s*""")
+EDIT_FILTER = re.compile(r"\.\s*shown\b|\bSHOWN\b|\{[^{}]*\bshown\b[^{}]*\}\s*\)\s*=>")
 ROWS["ED05"] = ROWS["ED06"] = {EDITOR: ""}
 SCRIPTS = (path.relative_to(ROOT).as_posix() for path in (ROOT / "app").rglob("*.js") if not path.name.endswith("-source.js"))
 ROWS["ED07"] = dict.fromkeys(sorted(path for path in SCRIPTS if path != EDITOR and not path.startswith("app/extensions/packages/")), "")
@@ -843,7 +845,7 @@ def finds(row, path, raw):
 def change_findings(row, path, source, uncommented):
     if row == "ED07":
         for hit in CHANGE_LISTENER.finditer(uncommented):
-            start, call = hit.end(), hit.start() + hit[0].index("(")
+            start, call = hit.end(), hit.start("call") if hit["call"] else hit.start("loop")
             name = re.match(r"[A-Za-z_$][\w$]*(?=\s*[,)])", source[start:])
             try:
                 at, body = function_scope(source, (name[0],)) if name else (start, source[start:end_of(source, call, ")")])
@@ -989,7 +991,9 @@ def controls():
         *((("ED05", EDITOR, ANNOUNCER, raw) for raw in ('function restoreProjectEntry(e){G.WaffleExtensions?.notify("documentChanged");}',
                                                           "function showProject(p){navEmit('change',{});}", "function undo(){notify ?. ( `documentChanged` );}"))),
         *((("ED07", "app/shell/palette-search/palette.js", LISTENERS, raw) for raw in ("h.on('change', d => { if (d?.shown) return; index(); });",
-                                                                                      "h.on?.(`change`, note); function note(d) { if (!d.switched) index(); }"))),
+                                                                                      "h.on?.(`change`, note); function note(d) { if (!d.shown) index(); }",
+                                                                                      'for (const t of ["change", "document"]) h.on?.(t, d => { if (d?.shown) return; index(); });',
+                                                                                      "h.on('change', ({shown}) => { if (!shown) index(); });"))),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",

@@ -654,7 +654,7 @@ globalThis.WaffleCollabPresence = (() => {
         }
       } catch (e) { if (S === session) leave(); throw e; }
       session.lastCamera = host.view().camera();
-      S.offs.push(host.onEdit(onLocal), host.on("selection", sendCursor), host.on("move-end", finishDrag), host.on("replace", () => {
+      S.offs.push(host.on("change", onLocal), host.on("selection", sendCursor), host.on("move-end", finishDrag), host.on("replace", () => {
         // Another project in this window (Open, New, a restored copy) ends its part in the session.
         if (S === session && !session.adopting) { leave(); say("Left the live session: this window opened another project."); }
       }), host.on("frame", () => {

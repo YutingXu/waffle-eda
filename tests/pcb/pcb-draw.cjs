@@ -425,8 +425,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10]}),
     edit: fn => fn(),
     registerAction() {}, addRenderer() {},
-    on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
-    onEdit(f, o) { return this.on("change", f, o); }
+    on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
   };
   const emit = ev => { for (const fn of listeners.get(ev) || []) fn(); };
   D.install(mockHost);
@@ -529,7 +528,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),
     pointer: () => ptr, snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
-    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, onEdit() {}};
+    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
   const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
   const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
@@ -757,7 +756,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
         info() {}, redraw() {}, inspect: rebuildInspector, canvas: () => ({focus() {}, getBoundingClientRect: () => ({left: 0, top: 0})}),
         view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
         edit: fn => { undoStack.push(JSON.stringify(bdoc.items)); redoStack.length = 0; fn(); rebuildInspector(); },
-        registerAction() {}, addRenderer() {}, on() {}, onEdit() {}
+        registerAction() {}, addRenderer() {}, on() {}
       };
       const undo = () => { redoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(undoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };
       const redo = () => { undoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(redoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };

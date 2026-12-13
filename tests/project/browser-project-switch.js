@@ -5,7 +5,9 @@
 // Manager open on the project left behind closes (a cell being edited in it committed first), and the tabs know
 // which documents an edit changed, also on a project just opened clean. The switch stays a switch: nothing turns
 // unsaved, no Undo step, no autosave, and what works only after edits (onEdit) does not run: no live-pour tile
-// rebuild, no cross-fade, no "last edit" for Jump to Alert. (The writer's windows: window-workspace.cjs.)
+// rebuild, no cross-fade, no "last edit" for Jump to Alert, also from an edit of the project left in the switch's
+// task. Opening a project still has its associative dimensions follow their objects; a refused edit is announced as
+// shown. (The writer's windows: window-workspace.cjs.)
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
@@ -174,7 +176,109 @@ async function edits(browser) {
     await manager.waitFor();
     await tab("Alpha");
     await manager.waitFor({state: "detached"}).catch(() => assert.fail("the Constraint Manager of Beta closes on Alpha's board of the same id"));
+    const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const alert = () => page.evaluate(() => WaffleCamera.alertTarget()?.kind ?? null);
+    const selectPart = () => page.evaluate(() => WaffleNavHost.select([WaffleNavHost.doc().items.find(i => i.kind === "part").id]));
+    // An edit in the project left, in the switch's task, is not a last edit of the one shown (Alpha, with a part
+    // selected): a plain edit, and a Constraint Manager cell being edited, which leaving commits.
+    await tab("Alpha"); await selectPart();
+    await tab("Beta");
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, d = H.doc(), part = d.items.find(i => i.kind === "part");
+      H.edit(() => { part.x += 1; }, "Move", [{doc: d, items: [part]}]);
+      await H.activateProject(H.projects().find(p => p.name === "Alpha").id);
+    });
+    await frames();
+    assert.equal(await alert(), null, "an edit of the project left is not the last edit of the one shown");
+    await tab("Beta");
+    const cell = manager.locator("td.editable").first();
+    await page.evaluate(() => WaffleNavHost.act("constraints"));
+    await manager.waitFor();
+    await cell.dblclick();
+    await page.keyboard.type("0.44");
+    const undo = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
+    const steps = await undo();
+    await tab("Alpha");
+    assert.equal(await alert(), null, "nor is a Constraint Manager cell committed by leaving");
+    await tab("Beta");
+    assert.equal(await undo(), steps + 1, "the cell was committed to Beta");
+    // A value that does not read is dropped on leaving, as on blur, with nothing written to the closing card.
+    await page.evaluate(() => WaffleNavHost.act("constraints"));
+    await manager.waitFor();
+    await cell.dblclick();
+    await page.keyboard.type("abc");
+    await manager.evaluate(d => { globalThis.__writes = 0; new MutationObserver(r => { __writes += r.length; }).observe(d.querySelector(".cm-status"), {childList: true, characterData: true, subtree: true, attributes: true}); });
+    await tab("Alpha");
+    await manager.waitFor({state: "detached"});
+    assert.equal(await page.evaluate(() => __writes), 0, "leaving drops an unreadable cell with no error on the closing card");
+    await tab("Beta");
+    assert.equal(await undo(), steps + 1, "and commits nothing");
+    // An edit and its project shown again (a workspace window's refresh) in one frame reach an edit-only frame
+    // listener as the edit.
+    const framed = await page.evaluate(async () => {
+      const H = WaffleNavHost, d = H.doc(), part = d.items.find(i => i.kind === "part"), seen = [];
+      const off = H.onEdit(detail => seen.push(detail?.source ?? "edit"), {frame: true});
+      H.edit(() => { part.x += 1; }, "Move", [{doc: d, items: [part]}]);
+      await H.replaceProject(structuredClone(H.project()), {force: true, dirty: false, workspaceMirror: true, document: H.currentId()});
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      off();
+      return seen;
+    });
+    assert.deepEqual(framed, ["edit"], "an edit then a refresh of its project reach the frame as the edit");
+    // A refused edit (a released revision reverts a placement at its change) is announced once, as shown.
+    await page.evaluate(async () => {
+      const H = WaffleNavHost;
+      await WaffleLazy.need("WaffleRevisions");
+      H.project().revision = {letter: "A", status: "released"};
+      globalThis.__parts = H.doc().items.filter(i => i.kind === "part").length;
+      H.placeDef([...H.defs().values()].find(d => d.footprint || d.footprints?.length), "pcb");
+      globalThis.__refused = []; globalThis.__offRefused = H.on("change", d => __refused.push(d?.shown ? "shown" : "edit"));
+    });
+    await page.mouse.click(box.x + box.width * .3, box.y + box.height * .3);
+    await frames();
+    const refused = await page.evaluate(() => {
+      const H = WaffleNavHost; __offRefused(); H.setTool("select");
+      const out = {events: __refused, placed: H.doc().items.filter(i => i.kind === "part").length - __parts};
+      delete H.project().revision;
+      return out;
+    });
+    assert.deepEqual(refused, {events: ["shown"], placed: 0}, "a released revision puts the placement back and announces it as shown");
+    // So does a workspace window, which sends the placement to its writer and shows it when the writer replies.
+    await page.evaluate(() => {
+      const H = WaffleNavHost, copy = p => JSON.parse(JSON.stringify(p)), saved = globalThis.WaffleProjectWindowClient;
+      globalThis.__parts = H.doc().items.filter(i => i.kind === "part").length; globalThis.__sent = 0;
+      globalThis.__restoreClient = () => { globalThis.WaffleProjectWindowClient = saved; };
+      globalThis.WaffleProjectWindowClient = {isMirror: () => true, copyProject: copy, submit: () => { __sent++; return Promise.resolve(true); },
+        forward: () => Promise.resolve(true), visibleTabs: t => t, probeHere: () => false, routeProbe: () => false};
+      H.placeDef([...H.defs().values()].find(d => d.footprint || d.footprints?.length), "pcb");
+      globalThis.__refused = []; globalThis.__offRefused = H.on("change", d => __refused.push(d?.shown ? "shown" : "edit"));
+    });
+    await page.mouse.click(box.x + box.width * .3, box.y + box.height * .3);
+    await frames();
+    const mirrored = await page.evaluate(() => {
+      const H = WaffleNavHost; __offRefused(); H.setTool("select"); __restoreClient();
+      return {events: __refused, placed: H.doc().items.filter(i => i.kind === "part").length - __parts, sent: __sent};
+    });
+    assert.deepEqual(mirrored, {events: ["shown"], placed: 0, sent: 1}, "a workspace window sends the placement on and announces its own copy put back as shown");
+    // Associative dimensions follow their objects when a project opens, as after an edit; a workspace tab brings
+    // its project back as it was left, with no change to dimensions, unsaved state or Undo.
+    const dims = await page.evaluate(async () => {
+      const H = WaffleNavHost, D = WafflePCBDraw, p = WaffleParts.example(); p.name = "Dims";
+      const board = p.documents.find(x => x.kind === "pcb");
+      board.items.push({id: "dv1", kind: "via", x: 0, y: 0, diameter: .8, drill: .4, layer: "Multi"}, {id: "dv2", kind: "via", x: 15, y: 0, diameter: .8, drill: .4, layer: "Multi"},
+        D.dimensionItem("linear", [[0, 0], [10, 0]], {offset: -3, refs: [{id: "dv1"}, {id: "dv2"}], id: "dim1"}));
+      await H.openProject(p, {copy: true, dirty: false, forceNewSlot: true}); H.selectDocument(board.id);
+      const value = () => Math.round(D.dimensionGeometry(H.doc().items.find(i => i.id === "dim1")).value);
+      const opened = value();
+      H.doc().items.find(i => i.id === "dv2").x = 20; // moved with no edit
+      await H.activateProject(H.projects().find(x => x.name === "Alpha").id);
+      const steps = () => H.undoSteps().history.length, undo = steps();
+      await H.activateProject(H.projects().find(x => x.name === "Dims").id);
+      return {opened, back: value(), dirty: H.isDirty(), undo: steps() - undo};
+    });
+    assert.deepEqual(dims, {opened: 15, back: 15, dirty: false, undo: 0}, "a project opened has its dimensions followed; a tab brought back does not");
     // An edit still does all three.
+    await tab("Alpha");
     const edited = await page.evaluate(async () => {
       const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part");
       H.select([part.id]); H.edit(() => { part.x += 1; }, "Move", [{doc: H.doc(), items: [part]}]);
@@ -183,7 +287,7 @@ async function edits(browser) {
     });
     assert.equal(edited, "edit", "an edit leaves its place for Jump to Alert");
     assert.deepEqual(errors, []);
-    console.log("PASS project switch edits nothing: no live-pour tile rebuild or repour, no cross-fade, no last edit; a Constraint Manager closes on a board of the same id");
+    console.log("PASS project switch edits nothing: no live-pour tile rebuild or repour, no cross-fade, no last edit (nor from the project left); a Constraint Manager closes on a board of the same id, an unreadable cell dropped quietly; edit then refresh framed as the edit; a refused edit shown; dimensions follow an open, not a tab");
   } finally { await page.close(); }
 }
 

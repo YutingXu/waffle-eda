@@ -1411,11 +1411,13 @@ globalThis.WaffleConstraints = (() => {
       td.replaceChildren(input); editor = input; input.focus();
       if (input.select && seedChar == null) input.select();
       let done = false;
-      const finish = (ok, move = null) => {
+      // leaving: the project is being left and the manager closes with it (input.leave): a value that does not
+      // read is dropped, as on blur, with no error on a closing card.
+      const finish = (ok, move = null, leaving = false) => {
         if (done) return; done = true;
         if (ok) {
           let val;
-          try { val = parseValue(c, input.value, unit()); } catch (e) { say(e.message, true); closeEditor(); grid.refresh(); wrap.focus(); return; }
+          try { val = parseValue(c, input.value, unit()); } catch (e) { closeEditor(); if (!leaving) { say(e.message, true); grid.refresh(); wrap.focus(); } return; }
           if (useMulti) {
             commit("Edit " + multiTargets.length + " cells", (set, M2) => {
               const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2);
@@ -1440,6 +1442,7 @@ globalThis.WaffleConstraints = (() => {
         else if (e.key === "Tab") { e.preventDefault(); finish(true, e.shiftKey ? "prev" : "next"); }
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
       };
+      input.leave = () => finish(!isSelect, null, true); // (a select's choice is committed as it changes)
       input.onblur = () => {
         if (isSelect) {
           const P = globalThis.WaffleSelectPopup;
@@ -1795,7 +1798,7 @@ globalThis.WaffleConstraints = (() => {
     const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
       host?.on?.("document", () => { if (gone()) d.close(); }),
       host?.on?.("replace", detail => { if (!detail?.sameProject) d.close(); }),
-      globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.onblur?.(); return true; }})];
+      globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.leave?.(); return true; }})];
     document.body.append(d);
     openDialog = d;
     globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
