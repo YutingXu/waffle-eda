@@ -261,17 +261,6 @@ globalThis.WaffleDragReroute = (() => {
     let dx = 0, dy = 0, gen = 0, queue = [], qi = 0, mark = null, last = null, lastPreview = null;
     const shoves = new Map();   // owner -> geometry, accumulated in routing order for this offset
     const order = [];           // units routed for this offset, in order
-    function addShifted(f) {
-      if (C.addCapsule && C.addPolygon) {
-        if (W.kind[f] === 0) C.addCapsule(W, W.own[f], W.ax[f] + dx, W.ay[f] + dy, W.bx[f] + dx, W.by[f] + dy, W.r[f], W.lo[f], W.hi[f], W.net[f]);
-        else { const pts = []; for (let i = 0, off = W.poff[f]; i < W.plen[f]; i++) pts.push([W.pv[off + 2 * i] + dx, W.pv[off + 2 * i + 1] + dy]); C.addPolygon(W, W.own[f], pts, W.r[f], W.lo[f], W.hi[f], W.net[f]); }
-        return;
-      }
-      // Without the router's builders: capsules along a polygon's edges give the same clearance distance.
-      if (W.kind[f] === 0) { sc.addLine([[W.ax[f] + dx, W.ay[f] + dy], [W.bx[f] + dx, W.by[f] + dy]], W.r[f], W.lo[f], W.hi[f], W.net[f]); return; }
-      const pts = []; for (let i = 0, off = W.poff[f]; i < W.plen[f]; i++) pts.push([W.pv[off + 2 * i] + dx, W.pv[off + 2 * i + 1] + dy]);
-      pts.push(pts[0]); sc.addLine(pts, W.r[f], W.lo[f], W.hi[f], W.net[f]);
-    }
     // Where the re-route ends for this offset: the first fixed vertex, or the point `reach` along.
     function cutFor(c, reach) {
       const P = c.pts, n = P.length;
@@ -291,7 +280,7 @@ globalThis.WaffleDragReroute = (() => {
     const restOf = c => [c.cut.at, ...c.pts.slice(c.cut.next)];
     function rebuild() {
       sc.reset(); W.n = W.nPersist; W.pn = pn0;
-      for (const f of shiftFeats) addShifted(f);
+      for (const f of shiftFeats) C.copyFeature(W, f, dx, dy);
       for (const ch of rigidChains) for (const x of ch.items) sc.addLine(x.item.points.map(p => [p[0] + dx, p[1] + dy]), (x.item.width || 0) / 2, C.layerIndex(x.item.layer), C.layerIndex(x.item.layer), W.owners[x.owner].net);
       for (const c of conns) { const r = restOf(c); if (r.length > 1) sc.addLine(r, c.hw, c.li, c.li, c.net); }
       for (const u of order) for (const c of u.conns) if (c.res?.path && c.res.path.length > 1 && c.res.status !== "rubber") sc.addLine(c.res.path, c.hw, c.li, c.li, c.net);
