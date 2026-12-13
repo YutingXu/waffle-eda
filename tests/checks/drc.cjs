@@ -274,6 +274,23 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   const notes=run(items,overlayOnly).notes.filter(n=>/OverlayOnly/.test(n));
   assert.deepEqual(notes,[],"an overlay-only scope matches the overlay");
 }
+{
+  // The local pass runs a type when the edited objects produce (now or before the edit) a feature it
+  // reads: featuresOf names the overlay ink, legend ink and pad mask openings those objects produce.
+  const F=items=>[...R.featuresOf(board(items),defs,items)].sort();
+  const ink={kind:"graphic",id:"s",layer:"Silk",width:.1,points:[[0,0],[3,0]]};
+  assert.deepEqual(F([track("t","A",[[0,0],[3,0]])]),[],"a track produces no overlay, legend or opening");
+  assert.deepEqual(F([{...via("v","A",0,0),tent:{top:false,bottom:false}}]),[],"no check measures a via's mask opening");
+  assert.deepEqual(F([ink]),["legend","silk"]);
+  assert.deepEqual(F([{...ink,layer:"Mechanical 1"}]),[],"the same graphic on a mechanical layer");
+  assert.deepEqual(F([pad("p","A",0,0)]),["openings"]);
+  assert.deepEqual(F([{kind:"label",id:"l",x:0,y:0,text:"R1",size:1}]),["legend"],"a label is on the top overlay unless it names a layer");
+  const types=["silkToMask","silkToSilk","clearance","acuteAngle"];
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["track"]),new Set()),["clearance","acuteAngle"],"a track edit runs neither overlay type");
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["via"]),new Set(["openings"])),["silkToMask","clearance"]);
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["graphic"]),new Set(["silk"])),["silkToMask","silkToSilk","clearance"]);
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["graphic"]),null),["silkToMask","silkToSilk","clearance"],"unknown features: every overlay type");
+}
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.
 const pairRules=(f=()=>{})=>withRules(c=>{
