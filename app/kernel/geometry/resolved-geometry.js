@@ -1134,6 +1134,16 @@ globalThis.WaffleResolvedGeometry = (() => {
     return {row, ambiguous, detached:state.binding.detached};
   }
 
+  // The same resolver for a reader that keeps what each owner makes (WafflePackedStore): its bounds,
+  // features and bores (each {bore, bounds}), as the owner's frozen values. Null while the board cannot be read.
+  function boardItemGeometry(project, doc, defs) {
+    if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
+    const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
+    return item => {
+      const {bounds, value, bores} = resolved(rowFor(geometry,item));
+      return {bounds, features: value.features, bores};
+    };
+  }
   G.WaffleGeometryReceipts = Object.freeze({
     requiresRuleQuery,
     outputSnapshot(project, root, defaults, regions) {
@@ -1156,10 +1166,10 @@ globalThis.WaffleResolvedGeometry = (() => {
     // A synchronous PCB scan can consume each owner's physical bounds immediately. Use the same
     // resolver as a revisioned view, releasing each owner's artwork after its bounds are read.
     boardItemBounds(project, doc, defs) {
-      if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
-      const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
-      return item => resolved(rowFor(geometry,item)).bounds;
+      const resolve = boardItemGeometry(project, doc, defs);
+      return resolve && (item => resolve(item).bounds);
     },
+    boardItemGeometry,
     ownerBounds(view, owner) {
       const state = views.get(view);
       if (!state) throw TypeError("Unknown resolved geometry view");
