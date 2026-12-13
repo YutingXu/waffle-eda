@@ -338,9 +338,10 @@ globalThis.WaffleAltiumExport = (() => {
         if(rich) report(note?"Notebook content was exported as a static text frame with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
       } else if (i.kind === "compilemask") {
         // Altium's own Compile Mask (lower left, upper right); a collapsed one is not applied. The objects it covers stay as they are.
-        const [x0, y0, x1, y1] = WaffleSchObjects.frameBounds(i);
-        push([["RECORD", 211], ...at("LOCATION", [x0, y1]), ...at("CORNER", [x1, y0]), ["COLOR", 128], ["AREACOLOR", 16448250],
-          ...(i.enabled === false ? [["COLLAPSED", "T"]] : []), ["UNIQUEID", uniqueId(i.id)]]);
+        // As in Altium's files, IndexInSheet counts the sheet's own objects before it (records with no owner, less the sheet record).
+        const [x0, y0, x1, y1] = WaffleSchObjects.frameBounds(i), index = lines.filter(l => !/\|OWNERINDEX=/i.test(l)).length - 1;
+        push([["RECORD", 211], ["INDEXINSHEET", index], ["OWNERPARTID", -1], ["UNIQUEID", uniqueId(i.id)], ...at("LOCATION", [x0, y1]), ...at("CORNER", [x1, y0]),
+          ["COLOR", 128], ["AREACOLOR", 16448250], ...(i.enabled === false ? [["COLLAPSED", "T"]] : [])]);
         counts.graphics++;
         if (i.text) report("Altium compile masks have no caption; the caption was dropped.");
       } else if (i.kind === "image") report("Embedded images were omitted.");

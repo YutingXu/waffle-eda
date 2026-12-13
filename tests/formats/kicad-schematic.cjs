@@ -192,6 +192,31 @@ try{
       for(const t of ["Not fitted","NET_A","GND","NET_C"])assert.ok(texts.includes(t),"drawn as text: "+t);
       assert.ok(children(root,"polyline").some(n=>xys(n).length===2&&xys(n).every(inside)),"the masked stub is drawn");
     }
+    {
+      // A masked sheet symbol is a sheet without pins: KiCad still loads its child sheet, whose parts Waffle
+      // compiles, and only the entries are drawn. Written as a rectangle, every part on the child was lost.
+      const M=require("../support/compile-mask.cjs"),h=M.maskedHierarchy();
+      const out=K.exportSheet(h.project,h.parent),root=parse(out.content),sheets=children(root,"sheet");
+      assert.deepEqual(sheets.map(n=>[children(n,"property").find(p=>p[1]==="Sheetfile")?.[2],children(n,"pin").length]),[["Sub.kicad_sch",0]],"S1 is a sheet of Sub without pins");
+      const texts=children(root,"text").map(t=>t[1]);
+      assert.ok(texts.includes("SIGA")&&texts.includes("SIGB"),"its entries are drawn");
+      assert.ok(out.diagnostics.some(d=>/without its entries.*child sheet is still compiled/.test(d)),out.diagnostics.join("\n"));
+      const back=WaffleKiCadImport.readSheet(out.name,out.content);
+      assert.deepEqual(back.documents[0].items.filter(i=>i.kind==="sheetsymbol").map(i=>[i.name,(i.entries||[]).length]),[["Sub",0]],"KiCad reads back a sheet with no entries");
+    }
+    {
+      // One unit of a two-unit part masked: both units come from one library symbol without the masked
+      // unit's pins, and the part stays on the BOM, board and in simulation while a unit is live.
+      const M=require("../support/compile-mask.cjs"),u=M.maskedUnits();
+      const out=K.exportSheet(u.project,u.doc),root=parse(out.content);
+      const units=children(root,"symbol").filter(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
+      const ids=[...new Set(units.map(i=>child(i,"lib_id")[1]))],lib=children(child(root,"lib_symbols"),"symbol").find(d=>d[1]===ids[0]);
+      const pins=JSON.stringify(lib).match(/\["number","[^"]*"/g)?.map(x=>x.split('"')[3]).sort();
+      assert.deepEqual([units.length,ids.length,pins],[2,1,["1","2"]],"U1: two units of one symbol with pins 1 and 2");
+      assert.deepEqual(units.map(i=>[child(i,"in_bom")[1],child(i,"on_board")[1],children(i,"property").some(p=>p[1]==="Sim.Enable")]),[["yes","yes",false],["yes","yes",false]],"U1 stays on the BOM and board");
+      const back=WaffleKiCadImport.readSheet(out.name,out.content);
+      assert.deepEqual(M.nets(back,back.documents[0]),M.nets(u.project,u.doc),"the masked unit's pins stay out of the re-imported nets");
+    }
   }
   {
     const pwr=A.project("PowerPin"), ps=pwr.documents[0];

@@ -706,9 +706,10 @@ globalThis.WaffleEagleExport = (() => {
     // comparing the net name with the pin name as they are written, less the pin's @... suffix, which EAGLE
     // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
-    // EAGLE has no compile mask: a masked part is written without pins (WaffleSchObjects.maskedExport).
-    const masks = new Map(docs.map(doc=>[doc,WaffleSchObjects.maskedExport(doc,defs)]));
-    const defOf = (item,doc) => masks.get(doc).plan(item)?.as === "pinless" ? masks.get(doc).pinless(defs.get(item.def)) : defs.get(item.def);
+    // EAGLE has no compile mask: every gate of a part with masked gates is written from one device
+    // without their pins (WaffleSchObjects.maskedExport).
+    const masks = new Map(docs.map(doc=>[doc,WaffleSchObjects.maskedExport(doc,defs,{docs})]));
+    const defOf = (item,doc) => masks.get(doc).partDef(item,defs.get(item.def));
     const matches = new Map(), partSlots = new Map(), slotOf = new Map();
     for (const doc of docs) for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -766,10 +767,11 @@ globalThis.WaffleEagleExport = (() => {
       const instance = el("instance",{part:part.name,gate,...pos(item.x,item.y),rot:rotation(item.mirror ? angle : -angle,!!item.mirror),
         smashed:attributes.length ? "yes" : undefined},attributes);
       placements.set(item.id,{name:part.name,gate,pins,instance,...(chosen.power ? {power:chosen.power,item,doc} : {})});
-      const approximation = masked ? masked.reason : Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
+      const written = Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
         part.name !== item.ref ? "The reference was assigned a unique EAGLE name." :
         item.alt ? "The placed alternate symbol was written as a separate EAGLE device." :
         passive.size ? POWER_PIN_REASON : undefined;
+      const approximation = [masked?.reason,written].filter(Boolean).join(" ") || undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
     }
     const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),
@@ -806,7 +808,7 @@ globalThis.WaffleEagleExport = (() => {
       for (const place of group) place.host = host;
     }
   }
-  function sheet(doc,defs,sink,placements,source,graph = WaffleERC.graph(doc,defs),masks = WaffleSchObjects.maskedExport(doc,defs)) {
+  function sheet(doc,defs,sink,placements,source,graph,masks) {
     const nets = new Map(), logical = new Set(graph.nets), sharedNet = new Map();
     const instances = [], plain = [], busses = [], busName = names();
     const add = (net,key,kind,node) => {
@@ -851,7 +853,8 @@ globalThis.WaffleEagleExport = (() => {
     for (const item of doc.items) {
       const placed = placements.get(item.id), masked = masks.plan(item);
       if (masked && masked.as !== "pinless") {
-        if (masked.as === "drawn") plain.push(...masked.items.flatMap(g=>art(g,g.kind === "label" ? 97 : 94)));
+        if (masked.as === "drawn") plain.push(...masked.items.flatMap(g=>art(g,g.kind === "label" ? 97 : 94)
+          .map(node=>g.dash ? {...node,attrs:{...node.attrs,style:"shortdash"}} : node)));
         say(sink,doc,item,masked.as === "dropped" ? "dropped" : "approximated",masked.reason);
         continue;
       }

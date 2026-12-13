@@ -71,8 +71,9 @@ globalThis.WaffleNetIntentIndex = (() => {
     return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
   }
   const NAMED = new Set(["netlabel", "power", "port", "offsheet"]);
-  // Objects whose change can change a sheet's nets, names or pins.
-  const ELECTRICAL = new Set(["part", "wire", "netlabel", "power", "port", "offsheet", "junction", "busentry", "bus", "sheetsymbol", "noerc"]);
+  // Objects whose change can change a sheet's nets, names or pins; a compile mask takes what it covers
+  // out of the nets (WaffleSchObjects.maskedIds).
+  const ELECTRICAL = new Set(["part", "wire", "netlabel", "power", "port", "offsheet", "junction", "busentry", "bus", "sheetsymbol", "noerc", "compilemask"]);
 
   // ------------------------------------------------------------------ facts per document
   const nameEntry = () => ({n: 0, power: 0, port: 0, label: 0, wire: 0, board: 0, items: []});

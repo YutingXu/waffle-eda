@@ -121,7 +121,6 @@ globalThis.WaffleKiCadSchematic = (() => {
       "(symbol "+q(entry+"_1_1"),"(pin power_in line (at 0 0 "+(down?270:90)+") (length 0) hide (name "+q(net)+" "+effects()+") (number \"1\" "+effects()+"))",")",
       ")"].join("\n      ");
   }
-  // Electrical objects a compile mask covers; junctions and No ERC markers inside one are left out.
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
   function exportSheet(project, requested, observer, hierarchy, snapshot) {
@@ -192,8 +191,8 @@ globalThis.WaffleKiCadSchematic = (() => {
       }
     const refs=new Set();
     // KiCad has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it,
-    // so KiCad compiles the nets Waffle does. Masked parts are also left off the BOM, board and simulation.
-    const masks=WaffleSchObjects.maskedExport(doc,defs),masked=masks.ids;
+    // so KiCad compiles the nets Waffle does. A part with no live unit is also left off the BOM, board and simulation.
+    const masks=WaffleSchObjects.maskedExport(doc,defs,{docs:project.documents,sheets:true}),masked=masks.ids;
     const drawn=g=>{
       if(g.kind==="label")objects.push("(text "+q(g.text)+" "+pos(page([g.x,g.y]),0)+" "+effects(1.27,"left bottom")+" "+stamp(g.id)+")");
       else objects.push("(polyline "+pts(g.points.map(page))+" "+KR.stroke(0,g.dash?"dash":"default",{precision:4})+" "+stamp(g.id)+")");
@@ -221,9 +220,10 @@ globalThis.WaffleKiCadSchematic = (() => {
         counts.graphics++;continue;
       }
       const plan=masks.plan(i);
-      if(plan&&plan.as!=="pinless"){
+      if(plan&&(plan.as==="drawn"||plan.as==="dropped")){
         plan.items?.forEach(drawn);
-        // Wires and junctions are reported after the deferred pass, so they are reported here.
+        // The observer gives a row only to what items() yields while it is written; a wire is written in
+        // the deferred pass and a dropped object not at all, so their rows are recorded here.
         if(plan.as==="dropped"||i.kind==="wire")observer?.observed(doc,i,i.kind,plan.as==="dropped"?"dropped":"approximated",plan.reason);
         else report(plan.reason);
       }else if(i.kind==="wire"){
@@ -250,11 +250,13 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(bake)report("Non-cardinal placements use orientation-specific embedded symbols to preserve their electrical endpoints.");
         const unit=(A.unitCount(def)||1)>1?(A.unitOf(i)||1):1;if(refs.has(i.ref+"\u0000"+unit)||!i.ref||i.ref.includes("?"))report("Duplicate or unannotated references require annotation or unit assignment in KiCad.");
         refs.add(i.ref+"\u0000"+unit);
-        const origin=page([i.x,i.y]),off=plan?.as==="pinless",symbolDef=off?masks.pinless(def):def;
-        if(off)report(plan.reason+" KiCad leaves it off the BOM, board and simulation.");
+        // Every unit of a part with masked units shares one symbol without their pins; a part with no live
+        // unit is also kept off the BOM, board and simulation.
+        const origin=page([i.x,i.y]),symbolDef=masks.partDef(i,def),off=masks.offBoard(i);
+        if(plan)report(plan.reason+(off?" KiCad leaves it off the BOM, board and simulation.":""));
         const local=p=>{const r=A.rotate(i.mirror?[-p[0],p[1]]:p,bake);return [rounded(r[0]),rounded(-r[1])];};
-        if(!off)for(const pin of A.pins(i,def,"schematic"))if(pin.number){const p=page(pin.at);anchor(p);pinsAt.set(point(p),(pinsAt.get(point(p))||0)+1);}
-        const pinPoints=def.symbol.pins.map(pin=>{
+        for(const pin of A.pins(i,symbolDef,"schematic"))if(pin.number){const p=page(pin.at);anchor(p);pinsAt.set(point(p),(pinsAt.get(point(p))||0)+1);}
+        const pinPoints=symbolDef.symbol.pins.map(pin=>{
           const p=page(A.world([pin.x,pin.y],i));
           const r=A.rotate([p[0]-origin[0],p[1]-origin[1]],-cardinal);
           return [rounded(r[0]),rounded(-r[1])];
@@ -308,7 +310,9 @@ globalThis.WaffleKiCadSchematic = (() => {
       }else if(i.kind==="sheetsymbol"){
         const at=page([i.x,i.y]),child=A.childSheet(project,doc,i);
         const file=(child?(observer?.fileStem?.(child)||KR.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
-        const pins=(i.entries||[]).map(e=>{
+        // A masked sheet symbol keeps its child sheet; its entries are drawn and do not connect.
+        if(plan){plan.items.forEach(drawn);report(plan.reason);}
+        const pins=(plan?[]:i.entries||[]).map(e=>{
           const pt=anchor(page(WaffleSchObjects.entryPoint(i,e)));
           const angle={left:180,right:0,top:90,bottom:270}[e.side]??180;
           return "(pin "+q(e.name)+" "+labelShape(e.io)+" "+pos(pt,angle)+" "+effects(1.27,e.side==="right"?"right":"left")+" "+stamp(i.id+"/"+e.id)+")";

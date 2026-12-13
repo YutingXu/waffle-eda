@@ -28,7 +28,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return l;
     }
     const sheetText=(role,at,angle,value,size=1.27,show=true)=>row("T",role,...pt(at),angle,"#000080","Arial",c.round(size/.35)+"pt","","","","comment",clean(value),show?1:0,"start",id(),0);
-    const poly=(ps,closed,fill,width)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),0,fill?"#FFFFFF":"none",id(),0);
+    // strokeStyle 1 is dashed (EasyEDA Standard schematic file format).
+    const poly=(ps,closed,fill,width,dash=false)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),+dash,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
       const geo=Waffle.gate(def?.symbol,item,def); if(!geo)return null;
       const abs=p=>Waffle.world(p,item), unit=geo!==def.symbol && (Waffle.unitOf(item) || 1);
@@ -67,7 +68,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
         return row("BE",0,...pt(loc(i)),...pt([i.x+v[0],i.y+v[1]]),id(),0);
       }
       if(i.kind==="label" || i.kind==="text")return sheetText("L",loc(i),i.angle || 0,i.text,i.size);
-      if(i.kind==="graphic" && i.points?.length>1)return poly(i.points,i.closed,i.fill,i.width);
+      if(i.kind==="graphic" && i.points?.length>1)return poly(i.points,i.closed,i.fill,i.width,!!i.dash);
       if(["power","offsheet","offsheetconnector","port"].includes(i.kind)) {
         const isPower=i.kind==="power", gnd=/gnd|earth/.test(i.style || ""), kind=isPower?(gnd?"part_netLabel_gnD":"part_netLabel_vcc"):"part_netLabel_netPort";
         const angle=isPower?((gnd?3:1)-(i.direction ?? (gnd?3:1)))*90:i.angle || 0;
@@ -136,12 +137,12 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return null;
     }
     // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
-    const masks=pcb?null:WaffleSchObjects.maskedExport(d,c.defs);
+    const masks=pcb?null:WaffleSchObjects.maskedExport(d,c.defs,{docs:c.project.documents});
     for(const item of d.items) {
       c.check(); owner=item;
       const masked=masks?.plan(item);
       if(masked){
-        if(masked.as==="pinless")out.push(sheetItem(item,masks.pinless(c.defs.get(item.def))));
+        if(masked.as==="pinless")out.push(sheetItem(item,masks.partDef(item,c.defs.get(item.def))));
         else for(const g of masked.items || [])out.push(sheetItem(g,null));
         add(item.kind,masked.as==="dropped"?"dropped":"approximated",masked.reason);
         continue;
@@ -151,7 +152,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
         out.push(raw);add(item.kind,"kept","Verified unchanged native object. Original EasyEDA primitive retained.");
         if(item.layer)layer(item.layer);
       } else {
-        const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,c.defs.get(item.def));
+        const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,masks.partDef(item,c.defs.get(item.def)));
         if(!value){add(item.kind,"dropped","No corresponding editable Standard primitive for this geometry or layer.");continue;}
         out.push(value);
         const approx=["polygon","keepout","port"].includes(item.kind) || item.keepout || item.layer==="Keepout" || item.arc;

@@ -289,46 +289,75 @@ globalThis.WaffleSchObjects = (() => {
     return cache(out);
   }
   // Compile masks for a format that has none (KiCad, EAGLE, EasyEDA; Altium writes its own record).
-  // The objects a mask covers are written so the target compiles the nets Waffle does: wires, buses,
-  // bus entries, labels, ports, power ports, off-sheet connectors and sheet symbols as plain drawing
-  // (graphic and label items), parts without pins or connections, and junctions and No ERC markers
-  // not at all. The mask itself is drawn as a dashed outline with its caption. plan(item) is null for
-  // an object the exporter writes as usual.
-  const MASK_DRAWN = new Set(["wire", "bus", "busentry", "netlabel", "power", "port", "offsheet", "sheetsymbol"]);
+  // The objects a mask covers are written so the target compiles what Waffle does: wires, buses, bus
+  // entries, labels, ports, power ports and off-sheet connectors as plain drawing (graphic and label
+  // items), junctions and No ERC markers not at all, and parts without the pins of their masked units.
+  // A masked sheet symbol's entries do not connect, but its child sheet is still compiled
+  // (hierarchy.js): a format with sheets ({sheets: true}) writes it without entries and draws them, and
+  // a format without draws the whole symbol. The mask is a dashed outline with its caption. plan(item)
+  // is null for an object written as usual. docs lists every schematic sheet, so that the units of one
+  // reference agree across sheets.
+  const MASK_DRAWN = new Set(["wire", "bus", "busentry", "netlabel", "power", "port", "offsheet"]);
   const MASK_DROPPED = new Set(["junction", "noerc"]);
   const MASK_REASON = {
     drawn: "Inside a compile mask, which this format does not have: written as drawing without connections.",
     pinless: "Inside a compile mask, which this format does not have: written without pins or connections.",
     dropped: "Inside a compile mask, which this format does not have: not written.",
+    sheet: "Inside a compile mask, which this format does not have: written without its entries, which are drawn and not connected. Its child sheet is still compiled, as in Waffle.",
     mask: "This format has no compile mask: written as a dashed outline with its caption."};
-  const pinlessDefs = new WeakMap();
-  function maskedExport(doc, defs) {
+  const maskedDefs = new WeakMap();
+  function maskedExport(doc, defs, {docs = [doc], sheets = false} = {}) {
     const ids = maskedIds(doc, defs);
     const line = (id, points, extra) => ({id, kind: "graphic", points: points.map(p => [...p]), ...extra});
     const caption = (id, text, x, y) => ({id, kind: "label", text: String(text), x, y});
     const rect = i => { const [x0, y0, x1, y1] = frameBounds(i); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]; };
+    // The units of a multi-unit reference are one part; any other part stands alone.
+    const keyOf = (d, i) => (A.unitCount(defs?.get?.(i.def)) || 1) > 1 && i.ref && !i.ref.includes("?") ? "ref " + i.ref : "item " + d.id + "/" + i.id;
+    const refs = new Map();
+    for (const d of docs.includes(doc) ? docs : [doc, ...docs]) {
+      if (d?.kind !== "schematic") continue;
+      const masked = d === doc ? ids : maskedIds(d, defs);
+      for (const i of d.items) if (i.kind === "part") {
+        const k = keyOf(d, i), r = refs.get(k) || {masked: new Set(), live: false};
+        if (masked.has(i.id)) r.masked.add(A.unitOf(i) || 1); else r.live = true;
+        refs.set(k, r);
+      }
+    }
     function drawing(i) {
       if (i.points) return [line(i.id, i.points)];
       if (i.kind === "busentry") return [line(i.id, [[i.x, i.y], busEntryEnd(i)])];
-      if (i.kind === "sheetsymbol") return [line(i.id, rect(i), {closed: true}), caption(i.id + "/name", i.name || "Sheet", i.x, frameBounds(i)[1] - .7)];
       const text = i.text ?? i.name;
       return text ? [caption(i.id, text, i.x, i.y)] : [];
+    }
+    function sheetSymbol(i) {
+      const entries = (i.entries || []).map(e => caption(i.id + "/" + e.id, e.name, ...entryPoint(i, e)));
+      return sheets ? {as: "sheet", reason: MASK_REASON.sheet, items: entries} : {as: "drawn", reason: MASK_REASON.drawn,
+        items: [line(i.id, rect(i), {closed: true}), caption(i.id + "/name", i.name || "Sheet", i.x, frameBounds(i)[1] - .7), ...entries]};
     }
     function plan(i) {
       if (i.kind === "compilemask") return {as: "drawn", reason: MASK_REASON.mask,
         items: [line(i.id, rect(i), {closed: true, dash: true}), caption(i.id + "/name", i.text || "Compile mask", frameBounds(i)[0], frameBounds(i)[1] - .7)]};
       if (!ids.has(i.id)) return null;
       if (i.kind === "part") return {as: "pinless", reason: MASK_REASON.pinless};
+      if (i.kind === "sheetsymbol") return sheetSymbol(i);
       if (MASK_DROPPED.has(i.kind)) return {as: "dropped", reason: MASK_REASON.dropped};
       return MASK_DRAWN.has(i.kind) ? {as: "drawn", reason: MASK_REASON.drawn, items: drawing(i)} : null;
     }
-    // A masked part's definition without pins, under its own id so a writer keeps it apart from the live one.
-    function pinless(def) {
-      if (!def?.symbol) return def;
-      if (!pinlessDefs.has(def)) pinlessDefs.set(def, {...def, id: def.id + "/masked", symbol: {...def.symbol, pins: []}});
-      return pinlessDefs.get(def);
+    // The definition every unit of a part is written with: without the pins of its masked units, or
+    // without any pin when no unit is live, under its own id so a writer keeps it apart from the full one.
+    function partDef(i, def) {
+      const r = refs.get(keyOf(doc, i));
+      if (!r?.masked.size || !def?.symbol) return def;
+      const units = [...r.masked].sort((a, b) => a - b), sig = r.live ? units.join(",") : "all";
+      if (!maskedDefs.has(def)) maskedDefs.set(def, new Map());
+      const byUnits = maskedDefs.get(def);
+      if (!byUnits.has(sig)) byUnits.set(sig, {...def, id: def.id + "/masked" + (r.live ? ":" + sig : ""),
+        symbol: {...def.symbol, pins: r.live ? def.symbol.pins.filter(p => !(p.part > 0 && r.masked.has(p.part))) : []}});
+      return byUnits.get(sig);
     }
-    return {ids, plan, pinless};
+    // Every unit of the part is masked: the formats that can keep it off the BOM and board do.
+    const offBoard = i => refs.get(keyOf(doc, i))?.live === false;
+    return {ids, plan, partDef, offBoard};
   }
   function pointInRing(pt, poly) {
     let hit = false;
