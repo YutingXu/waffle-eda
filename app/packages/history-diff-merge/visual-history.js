@@ -131,8 +131,6 @@ globalThis.WaffleVisualHistory = (() => {
       const row=el("div");row.append(field);
       const actions=[{label:"Cancel",size:"sm"},{label:"Create branch",primary:true,size:"sm",run:create}];
       G.WaffleShell.dialog({title:"Create Git branch",body:[note,row,error],initialFocus:field,actions});
-      // As on main the buttons carry hist-btn, whose History panel rule leaves them at opacity 0.
-      for(const a of actions)a.button.classList.add("hist-btn");
     }
     function display(model){
       if(!chosen)return;
