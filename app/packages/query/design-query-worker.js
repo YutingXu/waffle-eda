@@ -32,6 +32,14 @@ globalThis.WaffleDesignQueryWorker = (() => {
         .map(f => ({label:f.id,detail:[f.label !== f.id && f.label,f.unit].filter(Boolean).join(" · "),insert:f.id + " "}));
       return {options};
     }
+    // The Query panel's lint notes: parsing, compiling and the project's names stay off the editor thread.
+    if (operation === "query-lint") {
+      const doc = documentId ? (project?.documents || []).find(d => d.id === documentId) || null : null;
+      const result = G.WaffleQueryLint.lint(typeof query === "string" ? query : "", {project,doc,revision:generation,store,context:"read"});
+      const issues = (result?.issues || []).filter(i => i.severity === "warning" || i.severity === "info").slice(0,2)
+        .map(({severity,code,message}) => ({severity,code,message}));
+      return {issues};
+    }
     if (operation === "query-search") {
       let hints, page;
       const result = await S.searchInWorker(query,{...options,fields,limit,cursor,presentation:true,...(preview && {

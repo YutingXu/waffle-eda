@@ -317,7 +317,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (!current || dirty) compute();
     if (!current) return;
     filteredQuery = queryStr;
-    const nextRows = filteredQuery.trim() ? flatten(current, {query:filteredQuery, expanded, collapsed, project:host.project(), doc:host.doc(), defs:host.defs?.(), revision:host.revision?.()})
+    const nextRows = filteredQuery.trim() ? flatten(current, {query:filteredQuery, expanded, collapsed, project:host.project(), doc:host.doc?.(), defs:host.defs?.(), revision:host.revision?.()})
       : (unfilteredRows ??= flatten(current, {expanded, collapsed}));
     const total = current.parts.length + current.nets.length + current.ports.length + current.frames.length;
     const counted = filteredQuery.trim() ? nextRows.filter(r => r.depth === 1).length + " of " + total : String(total);
@@ -625,7 +625,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     // The match count lives in the field (.ui-search-count), not in the heading.
     const count = el("span", null, "ui-search-count");
     const find = el("div", null, "ui-search navp-search"); find.append(WaffleNavCommon.icon("search"), search, count); globalThis.WaffleUIKit?.adoptSearch(search);
-    globalThis.WaffleLazy?.queryFilter?.(search, {project: () => host.project(), doc: () => host.doc(), onReady: () => refresh(false), onAccept: filter});
+    globalThis.WaffleLazy?.queryFilter?.(search, {project: () => host.project(), doc: () => host.doc?.(), onReady: () => refresh(false), onAccept: filter});
     tools.append(find, modesRow);
     const scroller = el("div", null, "navp-scroll pane-scroll"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "tree"); scroller.setAttribute("aria-label", "Compiled design");

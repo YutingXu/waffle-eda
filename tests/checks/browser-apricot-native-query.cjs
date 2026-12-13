@@ -117,16 +117,18 @@ async function filter(page,source,diagnostic){
     return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".query-count").textContent);
   },{source,diagnostic},{timeout:5000}).then(()=>true,()=>false);
   const status=await panel.locator(".query-error").textContent();
+  const tone=await panel.locator(".query-error").getAttribute("data-tone");
   const matched=await panel.locator(".query-count").textContent();
   const selected=await page.evaluate(()=>Array.from(WaffleNavHost.selection()).sort());
   const hint=await panel.locator(".query-field-assist").allTextContents();
-  return {source:await input.inputValue(),matched,selected,status,hint:hint.join(" "),settled};
+  return {source:await input.inputValue(),matched,selected,status,tone,hint:hint.join(" "),settled};
 }
 async function expectFilter(page,source,expected,{count=expected.length,unavailable=0}={}){
   const found=await filter(page,source);
   assert.equal(found.source,source);
   assert.equal(found.settled,true,JSON.stringify(found));
-  assert.equal(found.status,"",JSON.stringify(found));
+  // Lint notes (info or warning tone, such as the native-syntax tip for Classic Filter text) may accompany a result; errors may not.
+  if(found.tone!=="info" && found.tone!=="warning")assert.equal(found.status,"",JSON.stringify(found));
   const expectedCount=count+" matched"+(unavailable ? " · "+unavailable+" unavailable" : "");
   assert.equal(found.matched,expectedCount,JSON.stringify(found));
   assert.deepEqual(found.selected,[...expected].sort(),JSON.stringify(found));
