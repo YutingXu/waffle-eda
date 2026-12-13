@@ -41,8 +41,11 @@
 //   box      Int32 ×4  the feature's bounds rounded outwards and clamped, in nanometres
 //   width    Float64   a stroke's width, a cutter's diameter
 //   at, size Uint32    its ink: values [at, at + size) of the item's ink
-// Ink is exact (Float64, in millimetres): placed geometry is off the nanometre grid (rotated lands, text
-// strokes, arc angles), and output formats print it. A path is its edge count and its edges: a line
+// Ink and feature widths are exact (Float64, in millimetres), the one exception to nanometres: output
+// formats print resolved geometry, and it is off the nanometre grid. Of the ink lengths on three imported
+// boards, 1.5 % (BW1097), 2.2 % (iMX8M) and 4.8 % (ODrive v3) are a whole number of nanometres, and of
+// stroke and cutter widths 69 %, 4 % and 40 % (imported units, rotated lands, text strokes); boxes, which
+// queries read, are nanometres. A path is its edge count and its edges: a line
 // (op, a, b), a line from where the last one ended (op, b), an arc (op, center, radius, start, sweep and
 // the end angle WaffleGeometryCurves.arcEndAngle gives), an elliptical arc (op, center, both axes, start,
 // sweep). An area is its island count, and per island the hole count, the outer path and each hole's. A
