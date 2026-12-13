@@ -155,23 +155,10 @@ test("push keeps pushing after anchored corners: the pair's own earlier copper i
   }
 });
 
-// Advance one logical tick per routing clock read so the geometry tests control the deadline.
-function withShoveClock(run) {
-  const clock = globalThis.performance?.now ? "performance" : "preciseTime";
-  const previous = Object.getOwnPropertyDescriptor(globalThis, clock);
-  let ms = 0;
-  const tick = () => {
-    ms += .005;
-    return ms;
-  };
-  const value = clock === "performance" ? {now: tick} : () => tick() / 1000;
-  Object.defineProperty(globalThis, clock, {configurable: true, value});
-  try {
-    return run(elapsed => { ms += elapsed; });
-  } finally {
-    if (previous) Object.defineProperty(globalThis, clock, previous);
-    else delete globalThis[clock];
-  }
+// Spends `ms` on the router's work clock (its budgets count spatial queries, not time).
+function spendWork(world, ms) {
+  const end = R.core.clock() + ms;
+  for (let i = 0; i < 1e7 && R.core.clock() < end; i++) R.core.candidates(world, 0, 0, 0, 0, 0, 0, 0);
 }
 
 function crossedBusSession() {
@@ -184,7 +171,7 @@ function crossedBusSession() {
 
 test("push: a crossed bus nests around the pair's tip and the pair stays coupled", () => {
   const {board, s} = crossedBusSession();
-  const r = withShoveClock(() => s.move([6, 2.8]));
+  const r = s.move([6, 2.8]);
   assert.equal(r.status, "pushed");
   assert.equal(r.pushed.length, 4, "the whole bus moves");
   const [P, N] = ["D_P", "D_N"].map(n => r.preview.find(p => p.net === n).points);
@@ -199,23 +186,47 @@ test("push: a crossed bus nests around the pair's tip and the pair stays coupled
   assert.ok(audit([...items.filter(i => i.kind === "track"), ...r.preview.map(p => ({kind:"track", points:p.points, width:W, net:p.net}))], .2) >= -1e-6);
 });
 
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("pair budgets count work, not time: a slow clock still nests the crossed bus", () => {
+  const {s} = crossedBusSession();
+  const r = withSlowClock(50, () => s.move([6, 2.8]));
+  assert.equal(r.status, "pushed");
+  assert.equal(r.pushed.length, 4);
+  s.cancel();
+});
+
+test("a pair move that runs out of work stops short of the cursor", () => {
+  for (const [moveBudgetMs, status] of [[undefined, "pushed"], [1e-9, "blocked"]]) {
+    const board = crossedBusSession().board;
+    const s = DP.begin(board, new Map(), {pair:{name:"D", positive:"D_P", negative:"D_N"}, layer:"Top", start:[5.7, -2], gap:GAP, width:W, mode:"push", rules:{clearance:.2}, moveBudgetMs});
+    assert.equal(s.move([6, 2.8]).status, status, "move budget " + moveBudgetMs);
+    s.cancel();
+  }
+});
+
 test("push: a crossed bus rolls back when the deadline expires mid-shove", () => {
   const {board, s} = crossedBusSession();
   const before = JSON.stringify(board.items);
   const scene = s.world.scene, set = scene.set;
   let writes = 0;
-  const r = withShoveClock(advance => {
-    scene.set = (owner, geometry) => {
-      set(owner, geometry);
-      writes++;
-      if (writes === 1) advance(5);
-    };
-    try {
-      return s.move([6, 2.8]);
-    } finally {
-      scene.set = set;
-    }
-  });
+  scene.set = (owner, geometry) => {
+    set(owner, geometry);
+    writes++;
+    if (writes === 1) spendWork(s.world, 5);
+  };
+  let r;
+  try {
+    r = s.move([6, 2.8]);
+  } finally {
+    scene.set = set;
+  }
 
   assert.equal(writes, 1, "one tentative shove precedes deadline expiry");
   assert.equal(r.status, "blocked");
@@ -261,10 +272,10 @@ test("back retracts and the pair session is fast", () => {
   assert.ok(s.back());
   const r = s.move([9, 4]);
   assert.equal(r.status, "ok");
-  const t = typeof performance !== "undefined" ? performance.now() : preciseTime() * 1000;
+  const c = R.core.clock();
   for (let i = 0; i < 200; i++) s.move([9 + i * .05, 4 + (i % 7) * .1]);
-  const per = ((typeof performance !== "undefined" ? performance.now() : preciseTime() * 1000) - t) / 200;
-  console.log("  diff pair move: " + per.toFixed(3) + " ms average");
+  const per = (R.core.clock() - c) / 200;
+  console.log("  diff pair move: " + per.toFixed(3) + " ms of work on average");
   assert.ok(per < 4);
 });
 
