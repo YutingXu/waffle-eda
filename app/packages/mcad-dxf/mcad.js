@@ -274,17 +274,18 @@ globalThis.WaffleMCAD = (() => {
       }
     }
     // Holes: by identifier, else by position (and diameter, preferring matching slot/round kind).
-    const freeHoles = snap.holes.filter(h => !h.owner), allHoles = snap.holes;
+    // A grid of the board's holes keeps position matching linear (spatial hashing, Teschner et al. 2003);
+    // query returns hits in snapshot order, so the first match is the one a linear scan finds.
+    const freeHoles = snap.holes.filter(h => !h.owner), holeGrid = G.WaffleSpatial.create(snap.holes, x => [x.x, x.y, x.x, x.y], 1);
+    const unseenNear = (h, r) => holeGrid.query([h.x - r, h.y - r, h.x + r, h.y + r]).filter(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= r);
+    const posTol = Math.max(tol, 0.02);
     for (let h of design.holes || []) {
       let key = keyOf(doc, h.ident, snap);
-      const posTol = Math.max(tol, 0.02);
       if (!key) {
-        const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= posTol && Math.abs(x.d - h.d) <= 0.01 && Boolean(x.slot) === Boolean(h.slot))
-          || allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= posTol && Math.abs(x.d - h.d) <= 0.01)
-          || (h.slot && allHoles.find(x => !seen.has(x.key) && x.slot && Math.hypot(x.x - h.x, x.y - h.y) <= posTol));
-        if (near) key = near.key;
+        const near = unseenNear(h, posTol), sameD = near.filter(x => Math.abs(x.d - h.d) <= 0.01);
+        key = (sameD.find(x => Boolean(x.slot) === Boolean(h.slot)) || sameD[0] || (h.slot && near.find(x => x.slot)))?.key;
       }
-      if (!key && opts.matchHolesLoosely) { const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= 0.05); if (near) key = near.key; }
+      if (!key && opts.matchHolesLoosely) key = unseenNear(h, 0.05)[0]?.key;
       const cur = key && snap.index.get(key);
       if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
       seen.add(key);

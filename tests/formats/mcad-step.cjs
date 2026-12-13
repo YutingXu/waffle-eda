@@ -113,4 +113,26 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   assert.ok(diff.length > 0 && diff.length <= 2, "only R1's placement point changes (" + diff.length + " lines)");
   assert.equal(S.export(mcadBoard(), "pcb1", {timestamp: "2026-11-19T12:00:00"}).includes("2026-11-19T12:00:00"), true);
 }
+// ---- hole matching without identifiers (STEP compares every via and pin hole) is linear -------------
+{
+  const p = mcadBoard(), d = p.documents[0], N = 2000;
+  for (let i = 0; i < N; i++) d.items.push({id: "v" + i, kind: "via", x: 1 + (i % 50) * 1.1, y: 1 + Math.floor(i / 50) * 0.9, diameter: 0.6, drill: 0.3, net: "GND"});
+  // Two vias on one spot each take one MCAD hole; a slot and a round hole on one spot keep their kind;
+  // a slot whose width changed still matches its slot.
+  const pad = (id, x, d, slot) => ({id, kind: "pad", number: "", x, y: 60, w: d + 0.4 + (slot ? 1.6 : 0), h: d + 0.4, drill: d, ...(slot && {slotLength: d + 1.6}), shape: slot ? "oval" : "round", layer: "Multi", net: "", plated: false});
+  d.items.push({id: "twinA", kind: "via", x: 60, y: 60, diameter: 0.6, drill: 0.3, net: "GND"}, {id: "twinB", kind: "via", x: 60, y: 60, diameter: 0.6, drill: 0.3, net: "GND"},
+    pad("round", 70, 0.8), pad("slot", 70, 0.8, true), pad("wider", 80, 0.8, true));
+  const snap = MC.snapshot(p, d, {vias: true, pinHoles: true});
+  const holes = snap.holes.filter(h => h.key !== "v7").map(h => ({ident: null, x: h.x + (h.key === "v5" ? 0.025 : 0), y: h.y, d: h.d + (h.key === "v9" ? 0.005 : 0), plated: h.plated, slot: h.slot || null})).reverse();
+  holes.push({ident: null, x: 30.5, y: 30.5, d: 0.4, plated: true, slot: null});
+  holes.find(h => h.x === 80).d = 1;
+  const hypot = Math.hypot;
+  let calls = 0;
+  Math.hypot = (...a) => { calls++; return hypot(...a); };
+  const out = MC.compare(p, d, {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, parts: [], holes, keepouts: [], removed: [], responses: [], notes: []},
+    {vias: true, pinHoles: true, tolerance: .03, ignorePlating: true});
+  Math.hypot = hypot;
+  assert.deepEqual(out.map(x => x.kind + ":" + x.key), ["hole-change:wider", "hole-change:v9", "hole-change:v5", "hole-add:null", "hole-remove:v7"]);
+  assert.ok(calls <= 3 * snap.holes.length, "distance checks grow with the hole count, not its square: " + calls + " for " + snap.holes.length + " holes");
+}
 console.log("SHIM-OK");
