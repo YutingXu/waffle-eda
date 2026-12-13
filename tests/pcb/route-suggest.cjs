@@ -584,9 +584,9 @@ test("pair suggestions reject via transitions that violate partner-net via rules
   const r = E.suggest(d, new Map(), {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top", toLayer: "Bottom", pair: {partner: "D_N", from2: [5, 15.4], to2: [35, 15.4], gap: 0.3, width: 0.2}});
   assert.equal(r.ok, false, "should refuse when partner net via fails viaFitsSpan");
 });
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }
     catch (e) { console.log("FAIL " + name); throw e; }
   }
-})();
+});

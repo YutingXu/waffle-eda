@@ -704,4 +704,4 @@ async function testSymbolEditorPinMapUndo() {
   ed.dialog.close();
   console.log("PASS 6b: SymbolEditor undo/redo preserves and restores source.pinMap across footprint switches");
 }
-globalThis.__testDone = testSymbolEditorPinMapUndo().catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(testSymbolEditorPinMapUndo);

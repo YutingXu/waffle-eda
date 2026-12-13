@@ -402,6 +402,5 @@ const done = (async () => {
   for (const r of rows) console.log(r.name.padEnd(64) + " got " + String(Number(Number(r.got).toPrecision(6))).padStart(12) + "  want " + String(Number(Number(r.want).toPrecision(6))).padStart(10) + "  err " + (Number.isFinite(r.err) ? r.err.toExponential(2) : r.err));
   console.log("si-sim: ok");
 })();
-globalThis.__testDone = done;
+require("../support/async-suite.cjs")(() => done);
 module.exports = done;
-done.catch(e => { console.error(e && e.stack || e); if (globalThis.process) process.exitCode = 1; });

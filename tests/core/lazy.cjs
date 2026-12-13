@@ -411,5 +411,4 @@ async function main() {
   delete globalThis.document;
   console.log("lazy loader: registry, order, dedupe, CSS, retry and prefetch OK");
 }
-globalThis.__testDone = main();
-globalThis.__testDone.catch(e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });
+require("../support/async-suite.cjs")(main);

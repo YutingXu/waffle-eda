@@ -52,7 +52,7 @@ const entry = (o = {}) => ({id: "test.hello", name: "Hello", publisher: "Test", 
   sha256: digest, download: "pkg/test.hello-1.2.0.waffle-extension", source: "https://git.example/test/hello", license: "MIT", signature: null, ...o});
 const index = (entries = [entry()]) => JSON.stringify({format: "atrium-extension-index", version: 1, name: "Test registry", extensions: entries});
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ------------------------------------------------------------- SHA-256 of raw bytes
   assert.equal(R.sha256(new Uint8Array(0)), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   assert.equal(R.sha256(new TextEncoder().encode("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -191,4 +191,4 @@ globalThis.__testDone = (async () => {
   assert.equal(requests.length, before, "the local-index flow makes no request");
   assert.equal(R.enabled(), false);
   console.log("extension-registry: ok (" + requests.length + " requests, all after the user set a registry)");
-})();
+});

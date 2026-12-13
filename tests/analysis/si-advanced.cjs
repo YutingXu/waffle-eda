@@ -629,7 +629,7 @@ function mkSolved(z0 = 50, delayPs = 6.0, alphaC = 0.002, alphaD = 0.001, extra 
 }
 
 // ---- 7. extension main.js, atrium-api roughness guard & MCP headless si_simulate ----------------
-const done = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const f of ["model", "parts", "spatial", "altium-rules", "stackup", "viastack", "query", "polygon-pour", "rules", "connectivity", "keymap", "proposal", "variants", "bom",
     "impedance", "field-solver", "via-stubs", "atrium-api"]) require(appFile(f + ".js"));
@@ -770,5 +770,4 @@ const done = (async () => {
     assert.ok(spRes.touchstone.includes("# GHZ S RI R"));
   }
   console.log("si-advanced tests passed");
-})();
-globalThis.__testDone = done;
+});

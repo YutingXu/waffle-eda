@@ -819,4 +819,3 @@ Adaptive.setTestEnabled(null);
 Adaptive.setClock(null);
 
 console.log("PASS adaptive warm-cache retention weights (palette, canvas-gpu, canvas-fast, LRU fallback, zero timers/storage)");
-globalThis.__testDone = Promise.resolve();

@@ -161,4 +161,4 @@ async function editor(){
   assert.match(document.querySelector("dialog[open]").textContent,/Route track/);document.querySelector("dialog[open]").close();
   console.log("PASS workbench shortcuts: wire bend, anchor unwind, placement rotation, keyboard move/cancel/undo, PCB routing, board rules and contextual help.");
 }
-globalThis.__testDone=editor().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(editor);

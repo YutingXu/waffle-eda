@@ -105,4 +105,4 @@ async function run() {
   assert.equal(source.bound(), false, "a newly granted file with the same display name must cancel a cold Compare");
   console.log("PASS native source grants, source comparison warning and file ownership");
 }
-globalThis.__testDone = run().catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(run);

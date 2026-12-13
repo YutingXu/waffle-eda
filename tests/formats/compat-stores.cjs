@@ -142,7 +142,7 @@ function load(files, extra = {}) {
 
 // The v1 fixture was written by the original folder reader for the matching KiCad footprint.
 for (const f of ["model", "parts", "library-store", "library-panel", "board-shape", "sexpr", "import-kicad", "library-import-kicad", "catalogue", "library-sources"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const S = WaffleLibrarySources, old = JSON.parse(fixture("library-folder-index-v1.json")), [file] = Object.keys(old.files);
   const folder = {id: "legacy-library", name: "Test library"};
   const offline = await S.refresh(folder, null, {index: old});
@@ -164,4 +164,4 @@ globalThis.__testDone = (async () => {
     assert.equal(older.stats.read, 1);
   }
   await assert.rejects(S.refresh(folder, provider, {index: {...old, version: 5}}), /newer version/);
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});
