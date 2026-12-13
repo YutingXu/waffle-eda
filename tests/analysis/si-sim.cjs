@@ -160,8 +160,12 @@ function ideal(rs, rl, o = {}) {
   assert.equal(CH.value("33R"), 33); assert.equal(CH.value("4k7"), 4700); assert.equal(CH.value("22Ω"), 22); assert.equal(CH.value("10nF"), 1e-8); assert.equal(CH.value("0R"), 0);
   // Component values as written on a schematic: p, n and u in either case (and both micro signs), M mega, m milli.
   const values = {"100n": 1e-7, "100N": 1e-7, "100nF": 1e-7, "100NF": 1e-7, "10u": 1e-5, "10U": 1e-5, "10\u00b5": 1e-5, "10\u03bc": 1e-5, "100p": 1e-10, "100P": 1e-10,
-    "4u7": 4.7e-6, "4U7": 4.7e-6, "4\u00b57": 4.7e-6, "4\u03bc7": 4.7e-6, "1M": 1e6, "1m": 1e-3, "1k": 1e3, "1K": 1e3, "2n2": 2.2e-9, "2N2": 2.2e-9, "3p3": 3.3e-12, "3P3": 3.3e-12};
+    "4u7": 4.7e-6, "4U7": 4.7e-6, "4\u00b57": 4.7e-6, "4\u03bc7": 4.7e-6, "1M": 1e6, "1m": 1e-3, "1k": 1e3, "1K": 1e3, "2n2": 2.2e-9, "2N2": 2.2e-9, "3p3": 3.3e-12, "3P3": 3.3e-12,
+    // IEC 60062 RKM with a leading letter, G and T, and a trailing unit; 1F is one farad, 1f one femto.
+    "R47": .47, "p68": 6.8e-13, "n33": 3.3e-10, "u1": 1e-7, "2G2": 2.2e9, "1T5": 1.5e12, "4n7F": 4.7e-9, "1F": 1, "1f": 1e-15, "1fF": 1e-15, "1MEG": 1e6, "1G": 1e9, "1T": 1e12};
   for (const [text, want] of Object.entries(values)) near("value " + JSON.stringify(text), CH.value(text), want, 1e-12);
+  // A letter that is no prefix is no value (not ×1).
+  for (const text of ["1g", "1t", "1x", "2g2", "10L", "4u7u"]) ok(Number.isNaN(CH.value(text)), "value " + JSON.stringify(text) + " is NaN, got " + CH.value(text));
   assert.equal(CH.railVoltage("GND"), 0); assert.equal(CH.railVoltage("+3V3"), 3.3); assert.equal(CH.railVoltage("VCC_1V8"), 1.8); assert.equal(CH.railVoltage("5V"), 5); assert.equal(CH.railVoltage("VDD"), null);
   ok(CH.isRail("VTT") && CH.isRail("+5V") && !CH.isRail("DQ0") && !CH.isRail("CLK"));
   near("via barrel L (1.6 mm, 0.3 mm drill)", CH.viaL(1.6, 0.3), 0.2e-9 * 1.6 * (Math.log(4 * 1.6 / 0.3) + 1), 1e-12);
