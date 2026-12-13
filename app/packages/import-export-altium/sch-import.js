@@ -114,8 +114,9 @@ globalThis.WaffleSCH = (() => {
       family:(r["FONTNAME"+i]||"Arial").slice(0,100),size:Math.max(.4,Math.min(50,numeric(r["SIZE"+i],10)*.2032)),
       bold:isTrue(r["BOLD"+i]),italic:isTrue(r["ITALIC"+i]),underline:isTrue(r["UNDERLINE"+i])
     };
-    // BORDERON stays on when absent: the three template sheets that leave it out still show Altium's
-    // zones, and Waffle draws zones only inside the border.
+    // Altium writes BORDERON like the grid flags, only when on, so absent means the border is off. It is
+    // read as on here only because Waffle draws zones inside the border (zoneLayout): the three Mosaic
+    // template sheets leave BORDERON out, and Altium still draws their zones, which are not tied to the border.
     return {width:w,height:h,paper:ink(r.AREACOLOR,"#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
       grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:sheetFlag(r,"VISIBLEGRIDON"),
       zonesX:Math.max(1,Math.min(32,numeric(r.CUSTOMXZONES,6))),zonesY:Math.max(1,Math.min(26,numeric(r.CUSTOMYZONES,4))),
