@@ -25,71 +25,73 @@ globalThis.WaffleGeometry = (() => {
       }
       return inside;
     }
-    function pointSegmentDistanceSquared(px, py, ax, ay, bx, by) {
-      const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
-      let t = l > 0 ? ((px - ax) * dx + (py - ay) * dy) / l : 0;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const x = ax + dx * t - px, y = ay + dy * t - py;
-      return x * x + y * y;
-    }
     const orientAt = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const orient = (a, b, c) => orientAt(a[0], a[1], b[0], b[1], c[0], c[1]);
+    const opposite = (a, b) => (a > 0 && b < 0) || (a < 0 && b > 0);
+    // A zero orientation is a touch or overlap, not a crossing.
+    function strictCrossing(a, b, c, d) {
+      return opposite(orient(c, d, a), orient(c, d, b)) && opposite(orient(a, b, c), orient(a, b, d));
+    }
+    // Every point-to-segment distance below is the norm of one residual, (p - a) - t (b - a) with
+    // t clamped to [0, 1] (Ericson, Real-Time Collision Detection, 2005, 5.1.2). The residual stays in
+    // segment-local coordinates, so its rounding scales with the segment, not with the board origin.
+    let rx = 0, ry = 0;
+    function residual(px, py, ax, ay, bx, by) {
+      const x = px - ax, y = py - ay, dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;
+      rx = x - t * dx;
+      ry = y - t * dy;
+      return t;
+    }
+    function pointSegmentDistanceSquared(px, py, ax, ay, bx, by) {
+      residual(px, py, ax, ay, bx, by);
+      return rx * rx + ry * ry;
+    }
+    function pointSegmentDistance(p, a, b) {
+      residual(p[0], p[1], a[0], a[1], b[0], b[1]);
+      return Math.hypot(rx, ry);
+    }
+    function projectPointOnSegment(p, a, b) {
+      const t = residual(p[0], p[1], a[0], a[1], b[0], b[1]);
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    }
     function segmentDistanceSquared(ax, ay, bx, by, cx, cy, dx, dy) {
       const a = orientAt(cx, cy, dx, dy, ax, ay), b = orientAt(cx, cy, dx, dy, bx, by);
       const c = orientAt(ax, ay, bx, by, cx, cy), d = orientAt(ax, ay, bx, by, dx, dy);
-      if (((a > 0 && b < 0) || (a < 0 && b > 0)) && ((c > 0 && d < 0) || (c < 0 && d > 0))) return 0;
+      if (opposite(a, b) && opposite(c, d)) return 0;
       const p = pointSegmentDistanceSquared;
       return Math.min(p(ax, ay, cx, cy, dx, dy), p(bx, by, cx, cy, dx, dy), p(cx, cy, ax, ay, bx, by), p(dx, dy, ax, ay, bx, by));
     }
-    return {inRing, inRingAt, inFlatRing, orientAt, pointSegmentDistanceSquared, segmentDistanceSquared};
-  }
-  const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  const opposite = (a, b) => (a > 0 && b < 0) || (a < 0 && b > 0);
-  // A zero orientation is a touch or overlap, not a crossing.
-  function strictCrossing(a, b, c, d) {
-    return opposite(orient(c, d, a), orient(c, d, b)) && opposite(orient(a, b, c), orient(a, b, d));
-  }
-  function fraction(x, y, dx, dy) {
-    const length2 = dx * dx + dy * dy;
-    return length2 ? Math.max(0, Math.min(1, (x * dx + y * dy) / length2)) : 0;
-  }
-  function projectPointOnSegment(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], t = fraction(p[0] - a[0], p[1] - a[1], dx, dy);
-    return [a[0] + dx * t, a[1] + dy * t];
-  }
-  // Keep only the closest witness across the caller's segments. Ties retain the
-  // first pair in endpoint order p, q, r, s. Only a winning projection needs a point.
-  function closestSegments(p, q, r, s, best = null) {
-    if (best?.d === 0) return best;
-    const o1 = orient(p, q, r), o2 = orient(p, q, s), o3 = orient(r, s, p), o4 = orient(r, s, q);
-    if (opposite(o1, o2) && opposite(o3, o4)) {
-      const t = o3 / (o3 - o4), at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-      return {d:0, pa:at, pb:at};
+    function segmentDistance(a, b, c, d) {
+      if (strictCrossing(a, b, c, d)) return 0;
+      return Math.min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),
+        pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b));
     }
-    function consider(point, a, b, reverse) {
-      const dx = b[0] - a[0], dy = b[1] - a[1], t = fraction(point[0] - a[0], point[1] - a[1], dx, dy);
-      const x = a[0] + dx * t, y = a[1] + dy * t, ex = point[0] - x, ey = point[1] - y;
-      if (best && (Math.abs(ex) >= best.d || Math.abs(ey) >= best.d)) return;
-      const d = Math.hypot(ex, ey);
-      if (!best || d < best.d) best = reverse ? {d, pa:[x,y], pb:point} : {d, pa:point, pb:[x,y]};
+    // Keep only the closest witness across the caller's segments. Ties retain the
+    // first pair in endpoint order p, q, r, s. Only a winning projection needs a point.
+    function closestSegments(p, q, r, s, best = null) {
+      if (best?.d === 0) return best;
+      const o1 = orient(p, q, r), o2 = orient(p, q, s), o3 = orient(r, s, p), o4 = orient(r, s, q);
+      if (opposite(o1, o2) && opposite(o3, o4)) {
+        const t = o3 / (o3 - o4), at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        return {d:0, pa:at, pb:at};
+      }
+      function consider(point, a, b, reverse) {
+        const t = residual(point[0], point[1], a[0], a[1], b[0], b[1]);
+        if (best && (Math.abs(rx) >= best.d || Math.abs(ry) >= best.d)) return;
+        const d = Math.hypot(rx, ry);
+        if (best && d >= best.d) return;
+        const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        best = reverse ? {d, pa:at, pb:point} : {d, pa:point, pb:at};
+      }
+      consider(p, r, s, false);
+      if (p !== q) consider(q, r, s, false);
+      consider(r, p, q, true);
+      if (r !== s) consider(s, p, q, true);
+      return best;
     }
-    consider(p, r, s, false);
-    if (p !== q) consider(q, r, s, false);
-    consider(r, p, q, true);
-    if (r !== s) consider(s, p, q, true);
-    return best;
-  }
-  // Route gap tests use the residual in segment-local coordinates. Adding a
-  // large origin to the projected vector first changes the rounded distance.
-  function pointSegmentDistance(p, a, b) {
-    const x = p[0] - a[0], y = p[1] - a[1], dx = b[0] - a[0], dy = b[1] - a[1];
-    const t = fraction(x, y, dx, dy);
-    return Math.hypot(x - t * dx, y - t * dy);
-  }
-  function segmentDistance(a, b, c, d) {
-    const o1 = orient(c, d, a), o2 = orient(c, d, b), o3 = orient(a, b, c), o4 = orient(a, b, d);
-    if (opposite(o1, o2) && opposite(o3, o4)) return 0;
-    return Math.min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),
-      pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b));
+    return {inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared, pointSegmentDistance,
+      projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments};
   }
   // The STEP export worker embeds only the independent placement operations.
   function createAffine3D() {
@@ -153,7 +155,7 @@ globalThis.WaffleGeometry = (() => {
     }
     return best;
   }
-  return {...base, orient, strictCrossing, projectPointOnSegment, pointSegmentDistance, closestSegments, segmentDistance, simplifyPolyline, polylineLength, polylineDistance, create, createAffine3D, affine3D: createAffine3D()};
+  return {...base, simplifyPolyline, polylineLength, polylineDistance, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;
