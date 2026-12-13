@@ -586,10 +586,18 @@ test("tuning honours keep-out restrictions like the router: only keep-outs that 
   const fence = (restrict, y0, y1) => ({id: id(), kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0,
     points: [[-3, y0], [33, y0], [33, y1], [-3, y1]], ...(restrict == null ? {} : {keepoutRestrictions: restrict})});
   const B = A.keepoutBits;
-  for (const [label, restrict, tunes] of [["vias only", B.via, true], ["tracks", B.track, false], ["all objects", null, false]]) {
+  // The same fences as keep-out shapes of a footprint placed at the origin.
+  const placed = (where, ...shapes) => {
+    if (where === "board") return shapes;
+    const def = {id: id(), name: "KO", footprint: {shapes, pads: []}};
+    defs.set(def.id, def);
+    return [part("KO" + def.id, def.id, 0, 0, {})];
+  };
+  for (const where of ["board", "footprint"]) for (const [what, restrict, tunes] of [["vias only", B.via, true], ["tracks", B.track, false], ["all objects", null, false]]) {
+    const label = where + " keep-out, " + what;
     const single = board([part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 30, 0, {"1": "S"}), track("S", "Top", [[0, 0], [30, 0]]),
       part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 36, 20, {"1": "REF"}), track("REF", "Top", [[0, 20], [36, 20]]),
-      fence(restrict, .2, 8), fence(restrict, -8, -.2)]);
+      ...placed(where, fence(restrict, .2, 8), fence(restrict, -8, -.2))]);
     single.lengthTuning = {version: 1, groups: [{name: "G", members: ["S", "REF"], tolerance: .1}], targets: {}};
     const r = L.autoTune(single, defs, {style: "mitered", amplitude: 1.5, maxAmplitude: 3, gap: .3});
     L.applyPlan(single, r.plan);
@@ -598,7 +606,7 @@ test("tuning honours keep-out restrictions like the router: only keep-outs that 
     const d = .35, pair = board([part("TX", "pad1", 0, 0, {"1": "L_P"}), part("RX", "pad1", 30, 0, {"1": "L_P"}), part("TXN", "pad1", 0, d, {"1": "L_N"}), part("RXN", "pad1", 30, d, {"1": "L_N"}),
       track("L_P", "Top", [[0, 0], [30, 0]]), track("L_N", "Top", [[0, d], [30, d]]),
       part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 36, 20, {"1": "REF"}), track("REF", "Top", [[0, 20], [36, 20]]),
-      fence(restrict, d + .2, 8), fence(restrict, -8, -.2)]);
+      ...placed(where, fence(restrict, d + .2, 8), fence(restrict, -8, -.2))]);
     pair.lengthTuning = {version: 1, groups: [{name: "G", members: ["L_P", "L_N", "REF"], tolerance: .1, pairTolerance: .02}], targets: {}};
     const rp = L.autoTune(pair, defs, {style: "mitered", amplitude: 1.5, maxAmplitude: 3, gap: .3});
     L.applyPlan(pair, rp.plan);
