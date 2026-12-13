@@ -2809,10 +2809,12 @@ globalThis.WaffleSchChannels = (() => {
     }
     return owner.size ? items.map(i => owner.get(i.id)).filter(Boolean) : [];
   }
-  // Whether Repeat as channels on these objects manages an existing channel group, so its menu entry and
-  // Properties button can say "Manage channel group…".
+  // The owner entry of the one channel group all these owners belong to, else null (none, or several groups).
+  const soleOwner = owners => owners.length && owners.every(o => o.group === owners[0].group) ? owners[0] : null;
+  // Whether Repeat as channels on these objects manages an existing channel group (opens its card), so its
+  // menu entry and Properties button can say "Manage channel group…".
   function managesGroup(doc, defs, ids) {
-    return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && ownersOf(doc, collectSelection(doc, defs, ids).items).length > 0;
+    return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && !!soleOwner(ownersOf(doc, collectSelection(doc, defs, ids).items));
   }
   // The menu label of Repeat as channels on these objects: the Edit menu here and the canvas menu (context-menu.js).
   function repeatLabel(doc, defs, ids, {frame = false} = {}) {
@@ -2958,14 +2960,13 @@ globalThis.WaffleSchChannels = (() => {
       return;
     }
     // A selection inside one channel group opens that group's card instead.
-    const owners = ownersOf(doc, initialCollect.items);
+    const owners = ownersOf(doc, initialCollect.items), owner = soleOwner(owners);
+    if (owner) {
+      openGroupPopover(owner.group.id, owner.channel.id);
+      return;
+    }
     if (owners.length) {
-      const distinctGroups = new Set(owners.map(o => o.group.id));
-      if (distinctGroups.size === 1) {
-        openGroupPopover(owners[0].group.id, owners[0].channel.id);
-      } else {
-        HOST.info("Selection overlaps an existing channel group. Click its channel pill to manage or unlink it.");
-      }
+      HOST.info("Selection overlaps an existing channel group. Click its channel pill to manage or unlink it.");
       return;
     }
     const autoAttach = initialCollect.attachedIds.length > 0 && !initialCollect.items.some(i => i.kind === "wire");
@@ -3250,7 +3251,7 @@ globalThis.WaffleSchChannels = (() => {
     const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
     const offChg = host.on?.("change", info => { onChange(info); syncMenuLabel(); });
     const offRep = host.on?.("replace", () => { groupBaselines.clear(); onDocChange(); syncMenuLabel(); });
-    const offSel = host.on?.("selection", syncMenuLabel);
+    host.on?.("selection", syncMenuLabel);
     onDocChange();
     syncMenuLabel();
 
@@ -3386,7 +3387,7 @@ globalThis.WaffleSchChannels = (() => {
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("contextmenu", onCtx, true);
       unbindEvents = () => {
-        offDoc?.(); offChg?.(); offRep?.(); offSel?.();
+        offDoc?.(); offChg?.(); offRep?.();
         window.removeEventListener("pointerdown", onDown, true);
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", onUp, true);

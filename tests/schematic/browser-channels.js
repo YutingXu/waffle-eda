@@ -409,6 +409,20 @@ async function browserChannels(browser) {
         WaffleNavHost.select([free.id], free.id);
       });
       assert.equal(await editLabel(), "Repeat as Channels…", "the Edit menu repeats objects of no group");
+      // Members of two groups: Repeat opens no card (it says the selection overlaps a group), so no entry offers to manage one.
+      const two = await spage.evaluate(() => {
+        const H = WaffleNavHost, C = WaffleSchChannels, p = H.project(), d = H.doc(), defs = H.defs();
+        const owned = new Set(d.channelGroups.flatMap(g => g.channels.flatMap(c => [c.frameId, ...Object.values(c.members || {})])));
+        const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
+        H.edit(() => { C.applyPlan(p, d, C.buildPlan(p, d, defs, [free.id], {count: 2, wrapFrames: true})); }, "Second group");
+        const [g1, g2] = d.channelGroups, list = [Object.values(g1.channels[0].members)[0], Object.values(g2.channels[0].members)[0]];
+        H.select(list, list[0]);
+        return d.channelGroups.length;
+      });
+      assert.equal(two, 2);
+      assert.equal(await editLabel(), "Repeat as Channels…", "members of two groups: the Edit menu does not offer to manage one");
+      await spage.locator("#inspector button", {hasText: "Repeat as channels…"}).waitFor();
+      assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 0, "nor does Properties");
       assert.deepEqual(serrors, [], "no page errors: " + serrors.join("; "));
     } finally {
       await small.close();
