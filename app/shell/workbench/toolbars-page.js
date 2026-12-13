@@ -49,7 +49,7 @@ globalThis.WaffleToolbarsPage = (() => {
   const clone = x => JSON.parse(JSON.stringify(x));
   const kinds = () => [["schematic", t("toolbars.kind_schematic")], ["pcb", t("toolbars.kind_pcb")], ["drawing", t("toolbars.kind_drawing")]];
   let kind = (D.body.dataset.kind && kinds().some(([k]) => k === D.body.dataset.kind)) ? D.body.dataset.kind : "schematic";
-  let activeTab = "active", statusSide = "left", switchTabFn = null;
+  let activeTab = "active", statusSide = "left", switchTabFn = null, iconsLoaded = false;
   // Expanded groups, by the item's face id: a move or an edit above keeps the same group expanded.
   const open = new Set();
 
@@ -314,7 +314,8 @@ globalThis.WaffleToolbarsPage = (() => {
     }
     const offs = [B().PREF, B().FACES].map(key => G.WafflePrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
     draw();
-    B().loadIcons?.().then(() => { if (card.isConnected) draw(); });
+    // The palette's icons load once; a page drawn after that already has them.
+    if (!iconsLoaded) B().loadIcons?.().then(() => { iconsLoaded = true; if (card.isConnected) draw(); });
     return () => { for (const off of offs) off?.(); };
   }
   return Object.freeze({render, selectTab});
