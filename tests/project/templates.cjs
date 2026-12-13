@@ -34,8 +34,12 @@ const run = async () => {
   const ts = tuned.documents.find(d => d.kind === "schematic"), tp = tuned.documents.find(d => d.kind === "pcb");
   assert.deepEqual([ts.grid, ts.visibleGrid, ts.visibleGridStyle, ts.electricalGrid, ts.electricalGridOn, ts.hopOvers, ts.sheet, tp.grid],
     [2.54, 5.08, "dots", 2.032, false, true, {size: "A3", orientation: "portrait", titleBlock: "iso"}, .5]);
+  // A sheet added with the same live preferences (Add schematic sheet) gets the same settings.
   const keys = ["grid", "visibleGrid", "visibleGridStyle", "electricalGrid", "electricalGridOn", "hopOvers", "sheet"], pick = d => keys.map(k => d[k]);
-  assert.deepEqual(pick(ts), pick(WafflePrefs.sheetDefaults(A.sheet("schematic", "S"), tunedPrefs)), "a template sheet and an added sheet take the same settings");
+  WafflePrefs.set(tunedPrefs);
+  const added = WafflePrefs.sheetDefaults(A.sheet("schematic", "S"));
+  WafflePrefs.reset();
+  assert.deepEqual(pick(ts), pick(added), "a template sheet and an added sheet take the same settings");
   A.validate(JSON.parse(JSON.stringify(tuned)));
 
   // ---- Rigid-flex: the bend meets the IPC-2223 minimum for its flex build-up (bug 5: 1.5 < 1.95 mm).
@@ -61,6 +65,9 @@ const run = async () => {
 
   // Every card, including the three fab presets, matches the geometry of the actual project.
   require("../../app/packages/fab-outputs/fab-presets-start.js");
+  // The fab preset boards start from the same base, preferences included.
+  const jlc = await T.build("jlcpcb-2l", {name: "J", prefs: tunedPrefs});
+  assert.deepEqual([...pick(jlc.documents.find(d => d.kind === "schematic")), jlc.documents.find(d => d.kind === "pcb").grid], [...pick(ts), .5], "fab preset boards take the new-sheet preferences");
   for (const t of T.list()) {
     const p = built[t.id] || await T.build(t.id), pcb = p.documents.find(d => d.kind === "pcb"), st = pcb.stackup;
     const flexStacks = new Set(st?.substacks?.filter(s => s.flex).map(s => s.id));

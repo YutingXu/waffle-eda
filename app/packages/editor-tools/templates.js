@@ -5,6 +5,7 @@
 //   WaffleTemplates.build(id, {name, prefs, starter}) -> Promise<project>
 //   WaffleTemplates.register(spec)          -> adds a template (extensions and contributions)
 //   WaffleTemplates.preview(id)             -> Promise<declared thumbnail geometry, or null>
+//   WaffleTemplates.base(ctx)               -> {project, sch, pcb}: the starting project a build() extends
 //
 // A template is plain data plus a build(ctx) function that returns an ordinary Waffle project,
 // so a contribution is one register() call. build() runs after the modules it lists in `needs`
@@ -172,5 +173,5 @@ globalThis.WaffleTemplates = (() => {
     return project;
   }
   async function preview(id) { return TEMPLATES.find(t => t.id === id)?.thumbnail ?? null; }
-  return Object.freeze({list, build, register, preview});
+  return Object.freeze({list, build, register, preview, base});
 })();
