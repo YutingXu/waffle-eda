@@ -104,6 +104,24 @@ test("re-route budgets count work, not time: moves and the drop are the same on 
   assert.equal(withSlowClock(50, run), fast);
 });
 
+test("a dragged part's copper moves as copies of its own features: same shapes, owners and nets", () => {
+  const board = {kind:"pcb", items:[{id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}}], outline:[[-10, -10], [10, -10], [10, 10], [-10, 10]]};
+  const W = R.world(board, defs, {revision:"shift"});
+  const own = [];
+  for (let o = 0; o < W.owners.length; o++) if (W.owners[o].id === "U1") for (let f = W.owners[o].first; f < W.owners[o].first + W.owners[o].count; f++) own.push(f);
+  const s = D.dragSession(board, defs, ["U1"], {revision:"shift"});
+  try {
+    s.move([.3, .2]);
+    const moved = Array.from({length:W.n - W.nPersist}, (_, i) => W.nPersist + i);
+    assert.equal(moved.length, own.length, "one copy per feature (the two rect pads were " + own.length + " polygons)");
+    moved.forEach((f, i) => {
+      const g = own[i];
+      assert.deepEqual([W.kind[f], W.own[f], W.net[f], W.lo[f], W.hi[f], W.r[f], W.plen[f]], [W.kind[g], W.own[g], W.net[g], W.lo[g], W.hi[g], W.r[g], W.plen[g]]);
+      assert.ok(Math.abs(W.ax[f] - W.ax[g] - .3) < 1e-9 && Math.abs(W.ay[f] - W.ay[g] - .2) < 1e-9, "moved by the offset");
+    });
+  } finally { s.cancel(); }
+});
+
 test("re-route keeps the layer, width and corner style, and clears other copper", () => {
   const board = {kind:"pcb", items:[
     {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
