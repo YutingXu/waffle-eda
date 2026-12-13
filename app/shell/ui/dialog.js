@@ -116,8 +116,13 @@ globalThis.WaffleUI = (() => {
     return d;
   }
 
-  function dialog({title, body = [], actions = [{label:"Close", primary:true}], className = "", label,
-    onClose, sheet = false, order = "platform", doc: targetDoc = doc} = {}) {
+  // A run gets the dialog and an AbortSignal. A run that returns a promise holds the dialog busy until it settles:
+  // the actions that have a run are held (inert) and the action row is aria-busy, while the actions without one
+  // (Cancel, Close) and Escape stay live. Any close aborts the signal and resolves as that close would; a run that
+  // ignores the signal finishes unobserved. `value` is what `done` resolves for an action (its label by default).
+  // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
+  function dialog({title, body = [], actions = [{label:"Close", primary:true}], status, initialFocus, className = "", label,
+    onClose, sheet = false, scope = "app", order = "platform", doc: targetDoc = doc} = {}) {
     const d = targetDoc.createElement("dialog");
     d.className = ("work-dialog shell-dialog " + className).trim();
     if (label) d.setAttribute("aria-label", label);
@@ -125,26 +130,49 @@ globalThis.WaffleUI = (() => {
     heading.textContent = title || "";
     const footer = targetDoc.createElement("div");
     footer.className = "work-actions";
-    let result = null, running = false, initialFocus;
+    if (status) {
+      status.classList.add("ui-dialog-status");
+      if (!status.hasAttribute("role")) status.setAttribute("role", "status");
+      footer.append(status);
+    }
+    let result = null, running = null;
     for (const action of actions) {
       const b = button(targetDoc.createElement("button"), action.variant || (action.primary ? "primary" : "secondary"), action.size);
       b.textContent = action.label;
       if (action.title) b.title = action.title;
       if (action.primary) b.classList.add("is-primary");
       if (action.default != null) b.dataset.uiDefault = String(action.default);
-      if (action.focus) initialFocus = b;
+      if (action.disabled) b.disabled = true;
+      if (action.focus) initialFocus ??= b;
+      const value = action.value === undefined ? action.label : action.value;
       b.addEventListener("click", async () => {
-        if (running || !d.open) return;
-        running = true;
+        if (!d.open) return;
+        if (!action.run) { result = value; d.close(); return; }
+        // The one guard against a second run: a held action is inert, but a script can still click it.
+        if (running) return;
+        const run = running = new AbortController();
+        let outcome;
         try {
-          if ((action.run && await action.run(d) === false) || !d.open) return;
-          result = action.label;
-          d.close();
-        } finally { running = false; }
+          outcome = action.run(d, run.signal);
+          if (typeof outcome?.then === "function") {
+            const held = actions.filter(a => a.run && !a.button.inert).map(a => a.button);
+            for (const n of held) n.inert = true;
+            footer.setAttribute("aria-busy", "true");
+            try { outcome = await outcome; } finally {
+              for (const n of held) n.inert = false;
+              footer.removeAttribute("aria-busy");
+              if (d.open && !d.contains(targetDoc.activeElement)) b.focus({preventScroll:true});
+            }
+          }
+        } finally { if (running === run) running = null; }
+        if (outcome === false || !d.open) return;
+        result = value;
+        d.close();
       });
       footer.append(b);
       action.button = b;
     }
+    const offProject = scope === "project" && G.WaffleNavHost?.on?.("replace", detail => { if (!detail?.sameProject && d.open) d.close(); });
     const sections = body.filter(Boolean);
     d.append(heading, ...sections, footer);
     let settle;
@@ -153,6 +181,8 @@ globalThis.WaffleUI = (() => {
       settle = () => {
         if (settled) return;
         settled = true;
+        running?.abort();
+        if (offProject) offProject();
         resolve(result);
         onClose?.(result);
       };
@@ -162,6 +192,10 @@ globalThis.WaffleUI = (() => {
         if (event.newState === "closed") queueMicrotask(() => { if (!d.open) settle(); });
       });
     });
+    if (typeof initialFocus === "function") initialFocus = initialFocus(d);
+    // The native open focuses a body start point and scrolls it into view, so a tall dialog does not scroll to
+    // its first control first. An action is focused after opening: the action row is sticky and already in view.
+    if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
     openDialog(d, {title:heading, body:sections, actions:footer, sheet, order, onClose:settle});
     const active = targetDoc.activeElement;
     if (!available(initialFocus) && footer.contains(active)) {
@@ -307,7 +341,9 @@ globalThis.WaffleUI = (() => {
       const onOver = event => {
         const status = event.target.closest?.(".ui-dialog-actions .ui-dialog-status");
         if (!status || status.contains(event.relatedTarget)) return;
-        if (status.scrollWidth > status.clientWidth) status.dataset.tooltip = status.textContent;
+        // A WaffleUIKit.statusLine clips its text child, not itself.
+        const text = status.querySelector(".ui-status-text") || status;
+        if (text.scrollWidth > text.clientWidth) status.dataset.tooltip = text.textContent;
         else delete status.dataset.tooltip;
       };
       // A menu has one active item. While focus is in a menu (a key opened it, or arrows moved in it), a mouse
@@ -366,21 +402,11 @@ globalThis.WaffleUI = (() => {
 
   function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false, doc: targetDoc = doc} = {}) {
     if (!targetDoc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
-    return new Promise(resolve => {
-      let ok = false;
-      const p = targetDoc.createElement("p"); p.textContent = String(message);
-      const d = dialog({
-        title,
-        doc: targetDoc,
-        body: [p],
-        actions: [
-          {label: cancelLabel, run: () => { ok = false; }},
-          {label: confirmLabel, variant: danger ? "danger" : "primary", primary: !danger, run: () => { ok = true; }},
-        ],
-        onClose: () => resolve(ok),
-      });
-      if (!d) resolve(true);
-    });
+    const p = targetDoc.createElement("p"); p.textContent = String(message);
+    return dialog({title, doc: targetDoc, body: [p], actions: [
+      {label: cancelLabel, value: false},
+      {label: confirmLabel, variant: danger ? "danger" : "primary", primary: !danger, value: true},
+    ]}).done.then(ok => ok === true);
   }
 
   return {adoptDialog, adoptActions, orderActions, button, nativeButton, dialog, confirm, openDialog, setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
