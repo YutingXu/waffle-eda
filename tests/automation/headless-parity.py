@@ -147,18 +147,27 @@ class Inventory(unittest.TestCase):
     def test_each_engine_module_is_registered_once(self):
         # MODULES.setdefault keeps the first entry for a name and silently drops a second one with the
         # dependencies it lists (#218 via_fence, #239 propose_planes lost ipc2152 and fell back to IPC-2221).
+        # Every way an entry reaches the table counts: board_runner's dict, MODULES[name] = ...,
+        # MODULES.setdefault / update, loops over a dict that call setdefault, and the MODULES dict of a
+        # Butter adapter, which butter_commands.module_plan merges with setdefault.
         import ast
         where = {}
+
+        def names(node):
+            return node.keys if isinstance(node, ast.Dict) else [node]
+
         for f in sorted((ROOT / "mcp").glob("*.py")):
             tree = ast.parse(f.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 keys = []
-                if f.name == "board_runner.py" and isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) \
-                        and any(isinstance(t, ast.Name) and t.id == "MODULES" for t in node.targets):
+                is_table = lambda n: isinstance(n, ast.Name) and n.id == "MODULES"
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) and any(map(is_table, node.targets)):
                     keys = node.value.keys
-                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setdefault" \
-                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "MODULES" and node.args:
-                    keys = node.args[:1]
+                elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    keys = [t.slice for t in targets if isinstance(t, ast.Subscript) and is_table(t.value)]
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and is_table(node.func.value) and node.args:
+                    keys = node.args[:1] if node.func.attr == "setdefault" else names(node.args[0]) if node.func.attr == "update" else []
                 elif isinstance(node, ast.For) and isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Attribute) \
                         and isinstance(node.iter.func.value, ast.Dict) and "MODULES.setdefault" in ast.unparse(node.body):
                     keys = node.iter.func.value.keys

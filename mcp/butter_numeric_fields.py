@@ -1,8 +1,6 @@
 """Load the table model only for a numeric command addressed to a table cell."""
 
-from board_runner import APP, _app
-
-MODULES = {"table-data": _app("kernel/records/table-data", "source-file", optional=True)}
+from board_runner import APP
 
 
 def invoke(_workspace, _command, args, _mode, run):
