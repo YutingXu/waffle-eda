@@ -7,8 +7,9 @@
 // dropped and answered {stale:true}. A query's best route is posted as soon as it is found
 // ({partial:true}), then the full result with the alternatives. A search is bounded by its budget;
 // the page terminates and restarts the worker when a newer query waits too long.
-// The board's fields beside its items and the definitions come only when the board's revision changed
-// (board: null and defs: [] otherwise); they are kept on arrival, since a waiting message can be dropped.
+// The board's fields beside its items come only when the board's revision changed (board: null
+// otherwise), and each definition once per revision (defs lists only those not sent yet); both are
+// kept on arrival, since a waiting message can be dropped.
 // In:  {type:"suggest", id, board, items, defs:[...], defIds, query, options}   Out: {type:"result", id, result, partial?} | {type:"error", id, message}
 globalThis.WaffleRouteSuggestWorker = (() => {
   let loaded = false;

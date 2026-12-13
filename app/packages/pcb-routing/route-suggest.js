@@ -67,7 +67,7 @@ globalThis.WaffleRouteSuggest = (() => {
     };
     const w = make();
     if (!w) { S.workerState = "broken"; return null; }
-    S.worker = w; S.workerState = "starting"; S.sentDefs = new Map(); S.sentStamp = null;
+    S.worker = w; S.workerState = "starting";
     w.onmessage = e => { if (S.worker === w) onWorker(e.data || {}); };
     w.onerror = e => {
       e.preventDefault?.(); if (S.worker !== w) return;
@@ -81,7 +81,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function stopWorker(preserveRequest = false) {
     const worker = S.worker; S.worker = null;
     if (worker && !preserveRequest) finishTrace("cancelled");
-    clearTimeout(S.idleStop); S.pendingSince = 0; S.sentDefs = new Map(); S.sentStamp = null;
+    clearTimeout(S.idleStop); S.pendingSince = 0; S.sentStamp = null; // the next post sends the board and definitions again
     if (S.workerState !== "broken") S.workerState = "none";
     try { worker?.terminate(); } catch { /* gone */ }
   }

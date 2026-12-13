@@ -222,7 +222,7 @@ globalThis.WaffleBars = (() => {
   // null once it has loaded.
   function loadIcons() {
     if (table) return null;
-    return tableLoad ??= G.WaffleLazy.need("WafflePalette").then(P => P.actionIcons()).then(icons => icons, () => ({}))
+    return tableLoad ??= G.WaffleLazy.need("WafflePalette").then(P => P.actionIcons()).catch(() => ({}))
       .then(icons => { table = icons; pairIcons(); });
   }
   function needIcons(ids) {

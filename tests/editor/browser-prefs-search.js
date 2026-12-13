@@ -100,28 +100,40 @@ module.exports = async function prefsSearch(browser) {
     assert.equal(await page.evaluate(async () => { await WaffleBars.loadIcons(); return WaffleBars.loadIcons(); }), null, "the bar reports its icons loaded");
     await page.evaluate(() => WafflePrefs.close());
 
-    // A page registered, and a section added to a parent page, while Preferences is open are found at once;
-    // disposing them takes them out of the next keystroke.
+    // A page built afresh puts its sections after its own rows and before its footer.
     await page.evaluate(() => WafflePrefs.open("general"));
     await search.fill("");
-    const added = await page.evaluate(() => {
-      const late = WafflePrefs.registerPage({id: "late-385", title: "Late", order: 99, render(c) {
-        const row = document.createElement("div"); row.dataset.search = "zz late row"; c.append(row);
-      }});
-      const child = WafflePrefs.registerPage({id: "extension-dev", title: "Probe Section", order: 5.5, render(c) {
-        const row = document.createElement("div"); row.dataset.search = "zz child row"; c.append(row);
-      }});
-      globalThis.__added = {late, child};
-      return true;
+    const order = await page.evaluate(() => [...document.querySelector(".prf-page-body").children]
+      .map(n => n.classList.contains("prf-content-head") ? "head" : n.dataset.prfSection ? "section" : n.classList.contains("prf-page-footer") ? "footer" : "rows")
+      .filter((kind, i, all) => kind !== all[i - 1]).join(","));
+    assert.equal(order, "head,rows,section,footer", "General's Clipboard and History sections sit before its footer");
+
+    // A page registered, and a section added to a parent page, while Preferences is open are found at once;
+    // a section cleans up with each body it is discarded with, and when it is disposed while shown.
+    await page.evaluate(() => {
+      __prefsWork.sections = 0;
+      globalThis.__added = {
+        late: WafflePrefs.registerPage({id: "late-385", title: "Late", order: 99, render(c) {
+          const row = document.createElement("div"); row.dataset.search = "zz late row"; c.append(row);
+        }}),
+        child: WafflePrefs.registerPage({id: "extension-dev", title: "Probe Section", order: 5.5, render(c) {
+          __prefsWork.sections++;
+          const row = document.createElement("div"); row.dataset.search = "zz child row"; c.append(row);
+          return () => { __prefsWork.sections--; };
+        }})};
     });
-    assert.ok(added);
-    await search.fill("zz late");
+    for (const q of ["zz l", "zz la", "zz late"]) await search.fill(q);
     assert.equal((await state()).shown, "late-385");
+    assert.equal(await page.evaluate(() => __prefsWork.sections), 0, "a section in the bodies a keystroke discards cleans up");
     await search.fill("zz child");
     s = await state();
     assert.equal(s.shown, "extensions", "a section is found on its parent page");
     assert.ok(s.rows.includes("zz child row"), "and its row shows: " + s.rows);
-    await page.evaluate(() => { __added.late.dispose(); __added.child.dispose(); });
+    assert.equal(await page.evaluate(() => __prefsWork.sections), 1);
+    // Disposed while shown, the section leaves at the next refresh (here extend's).
+    await page.evaluate(() => { __added.child.dispose(); WafflePrefs.extend("probe-385", {render() {}, collect: () => null, restore: () => []}); });
+    assert.equal(await page.evaluate(() => __prefsWork.sections), 0, "a section removed by a refresh cleans up");
+    await page.evaluate(() => __added.late.dispose());
     await search.fill("zz late");
     assert.equal((await state()).empty, "No preferences match “zz late”.", "a disposed page is not listed");
     await search.fill("zz child");

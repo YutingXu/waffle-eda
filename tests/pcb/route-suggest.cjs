@@ -264,30 +264,35 @@ test("a hover posts the board's drawing once per revision and never its 3D bodie
       RS.install();
       await hover(h, posts); await hover(h, posts);
       const again = RS.current();
+      // A restarted worker (idle stop, error, a newer query waiting too long) has no board yet.
+      RS.stopWorker(); await hover(h, posts);
+      const restarted = RS.current();
       h.edit(() => {}); await hover(h, posts);
       // A board and a definition sent with a message that is dropped for a newer one before it runs still
       // reach the worker: here a board outline that leaves no room for the route.
       const replies = [], used = [], engine = scope.WaffleRouteSuggestEngine;
       scope.postMessage = reply => replies.push(structuredClone(reply));
       scope.WaffleRouteSuggestEngine = {...engine, suggest: (b, defs, ...rest) => { used.push([...defs.keys()]); return engine.suggest(b, defs, ...rest); }};
-      const [first, , last] = posts, q = RS._state.query, built = RS._build(q);
+      const last = posts.at(-1), q = RS._state.query, built = RS._build(q);
       scope.onmessage({data: structuredClone({...last, id: 901, board: {...built.board, outline: [[0, 0], [1, 0], [1, 1], [0, 1]]}, defs: [{id: "def-901", name: "Dropped"}], defIds: ["def-901"]})});
       scope.onmessage({data: structuredClone({...last, id: 902, board: null, defs: [], defIds: ["def-901"]})});
       const end = Date.now() + 20000;
       while (!replies.some(r => r.id === 902 && !r.partial) && Date.now() < end) await sleep(10);
-      return {posts, first, again, d, defs, replies, used};
+      return {posts, again, restarted, d, defs, replies, used};
     } finally { RS.probe(null); RS.stopWorker(); RS._state.installed = false; delete globalThis.WaffleNavHost; }
   }
   try {
     const small = await hovers(4000), large = await hovers(400000);
     for (const run of [small, large]) {
-      const [first, second, edited] = run.posts;
+      const [first, second, restarted, edited] = run.posts;
       assert.ok(first.board?.pcbDrawing, "the first hover carries the board's drawing");
       assert.ok(!("bodyModels" in first.board), "and not its 3D bodies, which the worker does not read");
       assert.equal(second.board, null, "a second hover on the same revision posts only its copper window");
       assert.deepEqual(second.defs, []);
       assert.ok(edited.board?.pcbDrawing, "an edit sends the board again");
       assert.ok(legal(run.d, run.defs, run.again, "SIG"), "the worker routes the second hover with the board it kept");
+      assert.ok(restarted.board?.pcbDrawing, "a restarted worker is sent the board again");
+      assert.ok(legal(run.d, run.defs, run.restarted, "SIG"), "and routes with it");
       assert.deepEqual(run.replies.find(r => r.id === 901), {type: "result", id: 901, stale: true});
       assert.equal(run.replies.find(r => r.id === 902 && !r.partial)?.result?.ok, false, "the newest query runs with the board of the dropped one");
       assert.deepEqual(run.used, [["def-901"]], "and with the definition the dropped one carried");

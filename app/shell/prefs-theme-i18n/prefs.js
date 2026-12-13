@@ -8,6 +8,7 @@
 //   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."
 //   WafflePrefs.exportJSON() / importJSON(text)   WafflePrefs.reset(keys?)
 //   WafflePrefs.registerPage({id, title, order, keywords, render(container, api)})
+//     render may return a cleanup, run when its body is discarded; a search renders into a detached one
 //   WafflePrefs.open(pageId?)               WafflePrefs.openStartPage()
 //
 // Storage: one versioned object in localStorage ("atrium.prefs"):
@@ -641,16 +642,15 @@ globalThis.WafflePrefs = (() => {
     }
     ui.controls?.enhance(container);
   }
-  // A render may return a cleanup, run when its body is discarded.
   const cleanups = new WeakMap();
   function mount(part, into) {
-    try { const stop = part.render(into, api); if (typeof stop === "function") cleanups.set(into, stop); }
+    try { cleanups.set(into, part.render(into, api)); }
     catch (e) { into.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
   }
   function discard(body) {
     if (body) for (const node of [body, ...body.querySelectorAll(":scope > [data-prf-section]")]) {
       const stop = cleanups.get(node); cleanups.delete(node);
-      try { stop?.(); } catch (e) { globalThis.console?.warn?.(e); }
+      try { if (typeof stop === "function") stop(); } catch (e) { globalThis.console?.warn?.(e); }
     }
   }
   function refreshSections(body, page, prepare = true) {
