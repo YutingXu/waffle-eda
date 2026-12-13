@@ -61,6 +61,26 @@ async function testToolLiveDesign(browser) {
       assert.equal(await page.evaluate(id => WaffleToolSurface.list().includes(id), id), false, id + " closes");
     }
 
+    // 1b. Closing Component Classes after filtering its members removes every editor listener it
+    //     added and disposes the filter's query field (#376: onClose threw before its teardown).
+    await page.evaluate(() => {
+      const H = WaffleNavHost, on = H.on, live = window.__ccListeners = new Set();
+      window.__ccOn = on;
+      H.on = (type, fn, opts) => { const off = on.call(H, type, fn, opts), entry = {type}; live.add(entry); return () => { live.delete(entry); return off(); }; };
+    });
+    await openTool("component-classes", "component-classes");
+    const added = await page.evaluate(() => { WaffleNavHost.on = window.__ccOn; return window.__ccListeners.size; });
+    assert.ok(added > 0, "Component Classes listens to the editor while open");
+    const members = surface("component-classes").getByRole("searchbox", {name: "Filter class members"});
+    await members.click();
+    await members.pressSequentially("R");
+    await page.waitForFunction(() => document.querySelector('[aria-label="Filter class members"]')?.dataset.queryFilter === "true");
+    await page.evaluate(() => { window.__ccSearch = document.querySelector('[aria-label="Filter class members"]'); });
+    await closeTool("component-classes");
+    assert.deepEqual(await page.evaluate(() => ({listeners: window.__ccListeners.size, queryField: window.__ccSearch.dataset.queryFilter ?? null})),
+      {listeners: 0, queryField: null}, "closing Component Classes tears down its listeners and query field");
+    assert.deepEqual(errors, [], "Component Classes closes without page errors");
+
     // 2. ECO: a design edit made while the tool is open makes the change list stale. Validate and
     //    Execute are held until a re-compare, so the old list cannot be written to the board.
     await page.evaluate(() => {
