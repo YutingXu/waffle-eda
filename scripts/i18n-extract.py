@@ -83,6 +83,8 @@ SOURCES = [
     # menus/i18n pass (2026-11-19): object context menus; status messages first so they land in "status".
     ("app/shell/workbench/context-menu.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/context-menu.js", "menu", "literals"),
+    # The Edit and canvas menu label of Repeat as channels when the selection has a group (channels.js repeatLabel).
+    ("app/packages/schematic-authoring/channels.js", "menu", r'managesGroup\(doc, defs, ids\) \? ' + STR),
     # menus/i18n pass: HDI via setup, update check, extension developer mode (compat.js uses define() only).
     ("app/packages/pcb-stackup/hdi.js", "hdi", "literals"),
     ("app/packages/pcb-stackup/hdi.js", "status", r'\binfo\?\.\(\s*' + STR + r'\s*\)'),

@@ -2270,27 +2270,10 @@ globalThis.WaffleSchChannels = (() => {
     if (!d || d.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
     ensureRenderer();
     picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
-    markPicker();
-    HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
-    HOST.redrawOverlay?.();
-  }
-  function markPicker() {
     const pane = activePane();
     if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
-  }
-  // A refresh of the same project (a workspace window's mirror after every edit, a History branch switch,
-  // Save As reopening its folder) keeps the picker on its sheet, as it keeps Lasso and Annotate (#381).
-  // The editor resets its tools (resetTools, which calls cancel()) in the same task right after each
-  // replace, so the followed picker stays through that one reset.
-  let followed = null;
-  function followPicker() {
-    if (!picker) return;
-    if (picker.docId !== HOST.currentId()) { stopPicker(false); return; }
-    markPicker();
-    updatePickerHits();
+    HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
-    followed = picker;
-    queueMicrotask(() => { followed = null; });
   }
 
   // ------------------------------------------------------------------ floating cards
@@ -2831,6 +2814,10 @@ globalThis.WaffleSchChannels = (() => {
   function managesGroup(doc, defs, ids) {
     return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && ownersOf(doc, collectSelection(doc, defs, ids).items).length > 0;
   }
+  // The menu label of Repeat as channels on these objects: the Edit menu here and the canvas menu (context-menu.js).
+  function repeatLabel(doc, defs, ids, {frame = false} = {}) {
+    return managesGroup(doc, defs, ids) ? "Manage Channel Group…" : frame ? "Repeat Frame as Channels…" : "Repeat as Channels…";
+  }
 
   // A longer prefix would crowd the channel labels on the canvas.
   const MAX_PREFIX = 12;
@@ -3230,8 +3217,8 @@ globalThis.WaffleSchChannels = (() => {
     }
 
     if (unbindEvents) return;
-    const onDocChange = replaced => {
-      if (replaced?.sameProject) followPicker(); else if (picker) stopPicker(false);
+    const onDocChange = () => {
+      if (picker) stopPicker(false);
       if (session) closeSession();
       closeGroupPopover();
       hoveredPillKey = null;
@@ -3250,18 +3237,22 @@ globalThis.WaffleSchChannels = (() => {
       }
       if (groupPopover?.groupId) openGroupPopover(groupPopover.groupId, groupPopover.channelId);
     };
-    const offDoc = host.on?.("document", onDocChange);
-    const offChg = host.on?.("change", onChange);
-    const offRep = host.on?.("replace", replaced => { groupBaselines.clear(); onDocChange(replaced); });
-    onDocChange();
     // The Edit menu entry says what it does to the selection, as the canvas menu and Properties do.
-    const offMenu = G.WaffleWorkbench?.onOpen?.(menu => {
-      const entry = menu?.dataset?.menu === "edit" && menu.querySelector('[data-action="sch-repeat-channels"]');
-      if (!entry) return;
-      const label = managesGroup(host.doc?.(), host.defs?.(), host.selection?.()) ? "Manage Channel Group…" : "Repeat as Channels…";
-      const text = G.WaffleI18n?.text?.(label, "menu") ?? label, node = [...entry.childNodes].find(n => n.nodeType === 3);
-      if (node) node.nodeValue = text; else entry.prepend(text);
-    });
+    let labelQueued = false;
+    const syncMenuLabel = () => {
+      if (labelQueued) return;
+      labelQueued = true;
+      queueMicrotask(() => {
+        labelQueued = false;
+        G.WaffleNavCommon?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
+      });
+    };
+    const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
+    const offChg = host.on?.("change", info => { onChange(info); syncMenuLabel(); });
+    const offRep = host.on?.("replace", () => { groupBaselines.clear(); onDocChange(); syncMenuLabel(); });
+    const offSel = host.on?.("selection", syncMenuLabel);
+    onDocChange();
+    syncMenuLabel();
 
     if (typeof window !== "undefined") {
       const pillAt = (pane, e) => {
@@ -3395,7 +3386,7 @@ globalThis.WaffleSchChannels = (() => {
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("contextmenu", onCtx, true);
       unbindEvents = () => {
-        offDoc?.(); offChg?.(); offRep?.(); offMenu?.();
+        offDoc?.(); offChg?.(); offRep?.(); offSel?.();
         window.removeEventListener("pointerdown", onDown, true);
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", onUp, true);
@@ -3406,8 +3397,7 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   function cancel() {
-    if (picker && picker !== followed) stopPicker(false);
-    followed = null;
+    if (picker) stopPicker(false);
     if (session) closeSession();
     closeGroupPopover();
     stopExplosion();
@@ -3446,6 +3436,7 @@ globalThis.WaffleSchChannels = (() => {
     hiddenIds,
     openGroupPopover,
     managesGroup,
+    repeatLabel,
     guardDelete,
     inspectItem,
     open: openDialog,
