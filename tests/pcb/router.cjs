@@ -1464,6 +1464,20 @@ test("grid routing reads the board outline per row, not per cell", () => {
   assert.ok(reads <= 81 * 2 * V, "outline reads " + reads);
 });
 
+test("gridSearch: one A* for the grid router and Route Suggestions, costs from P", () => {
+  const nx = 6, ny = 1, N = nx * ny, L = 2, pitch = .5, blocked = new Uint8Array(N * L);
+  const P = (viaOK, turn = [0, 0, 0, 0, 0]) => ({layerMul:new Float64Array(L).fill(1), dirPref:new Int8Array(L), dir:0, near:0, turn, ortho:false, epsilon:1, viaOK, viaCost:() => 3});
+  const G = {nx, ny, N, L, pitch, x0:0, y0:0, blocked, near:null};
+  const straight = R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0]}, Infinity);
+  assert.deepEqual(straight.states, [0, 1, 2, 3, 4, 5]);
+  assert.equal(straight.cost, 2.5);
+  blocked[3] = 1;   // layer 0, cell 3
+  assert.equal(R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}, Infinity).states, null, "no layer change without viaOK");
+  const hop = R.core.gridSearch(G, P(() => true), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}, Infinity);
+  assert.deepEqual(hop.states.map(s => [s % N, Math.floor(s / N)]), [[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [4, 1], [5, 1]]);
+  assert.equal(hop.cost, 2.5 + 3);
+});
+
 test("addVia checks Bottom layer clearance (span 0..127)", () => {
   const board = {kind:"pcb", items:[
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},

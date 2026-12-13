@@ -3323,6 +3323,87 @@ globalThis.WaffleRouter = (() => {
     return {push, pop};
   }
 
+  // Sets mask cells of grid {x0, y0, x1, y1, pitch, nx, ny} to `value` where ctx's copper centre (half width plus
+  // `extra`) on layer li would break a clearance, inflated by the cell half diagonal so a free cell is free all over.
+  // With nearCells, cells up to that many cells further that are still 0 become 2 (spacing for the suggestion costs).
+  function stampCells(W, ctx, li, target, grid, extra, mask, value, nearCells = 0) {
+    const {x0, y0, x1, y1, pitch, nx, ny} = grid, slack = pitch * Math.SQRT1_2;
+    const m = candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + ctx.reach + extra + pitch, li, li, target);
+    // required() may query the world again (rules.physical), which refills W.qb.
+    const list = W.qb.slice(0, m);
+    for (const f of list) {
+      const req = required(ctx, f); if (req < 0) continue;
+      const lim = req + extra + slack, reach = lim + nearCells * pitch;
+      const cx0 = Math.max(0, Math.floor((W.x0[f] - reach - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + reach - x0) / pitch));
+      const cy0 = Math.max(0, Math.floor((W.y0[f] - reach - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((W.y1[f] + reach - y0) / pitch));
+      for (let y = cy0; y <= cy1; y++) {
+        const py = y0 + y * pitch, row = y * nx;
+        for (let x = cx0; x <= cx1; x++) {
+          const k = row + x; if (mask[k] === value) continue;
+          const px = x0 + x * pitch, d = fdist(W, f, px, py, px, py);
+          if (d < lim) mask[k] = value;
+          else if (nearCells && d < reach && mask[k] === 0) mask[k] = 2;
+        }
+      }
+    }
+  }
+  // Weighted A* (Hart, Nilsson and Raphael 1968; weight epsilon after Pohl 1970) over the (cell, layer) states of a
+  // raster G {nx, ny, N, L, pitch, x0, y0, blocked, near}; the grid router and Route Suggestions differ only in P.
+  // P: layerMul and dirPref per layer, dir (cost against the preferred direction), near (per mm next to copper),
+  // turn[t] (cost of a turn of t x 45 degrees; Infinity forbids it), ortho, epsilon, exitAxis/exit and
+  // fanCentre/fan (start preferences), viaOK(l, k, cell) and viaCost(l, k) (null viaOK: no layer changes).
+  const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];
+  let bufS = 0, gBuf = null, parBuf = null, closedBuf = null, dirBuf = null;
+  function gridSearch(G, P, starts, goals, deadline) {
+    const {nx, ny, N, L, pitch, blocked, near} = G, S = N * L;
+    if (S > bufS) { bufS = S; gBuf = new Float64Array(S); parBuf = new Int32Array(S); closedBuf = new Uint8Array(S); dirBuf = new Int8Array(S); }
+    gBuf.fill(Infinity, 0, S); parBuf.fill(-1, 0, S); closedBuf.fill(0, 0, S); dirBuf.fill(-1, 0, S);
+    const g = gBuf, parent = parBuf, closed = closedBuf, inDir = dirBuf;
+    const goalCell = goals.cell, goalLayer = new Uint8Array(L); for (const l of goals.layers) goalLayer[l] = 1;
+    const gx = goalCell % nx, gy = (goalCell - gx) / nx, ortho = P.ortho, eps = P.epsilon;
+    const h = c => { const x = c % nx, y = (c - x) / nx, dx = Math.abs(x - gx), dy = Math.abs(y - gy); return pitch * (ortho ? dx + dy : Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)) * eps; };
+    const {push, pop} = routeHeap(4096);
+    for (const l of starts.layers) { const s0 = l * N + starts.cell; g[s0] = 0; push(h(starts.cell), s0); }
+    const layerMul = P.layerMul, dirPref = P.dirPref, wDir = P.dir, wNear = P.near * pitch, turnCost = P.turn;
+    const exitAxis = P.exitAxis, wExit = P.exit, fanCentre = P.fanCentre, wFan = P.fan;
+    const sx = starts.cell % nx, sy = (starts.cell - sx) / nx;
+    const sdx = fanCentre ? sx * pitch + G.x0 - fanCentre[0] : 0, sdy = fanCentre ? sy * pitch + G.y0 - fanCentre[1] : 0, sR = Math.hypot(sdx, sdy);
+    let goal = -1, expanded = 0;
+    for (let st = pop(); st >= 0; st = pop()) {
+      if (closed[st]) continue; closed[st] = 1;
+      const l = (st / N) | 0, cell = st - l * N;
+      if (cell === goalCell && goalLayer[l]) { goal = st; break; }
+      if ((++expanded & 1023) === 0 && now() > deadline) break;
+      const cx = cell % nx, cy = (cell - cx) / nx, pd = inDir[st], gs = g[st], mul = layerMul[l], pref = dirPref[l];
+      for (let d = 0; d < 8; d++) {
+        if (ortho && (d & 1)) continue;
+        const x = cx + DX[d], y = cy + DY[d]; if (x < 0 || y < 0 || x >= nx || y >= ny) continue;
+        const nc = y * nx + x, ns = l * N + nc;
+        if (blocked[ns] || closed[ns]) continue;
+        if ((d & 1) && blocked[l * N + cy * nx + x] && blocked[l * N + y * nx + cx]) continue;
+        let turn = 0;
+        if (pd >= 0 && pd < 8 && pd !== d) { const a = Math.abs(pd - d); turn = turnCost[a > 4 ? 8 - a : a]; }
+        let step = pitch * ((d & 1) ? Math.SQRT2 : 1) * mul;
+        if (pref) { const along = pref === 1 ? (d === 0 || d === 4) : (d === 2 || d === 6); if (!along) step *= 1 + ((d & 1) ? wDir * 0.5 : wDir); }
+        let cost = gs + step + turn + (near && near[ns] ? wNear : 0);
+        if (exitAxis && cell === starts.cell) { const ax = DX[d] * exitAxis[0] + DY[d] * exitAxis[1]; if (Math.abs(ax) < 0.9 * Math.hypot(DX[d], DY[d])) cost += wExit; }
+        if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; inDir[ns] = d; push(cost + h(nc), ns); }
+      }
+      if (P.viaOK) for (let k = 0; k < L; k++) {
+        if (k === l) continue;
+        const ns = k * N + cell; if (blocked[ns] || closed[ns]) continue;
+        if (!P.viaOK(l, k, cell)) continue;
+        let cost = gs + P.viaCost(l, k);
+        if (fanCentre && wFan && sR > 1e-6) { const vx = cx * pitch + G.x0 - fanCentre[0], vy = cy * pitch + G.y0 - fanCentre[1]; if (Math.hypot(vx, vy) < sR) cost += wFan; }
+        if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; inDir[ns] = 8; push(cost + h(cell), ns); }
+      }
+    }
+    if (goal < 0) return {states:null, expanded};
+    const states = []; for (let s = goal; s >= 0; s = parent[s]) states.push(s);
+    states.reverse();
+    return {states, cost:g[goal], expanded};
+  }
+
   // Rasterizes only copper layers actually spanned by at least one (a, b) via span, stamping
   // directly into a shared mask (when all spans match) or per-layer masks (for HDI / blind vias).
   function rasterViaLayers(W, rules, opts) {
@@ -3330,7 +3411,6 @@ globalThis.WaffleRouter = (() => {
     const x0 = opts.box ? opts.box[0] : opts.x0, y0 = opts.box ? opts.box[1] : opts.y0;
     const x1 = opts.box ? opts.box[2] : opts.x1, y1 = opts.box ? opts.box[3] : opts.y1;
     const pitch = opts.pitch, nx = opts.nx ?? (Math.ceil((x1 - x0) / pitch) + 1), ny = opts.ny ?? (Math.ceil((y1 - y0) / pitch) + 1), N = nx * ny;
-    const slack = opts.slack ?? pitch * Math.SQRT1_2;
     const net = opts.net || "", netId = opts.netId ?? (W.netIds.has(net) ? W.netIds.get(net) : net ? 1e9 : NONET);
     const via = opts.via || rules.via(net, opts.viaStyle);
     const base = baseCorner(opts.corner || "45"), margin = opts.margin || 0;
@@ -3361,24 +3441,6 @@ globalThis.WaffleRouter = (() => {
       spans.set(a * 128 + b, {sp, parts, keys:touched});
       spans.set(b * 128 + a, {sp, parts, keys:touched});
     }
-    const stampInto = (c, li, mask) => {
-      const m = candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + c.reach, li, li, "via");
-      const list = Array.from(W.qb.subarray(0, m));
-      for (const f of list) {
-        const req = required(c, f); if (req < 0) continue;
-        const lim = req + slack;
-        const cx0 = Math.max(0, Math.floor((W.x0[f] - lim - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + lim - x0) / pitch));
-        const cy0 = Math.max(0, Math.floor((W.y0[f] - lim - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((W.y1[f] + lim - y0) / pitch));
-        for (let y = cy0; y <= cy1; y++) {
-          const py = y0 + y * pitch, row = y * nx;
-          for (let x = cx0; x <= cx1; x++) {
-            const k = row + x;
-            if (mask[k] === blockedVal) continue;
-            if (fdist(W, f, x0 + x * pitch, py, x0 + x * pitch, py) < lim) mask[k] = blockedVal;
-          }
-        }
-      }
-    };
     const useShared = !opts.perLayer && !opts.extraOnly && allSameSpan;
     const shared = useShared ? new Uint8Array(N).fill(invert ? 1 : 0) : null;
     const extra = [];
@@ -3389,7 +3451,7 @@ globalThis.WaffleRouter = (() => {
         vc.subject.kind = "via"; vc.subject.ck = "via"; vc.subject.diameter = entry.r * 2;
         if (vc.partner) { vc.partner.kind = "via"; vc.partner.ck = "via"; vc.partner.diameter = entry.r * 2; }
       }
-      stampInto(vc, entry.li, mask);
+      stampCells(W, vc, entry.li, "via", {x0, y0, x1, y1, pitch, nx, ny}, 0, mask, blockedVal);
       entry.mask = mask;
       if (!routedSet.has(entry.name)) extra.push({li:entry.li, layer:entry.name, r:entry.r, mask, ...(invert ? {free:mask} : {})});
     }
@@ -3447,25 +3509,9 @@ globalThis.WaffleRouter = (() => {
     let pitch = finite(o.pitch) ? o.pitch : Math.min(0.5, Math.max(0.05, (width + maxClr) / 4));
     while (((x1 - x0) / pitch) * ((y1 - y0) / pitch) * L > (o.maxCells || 1.2e6)) pitch *= 1.25;
     const nx = Math.ceil((x1 - x0) / pitch) + 1, ny = Math.ceil((y1 - y0) / pitch) + 1, N = nx * ny;
-    const blocked = new Uint8Array(N * L), slack = pitch * Math.SQRT1_2;
+    const blocked = new Uint8Array(N * L);
     const cellX = i => x0 + (i % nx) * pitch, cellY = i => y0 + Math.floor(i / nx) * pitch;
-    function raster(c, li, extra, mask, off) {
-      const m = candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + c.reach + extra, li, li);
-      const list = Array.from(W.qb.subarray(0, m));
-      for (const f of list) {
-        const req = required(c, f); if (req < 0) continue;
-        const inf = req + extra + slack - c.hw;
-        const cx0 = Math.max(0, Math.floor((W.x0[f] - inf - c.hw - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + inf + c.hw - x0) / pitch));
-        const cy0 = Math.max(0, Math.floor((W.y0[f] - inf - c.hw - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((W.y1[f] + inf + c.hw - y0) / pitch));
-        const lim = req + extra + slack;
-        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
-          const k = off + y * nx + x; if (mask[k]) continue;
-          const px = x0 + x * pitch, py = y0 + y * pitch;
-          if (fdist(W, f, px, py, px, py) < lim) mask[k] = 1;
-        }
-      }
-    }
-    for (let l = 0; l < L; l++) raster(ctxs[l], layerIndex(layers[l]), 0, blocked, l * N);
+    for (let l = 0; l < L; l++) stampCells(W, ctxs[l], layerIndex(layers[l]), "track", {x0, y0, x1, y1, pitch, nx, ny}, 0, blocked.subarray(l * N, (l + 1) * N), 1);
     const off = offArea(W, o.corridor, x0, y0, pitch, nx, ny);
     if (off) for (let k = 0; k < N; k++) if (off[k]) for (let l = 0; l < L; l++) blocked[l * N + k] = 1;
     let viaGrid = null;
@@ -3484,7 +3530,7 @@ globalThis.WaffleRouter = (() => {
     }
     if (L > 1 && anyViaLegal) {
       viaGrid = rasterViaLayers(W, rules, {
-        layers, x0, y0, x1, y1, nx, ny, pitch, slack, net, netId, via, corner:o.corner, hints, legalTransition,
+        layers, x0, y0, x1, y1, nx, ny, pitch, net, netId, via, corner:o.corner, hints, legalTransition,
         noViaAt:o.viaInPad ? null : [o.from, o.to],
         noViaRadius:gridViaDia + Math.max(...ctxs.map(c => c.clr[NONET + NET0]))
       });
@@ -3500,41 +3546,12 @@ globalThis.WaffleRouter = (() => {
     // Terminals sit on our own copper, possibly inside a conservative inflation.
     const free = (cell, l) => { blocked[l * N + cell] = 0; };
     for (const l of startLs) free(sCell, l); for (const l of goalLayers) free(gCell, l);
-    const S = N * L, g = new Float64Array(S).fill(Infinity), parent = new Int32Array(S).fill(-1), closed = new Uint8Array(S);
-    const dirsX = [1, 1, 0, -1, -1, -1, 0, 1], dirsY = [0, 1, 1, 1, 0, -1, -1, -1];
-    const ortho = baseCorner(o.corner || "45") === "90";
-    const gx = gCell % nx, gy = Math.floor(gCell / nx);
-    const h = cell => { const dx = Math.abs(cell % nx - gx), dy = Math.abs(Math.floor(cell / nx) - gy); return pitch * (ortho ? dx + dy : Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)); };
-    const {push, pop} = routeHeap();
-    for (const l of startLs) { const s0 = l * N + sCell; g[s0] = 0; push(h(sCell), s0); }
-    const viaCost = finite(o.viaCost) ? o.viaCost : 3 + 4 * via.diameter, turn = pitch * 0.4;
-    let goal = -1, expanded = 0;
-    const deadline = now() + (o.budgetMs || 250) * 4;
-    for (let st = pop(); st >= 0; st = pop()) {
-      if (closed[st]) continue; closed[st] = 1;
-      const l = Math.floor(st / N), cell = st - l * N;
-      if (cell === gCell && goalLayers.includes(l)) { goal = st; break; }
-      if ((++expanded & 1023) === 0 && now() > deadline) break;
-      const cx = cell % nx, cy = (cell - cx) / nx, pst = parent[st];
-      let pdir = -1;
-      if (pst >= 0) { const pc = pst % N; if (Math.floor(pst / N) === l) { const ddx = cx - pc % nx, ddy = cy - Math.floor(pc / nx); for (let d = 0; d < 8; d++) if (dirsX[d] === Math.sign(ddx) && dirsY[d] === Math.sign(ddy)) pdir = d; } }
-      for (let d = 0; d < 8; d++) {
-        if (ortho && d % 2) continue;
-        const x = cx + dirsX[d], y = cy + dirsY[d]; if (x < 0 || y < 0 || x >= nx || y >= ny) continue;
-        const nc = y * nx + x, ns = l * N + nc; if (blocked[ns] || closed[ns]) continue;
-        if (d % 2 && (blocked[l * N + cy * nx + x] && blocked[l * N + y * nx + cx])) continue;
-        const cost = g[st] + pitch * (d % 2 ? Math.SQRT2 : 1) + (pdir >= 0 && pdir !== d ? turn : 0);
-        if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; push(cost + h(nc), ns); }
-      }
-      if (anyViaLegal && viaGrid && (!viaGrid.shared || !viaGrid.shared[cell])) for (let k = 0; k < L; k++) {
-        if (k === l || !legalTransition[l][k]) continue; const ns = k * N + cell; if (blocked[ns] || closed[ns]) continue;
-        if (!viaGrid.shared && viaGrid.isBlocked(l, k, cell)) continue;
-        const cost = g[st] + viaCost;
-        if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; push(cost + h(cell), ns); }
-      }
-    }
-    if (goal < 0) return {ok:false, status:"no path", expanded};
-    const states = []; for (let s = goal; s >= 0; s = parent[s]) states.push(s); states.reverse();
+    const turn = pitch * 0.4, viaCost = finite(o.viaCost) ? o.viaCost : 3 + 4 * via.diameter;
+    const P = {layerMul:new Float64Array(L).fill(1), dirPref:new Int8Array(L), dir:0, near:0, turn:[0, turn, turn, turn, turn], ortho:baseCorner(o.corner || "45") === "90", epsilon:1,
+      viaOK:anyViaLegal && viaGrid ? (l, k, cell) => legalTransition[l][k] && (viaGrid.shared ? !viaGrid.shared[cell] : !viaGrid.isBlocked(l, k, cell)) : null, viaCost:() => viaCost};
+    const res = gridSearch({nx, ny, N, L, pitch, x0, y0, blocked, near:null}, P, {cell:sCell, layers:startLs}, {cell:gCell, layers:goalLayers}, now() + (o.budgetMs || 250) * 4);
+    if (!res.states) return {ok:false, status:"no path", expanded:res.expanded};
+    const states = res.states, expanded = res.expanded;
     const legs = [], vias = [];
     let cur = null;
     for (let si = 0; si < states.length; si++) {
@@ -4561,7 +4578,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {routeHeap, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
