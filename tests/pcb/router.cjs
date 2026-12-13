@@ -1447,6 +1447,16 @@ test("budgets count work, not time: walkaround, push and the grid router route t
   assert.equal(slow, fast);
 });
 
+test("gridSearch keeps the heading in its state, so it finds the path with the fewest paid turns", () => {
+  // 5 x 5 cells, the centre blocked, corner to corner, 0.4 per turn. The shortest ways round are 2 + 3 * sqrt(2)
+  // long; down, three diagonals and right turns twice, the way the first parent to reach a cell sets up turns three times.
+  const blocked = new Uint8Array(25); blocked[12] = 1;
+  const P = {layerMul:new Float64Array([1]), dirPref:new Int8Array(1), dir:0, near:0, turn:[0, .4, .4, .4, .4], ortho:false, epsilon:1, viaOK:null, viaCost:() => Infinity};
+  const r = R.core.gridSearch({nx:5, ny:5, N:25, L:1, pitch:1, x0:0, y0:0, blocked, near:null}, P, {cell:0, layers:[0]}, {cell:24, layers:[0]});
+  assert.ok(Math.abs(r.cost - (2 + 3 * Math.SQRT2 + .8)) < 1e-9, "cost " + r.cost + " (three turns: " + (2 + 3 * Math.SQRT2 + 1.2).toFixed(4) + ")");
+  assert.deepEqual(r.states, [0, 5, 11, 17, 23, 24]);
+});
+
 test("offArea marks exactly the grid points insideArea rejects, edges and vertices on grid points included", () => {
   const star = Array.from({length:14}, (_, i) => [5 + (i % 2 ? 2 : 4.5) * Math.cos(Math.PI * i / 7), 5 + (i % 2 ? 2 : 4.5) * Math.sin(Math.PI * i / 7)]);
   const rings = [

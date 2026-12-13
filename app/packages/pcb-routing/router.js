@@ -3361,60 +3361,64 @@ globalThis.WaffleRouter = (() => {
       }
     }
   }
-  // Weighted A* (Hart, Nilsson and Raphael 1968; weight epsilon after Pohl 1970) over the (cell, layer) states of a
+  // Weighted A* (Hart, Nilsson and Raphael 1968; weight epsilon after Pohl 1970) over the (cell, layer, heading) states of a
   // raster G {nx, ny, N, L, pitch, x0, y0, blocked, near}; the grid router and Route Suggestions differ only in P.
-  // It has no budget: it closes each (cell, layer) state at most once, and its callers cap the cells.
+  // It has no budget: it closes each state at most once, and its callers cap the cells.
   // P: layerMul and dirPref per layer, dir (cost against the preferred direction), near (per mm next to copper),
   // turn[t] (cost of a turn of t x 45 degrees; Infinity forbids it), ortho, epsilon, exitAxis/exit and
   // fanCentre/fan (start preferences), viaOK(l, k, cell) and viaCost(l, k) (null viaOK: no layer changes).
   const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];
-  let bufS = 0, gBuf = null, parBuf = null, closedBuf = null, dirBuf = null;
+  // A search state is (cell, layer, heading): the heading it was entered by, 0-7, or 8 at a start or after a via.
+  // The turn cost depends on it, so it is part of the state (a turn-penalised shortest path on the direction-
+  // expanded graph; S. Winter, "Modeling costs of turns in route planning", GeoInformatica 6(4), 2002).
+  const HEADINGS = 9;
+  let bufS = 0, gBuf = null, parBuf = null, closedBuf = null;
   function gridSearch(G, P, starts, goals) {
-    const {nx, ny, N, L, pitch, blocked, near} = G, S = N * L;
-    if (S > bufS) { bufS = S; gBuf = new Float64Array(S); parBuf = new Int32Array(S); closedBuf = new Uint8Array(S); dirBuf = new Int8Array(S); }
-    gBuf.fill(Infinity, 0, S); parBuf.fill(-1, 0, S); closedBuf.fill(0, 0, S); dirBuf.fill(-1, 0, S);
-    const g = gBuf, parent = parBuf, closed = closedBuf, inDir = dirBuf;
+    const {nx, ny, N, L, pitch, blocked, near} = G, S = N * L * HEADINGS;
+    if (S > bufS) { bufS = S; gBuf = new Float64Array(S); parBuf = new Int32Array(S); closedBuf = new Uint8Array(S); }
+    gBuf.fill(Infinity, 0, S); parBuf.fill(-1, 0, S); closedBuf.fill(0, 0, S);
+    const g = gBuf, parent = parBuf, closed = closedBuf;
     const goalCell = goals.cell, goalLayer = new Uint8Array(L); for (const l of goals.layers) goalLayer[l] = 1;
     const gx = goalCell % nx, gy = (goalCell - gx) / nx, ortho = P.ortho, eps = P.epsilon;
     const h = c => { const x = c % nx, y = (c - x) / nx, dx = Math.abs(x - gx), dy = Math.abs(y - gy); return pitch * (ortho ? dx + dy : Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)) * eps; };
     const {push, pop} = routeHeap(4096);
-    for (const l of starts.layers) { const s0 = l * N + starts.cell; g[s0] = 0; push(h(starts.cell), s0); }
+    for (const l of starts.layers) { const s0 = (l * N + starts.cell) * HEADINGS + 8; g[s0] = 0; push(h(starts.cell), s0); }
     const layerMul = P.layerMul, dirPref = P.dirPref, wDir = P.dir, wNear = P.near * pitch, turnCost = P.turn;
     const exitAxis = P.exitAxis, wExit = P.exit, fanCentre = P.fanCentre, wFan = P.fan;
     const sx = starts.cell % nx, sy = (starts.cell - sx) / nx;
     const sdx = fanCentre ? sx * pitch + G.x0 - fanCentre[0] : 0, sdy = fanCentre ? sy * pitch + G.y0 - fanCentre[1] : 0, sR = Math.hypot(sdx, sdy);
     let goal = -1, expanded = 0;
-    for (let st = pop(); st >= 0; st = pop()) {
-      if (closed[st]) continue; closed[st] = 1;
-      const l = (st / N) | 0, cell = st - l * N;
-      if (cell === goalCell && goalLayer[l]) { goal = st; break; }
+    for (let sd = pop(); sd >= 0; sd = pop()) {
+      if (closed[sd]) continue; closed[sd] = 1;
+      const st = (sd / HEADINGS) | 0, pd = sd - st * HEADINGS, l = (st / N) | 0, cell = st - l * N;
+      if (cell === goalCell && goalLayer[l]) { goal = sd; break; }
       expanded++;
-      const cx = cell % nx, cy = (cell - cx) / nx, pd = inDir[st], gs = g[st], mul = layerMul[l], pref = dirPref[l];
+      const cx = cell % nx, cy = (cell - cx) / nx, gs = g[sd], mul = layerMul[l], pref = dirPref[l];
       for (let d = 0; d < 8; d++) {
         if (ortho && (d & 1)) continue;
         const x = cx + DX[d], y = cy + DY[d]; if (x < 0 || y < 0 || x >= nx || y >= ny) continue;
-        const nc = y * nx + x, ns = l * N + nc;
-        if (blocked[ns] || closed[ns]) continue;
+        const nc = y * nx + x, ns = l * N + nc, nsd = ns * HEADINGS + d;
+        if (blocked[ns] || closed[nsd]) continue;
         if ((d & 1) && blocked[l * N + cy * nx + x] && blocked[l * N + y * nx + cx]) continue;
         let turn = 0;
-        if (pd >= 0 && pd < 8 && pd !== d) { const a = Math.abs(pd - d); turn = turnCost[a > 4 ? 8 - a : a]; }
+        if (pd < 8 && pd !== d) { const a = Math.abs(pd - d); turn = turnCost[a > 4 ? 8 - a : a]; }
         let step = pitch * ((d & 1) ? Math.SQRT2 : 1) * mul;
         if (pref) { const along = pref === 1 ? (d === 0 || d === 4) : (d === 2 || d === 6); if (!along) step *= 1 + ((d & 1) ? wDir * 0.5 : wDir); }
         let cost = gs + step + turn + (near && near[ns] ? wNear : 0);
         if (exitAxis && cell === starts.cell) { const ax = DX[d] * exitAxis[0] + DY[d] * exitAxis[1]; if (Math.abs(ax) < 0.9 * Math.hypot(DX[d], DY[d])) cost += wExit; }
-        if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; inDir[ns] = d; push(cost + h(nc), ns); }
+        if (cost < g[nsd]) { g[nsd] = cost; parent[nsd] = sd; push(cost + h(nc), nsd); }
       }
       if (P.viaOK) for (let k = 0; k < L; k++) {
         if (k === l) continue;
-        const ns = k * N + cell; if (blocked[ns] || closed[ns]) continue;
+        const ns = k * N + cell, nsd = ns * HEADINGS + 8; if (blocked[ns] || closed[nsd]) continue;
         if (!P.viaOK(l, k, cell)) continue;
         let cost = gs + P.viaCost(l, k);
         if (fanCentre && wFan && sR > 1e-6) { const vx = cx * pitch + G.x0 - fanCentre[0], vy = cy * pitch + G.y0 - fanCentre[1]; if (Math.hypot(vx, vy) < sR) cost += wFan; }
-        if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; inDir[ns] = 8; push(cost + h(cell), ns); }
+        if (cost < g[nsd]) { g[nsd] = cost; parent[nsd] = sd; push(cost + h(cell), nsd); }
       }
     }
     if (goal < 0) return {states:null, expanded};
-    const states = []; for (let s = goal; s >= 0; s = parent[s]) states.push(s);
+    const states = []; for (let s = goal; s >= 0; s = parent[s]) states.push((s / HEADINGS) | 0);
     states.reverse();
     return {states, cost:g[goal], expanded};
   }
