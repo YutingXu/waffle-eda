@@ -64,6 +64,29 @@ test("walls: the ghost changes layer around Top copper and the alternatives diff
   const kinds = new Set(r.alternatives.map(a => a.kind)); assert.ok(kinds.size === r.alternatives.length, "no duplicates");
 });
 
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("suggestion budgets count work, not time: the alternatives are the same on a slow clock", () => {
+  const {d, defs} = board({wall: true});
+  const run = () => JSON.stringify(E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top"}).alternatives.map(a => [a.kind, a.legs, a.vias]));
+  const fast = run();
+  assert.ok(JSON.parse(fast).length > 1);
+  assert.equal(withSlowClock(50, run), fast);
+});
+
+test("a suggestion that runs out of work keeps the first alternative only", () => {
+  const {d, defs} = board({wall: true});
+  const count = budgetMs => E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", budgetMs}).alternatives.length;
+  assert.ok(count(undefined) > 1);
+  assert.equal(count(0), 1);
+});
+
 test("router: unplated holes and board edges block Bottom too", () => {
   const {d, defs} = board({layer: "Bottom", items: [{id: "h", kind: "pad", x: 20, y: 15, w: 1, h: 1, drill: 1, plated: false, layer: "Multi"}]});
   const W = R.world(d, defs), rules = R.core.rulesFor(d);

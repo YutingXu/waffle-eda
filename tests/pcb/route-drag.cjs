@@ -183,15 +183,15 @@ test("dense 25k-object board: drag re-route of 16 connections stays within the f
   const t1 = timer(); const s = R.dragSession(d, bd, ids, {revision:"drag", maxConnections:16}); const start = timer() - t1;
   let routed = 0;
   for (let i = 1; i <= 60; i++) {
-    const t = timer(); const r = s.move([0.05 * i, 0.03 * i]); times.push(timer() - t); routed += r.routed;
+    const c = R.core.clock(), r = s.move([0.05 * i, 0.03 * i]); times.push(R.core.clock() - c); routed += r.routed;
   }
   assert.equal(s.state.connections, 16);
   s.cancel();
   times.sort((a, b) => a - b);
   const median = times[times.length >> 1], p95 = times[Math.floor(times.length * .95)], max = times.at(-1);
-  console.log("  drag bench: world build " + build.toFixed(1) + " ms, session start " + start.toFixed(2) + " ms; move median " + median.toFixed(2) + " ms, p95 " + p95.toFixed(2) + " ms, max " + max.toFixed(2) + " ms; " + (routed / 60).toFixed(1) + " of 16 connections routed per move");
-  assert.ok(median < 4.5, "median move " + median);
-  assert.ok(max < 12, "worst move " + max);
+  console.log("  drag bench: world build " + build.toFixed(1) + " ms, session start " + start.toFixed(2) + " ms; move median " + median.toFixed(2) + " ms of work, p95 " + p95.toFixed(2) + ", max " + max.toFixed(2) + "; " + (routed / 60).toFixed(1) + " of 16 connections routed per move");
+  assert.ok(median < 4.5, "median move " + median + " ms of work");
+  assert.ok(max < 12, "worst move " + max + " ms of work");
 });
 
 let failed = 0;

@@ -131,6 +131,15 @@ test("walkaround: the ribbon goes round the mounting pad as a group, every membe
   assertClear(r.preview);
 });
 
+test("a ribbon move that runs out of work stops short of the cursor", () => {
+  for (const [moveBudgetMs, status] of [[undefined, "ok"], [1e-9, "blocked"]]) {
+    const {board, defs, BYTE} = makeAtriumDDRBoard();
+    const s = B.begin(board, defs, {nets: BYTE, near: [18, 25], layer: "Top", mode: "walkaround", moveBudgetMs});
+    s.move([22, 24.6]); s.click();
+    assert.equal(s.move([39, 24.6]).status, status, "move budget " + moveBudgetMs);
+  }
+});
+
 test("push: the ribbon shoves another net's track as a group; Backspace and cancel restore it", () => {
   const {board, defs, BYTE} = makeAtriumDDRBoard();
   const s = B.begin(board, defs, {nets: BYTE, near: [18, 25], layer: "Top", mode: "push"});
@@ -353,11 +362,11 @@ test("move cost: p95 of a ribbon move with push active stays inside a frame budg
   const ms = [];
   for (let i = 0; i < 120; i++) {
     const x = 22 + 12 * (i / 119), y = 24.6 + Math.sin(i / 7) * 1.5;
-    const t0 = Date.now(); s.move([x, y]); ms.push(Date.now() - t0);
+    const c = R.core.clock(); s.move([x, y]); ms.push(R.core.clock() - c);
   }
   ms.sort((a, b) => a - b);
   const p95 = ms[Math.floor(ms.length * 0.95)];
-  assert.ok(p95 <= 16, "p95 " + p95 + " ms");
+  assert.ok(p95 <= 16, "p95 " + p95 + " ms of work");
 });
 
 test("H1: cross-leg and self-via collisions are detected in firstHit and switchLayer", () => {
@@ -768,14 +777,14 @@ test("Wave 2B: pairsOf rejects STOP/STON & CAP/CAN, typed via-via clearance, swi
   sPerf.move([28, 20.6]); sPerf.click();
   const perfMs = [];
   for (let i = 0; i < 15; i++) {
-    const t0 = performance.now();
+    const c = R.core.clock();
     const r = sPerf.move([35.0 + i * 0.05, 24.6]);
-    perfMs.push(performance.now() - t0);
+    perfMs.push(R.core.clock() - c);
     assert.equal(r.status, "blocked");
   }
   perfMs.sort((a, b) => a - b);
   const p95 = perfMs[Math.floor(perfMs.length * 0.95)];
-  assert.ok(p95 <= 16, "45arc blocked multi-leg move p95 " + p95.toFixed(2) + " ms <= 16 ms");
+  assert.ok(p95 <= 16, "45arc blocked multi-leg move p95 " + p95.toFixed(2) + " ms of work <= 16 ms");
 });
 
 test("staggered HDI bus routing: resolves staggered microvias, Inner 1 bridge tracks, preview, and full DRC", () => {

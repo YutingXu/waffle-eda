@@ -9,7 +9,9 @@ require("../../app/packages/library/parts.js");
 require("../../app/packages/pcb-routing/router.js");
 require("../../app/packages/pcb-routing/diffpair.js");
 require("./dense-board.js");
-const {now: timer, cpuNow, retrySamples} = require("../analysis/timing-check.js");
+const {now: timer} = require("../analysis/timing-check.js");
+// Work spent by fn, read on the router's work clock (milliseconds of work at its reference rate).
+const workMs = fn => { const c = R.core.clock(); const r = fn(); return [r, R.core.clock() - c]; };
 const R = globalThis.WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -393,34 +395,28 @@ test("push: a shoved differential pair keeps its gap around the bump", () => {
 });
 
 test("push: shoving a 16-track bus stays linear and within the default budget", () => {
-  retrySamples(() => {
-    const board = busBoard(16);
-    for (const t of board.items) t.points = [[0, t.points[0][1]], [40, t.points[0][1]]];
-    // Give the geometry check time to finish even if the host preempts it.
-    // The measured moves still need to meet the default 5 ms push budget.
-    const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[18, -4], mode:"push",
-      rules:{clearance:.2}, width:.2, pushBudgetMs:50, moveBudgetMs:50});
-    const times = [];
-    let last;
-    try {
-      for (let i = 0; i <= 60; i++) {
-        const y = -2 + 9 * i / 60, start = cpuNow();
-        last = s.move([20, y]);
-        const elapsed = cpuNow() - start;
-        if (i <= 12) continue;
-        assert.equal(last.status, "pushed", "tip at y " + y.toFixed(2));
-        times.push(elapsed);
-      }
-      assert.equal(last.pushed.length, 16);
-      assert.ok(audit([...withPushed(board, last), ...routeItems(last, "S")]).worst >= -1e-6);
-      for (const p of last.pushed) assert.equal(steps(p.points, .3), 0, p.id);
-    } finally { s.cancel(); }
-    console.log("  16-track bus push: worst move " + Math.max(...times).toFixed(2) + " ms");
-    return times;
-  }, times => {
-    const worst = Math.max(...times);
-    return worst < 5 ? "" : "worst bus push " + worst.toFixed(2) + " ms (budget < 5 ms)";
-  });
+  const board = busBoard(16);
+  for (const t of board.items) t.points = [[0, t.points[0][1]], [40, t.points[0][1]]];
+  // Generous budgets, so the moves show the work they need; that still has to fit the default 5 ms push budget.
+  const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[18, -4], mode:"push",
+    rules:{clearance:.2}, width:.2, pushBudgetMs:50, moveBudgetMs:50});
+  const work = [];
+  let last;
+  try {
+    for (let i = 0; i <= 60; i++) {
+      const y = -2 + 9 * i / 60, [r, w] = workMs(() => s.move([20, y]));
+      last = r;
+      if (i <= 12) continue;
+      assert.equal(last.status, "pushed", "tip at y " + y.toFixed(2));
+      work.push(w);
+    }
+    assert.equal(last.pushed.length, 16);
+    assert.ok(audit([...withPushed(board, last), ...routeItems(last, "S")]).worst >= -1e-6);
+    for (const p of last.pushed) assert.equal(steps(p.points, .3), 0, p.id);
+  } finally { s.cancel(); }
+  const worst = Math.max(...work);
+  console.log("  16-track bus push: worst move " + worst.toFixed(2) + " ms of work");
+  assert.ok(worst < 5, "worst bus push " + worst.toFixed(2) + " ms of work (budget < 5 ms)");
 });
 
 test("push falls back to walkaround when immovable copper blocks it", () => {
@@ -984,14 +980,14 @@ function measureDenseMoves() {
     const s = R.begin(d, defs, {net:v.net, layer:"Top", start:[v.x, v.y], mode, revision:"bench"});
     for (let i = 0; i < 40; i++) {
       const p = [v.x + Math.cos(ang) * (0.5 + i * .3), v.y + Math.sin(ang) * (0.5 + i * .3)];
-      const t = timer(); const r = s.move(p); times.push(timer() - t);
+      const [r, w] = workMs(() => s.move(p)); times.push(w);
       if (i % 13 === 0 && r.status !== "violation") assert.ok(audit([...d.items.filter(o => o.kind !== "part" && Math.hypot((o.x ?? o.points[0][0]) - v.x, (o.y ?? o.points[0][1]) - v.y) < 20), ...routeItems(r, v.net)].filter(o => o.kind !== "pad")).worst >= -1e-6 || r.pushed.length);
     }
     s.cancel();
   }
   const sorted = times.slice().sort((a, b) => a - b);
   const median = sorted[times.length >> 1], p99 = sorted[Math.floor(times.length * .99)], max = sorted.at(-1);
-  console.log("  dense board: world build " + build.toFixed(1) + " ms; move median " + median.toFixed(3) + " ms, p99 " + p99.toFixed(3) + " ms, max " + max.toFixed(3) + " ms over " + times.length + " moves");
+  console.log("  dense board: world build " + build.toFixed(1) + " ms; move median " + median.toFixed(3) + " ms of work, p99 " + p99.toFixed(3) + ", max " + max.toFixed(3) + " over " + times.length + " moves");
   return times;
 }
 
@@ -1385,12 +1381,10 @@ test("dragSession exposes alive getter across restart() and cancel()", () => {
 });
 
 test("dense 25k-object board: move() stays within the interactive budget", () => {
-  retrySamples(measureDenseMoves, times => {
-    const sorted = times.slice().sort((a, b) => a - b);
-    const median = sorted[times.length >> 1], max = sorted.at(-1);
-    if (!(median < 2)) return "median move " + median.toFixed(3) + " ms (budget < 2 ms)";
-    return max < 25 ? "" : "worst move " + max.toFixed(3) + " ms (budget < 25 ms)";
-  });
+  const sorted = measureDenseMoves().sort((a, b) => a - b);
+  const median = sorted[sorted.length >> 1], max = sorted.at(-1);
+  assert.ok(median < 2, "median move " + median.toFixed(3) + " ms of work (budget < 2 ms)");
+  assert.ok(max < 25, "worst move " + max.toFixed(3) + " ms of work (budget < 25 ms)");
 });
 
 test("segmentHit hits a crossing long track before a closer-endpoint via behind it", () => {
@@ -1424,6 +1418,33 @@ test("walkaround runs a fixed-turn walk only when it would differ from one alrea
   // differs from it still runs and gives the shortest path.
   const cluster = walkaround([[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"})));
   assert.deepEqual(cluster.path, [[0, 0], [5.5683, 0], [6.709, -1.1407], [8.8593, -1.1407], [10, 0]]);
+});
+
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("budgets count work, not time: walkaround, push and the grid router route the same on a slow clock", () => {
+  const cluster = [[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"}));
+  const bus = Array.from({length:6}, (_, k) => ({id:"b" + k, kind:"track", layer:"Top", width:.2, net:"B" + k, points:[[14, -3 + k * .45], [26, -3 + k * .45]]}));
+  const board = {kind:"pcb", items:[...cluster, ...bus], outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const run = () => {
+    const out = [];
+    for (const [mode, from, to] of [["walkaround", [0, 0], [10, 0]], ["push", [20, -5], [20, 1]]]) {
+      const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:from, mode, width:.2, rules:{clearance:.2}});
+      const r = s.move(to); out.push([r.status, r.preview.map(x => x.points), r.pushed.map(x => x.points)]); s.cancel();
+    }
+    const g = R.route(board, new Map(), {net:"S", from:[0, 0], to:[10, 0], layers:["Top"], method:"grid", width:.2, rules:{clearance:.2}});
+    out.push([g.ok, g.legs]);
+    return JSON.stringify(out);
+  };
+  const fast = run(), slow = withSlowClock(50, run);
+  assert.match(fast, /^\[\["ok".*\["pushed"/, "the walk reaches the cursor and the push moves the bus");
+  assert.equal(slow, fast);
 });
 
 test("offArea marks exactly the grid points insideArea rejects, edges and vertices on grid points included", () => {

@@ -415,7 +415,7 @@ globalThis.WaffleDiffPair = (() => {
     const slack = finite(o.sideSlack) ? Math.max(0, o.sideSlack) : 1;
     const sticky = (c, a) => slack && st.side && st.sideAt && st.sideHw === c.hw && dist(st.sideAt, a) < 1e-9 ? {side:st.side, slack:slack * (2 * c.hw + c.clr[0]) * 0.5} : {};  // clr[0]: the no-net clearance
     const walkSticky = (c, a, p, lockBend) => {
-      if (now() > c.deadline) { const t = C.truncate(c, connector(a, p, C.baseCorner(st.corner), st.bend), true); return {path:t.path, ok:false, status:"blocked", side:0}; }
+      if (C.clock() > c.until) { const t = C.truncate(c, connector(a, p, C.baseCorner(st.corner), st.bend), true); return {path:t.path, ok:false, status:"blocked", side:0}; }
       const r = C.walkaround(c, a, p, st.bend, {...sticky(c, a), lockBend, clamp:true, tryAlt:!lockBend});
       if (r.ok && r.side) { st.side = r.side; st.sideAt = [a[0], a[1]]; st.sideHw = c.hw; }
       return r;
@@ -540,12 +540,12 @@ globalThis.WaffleDiffPair = (() => {
       const fullEnd = full.path[full.path.length - 1], fullReach = !force && dist(fullEnd, target) < 1e-6 && (full.status === "ok" || full.status === "pushed");
       const fullLen = pathLength(full.path);
       if (fullReach && fullLen <= 1.15 * direct + 0.3) return null;
-      const deadline = force ? st.t0 + st.moveMs : st.t0 + st.moveMs * 0.85;
-      if (now() > deadline) return null;
+      const deadline = force ? st.w0 + st.moveMs : st.w0 + st.moveMs * 0.85;
+      if (C.clock() > deadline) return null;
       const fullMods = new Map(W.scene.mods);
       restoreScene();
       const cn = contextFor(leg().layer, lim.g / 2 + lim.w);
-      cn.deadline = deadline;
+      cn.until = deadline;
       const sb = !!stub && C.segmentHit(cn, stub[0], stub[1], a[0], a[1], true) >= 0;
       const rn = centreRoute(cn, sb ? stub : a, target, sb ? null : stub, false);
       const nEnd = rn.path[rn.path.length - 1], nReach = dist(nEnd, target) < 1e-6 && (rn.status === "ok" || rn.status === "pushed"), nLen = pathLength(rn.path);
@@ -562,7 +562,7 @@ globalThis.WaffleDiffPair = (() => {
           return true;
         };
         let lo = 0, hi = 1;
-        if (now() < st.t0 + st.moveMs && fits(1)) for (let k = 0; k < 5 && now() < st.t0 + st.moveMs; k++) { const m = (lo + hi) / 2; if (fits(m)) hi = m; else lo = m; }
+        if (C.clock() < st.w0 + st.moveMs && fits(1)) for (let k = 0; k < 5 && C.clock() < st.w0 + st.moveMs; k++) { const m = (lo + hi) / 2; if (fits(m)) hi = m; else lo = m; }
         const w = Math.max(lim.w, Math.floor((st.width - (st.width - lim.w) * hi) * 1e4) / 1e4), g = Math.max(lim.g, Math.floor((st.gap - (st.gap - lim.g) * hi) * 1e4) / 1e4);
         zones.push({s0, s1, width:w, gap:g, kind:"shrink"});
       }
@@ -592,12 +592,12 @@ globalThis.WaffleDiffPair = (() => {
       if (cap <= 1e-9) return null;
       const lay = leg().layer, curDp = rules.diffPair(P, N, pair.name, lay);
       const neckCap = finite(curDp.neck) && curDp.neck >= 0 ? curDp.neck : Infinity;
-      const step = Math.max(0.05, pitch / 4), base = C.baseCorner(st.corner), stop = now() + 2 * st.moveMs + 8;
+      const step = Math.max(0.05, pitch / 4), base = C.baseCorner(st.corner), stop = C.clock() + 2 * st.moveMs + 8;
       const widths = [st.width, ...(finite(st.minWidth) && st.minWidth < st.width - 1e-9 ? [st.minWidth] : [])];
       let routes = 0;
       const sb = !!stub && C.segmentHit(c, stub[0], stub[1], a[0], a[1], true) >= 0;
       const startD = existingR ? b0 : b0 + step;
-      for (let d = startD; d - b0 <= cap + 1e-9 && routes < 6 && now() < stop; d += step) {
+      for (let d = startD; d - b0 <= cap + 1e-9 && routes < 6 && C.clock() < stop; d += step) {
         const q = [eb.m[0] + out[0] * d, eb.m[1] + out[1] * d], qa = [q[0] + out[0] * pitch, q[1] + out[1] * pitch];
         const atB0 = existingR && Math.abs(d - b0) < 1e-9;
         if (!atB0 && C.segmentHit(c, qa[0], qa[1], q[0], q[1], true) >= 0) continue;
@@ -610,7 +610,7 @@ globalThis.WaffleDiffPair = (() => {
         if (w == null) continue;
         if (atB0) return {r:existingR, target:q, endBreak:{...eb, c0:q, entry:true, fanWidth:w < st.width - 1e-9 ? w : null}};
         routes++;
-        c.deadline = now() + st.moveMs; restoreScene();
+        c.until = C.clock() + st.moveMs; restoreScene();
         const r = centreRoute(c, sb ? stub : a, qa, sb ? null : stub, false);
         if (r.status === "blocked" || dist(r.path[r.path.length - 1], qa) > 1e-6) continue;
         r.path = simplify([...r.path, q]);
@@ -623,10 +623,10 @@ globalThis.WaffleDiffPair = (() => {
       return span ? span.run(computeHead, p) : computeHead(p);
     }
     function computeHead(p) {
-      const t0 = now(), l = leg(), base = C.baseCorner(st.corner), c = context(), lim = shrinkLimits();
+      const t0 = now(), w0 = C.clock(), l = leg(), base = C.baseCorner(st.corner), c = context(), lim = shrinkLimits();
       // With auto-shrink available, the full-size attempt gets part of the move budget.
       const canShrink = st.autoShrink && st.mode !== "ignore" && (lim.w < st.width - 1e-9 || lim.g < st.gap - 1e-9);
-      c.deadline = t0 + st.moveMs * (canShrink ? 0.5 : 1); restoreScene(); st.t0 = t0;
+      c.until = w0 + st.moveMs * (canShrink ? 0.5 : 1); restoreScene(); st.w0 = w0;
       // End terminals: the cursor on a pad, via, or open track endpoint of either net (other than start).
       const li = C.layerIndex(l.layer);
       const atEnd = (() => {
@@ -862,21 +862,21 @@ globalThis.WaffleDiffPair = (() => {
     function evaluate(p) {
       let r = compute(p), t = traces(r);
       // If an outer bend miter clips board copper, retry with miter-padded centreline (or auto-shrink).
-      if (t.copperBad && !t.fanBad && r && !r.empty && st.mode !== "ignore" && r._a && r._target && now() <= st.t0 + st.moveMs * 0.8) {
+      if (t.copperBad && !t.fanBad && r && !r.empty && st.mode !== "ignore" && r._a && r._target && C.clock() <= st.w0 + st.moveMs * 0.8) {
         const l = leg(), base = C.baseCorner(st.corner);
         const pad = Math.min(half(), Math.max(maxMiterProtrusion(r.centre, half()), half() * (base === "90" ? Math.SQRT2 - 1 : 1 / Math.cos(Math.PI / 8) - 1)) + 0.002);
         const qPad = Math.ceil(pad * 200) / 200;
         const savedMods = new Map(W.scene.mods);
         restoreScene();
         const cPad = contextFor(l.layer, st.gap / 2 + st.width + qPad);
-        cPad.deadline = st.t0 + st.moveMs;
+        cPad.until = st.w0 + st.moveMs;
         const sb = !!r._stub && C.segmentHit(cPad, r._stub[0], r._stub[1], r._a[0], r._a[1], true) >= 0;
         const rp = centreRoute(cPad, sb && (st.mode === "walkaround" || st.mode === "stop") ? r._stub : r._a, r._target, sb && (st.mode === "walkaround" || st.mode === "stop") ? null : r._stub, sb && st.mode !== "walkaround" && st.mode !== "stop");
         const reachedP = !!r.endBreak && rp.status !== "blocked" && dist(rp.path[rp.path.length - 1], r._target) < 1e-6;
         let r2 = {...r, centre:rp.path, status:rp.status, pushed:rp.pushed, zones:[], endBreak:reachedP ? r.endBreak : null, reached:reachedP};
         let t2 = traces(r2);
         let accepted = !t2.copperBad && !t2.pairBad && !t2.fanBad && (rp.status === "ok" || rp.status === "pushed" || st.mode === "stop");
-        if (!accepted && st.autoShrink && now() <= st.t0 + st.moveMs) {
+        if (!accepted && st.autoShrink && C.clock() <= st.w0 + st.moveMs) {
           const s = shrinkRoute(context(), r._a, r._target, r._stub, {path:r.centre, status:"blocked"}, C.layerIndex(l.layer), true);
           if (s) {
             const reachedS = !!r.endBreak && s.r.status !== "blocked" && dist(s.r.path[s.r.path.length - 1], r._target) < 1e-6;

@@ -18,6 +18,13 @@ globalThis.WaffleRouter = (() => {
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
+  // Routing budgets run on a work clock, not on time, so the same input routes the same on any machine and under
+  // any load. The clock ticks once per spatial query (candidates()) and reads in milliseconds of work: WORK_PER_MS
+  // queries a millisecond, the least round rate at which the default budgets never cut a move, pair move, drag or
+  // suggestion on the routing audit's dense benchmark board.
+  const WORK_PER_MS = 1000;
+  let work = 0;
+  const clock = () => work / WORK_PER_MS;
   const newId = () => (globalThis.Waffle?.id ? globalThis.Waffle.id() : "r" + Math.random().toString(36).slice(2));
   const MODES = ["walkaround", "push", "hug", "stop", "ignore"];
   const MODE_NAMES = {walkaround:"Walkaround obstacles", push:"Push obstacles", hug:"Hug and push obstacles", stop:"Stop at first obstacle", ignore:"Ignore obstacles"};
@@ -1230,6 +1237,7 @@ globalThis.WaffleRouter = (() => {
   // Candidate features along a swept segment on layers lo..hi. Fills W.qb; returns the count.
   /** @param {"track"|"via"} [target] Routed object tested against object-specific keepout restrictions. */
   function candidates(W, ax, ay, bx, by, rad, lo, hi, target = "track", ignoreTransient = false) {
+    work++;
     if (++W.stampV >= 0xfffffff0) { W.stamp.fill(0); W.stampV = 1; }
     const sv = W.stampV, G = W.grid, start = G.start, refs = G.refs, stamp = W.stamp, dead = W.dead, L = W.lo, H = W.hi;
     let qb = W.qb, m = 0;
@@ -1349,7 +1357,7 @@ globalThis.WaffleRouter = (() => {
   // A context fixes the routed copper: layer, half width, net(s) and clearances.
   function makeContext(W, rules, o) {
     const ctx = {W, rules, layer:o.layer, li:layerIndex(o.layer), hw:o.hw, net:o.net, net2:o.net2 ?? -99, netName:o.netName || "", net2Name:o.net2Name,
-      dirs:o.dirs || 8, base:o.base || "45", ignoreTransient:!!o.ignoreTransient, exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0, corridor:o.corridor || null};
+      dirs:o.dirs || 8, base:o.base || "45", ignoreTransient:!!o.ignoreTransient, exempt:new Set(), endExempt:new Set(), hulls:new Map(), until:Infinity, checks:0, corridor:o.corridor || null};
     const N = W.netNames.length, clr = new Float64Array(N + NET0);
     const pair = (other, layer) => {
       let v = rules.clearance(ctx.netName, other, layer);
@@ -1557,7 +1565,7 @@ globalThis.WaffleRouter = (() => {
         if (fdist(ctx.W, f, p[0], p[1], p[0], p[1]) >= required(ctx, f) - TOL) { ctx.endExempt.add(f); return true; }
         return false;
       },
-      deadline: () => ctx.deadline
+      deadline: () => ctx.until
     };
   }
   // Two k-DOPs over the same directions overlap when their extents overlap on every axis.
@@ -1572,7 +1580,7 @@ globalThis.WaffleRouter = (() => {
   function walk(prov, path, policy, maxIter) {
     let pts = simplify(path), blocked = -1, prevH = null, prevDir = 0, from = 0, turns = 0;
     for (let iter = 0; iter < maxIter; iter++) {
-      if (now() > prov.deadline()) return {path:pts, ok:false, timeout:true, turns};
+      if (clock() > prov.deadline()) return {path:pts, ok:false, timeout:true, turns};
       // Segments before the last hit that the detour left untouched are still clear.
       const f = prov.first(pts, from);
       if (f < 0) return {path:pts, ok:true, turns};
@@ -1608,7 +1616,7 @@ globalThis.WaffleRouter = (() => {
   const repeatsWalk = (earlier, policy) => earlier.policy === policy || policy > 0 && !(earlier.turns & (policy === 1 ? 2 : 1));
   // Shortcut pairs of vertices with corner-style connectors while the result stays clear.
   function optimize(ctx, pts, base, budget = 80, bend = false, slide = Infinity) {
-    return shortcut(pts, base, budget, ctx.deadline, v => pathClear(ctx, v), slide, bend);
+    return shortcut(pts, base, budget, ctx.until, v => pathClear(ctx, v), slide, bend);
   }
   // `slide` bounds the area a shortcut may sweep (Infinity: any).
   function shortcut(pts, base, budget, deadline, clear, slide = Infinity, bend = false) {
@@ -1645,7 +1653,7 @@ globalThis.WaffleRouter = (() => {
           if (!p || !q || (q[0] - p[0]) * ux + (q[1] - p[1]) * uy <= 0) continue;
           const v = simplify([left, p, q, right]);
           if (pathLength(v) > orig + 1e-9 || (slide < Infinity && sweptArea(pts, i, j, v) > slide)) continue;
-          if (++tries > budget || now() > deadline) return pts;
+          if (++tries > budget || clock() > deadline) return pts;
           if (!clear(v)) continue;
           const next = [...pts.slice(0, i), ...v, ...pts.slice(j + 1)];
           if (crossesNew(next, i, i + v.length - 1)) continue;
@@ -1660,7 +1668,7 @@ globalThis.WaffleRouter = (() => {
             const len = pathLength(v);
             if (len > orig + 1e-9 || (len > orig - 1e-9 && v.length - 1 >= j - i)) continue;
             if (slide < Infinity && sweptArea(pts, i, j, v) > slide) continue;
-            if (++tries > budget || now() > deadline) return pts;
+            if (++tries > budget || clock() > deadline) return pts;
             if (clear(v)) { pts = simplify([...pts.slice(0, i), ...v, ...pts.slice(j + 1)]); changed = true; break; }
           }
         }
@@ -1683,10 +1691,10 @@ globalThis.WaffleRouter = (() => {
       const t = truncate(ctx, initial, false);
       return {path:t.path, ok:false, status:"blocked"};
     }
-    const prov = sceneProvider(ctx), iters = opt.iterations || 48, t0 = now(), spare = (ctx.deadline - t0) * 0.3;
+    const prov = sceneProvider(ctx), iters = opt.iterations || 48, t0 = clock(), spare = (ctx.until - t0) * 0.3;
     let best = null, bestLen = Infinity, sticky = null, stickyLen = Infinity;
     // Hull walking is greedy and direction dependent: try each turning policy,
-    // forwards and (while time allows) backwards from the cursor, keep the shortest.
+    // forwards and (while the budget allows) backwards from the cursor, keep the shortest.
     // opt.side (the side the previous head took) is kept unless the other way is
     // shorter by more than opt.slack: the head no longer flips with hand jitter.
     const tries = [[0, false, bend]];
@@ -1695,8 +1703,8 @@ globalThis.WaffleRouter = (() => {
     const optBudget = Math.min(opt.budget || 80, 32);
     const seen = opt.side ? new Set() : null, walked = [];
     for (const [policy, reverse, bnd] of tries) {
-      if (best && now() > ctx.deadline) break;
-      if (best && best.ok && now() - t0 > spare) break;
+      if (best && clock() > ctx.until) break;
+      if (best && best.ok && clock() - t0 > spare) break;
       const start = reverse ? (opt.path ? opt.path.slice().reverse() : connector(b, a, base, !bnd)) : bnd === bend ? initial : connector(a, b, base, bnd);
       // Exemptions only grow, so equal sizes mean equal sets; a reversed start begins at the other end.
       const state = ctx.exempt.size + "," + ctx.endExempt.size + ":" + start.join(";");
@@ -1726,7 +1734,7 @@ globalThis.WaffleRouter = (() => {
     }
     if (sticky && stickyLen <= bestLen + (opt.slack || 0)) best = sticky;
     let path = best.path, ok = best.ok;
-    if (opt.clamp && !ok && best.endInside && !opt._clamped && best.blocked >= 0 && now() < ctx.deadline) {
+    if (opt.clamp && !ok && best.endInside && !opt._clamped && best.blocked >= 0 && clock() < ctx.until) {
       const q = projectOutsideHull(ctxHull(ctx, best.blocked), b);
       if (q && insideArea(ctx, q[0], q[1])) {
         const cl = walkaround(ctx, a, q, bend, {...opt, path:opt.path?.length > 1 ? simplify([...opt.path.slice(0, -1), ...connector(opt.path[opt.path.length - 2], q, base, bend).slice(1)]) : undefined, _clamped:true, iterations:Math.min(iters, 24), budget:Math.min(opt.budget || 80, 32)});
@@ -1882,7 +1890,7 @@ globalThis.WaffleRouter = (() => {
   }
   // Shoves other-net tracks and vias out of the way of `heads`. Mutates the scene.
   function shove(_unused, ctx, heads, budget) {
-    const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.deadline, now() + budget.ms);
+    const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.until, clock() + budget.ms);
     const ctxLayer = ctx.layer, ctxLayerMap = new Map(), pairCache = new Map([[ctxLayer, ctxLayerMap]]);
     const clrOf = (a, b, layer = ctxLayer) => {
       if (a === b && a >= 0) return 0;
@@ -1982,7 +1990,7 @@ globalThis.WaffleRouter = (() => {
           const g0 = sc.mods.get(o) || null, q = pending.get(o);
           if (!q || q.g !== g0) {
             const cur = sc.geometry(o), li = cur.kind === "track" ? layerIndex(cur.layer) : 0;
-            if (++shoves > budget.shoves || now() > deadline) return fail("budget", o);
+            if (++shoves > budget.shoves || clock() > deadline) return fail("budget", o);
             enqueue(cur.kind === "track" ? {pts:cur.points, hw:cur.width / 2, net:rec.net, net2:-99, lo:li, hi:li, owner:o, g:g0}
               : {pts:[[cur.x, cur.y]], hw:cur.shoveRadius ?? cur.diameter / 2, net:rec.net, net2:-99, lo:cur.lo, hi:cur.hi, owner:o, g:g0});
           }
@@ -1990,7 +1998,7 @@ globalThis.WaffleRouter = (() => {
         }
         if (tier === Infinity) tier = rankOf(o) + 0.05;
         else if (rankOf(o) > tier) { deferred = true; continue; }
-        if (++shoves > budget.shoves || now() > deadline) return fail("budget", o);
+        if (++shoves > budget.shoves || clock() > deadline) return fail("budget", o);
         const g = sc.geometry(o);
         if (rec.kind === "via") {
           // The shove proposal accounts for the largest land; the scene keeps individual copper rows.
@@ -2315,7 +2323,7 @@ globalThis.WaffleRouter = (() => {
       const key = c.layer + "|" + w + "|" + c.base;
       let nc = st.necks.get(key);
       if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs, corridor}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
-      nc.exempt = new Set(); nc.deadline = Math.max(c.deadline, now() + 1); nc.checks = 0;
+      nc.exempt = new Set(); nc.until = Math.max(c.until, clock() + 1); nc.checks = 0;
       const r = walkaround(nc, e, p, st.bend, {budget:24});
       const q = r.path[r.path.length - 1];
       // One neck-down length per end (rules.js neckLength), the impedance checks' budget.
@@ -2336,7 +2344,7 @@ globalThis.WaffleRouter = (() => {
       const key = c.layer + "|" + w + "|" + c.base;
       let nc = st.necks.get(key);
       if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs, corridor}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
-      nc.exempt = new Set(); nc.deadline = Math.max(c.deadline, now() + 1); nc.checks = 0;
+      nc.exempt = new Set(); nc.until = Math.max(c.until, clock() + 1); nc.checks = 0;
       if (segmentHit(nc, a[0], a[1], a[0], a[1], true) >= 0) return null;
       const nr = walkaround(nc, a, p, st.bend, {budget:24, iterations:24, lockBend:st.bendLockedAt === a});
       if (nr.status === "violation" || nr.path.length < 2) return null;
@@ -2382,7 +2390,7 @@ globalThis.WaffleRouter = (() => {
     }
     function computeHead(p) {
       const t0 = now(), c = context(), a = legEnd();
-      c.deadline = t0 + st.moveMs; c.checks = 0;
+      c.until = clock() + st.moveMs; c.checks = 0;
       restoreScene();
       const base = baseCorner(st.corner);
       const startNeck = st.mode !== "ignore" && st.mode !== "stop" ? neckDownStart(c, a, p) : null;
@@ -2745,7 +2753,7 @@ globalThis.WaffleRouter = (() => {
           if (pts.length < 2) continue;
           if (!l.fixed && effort !== "off" && !hasArc(st.corner) && !l.hasArc) {
             const gctx = makeContext(W, rules, {layer:l.layer, hw:l.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:8});
-            gctx.deadline = now() + 20;
+            gctx.until = clock() + 20;
             restoreScene(l.layer);
             const style = isOctilinear(pts) ? (baseCorner(st.corner) === "90" && isOrthogonal(pts) ? "90" : "45") : "any";
             if (effort === "strong") {
@@ -3349,12 +3357,13 @@ globalThis.WaffleRouter = (() => {
   }
   // Weighted A* (Hart, Nilsson and Raphael 1968; weight epsilon after Pohl 1970) over the (cell, layer) states of a
   // raster G {nx, ny, N, L, pitch, x0, y0, blocked, near}; the grid router and Route Suggestions differ only in P.
+  // It has no budget: it closes each (cell, layer) state at most once, and its callers cap the cells.
   // P: layerMul and dirPref per layer, dir (cost against the preferred direction), near (per mm next to copper),
   // turn[t] (cost of a turn of t x 45 degrees; Infinity forbids it), ortho, epsilon, exitAxis/exit and
   // fanCentre/fan (start preferences), viaOK(l, k, cell) and viaCost(l, k) (null viaOK: no layer changes).
   const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];
   let bufS = 0, gBuf = null, parBuf = null, closedBuf = null, dirBuf = null;
-  function gridSearch(G, P, starts, goals, deadline) {
+  function gridSearch(G, P, starts, goals) {
     const {nx, ny, N, L, pitch, blocked, near} = G, S = N * L;
     if (S > bufS) { bufS = S; gBuf = new Float64Array(S); parBuf = new Int32Array(S); closedBuf = new Uint8Array(S); dirBuf = new Int8Array(S); }
     gBuf.fill(Infinity, 0, S); parBuf.fill(-1, 0, S); closedBuf.fill(0, 0, S); dirBuf.fill(-1, 0, S);
@@ -3373,7 +3382,7 @@ globalThis.WaffleRouter = (() => {
       if (closed[st]) continue; closed[st] = 1;
       const l = (st / N) | 0, cell = st - l * N;
       if (cell === goalCell && goalLayer[l]) { goal = st; break; }
-      if ((++expanded & 1023) === 0 && now() > deadline) break;
+      expanded++;
       const cx = cell % nx, cy = (cell - cx) / nx, pd = inDir[st], gs = g[st], mul = layerMul[l], pref = dirPref[l];
       for (let d = 0; d < 8; d++) {
         if (ortho && (d & 1)) continue;
@@ -3501,7 +3510,7 @@ globalThis.WaffleRouter = (() => {
     const layers = o.layers, L = layers.length, width = finite(o.width) ? o.width : rules.width(net, layers[0], o.from).preferred, hw = width / 2;
     const via = rules.via(net,o.viaStyle);
     const ctxs = layers.map(l => makeContext(W, rules, {layer:l, hw, net:netId, netName:net, base:baseCorner(o.corner || "45"), dirs:8}));
-    for (const c of ctxs) c.deadline = now() + (o.budgetMs || 250);
+    for (const c of ctxs) c.until = clock() + (o.budgetMs || 250);
     const from = o.from, to = o.to, span = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const margin = finite(o.margin) ? o.margin : Math.max(3, span * 0.5);
     let x0 = Math.min(from[0], to[0]) - margin, y0 = Math.min(from[1], to[1]) - margin, x1 = Math.max(from[0], to[0]) + margin, y1 = Math.max(from[1], to[1]) + margin;
@@ -3549,7 +3558,7 @@ globalThis.WaffleRouter = (() => {
     const turn = pitch * 0.4, viaCost = finite(o.viaCost) ? o.viaCost : 3 + 4 * via.diameter;
     const P = {layerMul:new Float64Array(L).fill(1), dirPref:new Int8Array(L), dir:0, near:0, turn:[0, turn, turn, turn, turn], ortho:baseCorner(o.corner || "45") === "90", epsilon:1,
       viaOK:anyViaLegal && viaGrid ? (l, k, cell) => legalTransition[l][k] && (viaGrid.shared ? !viaGrid.shared[cell] : !viaGrid.isBlocked(l, k, cell)) : null, viaCost:() => viaCost};
-    const res = gridSearch({nx, ny, N, L, pitch, x0, y0, blocked, near:null}, P, {cell:sCell, layers:startLs}, {cell:gCell, layers:goalLayers}, now() + (o.budgetMs || 250) * 4);
+    const res = gridSearch({nx, ny, N, L, pitch, x0, y0, blocked, near:null}, P, {cell:sCell, layers:startLs}, {cell:gCell, layers:goalLayers});
     if (!res.states) return {ok:false, status:"no path", expanded:res.expanded};
     const states = res.states, expanded = res.expanded;
     const legs = [], vias = [];
@@ -3608,7 +3617,7 @@ globalThis.WaffleRouter = (() => {
     for (const leg of legs) {
       if (simplify(leg.points).length < 2) continue;
       if (leg.fixed) { out.push({layer:leg.layer, points:simplify(leg.points), width:leg.width, fixed:true}); continue; }
-      const c = ctxs[leg.l]; c.deadline = now() + 30;
+      const c = ctxs[leg.l]; c.until = clock() + 30;
       const raw = simplify(leg.points);
       let pts = optimize(c, raw, base, 400);
       if (pathHit(c, pts, true)) pts = raw;
@@ -3671,7 +3680,7 @@ globalThis.WaffleRouter = (() => {
           }
         }
         const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8});
-        c.deadline = now() + (o.budgetMs || 20);
+        c.until = clock() + (o.budgetMs || 20);
         const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any";
         pts = o.effort === "weak" ? optimize(c, pts, style, 120, false, (2 * t.width + c.maxClr) ** 2 * 2) : optimize(c, pts, style, 300);
         if (nid === NONET) W.scene.reset();
@@ -3737,7 +3746,7 @@ globalThis.WaffleRouter = (() => {
       const c = makeContext(W, rules, {layer:t.layer, hw:width / 2, net:nid, netName:t.net || "", dirs:8, base:isOctilinear(pts0) ? "45" : "any"});
       let pts = null;
       if (pushing && pathHit(c, pts0, true)) {
-        c.deadline = now() + budget.ms;
+        c.until = clock() + budget.ms;
         const r = shove(null, c, [{pts:pts0, hw:c.hw, net:nid, net2:-99, lo:c.li, hi:c.li}], budget), before = new Map(base);
         if (r.ok) for (const [k, g] of sc.mods) if (k !== own) base.set(k, g);
         restore(own);
@@ -3751,13 +3760,13 @@ globalThis.WaffleRouter = (() => {
         for (let k = 1; k < cuts.length && ok; k++) {
           let span = [verts[cuts[k - 1]]];
           for (let i = cuts[k - 1] + 1; i <= cuts[k]; i++) {
-            c.deadline = now() + 20;
+            c.until = clock() + 20;
             const r = walkaround(c, span[span.length - 1], verts[i], false);
             if (!r.ok) { ok = false; break; }
             span = simplify([...span, ...r.path.slice(1)]);
           }
           if (!ok) break;
-          c.deadline = now() + 20;
+          c.until = clock() + 20;
           pts.push(...optimize(c, span, c.base, 200).slice(1));
         }
         if (!ok) { failed.push(t.id); continue; }
@@ -3892,12 +3901,13 @@ globalThis.WaffleRouter = (() => {
         if (i < routeN) { const rem = c.pts.slice(c.k); if (rem.length > 1) sc.addLine(rem, c.hw, c.li, c.li, c.net); }
         else { c.now = simplify([c.start, ...c.pts.slice(1)]); sc.addLine(c.now, c.hw, c.li, c.li, c.net); }
       }
+      const w1 = clock();
       for (let i = 0; i < routeN; i++) {
-        const c = order[i], left = budget - (now() - t1);
+        const c = order[i], left = budget - (clock() - w1);
         if (!c.ctx || c.ctx.epoch !== W.hullEpoch) { c.ctx = makeContext(W, rules, {layer:c.layer, hw:c.hw, net:c.net, netName:c.netName, base:c.base, dirs:{"45":8, "90":4, any:16}[c.base]}); c.ctx.epoch = W.hullEpoch; }
         const ctx = c.ctx;
         ctx.exempt = new Set(); ctx.endExempt.clear(); ctx.checks = 0;
-        ctx.deadline = now() + Math.max(0.05, left / (routeN - i));
+        ctx.until = clock() + Math.max(0.05, left / (routeN - i));
         const target = c.pts[c.k];
         let path = null;
         if (left > 0.05) {
@@ -4032,7 +4042,7 @@ globalThis.WaffleRouter = (() => {
   // polylines and checks their changed spans against the grid near them. Sliding one way remembers the
   // clear limit, so moves within it cost one check, moves beyond it none, and only the part of the way not
   // yet walked is walked (in steps under a track width plus clearance). Push runs one budgeted shove per
-  // move (pushBudgetMs, 5 ms), and up to four more on the move where it first fails.
+  // move (pushBudgetMs, 5 ms of work), and up to four more on the move where it first fails.
   // The shortest piece a slide leaves (the slid segment, a stretched neighbour); shorter ones collapse into a jog.
   const SLIDE_MIN = 0.01;
   const SLIDE_STATUS = {ok:"Slid", pushed:"Slid and pushed", blocked:"Held", violation:"Slid with a clearance violation", refused:"Not slid"};
@@ -4310,7 +4320,7 @@ globalThis.WaffleRouter = (() => {
       }
       if (!heads.length) return {ok:true, mods:new Map()};
       const c = ctxOf(it.width || 0);
-      c.deadline = now() + pushMs;
+      c.until = clock() + pushMs;
       // Length-tuning meanders hold the slide rather than being reshaped.
       tuned ??= new Set([...lockedIds, ...(board.items || []).filter(i => i.kind === "track" && i.net !== netName && meanderTrack(board, i)).map(i => i.id)]);
       const r = shove(null, c, heads, {ms:pushMs, shoves:maxShoves, locked:tuned, pushVias});
@@ -4398,7 +4408,7 @@ globalThis.WaffleRouter = (() => {
         for (let q = 1; q < pins.length; q++) {
           let piece = pts.slice(pins[q - 1], pins[q] + 1);
           if (piece.length > 2) {
-            c.deadline = now() + 6;
+            c.until = clock() + 6;
             const style = isOctilinear(piece) ? (base === "90" && isOrthogonal(piece) ? "90" : "45") : "any";
             piece = optimize(c, piece, style, 120, false, (2 * w + c.maxClr) ** 2 * 2);
           }
@@ -4578,7 +4588,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, work:() => work, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,

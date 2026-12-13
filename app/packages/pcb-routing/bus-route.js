@@ -605,7 +605,7 @@ globalThis.WaffleBusRoute = (() => {
       const direct = C.simplify([...(L.spine.length ? [] : [a]), ...C.connector(start, p, base, bend)]);
       if (!c) head = direct;
       else {
-        c.deadline = now() + st.moveMs;
+        c.until = C.clock() + st.moveMs;
         const last = st.last, sameLaunch = last?.L.gather === L.gather && last.L.spine === L.spine;
         const r = C.walkaround(c, start, p, bend, {side:sameLaunch ? last.side : 0, slack:L.cfg.half + c.maxClr});
         if (r.ok) side = r.side;
@@ -785,7 +785,7 @@ globalThis.WaffleBusRoute = (() => {
       let pushed = false, status = "ok", res = null;
       const tryPush = sp => {
         const lines = memberLines(L, sp.spine, cfg);
-        const c0 = memberCtx(lay, 0, cfg.widths[0]); c0.deadline = now() + st.moveMs;
+        const c0 = memberCtx(lay, 0, cfg.widths[0]); c0.until = C.clock() + st.moveMs;
         const heads = [...lines.flatMap(m => [{pts: m.pts, hw: m.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}, ...m.pre ? [{pts: m.pre.pts, hw: m.pre.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}] : []]), ...anchoredLines(li)];
         const r = C.shove(null, c0, heads, {ms: st.pushMs, shoves: st.maxShoves, locked: st.locked, pushVias: st.pushVias});
         if (r.ok) return lines;
@@ -1716,7 +1716,7 @@ globalThis.WaffleBusRoute = (() => {
     return result;
   }
   function tuneGroup(board, defs, nets, o = {}) {
-    const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength;
+    const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength, w0 = C.clock();
     const grp = groupTarget(board, defs, nets, o);
     const before = measureNets(board, defs, nets, {project: o.project, rules: o.rules});
     const longest = Math.max(...before.map(x => x.length));
@@ -1743,7 +1743,7 @@ globalThis.WaffleBusRoute = (() => {
           for (const z of zs) longestRun = Math.max(longestRun, z.to - z.from);
           const tries = zs.flatMap(z => [3, 1, 0].flatMap(apref => ["low", "high", "centre"].map(a => [z, a, apref])));
           for (const [z, anchor, apref] of tries) {
-            if (now() - t0 > (o.budgetMs ?? 4000)) break;
+            if (C.clock() - w0 > (o.budgetMs ?? 4000)) break;
             const g = zoneGeometry(z, cur, rules, nets, {tolerance: grp.tolerance, target: sc.h == null ? grp.target : o.hopTargets?.[sc.h],
               pairTolerance: grp.withinPair ? grp.pairTolerance : o.pairTolerance, maxSkew: o.maxSkew, anchor, apref, pairs});
             if (!g) continue;
