@@ -48,7 +48,7 @@ const commands = [...P.entries(">").filter(e => !menu.some(m => e.key === "cmd:"
 // A minimal editor host, so palette.js searchAll() (pins, groups, catalogue merge) runs headless.
 let current = pcb.id;
 const host = {project: () => project, defs: () => defs, currentId: () => current, doc: () => project.documents.find(d => d.id === current), units: () => "mm",
-  registerAction() {}, on(t, f) {(host.ls[t] ||= []).push(f);}, ls: {}, selectDocument(id) {current = id;}, select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() {}};
+  registerAction() {}, on(t, f) {(host.ls[t] ||= []).push(f);}, onEdit(f, o) { return this.on("change", f, o); }, ls: {}, selectDocument(id) {current = id;}, select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() {}};
 P.attach(host);
 P.startIndex();
 assert.ok(P.readyIndex(), "index built");

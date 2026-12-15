@@ -1,7 +1,6 @@
 {
  "comment": "Dereferences of Waffle* globals with no guard outside the closure of every page context that runs them, per app file and global. May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): declare the dependency in app/lazy.js or await WaffleLazy.need() on the read's path, then lower the counts (node tests/core/module-closure.cjs --update).",
  "counts": {
-  "index.html|WaffleSchPlace.powerStyleFor": 1,
   "kernel/format2/format-2-model.js|WafflePCBPours": 1,
   "kernel/geometry/board-shape-core.js|WaffleGeometryCurves": 2,
   "kernel/geometry/resolved-geometry-curves.js|WafflePolygonPour": 1,

@@ -224,6 +224,7 @@ function makeHost(project, doc, defs, canvas) {
       listeners.get(type).add(fn);
       return () => listeners.get(type).delete(fn);
     },
+    onEdit(f, o) { return this.on("change", f, o); },
     setDrag(d, sel = []) { drag = d; selection = sel; },
     edit(fn, source) {
       Undo.mark(project);
