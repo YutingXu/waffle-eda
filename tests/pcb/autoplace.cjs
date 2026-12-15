@@ -246,6 +246,10 @@ test("keep-outs hold off the footprints whose pads, vias or copper they restrict
   const inner = run(bits.smdPad | bits.throughPad | bits.copper | bits.track | bits.via, {layer: "Inner 1"});
   assert.deepEqual(inner.rows, [], "through-hole pads stay out of an inner-layer keep-out");
   assert.ok(inner.left.length > 0 && !inner.left.some(r => /^J/.test(r)), "SMD footprints still use it: " + inner.left);
+  // A bottom and a top pad keep-out over the same ground: each is asked about on its own layers, so the
+  // bottom one (no top pads) does not stand in for the top one.
+  const sides = run(bits.smdPad | bits.throughPad, {layer: ["Bottom", "Top"]});
+  assert.deepEqual([sides.left, sides.rows], [[], []], "no footprint under the top pad keep-out");
 });
 test("rooms keep their channel's footprints together", () => {
   const {doc, defs, project} = design({ics: 2, perIc: 2, headers: 0});
