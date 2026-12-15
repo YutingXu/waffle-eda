@@ -320,6 +320,7 @@ globalThis.WaffleSchAppearance = (() => {
     const s=sheetOf(doc),p=sourceFrame(doc);
     return s.size==="none"?{size:"none"}:p?{size:"source",width:p.width,height:p.height}:{size:s.size,orientation:s.orientation,width:s.width,height:s.height};
   }
+  /** @param {{kind?:string,sheet?:any}} doc @param {{size?:string,orientation?:string}} [setup] */
   function setSheetSetup(doc,{size,orientation}={}){
     if(doc?.kind!=="schematic")throw Error("The sheet setup belongs to a schematic; this document is a "+doc?.kind+".");
     const quote=v=>JSON.stringify(v)??String(v),now=sheetSetup(doc),framed=!!sourceFrame(doc),papers=[...sizeByName.keys()];
