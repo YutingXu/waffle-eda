@@ -224,11 +224,14 @@ globalThis.waffleUiProbe = async function(options = {}) {
   for (let r = 0; r < 4 * REPS; r++) {
     await sample("prefs-open", () => act("preferences-page"));
     await settle(30);
-    const nav = [...document.querySelectorAll(".prf-dialog .prf-nav button")];
-    for (const b of nav.slice(0, 8)) await sample("prefs-page", () => b.click());
-    if (r === 0) {const s = document.querySelector(".prf-dialog .prf-search"); let q = ""; for (const ch of "grid") {q += ch; await sample("prefs-search", () => typeInto(s, q));} typeInto(s, "");}
-    const dlg = document.querySelector(".prf-dialog");
-    await sample("dialog-close", () => dlg?.close());
+    // The page list only: the header's close button and the search's clear button are buttons too.
+    // Each click rebuilds the list, so the next page's item is looked up again.
+    const dlg = document.querySelector(".prf-dialog"), item = i => dlg.querySelectorAll(".prf-nav .prf-nav-item")[i];
+    const opened = () => { if (!dlg.open) throw Error("Preferences closed while its samples ran."); };
+    for (let i = 0; i < 8 && item(i); i++) {opened(); await sample("prefs-page", () => item(i).click());}
+    if (r === 0) {const s = dlg.querySelector(".prf-search"); let q = ""; for (const ch of "grid") {q += ch; opened(); await sample("prefs-search", () => typeInto(s, q));} typeInto(s, "");}
+    opened();
+    await sample("dialog-close", () => dlg.close());
     await settle(30);
   }
   for (let r = 0; r < 4 * REPS; r++) {

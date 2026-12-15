@@ -77,8 +77,9 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     // 2 nm of extra half width: optimised paths keep a margin for the 1 nm rounding of stored points.
     const ctxs = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2 + 2e-6, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
-    function stamp(ctx, li, extraCells, mask, off, extra) {
-      const m = C.candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + ctx.reach + extra + pitch, li, li);
+    // target: what the mask is for ("track" or "via"); keep-outs that allow it are left out (model keepoutBlocks).
+    function stamp(ctx, li, extraCells, mask, off, extra, target) {
+      const m = C.candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + ctx.reach + extra + pitch, li, li, target);
       const list = Array.from(W.qb.subarray(0, m));
       for (const f of list) {
         const req = C.required(ctx, f); if (req < 0) continue;
@@ -98,11 +99,11 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     }
     for (let l = 0; l < L; l++) {
       const li = C.layerIndex(layers[l]), tmp = new Uint8Array(N);
-      stamp(ctxs[l], li, 1, tmp, 0, 0);
+      stamp(ctxs[l], li, 1, tmp, 0, 0, "track");
       for (let i = 0; i < N; i++) { if (tmp[i] === 1) blocked[l * N + i] = 1; else if (tmp[i] === 2) near[l * N + i] = 1; }
       if (viaFree) {
         const vt = new Uint8Array(N);
-        stamp(ctxs[l], li, 0, vt, 0, via.diameter / 2 - widths[l] / 2);
+        stamp(ctxs[l], li, 0, vt, 0, via.diameter / 2 - widths[l] / 2, "via");
         for (let i = 0; i < N; i++) if (vt[i] === 1) viaFree[l * N + i] = 0;
       }
     }
