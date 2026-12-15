@@ -3115,10 +3115,15 @@ globalThis.WafflePolygonPour=(()=>{
   const {area2,boxOf,pointInRing,overlayInt}=CORE;
 
   // ------------------------------------------------------ shape builders
-  // Minkowski sum of a convex core (point, segment or CCW polygon, model mm)
-  // with a disk. "outer" arcs are tangent polygons that contain the true
-  // disk; "inner" arcs are inscribed. Clearance cuts use outer arcs so the
-  // approximation never violates the clearance.
+  // Minkowski sum of a core (point, segment or polygon, model mm) with a
+  // disk. "outer" arcs are tangent polygons that contain the true disk;
+  // "inner" arcs are inscribed. Clearance cuts use outer arcs so the
+  // approximation never violates the clearance. A polygon is traced counter-
+  // clockwise whichever way it winds (a custom land's outline may run either
+  // way, and a mirrored part turns every land): traced clockwise, its corners
+  // become loops round an uncut middle. A concave polygon's reflex corner
+  // gives a loop inside the sum, so under the positive-winding rule the ring
+  // is still the sum.
   // With `sink` (a flat [cx,cy,R,...] list) the outer arc vertices are
   // registered: out.av[i] is the arc id of vertex i (or -1), so edges between
   // two vertices of one arc can be carried through the overlay as true arcs.
@@ -3126,6 +3131,7 @@ globalThis.WafflePolygonPour=(()=>{
   /** @typedef {number[] & {av?: number[]}} TaggedRing */
   function rounded(core,r,tol,mode,sink){
     const n=core.length;
+    if(n>=3&&signedArea(core.flat())<0)core=core.slice().reverse();
     /** @type {TaggedRing} */
     const out=[];
     if(!(r>1e-9)){if(n<3)return null;for(const p of core)out.push(p[0],p[1]);return out;}
