@@ -134,4 +134,4 @@ const run = async () => {
   assert.deepEqual([empty.w, empty.h], [20.32, 15.24], "no entries: size kept");
   console.log("SHIM-OK templates");
 };
-run().catch(e => { console.log("SHIM-FAIL " + e.message + "\n" + e.stack); });
+require("../support/async-suite.cjs")(run);
