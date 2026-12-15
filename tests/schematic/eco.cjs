@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
 const {load,defsOf}=require("./support/helpers.cjs");
-load(["model","parts","sch-objects","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author"]);
+load(["model","parts","sch-objects","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author","eco-findings"]);
 const A=Waffle,E=WaffleECO;
 const dualDef=(extraPins=[],padCount=4,fpName="D")=>{
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
@@ -439,5 +439,48 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const warns=E.warnings(p,plan,E.validate(p,plan));
   assert.ok(warns.some(w=>w.kind==="copper"&&/R1/.test(w.text)),"warnings detects routed copper on alternate footprint pads");
   void sch;
+}
+// Problems findings point at the board part each plan row changes (targetId), not at whichever part
+// now carries the designator: board R1 and R2 swap designators, then the schematic R1 changes.
+{
+  const p=WaffleParts.example(),[s,b]=p.documents,F=WaffleECOFindings;
+  const sR1=s.items.find(i=>i.ref==="R1"),bR1=b.items.find(i=>i.ref==="R1"),bR2=b.items.find(i=>i.ref==="R2");
+  bR1.ref="R2";bR2.ref="R1";sR1.value="47 kΩ";bR1.pinNets["1"]="STALE";
+  b.items.push({id:"b-extra",kind:"part",def:bR1.def,ref:"R9",value:"",x:70,y:70,angle:0,pinNets:{}});
+  const plan=E.plan(p,{board:b.id,scope:"*",direction:"pcb"});
+  for(const c of plan.changes)c.selected=true;
+  const findings=F.forBoard(p,b,plan),onBoard=f=>f.objects.filter(o=>o.doc===b.id).map(o=>o.id);
+  const rows=plan.changes.filter(c=>c.targetId&&!/^addComponent$/.test(c.action));
+  assert.ok(["value","padNet","removeComponent"].every(a=>rows.some(c=>c.action===a)),JSON.stringify(rows.map(c=>c.action)));
+  for(const c of rows){
+    const f=findings.find(x=>x.sig===c.action+"|"+c.object+"|"+(c.after??""));
+    assert.ok(f,c.action+" "+c.object+" has a finding");
+    assert.deepEqual(onBoard(f),[c.targetId],c.action+" "+c.object+" points at its target, not at the part printed "+c.component);
+    assert.equal(f.domain,"layout");
+  }
+  // A row with no board part (a net only the board has) points at no board part.
+  for(const c of plan.changes.filter(c=>c.action==="removeNet")){const f=findings.find(x=>x.sig.startsWith("removeNet|"+c.object+"|"));if(f)assert.deepEqual(onBoard(f),[]);}
+  console.log("PASS ECO findings follow targetId: "+rows.map(c=>c.action+" "+c.object).join(", "));
+}
+// Rows of a component still to be added are skipped by its partId, not its designator: a second sheet adds
+// another R1 while the board's R1 changes value. A room row points at the members already on the board.
+{
+  const p=WaffleParts.example(),[s,b]=p.documents,F=WaffleECOFindings,sR1=s.items.find(i=>i.ref==="R1"),bR1=b.items.find(i=>i.ref==="R1");
+  sR1.value="47 kΩ";
+  p.documents.push({...structuredClone(s),id:"s2",name:"Second",items:[{...structuredClone(sR1),id:"dupR1",link:undefined}]});
+  const plan=E.plan(p,{board:b.id,scope:"*",direction:"pcb"}),add=plan.changes.find(c=>c.action==="addComponent");
+  assert.equal(add?.object,"R1","the second R1 is added");
+  plan.changes.push({action:"room",id:"room-test",object:"Sheet",sheet:s.id,sheetName:s.name,before:"",after:"Sheet",members:[bR1.id,add.partId],selected:true});
+  const findings=F.forBoard(p,b,plan),sig=x=>findings.filter(f=>f.sig.startsWith(x));
+  assert.deepEqual(sig("value|R1|").map(f=>f.objects.filter(o=>o.doc===b.id).map(o=>o.id)),[[bR1.id]],"the board R1's value row keeps its finding");
+  assert.equal(sig("padNet|").length,0,"the added R1's pad rows come with it");
+  assert.deepEqual(sig("room|").map(f=>[f.domain,f.objects.map(o=>o.id)]),[["layout",[bR1.id]]],"a room row points at its members on the board");
+  // Without a position index, one index per document: a handful of reads per row, not a scan of the board.
+  for(let k=0;k<400;k++)b.items.unshift({id:"filler"+k,kind:"track",net:"",layer:"Top",width:.2,points:[[k,90],[k,91]]});
+  let reads=0;const raw=b.items;
+  b.items=new Proxy(raw,{get(t,k,r){if(typeof k==="string"&&/^\d+$/.test(k))reads++;return Reflect.get(t,k,r);}});
+  try{F.forBoard(p,b,plan);}finally{b.items=raw;}
+  assert.ok(reads<=raw.length+plan.changes.length*2,"board item reads "+reads+" for "+raw.length+" items and "+plan.changes.length+" rows");
+  console.log("PASS ECO findings skip added parts by partId and follow room members; "+reads+" board reads");
 }
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");

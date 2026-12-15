@@ -22,7 +22,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   }
   function accept(instance, module) {
     const e = instance.exports;
-    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 5) throw Error("Unsupported Waffle engine module");
+    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 6) throw Error("Unsupported Waffle engine module");
     api = e; memory = e.memory; compiled = module;
   }
   if (base64 && mode !== "js") {
@@ -132,16 +132,19 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // The DRC broad phase (engine/src/pairs.rs): the pairs rules.js pairs() visits, in its order, as a
   // Uint32Array [a, b, a, b, ...] of feature indices, or null (the JS loop runs). boxes: [x0, y0,
-  // x1, y1] per feature; size: the grid cell; reach: the largest gap.
+  // x1, y1] per feature; size: the grid cell; reach: the largest gap; split (optional): where the
+  // second side starts; owner (optional): a Uint32Array, an owner per feature.
   const MAX_PAIR_FEATURES = 8_000_000;
-  function pairsCall(values, stride, params, run) {
+  function pairsCall(values, stride, params, owner, run) {
     if (!api) return null;
     stats.calls++;
     try {
       if (!(values instanceof Float64Array) || values.length % stride || values.length / stride > MAX_PAIR_FEATURES) return refuse();
-      const pV = api.in_f64(0, values.length), pP = api.in_f64(1, params.length);
-      if (!pV || !pP) return refuse();
+      if (owner && (!(owner instanceof Uint32Array) || owner.length * stride !== values.length)) return refuse();
+      const pV = api.in_f64(0, values.length), pP = api.in_f64(1, params.length), pO = api.in_u32(0, owner ? owner.length : 0);
+      if (!pV || !pP || !pO) return refuse();
       f64(pV, values.length).set(values); f64(pP, params.length).set(params);
+      if (owner) u32(pO, owner.length).set(owner);
       const n = run();
       if (n < 0) return refuse();
       const out = u32(api.out_u32(0), 2 * n).slice();
@@ -151,7 +154,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       return refuse(error);
     }
   }
-  const gridPairs = (boxes, size, reach) => pairsCall(boxes, 4, [size, reach], () => api.pairs_grid());
+  const gridPairs = (boxes, size, reach, split, owner) =>
+    pairsCall(boxes, 4, split == null ? [size, reach] : [size, reach, split], owner, () => api.pairs_grid());
 
   // One polygon pour task (polygon-pour.js PourCore().solve): the same {islands, stats} the JS
   // core returns, or null. Timings in stats: tSolve is the whole call; the per-phase ones are 0.
@@ -293,6 +297,9 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     get components() { return !!api?.pour_component; },
     componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
-    get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource
+    get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource,
+    // gridPairs takes split and owner (ABI 6). An engine built before them lacks this flag, and
+    // rules.js pairs() then runs its own loop for a two-sided or owned broad phase.
+    pairSides: true
   });
 }

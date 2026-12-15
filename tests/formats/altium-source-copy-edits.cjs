@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
   "sch-import", "pcb-pours", "pcb-import", "pcb-edit",
-  "sch-patch", "pcb-patch", "source-copy", "io"
+  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit"
 ]) require(appFile(mod));
 
 const clone = structuredClone;
@@ -562,6 +562,21 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     const noop = WaffleSourceCopy.prepare(rd, re.library, out.bytes, {project: re});
     assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
     console.log("PASS SchDoc combined multi-edit sequence (delete + rotate/mirror + rename + add)");
+  }
+
+  // 6E: A T drawn in Waffle gets an automatic junction (auto, #382); the copy writes it as an Altium junction.
+  {
+    const prj = clone(base), doc = prj.documents[0], defs = new Map(prj.library.map(d => [d.id, d]));
+    const H = {id: Waffle.id(), kind: "wire", points: [[20, -20], [30, -20]]}, T = {id: Waffle.id(), kind: "wire", points: [[25, -20], [25, -15]]};
+    doc.items.push(H, T);
+    const [dot] = WaffleWireEdit.finish(doc, defs, [H, T]).filter(i => i.kind === "junction");
+    assert.ok(dot?.auto, "the T gets an automatic junction");
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const rJ = readSch(out.name, out.bytes).documents[0].items.filter(i => i.kind === "junction" && close(i.x, 25) && close(i.y, -20));
+    assert.equal(rJ.length, 1, "the copy has the junction");
+    dot.auto = "yes";
+    assert.throws(() => WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj}), /cannot be written/, "auto is true or absent");
+    console.log("PASS SchDoc appended automatic junction");
   }
 }
 
