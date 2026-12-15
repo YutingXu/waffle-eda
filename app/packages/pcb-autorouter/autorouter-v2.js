@@ -563,8 +563,6 @@ globalThis.WaffleAutorouterV2 = (() => {
   // new routes easing in with the routing-feel motion tokens (--motion-settle, --motion-via).
   const preview = (() => {
     let off = null, docId = null, nets = new Map(), born = new Map(), layers = [], raf = 0;
-    const colour = l => { try { return globalThis.WafflePCBAppearance?.colour?.(l) || globalThis.WaffleCanvas?.layerColor?.(l); } catch { return null; } };
-    const FALLBACK = {Top: "#d33a2f", Bottom: "#3466c4"};
     const motionOK = () => { try { return globalThis.WaffleRouteFeel?.motionOK?.() ?? globalThis.WaffleMotion?.moves?.() ?? (document.documentElement.getAttribute("data-motion") || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "reduce" : "full")) === "full"; } catch { return false; } };
     const tokens = () => { try { return globalThis.WaffleRouteFeel?.tokens?.() || {settle: 220, via: 260}; } catch { return {settle: 220, via: 260}; } };
     function draw(ctx, {scale}) {
@@ -577,8 +575,7 @@ globalThis.WaffleAutorouterV2 = (() => {
         if (k < 1) animating = true;
         ctx.globalAlpha = 0.35 + 0.5 * (1 - Math.pow(1 - k, 3));
         for (const s of g.segs) {
-          const name = layers[s[0]] ?? s[0];
-          ctx.strokeStyle = colour(name) || FALLBACK[name] || "#d9a33a";
+          ctx.strokeStyle = globalThis.WafflePCBAppearance.color(layers[s[0]] ?? s[0]);
           ctx.lineWidth = Math.max(g.w || 0.15, px);
           // Segments draw in from their start while the route settles.
           const x1 = s[1] + (s[3] - s[1]) * k, y1 = s[2] + (s[4] - s[2]) * k;
