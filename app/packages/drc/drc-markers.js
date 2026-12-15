@@ -310,10 +310,12 @@ globalThis.WaffleDRCMarkers = (() => {
   // publication carries the rows it kept, so an edit or a DRC reply resolves only the rows it changed.
   // Newly exposed rows are resolved only when their world bounds reach the current viewport. The exact
   // scale and viewport still decide every cell winner and draw order.
+  // One state per pane, held under its board as well (pane -> board -> state): the stamp names the board,
+  // so a closed board the pane last showed is not kept alive by the pane, which outlives it.
   const paneEligibility = new WeakMap();
   function eligibilityFor(canvas, stamp, doc, seq) {
     if (!canvas || !stamp) return null;
-    const old = paneEligibility.get(canvas);
+    const old = paneEligibility.get(canvas)?.get(doc);
     if (old?.stamp.length === stamp.length && stamp.every((v, i) => v === old.stamp[i])) {
       if (old.seq !== seq) {
         // An object the journal recorded may now answer the pane's filter differently: forget its
@@ -326,7 +328,7 @@ globalThis.WaffleDRCMarkers = (() => {
       return old;
     }
     const state = {stamp, seq, views: new WeakMap(), allowed: new WeakMap(), index: null};
-    paneEligibility.set(canvas, state);
+    paneEligibility.set(canvas, new WeakMap([[doc, state]]));
     return state;
   }
   // No active findings (the waived ones may still draw): one list, so its plan is kept between calls.
