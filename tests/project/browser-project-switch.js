@@ -101,7 +101,16 @@ async function views(browser) {
     await page.evaluate(() => WaffleNavHost.act("constraints"));
     await manager.waitFor();
     assert.match(await manager.locator(`tr[data-key="${row}"] td[data-c="${column}"]`).innerText(), /^0\.33\b/, "the cell edited before the switch is Beta's");
-    await page.evaluate(() => { document.querySelector("dialog[open]:has(.cm-search)").close(); WaffleNavHost.act("undo"); __events.length = 0; __dirtied = 0; });
+    // It closes when an edit deletes its board, also with another document in front (its "change" listener).
+    assert.equal(await page.evaluate(async () => {
+      const H = WaffleNavHost, p = H.project(), board = H.doc();
+      await H.selectDocument(p.documents.find(d => d.kind === "schematic").id);
+      const open = !!document.querySelector("dialog[open]:has(.cm-search)");
+      H.edit(() => { p.documents.splice(p.documents.indexOf(board), 1); }, "Delete board");
+      return open;
+    }), true, "the Constraint Manager stays open with the sheet in front");
+    await manager.waitFor({state: "detached"}).catch(() => assert.fail("the Constraint Manager closes when an edit deletes its board"));
+    await page.evaluate(() => { WaffleNavHost.act("undo"); WaffleNavHost.act("undo"); __events.length = 0; __dirtied = 0; });
     assert.equal(await page.evaluate(() => __autosaves), 0, "a tab switch asks no autosave");
     await editedTabs("after a tab switch");
 
@@ -116,7 +125,7 @@ async function views(browser) {
       "a folder's tab comes back saved");
     assert.equal(await page.evaluate(() => __autosaves), 0, "nor does a clean folder open or a tab switch from it");
     assert.deepEqual(errors, []);
-    console.log("PASS project switch: workspace tabs and a clean folder open announce one change; revision chip, Datasheet panel, Constraint Manager (its cell edit kept) and tab saved state follow; nothing turns unsaved");
+    console.log("PASS project switch: workspace tabs and a clean folder open announce one change; revision chip, Datasheet panel, Constraint Manager (its cell edit kept; closed when its board is deleted) and tab saved state follow; nothing turns unsaved");
   } finally { await page.close(); }
 }
 
