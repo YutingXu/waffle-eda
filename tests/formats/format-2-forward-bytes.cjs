@@ -97,4 +97,4 @@ async function exercise() {
   assert.equal(reopened.owners.get(library).symbol.pins[0].x, 2);
   console.log("format-2-forward-bytes: physical manifest, sheet and library preserve opaque UTF-8 on scoped edit, inverse and re-open");
 }
-globalThis.__testDone = exercise().catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(exercise);

@@ -96,8 +96,8 @@ function inventory() {
   assert.deepEqual(found, [], "require tests/support/playwright.cjs instead of playwright-core so host state stays pinned");
 }
 
-(async () => {
+require("./async-suite.cjs")(async () => {
   await pins();
   inventory();
   console.log("pinned Playwright: en-US, UTC and mains power unless a suite sets them; no direct playwright-core requires");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

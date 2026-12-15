@@ -28,7 +28,7 @@ function unzip(bytes) {
   return out;
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- Names, revisions, variants ------------------------------------------------
   {
     const p = project();
@@ -682,4 +682,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(rows, [["a", "b,c", "d"], ["1", '2 "x"', "3"]]);
   }
   console.log("PASS release: names, migration, vendor bundles, pre-flight + overrides, manifest, zip, cache, variants, compare, worker list, thumbnails");
-})();
+});

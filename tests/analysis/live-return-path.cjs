@@ -689,7 +689,7 @@ function make4LayerBoard(items = []) {
 }
 
 // 11 & 12 (Async microtask checks for JSC & Node): WaffleRouteFeel.returnPath + prefs.js live toggle.
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const prevDoc = globalThis.document, prevHost = globalThis.WaffleNavHost, prevPrefs = globalThis.WafflePrefs, prevPref = globalThis.WafflePref, prevNavC = globalThis.WaffleNavCommon, prevLazy = globalThis.WaffleLazy;
   try {
     // Prepare lightweight DOM mock for WaffleRouteFeel.
@@ -950,8 +950,4 @@ globalThis.__testDone = (async () => {
   }
 
   console.log("live-return-path tests passed");
-})();
-globalThis.__testDone.catch(error => {
-  console.error(error && (error.stack || error));
-  if (typeof process !== "undefined") process.exitCode = 1;
 });

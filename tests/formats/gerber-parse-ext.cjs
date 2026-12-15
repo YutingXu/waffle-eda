@@ -181,8 +181,8 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.ok(hit && hit.polarity === "Clear (LPC)", "hitInspect inspects clear-only shapes");
 }
 
-// 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)
-globalThis.__testDone = (async () => {
+// 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters
+require("../support/async-suite.cjs")(async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";
   const outG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX8000000Y5000000D03*\nM02*\n";
   const parsedAsync = await P.parseFileAsync("Top.GTL", refG);
@@ -192,7 +192,4 @@ globalThis.__testDone = (async () => {
   assert.ok(cmp.raw.maxDev >= 2.8, "Hausdorff maxDev ~3.0mm for 3mm shift");
   assert.ok(cmp.raw.components.largest.length >= 2, "clusters emitted for A and B discrepancies");
   console.log("PASS gerber-parse-ext: %AB, nested %SR, %LM/%LR/%LS, %AM 2/22/6, G91, G05, X2, hitInspect, ZIP, worker compare");
-})();
-if (typeof require !== "undefined" && require.main === module) {
-  globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
-}
+});

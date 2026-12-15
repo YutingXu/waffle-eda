@@ -261,11 +261,11 @@ async function staleOccurrence() {
   assert.equal(C.resolvePaletteAnswer(result),null,"the same sheet and revision can represent a different occurrence");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   await stableBindingsAndRules();
   await futureAssertionScope();
   await cyclesAndDiagnostics();
   await incremental();
   await staleOccurrence();
   console.log("calculation bindings: stable fields, qualified voltage, cycles, assertion rules, waivers and 500-node incremental equivalence passed");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

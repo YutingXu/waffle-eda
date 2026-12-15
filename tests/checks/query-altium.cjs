@@ -124,4 +124,4 @@ async function verifyTransport() {
     console.log("PASS public Rules6 File Open → native rule adoption → Altium PcbDoc export → File Open: 41 distinct source rules; 22 supported, 6 partial, 13 source-only; unchanged role strings and one located retained edit");
   } finally {await worker.terminate();}
 }
-if (process.versions?.node) verifyTransport().catch(error=>{console.error(error);process.exitCode=1;});
+if (process.versions?.node) require("../support/async-suite.cjs")(verifyTransport);

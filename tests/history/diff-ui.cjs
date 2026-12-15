@@ -24,7 +24,7 @@ part(pcb, "C1").pinNets = {...part(pcb, "C1").pinNets, 1: "GND"};          // on
 part(sch, "C1").value = "4.7 nF";                                           // electrical property
 pcb.items.find(i => i.kind === "label").text = "REV B";                   // cosmetic
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- identical designs: nothing
   const same = M.create(base, clone(base));
   await same.run({});
@@ -193,4 +193,4 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.ok(!/<script src="packages\/history-diff-merge\/diff-(?:model|view|export)\.js">/.test(html), "no diff code loads at startup");
   assert.ok(html.includes('data-action="diff-compare"'), "Project › Compare…");
   console.log("diff-ui: ok");
-})().catch(e => { console.error(e); throw e; });
+});

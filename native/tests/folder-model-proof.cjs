@@ -148,4 +148,4 @@ async function main() {
   console.log("Authenticated, lease-bound native model proofs match byte verification and reject stale, malformed or unsupported replies.");
 }
 
-main().catch(error=>{ console.error(error); process.exitCode=1; });
+require("../../tests/support/async-suite.cjs")(main);

@@ -48,7 +48,7 @@ if (["--fixture","--storage-fixture"].includes(process.argv[2])) {
       edit(valueSheet,old));
   } else save(dir,root,sheet);
   process.stdout.write(JSON.stringify({...target,partId:part.id,member,projectId:root.header.id}));
-} else main().catch(error => {console.error(error); process.exitCode = 1;});
+} else require("../support/async-suite.cjs")(main);
 
 function request(op,args,body) {
   return JSON.parse(WaffleHeadless(JSON.stringify({op,args}),body).split("\n")[0]);
