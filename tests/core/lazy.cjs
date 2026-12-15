@@ -46,6 +46,8 @@ const curveKernel = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(landContours), "physical land contours are absent from cold canvas startup");
 assert.deepEqual(L.files("WaffleLandContours"), [curveKernel, landContours]);
 assert.ok(L.files("WafflePolygonPour").includes(curveKernel), "a direct pour request prepares the pad curve sampler");
+const importFiles = L.files("WaffleImportFormats"), schCurves = "packages/schematic-authoring/sch-curves.js";
+assert.ok(importFiles.includes(schCurves) && importFiles.indexOf(schCurves) < importFiles.indexOf("packages/import-export-kicad/import-kicad.js"), "the KiCad importer's Bézier sampler loads before it");
 
 
 const commitGraph = "shell/ui/commit-graph.js";
