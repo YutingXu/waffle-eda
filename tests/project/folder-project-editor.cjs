@@ -228,6 +228,24 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.equal(H.doc().items[0],item,"disk refresh retains the authoring identity used by Undo");
   assert.equal(item.text,"External edit");
   assert.equal(H.isDirty(),false);
+  {
+    // The manifest owns the project's settings: one removed outside Waffle is gone from the open project and
+    // stays gone after a Save; one this version does not know, added outside, is kept through a Save.
+    const settings = () => M.parse(paths.get(manifest),{kind:"project"});
+    H.edit(() => { H.project().units = "mil"; },"Units");
+    await H.saveAll();
+    const saved = settings(), units = [...saved.records()].find(row => row.kind === "projectSetting" && row.key === "units");
+    assert.ok(units,"the units setting is saved");
+    const future = {...units,id:"future-setting",key:"futureSetting"};
+    paths.set(manifest,C.serialize(C.edit(saved,{remove:[units.id],put:[future]})));
+    await session.synchronize([manifest]);
+    assert.equal(Object.hasOwn(H.project(),"units"),false,"a setting removed outside is gone from the open project");
+    assert.equal(H.project().futureSetting,"mil","a setting added outside is read");
+    H.edit(() => { H.project().description = "Edited here"; },"Description");
+    await H.saveAll();
+    const keys = [...settings().records()].filter(row => row.kind === "projectSetting").map(row => row.key).sort();
+    assert.deepEqual(keys,["description","futureSetting"],"Save writes neither the removed setting back nor drops the unknown one");
+  }
   const additive = JSON.parse(fs.readFileSync(path.join(__dirname,"../../native/tests/folder-transaction/additive.json"),"utf8"));
   for (const [name,text] of Object.entries(additive.files)) paths.set(name,te.encode(text));
   const withFuture = {grant:"additive",manifest:additive.manifest,name:"Forward sensor"};

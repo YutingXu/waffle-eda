@@ -353,6 +353,8 @@ globalThis.WaffleFolderProject = (() => {
       const value = await worker.run("owner", {record, ref});
       check(signal); check(readAbort.signal);
       await prepareRead(reader, value, purpose, signal, seen);
+      // Another read (a closure, a navigation) installed it meanwhile: that owner, perhaps already edited, stays.
+      if (owners.has(id)) return owners.get(id);
       const owner = install(value);
       delete ref.missing;
       const at = stamp();
@@ -1196,11 +1198,14 @@ globalThis.WaffleFolderProject = (() => {
         if (manifestChanged) {
           const [record] = await reader.read([manifestPath]);
           if (record.sha256 !== manifestHash) {
-            if (sharedEdit) {
-              notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
-              return;
-            }
-            const next = await worker.run("manifest",{record});
+            // Settings edited here, before or while the manifest is read, are kept: the disk's wait for a review.
+            const settingsEdited = () => {
+              if (sharedEdit) notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
+              return !!sharedEdit;
+            };
+            if (settingsEdited()) return;
+            const next = await worker.run("manifest",{record,held:Object.keys(project)});
+            if (settingsEdited()) return;
             const refs = indexMembership(next.members);
             for (const prior of membership.values()) {
               const ref = refs.get(prior.id);
@@ -1215,8 +1220,8 @@ globalThis.WaffleFolderProject = (() => {
             formatDiagnostic = next.formatDiagnostic;
             if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});
             const {documents,library,...settings} = next.project; void documents; void library;
-            // Empty optional native collections have no manifest rows.
-            for (const key of next.absent) delete project[key];
+            // The project's manifest fields become the manifest's: one it no longer carries is gone here too.
+            for (const key of next.removed) delete project[key];
             Object.assign(project,settings);
             notify("loaded",{kind:"project",purpose:"disk"});
           }
@@ -1236,10 +1241,11 @@ globalThis.WaffleFolderProject = (() => {
           if (parked) { changedPaths.add(ref.path); continue; }
           const disk = await worker.run("owner", {record, ref, install:false});
           if (parked) { changedPaths.add(ref.path); continue; }
+          if (!dirty.has(ref.id)) await prepareRead(reader, disk, "disk");
+          if (parked) { changedPaths.add(ref.path); continue; }
+          // Decided after the last read: an edit made while the disk version's definitions loaded is a conflict.
           if (dirty.has(ref.id)) conflictAt(ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
           else {
-            await prepareRead(reader, disk, "disk");
-            if (parked) { changedPaths.add(ref.path); continue; }
             install(disk, true);
             await worker.run("acceptExternal",{id:ref.id});
             delete ref.missing;

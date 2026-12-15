@@ -1071,7 +1071,9 @@
   function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
+    // The project's name, in the header and the window title at once (showDirty says nothing when nothing changed).
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
+    showDirty();
     if(kind&&kind.textContent!==kindLabel)kind.textContent=kindLabel;
     renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();
     syncChannelTabs();

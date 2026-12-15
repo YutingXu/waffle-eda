@@ -22,6 +22,7 @@ const model = {
   parse: codec.parse,
   manifest(file) { return {project:{id:file.header.id,name:file.header.name,documents:[],library:[]},
     members:codec.manifestMembers(file),entryDocument:file.header.entryDocument}; },
+  manifestField: key => key !== "documents" && key !== "library",
   documentWithDependencies(file,{name}) {
     const items = [...file.records()];
     return {owner:{...file.header,name,items}, dependencies:{libraries:items.filter(r=>r.kind==="part").map(r=>r.def),assets:[]}};
@@ -38,7 +39,7 @@ const hash = b => crypto.createHash("sha256").update(b).digest("hex");
 function mock({formatVersion="2.0"} = {}) {
   const paths = new Map(), reads = [], writes = [], leases = new Set(), staged = new Map();
   const manifests = new Set();
-  let next = 0, gate, state;
+  let next = 0, gate, state, readGate;
   const manifest = "Fixture.waffle", doc = i => "Board " + i + ".wpcb";
   const header = {kind:"project",id:"project",name:"Fixture",entryDocument:"doc-1",formatVersion};
   const source = {id:"layout-library",kind:"library",path:"libraries/part.wlib"};
@@ -50,6 +51,7 @@ function mock({formatVersion="2.0"} = {}) {
     async folderReadLease() { const lease = "lease-"+(++next); leases.add(lease); return {lease}; },
     async folderRead({lease,paths:requested}) {
       assert.ok(leases.has(lease)); reads.push(...requested);
+      if (readGate && requested.includes(readGate.path)) await readGate.done;
       if (formatVersion !== "2.0" && !manifests.has(lease)) {
         assert.equal(requested[0],manifest,"a later-version member is scoped by the same lease's manifest");
         manifests.add(lease);
@@ -87,9 +89,48 @@ function mock({formatVersion="2.0"} = {}) {
     async folderClose() {assert.equal(leases.size,0);}
   };
   return {host,paths,reads,writes,manifest,doc,staged,open: {grant:"root", manifest, name:"Fixture"},
-    hold(p) { gate=p; }};
+    hold(p) { gate=p; },
+    // holdRead(path): reads of path wait until the returned release() is called.
+    holdRead(path) { let release; readGate = {path,done:new Promise(resolve => release = resolve)}; return () => { readGate = null; release(); }; }};
 }
 globalThis.__testDone = (async () => {
+  {
+    // Two reads of the same unopened document (a closure and a navigation) overlap: the first install stays,
+    // so an edit made to it is never replaced by the second read's copy.
+    const twice = mock(), p = await C.open(twice.open,{host:twice.host,workerFactory});
+    try {
+      const release = twice.holdRead(twice.doc(2));
+      const closure = p.requireClosure({purpose:"compare"}), navigation = p.ensureDocument("doc-2");
+      await new Promise(resolve => setTimeout(resolve,20));
+      release();
+      const [, owner] = await Promise.all([closure,navigation]);
+      assert.equal(p.project.documents.filter(doc => doc.id === "doc-2").length,1);
+      assert.equal(p.project.documents.find(doc => doc.id === "doc-2"),owner,"one owner for doc-2: the first read's");
+    } finally { await p.close(); }
+  }
+  {
+    // Settings edited here while an outside manifest change is read are kept; the change waits for review.
+    const settings = mock();
+    let manifestGate = null;
+    const gatedWorker = () => {
+      const inner = workerFactory();
+      return {run:async (op,m,read) => { if (op === "manifest" && manifestGate) await manifestGate.done; return inner.run(op,m,read); },close() {}};
+    };
+    const p = await C.open(settings.open,{host:settings.host,workerFactory:gatedWorker});
+    try {
+      const root = codec.parse(settings.paths.get(settings.manifest));
+      settings.paths.set(settings.manifest,codec.serialize(codec.create({...root.header,name:"Renamed outside"},[...root.records()])));
+      let release; manifestGate = {done:new Promise(resolve => release = resolve)};
+      const reading = p.synchronize([settings.manifest]);
+      await new Promise(resolve => setTimeout(resolve,20));
+      p.record([{id:p.project.id,kind:"project",settings:{...p.project,documents:undefined,library:undefined,name:"Named here"}}]);
+      p.project.name = "Named here";
+      release(); manifestGate = null;
+      await reading;
+      assert.equal(p.project.name,"Named here","the settings edited during the read stay");
+      assert.equal(p.dirty,true);
+    } finally { await p.close(); }
+  }
   {
     // A change made outside Waffle (an MCP write, a git pull) adds a library member, places a part
     // that uses it and renames the project: one reload installs all three. This suite runs the worker

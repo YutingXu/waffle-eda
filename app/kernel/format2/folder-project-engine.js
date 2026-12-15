@@ -127,9 +127,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         for (const ref of indexed) members.set(ref.id,ref);
         project = projection.project; manifest = item;
       }
-      // absent: the optional project fields this manifest does not carry, for a reader that already holds a project.
-      const absent = [...(model.optionalProjectFields || []), "releaseDescriptors"].filter(key => !Object.hasOwn(projection.project, key));
-      return {project:projection.project,members:indexed,entry:projection.entryDocument,absent,
+      return {project:projection.project,members:indexed,entry:projection.entryDocument,
         newer: !!item.file.newer, readOnly: !!(item.file.readOnly || projection.readOnly),
         unsupportedFeatures:item.file.unsupportedFeatures ?? [], formatDiagnostic:codec.unsupportedMessage?.(item.file),
         manifestPath: item.path, sha256: item.sha256};
@@ -565,7 +563,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     async function run({op, ...m}) {
       switch (op) {
-        case "manifest": return applyManifest(m.record, m.install !== false);
+        case "manifest": {
+          const root = applyManifest(m.record, m.install !== false);
+          // removed: of the fields a reader holds (held), those the manifest stores but no longer carries.
+          return m.held ? {...root, removed: m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key))} : root;
+        }
         case "owner": return readOwner(m.record, m.ref, m.install !== false);
         case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i]));
         case "workspaceReferences": {

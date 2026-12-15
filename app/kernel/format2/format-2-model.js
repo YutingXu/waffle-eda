@@ -1021,8 +1021,11 @@ globalThis.WaffleFormat2Model = (() => {
   const PROJECT_LISTS = [["variants", "variant"], ["outputJobs", "outputJob"], ["bomViews", "bomView"],
     ["savedQueries", "savedQuery"], ["savedViews", "savedView"], ["slides", "slide"],
     ["datasheets", "datasheetRef"], ["datasheetAnnotations", "datasheetAnnotation"]];
-  // Project lists the manifest leaves out when they are empty: a re-read manifest without them clears them.
-  const optionalProjectFields = Object.freeze([...PROJECT_LISTS,...LINK_MAPS].filter(([,kind]) => F.isOptionalManifestKind(kind)).map(([key]) => key));
+  const optionalProjectField = name => [...PROJECT_LISTS,...LINK_MAPS].some(([key,kind]) => key === name && F.isOptionalManifestKind(kind));
+  // Project fields the manifest does not store: the window's own state, the members (documents, library and layout
+  // blocks), and what other files keep. Every other field of a project is the manifest's, known to this version or not.
+  const UNSTORED = new Set([...LOCAL, "documents", "library", "layoutBlocks", "revisions", "revisionStore", "blobs", "sourceDrillPlots", "source"]);
+  const manifestField = key => !UNSTORED.has(key);
   function queryRecords() {
     if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../../kernel/records/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
@@ -1154,9 +1157,9 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function projectRows(project, manifestId, references, state, releases, previous) {
     const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)]);
-    const rows = [...references, ...releases], skip = new Set([...LOCAL, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
-      "format", "version", "formatVersion", "documents", "library", "layoutBlocks", "rules", "signals", "review",
-      "revisions", "releaseDescriptors", "revisionStore", "blobs", "sourceDrillPlots", "source"]);
+    // Fields stored as their own records, or not at all, are not project settings.
+    const rows = [...references, ...releases], skip = new Set([...UNSTORED, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
+      "format", "version", "formatVersion", "rules", "signals", "review", "releaseDescriptors"]);
     const savedSettings = new Map(), prior = previous && priorMembers(previous);
     if (previous) for (const row of previous.records()) if (row.kind === "projectSetting") savedSettings.set(row.key, row.id);
     function setting(key, value) {
@@ -1499,7 +1502,7 @@ globalThis.WaffleFormat2Model = (() => {
     return F.edit(project, {remove: ids});
   }
 
-  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectFields,
+  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
     parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, tableEditStale, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
