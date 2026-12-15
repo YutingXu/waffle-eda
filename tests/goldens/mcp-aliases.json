@@ -381,7 +381,11 @@
   "note": "Design insights are advice, never violations: DRC, ERC and Release do not count them. Messages and object names come from the design (untrusted text).",
   "notes": [],
   "total": 3,
-  "untrusted_design_text": true
+  "untrusted_design_text": true,
+  "examined": {
+   "documents": 2,
+   "checks": 34
+  }
  },
  "run_drc": {
   "document_id": "<pcb1>",
@@ -498,7 +502,8 @@
       "text": "Component R? Resistor has not been annotated"
      }
     ],
-    "total": 1
+    "total": 1,
+    "next_offset": null
    }
   },
   "counts": {

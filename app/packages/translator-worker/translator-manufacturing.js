@@ -28,9 +28,11 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     return {project, doc:documentFor(project,opt,kind)};
   }
   function documentFor(project, opt, kind = "pcb") {
-    const id = kind === "panel" ? opt.panelId : opt.documentId;
-    const doc = project.documents.find(d => d.kind === kind && (id == null || d.id === id));
-    if (!doc) throw Error(kind === "panel" ? "Choose a PCB panel to export." : "Choose a PCB layout to export.");
+    // By ID or name (the rule of the MCP document resolver), of the kind exported.
+    const id = kind === "panel" ? opt.panelId : opt.documentId, fits = project.documents.filter(d => d.kind === kind);
+    const doc = id == null ? fits[0] : fits.find(d => d.id === id) || fits.find(d => d.name === id) || fits.find(d => String(d.name).toLowerCase() === String(id).toLowerCase());
+    const what = kind === "panel" ? "PCB panel" : "PCB layout";
+    if (!doc) throw Error(id == null ? "Choose a " + what + " to export." : "The project has no " + what + " " + id + ". list_documents lists the documents with their IDs and kinds.");
     return doc;
   }
   function dateOf(value) {

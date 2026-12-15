@@ -175,17 +175,18 @@ globalThis.WaffleHeadless = (() => {
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   // A document by ID or name (the rule of the server's _pick_doc and run_command's document_id), else the
   // first of the kind. A document of another kind is refused, never read as "no findings".
-  function documentFor(p, id, kind) {
+  // arg: the argument that named it, which a refusal names.
+  function documentFor(p, id, kind, arg = "document_id") {
     const named = id != null && (p.documents.find(x => x.id === id) || p.documents.find(x => x.name === id) ||
       p.documents.find(x => String(x.name).toLowerCase() === String(id).toLowerCase()));
     const d = id != null ? named : p.documents.find(x => x.kind === kind) || p.documents[0];
-    if (!d) fail(id != null ? "The project has no document " + id + ". list_documents lists the documents with their IDs." :
+    if (!d) fail(id != null ? arg + ": The project has no document " + id + ". list_documents lists the documents with their IDs." :
       "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
-    if (kind && d.kind !== kind) fail("Document " + d.name + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
+    if (kind && d.kind !== kind) fail((id != null ? arg + ": " : "") + "Document " + d.name + (id != null && id !== d.name ? " (" + id + ")" : "") + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
     return d;
   }
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
-  const board = (p, id) => documentFor(p, id, "pcb");
+  const board = (p, id, arg) => documentFor(p, id, "pcb", arg);
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
     if (!S.work) { S.work = JSON.parse(JSON.stringify(S.base)); globalThis.WaffleSignals?.attach?.(S.work); }
@@ -253,15 +254,13 @@ globalThis.WaffleHeadless = (() => {
       if (documentId != null) counts[m.class]++;
       byCheck[m.check] = (byCheck[m.check] || 0) + 1;
       if (!want.has(m.class) || checks && !checks.has(m.check)) continue;
-      const g = classes[m.class] || (classes[m.class] = {total: 0, items: []});
-      g.total++;
-      if (g.items.length < limit) {
-        const row = {check: m.check, text: m.text, document_id: m.documentId ?? null};
-        if (m.objectId) row.object_id = m.objectId;
-        if (m.point) row.at = point(m.point);
-        g.items.push(row);
-      }
+      const row = {check: m.check, text: m.text, document_id: m.documentId ?? null};
+      if (m.objectId) row.object_id = m.objectId;
+      if (m.point) row.at = point(m.point);
+      (classes[m.class] ||= []).push(row);
     }
+    // Each class is one page (total, items, next_offset): a cut list says so.
+    for (const c of Object.keys(classes)) classes[c] = page(classes[c], {limit});
     const passed = r.complete !== false && (documentId == null ? r.passed : counts.Fatal + counts.Error === 0);
     const summary = documentId == null ? r.summary : "Selected document: " +
       [counts.Fatal + " fatal", counts.Error + " errors", counts.Warning + " warnings", counts.Info + " informational"].join(", ");
@@ -291,6 +290,14 @@ globalThis.WaffleHeadless = (() => {
     const p = project(), doc = board(p, a.document_id), filter = a.rules;
     const isAntennaRule = type => /^(?:netantennae|net antennae|atrium-netantennae)$/i.test(type);
     const antennae = !!filter?.some(isAntennaRule);
+    if (filter) {
+      // A value that is no rule type, name or ID is refused: a filter that matches nothing would read as a pass.
+      const rules = a.rule_set ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, a.rule_set) : WaffleRules.stored(doc, p) || WaffleRules.defaults();
+      const known = new Set([...Object.keys(WaffleRules.types), "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
+        ...(rules.list || []).flatMap(r => [r.id, r.name])].map(s => String(s).toLowerCase()));
+      const bad = filter.filter(s => !isAntennaRule(s) && !known.has(String(s).toLowerCase()));
+      if (bad.length) fail("rules has no rule type, rule name or rule ID " + bad.join(", ") + ". list_rules lists the board's rules with their names, IDs and types.");
+    }
     const engineTypes = filter?.filter(type => !isAntennaRule(type));
     const onlyTypes = engineTypes?.every(type => Object.hasOwn(WaffleRules.types, type)) ? [...new Set(engineTypes)].sort() : undefined;
     const checkMode = a.all_checks || filter || a.rule_set ? "all" : undefined;
@@ -408,6 +415,13 @@ globalThis.WaffleHeadless = (() => {
       }
     };
     const done = [];
+    // Each action's own fields; a missing one is refused by name before anything changes.
+    const NEEDS = {update: ["rule_id"], remove: ["rule_id"], add: ["type"], set_net_class: ["name", "nets"], remove_net_class: ["name"],
+      set_diff_pair: ["name", "positive", "negative"], remove_diff_pair: ["name"]};
+    a.changes.forEach((c, i) => {
+      const missing = (NEEDS[c.action] || []).filter(k => c[k] == null);
+      if (missing.length) fail("changes[" + i + "] (" + c.action + ") needs " + missing.join(" and ") + ".");
+    });
     for (const c of a.changes) {
       if (c.action === "update") { const r = find(c.rule_id); assign(r, c.set); done.push("Updated " + r.name); }
       else if (c.action === "remove") { const r = find(c.rule_id); set.list.splice(set.list.indexOf(r), 1); done.push("Removed " + r.name); }
@@ -512,7 +526,7 @@ globalThis.WaffleHeadless = (() => {
   function translatedJob(a, body) {
     const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
     let ref = a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition.");
-    if (a.board != null) { board(p, a.board); ref = {...J.resolve(p, ref, a), board: a.board}; }
+    if (a.board != null) { board(p, a.board, "board"); ref = {...J.resolve(p, ref, a), board: a.board}; }
     if (a.panel != null) ref = {...J.resolve(p, ref, a), panel: a.panel};
     const r = J.run(p, ref, {date: dateOf(a.date), revision: a.revision, reportHashes: false, provenance:a.provenance,
       odbEnabled:a.odbEnabled!==false, translate: WaffleTranslators.exportSession()});
@@ -534,7 +548,7 @@ globalThis.WaffleHeadless = (() => {
   function bom(a) {
     const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
     const p = variantOf(base, a.variant !== undefined ? a : {variant: B.findView(base, a.view || "")?.variant});
-    if (a.board != null) board(p, a.board);
+    if (a.board != null) board(p, a.board, "board");
     const view = a.view ? (B.findView(p, a.view) || fail("There is no BOM view called " + a.view + ". Views: " + (B.views(p).map(v => v.name).join(", ") || "none") + ".")) : null;
     const collected = B.collect(p, {source: a.source ?? view?.source, board: a.board});
     const settings = view ? {view: view.name} : {};
@@ -559,7 +573,7 @@ globalThis.WaffleHeadless = (() => {
   function bomOptimise(a) {
     const B = need("WaffleBOM", "packages/bom/bom.js"); need("WaffleBOMOptimiser", "packages/bom/bom-optimiser.js");
     const apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : project();
-    if (a.board != null) board(p, a.board);
+    if (a.board != null) board(p, a.board, "board");
     const r = B.optimise(p, {source: a.source, board: a.board, checks: a.checks !== false});
     let applied = null;
     if (apply) {
@@ -1487,6 +1501,11 @@ globalThis.WaffleHeadless = (() => {
     const SW = need("WaffleSheetWidgets", "packages/widgets/sheet-widgets.js");
     const WC = need("WaffleWidgetCatalogue", "packages/widgets/widget-catalogue.js");
     const action = a.action;
+    // document_id and part are resolved whatever the action: a wrong one is refused, never ignored.
+    if (a.document_id != null) documentFor(project(), a.document_id, "schematic");
+    if (a.part != null && !project().documents.some(d => d.kind === "schematic" && d.items.some(i => i.kind === "part" &&
+        (i.id === a.part || String(i.ref).toUpperCase() === String(a.part).toUpperCase()))))
+      fail("part: No component " + a.part + " is on a schematic sheet (by ID or designator). list_components lists the components with their IDs and designators.");
     const ctxFor = (p, doc) => {
       const defs = defsOf(p);
       const calcRecs = globalThis.WaffleCalculationRecords?.forOutput?.(p);
@@ -1736,6 +1755,8 @@ globalThis.WaffleHeadless = (() => {
   function listNotebook(a) {
     const p = project();
     const docId = a.document_id != null ? documentFor(p, a.document_id).id : undefined;
+    if (a.item_id != null && !p.documents.some(d => (docId == null || d.id === docId) && (d.items || []).some(i => i.id === a.item_id)))
+      fail("item_id " + a.item_id + " is on no " + (docId == null ? "document" : "document " + docId) + ". list_items lists the objects with their IDs.");
     const out = WaffleNotebook.read(p, {docId, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
     const docs = new Map((p.documents || []).map(d => [d.id, d]));
     const extItems = [];
@@ -1747,7 +1768,7 @@ globalThis.WaffleHeadless = (() => {
   }
 
   const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").run(a, body),
-    constraints: a => need("WaffleConstraints", "packages/drc/constraints.js").headless(a, {project, mutable, board, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
+    constraints: a => need("WaffleConstraints", "packages/drc/constraints.js").headless(a, {project, mutable, board, documentFor, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
     panelize, fab_file: fabFile, output_jobs: outputJobs, translated_job: translatedJob, fab_done: () => { S.fab = null; return {}; }, bom, bom_optimise: bomOptimise, annotate,
     stackup_get: stackupGet, stackup_change: stackupChange, impedance_plan: impedancePlan, net_lengths: netLengths, matched_lengths: matchedLengths, pour,
@@ -1776,6 +1797,8 @@ globalThis.WaffleHeadless = (() => {
     return job.result;
   };
   OPS.calculate = a => {
+    // document_id by ID or name, of the kind the calculation reads (a board for a calculator, else a sheet).
+    if (a.document_id != null) a = {...a, document_id: documentFor(project(), a.document_id, a.calculator != null ? "pcb" : "schematic").id};
     if (a.calculator != null) return need("WaffleCalc", "packages/calculators/calculators.js").headless(a, {project, board});
     const engine = need("WaffleCalculations", "packages/calculations/calculations.js"), p = project();
     const documents = p.documents.filter(d => d.kind === "schematic" && (!a.document_id || d.id === a.document_id));
@@ -1840,6 +1863,7 @@ globalThis.WaffleHeadless = (() => {
   OPS.field_solve = a => {
     const FS = need("WaffleFieldSolver", "packages/impedance/field-solver.js"), I = globalThis.WaffleImpedance;
     let geom = {...(a.geometry || {})};
+    if (a.document_id != null && !a.layer) board(project(), a.document_id); // refused when it names no board, though only layer reads it
     if (a.layer) {
       const p = project(), doc = board(p, a.document_id), ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js");
       const g = need("WaffleImpedance", "packages/impedance/impedance.js").geometry(ST.get(doc, defsOf(p)).layers, a.layer);

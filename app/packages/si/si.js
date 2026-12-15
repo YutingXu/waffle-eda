@@ -1412,7 +1412,7 @@ globalThis.WaffleSI = (() => {
     const crosstalk = [...seen.values()].sort((a, b) => b.next - a.next);
     const pairs = nets.map(n => n.diff).filter(Boolean);
     const out = {document_id: ctx.doc.id, nets, events, returns, crosstalk, pairs, notes: [...ctx.notes], options: {...ctx.opts},
-      stats: {ms: r2(ms), nets: nets.length, segments: ctx.segs.length, context: r2(ctx.built)}};
+      stats: {ms: r2(ms), nets: nets.length, segments: ctx.segs.length, context_ms: r2(ctx.built)}};
     out.violations = violations(out);
     return out;
   }

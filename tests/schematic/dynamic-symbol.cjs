@@ -115,7 +115,7 @@ A.validate(p);
   r = DS.headless(q, {op: "freeze", designator: "J1"});
   assert.equal(r.dynamic, false);
   assert.deepEqual(DS.headless(q, {op: "list"}).connectors, []);
-  assert.throws(() => DS.headless(q, {op: "freeze", def_id: "nope"}), /not a dynamic connector/);
+  assert.throws(() => DS.headless(q, {op: "freeze", def_id: "nope"}), /def_id nope is no library definition/);
 }
 
 // The real editor's active- and background-sheet settle paths run in scripts/test-undo-editor.cjs.
