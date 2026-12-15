@@ -204,24 +204,39 @@ test("forced positions, keep-outs and a region are respected", () => {
   assert.ok(reg.moves.every(m => m.to[0] > 30));
 });
 
-// Keep-out restrictions (Waffle.keepoutBlocks): a via-only keep-out does not hold footprints off; a pad
-// keep-out does, and the DRC (WafflePCBDraw.keepoutViolations) finds no placed pad in it.
-test("keep-outs hold footprints off only when they restrict pads", () => {
+// Keep-out restrictions: a keep-out holds a footprint off when it restricts a kind the footprint holds on the
+// keep-out's layers (WafflePCBDraw.partKeepoutKinds, the DRC's own enumeration of a part's pads, vias and
+// copper), and the DRC (WafflePCBDraw.keepoutViolations) then finds nothing placement moved in it.
+test("keep-outs hold off the footprints whose pads, vias or copper they restrict", () => {
   for (const m of ["spatial", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const run = restrictions => {
-    const {doc, defs, project} = design({ics: 2});
-    doc.items.push({id: "ko", kind: "graphic", layer: "Keepout", points: [[0, 0], [30, 0], [30, 40], [0, 40]], closed: true, fill: true, width: 0, keepoutRestrictions: restrictions});
-    const best = P.propose(project, doc, defs, {seed: 1}).alternatives[0];
-    const {copy} = check(doc, defs, best), moved = new Set(best.moves.map(m => m.id));
-    return {left: best.moves.filter(m => m.to[0] < 30).length, rows: WafflePCBDraw.keepoutViolations(copy, defs, {limit: Infinity}).filter(v => moved.has(v.id))};
-  };
   const bits = A.keepoutBits;
+  // extra: what the 0603 footprint also holds (a via, as a thermal-pad part; a copper shape, as a net tie).
+  const run = (restrictions, {extra, layer = "Keepout"} = {}) => {
+    const {doc, defs, project} = design({ics: 2});
+    if (extra) { const c = defs.get("c0603"); defs.set("c0603", {...c, footprint: {...c.footprint, ...extra(c.footprint)}}); }
+    doc.items.push({id: "ko", kind: "graphic", layer, keepout: layer !== "Keepout" || undefined, points: [[0, 0], [30, 0], [30, 40], [0, 40]], closed: true, fill: true, width: 0, keepoutRestrictions: restrictions});
+    const best = P.propose(project, doc, defs, {seed: 1}).alternatives[0];
+    const {copy} = check(doc, defs, best), moved = new Set(best.moves.map(m => m.id)), refs = new Map(doc.items.map(i => [i.id, i.ref]));
+    const left = best.moves.filter(m => m.to[0] < 30).map(m => refs.get(m.id));
+    return {left, rows: WafflePCBDraw.keepoutViolations(copy, defs, {limit: Infinity}).filter(v => moved.has(v.id)).map(v => v.title)};
+  };
   const pads = run(bits.smdPad | bits.throughPad);
-  assert.equal(pads.left, 0, "no footprint under a pad keep-out");
-  assert.deepEqual(pads.rows, []);
+  assert.deepEqual([pads.left, pads.rows], [[], []], "no footprint under a pad keep-out");
   const vias = run(bits.via);
-  assert.ok(vias.left > 0, "footprints use the board under a via-only keep-out");
+  assert.ok(vias.left.length > 0, "footprints use the board under a via-only keep-out");
   assert.deepEqual(vias.rows, []);
+  const thermal = run(bits.via, {extra: fp => ({pads: [...fp.pads, {number: "", kind: "via", x: 0, y: 0, diameter: .5, drill: .25}]})});
+  assert.deepEqual(thermal.rows, [], "a footprint with its own via stays out of a via keep-out");
+  assert.ok(thermal.left.length > 0 && !thermal.left.some(r => /^C/.test(r)), "the others still use it: " + thermal.left);
+  const tie = run(bits.copper, {extra: fp => ({shapes: [...(fp.shapes || []), {kind: "graphic", layer: "Top", fill: true, closed: true, width: 0, points: [[-.3, -.2], [.3, -.2], [.3, .2], [-.3, .2]]}]})});
+  assert.deepEqual(tie.rows, [], "a footprint with copper stays out of a copper keep-out");
+  assert.ok(tie.left.length > 0 && !tie.left.some(r => /^C/.test(r)), "the others still use it: " + tie.left);
+  const tht = run(bits.throughPad);
+  assert.deepEqual(tht.rows, [], "through-hole pads stay out of a through-hole pad keep-out");
+  assert.ok(tht.left.length > 0 && !tht.left.some(r => /^J/.test(r)), "SMD footprints still use it: " + tht.left);
+  const inner = run(bits.smdPad | bits.throughPad | bits.copper | bits.track | bits.via, {layer: "Inner 1"});
+  assert.deepEqual(inner.rows, [], "through-hole pads stay out of an inner-layer keep-out");
+  assert.ok(inner.left.length > 0 && !inner.left.some(r => /^J/.test(r)), "SMD footprints still use it: " + inner.left);
 });
 test("rooms keep their channel's footprints together", () => {
   const {doc, defs, project} = design({ics: 2, perIc: 2, headers: 0});
