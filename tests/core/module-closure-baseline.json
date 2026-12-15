@@ -28,7 +28,6 @@
   "packages/drc/drc-view.js|WaffleDRCWaivers": 6,
   "packages/drc/drc-view.js|WaffleLivePourClient": 1,
   "packages/drc/rules.js|WaffleNumericFields": 4,
-  "packages/drc/rules.js|WaffleStackup.layers": 1,
   "packages/eco-netlist/eco.js|WaffleDesignQueryRecord": 1,
   "packages/eco-netlist/eco.js|WaffleRules": 1,
   "packages/editor-tools/drop-editor.js|WaffleButter": 1,

@@ -574,4 +574,16 @@ assert.ok(ms<8000,"dense board took "+ms+" ms");assert.ok(out.total>0);
   assert.deepEqual(run([drilled,track("b","B",[[0,0],[2,0]],.2,"Bottom")],base,{types:["clearance","short"]}).violations,[]);
   assert.deepEqual(run([drilled,track("t","B",[[0,0],[2,0]])],base,{types:["clearance","short"]}).violations.map(v=>v.type).sort(),["clearance","short"]);
 }
+// A directional rule (an object against a set of references): the object answers to the highest-priority
+// rule whose first scope matches it and whose references the caller finds on the board.
+{
+  const set=withRules(c=>{c.list.push(rule("returnPathVia","wide",{priority:2,distance:1,scope2:scope("net","GND")}),rule("returnPathVia","sig",{priority:1,distance:1,scope:scope("net","SIG"),scope2:scope("net","GND")}));});
+  const R2=R.compiled(board([]),{rules:set,defs}),pick=(net,referenced=()=>true)=>R2.directed("returnPathVia",{kind:"net",name:net,net},referenced)?.name??null;
+  assert.equal(pick("SIG"),"sig","the higher priority rule whose first scope matches");
+  assert.equal(pick("OTHER"),"wide","a rule whose first scope does not match is passed over");
+  assert.equal(pick("SIG",r=>r.name!=="sig"),"wide","a rule with no reference on the board is passed over");
+  assert.equal(pick("SIG",()=>false),null,"no rule has a reference");
+  set.list.find(r=>r.name==="sig").priority=3;
+  assert.equal(R.compiled(board([]),{rules:set,defs}).directed("returnPathVia",{kind:"net",name:"SIG",net:"SIG"},()=>true).name,"wide","priority, not list order");
+}
 console.log("PASS DRC width, via style, holes, annular ring, routing layers, clearance shapes, shorts, un-routed nets, silk, differential pairs, lengths, matched lengths, limits and report ("+ms+" ms for 25k objects, "+out.stats.candidates+" candidate pairs)");

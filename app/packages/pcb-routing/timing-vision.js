@@ -325,7 +325,7 @@ globalThis.WaffleTiming = (() => {
     let netsList = null, xsAll = o.xSignals || null;
     const getNets = () => (netsList ??= idx ? [...idx.groups.keys()].sort() : boardNets(board));
     const getXsAll = () => (xsAll ??= X?.list ? X.list(board, idx?.parts, proj) : []);
-    const pairOf = n => R?.pairOfNet?.get(n)?.name;
+    const pairOf = n => R.pairOfNet?.get(n)?.name;
     const netCache = o.timingMap || new Map(), xsCache = o.xsTimingMap || new Map();
     const getNet = n => (netCache.has(n) || netCache.set(n, netTiming(board, defs, n, opts)), netCache.get(n));
     const getXs = x => {
@@ -341,23 +341,32 @@ globalThis.WaffleTiming = (() => {
       if (isXs) for (const x of getXsAll()) fn(x, x.name, {kind: "signal", name: x.name, net: x.nets?.[0] || "", xSignal: x.name}, x.nets || []);
       else for (const n of getNets()) fn(n, n, {kind: "net", name: n, net: n, pair: pairOf(n)}, [n]);
     };
-    const claimedNets = o.claimedNets || new Set(), claimedXs = o.claimedXs || new Set(), filterNets = o.filterNets || null, results = [];
-    for (const r of rules) {
+    const filterNets = o.filterNets || null, results = [];
+    // Each rule's sides (an xSignal or a net) and its references: the second side's objects in its
+    // second scope. A signal answers to the rule R.directed picks: one of its own side with a reference.
+    const sides = new Map(rules.map(r => {
       const xs1 = isXsDep(r.scopePlan), xs2 = isXsDep(r.scope2Plan);
-      const side1Xs = xs1 || (xs2 && isAllScope(r.scope)), side2Xs = xs2 || (xs1 && isAllScope(r.scope2));
-      const hits = [], claimed = side1Xs ? claimedXs : claimedNets;
-      scanSide(side1Xs, (item, key, subj, itemNets) => {
-        if (claimed.has(key) || !r.m1(subj)) return;
-        claimed.add(key);
-        if (!filterNets || itemNets.some(n => filterNets.has(n))) hits.push(item);
-      });
-      if (!hits.length) continue;
+      return [r, {side1Xs: xs1 || (xs2 && isAllScope(r.scope)), side2Xs: xs2 || (xs1 && isAllScope(r.scope2))}];
+    }));
+    const refs = new Map(), refsOf = r => {
+      let list = refs.get(r);
+      if (!list) { refs.set(r, list = []); scanSide(sides.get(r).side2Xs, (item, _key, subj) => { if (r.m2(subj)) list.push(item); }); }
+      return list;
+    };
+    const hitsOf = new Map();
+    for (const xs of [false, true]) if (rules.some(r => sides.get(r).side1Xs === xs)) scanSide(xs, (item, _key, subj, itemNets) => {
+      const r = R.directed("relativeDelay", subj, x => sides.get(x)?.side1Xs === xs && refsOf(x).length > 0);
+      if (r && (!filterNets || itemNets.some(n => filterNets.has(n)))) (hitsOf.get(r) || hitsOf.set(r, []).get(r)).push(item);
+    });
+    for (const r of rules) {
+      const hits = hitsOf.get(r);
+      if (!hits) continue;
+      const {side1Xs, side2Xs} = sides.get(r);
       const refDelays = [];
-      scanSide(side2Xs, (item, _key, subj) => {
-        if (!r.m2(subj)) return;
+      for (const item of refsOf(r)) {
         const m = side2Xs ? getXs(item) : getNet(item);
         if (side2Xs ? !m.unrouted : m.length > EPS) refDelays.push(m.delay);
-      });
+      }
       const refDelay = aggregateRefDelay(refDelays, r.reference);
       if (refDelay == null) continue;
       const minOff = num(r.minOffset) ? r.minOffset : 0, maxOff = num(r.maxOffset) ? r.maxOffset : 0;

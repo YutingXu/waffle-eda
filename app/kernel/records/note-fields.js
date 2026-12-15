@@ -457,6 +457,19 @@ globalThis.WaffleNoteFields = (() => {
     }
     return out+s.slice(pos);
   }
+  // What a text that shows other objects' fields depends on, for a reader that keeps its resolved
+  // value (board geometry, online DRC): the names its inline references use, and the names an object
+  // answers to (resolve: its id, its designator or name), both lower-cased. A text shows a field of
+  // an object when the two meet.
+  function referencedNames(text) {
+    const out=new Set();
+    for (const ref of scanInlineRefs(text)) {
+      const h=lower(parse(ref.expr).head);
+      if (h && h!=="sheet" && h!=="project" && !h.startsWith("net ")) out.add(h);
+    }
+    return out;
+  }
+  const namesOf=item=>[lower(nameOf(item)),lower(item.id)];
   function complete(project,doc,prefixText="",limit=24,opts={}) {
     const p=lower(String(prefixText).replace(/^\{/,"")), rows=[],seen=new Set();
     const dot=p.indexOf(".");
@@ -576,5 +589,5 @@ globalThis.WaffleNoteFields = (() => {
     const m=/^\s*=(Title|CurrentDate|Revision|ProjectName)\s*$/i.exec(text);
     return m ? ({title:"sheet.Title",currentdate:"sheet.CurrentDate",revision:"project.Revision",projectname:"project.Name"})[lower(m[1])] : null;
   }
-  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
+  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,referencedNames,namesOf,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
 })();
