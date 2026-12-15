@@ -1483,25 +1483,30 @@ globalThis.WaffleCollision3D = (() => {
     const stats = {bodies: list.length, pairs: 0, exact: 0, mesh: 0, hull: 0, board: 0, enclosure: 0, buildMs: B.ms};
     const rules = opts.rules?.length ? opts.rules : null, unassessed = new Set();
     const H = r => r ? r.gap ?? 0.25 : opts.gap ?? 0, V = r => r ? r.vertical ?? 0.25 : opts.vertical ?? opts.gap ?? 0;
+    // Rule masks: rule k scopes a body as the first (m1) or second (m2) object when bit k & 31 of
+    // word k >> 5 is set. A pair takes the first rule, in priority order, that scopes it.
+    const words = rules ? (rules.length + 31) >> 5 : 0;
     if (rules) {
-      const n = Math.min(rules.length, 30);
       for (const b of list) {
         const o = {id: b.id, item: b.item, kind: b.item?.kind, definition: defs?.get(b.item?.def),
           net: "", component: b.ref, layer: b.side, at: b.xy};
-        let m1 = 0, m2 = 0;
-        for (let k = 0; k < n; k++) { if (rules[k].m1(o)) m1 |= 1 << k; if ((rules[k].m2 || rules[k].m1)(o)) m2 |= 1 << k; }
-        b.m1 = m1; b.m2 = m2;
+        const m1 = new Int32Array(words), m2 = new Int32Array(words);
+        for (let k = 0; k < rules.length; k++) { if (rules[k].m1(o)) m1[k >> 5] |= 1 << (k & 31); if ((rules[k].m2 || rules[k].m1)(o)) m2[k >> 5] |= 1 << (k & 31); }
+        b.m1 = m1; b.m2 = m2; b.scoped = m1.some(Boolean) || m2.some(Boolean);
       }
     }
     const ruleOf = (a, b) => {
       if (!rules) return null;
-      const m = (a.m1 & b.m2) | (b.m1 & a.m2);
-      if (!m) return undefined;
-      return rules[31 - Math.clz32(m & -m)];
+      for (let w = 0; w < words; w++) {
+        const m = (a.m1[w] & b.m2[w]) | (b.m1[w] & a.m2[w]);
+        if (m) return rules[w * 32 + 31 - Math.clz32(m & -m)];
+      }
+      return undefined;
     };
+    const scopes = (b, k) => ((b.m1[k >> 5] | b.m2[k >> 5]) >> (k & 31) & 1) === 1;
     const horizontalReach = rules ? Math.max(...rules.map(H)) : H(null), verticalReach = rules ? Math.max(...rules.map(V)) : V(null);
     const reach = B.folded ? Math.max(horizontalReach, verticalReach) : horizontalReach;
-    const scoped = rules ? list.filter(b => b.m1 || b.m2) : list;
+    const scoped = rules ? list.filter(b => b.scoped) : list;
     scoped.forEach((b, i) => { b.index = i; });
     const flatXY = b => b.xy;
 
@@ -1605,7 +1610,7 @@ globalThis.WaffleCollision3D = (() => {
       bBvh = boardBVH(B.model);
       if (bBvh.count) {
         for (const b of scoped) {
-          const r = rules ? rules.find((x, k) => k < 30 && ((b.m1 | b.m2) >> k & 1) && x.board !== false && x.fold !== "flat") : null;
+          const r = rules ? rules.find((x, k) => scopes(b, k) && x.board !== false && x.fold !== "flat") : null;
           if (rules && !r) continue;
           if (boxBoxDistSq(b.box, bBvh.box) > EPS * EPS) continue;
           const bodyBvh = bvhOf(b, true);
@@ -1629,7 +1634,7 @@ globalThis.WaffleCollision3D = (() => {
       const wantEnc = !rules || rules.some(r => r.enclosure !== false && (!B.folded ? r.fold !== "folded" : r.fold !== "flat"));
       if (wantEnc) {
         const encGapFor = r => enclosureGapOf(opts.enclosureGap ?? r?.enclosureGap, doc, enc, r ? H(r) : (opts.gap ?? DEFAULT_ENCLOSURE_GAP));
-        const encRuleFor = b => rules ? rules.find((x, k) => k < 30 && ((b.m1 | b.m2) >> k & 1) && x.enclosure !== false) : null;
+        const encRuleFor = b => rules ? rules.find((x, k) => scopes(b, k) && x.enclosure !== false) : null;
         const boardRule = rules ? rules.find(x => x.enclosure !== false && x.board !== false) : null;
         const checkBoard = opts.enclosureBoard === false ? false
           : opts.enclosureBoard === true ? "full"

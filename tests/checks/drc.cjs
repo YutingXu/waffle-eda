@@ -10,7 +10,7 @@ globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
 }};
 require("../../app/packages/drc/rules.js");
 globalThis.WaffleGeometry = geometry;
-require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");require("../../app/packages/drc/parallel-segment.js");
 const R=WaffleRules, scope=WaffleDesignQueryRecord.selector, defs=new Map();
 const base=R.create();
 const withRules=(f,set=base)=>{const c=JSON.parse(JSON.stringify(set));f(c);R.validate(c);return c;};
@@ -378,6 +378,16 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
     assert.deepEqual(visits(250),split,"pairs across neither side are refused, and the loop runs");
     assert.deepEqual(visits(null,owner),owned,"pairs of one owner are refused");
   }finally{globalThis.WaffleEngine=saved;}
+}
+
+{
+  // Parallel Segment takes the highest-priority rule whose scopes match, as every two-scope rule does;
+  // that rule's layer setting then says whether the pair is checked (Altium: one rule per pair).
+  const P=WaffleParallelSegment,b=board([track("Z","N1",[[0,5],[10,5]]),track("W","N2",[[0,5.1],[10,5.1]],.2,"Bottom"),track("P","N1",[[0,0],[10,0]]),track("Q","N2",[[0,.35],[10,.35]])]);
+  const set=withRules(c=>{c.list.push(rule("parallelSegment","Same",{priority:1,gap:.25,limit:5,layers:"same",accumulate:false}),rule("parallelSegment","Broadside",{priority:2,gap:.25,limit:5,layers:"adjacent",accumulate:false}));});
+  const hits=of(R.drc(b,defs,set,{types:["parallelSegment"]}),"parallelSegment");
+  assert.deepEqual(hits.map(v=>[v.ruleName,v.relation]),[["Same","same"]],"the broadside pair's rule is Same, which checks one layer only");
+  assert.ok(P.drc);
 }
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.

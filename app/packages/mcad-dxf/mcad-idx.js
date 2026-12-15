@@ -174,13 +174,14 @@ globalThis.WaffleIDX = (() => {
     }
     return {body, id, point, polyline, circle, contour, curveSet, shape, single, assembly, stub, model3d, prop};
   }
+  // UTC to the second. The header marks it with Z (ISO 8601 §4.2.4; xsd:dateTime): unmarked, a reader takes it as its own local time.
   const isoDate = d => { const t = d ? new Date(d) : new Date(); return (Number.isFinite(t.getTime()) ? t : new Date()).toISOString().slice(0, 19); };
   function dataset(b, o, instruction) {
     const x = X(), el = x.el;
     return el("foundation:EDMDDataSet", null,
       el("foundation:Header", {"xsi:type": "foundation:EDMDHeader"}, el("foundation:Description", null, o.description || "Waffle IDX"),
         el("foundation:CreatorName", null, o.creator || ""), el("foundation:CreatorCompany", null, o.company || ""), el("foundation:CreatorSystem", null, "Waffle"),
-        el("foundation:GlobalUnitLength", null, "UNIT_MM"), el("foundation:CreationDateTime", null, isoDate(o.date)), el("foundation:ModifiedDateTime", null, isoDate(o.date))),
+        el("foundation:GlobalUnitLength", null, "UNIT_MM"), el("foundation:CreationDateTime", null, isoDate(o.date) + "Z"), el("foundation:ModifiedDateTime", null, isoDate(o.date) + "Z")),
       el("foundation:Body", {"xsi:type": "foundation:EDMDDataSetBody"}, b.body),
       instruction);
   }
