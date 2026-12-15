@@ -390,7 +390,19 @@ async function browserChannels(browser) {
         await spage.keyboard.press("Escape");
         return closed;
       };
+      // Quick Search reads the menu's wording for its command.
+      const searchLabel = async () => {
+        await spage.evaluate(() => WaffleNavCommon.openPalette("search"));
+        const palette = spage.locator("dialog#palette");
+        await palette.getByRole("combobox").fill(">channel");
+        const hit = palette.getByRole("listbox").getByText(/^(Manage Channel Group|Repeat as Channels)…$/).first();
+        const label = await hit.textContent();
+        await spage.keyboard.press("Escape");
+        await palette.waitFor({state: "hidden"});
+        return label;
+      };
       assert.equal(await editLabel(), "Manage Channel Group…", "the Edit menu manages the selection's group");
+      assert.equal(await searchLabel(), "Manage Channel Group…", "Quick Search manages the selection's group");
       // A channel's frame shows Manage channel group… once, in its Channel section.
       await spage.evaluate(() => { const id = WaffleNavHost.doc().channelGroups[0].channels[1].frameId; WaffleNavHost.select([id], id); });
       await spage.locator("#inspector button", {hasText: "Unlink "}).waitFor();
@@ -409,6 +421,7 @@ async function browserChannels(browser) {
         WaffleNavHost.select([free.id], free.id);
       });
       assert.equal(await editLabel(), "Repeat as Channels…", "the Edit menu repeats objects of no group");
+      assert.equal(await searchLabel(), "Repeat as Channels…", "Quick Search repeats objects of no group");
       // Members of two groups: Repeat opens no card (it says the selection overlaps a group), so no entry offers to manage one.
       const two = await spage.evaluate(() => {
         const H = WaffleNavHost, C = WaffleSchChannels, p = H.project(), d = H.doc(), defs = H.defs();

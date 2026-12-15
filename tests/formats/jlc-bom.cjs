@@ -112,4 +112,4 @@ const run = async () => {
   assert.ok(!WaffleBOM.defaults.columns.includes("supplierPn"));
   console.log("SHIM-OK jlc-bom");
 };
-run().catch(e => { console.log("SHIM-FAIL " + e.message + "\n" + e.stack); });
+require("../support/async-suite.cjs")(run);

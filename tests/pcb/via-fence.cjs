@@ -198,6 +198,29 @@ test("area stitching is pour-aware and joins the ground copper (connectivity)", 
   assert.ok(q.add.length > 50 && q.add.every(v => !(v.x > 45 - .25 && v.x < 58 + .25 && v.y > 25 - .25 && v.y < 38 + .25)) && q.stats.reasons.otherPour > 0);
 });
 
+test("area stitching reads each row's outline crossings once and only the edges near a candidate", () => {
+  // A 2,000-vertex circle: a copy of the engine loaded with counting geometry calls. Every edge to every
+  // candidate was 8,172,000 point-segment distances and 5,219 full ring scans.
+  const G = WaffleGeometry, seg = G.pointSegmentDistanceSquared, ring = G.inRingAt, file = require.resolve(require("../support/app-source-paths.cjs").appFile("via-fence.js"));
+  let segs = 0, rings = 0, E;
+  G.pointSegmentDistanceSquared = (...a) => (segs++, seg(...a)); G.inRingAt = (...a) => (rings++, ring(...a));
+  try { delete require.cache[file]; require(file); E = globalThis.WaffleViaFence; } finally { G.pointSegmentDistanceSquared = seg; G.inRingAt = ring; globalThis.WaffleViaFence = F; }
+  const n = 2000, outline = Array.from({length: n}, (_, k) => [50 + 50 * Math.cos(2 * Math.PI * k / n), 50 + 50 * Math.sin(2 * Math.PI * k / n)]);
+  const p = E.plan({id: id(), kind: "pcb", name: "B", items: [], outline, grid: .1}, defs, {kind: "area", params: {net: "GND", pitch: 1.5, pourLayers: "none", nudge: false}});
+  const c = p.stats.candidates, margin = p.add[0].diameter / 2;
+  assert.ok(segs <= 2 * c && rings === 0, segs + " distances, " + rings + " ring scans for " + c + " candidates");
+  // The candidates are exactly the hex lattice points inside the circle and a via radius from its edge.
+  const dist = (x, y) => { let m = Infinity; for (let i = 0, j = n - 1; i < n; j = i++) m = Math.min(m, seg(x, y, ...outline[j], ...outline[i])); return Math.sqrt(m); };
+  const dy = 1.5 * Math.sqrt(3) / 2;
+  let want = 0;
+  for (let y = Math.ceil(0 / dy) * dy, row = 0; y <= 100 + 1e-9; y += dy, row++) {
+    const shift = (row & 1) ? .75 : 0;
+    for (let x = Math.ceil((0 - shift) / 1.5) * 1.5 + shift; x <= 100 + 1e-9; x += 1.5) if (ring(x, y, outline) && dist(x, y) >= margin) want++;
+  }
+  assert.equal(c, want);
+  assert.ok(p.add.every(v => ring(v.x, v.y, outline) && dist(v.x, v.y) >= margin));
+});
+
 // ---------------------------------------------------------------- return paths
 test("return-path check and fixer", () => {
   const sv = via(30, 20, "SIG");
