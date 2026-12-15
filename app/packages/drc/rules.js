@@ -1459,6 +1459,14 @@ globalThis.WaffleRules = (() => {
     for(const f of parts){box[0]=Math.min(box[0],f.box[0]);box[1]=Math.min(box[1],f.box[1]);box[2]=Math.max(box[2],f.box[2]);box[3]=Math.max(box[3],f.box[3]);}
     return {...parts[0],box,pieces:parts};
   }
+  // A mask opening as one feature, without its land's pieces: a custom land's outline (which may be
+  // non-convex) as its convex pieces, else its core grown by its radius. null: not a simple polygon.
+  function openingFeature(base,shape,custom){
+    const clean={...base,pieces:undefined};
+    if(!custom)return feature(clean,shape.core,shape.radius);
+    const parts=fillPieces(shape.core);
+    return parts?.length?compound(clean,parts.map(core=>feature(clean,core,shape.radius))):null;
+  }
   // Gap between features, either of which may be a compound of convex pieces.
   function pieceGap(a,b,limit){
     if(!a.pieces&&!b.pieces)return gap(a,b);
@@ -1920,9 +1928,7 @@ globalThis.WaffleRules = (() => {
     function padFeature(subject,profile){
       if(!(profile?.w>0&&profile.h>0))return null;
       const {core,r}=M.openingShape(profile,subject.at);
-      if(profile.shape!=="custom")return feature(subject,core,r);
-      const parts=fillPieces(core);
-      return parts?compound(subject,parts.map(part=>feature(subject,part,0))):null;
+      return openingFeature(subject,{core,radius:r},profile.shape==="custom");
     }
     function collect(pad,parent,padIndex){
       if(!(pad.w>0&&pad.h>0))return;
@@ -2453,7 +2459,8 @@ globalThis.WaffleRules = (() => {
           if(tent)continue;
           const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,p.at,(p.item.angle||0)+(p.parent?.angle||0),expansion);
           if(!shape)continue;
-          const aperture=feature({...p,pieces:undefined},shape.core,shape.radius);
+          const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
+          if(!aperture)continue;
           const box=p.box.map((v,k)=>k<2?Math.min(v,aperture.box[k]):Math.max(v,aperture.box[k]));
           openings.push({...aperture,box,land:p,expansion,exposed:p.maskOnly?null:expansion<0?aperture:p,side});
         }
@@ -4723,7 +4730,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
