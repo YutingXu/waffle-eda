@@ -61,7 +61,9 @@ globalThis.WaffleProjectWindowClient = (() => {
     }
     if (!isWatching) {
       isWatching = true;
-      for (const type of ["change", "selection", "highlight"]) editor.on(type, () => publish(type));
+      // (A project shown edits nothing its other windows show: they see this window's edits only.)
+      editor.onEdit(() => publish("change"));
+      for (const type of ["selection", "highlight"]) editor.on(type, () => publish(type));
     }
     return identity;
   }

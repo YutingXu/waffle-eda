@@ -197,7 +197,8 @@ globalThis.WaffleProjectArchiveUI = (() => {
       // since inactive documents may still be waiting for their first editor paint.
       const adopted=host.project(),opened=host.folderProject?.();
       const savedIds=new Set(opened?.documents().map(doc=>doc.id));
-      check(opened?.project===adopted && adopted.name===name && (!project.id || adopted.id===project.id) &&
+      // An untitled project takes its folder's name on first save (WaffleProjectSession.untitled).
+      check(opened?.project===adopted && (adopted.name===name || G.WaffleProjectSession.untitled(name)) && (!project.id || adopted.id===project.id) &&
         savedIds.size===documentIds.length && documentIds.every(id=>savedIds.has(id)),
         "The new project folder could not be opened for export.");
       return adopted;
