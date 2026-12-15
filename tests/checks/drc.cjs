@@ -184,6 +184,28 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   const custom={...pad("c","N",0,0,2,2,"custom"),poly:[[-1,-1],[1,-1],[1,0],[0,0],[0,1],[-1,1]],maskExpansion:.5};
   const cross={kind:"graphic",id:"cross",layer:"Silk",points:[[.5,-1.3],[.5,-1.8]],width:0};
   assert.deepEqual(of(run([custom,cross],openings,{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay across a custom pad's mask opening");
+  // A non-convex opening is measured as its convex pieces, in every mode: overlay wholly inside an arm
+  // of an L-shaped opening touches it, and overlay in its notch does not.
+  const L={...pad("L","N",0,0,2,2,"custom"),poly:[[-1,-1],[1,-1],[1,0],[0,0],[0,1],[-1,1]],maskExpansion:.05};
+  const mode=exposedCopper=>withRules(c=>{const r=c.list.find(r=>r.type==="silkToMask");r.gap=.1;if(exposedCopper==null)delete r.exposedCopper;else r.exposedCopper=exposedCopper;});
+  const line=(id,a,b)=>({kind:"graphic",id,layer:"Silk",points:[a,b],width:0});
+  for(const m of [false,true,null]){
+    assert.deepEqual(of(run([L,line("arm",[-.5,.6],[-.5,.4])],mode(m),{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay inside an arm, exposedCopper "+m);
+    assert.deepEqual(of(run([L,line("notch",[.7,.7],[.8,.8])],mode(m),{types:["silkToMask"]}),"silkToMask"),[],"overlay in the notch, exposedCopper "+m);
+  }
+  // The legacy measurement offsets the land by the expansion: the search reaches gap + expansion.
+  const wide={...L,maskExpansion:.3};
+  const legacy=of(run([wide,line("below",[-.5,-1.35],[.5,-1.35])],mode(null),{types:["silkToMask"]}),"silkToMask");
+  assert.equal(legacy.length,1,"legacy: 0.35 from the copper, 0.05 past the expanded outline");close(legacy[0].actual,.05);
+  // An exact overlay region's outer edges are grown by half its width; its cutouts are placed by the part.
+  const sq=[[0,0],[10,0],[10,10],[0,10]],hl=[[7,7],[3,7],[3,3],[7,3]],cont=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
+  const regionShape={version:1,sig:WaffleBoardShape.signature(sq),contour:cont(sq),cutouts:[cont(hl)]};
+  const near=of(run([{...pad("q","N",-.75,5),maskExpansion:0},{kind:"graphic",id:"rim",layer:"Silk",fill:true,closed:true,width:.4,points:sq,regionShape}],mode(false),{types:["silkToMask"]}),"silkToMask");
+  assert.equal(near.length,1,"a pad 0.25 from the region, whose 0.4 mm outline reaches 0.2 toward it");close(near[0].actual,.05);
+  const ringLib=new Map([["RING",{id:"RING",footprint:{pads:[],shapes:[{kind:"path",points:sq,fill:true,closed:true,width:0,style:"silk",regionShape}]}}]]);
+  const placed={kind:"part",id:"R1",ref:"R1",def:"RING",x:20,y:0,angle:0,pinNets:{}};
+  assert.deepEqual(of(run([placed,{...pad("h","N",25,5),maskExpansion:0}],mode(false),{types:["silkToMask"],defs:ringLib}),"silkToMask"),[],"a pad in the placed part's cutout");
+  assert.equal(of(run([placed,{...pad("h","N",21.2,5),maskExpansion:0}],mode(false),{types:["silkToMask"],defs:ringLib}),"silkToMask").length,1,"a pad under the placed part's rim");
 }
 {
   // The broad phase visits only pairs a check can measure: never two of one role or of one owner.
@@ -273,6 +295,28 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   const overlayOnly=withRules(c=>{c.list.push(rule("clearance","OverlayOnly",{priority:1,gap:.2,scope:{languageVersion:1,source:"object on layer 'Silk'"}}));},noSilkRules);
   const notes=run(items,overlayOnly).notes.filter(n=>/OverlayOnly/.test(n));
   assert.deepEqual(notes,[],"an overlay-only scope matches the overlay");
+}
+{
+  // An engine built before split and owner (no pairSides) returns every pair: pairs() then runs its
+  // own loop for a two-sided or owned broad phase, and it checks an engine's pairs before visiting any.
+  const F=Array.from({length:600},(_,k)=>({k,box:[k%30*.3,Math.floor(k/30)*.3,k%30*.3+.4,Math.floor(k/30)*.3+.4]}));
+  const owner=Uint32Array.from(F,f=>f.k>>2),visits=(split,own)=>{const out=[];R.kit.pairs(F,.1,(a,b)=>out.push(a.k,b.k),split,own);return out;};
+  const saved=globalThis.WaffleEngine;
+  const every=boxes=>{const n=boxes.length/4,out=[];for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)if(!(boxes[4*j]-boxes[4*i+2]>.1||boxes[4*i]-boxes[4*j+2]>.1||boxes[4*j+1]-boxes[4*i+3]>.1||boxes[4*i+1]-boxes[4*j+3]>.1))out.push(i,j);return Uint32Array.from(out);};
+  try{
+    globalThis.WaffleEngine=null;
+    const split=visits(250),owned=visits(null,owner),plain=visits();
+    assert.ok(split.length&&split.every((k,n)=>n%2?k>=250:k<250)&&owned.length<plain.length);
+    const asked=[];
+    globalThis.WaffleEngine={gridPairs:(...args)=>{asked.push(args.length);return every(args[0]);}};
+    assert.deepEqual(visits(250),split,"an engine without pairSides is not asked for two sides");
+    assert.deepEqual(visits(null,owner),owned,"nor for owners");
+    assert.deepEqual(asked,[],"the old engine is not called for them");
+    visits();assert.deepEqual(asked,[3],"it still runs the one-list broad phase, with three arguments");
+    globalThis.WaffleEngine={pairSides:true,gridPairs:boxes=>every(boxes)};
+    assert.deepEqual(visits(250),split,"pairs across neither side are refused, and the loop runs");
+    assert.deepEqual(visits(null,owner),owned,"pairs of one owner are refused");
+  }finally{globalThis.WaffleEngine=saved;}
 }
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.
