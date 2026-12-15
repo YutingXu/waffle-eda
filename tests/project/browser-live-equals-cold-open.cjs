@@ -8,6 +8,11 @@
 // Each run replays fixed seeds; on a difference it prints the shortest sequence it found that still
 // differs and the parts of the digest that differ. LIVE_COLD_SOAK=<n> adds n random seeds.
 // A reload that fails (a sheet file damaged outside Waffle) must reach the user in the status bar.
+// One difference is by design (decision 103): a library member removed outside stays live, marked
+// missing, so the live window keeps drawing its parts, while a fresh window draws nothing for them and
+// reports them once, by part and member. That is checked as a named exception, and any other
+// difference still fails: Restore Saved Copy makes a fresh open equal the live window, and letting it
+// go (Cancel, then opening the folder again) makes the live window equal a fresh open.
 // Real app controls and workers in Chromium, with native folder grants backed by a temporary directory.
 // Run with installed Chrome and Playwright Core, Python 3, and on macOS the Swift toolchain (the MCP
 // server's folder transactions).
@@ -23,7 +28,7 @@ const {digest, differences} = require("../support/browser-project-digest.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const SAMPLE = path.join(root, "mcp/examples/sensor-interface");
-const SEEDS = [0, 11];
+const SEEDS = process.env.LIVE_COLD_SEEDS ? process.env.LIVE_COLD_SEEDS.split(",").map(Number) : [0, 11]; // LIVE_COLD_SEEDS=0 replays one
 const STEPS = 5;
 const soak = Number(process.env.LIVE_COLD_SOAK || 0);
 
@@ -72,8 +77,9 @@ function mcp(manifest, calls) {
   return JSON.parse(execFileSync("python3", ["-B", path.join(root, "tests/support/mcp_calls.py"), manifest, JSON.stringify(calls)],
     {encoding: "utf8", timeout: 180000}));
 }
-// Applies one change to the folder; returns what it did, for the report.
-function apply(op, dir, manifest) {
+// Applies one change to the folder; returns what it did, for the report. A library member it removes
+// is added to removed.
+function apply(op, dir, manifest, removed = []) {
   if (op.mcp) {
     if (op.deleteLast) {
       const [listed] = mcp(manifest, op.mcp);
@@ -106,24 +112,34 @@ function apply(op, dir, manifest) {
     const at = manifestLines.findIndex(l => l.startsWith('{"kind":"library"'));
     if (at < 0) return "no library member";
     const member = JSON.parse(manifestLines[at]);
-    manifestLines.splice(at, 1);
-    fs.writeFileSync(manifest, manifestLines.join("\n"));
+    if (!op.keepRow) {
+      manifestLines.splice(at, 1);
+      fs.writeFileSync(manifest, manifestLines.join("\n"));
+    }
     fs.rmSync(path.join(dir, member.path), {force: true});
+    removed.push(member.id);
     return "removed " + member.path;
   }
   throw Error("Unknown change " + op.kind);
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "waffle-live-cold-")));
   const server = createStaticServer({root: path.join(root, "app"), decode: true, requireFile: true});
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});
   const host = folderHost(browser, {url: "http://127.0.0.1:" + server.address().port + "/index.html"});
   let runs = 0;
+  // Every text the status bar shows from here on, in statusLog.
+  const recordStatus = page => page.evaluate(() => {
+    const node = document.getElementById("status");
+    globalThis.statusLog = [];
+    if (node) new MutationObserver(() => statusLog.push(node.textContent)).observe(node, {childList: true, characterData: true, subtree: true});
+  });
   async function open(manifest) {
     host.pick(manifest);
     const s = await host.session();
+    await recordStatus(s.page);
     await s.page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
     return s;
@@ -140,8 +156,31 @@ function apply(op, dir, manifest) {
       }
       await settle(cold.page);
       const d = await digest(cold.page, {documents: live.loaded});
-      return {digest: d, errors: cold.errors};
+      return {digest: d, errors: cold.errors, status: await cold.page.evaluate(() => globalThis.statusLog || [])};
     } finally { await cold.close(); }
+  }
+  // Decision 103, for the library members removed outside: the live window marks each missing (its
+  // conflict offers Restore Saved Copy) and keeps its definition, so it still draws the parts that
+  // use it; a fresh window draws nothing for those parts and reports them once, by part and member.
+  // Returns the differences that remain once those are set aside, plus any broken expectation.
+  async function exception(live, cold, diffs, removed) {
+    if (!removed.length) return diffs;
+    const marks = await live.page.evaluate(ids => {
+      const h = WaffleNavHost, f = h.folderProject(), p = h.project();
+      return ids.map(id => ({id, missing: f.getDocumentRef(id)?.missing === true, conflict: f.conflicts?.get(id)?.message || "",
+        live: p.library.some(def => def.id === id),
+        parts: p.documents.filter(d => Array.isArray(d.items)).flatMap(d => d.items.filter(i => i.def === id).map(i => ({doc: d.id, id: i.id, ref: i.ref || i.id})))}));
+    }, removed);
+    const out = [], allowed = new Set();
+    for (const m of marks) {
+      if (!m.missing || !/is missing on disk/.test(m.conflict)) out.push({part: "decision103.live." + m.id, live: "missing " + m.missing + ", conflict " + JSON.stringify(m.conflict), cold: "marked missing, with Restore Saved Copy"});
+      if (!m.live) out.push({part: "decision103.live." + m.id, live: "definition dropped", cold: "the definition stays live"});
+      if (!m.parts.length) continue;
+      const refs = m.parts.map(x => x.ref).join(", "), said = cold.status.filter(t => t.includes(refs) && t.includes(m.id));
+      if (said.length !== 1) out.push({part: "decision103.cold." + m.id, live: refs, cold: "reported " + said.length + " times: " + JSON.stringify(cold.status.slice(-6))});
+      for (const x of m.parts) allowed.add("scene." + x.doc + "." + x.id);
+    }
+    return [...out, ...diffs.filter(d => !(allowed.has(d.part) && d.live && !d.cold))];
   }
   // Runs a sequence on a fresh copy of the sample; compares with a cold open after every change
   // (or only after the last, when shrinking). Returns the first difference.
@@ -150,17 +189,17 @@ function apply(op, dir, manifest) {
     const dir = path.join(tmp, "run-" + runs), manifest = path.join(dir, "Sensor.waffle");
     fs.cpSync(SAMPLE, dir, {recursive: true});
     fs.renameSync(path.join(dir, "Board.waffle"), manifest);
-    const live = await open(manifest), done = [];
+    const live = await open(manifest), done = [], removed = [];
     try {
       for (const [k, op] of ops.entries()) {
         const before = snapshot(dir);
-        done.push(op.label + ": " + apply(op, dir, manifest));
+        done.push(op.label + ": " + apply(op, dir, manifest, removed));
         const paths = host.changed(before, dir);
         if (paths.length) await host.deliver(live, paths);
         if (!each && k < ops.length - 1) continue;
         await settle(live.page);
         const a = await digest(live.page), cold = await coldDigest(manifest, a);
-        const diffs = differences(a, cold.digest);
+        const diffs = await exception(live, cold, differences(a, cold.digest), removed);
         for (const e of live.errors.splice(0)) diffs.unshift({part: "errors.live", live: e, cold: ""});
         for (const e of cold.errors) diffs.unshift({part: "errors.cold", live: "", cold: e});
         if (diffs.length) return {ops: ops.slice(0, k + 1), done, diffs};
@@ -193,6 +232,52 @@ function apply(op, dir, manifest) {
       for (const d of small.diffs.slice(0, 12)) console.error("  " + d.part + "\n    live: " + d.live + "\n    cold: " + d.cold);
       if (small.diffs.length > 12) console.error("  … " + (small.diffs.length - 12) + " more");
     }
+    // Decision 103's two ways out. Restore Saved Copy writes the member back, after which a fresh open
+    // equals the live window; letting it go (Cancel, then opening the folder again) makes the live
+    // window equal a fresh open. Restore is checked with the member's file deleted and its manifest row
+    // kept: with the row gone too it cannot restore yet ("Choose the missing project document.").
+    for (const choice of ["Restore Saved Copy", "Cancel"]) {
+      runs++;
+      const dir = path.join(tmp, "run-" + runs), manifest = path.join(dir, "Sensor.waffle"), removed = [];
+      fs.cpSync(SAMPLE, dir, {recursive: true});
+      fs.renameSync(path.join(dir, "Board.waffle"), manifest);
+      let live = await open(manifest);
+      try {
+        const before = snapshot(dir);
+        apply({kind: "removeLibrary", file: "remove-library", keepRow: choice !== "Cancel"}, dir, manifest, removed);
+        await host.deliver(live, host.changed(before, dir));
+        const prompt = live.page.locator("dialog[open]").filter({hasText: "is missing on disk"});
+        await prompt.getByRole("button", {name: choice, exact: true}).click();
+        if (choice === "Cancel") {
+          const kept = await live.page.evaluate(id => WaffleNavHost.folderProject().getDocumentRef(id)?.missing === true, removed[0]);
+          assert.ok(kept, "Cancel keeps the removed member live, marked missing");
+          await live.close();
+          live = await open(manifest);
+        } else {
+          const restored = await live.page.waitForFunction(id => { const f = WaffleNavHost.folderProject(); return !f.getDocumentRef(id)?.missing && !f.conflicts.has(id); }, removed[0], {timeout: 15000})
+            .then(() => true, () => false);
+          if (!restored) {
+            const state = await live.page.evaluate(id => { const f = WaffleNavHost.folderProject();
+              return {missing: f.getDocumentRef(id)?.missing ?? "unlisted", conflict: f.conflicts.get(id)?.message ?? null, status: (globalThis.statusLog || []).slice(-4)}; }, removed[0]);
+            failures.push({seed: choice});
+            console.error("FAIL Restore Saved Copy left " + removed[0] + " missing: " + JSON.stringify(state) + "; on disk: " +
+              JSON.stringify({file: fs.readdirSync(path.join(dir, "libraries")), listed: fs.readFileSync(manifest, "utf8").includes('"id":"' + removed[0] + '"')}));
+            continue;
+          }
+        }
+        await settle(live.page);
+        const a = await digest(live.page), cold = await coldDigest(manifest, a);
+        const diffs = differences(a, cold.digest);
+        for (const e of [...live.errors, ...cold.errors]) diffs.unshift({part: "errors", live: e, cold: ""});
+        const what = choice === "Cancel" ? "after letting the removed member go and opening the folder again, the window" : "after Restore Saved Copy, a fresh open";
+        if (!diffs.length) console.log("PASS " + what + " equals " + (choice === "Cancel" ? "a fresh open" : "the live window"));
+        else {
+          failures.push({seed: choice});
+          console.error("FAIL " + what + " differs:");
+          for (const d of diffs.slice(0, 12)) console.error("  " + d.part + "\n    live: " + d.live + "\n    cold: " + d.cold);
+        }
+      } finally { await live.close(); }
+    }
     // A reload that fails reaches the user: a sheet file damaged outside Waffle is reported in the
     // status bar, as a fresh window reports it, rather than dropped.
     {
@@ -221,4 +306,4 @@ function apply(op, dir, manifest) {
     await browser.close(); server.close();
     fs.rmSync(tmp, {recursive: true, force: true});
   }
-})().catch(error => { console.error(error.message || error); process.exitCode = 1; });
+});

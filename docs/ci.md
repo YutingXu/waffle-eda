@@ -70,14 +70,26 @@ same folder shows. They run in the `browser` step.
   - the schematic as the canvas artwork draws it, recorded as drawing calls, not pixels;
   - the chrome: title, tree, tabs and dirty marks.
 
-  The default run replays fixed seeds. Seed 0 makes every kind of change once. `LIVE_COLD_SOAK=<n>` adds
-  random seeds. On a difference, the suite prints the shortest sequence it found and the differing parts.
+  The default run replays fixed seeds. Seed 0 makes every kind of change once; `LIVE_COLD_SEEDS=0` replays
+  only it, and `LIVE_COLD_SOAK=<n>` adds random seeds. On a difference, the suite prints the shortest
+  sequence it found and the differing parts.
+
+  One difference is by design (decision 103) and is checked as a named exception. A library member removed
+  outside Waffle stays in the live window, marked missing, which still draws its parts. A fresh window draws
+  nothing for them and reports them once, by part and member. Any other difference still fails. Restore
+  Saved Copy then makes a fresh open equal the live window. Letting the member go (Cancel, then opening the
+  folder again) makes the live window equal a fresh open. Restore is checked with the member's manifest row
+  kept, because with the row removed it cannot restore yet.
 - **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
   shown name. It covers New project, the first Save, Save As, and Rename Document.
 - **`browser-consumers-wait-for-members.cjs`** runs each command from `WaffleKeymap.commands()` that reads
   the whole project in a window that has not yet loaded every sheet. It requires every sheet and
   definition to be loaded by the time the command's result is up. A new command of that shape fails until
-  it is added to `DRIVEN` or to `UNDRIVABLE` with its reason.
+  it is added to `DRIVEN` or to `UNDRIVABLE` with its reason. Print and Export PDF work the other way:
+  - the dialog opens at once, while a sheet's read is still held;
+  - the output reads every sheet it draws, and not the board, which a truncated write left unreadable;
+  - the output equals the PDF made with the whole project loaded;
+  - with a sheet it draws unreadable, the output refuses and names the file.
 
 All three use the disk-backed host double in `tests/support/browser-folder-host.cjs`.
 

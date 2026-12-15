@@ -9,6 +9,7 @@
 //   const s = await host.session()       a fresh window: {page, errors, close()}
 //   host.changed(before)                 paths that differ from a snapshot() taken before
 //   await host.deliver(s, grant, paths)  the folderChanged event for those paths
+//   const gate = host.hold(file)         the next read of file waits until gate.release(); gate.waiting() says it is
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,7 +29,7 @@ function snapshot(dir) {
 
 function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
   const grants = new Map();
-  let picked = null, create = null, seq = 0;
+  let picked = null, create = null, seq = 0, held = null;
   const offer = manifest => {
     const grant = "grant-" + grants.size;
     grants.set(grant, manifest);
@@ -44,7 +45,8 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
         fs.mkdirSync(path.dirname(manifest), {recursive: true});
         return offer(manifest);
       }
-      case "read": return {files: q.paths.flatMap(file => {
+      case "read": if (held && q.paths.includes(held.path)) { held.waiting = true; await held.done; }
+        return {files: q.paths.flatMap(file => {
         const f = member(q.grant, file);
         if (!fs.existsSync(f)) return [];
         const data = fs.readFileSync(f);
@@ -102,6 +104,12 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
   }
   return {
     pick(manifest) { picked = manifest; },
+    hold(file) {
+      let release;
+      const gate = {path: file, waiting: false, done: new Promise(resolve => { release = resolve; })};
+      held = gate;
+      return {waiting: () => gate.waiting, release() { if (held === gate) held = null; release(); }};
+    },
     create(fn) { create = fn; },
     session, deliver,
     changed(before, dir) {

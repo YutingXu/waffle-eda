@@ -6,8 +6,10 @@
 // either driven here or listed in UNDRIVABLE with the reason, so a new consumer fails until classified.
 // A driven command passes when, by the time its dialog or result is up, every sheet it reads is
 // loaded and every part on them has its definition: what it shows or writes is then the fully
-// loaded result. Real app controls in Chromium, folder grants backed by a temporary directory, and
-// the real MCP server to add the sheet the window has not loaded.
+// loaded result. Print and Export PDF work the other way (#465): the dialog opens at once, and the
+// output reads every document it draws before it draws, and nothing else (OUTPUT_READS below).
+// Real app controls in Chromium, folder grants backed by a temporary directory, and the real MCP
+// server to add the sheet the window has not loaded.
 // Run with installed Chrome and Playwright Core, Python 3, and on macOS the Swift toolchain.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -31,6 +33,8 @@ const ALL_DRIVEN = {
   "fab": ["pcb", "dialog"], "drc": ["pcb", "dialog"],
   "export": ["active", "output"], "export-altium": ["schematic", "output"]
 };
+// The print dialog opens at once and lists every document; its output reads what it draws.
+const OUTPUT_READS = new Set(["print", "export-pdf"]);
 // ONLY=<id,…> drives just those commands.
 const DRIVEN = process.env.ONLY ? Object.fromEntries(Object.entries(ALL_DRIVEN).filter(([id]) => process.env.ONLY.split(",").includes(id))) : ALL_DRIVEN;
 const UNDRIVABLE = {
@@ -52,7 +56,7 @@ const UNDRIVABLE = {
   "revision-release": "Start Rev only marks a draft; Release runs DRC, ERC and the output jobs (driven above) before it freezes"
 };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "waffle-consumers-")));
   const dir = path.join(tmp, "Sensor"), manifest = path.join(dir, "Sensor.waffle");
   fs.cpSync(path.join(root, "mcp/examples/sensor-interface"), dir, {recursive: true});
@@ -83,11 +87,68 @@ const UNDRIVABLE = {
       .flatMap(d => d.items.filter(i => i.def != null && !lib.has(i.def)).map(i => d.name + " " + (i.ref || i.id) + " -> " + i.def));
     return {documents: docs.map(d => d.name), loaded, missing};
   }, kind);
+  // A member file loses its final byte (a truncated write); the returned function puts it back.
+  const truncate = file => {
+    const at = path.join(dir, file), was = fs.readFileSync(at);
+    fs.writeFileSync(at, was.subarray(0, was.length - 1));
+    return () => fs.writeFileSync(at, was);
+  };
+  // The PDF of every schematic sheet, as the print dialog's output makes it: its pages and the member files it read.
+  const pdf = (page, documents) => page.evaluate(async documents => {
+    const f = WaffleNavHost.folderProject(), P = await WaffleLazy.need("WafflePrint"), before = f.metrics().reads.length;
+    const pages = await P.prepareDocument(WaffleNavHost.project(), {documents, attachments: false, date: new Date(0)}, {},
+      r => r.pages.map(p => JSON.stringify(p.list)));
+    return {pages, read: f.metrics().reads.slice(before).map(r => r.path)};
+  }, documents);
+  // Print and Export PDF: the dialog opens while the Load sheet's read is still held, so it waits for no
+  // member. The output then reads every sheet it draws (Load among them), and not the board, which a
+  // truncated write left unreadable; it equals the PDF made with the whole project loaded. With a sheet
+  // it draws unreadable, it refuses and names the file.
+  async function outputReads(id, files) {
+    const problems = [], s = await open();
+    try {
+      const gate = host.hold(files.load);
+      await s.page.evaluate(id => WaffleNavHost.act(id), id);
+      const up = await s.page.waitForFunction(() => document.querySelector("dialog[open]"), null, {timeout: 15000}).then(() => true, () => false);
+      const loadRead = await s.page.evaluate(id => WaffleNavHost.folderProject().ownerReady(id), files.loadId);
+      gate.release();
+      if (!up) problems.push("its dialog did not open while the Load sheet's read was held: the dialog waits for members it need not read");
+      else if (loadRead) problems.push("the Load sheet was read before the dialog opened");
+      if (up) await s.page.keyboard.press("Escape");
+      const restore = truncate(files.board);
+      let one;
+      try { one = await pdf(s.page, files.sheets); }
+      catch (error) { problems.push("the PDF of every sheet failed on the board it does not draw: " + error.message.split("\n")[0]); }
+      finally { restore(); }
+      if (one) {
+        if (!one.read.includes(files.load)) problems.push("the PDF did not read " + files.load + " before drawing it; it read " + JSON.stringify(one.read));
+        if (one.read.includes(files.board)) problems.push("the PDF of the sheets read the board " + files.board);
+        if (await s.page.evaluate(id => WaffleNavHost.folderProject().ownerReady(id), files.boardId)) problems.push("the board was loaded for a PDF of the sheets");
+        await s.page.evaluate(() => WaffleNavHost.folderProject().requireClosure({purpose: "print"}));
+        const full = await pdf(s.page, files.sheets);
+        if (full.read.length) problems.push("with the whole project loaded the PDF still read " + JSON.stringify(full.read));
+        if (JSON.stringify(full.pages) !== JSON.stringify(one.pages)) problems.push("the PDF made on demand differs from the one made with the whole project loaded");
+      }
+      for (const e of s.errors) problems.push("page error: " + e.split("\n")[0]);
+    } finally { await s.close(); }
+    const t = await open(), restore = truncate(files.load);
+    try {
+      const refused = await pdf(t.page, files.sheets).then(() => null, error => error.message);
+      if (!refused) problems.push("the PDF of every sheet was made with " + files.load + " unreadable");
+      else if (!refused.includes(files.load)) problems.push("the PDF refused without naming " + files.load + ": " + refused.split("\n")[0]);
+    } finally { restore(); await t.close(); }
+    return problems;
+  }
   const failures = [];
   try {
     const first = await open();
     const registry = await first.page.evaluate(() => WaffleKeymap.commands().map(c => c.id));
     const unloaded = await state(first.page, "schematic");
+    const files = await first.page.evaluate(() => {
+      const f = WaffleNavHost.folderProject(), rows = f.documents(), load = rows.find(d => d.name === "Load"), board = rows.find(d => d.kind === "pcb");
+      return {load: f.getDocumentRef(load.id).path, loadId: load.id, board: f.getDocumentRef(board.id).path, boardId: board.id,
+        sheets: rows.filter(d => d.kind === "schematic").map(d => d.id)};
+    });
     await first.close();
     assert.ok(!unloaded.loaded.includes("Load"), "the window opens without the Load sheet: " + JSON.stringify(unloaded));
     const consumers = registry.filter(id => CONSUMER.test(id));
@@ -95,6 +156,12 @@ const UNDRIVABLE = {
     assert.deepEqual(unclassified, [], "Classify each command that reads the whole project: add it to DRIVEN with the documents it reads, or to UNDRIVABLE with the reason");
     for (const id of Object.keys(DRIVEN)) {
       if (!registry.includes(id)) { failures.push(id + ": not in the command registry"); continue; }
+      if (OUTPUT_READS.has(id)) {
+        const problems = await outputReads(id, files);
+        if (!problems.length) console.log("PASS " + id + " opens its dialog at once; its output reads every sheet it draws, not the board, and refuses naming an unreadable sheet");
+        else { failures.push(id); for (const p of problems) console.error("FAIL " + id + ": " + p); }
+        continue;
+      }
       const s = await open();
       try {
         const [kind, at] = DRIVEN[id];
@@ -137,4 +204,4 @@ const UNDRIVABLE = {
     await browser.close(); server.close();
     fs.rmSync(tmp, {recursive: true, force: true});
   }
-})().catch(error => { console.error(error.message || error); process.exitCode = 1; });
+});

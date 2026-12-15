@@ -35,7 +35,7 @@ function agree(label, chosen, store, show) {
   assert.deepEqual(show.documents, store.documents, label + ": the stored document names are the window's");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "waffle-name-agrees-")));
   const server = createStaticServer({root: app, decode: true, requireFile: true});
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -114,4 +114,4 @@ function agree(label, chosen, store, show) {
     await browser.close(); server.close();
     fs.rmSync(tmp, {recursive: true, force: true});
   }
-})().catch(error => { console.error(error.message || error); process.exitCode = 1; });
+});
