@@ -50,6 +50,15 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.ok(nearP(H.points[0], [0, -2]) && nearP(H.points.at(-1), [-2, 0]) && nearP(mid(H), [Math.SQRT2 - 2, Math.SQRT2 - 2]), "mirrored package arc " + JSON.stringify(mid(H)));
   assert.ok(nearP(plain.points[0], [20, -20]) && nearP(plain.points.at(-1), [30, -20]) && nearP(mid(plain), [25, -15]), "board arc " + JSON.stringify(mid(plain)));
 }
+// A curved drawn wire is sampled once, so it spends its points from the 2,000,000-point import budget
+// (sexpr.js BUDGET) once: wires worth 1.2 M points import.
+{
+  const board = wires => fixture("demo-eagle.brd").replace("<plain>", "<plain>" + wires);
+  const wire = '<wire x1="0" y1="0" x2="400" y2="0" width="0.2" layer="21" curve="350"/>';
+  const one = I.readSet([{name: "one.brd", bytes: enc.encode(board(wire))}])[0].documents[0].items.find(i => i.kind === "graphic" && i.arc).points.length;
+  const count = Math.ceil(1.2e6 / one), [r] = I.readSet([{name: "many.brd", bytes: enc.encode(board(wire.repeat(count)))}]);
+  assert.equal(r.documents[0].items.filter(i => i.kind === "graphic" && i.arc).length, count, count + " wires of " + one + " points");
+}
 
 // ------------------------------------------------------------------ XML reader
 {
