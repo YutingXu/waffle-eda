@@ -46,6 +46,8 @@ const curveKernel = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(landContours), "physical land contours are absent from cold canvas startup");
 assert.deepEqual(L.files("WaffleLandContours"), [curveKernel, landContours]);
 assert.ok(L.files("WafflePolygonPour").includes(curveKernel), "a direct pour request prepares the pad curve sampler");
+const importFiles = L.files("WaffleImportFormats"), schCurves = "packages/schematic-authoring/sch-curves.js";
+assert.ok(importFiles.includes(schCurves) && importFiles.indexOf(schCurves) < importFiles.indexOf("packages/import-export-kicad/import-kicad.js"), "the KiCad importer's Bézier sampler loads before it");
 
 
 const commitGraph = "shell/ui/commit-graph.js";
@@ -157,6 +159,8 @@ for (const n of ["WaffleRouter", "WaffleDRC", "WafflePCBDraw", "WaffleFabOutputs
 assert.ok(eager.includes("shared/geometry-graphics/path-record.js") && eager.indexOf("shared/geometry-graphics/path-record.js") < eager.indexOf("shell/canvas-host/canvas.js"), "the Path2D recorder runs before any drawing");
 for (const f of ["shared/pdf-fonts/pdf.js", "packages/fab-outputs/print.js", "packages/editor-tools/variants.js", "packages/schematic-authoring/multichannel.js", "packages/pcb-editing/board-shape-ui.js", "packages/translator-worker/board-shape-sources.js"]) assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
 assert.ok(eager.includes("kernel/geometry/board-shape-core.js"), "board shape rendering and validation stay eager");
+const geometry = "shared/geometry-graphics/geometry.js";
+assert.ok(eager.includes(geometry) && eager.indexOf(geometry) < eager.indexOf("kernel/model/spatial.js") && !L.files().includes(geometry), "WaffleGeometry is eager: the spatial index builds on its grid");
 assert.ok(L.files().includes("packages/pcb-editing/board-shape.js") && !eager.includes("packages/pcb-editing/board-shape.js"), "board shape authoring is lazy");
 const curves = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(curves), "the curve resolver loads only on board or format demand");
@@ -321,7 +325,7 @@ async function main() {
   globalThis.WaffleRouter = {eager: true};
   const [t, dp] = await L.need(["WaffleTeardrops", "WaffleDiffPair"]);
   assert.equal(t.from, "packages/pcb-editing/teardrops.js"); assert.equal(dp.from, "packages/pcb-routing/diffpair.js");
-  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "shared/geometry-graphics/geometry.js", "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/pcb-stackup/stackup-materials.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/stackup.css", "packages/pcb-stackup/viastack.js", "packages/pcb-stackup/viastack.css", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "kernel/geometry/pour-marker.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-pours/polygon-pour.css", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/drc/rules-editor.css", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
+  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/pcb-stackup/stackup-materials.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/stackup.css", "packages/pcb-stackup/viastack.js", "packages/pcb-stackup/viastack.css", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "kernel/geometry/pour-marker.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-pours/polygon-pour.css", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/drc/rules-editor.css", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
   assert.equal(globalThis.WafflePourMarker.from, "kernel/geometry/pour-marker.js");
   assert.equal(globalThis.WaffleRouter.eager, true);
