@@ -294,13 +294,26 @@ test("optimiser: a routed pad is found by the copper touching it, not by floodin
   assert.ok(calls <= 8 * 64 + 2 * 300 * 2 + 300, calls + " Math.hypot calls");
 });
 
+test("optimiser: a pad number used twice is the first pad with that number", () => {
+  // Pad 1 has a second copy 5 mm away: copper on the first pad routes pin 1, copper only on the second does not.
+  const {board, defs} = octal(7);
+  defs.get("io").footprint.pads.push({number: "1", x: 0, y: 5, w: .6, h: .6, layer: "Top", shape: "rect"});
+  const swapsPin1 = y => {
+    const b = {...board, items: [...board.items, {id: "t", kind: "track", net: "N0", layer: "Top", width: .2, points: [[0, y], [0, y + (y ? 3 : -3)]]}]};
+    return PS.optimise(b, defs)[0].pairs.flat().includes("1");
+  };
+  assert.equal(swapsPin1(0), false, "copper on the first pad 1 keeps its net");
+  assert.equal(swapsPin1(5), true, "copper on the second pad 1 alone does not");
+});
+
 test("the swap tool's overlay places pads and terminals once per board revision", () => {
   const {p, pcb, part} = project(), defs = defsOf(p), J1 = part("J1"), pins = A.pins(J1, defs.get(J1.def), "pcb");
   const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 100, height: 100})};
   const listeners = {}, renderers = [], actions = {};
   let revision = 1;
   globalThis.window = {addEventListener: (type, fn) => { listeners[type] = fn; }};
-  const host = {doc: () => pcb, defs: () => defs, project: () => p, revision: () => revision, info() {}, redraw() {}, on() {}, selection: () => [],
+  let lib = defs;
+  const host = {doc: () => pcb, defs: () => lib, project: () => p, revision: () => revision, info() {}, redraw() {}, on() {}, selection: () => [],
     panes: () => [{active: true, canvas, view: {screenToWorld: q => q, scale: () => 1}}], addRenderer: r => renderers.push(r), registerAction: (k, fn) => { actions[k] = fn; }};
   const event = at => ({button: 0, target: canvas, clientX: at[0], clientY: at[1], preventDefault() {}, stopPropagation() {}});
   const ctx = new Proxy({}, {get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => (o[k] = v, true)});
@@ -318,6 +331,8 @@ test("the swap tool's overlay places pads and terminals once per board revision"
     assert.equal(frame(), 0, "an unchanged board is not placed again");
     revision++;
     assert.equal(frame(), 1 + parts, "an edit places them again");
+    lib = new Map(defs);
+    assert.deepEqual([frame(), frame()], [1 + parts, 0], "another library places them again, once");
     revision = undefined;
     assert.deepEqual([frame(), frame()], [1 + parts, 1 + parts], "a host without a revision places them on every frame");
   } finally { A.pins = place; delete globalThis.window; }
