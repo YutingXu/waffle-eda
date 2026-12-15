@@ -1152,6 +1152,32 @@ final class FolderTransactions {
         result["draftScope"] = draftScope
         return result
     }
+    /// The store and the page's selection for the folder or manifest the user chose. Creating makes the chosen
+    /// folder and names the manifest after it: the page's suggested name only fills the save panel, so it is
+    /// not a parameter. Opening selects the folder's manifest after recovery; a recovery that cannot settle
+    /// leaves `status` in the selection for review.
+    static func chosen(_ url: URL, creating: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true) }
+        var s = stat()
+        let isFolder = lstat(url.path,&s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
+        return try offer(root:isFolder ? url : url.deletingLastPathComponent(), manifest:isFolder ? nil : url.lastPathComponent,
+                         newProject:false)
+    }
+    private static func offer(root: URL, manifest: String?, newProject: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root))
+        var pending: [String:Any]?
+        if !newProject {
+            guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
+            do { try store.recover(); try store.confirmSelection() }
+            catch {
+                guard (try? store.hasActive()) == true else { throw error }
+                pending = store.status()
+            }
+        }
+        var selected = store.selection
+        if let status = pending { selected["status"] = status }
+        return (store, selected)
+    }
 
     static func manifestIdentity(_ url: URL) throws -> String? {
         guard url.pathExtension.lowercased() == "waffle" else { return nil }
@@ -2182,7 +2208,8 @@ final class FolderTransactions {
 extension FolderTransactions {
     static func createRoot(at selection: URL) throws -> String {
         let name = selection.lastPathComponent
-        guard !name.hasPrefix("."), (try portableParts(name + ".waffle")).count == 1 else { throw folderBad }
+        // The folder names the project, so the folder name itself must be portable (`Bench.` is not), as on Windows and Linux.
+        guard !name.hasPrefix("."), (try portableParts(name)).count == 1, (try portableParts(name + ".waffle")).count == 1 else { throw folderBad }
         let parent = selection.deletingLastPathComponent().resolvingSymlinksInPath()
         let dir = try FD(Darwin.open(parent.path,dirFlags),"Opening the chosen parent folder")
         var volume = statfs()
