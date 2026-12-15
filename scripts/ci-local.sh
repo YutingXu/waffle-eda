@@ -133,6 +133,20 @@ folder_transactions() {
     native/macos/FolderTransactions.swift native/tests/folder-transaction/main.swift -o "$scratch/folder-transaction" &&
     python3 native/tests/folder-transaction/macos.py "$scratch/folder-transaction"
 }
+# One list of host-message cases (native/tests/host-conformance) against the macOS store, the Linux backend
+# and the browser suites' double here, and against the Windows host in the windows group.
+host_conformance() {
+  local pinned=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}/node-$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)/bin/node
+  local node=${NODE:-$pinned}
+  [[ -x $node ]] || node=$(command -v node) || { node=$pinned; PREFIX=${pinned:h:h} sh scripts/ci/install-node.sh >&2 || return 1; }
+  python3 -B native/tests/host-conformance/run.py --only macos,linux,double --require macos,linux,double \
+    --swift-driver "$scratch/folder-transaction" --node=$node
+}
+windows_conformance() {
+  local dotnet=${DOTNET:-}
+  [[ -n $dotnet ]] || dotnet=$(scripts/ci/install-dotnet.sh) || return 1
+  DOTNET=$dotnet python3 -B native/tests/host-conformance/run.py --only windows --require windows
+}
 # run.sh can exit 0 although the harness printed FAIL lines ("RESULT 3 failed"), so judge its output.
 harness() {
   native/tests/macos-harness/run.sh $scratch/harness | tee $scratch/harness.log
@@ -195,12 +209,17 @@ for step in $steps; do
              run "extension registry publisher" python3 -B tests/extensions/registry-entry.py
              run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
              run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
-             run "typecheck (tsc --noEmit, types/baseline.json)" scripts/typecheck.sh ;;
+             run "typecheck (tsc --noEmit, types/baseline.json)" scripts/typecheck.sh
+             # After typecheck, which installs the pinned Node that offered.cjs runs on.
+             run "host message interface" python3 -B native/tests/host-conformance/interface.py
+             run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet ;;
     swift)   run "swift typecheck native/macos" swift_typecheck
              run "macOS folder transaction and conflict recovery" folder_transactions
+             run "host conformance: macOS, Linux backend, browser double" host_conformance
              run "build-mac.sh (universal, ad hoc)" build_app
              for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
-    windows) run "Windows host: core tests + cross-built package" windows_build ;;
+    windows) run "Windows host: core tests + cross-built package" windows_build
+             run "host conformance: Windows host" windows_conformance ;;
     harness) run "macos-harness" harness
              run "macOS component move, Edit menu Undo/Redo and durable reopen" env HARNESS_BACKGROUND=1 native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
              run "macOS saves and recovery without Git" python3 native/tests/folder-transaction/git-independent-desktop.py

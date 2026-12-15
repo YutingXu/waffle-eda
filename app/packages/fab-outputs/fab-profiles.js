@@ -183,6 +183,9 @@ globalThis.WaffleFabProfiles = (() => {
     try {const raw = JSON.parse(s?.getItem(STORE) || "[]"); return Array.isArray(raw) ? raw.map(p => {try {return cleanProfile(p);} catch {return null;}}).filter(Boolean) : [];}
     catch {return [];}
   }
+  // The stored user profiles exactly as kept: a cache key (userProfiles() cleans them, and a profile
+  // stored without a valid id gets a new one on every read).
+  function storedText() {const s = storage(); try {return s?.getItem(STORE) ?? "";} catch {return "";}}
   function writeUser(list) {const s = storage(); try {s?.setItem(STORE, JSON.stringify(list)); return !!s;} catch {return false;}}
   function saveUser(profile) {
     const p = cleanProfile(profile), list = userProfiles().filter(x => x.id !== p.id);
@@ -564,6 +567,6 @@ globalThis.WaffleFabProfiles = (() => {
     return d;
   }
 
-  return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, saveUser, removeUser, exportText, importText,
+  return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, saveUser, removeUser, exportText, importText,
     ruleRecords, profileTemplates, applyProfile, install, compare, edgeCheck, fromBoard, open, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

@@ -307,15 +307,15 @@ globalThis.WafflePCB = (() => {
   // Board6 perimeters, polygon pours and 3D body outlines: VX/VY vertices; KIND1 makes the edge to the next
   // vertex an arc about CX/CY, counter-clockwise from SA to EA. Returns the polygon, flattened to 0.005 mm
   // chord error, and the exact shape when arcs are present (doc.boardShape or a pour's regionShape; a caller
-  // that has WaffleBoardShape signs it). With `read`, an unreadable vertex (NaN) is left out and counted in
-  // `dropped`, and an unreadable arc centre leaves a straight edge; without it, it throws.
+  // that has WaffleBoardShape signs it). With `read`, an unreadable vertex (NaN) is left out and an unreadable
+  // arc centre leaves a straight edge, both counted in `unreadable`; without it, they throw.
   function outline(p,legacy=false,explicitClose=false,read=mm) {
-    if(!p)return {points:[],shape:null,dropped:0};
+    if(!p)return {points:[],shape:null,unreadable:0};
     const vertices=[],from=[];
-    let dropped=0;
+    let unreadable=0;
     for(let i=0;p["VX"+i]!=null && p["VY"+i]!=null;i++){
       const v=[read(p["VX"+i]),-read(p["VY"+i])];
-      if(read!==mm&&!v.every(Number.isFinite)){dropped++;continue;}
+      if(read!==mm&&!v.every(Number.isFinite)){unreadable++;continue;}
       vertices.push(v);
       from.push(i);
     }
@@ -329,6 +329,7 @@ globalThis.WafflePCB = (() => {
       let arc=null;
       if(Number(p["KIND"+k])===1&&p["CX"+k]!=null&&p["CY"+k]!=null){
         const c=[read(p["CX"+k]),-read(p["CY"+k])],start=Number(p["SA"+k]),end=Number(p["EA"+k]);
+        if(!c.every(Number.isFinite))unreadable++;
         const fromVertex=distance(a,c);
         let r=fromVertex;
         if(!legacy&&p["R"+k]!=null){
@@ -347,7 +348,7 @@ globalThis.WafflePCB = (() => {
         {minSegments:2,maxSegments:3600,maxStep:arc.r>.005?360:90});
       result.push(...points.slice(1,-1));
     }
-    return {points:result,shape:arcs&&result.length>=3?{version:1,contour:segs,cutouts:[],source:"altium"}:null,dropped};
+    return {points:result,shape:arcs&&result.length>=3?{version:1,contour:segs,cutouts:[],source:"altium"}:null,unreadable};
   }
   const linesOf=ring=>ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]}));
   const truth=s=>/^(true|1|t)$/i.test(s||"");
@@ -630,17 +631,17 @@ globalThis.WafflePCB = (() => {
   // copper pour Waffle models (keep-outs become cutouts). Altium writes NAME
   // as comma-separated character codes. Clearance and connect style come from
   // the rules (Clearance, Polygon Connect Style), so they are left unset.
-  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean, report?:(key:string,n?:number)=>void}} [options] */
-  function polygon(p,{toLayer,netName,planes,binary=false,report}={}){
+  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean, unreadable?:(count:number)=>void}} [options] */
+  function polygon(p,{toLayer,netName,planes,binary=false,unreadable}={}){
     // An optional length: NaN when absent or unreadable.
     const length=s=>{try{return s===undefined||s===""?NaN:mm(s);}catch{return NaN;}};
     const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase();
     const plane=type==="split plane"?planes?.[String(p.LAYER).toUpperCase()]:null;
     if(type!=="polygon"&&!plane)return null;
     // The vertices and arcs as the board outline reads them (one parse, one flattening, one arc rule);
-    // an unreadable vertex is left out of the pour and reported.
+    // an unreadable vertex or arc centre is left out of the pour and passed to `unreadable`.
     const o=outline(p,false,true,length),points=o.points;
-    if(o.dropped)report?.("Unreadable polygon vertices left out of their pour",o.dropped);
+    if(o.unreadable)unreadable?.(o.unreadable);
     const layer=plane||(toLayer?toLayer(p.LAYER):p.LAYER);
     if(points.length<3||!/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(layer||""))return null;
     const raw=String(p.NAME||""),coded=/^\d{1,5}(?:,\d{1,5})*$/.test(raw)&&(raw.includes(",")||p.INDEXFORSAVE!=null);
@@ -1797,6 +1798,11 @@ globalThis.WafflePCB = (() => {
       if(target)fidelity.track(kind,status,src,target,reason);
       else fidelity.add(kind,status,src,reason);
     });
+    // A pour kept without its unreadable vertices or arc centres is approximated, and the report counts them.
+    const pourEvidence=(ref,item,lost)=>{
+      if(lost)report("Unreadable polygon vertices or arc centres left out of their pour",lost);
+      evidence?.("Polygon pour",ref,lost?"approximated":"kept",item,lost?lost+" unreadable vertex or arc centre value(s) left out; an arc without its centre is a straight edge.":undefined);
+    };
     // A status that depends on the other selected files (translator-adapters.js decide), else settled now.
     const decided=(kind,ref)=>resolve=>{
       if(!fidelity)return;
@@ -1962,10 +1968,11 @@ globalThis.WafflePCB = (() => {
       const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
       for(const p of data.filter(p=>p.RECORD?.toLowerCase()==="polygon"&&!isLib)){
-        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,report});
+        let lost=0;
+        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;}});
         const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
         const zone=q?{id,...q}:null;
-        if(zone){doc.items.push(zone);produced(zone,at(p));evidence?.("Polygon pour",at(p),"kept",zone);}
+        if(zone){doc.items.push(zone);produced(zone,at(p));pourEvidence(at(p),zone,lost);}
         else{report("Omitted polygon");evidence?.("Polygon pour",at(p),"dropped",null,"Non-copper or invalid polygon.");}
         const key=p.ID!=null?Number(p.ID):ordinal;
         if(Number.isSafeInteger(key)&&key>=0&&key<noOwner){
@@ -2151,11 +2158,11 @@ globalThis.WafflePCB = (() => {
           artworkZones.set(i,{src,film,regions:0});
           return;
         }
-        let item=null;
-        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,report});}catch{item=null;}
+        let item=null,lost=0;
+        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,unreadable:n=>{lost=n;}});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
         item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
-        produced(item,src);evidence?.("Polygon pour",src,"kept",item);
+        produced(item,src);pourEvidence(src,item,lost);
         // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
         // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
         if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");

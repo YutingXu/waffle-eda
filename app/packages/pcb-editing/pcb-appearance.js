@@ -528,6 +528,26 @@ globalThis.WafflePCBAppearance = (() => {
   function partBounds(part,geometry){
     return placedBounds(part,localBounds(geometry));
   }
+  // Fill a placed part's pads on a 2-D context in board millimetres, for dialog thumbnails: each land
+  // core (WaffleResolvedLand) grown by its corner radius. Returns the bounds of the copper, or null.
+  function paintPads(ctx,part,def){
+    const L=globalThis.WaffleResolvedLand,extent=[];
+    ctx.save();
+    ctx.strokeStyle=ctx.fillStyle;ctx.lineCap=ctx.lineJoin="round";
+    for(const p of def?.footprint?.pads||[]){
+      const land=L.geometry(p);
+      if(!land)continue;
+      const {at,angle,mirror}=L.place(land,part),{core,r}=L.core(land,at,angle,mirror);
+      ctx.beginPath();
+      if(core.length===1)ctx.arc(at[0],at[1],r,0,2*Math.PI);
+      else{core.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));if(core.length>2)ctx.closePath();}
+      if(core.length!==2)ctx.fill();
+      if(core.length>1&&r>0){ctx.lineWidth=2*r;ctx.stroke();}
+      for(const [x,y] of core)extent.push([x-r,y-r],[x+r,y+r]);
+    }
+    ctx.restore();
+    return Waffle.bounds(extent);
+  }
   // The order probe, band planner and painter all read the same implicit
   // reference position as the camera moves. Its bounds and pose come from
   // the board and library, so a new camera needs no new transform.
@@ -598,7 +618,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,isKeepout,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

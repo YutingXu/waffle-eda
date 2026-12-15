@@ -621,6 +621,15 @@ globalThis.WafflePCBDraw = (() => {
     }
     return out;
   }
+  /**
+   * The keep-out kinds (Waffle.keepoutBits) a placed part's footprint holds on any of `layers` (every
+   * layer when omitted): its pads, vias and copper shapes, as keepoutViolations checks them.
+   */
+  function partKeepoutKinds(part, defs, doc, layers) {
+    const kinds = new Set();
+    for (const f of itemFeatures(part, defs, doc)) if (!f.drillOnly && (!layers || layersMeet(f.layers, layers))) kinds.add(f.restriction);
+    return kinds;
+  }
   /** Measure Primitives: edge-to-edge clearance between two items. {d, pa, pb, overlap}. */
   function measure(doc, defs, a, b) {
     const ia = typeof a === "string" ? doc.items.find(i => i.id === a) : a, ib = typeof b === "string" ? doc.items.find(i => i.id === b) : b;
@@ -2478,7 +2487,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, keepoutViolations, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
+    isKeepout, keepoutLayers, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,
