@@ -251,6 +251,29 @@ test("keep-outs hold off the footprints whose pads, vias or copper they restrict
   const sides = run(bits.smdPad | bits.throughPad, {layer: ["Bottom", "Top"]});
   assert.deepEqual([sides.left, sides.rows], [[], []], "no footprint under the top pad keep-out");
 });
+// A keep-out drawn in a footprint applies on the board where the part is placed (the DRC reads it through
+// WafflePCBDraw.boardKeepouts): a module whose keep-out reaches past its courtyard holds the other footprints out
+// of it, turned, on the bottom side, and when the module itself moves.
+test("keep-outs drawn in a footprint hold the other footprints off, where the part puts them", () => {
+  require("../../app/packages/pcb-editing/pcb-edit.js");
+  const run = ({angle = 0, bottom = false, locked = true} = {}) => {
+    const {doc, defs, project} = design({ics: 3});
+    // The module's antenna keep-out: every layer, beyond its courtyard on the +x side only.
+    const mod = {id: "mod", name: "Module", prefix: "M", value: "Module", footprint: {name: "Module", courtyard: [-3, -3, 3, 3],
+      pads: [pad(1, -2, -1, 1, 1), pad(2, -2, 1, 1, 1)], shapes: [{kind: "path", layer: "Keepout", fill: true, closed: true, width: 0, points: [[3.5, -8], [26, -8], [26, 8], [3.5, 8]]}]}};
+    project.library.push(mod); defs.set(mod.id, mod);
+    const part = {id: "m1", kind: "part", def: mod.id, ref: "M1", value: "", x: angle ? 30 : 12, y: angle ? 34 : 20, angle, pinNets: {1: "VCC", 2: "GND"}, ...(locked && {locked: true})};
+    doc.items.push(part);
+    if (bottom) { part.x = 48; WafflePCBEdit.flip(doc, project, [part.id]); for (const d of project.library) defs.set(d.id, d); }
+    const best = P.propose(project, doc, defs, {seed: 1, ...(!locked && {scope: "all"})}).alternatives[0], moved = new Set(best.moves.map(m => m.id));
+    assert.equal(moved.has(part.id), !locked);
+    const {copy} = check(doc, defs, best);
+    return WafflePCBDraw.keepoutViolations(copy, defs, {limit: Infinity}).filter(v => moved.has(v.id) || moved.has(v.otherId)).map(v => v.title);
+  };
+  // placed: the module stays put; turned: at 270°; bottom: flipped (its keep-out mirrors); moving: placed with the rest.
+  const got = {placed: run(), turned: run({angle: 270}), bottom: run({bottom: true}), moving: run({locked: false})};
+  assert.deepEqual(got, {placed: [], turned: [], bottom: [], moving: []}, "no footprint in the module's keep-out");
+});
 test("rooms keep their channel's footprints together", () => {
   const {doc, defs, project} = design({ics: 2, perIc: 2, headers: 0});
   doc.rooms = [{id: "ra", name: "A", points: [[0, 0], [30, 0], [30, 40], [0, 40]], members: doc.items.filter(i => /^(U1|C1|C2|R1\d)$/.test(i.ref)).map(i => i.id)},
