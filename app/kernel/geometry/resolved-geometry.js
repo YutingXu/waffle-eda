@@ -246,11 +246,17 @@ globalThis.WaffleResolvedGeometry = (() => {
   function defaultsOf(values = {}) {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
   }
-  // Board fields outside the items that geometry can read (WaffleUndoStore.geometryFields). The
-  // imported-copper flag it leaves out is read with the board's copper alone, so a record that sets
-  // or clears it is a copper change: the first Repour All of an imported board resolves the board row
-  // again, not every object.
-  const outside = v => G.WaffleUndoStore.geometryFields(v);
+  // Board fields outside the items that geometry can read. Stored meander records are counted
+  // apart by the Undo store and shape no ink, bore or placement. The imported-copper flag
+  // (pcbDrawing.sourceFill) is counted apart too. Geometry reads it with the board's copper alone,
+  // so a record that sets or clears it is a copper change: the first Repour All of an imported
+  // board resolves the board row again, not every object.
+  const outside = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  // Whether geometry derived from a document's items is derived again whole between two of its
+  // versions: a new floor (Open, a gap), its own fields, the project or its parameters. This module
+  // owns it, not the Undo store: it runs in workers whose journal is a mirror, or that have none.
+  const geometryRebuilds = (old, next) => !old || old.floor !== next.floor || outside(old) !== outside(next) ||
+    old.project !== next.project || old.parameters !== next.parameters;
   // Both counts only grow, so their sum changes when either does. A version without the flag's
   // count (a worker's mirror) compares its pours as before.
   const copperVersion = v => v && (v.sourceFill ? v.pours + v.sourceFill : v.pours);
@@ -264,7 +270,12 @@ globalThis.WaffleResolvedGeometry = (() => {
     const key = versions.flatMap(versionKey);
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
   }
-  const liveDrag = project => !!G.WaffleUndoStore?.liveDrag(project);
+  // Whether a drag is moving the project's live objects outside the journal (it records them when it
+  // ends). The navigation host is the page's: in a worker there is none, and nothing is dragged.
+  function liveDrag(project) {
+    const host = G.WaffleNavHost;
+    return host?.project?.() === project && !!host.drag?.()?.before;
+  }
   function stale() {
     const error = Error("The resolved board geometry revision has expired");
     error.name = "StaleGeometryError";
@@ -486,7 +497,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   // A panel places a board by its outline, or by its items' extent when it has none.
   function changedPlacement(doc, old, next) {
-    return !next || G.WaffleUndoStore.geometryRebuilds(old, next) ||
+    return !next || geometryRebuilds(old, next) ||
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {
@@ -620,7 +631,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       cold(binding, plan);
       return null;
     }
-    const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => U.geometryRebuilds(previous.versions.get(doc), v));
+    const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => geometryRebuilds(previous.versions.get(doc), v));
     if (broadChange) {
       const old = binding.groups;
       cold(binding, plan);
@@ -1171,6 +1182,8 @@ globalThis.WaffleResolvedGeometry = (() => {
       return resolve && (item => resolve(item).bounds);
     },
     boardItemGeometry,
+    geometryRebuilds,
+    liveDrag,
     ownerBounds(view, owner) {
       const state = views.get(view);
       if (!state) throw TypeError("Unknown resolved geometry view");

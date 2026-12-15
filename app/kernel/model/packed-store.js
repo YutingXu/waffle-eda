@@ -60,8 +60,8 @@
 // Following the journal. read() compares the journal's versions of the document (documentVersions) with
 // those of the last read. Item records are applied row by row (recordedChanges); a library change derives
 // again the parts of the definitions it names (libraryChanges, documentItems().uses). What else the
-// geometry reads rebuilds, as for resolved geometry (WaffleUndoStore.geometryRebuilds: a new journal
-// floor, a board field, the project or its parameters); a drag reads nothing (WaffleUndoStore.liveDrag). A
+// geometry reads rebuilds, as for resolved geometry (WaffleGeometryReceipts.geometryRebuilds: a new journal
+// floor, a board field, the project or its parameters); a drag reads nothing (WaffleGeometryReceipts.liveDrag). A
 // rebuild derives every item again but keeps each id's slot and logs only the rows that came out
 // different, so a follower's delta still holds across it, unless it starts the tables afresh (see intern).
 // An item's features are derived with its row. A read derives every row it will write before it writes
@@ -438,7 +438,7 @@ globalThis.WafflePackedStore = (() => {
   // What a read must write, in order: [item] to derive and write, [undefined, slot] to remove; the
   // resolver to derive with, and whether this is a rebuild. Null: the geometry cannot be read now.
   function plan(s, U, was, v) {
-    const whole = U.geometryRebuilds(was, v);
+    const whole = G.WaffleGeometryReceipts.geometryRebuilds(was, v);
     const defs = !whole && v.library !== was.library ? U.libraryChanges(was.library, v.library) : null;
     if (whole || v.library !== was.library && !defs) {
       define(s);
@@ -469,7 +469,7 @@ globalThis.WafflePackedStore = (() => {
   // WaffleResolvedGeometry.readEditor.
   function read(project, doc) {
     const U = G.WaffleUndoStore;
-    if (doc?.kind !== "pcb" || U.liveDrag(project)) return null;
+    if (doc?.kind !== "pcb" || G.WaffleGeometryReceipts.liveDrag(project)) return null;
     const v = U.documentVersions(doc, project, true);
     if (!v) return null;
     let s = stores.get(doc);

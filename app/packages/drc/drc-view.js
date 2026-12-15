@@ -385,7 +385,7 @@ globalThis.WaffleDRCView = (() => {
   // The journal's outer count moves with every change outside a board's items. Where the journal also
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
-  // The imported-copper flag stays counted (WaffleUndoStore.geometryFields leaves it out): rules read the pours, which read it.
+  // The imported-copper flag stays counted (resolved geometry leaves it out): rules read the pours, which read it.
   const outerOf = v => v.outer - (v.meanders || 0);
   const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : fallback;
   function stamp(d) {
