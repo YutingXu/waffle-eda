@@ -484,8 +484,9 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!linked) group.byDefinition.set(item.def, linked = new Set());
     linked.add(item.id);
   }
+  // A panel places a board by its outline, or by its items' extent when it has none.
   function changedPlacement(doc, old, next) {
-    return !old || !next || old.floor !== next.floor || outside(old) !== outside(next) || old.project !== next.project ||
+    return !next || G.WaffleUndoStore.geometryRebuilds(old, next) ||
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {

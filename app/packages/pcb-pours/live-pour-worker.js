@@ -20,9 +20,12 @@
     while (low < high) { const mid = low + high >> 1; if (history[mid].at > since) high = mid; else low = mid + 1; }
     return low;
   }
+  // The board's own fields as rules read them (drc-view.js outerOf): less the meander records no rule
+  // reads; the imported-copper flag stays counted, as the pours read it.
+  const ruleOuter = v => v.outer - (v.meanders || 0);
   const journal = {
     root: () => project,
-    outer: () => versions ? outerVer + "/" + [versions.floor, versions.outer - (versions.meanders || 0), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
+    outer: () => versions ? outerVer + "/" + [versions.floor, ruleOuter(versions), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
     libraryVersion: () => versions?.library ?? libVer,
     changed: (doc, since, limit) => journal.recordedChanges(doc, since, limit),
     changedSides: (doc, since, limit) => journal.recordedSides(doc, since, limit),
@@ -88,10 +91,9 @@
       }
       return found;
     },
-    // Stored length-tuning meanders are records no rule reads (drc-view.js outerOf).
     documentVersions(doc) {
       const d = project?.documents[board], library = versions?.library ?? libVer;
-      if (doc === d && versions) return {...versions, seq:position, floor, outer:versions.outer - (versions.meanders || 0)};
+      if (doc === d && versions) return {...versions, seq:position, floor, outer:ruleOuter(versions)};
       const meta = docMeta.get(doc);
       return meta && project?.documents?.includes(doc)
         ? {seq:position, floor, items:meta.items, outer:doc === d ? meta.outer + outerVer : meta.outer, pours:meta.pours, project:projectVer, parameters:paramsVer, library}
