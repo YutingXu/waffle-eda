@@ -675,6 +675,19 @@ class SandboxEnvTests(unittest.TestCase):
             butter_datasheets.extract("text", {}, b"")
         self.assertEqual(started, {"extension": self.WINDOWS, "pdf": self.WINDOWS})
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required")
+    def test_extension_worker_uses_the_host_permission_flag(self):
+        # Node 20 to 22.12 accept only --experimental-permission, so the worker reuses the host's spelling.
+        script = """const {permissionFlag} = require(process.argv[1]);
+          const flags = [["--max-old-space-size=256", "--experimental-permission", "--allow-fs-read=/app"],
+                         ["--permission", "--allow-child-process"], ["--max-old-space-size=256"]];
+          console.log(JSON.stringify(flags.map(argv => { try { return permissionFlag(argv); } catch (e) { return e.message; } })));"""
+        out = subprocess.run([shutil.which("node"), "-e", script, str(ROOT / "mcp" / "extension-host.cjs")],
+                             capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(json.loads((out.stdout.splitlines() or ["null"])[0]), ["--experimental-permission", "--permission",
+                                                            "The extension host was started without Node's permission model."],
+                         out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
