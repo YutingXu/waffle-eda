@@ -53,7 +53,6 @@ interface WaffleHostAPI {
   rememberImportExport?(selection: {file: File; destination: string}): Promise<boolean>;
   recalledImportExport?(selection: {file: File}): Promise<{destination: string; name: string} | null>;
   forgetImportExport?(selection: {file: File}): Promise<boolean>;
-  readonly projectPath: string | null;
   readonly folderGitGrant?: string | null;
   readonly historyPath: string | null;
   readonly projectGeneration: number;
@@ -350,6 +349,15 @@ interface WaffleModelAPI {
   boardSheets(project: Project, board: WaffleDocument | DocumentBase | null | undefined): Set<string>;
   /** The same for a scope the board would have: "*" or sheet IDs. */
   scopeSheets(project: Project, scope: "*" | readonly string[], board?: WaffleDocument | DocumentBase | null): Set<string>;
+  /** The keys placed parts are matched by: their links, and their designators upper-cased. */
+  partKeys(items: readonly {link?: string; ref?: string}[]): {links: Set<string>; refs: Set<string>};
+  /** Whether keys from partKeys hold a part, by one of its links or else its designator. */
+  holdsPart(keys: {links: Set<string>; refs: Set<string>}, part: {link?: string; links?: readonly string[]; ref?: string}): boolean;
+  /** The populated boards with no stored scope: they share the sheets no stored scope claims. */
+  sharedBoards(project: Project): (WaffleDocument | DocumentBase)[];
+  /** What a board expects: its sheets, the keys other shared boards hold, and whether it expects a part of its sheets. */
+  boardExpects(project: Project, board: WaffleDocument | DocumentBase, scope?: "*" | string[]): {sheets: Set<string>; away: {links: Set<string>; refs: Set<string>} | null; print: string;
+    expects(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;

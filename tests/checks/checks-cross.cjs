@@ -1,7 +1,7 @@
 "use strict";
 // Cross-domain checks and projection (app/shell/problems-diagnostics/checks-cross.js):
 // cross.sync (Update PCB differences), cross.pinMatrix (the ERC matrix on board nets the schematic keeps
-// apart), cross.intent (signals missing on the board; the impedance-checks adapter seam),
+// apart), cross.intent (signals missing on the board; the intent-source adapter seam),
 // cross.footprintPins (pads without pins and the reverse), and board problems projected onto the sheet
 // (and schematic problems onto the board) as one badge per net or component.
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
@@ -92,21 +92,33 @@ test("two boards, each implementing its own sheet: neither reports the other's c
     {kind: "part", id: "bu3", def: "drv", ref: "U3", x: 10, y: 10, angle: 0, layer: "Top", link: "L3", pinNets: {"1": "", "2": "", "3": ""}}]};
   p.documents.push({kind: "schematic", id: "s2", name: "Sheet 2", items: [{kind: "part", id: "su3", def: "drv", ref: "U3", x: 0, y: 0, angle: 0, link: "L3"}]}, board2);
   const added = () => X.run(p, {checks: ["cross.sync"]}).list.filter(v => /not on the board/.test(v.text)).map(v => v.text).sort();
-  assert.deepEqual(added(), ["Board 2 out of sync: 2 components on Sheet not on the board (U1, U2)", "Board 2 out of sync: 2 nets not on the board (OUT1, OUT2)",
-    "Board out of sync: 1 component on Sheet 2 not on the board (U3)", "Board out of sync: 1 net not on the board (OUT2)"], "without a scope each board compares every sheet");
+  // Without stored scopes the populated boards share every sheet (Waffle.boardExpects): neither asks for the other's components.
+  assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "boards without a stored scope share the sheets");
+  // A component neither board holds is expected on each of them; once Board holds it, Board 2 stops asking,
+  // with Board 2 itself unchanged (its remembered comparison is keyed on what it expects).
+  const U = WaffleUndoStore, commit = () => { U.touch(p); U.sync(p); };
+  U.reset(); commit();
+  p.documents[2].items.push({kind: "part", id: "su9", def: "drv", ref: "U9", x: 40, y: 0, angle: 0, link: "L9"}); commit();
+  const both = added();
+  assert.ok(both.some(t => /^Board out of sync: 1 component on Sheet 2 not on the board \(U9\)$/.test(t)) && both.some(t => /^Board 2 out of sync: 1 component on Sheet 2 not on the board \(U9\)$/.test(t)), both.join("\n"));
+  p.documents[1].items.push({kind: "part", id: "bu9", def: "drv", ref: "U9", x: 40, y: 10, angle: 0, layer: "Top", link: "L9", pinNets: {"1": "", "2": "", "3": ""}}); commit();
+  assert.ok(!added().some(t => /U9/.test(t)), "another board taking the component updates this board's findings");
+  p.documents[1].items.pop(); p.documents[2].items.pop(); commit(); U.reset();
   p.documents[1].sync = {scope: ["s"]}; board2.sync = {scope: ["s2"]};
   assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "each board compares the sheet it implements (OUT2 is the design's own difference)");
   delete p.documents[1].sync;
   assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "an unscoped board leaves out the sheet Board 2 claims");
 });
 
-test("intent: the adapter seam for impedance checks and other modules", () => {
+test("intent: the adapter seam for other modules' intent checks", () => {
   const p = design();
   X.intentSource({id: "test", run: (pp, b) => [{text: "USB_D: 78 Ω on L1, target 90 Ω ± 10 %", signal: "USB_D", severity: "error", objects: [{doc: b.id, id: "t1"}], at: [{doc: b.id, point: [20, 10]}], measure: {actual: 78, required: 90, limit: "min", unit: "Ω"}}]});
-  globalThis.WaffleImpedanceChecks = {check: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]};
+  X.intentSource({id: "width", run: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]});
+  // Impedance profile findings are DRC's (layout.width, layout.diffPairsRouting): the impedance module adds no cross rows.
+  globalThis.WaffleImpedanceChecks = {check: () => [{text: "a second copy of a DRC finding"}]};
   const list = X.run(p, {checks: ["cross.intent"]}).list;
   delete globalThis.WaffleImpedanceChecks;
-  assert.equal(list.length, 2);
+  assert.equal(list.length, 2, list.map(v => v.text).join("; "));
   const a = list.find(v => v.subject?.signal === "USB_D");
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
   assert.equal(list.find(v => v.check === "cross.intent.width").subject.net, "OUT1");

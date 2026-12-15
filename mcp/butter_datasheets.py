@@ -148,7 +148,7 @@ def linked_input(server, identity):
 
 def extract(op, args, raw, *, timeout=20):
     from automation import ToolError
-    from board_runner import safe_which
+    from board_runner import safe_which, sandbox_env
     node = safe_which("node")
     if not node:
         raise ToolError("Headless PDF.js needs Node.js 24 or newer.", "pdf_unavailable")
@@ -163,9 +163,7 @@ def extract(op, args, raw, *, timeout=20):
         command += ["--allow-addons", "--allow-fs-read=" + str(canvas_root)]
     command += [str(here / "datasheet-pdf.js"), op, json.dumps(args, separators=(",", ":"))]
     # Do not inherit startup scripts or library search paths into the renderer.
-    runtime_env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
-    if canvas_root:
-        runtime_env.update(WAFFLE_PDF_CANVAS_ROOT=str(canvas_root), DISABLE_SYSTEM_FONTS_LOAD="1")
+    runtime_env = sandbox_env({"WAFFLE_PDF_CANVAS_ROOT": str(canvas_root), "DISABLE_SYSTEM_FONTS_LOAD": "1"} if canvas_root else ())
     try:
         result = subprocess.run(command, input=raw, capture_output=True, env=runtime_env, timeout=timeout,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

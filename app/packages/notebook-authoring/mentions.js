@@ -238,7 +238,7 @@ globalThis.WaffleMentions = (() => {
     }
 
     if (ok("view")) {
-      const views = G.WaffleSavedViews?.list?.(project) ?? project.savedViews ?? [];
+      const views = project.savedViews ?? [];
       for (const v of views) {
         if (!v?.name) continue;
         const docName = project.documents?.find(d => d.id === v.documentId)?.name || "";
@@ -344,7 +344,7 @@ globalThis.WaffleMentions = (() => {
     }
 
     // 5. Saved views & slides
-    const views = G.WaffleSavedViews?.list?.(project) ?? project.savedViews ?? [];
+    const views = project.savedViews ?? [];
     const view = views.find(v => lower(v?.name) === key);
     if (view) {
       const href = linkFor(project, view.id);

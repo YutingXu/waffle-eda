@@ -352,6 +352,20 @@ test("Return Path Vias selects physical signal vias and reference nets independe
   assert.deepEqual(check(WaffleDesignQueryRecord.selector("all")), [], "the nearby ground via meets the default reference");
 });
 
+test("Return Path Vias: a via answers to the highest-priority rule whose scopes match", () => {
+  const signal = via(30, 20, "SIG");
+  const b = board([signal, via(33, 20, "GND"), track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom")]);
+  const rule = (id, priority, distance, scope, net = "GND") => ({id, type:"returnPathVia", name:id, enabled:true, priority, distance,
+    scope:WaffleDesignQueryRecord.create(scope), scope2:WaffleDesignQueryRecord.selector("net", net)});
+  const found = list => WaffleRules.drc(b, defs, rules(list), {types:["returnPathVia"]}).violations.map(v => [v.id, v.ruleId]);
+  // Both rules take the via; the near one asks for a return via within 1 mm, the far one within 5 mm.
+  const near = p => rule("near", p, 1, "via"), far = p => rule("far", p, 5, "via where diameter >= 0.5 mm");
+  assert.deepEqual(found([near(2), far(1)]), [], "the far rule comes first, and the via meets it");
+  assert.deepEqual(found([near(1), far(2)]), [[signal.id, "near"]], "the near rule comes first, and the via fails it");
+  // A rule whose reference scope names no net on the board takes no via.
+  assert.deepEqual(found([rule("none", 1, 1, "via", "NONE"), far(2)]), [], "the far rule applies");
+});
+
 // ---------------------------------------------------------------- rigid-flex
 test("flex regions (WaffleStackup.regionsResolved) are avoided", () => {
   const S = WaffleStackup;

@@ -448,6 +448,30 @@ globalThis.Waffle = (() => {
     return new Set(project.documents.filter(d => d.kind === "schematic" && !claimed.has(d.id)).map(d => d.id));
   }
   const boardSheets = (project, board) => scopeSheets(project, boardScope(project, board), board);
+  // A component is matched by its link, else its designator: partKeys(items) -> {links, refs} of placed parts;
+  // holdsPart(keys, part) for a part {link or links, ref}.
+  function partKeys(items) {
+    const links = new Set(), refs = new Set();
+    for (const i of items) { if (i.link) links.add(i.link); refs.add(String(i.ref ?? "").trim().toUpperCase()); }
+    return {links, refs};
+  }
+  const holdsPart = (keys, part) => (part.links || (part.link ? [part.link] : [])).some(l => keys.links.has(l)) || keys.refs.has(String(part.ref ?? "").trim().toUpperCase());
+  // Boards with no stored scope implement the same sheets, the ones no stored scope claims, and share them: a
+  // part of those sheets is expected on one of these boards, so a part another populated one holds is not
+  // expected on this one. An empty board shares nothing: its first Update PCB brings every part of its sheets.
+  //   sharedBoards(project)        -> the populated boards with no stored scope
+  //   boardExpects(project, board, scope = its stored scope)
+  //                                 -> {sheets: scopeSheets, away: the keys other shared boards hold or null,
+  //                                    expects(part): whether the board expects a part of one of its sheets,
+  //                                    print: a string that changes when sheets or away do, for caches}
+  const boardItems = board => board.items.filter(i => i.kind === "part");
+  const sharedBoards = project => project.documents.filter(d => d.kind === "pcb" && boardScope(project, d) === "*" && d.items.some(i => i.kind === "part"));
+  function boardExpects(project, board, scope = boardScope(project, board)) {
+    const sheets = scopeSheets(project, scope, board), others = scope === "*" && board.items.some(i => i.kind === "part") ? sharedBoards(project).filter(b => b !== board) : [];
+    const away = others.length ? partKeys(others.flatMap(boardItems)) : null, own = away && partKeys(boardItems(board));
+    const print = JSON.stringify([[...sheets].sort(), away && [[...away.links].sort(), [...away.refs].sort()]]);
+    return {sheets, away, print, expects: part => !away || !holdsPart(away, part) || holdsPart(own, part)};
+  }
   function childSheet(project, doc, symbol) {
     return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
@@ -2194,5 +2218,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
 })();

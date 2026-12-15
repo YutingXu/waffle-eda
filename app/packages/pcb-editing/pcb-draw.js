@@ -660,27 +660,36 @@ globalThis.WafflePCBDraw = (() => {
    * Copper (tracks, vias, pads, copper graphics, component pads) touching a keep-out on a
    * shared layer. Returns DRC-style rows: {id, otherId, title, what, actual:0, at}.
    */
+  /**
+   * The keep-outs of a board, as the DRC checks them: the board's own and those drawn in the footprints of `parts`
+   * (every part when omitted), where each part's position, rotation and side put them. Each is {k, f, box, layers}:
+   * the keep-out (one in a footprint carries its part's id), its outline feature and bounds, and the layers it holds
+   * (keepoutLayers).
+   */
+  function boardKeepouts(doc, defs, parts = doc.items) {
+    const out = [];
+    for (const k of doc.items) if (isKeepout(k) && Array.isArray(k.points)) {
+      const [f] = itemFeatures(k, defs);
+      if (f) out.push({k, f, box: featureBox(f), layers: keepoutLayers(k)});
+    }
+    for (const part of parts) if (part.kind === "part") out.push(...footprintKeepouts(part, defs, doc));
+    return out;
+  }
+  /** The keep-outs drawn in a placed part's footprint (boardKeepouts), where the part puts them. */
+  function footprintKeepouts(part, defs, doc) {
+    const shapes = Waffle.placedFootprint(defs, part, doc)?.shapes?.filter(s => isKeepout(s) && s.points?.length);
+    if (!shapes?.length) return [];
+    const frame = WaffleGeometryCurves.artworkFrame(part), out = [];
+    for (const s of shapes) {
+      const k = {...s, kind: "graphic", id: part.id}, layers = keepoutLayers(k), [f] = graphicFeatures(s, layers, frame);
+      if (f) out.push({k, f, box: featureBox(f), layers});
+    }
+    return out;
+  }
   function keepoutViolations(doc, defs, o = {}) {
-    const keeps = doc.items.filter(i => isKeepout(i) && Array.isArray(i.points)).map(k => ({k, f: itemFeatures(k, defs)[0]})).filter(x => x.f);
-    const byFootprint = new Map();
-    for (const part of doc.items) if (part.kind === "part") {
-      const fp = Waffle.placedFootprint(defs, part, doc);
-      if (!fp) continue;
-      if (!byFootprint.has(fp)) byFootprint.set(fp, (fp.shapes || []).filter(s => isKeepout(s) && s.points?.length));
-      const shapes = byFootprint.get(fp);
-      if (!shapes.length) continue;
-      const frame = WaffleGeometryCurves.artworkFrame(part);
-      for (const s of shapes) {
-        const k = {...s, kind:"graphic", id:part.id};
-        const [f] = graphicFeatures(s, keepoutLayers(k), frame);
-        if (f) keeps.push({k,f});
-      }
-    }
+    const keeps = boardKeepouts(doc, defs);
     if (!keeps.length) return [];
-    for (let order = 0; order < keeps.length; order++) {
-      const x = keeps[order];
-      x.box = featureBox(x.f); x.layers = keepoutLayers(x.k); x.order = order;
-    }
+    keeps.forEach((x, order) => { x.order = order; });
     // Keep the linear scan for sparse boards and bounds the grid cannot safely step through.
     const indexable = b => b[0] <= b[2] && b[1] <= b[3] && b.every(n => Math.abs(n) <= Number.MAX_SAFE_INTEGER);
     const index = keeps.length > 8 && keeps.every(x => indexable(x.box)) &&
@@ -2492,7 +2501,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
+    isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,

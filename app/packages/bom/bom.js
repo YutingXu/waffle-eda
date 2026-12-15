@@ -267,12 +267,13 @@ globalThis.WaffleBOM = (() => {
     }
     const unannotated = included.filter(e => !e.ref || e.ref.includes("?")).length;
     if (unannotated) notes.push(unannotated + " component" + (unannotated === 1 ? " is" : "s are") + " not annotated.");
-    // Differences between the board and the sheets it implements (Waffle.boardSheets), matched by designator.
+    // Differences between the board and the parts it expects (Waffle.boardExpects: the sheets it implements,
+    // less the parts another board shares), matched by designator.
     let mismatches = [];
     if (board && sheets.length) {
       const physical = e => !["Not in BOM", "Power or virtual symbol", "No footprint"].includes(classify(e));
-      const left = new Map(), right = new Map(), own = Waffle.boardSheets(project, board);
-      for (const e of sheetUnique) if (own.has(e.docId) && e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
+      const left = new Map(), right = new Map(), own = Waffle.boardExpects(project, board);
+      for (const e of sheetUnique) if (own.sheets.has(e.docId) && own.expects(e.item || e) && e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
       for (const e of boardUnique) if (e.ref && !e.ref.includes("?")) right.set(upper(e.ref), e);
       const add = (kind, s, b) => mismatches.push({ref: (s || b).ref, kind,
         schematic: s ? (kind === "footprint" ? s.footprint : s.comment) : "", board: b ? (kind === "footprint" ? b.footprint : b.comment) : "",
@@ -988,7 +989,8 @@ globalThis.WaffleBOM = (() => {
     // Hints: the analysis behind them (shared with the Optimise tab), its key, the hints per grid line,
     // the flat index of the line whose hint strip is open and that strip's measured height.
     let hintAnalysis = null, hintKey = "", hintData = null, lineHints = new Map(), stripAt = -1, stripH = 72, hintTimer = 0, hintIdle = 0, optStale = false;
-    const projectKey = () => (typeof globalThis.WaffleHost?.projectPath === "string" && globalThis.WaffleHost.projectPath) || clean(live().name) || "untitled";
+    // Dismissed hints are kept per project name (the host gives the page no path that outlives a session).
+    const projectKey = () => clean(live().name) || "untitled";
     const dismissed = O?.dismissals ? O.dismissals(projectKey()) : null;
     const keymap = globalThis.WaffleKeymap;
     const stripBinding = "Mod+.", stripKeySpoken = keymap?.display(stripBinding, true) || "Control+Period";

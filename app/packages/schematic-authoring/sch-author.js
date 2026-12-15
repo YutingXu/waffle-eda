@@ -31,7 +31,7 @@ globalThis.WaffleSchAuthor = (() => {
     const key = up(ref);
     let d = p.library.find(x => x.id === ref) || p.library.find(x => up(x.name) === key);
     if (d) return d;
-    const found = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key) || globalThis.WaffleLibrary?.findDef?.(p, ref) || null;
+    const found = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key);
     if (!found) fail("The library has no component " + ref + ". Library: " + p.library.map(x => x.name).slice(0, 40).join(", ") + (globalThis.WaffleParts ? "; built-in: " + WaffleParts.catalogue.map(x => x.id).join(", ") : "") + ".");
     d = p.library.find(x => x.id === found.id);
     if (!d) { d = A.clone(found); p.library.push(d); }

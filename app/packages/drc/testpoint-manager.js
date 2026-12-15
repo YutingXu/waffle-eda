@@ -379,7 +379,10 @@ globalThis.WaffleTestpointManager = (() => {
       if (!rows.length) { const empty = el("tr"), td = el("td", "No matching nets.", "ui-empty"); td.colSpan = 6; empty.append(td); tbody.append(empty); }
     }
 
-    const offs = [host?.on?.("change", () => { if (d.isConnected) paint(); }), host?.on?.("replace", () => { if (d.isConnected) d.close(); })];
+    // The same project shown again (a workspace window's refresh) keeps the manager on its board; another project, or
+    // an edit that removes the board, closes it.
+    const offs = [host?.on?.("change", () => { if (!d.isConnected) return; if (project().documents.some(x => x.id === boardId)) paint(); else d.close(); }),
+      host?.on?.("replace", detail => { if (d.isConnected && !detail?.sameProject) d.close(); })];
     d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
     document.body.append(d); openDialog = d;
     if (G.WaffleShell?.openDialog) G.WaffleShell.openDialog(d, {actions: footer, initialFocus: searchInput, defaultAction: false});

@@ -8,13 +8,13 @@
 //                        electrical types): a board-only net edit that shorts two outputs. Pins the
 //                        schematic already joins are left to ERC.
 //   cross.intent         intent the layout cannot meet: a differential or bus signal (WaffleSignals) whose
-//                        nets are missing on a board that has its parts, and every finding of the
-//                        impedance checks module through the adapter seam below.
+//                        nets are missing on a board that has its parts, and the findings of the intent
+//                        sources below. Impedance profile findings are DRC's (impedance-checks.js under the
+//                        Width and Differential Pairs Routing rules, layout.width and layout.diffPairsRouting).
 //   cross.footprintPins  a footprint pad no symbol pin maps to, and the reverse, per placed component.
 //
-// Adapter seam for intent checks from other modules (app/impedance-checks.js and later ones):
+// Adapter seam for intent checks from other modules:
 //   WaffleChecksCross.intentSource({id, run(project, board, env) → findings})
-//   or a module global WaffleImpedanceChecks with check(project, board, env) → findings, read when present.
 //   A finding: {check?: "cross.intent.<what>", severity?: error|warning|hint, text, signal?, net?, objects?:
 //   [{doc, id}], at?: [{doc, point}], measure?: {actual, required, limit, unit}, sig?}. env: {scopeEnv,
 //   model, defs}. Keys follow checks.js: check + objects + sig (no positions).
@@ -60,7 +60,7 @@ globalThis.WaffleChecksCross = (() => {
   // A board's comparison is reused while the sheets, library and board comparison inputs hold: the
   // synchronous checks keep the plan, the live client the worker's findings. Only the presence of
   // copper on a net affects whether a change is reported, so routing on existing nets compares nothing.
-  // No scope: each board is compared with the sheets it implements (Waffle.boardScope).
+  // No scope: each board is compared with what it expects (Waffle.boardExpects).
   const plans = new WeakMap(), PLAN = {direction: "pcb", layout: false};
   function stampOf(p, b) {
     const U = G.WaffleUndoStore, parts = [], copper = new Set();
@@ -77,7 +77,9 @@ globalThis.WaffleChecksCross = (() => {
       if (i.kind === "part") parts.push(i);
       else if (typeof i.net === "string" && i.net) copper.add(i.net);
     }
-    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]);
+    // Other boards' scopes and shared parts change what this board expects (Waffle.boardExpects).
+    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]) +
+      "|" + G.Waffle.boardExpects(p, b).print;
   }
   // The remembered comparison of board b, when its stamp still holds: {plan?, findings?}.
   function remembered(p, b, stamp) {
@@ -179,10 +181,8 @@ globalThis.WaffleChecksCross = (() => {
         out.push({check: "cross.intent", severity: "warning", doc: b.id, domain: "layout", objects: [], at: [], sig: s.id + "|" + missing.join(","), subject: {signal: s.name},
           text: (s.kind === "diff" ? "Differential" : "Bus") + " signal " + s.name + ": " + missing.slice(0, 4).join(", ") + (missing.length > 4 ? " and " + (missing.length - 4) + " more" : "") + " not on " + b.name});
       }
-      // Other modules' intent checks (impedance targets and the like).
-      const sources = [...intentSources.values()];
-      if (G.WaffleImpedanceChecks?.check && !intentSources.has("impedance")) sources.push({id: "impedance", run: (pp, bb, e) => G.WaffleImpedanceChecks.check(pp, bb, e)});
-      for (const src of sources) {
+      // Other modules' intent checks.
+      for (const src of intentSources.values()) {
         let got = [];
         try { got = src.run(p, b, {scopeEnv: env, model: M, defs}) || []; } catch (e) { notes.push(b.name + ": " + src.id + ": " + e.message); }
         for (const f of got) out.push({check: /^cross\.intent(\.|$)/.test(f.check || "") ? f.check : "cross.intent", severity: f.severity || "warning", doc: f.doc ?? b.id, domain: "layout",

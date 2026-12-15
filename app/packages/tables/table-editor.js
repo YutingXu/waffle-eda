@@ -6,7 +6,9 @@ globalThis.WaffleTableEditor=(()=>{
   function open(host,docId,itemId,initialCell){
     if(G.WafflePrefs?.get("butter.tables")!==true)return false;
     active?.close();
-    const project=host.project(),doc=host.doc(),get=()=>host.project()===project && host.doc()?.id===docId && host.doc()?.items.find(i=>i.id===itemId);
+    // project and doc follow a replace of the same project (offProj below), else the table belongs to the project it was opened on.
+    let project=host.project(),doc=host.doc(),follow=false;
+    const get=()=>host.project()===project && host.doc()?.id===docId && host.doc()?.items.find(i=>i.id===itemId);
     if(!T.isItem(get()))return false;
     const dialog=el("dialog"),header=el("header"),toolbar=el("div"),tools=el("details"),options=el("div"),extra=el("div"),viewport=el("div"),grid=el("div"),formula=el("textarea"),address=el("output"),status=el("p");
     dialog.className="work-dialog table-editor";dialog.setAttribute("aria-label","Edit table");header.append(el("h2","Table"));toolbar.className="table-tools";options.className="table-tools";
@@ -444,7 +446,10 @@ globalThis.WaffleTableEditor=(()=>{
       if(frame||paintQueued||sameViewport(paintedViewport,viewportBox()))return;
       frame=requestAnimationFrame(()=>{frame=0;if(!sameViewport(paintedViewport,viewportBox()))schedulePaint();});
     };
-    const offChange=host.on?.("change",()=>refresh(!host.revision)),offDoc=host.on?.("document",()=>{if(!get())dialog.close();}),offProj=host.on?.("replace",()=>dialog.close());
+    // The same project shown again (a workspace window's refresh after each edit) keeps the dialog: the change after
+    // that replace reads the table there again, and closes it if the table is gone. Another project closes it.
+    const offChange=host.on?.("change",()=>{if(follow){follow=false;project=host.project();doc=host.doc();}refresh(!host.revision);}),offDoc=host.on?.("document",()=>{if(!follow&&!get())dialog.close();}),
+      offProj=host.on?.("replace",detail=>{if(detail?.sameProject)follow=true;else dialog.close();});
     const offFlag=G.WafflePrefs.on("butter.tables",()=>{if(G.WafflePrefs.get("butter.tables")!==true)dialog.close();});
     const offPower=G.WafflePower?.onChange(s=>{if(s.visible)queueQuery();});
     const offQueries=G.WafflePrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});

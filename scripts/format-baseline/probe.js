@@ -46,7 +46,7 @@ try {
 } finally { clearTimeout(timeout); stopModel(); stopRender(); stopFrame(); }
 const memory = await native("finishOpen");
 const project = host.project();
-check(WaffleHost.projectPath && !host.isStarter() && !document.querySelector("dialog[open]") &&
+check(host.folderProject() && !host.isStarter() && !document.querySelector("dialog[open]") &&
   host.currentId() === project.documents[0].id && host.canvas().clientWidth > 0, "The painted editor is not usable");
 check(JSON.stringify(project.documents.map(d => d.items.length)) === JSON.stringify(trial.items), "Not every saved document was loaded");
 check(model >= 0 && paint >= model && memory.peakRSSBytes > 0 && memory.samples >= 2, "Invalid open measurement");

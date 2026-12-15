@@ -254,6 +254,22 @@ function makeBoard() {
   assert.ok(drcMean.violations[0].title.includes("D_MIN"));
   assert.equal(T.targets(doc, new Map()).get("D_MIN")?.state, "short");
 
+  // A net answers to the highest-priority rule whose scopes both match. With the priorities the other
+  // way round, D_PRIORITY (+114 ps) answers to the narrow DATA rule and fails it; a rule above both
+  // whose reference scope names no net on the board takes none.
+  const prio1 = set.list.find(r => r.id === "r_prio1"), prio2 = set.list.find(r => r.id === "r_prio2");
+  prio2.reference = "min";
+  const fails = () => R.drc(doc, new Map(), set, {types:["relativeDelay"]}).violations.map(v => [v.net, v.ruleId]);
+  [prio1.priority, prio2.priority] = [3, 2];
+  assert.deepEqual(fails(), [["D_PRIORITY", "r_prio2"]], "the DATA rule comes first");
+  set.list.push({id:"r_none", type:"relativeDelay", name:"NoReference", comment:"", enabled:true, priority:1,
+    scope:WaffleDesignQueryRecord.selector("net", "D_PRIORITY"), scope2:WaffleDesignQueryRecord.selector("net", "CLK_NONE"),
+    minOffset:-20, maxOffset:130, reference:"min"});
+  assert.deepEqual(fails(), [["D_PRIORITY", "r_prio2"]], "a rule whose second scope matches nothing takes no net");
+  set.list.pop();
+  [prio1.priority, prio2.priority] = [1, 2];
+  assert.deepEqual(fails(), [], "the D_PRIORITY rule comes first");
+
   // xSignal-scoped and mixed xSignal / net-class relativeDelay rules.
   const xDoc = makeBoard();
   xDoc.netClasses = {REF:["CLK_N"]};

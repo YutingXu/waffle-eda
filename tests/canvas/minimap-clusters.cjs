@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-for (const name of ["model", "spatial", "sch-appearance", "sch-objects", "sch-clusters"]) {
+for (const name of ["model", "spatial", "sch-appearance", "sch-objects", "net-intent", "sch-clusters"]) {
   require(appFile(name + ".js"));
 }
 
@@ -131,6 +131,8 @@ const richHeading = (id, x, y, w, h, style, text) => ({
   const b3 = [
     {...S.make("port", [0, 200], {text: "SPI_MOSI", io: "output"}), id: "p3"},
     {id: "nl3g", kind: "netlabel", x: 5, y: 200, text: "GND"},
+    // A rail the name pattern misses but WaffleNetIntent reads as a supply: not a section name.
+    {...S.make("port", [0, 204], {text: "3V3_IO", io: "input"}), id: "p3v"},
     part("b3u3", "ic", "U3", 10, 200),
     wire("b3w1", [0, 200], [5, 200])
   ];

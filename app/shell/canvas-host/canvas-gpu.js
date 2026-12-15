@@ -3237,7 +3237,8 @@ void main(){
         const active = () => {
           if (!visible() || !I.canvas?.isConnected || I.cache?.doc !== doc || !wanted()) return false;
           const panes = host?.panes?.();
-          return !panes || panes.some(p => p.canvas === I.canvas && p.docId === (I.cache?.panel?.root.id ?? doc.id));
+          // A covered pane (the 3D view over it) does not prepare: the next 2D frame, once it shows again, queues it anew.
+          return !panes || panes.some(p => p.canvas === I.canvas && !p.covered && p.docId === (I.cache?.panel?.root.id ?? doc.id));
         };
         // since: when this preparation was first asked for. moved: the last camera gesture frame since.
         const wait = {since: now(), moved: -Infinity};

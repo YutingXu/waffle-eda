@@ -82,16 +82,20 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(Array.from(ws.explorerProjects(null, false), e => [e.name, e.active, e.dirty]), [
     ["Board A", false, false], ["Board B", true, false], ["Board C", false, false]
   ]);
-  // flushParked absorbs rejected promises across folder, foreign, and autosave branches.
+  // flushParked reports a parked project's failed write on the status line, by its name, from the folder, foreign
+  // and autosave branches.
   s1.fileSession.folder.dirty = true;
   s1.fileSession.folder.flushDrafts = () => Promise.reject(new Error("disk busy"));
   ctx.WaffleForeignDrafts = {flushParked: () => Promise.reject(new Error("idb busy"))};
   s2.autosave = {hadPending: true};
   ctx.WaffleAutosave = {flushSession: () => Promise.reject(new Error("quota"))};
+  const reported = [];
   ws.setActive(s3);
-  ws.flushParked("exit", false);
-  await Promise.resolve();
+  ws.flushParked("exit", false, text => reported.push(text));
   ws.setActive(s2);
+  ws.flushParked("hidden", true, text => reported.push(text));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(reported.sort(), ["Board A: disk busy", "Board A: disk busy", "Board B: quota", "Board C: idb busy"]);
 
   // 3. Async native-close tracking, active removal clearing active(), and clearProjectCacheIfUnused.
   let resolveClose1, resolveClose3;

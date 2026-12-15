@@ -296,6 +296,26 @@ test("holeToHole.allowStackedMicrovias === false forces staggered fanout and blo
   const arDrc = WaffleRules.drc(afterAr, new Map(), WaffleRules.stored(db, pb), {project: pb, types: ["holeToHole", "hdiVias"]});
   assert.deepEqual(arDrc.violations, [], JSON.stringify(arDrc.violations));
 });
+// The canvas preview draws each layer in the colour the PCB editor gives it (WafflePCBAppearance.color).
+test("the preview draws routes in the layers' colours", () => {
+  require(require("../support/app-source-paths.cjs").appFile("pcb-appearance.js"));
+  const {b} = sample(), hadDocument = "document" in globalThis, oldHost = globalThis.WaffleNavHost;
+  let renderer = null;
+  globalThis.WaffleNavHost = {addRenderer: f => { renderer = f; return () => { renderer = null; }; }, redraw() {}};
+  if (!hadDocument) globalThis.document = {};
+  try {
+    V2.preview.show(b, {add: [{kind: "track", net: "N1", layer: "Top", width: .2, points: [[0, 0], [1, 0]]},
+      {kind: "track", net: "N2", layer: "Inner 1", width: .2, points: [[0, 1], [1, 1]]}]});
+    const strokes = [], ctx = {save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, fill() {},
+      stroke() { strokes.push(this.strokeStyle); }};
+    renderer(b).overlay(ctx, {scale: 1});
+    assert.deepEqual(strokes, [WafflePCBAppearance.color("Top"), WafflePCBAppearance.color("Inner 1")]);
+  } finally {
+    V2.preview.clear();
+    globalThis.WaffleNavHost = oldHost;
+    if (!hadDocument) delete globalThis.document;
+  }
+});
 
 let failed = 0;
 for (const t of tests) {

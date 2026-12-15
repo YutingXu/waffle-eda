@@ -1348,7 +1348,7 @@ globalThis.WaffleAPI = (() => {
       }, new Set([id]), mode); }),
       "fanout": (o, mode) => withFeature("fanout", f => { const id = board(o.doc).id; return writeFeature("Fanout", after => {
         const d = after.documents.find(x => x.id === id), plan = f(d, defs(), {...o, project: after});
-        if (typeof WaffleFanout.apply === "function") WaffleFanout.apply(d, plan); else d.items.push(...(plan.add || []));
+        d.items.push(...plan.add); // a fanout plan only adds (fanout.js), as its dialog applies it
         return {report: toPlain(plan.report ?? {added: plan.add?.length ?? 0})};
       }, new Set([id]), mode); }),
       "autoplace": (o, mode) => aiPlan("place", o, mode), "routePlan": (o, mode) => aiPlan("route", o, mode), "planes": (o, mode) => aiPlan("planes", o, mode),

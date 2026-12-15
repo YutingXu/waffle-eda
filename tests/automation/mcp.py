@@ -2062,6 +2062,22 @@ class HeadlessToolTests(HeadlessFixture):
         self.tool("update_pcb", {"document_id": self.pcb, "scope": "*", "only": [], "mode": "write"}, timeout=30)
         self.assertNotIn("scope", next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb).get("sync") or {})
         self.assertEqual(self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)["counts"]["parts"], 7)
+        # A list of sheets: each entry is resolved like a document argument, and the result states the stored scope.
+        refused = self.tool("update_pcb", {"document_id": board2, "scope": [cart, "no-such-sheet"], "dry_run": True}, error=True, timeout=30)
+        self.assertIn("scope[1]", refused); self.assertIn("no-such-sheet", refused)
+        both = self.tool("update_pcb", {"document_id": board2, "scope": ["Cartridge", sheet], "dry_run": True}, timeout=30)
+        self.assertEqual((both["scope"], both["stored_scope"]), ([cart, sheet], [cart]), "a dry run compares the list and stores nothing")
+        both = self.tool("update_pcb", {"document_id": board2, "scope": [cart, sheet], "only": [], "mode": "write"}, timeout=30)
+        self.assertEqual(both["stored_scope"], [cart, sheet])
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == board2)["sync"]["scope"], [cart, sheet])
+        # Neither board keeps a scope: the two populated boards share every sheet, so neither expects the other's parts.
+        cleared = self.tool("update_pcb", {"document_id": board2, "scope": "*", "only": [], "mode": "write"}, timeout=30)
+        self.assertEqual(cleared["stored_scope"], "*")
+        erc = self.tool("run_erc", {"limit": 500}, timeout=60)
+        self.assertEqual(erc["by_check"].get("boardMismatch", 0), 0, "boards without a stored scope share the sheets")
+        self.assertEqual(self.tool("check", {"checks": ["cross.sync"], "limit": 500}, timeout=60)["total"], 0)
+        for board in (self.pcb, board2):
+            self.assertEqual(self.tool("update_pcb", {"document_id": board, "dry_run": True}, timeout=30)["changes"], 0, board)
 
     def test_design_authoring_tools(self):
         self.start()

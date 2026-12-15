@@ -81,10 +81,11 @@ async function waffleEnergyProbe(onlyText) {
   // The small project is a saved one: the starter example opened from a file, as Finder opens it.
   {
     if (!globalThis.WaffleParts) await WaffleLazy.need("WaffleParts");
-    const path = await post("openFile", {text: JSON.stringify(WaffleParts.example()), name: "Energy.waffle"});
-    for (let n = 0; n < 150 && globalThis.WaffleHost?.projectPath !== path; n++) await wait(100);
+    const name = "Energy.waffle", opened = () => globalThis.WaffleNavHost?.folderProject?.()?.manifestPath === name;
+    await post("openFile", {text: JSON.stringify(WaffleParts.example()), name});
+    for (let n = 0; n < 150 && !opened(); n++) await wait(100);
     for (let n = 0; n < 100 && !globalThis.WaffleCollabLock?.manager?.(); n++) await wait(100);
-    R.saved = {path: globalThis.WaffleHost?.projectPath === path, collab: !!globalThis.WaffleCollabLock?.manager?.()};
+    R.saved = {path: opened(), collab: !!globalThis.WaffleCollabLock?.manager?.()};
     note("saved project " + JSON.stringify(R.saved));
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     await settle(3000);

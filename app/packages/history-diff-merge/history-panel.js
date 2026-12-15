@@ -415,8 +415,8 @@ globalThis.WaffleHistoryPanel = (() => {
   const PINNED = 14 * 24 * 3600e3, LABELS = {checkpoint: "checkpoint", "before-restore": "before shared restore", restored: "shared restore"};
   async function checkpoint(reason = "checkpoint", current = () => true, A = G.WaffleAutosave, h = host) {
     if (!A?.save || A.backend?.() === "localStorage") throw Error("Checkpoints need the browser's IndexedDB recovery storage.");
-    const p = h.project(), revision = h.revision?.(), path = G.WaffleHost?.projectPath;
-    const ready = () => current() && p === h.project() && revision === h.revision?.() && path === G.WaffleHost?.projectPath;
+    const p = h.project(), revision = h.revision?.(), saved = h.folderProject?.();
+    const ready = () => current() && p === h.project() && revision === h.revision?.() && saved === h.folderProject?.();
     const changed = () => Error("The project changed. Review the current version and try again.");
     if (!ready()) throw changed();
     const meta = await A.save(reason, true, {label: LABELS[reason] || reason, ...(reason === "before-restore" && {keep: Date.now() + PINNED})});
@@ -425,11 +425,10 @@ globalThis.WaffleHistoryPanel = (() => {
     if (!meta) throw Error(/full|quota/i.test(A.stats?.().error || "") ? "Recovery storage is full. Free space in File › Recover… and try again." : A.stats?.().error || "Could not save a recovery checkpoint.");
     return meta;
   }
-  // A Timeline snapshot of the open project: its file, or this window's autosave slot (a joined
+  // A Timeline snapshot of the open project: one in this window's autosave slot (a joined
   // session's copy has its own slot, autosave.js detach()).
   function ownSnapshot(meta, A = G.WaffleAutosave) {
-    const path = G.WaffleHost?.projectPath;
-    return !!meta && (path ? meta.path === path : !meta.path && meta.slot === A?.slot?.());
+    return !!meta && meta.slot === A?.slot?.();
   }
   async function reviewRestore(e) {
     const live = G.WaffleCollabLive, review = await live.prepareRestore(e);
