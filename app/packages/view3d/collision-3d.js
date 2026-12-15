@@ -76,41 +76,51 @@ globalThis.WaffleCollision3D = (() => {
     if (t < 0) t = 0; else if (t > 1) t = 1;
     return [ax + t * dx, ay + t * dy, az + t * dz];
   }
-  // Exact closest point on triangle (a, b, c) to point p (Ericson, RTCD §5.1.5).
+  // The narrow phase writes closest points into these scratch buffers instead of allocating:
+  // PT holds a point, SS and TT hold a pair (first point at 0..2, second at 3..5).
+  const PT = new Float64Array(3), SS = new Float64Array(6), TT = new Float64Array(6);
+  const put = (o, i, x, y, z) => { o[i] = x; o[i + 1] = y; o[i + 2] = z; };
+  const vec = (o, i = 0) => [o[i], o[i + 1], o[i + 2]];
+
+  // Exact closest point on triangle (a, b, c) to point p (Ericson, RTCD §5.1.5), written to PT.
+  // Returns the closest feature as a vertex mask: 1 a, 2 b, 4 c (3 is edge ab, 7 the face).
   function pointTriClosest(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz) {
     const abx = bx - ax, aby = by - ay, abz = bz - az;
     const acx = cx - ax, acy = cy - ay, acz = cz - az;
     const apx = px - ax, apy = py - ay, apz = pz - az;
     const d1 = abx * apx + aby * apy + abz * apz;
     const d2 = acx * apx + acy * apy + acz * apz;
-    if (d1 <= 0 && d2 <= 0) return [ax, ay, az];
+    if (d1 <= 0 && d2 <= 0) { put(PT, 0, ax, ay, az); return 1; }
 
     const bpx = px - bx, bpy = py - by, bpz = pz - bz;
     const d3 = abx * bpx + aby * bpy + abz * bpz;
     const d4 = acx * bpx + acy * bpy + acz * bpz;
-    if (d3 >= 0 && d4 <= d3) return [bx, by, bz];
+    if (d3 >= 0 && d4 <= d3) { put(PT, 0, bx, by, bz); return 2; }
 
     const vc = d1 * d4 - d3 * d2;
     if (vc <= 0 && d1 >= 0 && d3 <= 0) {
       const den = d1 - d3, v = den > 1e-24 ? d1 / den : 0;
-      return [ax + v * abx, ay + v * aby, az + v * abz];
+      put(PT, 0, ax + v * abx, ay + v * aby, az + v * abz);
+      return 3;
     }
 
     const cpx = px - cx, cpy = py - cy, cpz = pz - cz;
     const d5 = abx * cpx + aby * cpy + abz * cpz;
     const d6 = acx * cpx + acy * cpy + acz * cpz;
-    if (d6 >= 0 && d5 <= d6) return [cx, cy, cz];
+    if (d6 >= 0 && d5 <= d6) { put(PT, 0, cx, cy, cz); return 4; }
 
     const vb = d5 * d2 - d1 * d6;
     if (vb <= 0 && d2 >= 0 && d6 <= 0) {
       const den = d2 - d6, w = den > 1e-24 ? d2 / den : 0;
-      return [ax + w * acx, ay + w * acy, az + w * acz];
+      put(PT, 0, ax + w * acx, ay + w * acy, az + w * acz);
+      return 5;
     }
 
     const va = d3 * d6 - d5 * d4;
     if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
       const den = (d4 - d3) + (d5 - d6), w = den > 1e-24 ? (d4 - d3) / den : 0;
-      return [bx + w * (cx - bx), by + w * (cy - by), bz + w * (cz - bz)];
+      put(PT, 0, bx + w * (cx - bx), by + w * (cy - by), bz + w * (cz - bz));
+      return 6;
     }
 
     const sum = va + vb + vc;
@@ -122,13 +132,17 @@ globalThis.WaffleCollision3D = (() => {
       const s1 = (px - q1[0]) ** 2 + (py - q1[1]) ** 2 + (pz - q1[2]) ** 2;
       const s2 = (px - q2[0]) ** 2 + (py - q2[1]) ** 2 + (pz - q2[2]) ** 2;
       const s3 = (px - q3[0]) ** 2 + (py - q3[1]) ** 2 + (pz - q3[2]) ** 2;
-      return s1 <= s2 && s1 <= s3 ? q1 : s2 <= s3 ? q2 : q3;
+      const [q, k] = s1 <= s2 && s1 <= s3 ? [q1, 3] : s2 <= s3 ? [q2, 6] : [q3, 5];
+      put(PT, 0, q[0], q[1], q[2]);
+      return k;
     }
     const denom = 1 / sum, v = vb * denom, w = vc * denom;
-    return [ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w];
+    put(PT, 0, ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w);
+    return 7;
   }
 
-  // Exact closest points between two 3D line segments (p1..q1) and (p2..q2) (Ericson, RTCD §5.1.9).
+  // Exact closest points between two 3D line segments (p1..q1) and (p2..q2) (Ericson, RTCD §5.1.9),
+  // written to SS. Returns the squared distance.
   function segSegClosest(p1x, p1y, p1z, q1x, q1y, q1z, p2x, p2y, p2z, q2x, q2y, q2z) {
     const d1x = q1x - p1x, d1y = q1y - p1y, d1z = q1z - p1z;
     const d2x = q2x - p2x, d2y = q2y - p2y, d2z = q2z - p2z;
@@ -138,7 +152,8 @@ globalThis.WaffleCollision3D = (() => {
     const f = d2x * rx + d2y * ry + d2z * rz;
     let s = 0, t = 0;
     if (a <= 1e-24 && e <= 1e-24) {
-      return {dSq: rx * rx + ry * ry + rz * rz, pA: [p1x, p1y, p1z], pB: [p2x, p2y, p2z]};
+      put(SS, 0, p1x, p1y, p1z); put(SS, 3, p2x, p2y, p2z);
+      return rx * rx + ry * ry + rz * rz;
     }
     if (a <= 1e-24) {
       s = 0; t = Math.max(0, Math.min(1, f / e));
@@ -159,33 +174,36 @@ globalThis.WaffleCollision3D = (() => {
     const c1x = p1x + d1x * s, c1y = p1y + d1y * s, c1z = p1z + d1z * s;
     const c2x = p2x + d2x * t, c2y = p2y + d2y * t, c2z = p2z + d2z * t;
     const ex = c1x - c2x, ey = c1y - c2y, ez = c1z - c2z;
-    return {dSq: ex * ex + ey * ey + ez * ez, pA: [c1x, c1y, c1z], pB: [c2x, c2y, c2z]};
+    put(SS, 0, c1x, c1y, c1z); put(SS, 3, c2x, c2y, c2z);
+    return ex * ex + ey * ey + ez * ez;
   }
 
-  // Möller-Trumbore segment (p..q) vs triangle (a, b, c) intersection. Returns contact point or null.
+  // Möller-Trumbore segment (p..q) vs triangle (a, b, c) intersection: adds the contact point to
+  // HIT (sums of x, y, z and the count).
+  const HIT = new Float64Array(4);
   function segTriIntersect(px, py, pz, qx, qy, qz, ax, ay, az, bx, by, bz, cx, cy, cz) {
     const dx = qx - px, dy = qy - py, dz = qz - pz;
     const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
     const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
     const hx = dy * e2z - dz * e2y, hy = dz * e2x - dx * e2z, hz = dx * e2y - dy * e2x;
     const det = e1x * hx + e1y * hy + e1z * hz;
-    if (Math.abs(det) < 1e-14) return null;
+    if (Math.abs(det) < 1e-14) return;
     const invDet = 1 / det;
     const sx = px - ax, sy = py - ay, sz = pz - az;
     const u = (sx * hx + sy * hy + sz * hz) * invDet;
-    if (u < -1e-9 || u > 1 + 1e-9) return null;
+    if (u < -1e-9 || u > 1 + 1e-9) return;
     const rx = sy * e1z - sz * e1y, ry = sz * e1x - sx * e1z, rz = sx * e1y - sy * e1x;
     const v = (dx * rx + dy * ry + dz * rz) * invDet;
-    if (v < -1e-9 || u + v > 1 + 1e-9) return null;
+    if (v < -1e-9 || u + v > 1 + 1e-9) return;
     const t = (e2x * rx + e2y * ry + e2z * rz) * invDet;
-    if (t < -1e-9 || t > 1 + 1e-9) return null;
+    if (t < -1e-9 || t > 1 + 1e-9) return;
     const tc = t < 0 ? 0 : t > 1 ? 1 : t;
-    return [px + dx * tc, py + dy * tc, pz + dz * tc];
+    HIT[0] += px + dx * tc; HIT[1] += py + dy * tc; HIT[2] += pz + dz * tc; HIT[3]++;
   }
 
-  // Exact triangle-triangle intersection and minimum squared distance in 3D.
-  // Returns null if separated by more than sqrt(maxDistSq), else {dSq, pA, pB, hit}.
-  function triTriDistance(T1, i1, T2, i2, maxDistSq) {
+  // Exact triangle-triangle intersection and minimum squared distance in 3D, closest points in TT.
+  // Returns -1 when separated by more than sqrt(maxDistSq), 0 for contact, else the squared distance.
+  function triTri(T1, i1, T2, i2, maxDistSq) {
     const a0x = T1[i1], a0y = T1[i1 + 1], a0z = T1[i1 + 2];
     const a1x = T1[i1 + 3], a1y = T1[i1 + 4], a1z = T1[i1 + 5];
     const a2x = T1[i1 + 6], a2y = T1[i1 + 7], a2z = T1[i1 + 8];
@@ -206,11 +224,11 @@ globalThis.WaffleCollision3D = (() => {
       const s2 = (b2x - a0x) * n1x + (b2y - a0y) * n1y + (b2z - a0z) * n1z;
       if (s0 > 0 && s1 > 0 && s2 > 0) {
         const m = Math.min(s0, s1, s2);
-        if (m * m > planeLimSq * l1Sq) return null;
+        if (m * m > planeLimSq * l1Sq) return -1;
         if (m * m > 1e-18 * l1Sq) separated = true;
       } else if (s0 < 0 && s1 < 0 && s2 < 0) {
         const m = Math.max(s0, s1, s2);
-        if (m * m > planeLimSq * l1Sq) return null;
+        if (m * m > planeLimSq * l1Sq) return -1;
         if (m * m > 1e-18 * l1Sq) separated = true;
       }
     }
@@ -224,57 +242,62 @@ globalThis.WaffleCollision3D = (() => {
       const s2 = (a2x - b0x) * n2x + (a2y - b0y) * n2y + (a2z - b0z) * n2z;
       if (s0 > 0 && s1 > 0 && s2 > 0) {
         const m = Math.min(s0, s1, s2);
-        if (m * m > planeLimSq * l2Sq) return null;
+        if (m * m > planeLimSq * l2Sq) return -1;
         if (m * m > 1e-18 * l2Sq) separated = true;
       } else if (s0 < 0 && s1 < 0 && s2 < 0) {
         const m = Math.max(s0, s1, s2);
-        if (m * m > planeLimSq * l2Sq) return null;
+        if (m * m > planeLimSq * l2Sq) return -1;
         if (m * m > 1e-18 * l2Sq) separated = true;
       }
     }
 
     // Non-coplanar intersection: any edge of T1 pierces T2 or any edge of T2 pierces T1.
     if (!separated) {
-      let hx = 0, hy = 0, hz = 0, hc = 0;
-      const tryHit = h => { if (h) { hx += h[0]; hy += h[1]; hz += h[2]; hc++; } };
-      tryHit(segTriIntersect(a0x, a0y, a0z, a1x, a1y, a1z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z));
-      tryHit(segTriIntersect(a1x, a1y, a1z, a2x, a2y, a2z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z));
-      tryHit(segTriIntersect(a2x, a2y, a2z, a0x, a0y, a0z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z));
-      tryHit(segTriIntersect(b0x, b0y, b0z, b1x, b1y, b1z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z));
-      tryHit(segTriIntersect(b1x, b1y, b1z, b2x, b2y, b2z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z));
-      tryHit(segTriIntersect(b2x, b2y, b2z, b0x, b0y, b0z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z));
+      HIT.fill(0);
+      segTriIntersect(a0x, a0y, a0z, a1x, a1y, a1z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z);
+      segTriIntersect(a1x, a1y, a1z, a2x, a2y, a2z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z);
+      segTriIntersect(a2x, a2y, a2z, a0x, a0y, a0z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z);
+      segTriIntersect(b0x, b0y, b0z, b1x, b1y, b1z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z);
+      segTriIntersect(b1x, b1y, b1z, b2x, b2y, b2z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z);
+      segTriIntersect(b2x, b2y, b2z, b0x, b0y, b0z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z);
+      const hc = HIT[3];
       if (hc > 0) {
-        const pt = [hx / hc, hy / hc, hz / hc];
-        return {dSq: 0, pA: pt, pB: pt, hit: true};
+        put(TT, 0, HIT[0] / hc, HIT[1] / hc, HIT[2] / hc); TT.copyWithin(3, 0, 3);
+        return 0;
       }
     }
 
     // Minimum distance over all 9 edge-edge pairs and 6 vertex-triangle pairs.
-    let bestSq = maxDistSq, pA = null, pB = null;
-    const ax = [a0x, a1x, a2x], ay = [a0y, a1y, a2y], az = [a0z, a1z, a2z];
-    const bx = [b0x, b1x, b2x], by = [b0y, b1y, b2y], bz = [b0z, b1z, b2z];
-    for (let i = 0; i < 3; i++) {
-      const iN = (i + 1) % 3;
-      for (let j = 0; j < 3; j++) {
-        const jN = (j + 1) % 3;
-        const r = segSegClosest(ax[i], ay[i], az[i], ax[iN], ay[iN], az[iN], bx[j], by[j], bz[j], bx[jN], by[jN], bz[jN]);
-        if (r.dSq <= 1e-20) return {dSq: 0, pA: r.pA, pB: r.pB, hit: true};
-        if (r.dSq < bestSq) { bestSq = r.dSq; pA = r.pA; pB = r.pB; }
+    let bestSq = maxDistSq, found = false;
+    for (let i = 0; i < 9; i += 3) {
+      const iN = (i + 3) % 9, p = i1 + i, q = i1 + iN;
+      for (let j = 0; j < 9; j += 3) {
+        const jN = (j + 3) % 9, u = i2 + j, w = i2 + jN;
+        const dSq = segSegClosest(T1[p], T1[p + 1], T1[p + 2], T1[q], T1[q + 1], T1[q + 2], T2[u], T2[u + 1], T2[u + 2], T2[w], T2[w + 1], T2[w + 2]);
+        if (dSq <= 1e-20) { TT.set(SS); return 0; }
+        if (dSq < bestSq) { bestSq = dSq; found = true; TT.set(SS); }
       }
     }
-    for (let i = 0; i < 3; i++) {
-      const q = pointTriClosest(ax[i], ay[i], az[i], b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z);
-      const dSq = (ax[i] - q[0]) ** 2 + (ay[i] - q[1]) ** 2 + (az[i] - q[2]) ** 2;
-      if (dSq <= 1e-20) return {dSq: 0, pA: [ax[i], ay[i], az[i]], pB: q, hit: true};
-      if (dSq < bestSq) { bestSq = dSq; pA = [ax[i], ay[i], az[i]]; pB = q; }
+    for (let i = 0; i < 9; i += 3) {
+      const x = T1[i1 + i], y = T1[i1 + i + 1], z = T1[i1 + i + 2];
+      pointTriClosest(x, y, z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z);
+      const dSq = (x - PT[0]) ** 2 + (y - PT[1]) ** 2 + (z - PT[2]) ** 2;
+      if (dSq <= 1e-20) { put(TT, 0, x, y, z); TT.set(PT, 3); return 0; }
+      if (dSq < bestSq) { bestSq = dSq; found = true; put(TT, 0, x, y, z); TT.set(PT, 3); }
     }
-    for (let j = 0; j < 3; j++) {
-      const q = pointTriClosest(bx[j], by[j], bz[j], a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z);
-      const dSq = (bx[j] - q[0]) ** 2 + (by[j] - q[1]) ** 2 + (bz[j] - q[2]) ** 2;
-      if (dSq <= 1e-20) return {dSq: 0, pA: q, pB: [bx[j], by[j], bz[j]], hit: true};
-      if (dSq < bestSq) { bestSq = dSq; pA = q; pB = [bx[j], by[j], bz[j]]; }
+    for (let j = 0; j < 9; j += 3) {
+      const x = T2[i2 + j], y = T2[i2 + j + 1], z = T2[i2 + j + 2];
+      pointTriClosest(x, y, z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z);
+      const dSq = (x - PT[0]) ** 2 + (y - PT[1]) ** 2 + (z - PT[2]) ** 2;
+      if (dSq <= 1e-20) { TT.set(PT); put(TT, 3, x, y, z); return 0; }
+      if (dSq < bestSq) { bestSq = dSq; found = true; TT.set(PT); put(TT, 3, x, y, z); }
     }
-    return pA ? {dSq: bestSq, pA, pB, hit: false} : null;
+    return found ? bestSq : -1;
+  }
+  // The exported form: null when farther than sqrt(maxDistSq), else {dSq, pA, pB, hit}.
+  function triTriDistance(T1, i1, T2, i2, maxDistSq) {
+    const dSq = triTri(T1, i1, T2, i2, maxDistSq);
+    return dSq < 0 ? null : {dSq, pA: vec(TT), pB: vec(TT, 3), hit: dSq === 0};
   }
 
   // ---------------------------------------------------------------- per-mesh BVH
@@ -480,9 +503,9 @@ globalThis.WaffleCollision3D = (() => {
       if (nd.left < 0) {
         for (let i = nd.start, e = nd.start + nd.count; i < e; i++) {
           const t = order[i] * 9;
-          const q = pointTriClosest(px, py, pz, T[t], T[t + 1], T[t + 2], T[t + 3], T[t + 4], T[t + 5], T[t + 6], T[t + 7], T[t + 8]);
-          const dSq = (px - q[0]) ** 2 + (py - q[1]) ** 2 + (pz - q[2]) ** 2;
-          if (dSq < bestSq) { bestSq = dSq; bestPt = q; }
+          pointTriClosest(px, py, pz, T[t], T[t + 1], T[t + 2], T[t + 3], T[t + 4], T[t + 5], T[t + 6], T[t + 7], T[t + 8]);
+          const dSq = (px - PT[0]) ** 2 + (py - PT[1]) ** 2 + (pz - PT[2]) ** 2;
+          if (dSq < bestSq) { bestSq = dSq; bestPt = vec(PT); }
         }
       } else {
         const dl = pointBoxDistSq(px, py, pz, nodes[nd.left].b);
@@ -549,139 +572,164 @@ globalThis.WaffleCollision3D = (() => {
       hx /= hits.length; hy /= hits.length; hz /= hits.length;
       for (let i = 0; i < Math.min(16, hits.length); i++) {
         const h = hits[i], ka = h.ta * 9, kb = h.tb * 9, TA = bvhA.tris, TB = bvhB.tris;
-        const qa = pointTriClosest(hx, hy, hz, TA[ka], TA[ka + 1], TA[ka + 2], TA[ka + 3], TA[ka + 4], TA[ka + 5], TA[ka + 6], TA[ka + 7], TA[ka + 8]);
-        probe(qa, bvhB, seenA);
-        const qb = pointTriClosest(hx, hy, hz, TB[kb], TB[kb + 1], TB[kb + 2], TB[kb + 3], TB[kb + 4], TB[kb + 5], TB[kb + 6], TB[kb + 7], TB[kb + 8]);
-        probe(qb, bvhA, seenB);
+        pointTriClosest(hx, hy, hz, TA[ka], TA[ka + 1], TA[ka + 2], TA[ka + 3], TA[ka + 4], TA[ka + 5], TA[ka + 6], TA[ka + 7], TA[ka + 8]);
+        probe(vec(PT), bvhB, seenA);
+        pointTriClosest(hx, hy, hz, TB[kb], TB[kb + 1], TB[kb + 2], TB[kb + 3], TB[kb + 4], TB[kb + 5], TB[kb + 6], TB[kb + 7], TB[kb + 8]);
+        probe(vec(PT), bvhA, seenB);
       }
     }
     return {penetration: maxDepth, pt: bestPt};
   }
 
-  // Binary min-heap for best-first dual-BVH traversal.
-  function heapPush(h, item) {
-    h.push(item);
-    let i = h.length - 1;
+  // Binary min-heap of node pairs for the best-first dual-BVH traversal, kept in parallel typed
+  // arrays (node of A, node of B, key) and reused across calls; the traversal is not reentrant.
+  const heap = {a: new Int32Array(64), b: new Int32Array(64), d: new Float64Array(64), n: 0};
+  function heapPush(a, b, d) {
+    const H = heap;
+    if (H.n === H.d.length) {
+      const grow = (T, x) => { const y = new T(x.length * 2); y.set(x); return y; };
+      H.a = grow(Int32Array, H.a); H.b = grow(Int32Array, H.b); H.d = grow(Float64Array, H.d);
+    }
+    let i = H.n++;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (h[p].dSq <= h[i].dSq) break;
-      const t = h[p]; h[p] = h[i]; h[i] = t; i = p;
+      if (H.d[p] <= d) break;
+      H.a[i] = H.a[p]; H.b[i] = H.b[p]; H.d[i] = H.d[p]; i = p;
     }
+    H.a[i] = a; H.b[i] = b; H.d[i] = d;
   }
-  function heapPop(h) {
-    const top = h[0], last = h.pop();
-    if (h.length) {
-      h[0] = last;
+  // Removes the top; its entries are returned in TOP.
+  const TOP = {a: 0, b: 0, d: 0};
+  function heapPop() {
+    const H = heap;
+    TOP.a = H.a[0]; TOP.b = H.b[0]; TOP.d = H.d[0];
+    const n = --H.n;
+    if (n) {
+      const la = H.a[n], lb = H.b[n], ld = H.d[n];
       let i = 0;
-      const n = h.length;
       for (;;) {
-        let s = i, l = (i << 1) + 1, r = l + 1;
-        if (l < n && h[l].dSq < h[s].dSq) s = l;
-        if (r < n && h[r].dSq < h[s].dSq) s = r;
+        let s = i, sd = ld;
+        const l = (i << 1) + 1, r = l + 1;
+        if (l < n && H.d[l] < sd) { s = l; sd = H.d[l]; }
+        if (r < n && H.d[r] < sd) s = r;
         if (s === i) break;
-        const t = h[i]; h[i] = h[s]; h[s] = t; i = s;
+        H.a[i] = H.a[s]; H.b[i] = H.b[s]; H.d[i] = H.d[s]; i = s;
       }
+      H.a[i] = la; H.b[i] = lb; H.d[i] = ld;
     }
-    return top;
   }
   const boxArea = b => { const x = b[3] - b[0], y = b[4] - b[1], z = b[5] - b[2]; return x * y + y * z + z * x; };
+  function triBoxDistSq(bA, oA, bB, oB) {
+    let dx = 0, dy = 0, dz = 0;
+    if (bA[oA + 3] < bB[oB]) dx = bB[oB] - bA[oA + 3]; else if (bB[oB + 3] < bA[oA]) dx = bA[oA] - bB[oB + 3];
+    if (bA[oA + 4] < bB[oB + 1]) dy = bB[oB + 1] - bA[oA + 4]; else if (bB[oB + 4] < bA[oA + 1]) dy = bA[oA + 1] - bB[oB + 4];
+    if (bA[oA + 5] < bB[oB + 2]) dz = bB[oB + 2] - bA[oA + 5]; else if (bB[oB + 5] < bA[oA + 2]) dz = bA[oA + 2] - bB[oB + 5];
+    return dx * dx + dy * dy + dz * dz;
+  }
+
+  // Best-first dual-BVH branch and bound shared by both metrics. M gives the node-pair key
+  // (box), the triangle-box prefilter key (tri), the current bound (lim) and the exact
+  // triangle-pair test (pair, which returns the contact point or null). On contact it adds
+  // closed-solid containment and penetration depth. Returns {hit, tests, contact, penetration, contained}.
+  function descend(bvhA, bvhB, rootKey, M, opts) {
+    const nodesA = bvhA.nodes, nodesB = bvhB.nodes, boxA = bvhA.triBox, boxB = bvhB.triBox, ordA = bvhA.order, ordB = bvhB.order;
+    const collectHits = opts.collectHits !== false, maxHits = opts.maxHits || 48;
+    const hits = [];
+    let hit = false, tests = 0, at = null;
+    heap.n = 0;
+    heapPush(0, 0, rootKey);
+    while (heap.n) {
+      heapPop();
+      const ca = TOP.a, cb = TOP.b, lim = M.lim();
+      if (TOP.d > lim) break;
+      if (hit && (!collectHits || hits.length >= maxHits)) break;
+      const nA = nodesA[ca], nB = nodesB[cb];
+      if (nA.left < 0 && nB.left < 0) {
+        for (let i = nA.start, eA = nA.start + nA.count; i < eA; i++) {
+          const ta = ordA[i], ba = ta * 6;
+          for (let j = nB.start, eB = nB.start + nB.count; j < eB; j++) {
+            const tb = ordB[j];
+            if (M.tri(boxA, ba, boxB, tb * 6) > M.lim()) continue;
+            tests++;
+            const p = M.pair(ta, tb);
+            if (!p) continue;
+            hit = true; at = p;
+            if (!collectHits) break;
+            hits.push({ta, tb, pt: p});
+            if (hits.length >= maxHits) break;
+          }
+          if (hit && (!collectHits || hits.length >= maxHits)) break;
+        }
+      } else if (nB.left < 0 || (nA.left >= 0 && boxArea(nA.b) >= boxArea(nB.b))) {
+        const dL = M.box(nodesA[nA.left].b, nB.b);
+        if (dL <= lim) heapPush(nA.left, cb, dL);
+        const dR = M.box(nodesA[nA.right].b, nB.b);
+        if (dR <= lim) heapPush(nA.right, cb, dR);
+      } else {
+        const dL = M.box(nA.b, nodesB[nB.left].b);
+        if (dL <= lim) heapPush(ca, nB.left, dL);
+        const dR = M.box(nA.b, nodesB[nB.right].b);
+        if (dR <= lim) heapPush(ca, nB.right, dR);
+      }
+    }
+    heap.n = 0;
+
+    // Closed-solid containment check when surfaces do not intersect but AABBs overlap.
+    let contained = null;
+    if (!hit && boxBoxDistSq(bvhA.box, bvhB.box) <= EPS * EPS && opts.containment !== false) {
+      const pAB = !bvhB.open ? findContainedPoint(bvhA, bvhB) : null;
+      if (pAB) { hit = true; contained = "a-in-b"; at = pAB; }
+      else if (!bvhA.open) {
+        const pBA = findContainedPoint(bvhB, bvhA);
+        if (pBA) { hit = true; contained = "b-in-a"; at = pBA; }
+      }
+    }
+    if (!hit) return {hit, tests};
+    let contact = at;
+    if (hits.length) {
+      let cx = 0, cy = 0, cz = 0;
+      for (const h of hits) { cx += h.pt[0]; cy += h.pt[1]; cz += h.pt[2]; }
+      contact = [cx / hits.length, cy / hits.length, cz / hits.length];
+    }
+    let penetration = 0;
+    if (opts.penetration !== false) {
+      const pen = computePenetration(bvhA, bvhB, hits);
+      penetration = pen.penetration;
+      if (contained && pen.pt) contact = pen.pt;
+    }
+    return {hit, tests, contact, penetration, contained};
+  }
 
   // Dual-BVH exact minimum Euclidean distance, intersection, containment, and penetration depth.
   // Returns null when meshes are farther apart than maxDist.
   function bvhMeshDistance(bvhA, bvhB, maxDist, opts = {}) {
     if (!bvhA.count || !bvhB.count) return null;
     const limit = Number.isFinite(maxDist) ? maxDist + EPS : Infinity;
-    let bestSq = Number.isFinite(limit) ? limit * limit : Infinity;
+    let bestSq = Number.isFinite(limit) ? limit * limit : Infinity, bestPA = null, bestPB = null;
     const rootSq = boxBoxDistSq(bvhA.box, bvhB.box);
     if (rootSq > Math.max(bestSq, 1e-18)) return null;
-
-    const nodesA = bvhA.nodes, nodesB = bvhB.nodes, TA = bvhA.tris, TB = bvhB.tris;
-    const boxA = bvhA.triBox, boxB = bvhB.triBox, ordA = bvhA.order, ordB = bvhB.order;
-    const collectHits = opts.collectHits !== false, maxHits = opts.maxHits || 48;
-    const hits = [];
-    let bestPA = null, bestPB = null, hit = false, tests = 0;
-
-    const heap = [{a: 0, b: 0, dSq: rootSq}];
-    while (heap.length) {
-      const cur = heapPop(heap);
-      const boxLim = Math.max(bestSq, 1e-18);
-      if (cur.dSq > boxLim) break;
-      if (hit && (!collectHits || hits.length >= maxHits)) break;
-      const nA = nodesA[cur.a], nB = nodesB[cur.b];
-      if (nA.left < 0 && nB.left < 0) {
-        for (let i = nA.start, eA = nA.start + nA.count; i < eA; i++) {
-          const ta = ordA[i], ba = ta * 6;
-          const ax0 = boxA[ba], ay0 = boxA[ba + 1], az0 = boxA[ba + 2], ax1 = boxA[ba + 3], ay1 = boxA[ba + 4], az1 = boxA[ba + 5];
-          for (let j = nB.start, eB = nB.start + nB.count; j < eB; j++) {
-            const tb = ordB[j], bb = tb * 6;
-            let dx = 0, dy = 0, dz = 0;
-            if (ax1 < boxB[bb]) dx = boxB[bb] - ax1; else if (boxB[bb + 3] < ax0) dx = ax0 - boxB[bb + 3];
-            if (ay1 < boxB[bb + 1]) dy = boxB[bb + 1] - ay1; else if (boxB[bb + 4] < ay0) dy = ay0 - boxB[bb + 4];
-            if (az1 < boxB[bb + 2]) dz = boxB[bb + 2] - az1; else if (boxB[bb + 5] < az0) dz = az0 - boxB[bb + 5];
-            if (dx * dx + dy * dy + dz * dz > Math.max(bestSq, 1e-18)) continue;
-            tests++;
-            const r = triTriDistance(TA, ta * 9, TB, tb * 9, bestSq);
-            if (!r) continue;
-            if (r.hit || r.dSq <= 1e-18) {
-              hit = true; bestSq = 0; bestPA = r.pA; bestPB = r.pB;
-              if (collectHits) {
-                hits.push({ta, tb, pt: r.pA});
-                if (hits.length >= maxHits) break;
-              } else {
-                break;
-              }
-            } else if (r.dSq < bestSq) {
-              bestSq = r.dSq; bestPA = r.pA; bestPB = r.pB;
-            }
-          }
-          if (hit && (!collectHits || hits.length >= maxHits)) break;
-        }
-      } else if (nB.left < 0 || (nA.left >= 0 && boxArea(nA.b) >= boxArea(nB.b))) {
-        const dL = boxBoxDistSq(nodesA[nA.left].b, nB.b);
-        if (dL <= boxLim) heapPush(heap, {a: nA.left, b: cur.b, dSq: dL});
-        const dR = boxBoxDistSq(nodesA[nA.right].b, nB.b);
-        if (dR <= boxLim) heapPush(heap, {a: nA.right, b: cur.b, dSq: dR});
-      } else {
-        const dL = boxBoxDistSq(nA.b, nodesB[nB.left].b);
-        if (dL <= boxLim) heapPush(heap, {a: cur.a, b: nB.left, dSq: dL});
-        const dR = boxBoxDistSq(nA.b, nodesB[nB.right].b);
-        if (dR <= boxLim) heapPush(heap, {a: cur.a, b: nB.right, dSq: dR});
+    const TA = bvhA.tris, TB = bvhB.tris;
+    const r = descend(bvhA, bvhB, rootSq, {
+      box: boxBoxDistSq,
+      tri: triBoxDistSq,
+      lim: () => Math.max(bestSq, 1e-18),
+      pair(ta, tb) {
+        const dSq = triTri(TA, ta * 9, TB, tb * 9, bestSq);
+        if (dSq < 0) return null;
+        if (dSq <= 1e-18) { bestSq = 0; return vec(TT); }
+        if (dSq < bestSq) { bestSq = dSq; bestPA = vec(TT); bestPB = vec(TT, 3); }
+        return null;
       }
-    }
-
-    // Closed-solid containment check when surfaces do not intersect but AABBs overlap.
-    let contained = null;
-    if (!hit && rootSq <= EPS * EPS && opts.containment !== false) {
-      const pAB = !bvhB.open ? findContainedPoint(bvhA, bvhB) : null;
-      if (pAB) { hit = true; contained = "a-in-b"; bestSq = 0; bestPA = pAB; bestPB = pAB; }
-      else if (!bvhA.open) {
-        const pBA = findContainedPoint(bvhB, bvhA);
-        if (pBA) { hit = true; contained = "b-in-a"; bestSq = 0; bestPA = pBA; bestPB = pBA; }
-      }
-    }
-
-    if (hit) {
-      let contact = bestPA;
-      if (hits.length) {
-        let cx = 0, cy = 0, cz = 0;
-        for (const h of hits) { cx += h.pt[0]; cy += h.pt[1]; cz += h.pt[2]; }
-        contact = [cx / hits.length, cy / hits.length, cz / hits.length];
-      }
-      let penetration = 0;
-      if (opts.penetration !== false) {
-        const pen = computePenetration(bvhA, bvhB, hits);
-        penetration = pen.penetration;
-        if (contained && pen.pt) contact = pen.pt;
-      }
-      return {d: 0, pA: contact, pB: contact, hit: true, penetration, contained, tests};
-    }
+    }, opts);
+    if (r.hit) return {d: 0, pA: r.contact, pB: r.contact, hit: true, penetration: r.penetration, contained: r.contained, tests: r.tests};
     if (!bestPA || bestSq > limit * limit) return null;
-    return {d: Math.sqrt(bestSq), pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests};
+    return {d: Math.sqrt(bestSq), pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests: r.tests};
   }
 
   // Anisotropic dual-BVH search for parallel-axis pairs with asymmetric horizontal (h) and
   // vertical (v) clearance: minimizes max(dh / h, dv / v) over [0, 1] so a non-violating
   // horizontal pair can never shadow a violating vertical or diagonal pair.
+  const S1 = new Float64Array(9), S2 = new Float64Array(9), R1 = new Float64Array(6), QA = new Float64Array(6), QB = new Float64Array(6);
   function bvhMeshDistanceAniso(bvhA, bvhB, fa, h, v, opts = {}) {
     if (!bvhA.count || !bvhB.count) return null;
     const flat = fa.flat, E1 = fa.E1, E2 = fa.E2, ax = fa.axis;
@@ -722,24 +770,17 @@ globalThis.WaffleCollision3D = (() => {
         if (bA[oA + 5] < bB[oB + 2]) dz = bB[oB + 2] - bA[oA + 5]; else if (bB[oB + 5] < bA[oA + 2]) dz = bA[oA + 2] - bB[oB + 5];
         return metric(Math.hypot(dx, dy), dz);
       }
-      return boxAniso(
-        [bA[oA], bA[oA + 1], bA[oA + 2], bA[oA + 3], bA[oA + 4], bA[oA + 5]],
-        [bB[oB], bB[oB + 1], bB[oB + 2], bB[oB + 3], bB[oB + 4], bB[oB + 5]]
-      );
+      for (let k = 0; k < 6; k++) { QA[k] = bA[oA + k]; QB[k] = bB[oB + k]; }
+      return boxAniso(QA, QB);
     };
 
     let bestM = 1 + EPS;
     const rootM = boxAniso(bvhA.box, bvhB.box);
     if (rootM > bestM) return null;
-    const rootSq = boxBoxDistSq(bvhA.box, bvhB.box);
 
-    const nodesA = bvhA.nodes, nodesB = bvhB.nodes, TA = bvhA.tris, TB = bvhB.tris;
-    const boxA = bvhA.triBox, boxB = bvhB.triBox, ordA = bvhA.order, ordB = bvhB.order;
-    const collectHits = opts.collectHits !== false, maxHits = opts.maxHits || 48;
-    const hits = [];
-    let bestPA = null, bestPB = null, bestDH = Infinity, bestDV = Infinity, hit = false, tests = 0;
+    const TA = bvhA.tris, TB = bvhB.tris;
+    let bestPA = null, bestPB = null, bestDH = Infinity, bestDV = Infinity, touched = false;
     const sh = hasH ? invH : 1e6, sv = hasV ? invV : 1e6;
-    const S1 = new Float64Array(9), S2 = new Float64Array(9);
     const toScaled = (src, off, dst, sx, sz) => {
       if (flat) {
         for (let k = 0; k < 9; k += 3) { dst[k] = src[off + k] * sx; dst[k + 1] = src[off + k + 1] * sx; dst[k + 2] = src[off + k + 2] * sz; }
@@ -752,8 +793,8 @@ globalThis.WaffleCollision3D = (() => {
         }
       }
     };
-    const toWorld = (p, sx, sz) => {
-      const u = p[0] / sx, w = p[1] / sx, z = p[2] / sz;
+    const toWorld = (p, i, sx, sz) => {
+      const u = p[i] / sx, w = p[i + 1] / sx, z = p[i + 2] / sz;
       if (flat) return [u, w, z];
       return [
         E1[0] * u + E2[0] * w + ax[0] * z,
@@ -761,129 +802,76 @@ globalThis.WaffleCollision3D = (() => {
         E1[2] * u + E2[2] * w + ax[2] * z
       ];
     };
-
-    const heap = [{a: 0, b: 0, dSq: rootM}];
-    while (heap.length) {
-      const cur = heapPop(heap);
-      const lim = Math.max(bestM, 1e-9);
-      if (cur.dSq > lim) break;
-      if (hit && (!collectHits || hits.length >= maxHits)) break;
-      const nA = nodesA[cur.a], nB = nodesB[cur.b];
-      if (nA.left < 0 && nB.left < 0) {
-        for (let i = nA.start, eA = nA.start + nA.count; i < eA; i++) {
-          const ta = ordA[i], ba = ta * 6;
-          for (let j = nB.start, eB = nB.start + nB.count; j < eB; j++) {
-            const tb = ordB[j], bb = tb * 6;
-            if (triBoxAniso(boxA, ba, boxB, bb) > Math.max(bestM, 1e-9)) continue;
-            tests++;
-            toScaled(TA, ta * 9, S1, sh, sv);
-            toScaled(TB, tb * 9, S2, sh, sv);
-            const limSq = hit ? 0 : 2 * bestM * bestM + 1e-18;
-            const r = triTriDistance(S1, 0, S2, 0, limSq);
-            if (!r) continue;
-            if (r.hit || r.dSq <= 1e-18) {
-              const wA = toWorld(r.pA, sh, sv), wB = toWorld(r.pB, sh, sv);
-              hit = true; bestM = 0; bestPA = wA; bestPB = wB; bestDH = 0; bestDV = 0;
-              if (collectHits) {
-                hits.push({ta, tb, pt: wA});
-                if (hits.length >= maxHits) break;
-              } else {
-                break;
-              }
-            } else {
-              const dh = Math.hypot(r.pA[0] - r.pB[0], r.pA[1] - r.pB[1]) / sh;
-              const dv = Math.abs(r.pA[2] - r.pB[2]) / sv;
-              const m = metric(dh, dv);
-              if (m < bestM) {
-                bestM = m; bestPA = toWorld(r.pA, sh, sv); bestPB = toWorld(r.pB, sh, sv); bestDH = dh; bestDV = dv;
-              }
-              if (hasH && hasV && r.dSq < 2 * bestM * bestM) {
-                // Sloped-triangle refinement: 1D golden-section search along p1 → p2 minimizes the
-                // unimodal convex max(dh(t)/h, dv(t)/v) between the L2-scaled pair and dominant-axis pair.
-                const sx2 = dh * invH >= dv * invV ? sh * 4 : sh * 0.25;
-                const sz2 = dh * invH >= dv * invV ? sv * 0.25 : sv * 4;
-                toScaled(TA, ta * 9, S1, sx2, sz2);
-                toScaled(TB, tb * 9, S2, sx2, sz2);
-                const r2 = triTriDistance(S1, 0, S2, 0, (sx2 * h) ** 2 * bestM * bestM + (sz2 * v) ** 2 * bestM * bestM + 1e-18);
-                if (r2 && !r2.hit) {
-                  const pA1 = toWorld(r.pA, sh, sv), pB1 = toWorld(r.pB, sh, sv);
-                  const pA2 = toWorld(r2.pA, sx2, sz2), pB2 = toWorld(r2.pB, sx2, sz2);
-                  const evalT = t => {
-                    const it = 1 - t;
-                    const qA = [pA1[0] * it + pA2[0] * t, pA1[1] * it + pA2[1] * t, pA1[2] * it + pA2[2] * t];
-                    const qB = [pB1[0] * it + pB2[0] * t, pB1[1] * it + pB2[1] * t, pB1[2] * it + pB2[2] * t];
-                    const dp = sub(qA, qB);
-                    const qh = flat ? Math.hypot(dp[0], dp[1]) : Math.hypot(dot(dp, E1), dot(dp, E2));
-                    const qv = flat ? Math.abs(dp[2]) : Math.abs(dot(dp, ax));
-                    const qm = metric(qh, qv);
-                    if (qm < bestM) { bestM = qm; bestPA = qA; bestPB = qB; bestDH = qh; bestDV = qv; }
-                    return qm;
-                  };
-                  evalT(1);
-                  const dMove = (pA1[0] - pA2[0]) ** 2 + (pA1[1] - pA2[1]) ** 2 + (pA1[2] - pA2[2]) ** 2
-                    + (pB1[0] - pB2[0]) ** 2 + (pB1[1] - pB2[1]) ** 2 + (pB1[2] - pB2[2]) ** 2;
-                  if (dMove > 1e-18) {
-                    let lo = 0, hi = 1;
-                    const phi = 0.6180339887498949;
-                    let t1 = hi - phi * (hi - lo), f1 = evalT(t1);
-                    let t2 = lo + phi * (hi - lo), f2 = evalT(t2);
-                    for (let iter = 0; iter < 20; iter++) {
-                      if (f1 < f2) {
-                        hi = t2; t2 = t1; f2 = f1;
-                        t1 = hi - phi * (hi - lo); f1 = evalT(t1);
-                      } else {
-                        lo = t1; t1 = t2; f1 = f2;
-                        t2 = lo + phi * (hi - lo); f2 = evalT(t2);
-                      }
-                    }
-                    evalT(0.5 * (lo + hi));
-                  }
-                }
-              }
-            }
+    // Sloped-triangle refinement: 1D golden-section search along p1 → p2 minimizes the
+    // unimodal convex max(dh(t)/h, dv(t)/v) between the L2-scaled pair and dominant-axis pair.
+    const refine = (ta, tb, dh, dv) => {
+      R1.set(TT);
+      const sx2 = dh * invH >= dv * invV ? sh * 4 : sh * 0.25;
+      const sz2 = dh * invH >= dv * invV ? sv * 0.25 : sv * 4;
+      toScaled(TA, ta * 9, S1, sx2, sz2);
+      toScaled(TB, tb * 9, S2, sx2, sz2);
+      const d2 = triTri(S1, 0, S2, 0, (sx2 * h) ** 2 * bestM * bestM + (sz2 * v) ** 2 * bestM * bestM + 1e-18);
+      if (!(d2 > 0)) return;
+      const pA1 = toWorld(R1, 0, sh, sv), pB1 = toWorld(R1, 3, sh, sv);
+      const pA2 = toWorld(TT, 0, sx2, sz2), pB2 = toWorld(TT, 3, sx2, sz2);
+      const evalT = t => {
+        const it = 1 - t;
+        const qAx = pA1[0] * it + pA2[0] * t, qAy = pA1[1] * it + pA2[1] * t, qAz = pA1[2] * it + pA2[2] * t;
+        const qBx = pB1[0] * it + pB2[0] * t, qBy = pB1[1] * it + pB2[1] * t, qBz = pB1[2] * it + pB2[2] * t;
+        const dx = qAx - qBx, dy = qAy - qBy, dz = qAz - qBz;
+        const qh = flat ? Math.hypot(dx, dy) : Math.hypot(dx * E1[0] + dy * E1[1] + dz * E1[2], dx * E2[0] + dy * E2[1] + dz * E2[2]);
+        const qv = flat ? Math.abs(dz) : Math.abs(dx * ax[0] + dy * ax[1] + dz * ax[2]);
+        const qm = metric(qh, qv);
+        if (qm < bestM) { bestM = qm; bestPA = [qAx, qAy, qAz]; bestPB = [qBx, qBy, qBz]; bestDH = qh; bestDV = qv; }
+        return qm;
+      };
+      evalT(1);
+      const dMove = (pA1[0] - pA2[0]) ** 2 + (pA1[1] - pA2[1]) ** 2 + (pA1[2] - pA2[2]) ** 2
+        + (pB1[0] - pB2[0]) ** 2 + (pB1[1] - pB2[1]) ** 2 + (pB1[2] - pB2[2]) ** 2;
+      if (dMove > 1e-18) {
+        let lo = 0, hi = 1;
+        const phi = 0.6180339887498949;
+        let t1 = hi - phi * (hi - lo), f1 = evalT(t1);
+        let t2 = lo + phi * (hi - lo), f2 = evalT(t2);
+        for (let iter = 0; iter < 20; iter++) {
+          if (f1 < f2) {
+            hi = t2; t2 = t1; f2 = f1;
+            t1 = hi - phi * (hi - lo); f1 = evalT(t1);
+          } else {
+            lo = t1; t1 = t2; f1 = f2;
+            t2 = lo + phi * (hi - lo); f2 = evalT(t2);
           }
-          if (hit && (!collectHits || hits.length >= maxHits)) break;
         }
-      } else if (nB.left < 0 || (nA.left >= 0 && boxArea(nA.b) >= boxArea(nB.b))) {
-        const dL = boxAniso(nodesA[nA.left].b, nB.b);
-        if (dL <= lim) heapPush(heap, {a: nA.left, b: cur.b, dSq: dL});
-        const dR = boxAniso(nodesA[nA.right].b, nB.b);
-        if (dR <= lim) heapPush(heap, {a: nA.right, b: cur.b, dSq: dR});
-      } else {
-        const dL = boxAniso(nA.b, nodesB[nB.left].b);
-        if (dL <= lim) heapPush(heap, {a: cur.a, b: nB.left, dSq: dL});
-        const dR = boxAniso(nA.b, nodesB[nB.right].b);
-        if (dR <= lim) heapPush(heap, {a: cur.a, b: nB.right, dSq: dR});
+        evalT(0.5 * (lo + hi));
       }
-    }
+    };
 
-    let contained = null;
-    if (!hit && rootSq <= EPS * EPS && opts.containment !== false) {
-      const pAB = !bvhB.open ? findContainedPoint(bvhA, bvhB) : null;
-      if (pAB) { hit = true; contained = "a-in-b"; bestM = 0; bestPA = pAB; bestPB = pAB; }
-      else if (!bvhA.open) {
-        const pBA = findContainedPoint(bvhB, bvhA);
-        if (pBA) { hit = true; contained = "b-in-a"; bestM = 0; bestPA = pBA; bestPB = pBA; }
+    const r = descend(bvhA, bvhB, rootM, {
+      box: boxAniso,
+      tri: triBoxAniso,
+      lim: () => Math.max(bestM, 1e-9),
+      pair(ta, tb) {
+        toScaled(TA, ta * 9, S1, sh, sv);
+        toScaled(TB, tb * 9, S2, sh, sv);
+        const dSq = triTri(S1, 0, S2, 0, touched ? 0 : 2 * bestM * bestM + 1e-18);
+        if (dSq < 0) return null;
+        if (dSq <= 1e-18) {
+          touched = true; bestM = 0; bestDH = 0; bestDV = 0;
+          return toWorld(TT, 0, sh, sv);
+        }
+        const dh = Math.hypot(TT[0] - TT[3], TT[1] - TT[4]) / sh;
+        const dv = Math.abs(TT[2] - TT[5]) / sv;
+        const m = metric(dh, dv);
+        if (m < bestM) {
+          bestM = m; bestPA = toWorld(TT, 0, sh, sv); bestPB = toWorld(TT, 3, sh, sv); bestDH = dh; bestDV = dv;
+        }
+        if (hasH && hasV && dSq < 2 * bestM * bestM) refine(ta, tb, dh, dv);
+        return null;
       }
-    }
-
-    if (hit) {
-      let contact = bestPA;
-      if (hits.length) {
-        let cx = 0, cy = 0, cz = 0;
-        for (const h of hits) { cx += h.pt[0]; cy += h.pt[1]; cz += h.pt[2]; }
-        contact = [cx / hits.length, cy / hits.length, cz / hits.length];
-      }
-      let penetration = 0;
-      if (opts.penetration !== false) {
-        const pen = computePenetration(bvhA, bvhB, hits);
-        penetration = pen.penetration;
-        if (contained && pen.pt) contact = pen.pt;
-      }
-      return {d: 0, dh: 0, dv: 0, pA: contact, pB: contact, hit: true, penetration, contained, tests};
-    }
+    }, opts);
+    if (r.hit) return {d: 0, dh: 0, dv: 0, pA: r.contact, pB: r.contact, hit: true, penetration: r.penetration, contained: r.contained, tests: r.tests};
     if (!bestPA || bestM >= 1 - EPS) return null;
-    return {d: Math.hypot(bestDH, bestDV), dh: bestDH, dv: bestDV, pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests};
+    return {d: Math.hypot(bestDH, bestDV), dh: bestDH, dv: bestDV, pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests: r.tests};
   }
 
   // ---------------------------------------------------------------- polygon helpers & triangulation
@@ -1057,13 +1045,36 @@ globalThis.WaffleCollision3D = (() => {
     return bvh;
   }
 
+  // World-space BVHs of STEP meshes, kept per tessellation and exact placement, so the next
+  // check (the other fold pass, the next DRC run, the 3D view's highlight) reuses those of parts
+  // that did not move. Each new body set drops the ones the last two sets did not use.
+  const meshBVHs = new WeakMap(), kept = new Set();
+  let generation = 0, meshBuilds = 0;
+  function nextGeneration() {
+    generation++;
+    for (const m of kept) {
+      for (const [k, e] of m) if (e.used < generation - 2) m.delete(k);
+      if (!m.size) kept.delete(m);
+    }
+  }
+  const exact = v => Object.is(v, -0) ? "-0" : String(v);
+  function meshBVH(b, lift) {
+    const key = (lift ? [8, 9, 10, 12, 13, 14].map(i => exact(b.M[i])).join(",") + "|" : "") + b.stepMatrix.map(exact).join(",");
+    let m = meshBVHs.get(b.stepResult);
+    if (!m) meshBVHs.set(b.stepResult, m = new Map());
+    let e = m.get(key);
+    if (!e) { m.set(key, e = {bvh: stepBVH(b, lift), used: 0}); meshBuilds++; }
+    e.used = generation;
+    kept.add(m);
+    return e.bvh;
+  }
   function bvhOf(b, lift = false) {
     if (lift) {
       if (b.liftedBvh !== undefined) return b.liftedBvh;
-      return (b.liftedBvh = b.hasStepMesh ? stepBVH(b, true) : prismBVH(b, true));
+      return (b.liftedBvh = b.hasStepMesh ? meshBVH(b, true) : prismBVH(b, true));
     }
     if (b.bvh !== undefined) return b.bvh;
-    return (b.bvh = b.hasStepMesh ? stepBVH(b, false) : prismBVH(b, false));
+    return (b.bvh = b.hasStepMesh ? meshBVH(b, false) : prismBVH(b, false));
   }
 
   // ---------------------------------------------------------------- bodies
@@ -1072,6 +1083,7 @@ globalThis.WaffleCollision3D = (() => {
   function bodies(doc, defs, o = {}) {
     const S = globalThis.WaffleSTEP, A = globalThis.WaffleGeometry.affine3D, t0 = now();
     if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
+    nextGeneration();
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && !!globalThis.WaffleFlexFold?.hasBends?.(doc);
     const m = S.model(projectOf(doc, defs, o.project), doc, {holes: folded, vias: false, copper: false, silk: false, bodyEnvelopes: o.mode === "authored", fold: folded ? t : 0, variant: o.variant});
     const list = [], items = new Map((doc.items || []).map(i => [i.id, i]));
@@ -1191,15 +1203,10 @@ globalThis.WaffleCollision3D = (() => {
     const ab = sub(b, a), l = dot(ab, ab), t = l > 0 ? Math.max(0, Math.min(1, -dot(a, ab) / l)) : 0;
     return t <= 0 ? {p: a, s: [a]} : t >= 1 ? {p: b, s: [b]} : {p: addS(a, ab, t), s: [a, b]};
   }
+  // The point of triangle (a, b, c) closest to the origin and the vertices of its feature.
   function triClosest(a, b, c) {
-    const ab = sub(b, a), ac = sub(c, a), ap = [-a[0], -a[1], -a[2]];
-    const d1 = dot(ab, ap), d2 = dot(ac, ap); if (d1 <= 0 && d2 <= 0) return {p: a, s: [a]};
-    const bp = [-b[0], -b[1], -b[2]], d3 = dot(ab, bp), d4 = dot(ac, bp); if (d3 >= 0 && d4 <= d3) return {p: b, s: [b]};
-    const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) return {p: addS(a, ab, d1 / (d1 - d3)), s: [a, b]};
-    const cp = [-c[0], -c[1], -c[2]], d5 = dot(ab, cp), d6 = dot(ac, cp); if (d6 >= 0 && d5 <= d6) return {p: c, s: [c]};
-    const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) return {p: addS(a, ac, d2 / (d2 - d6)), s: [a, c]};
-    const va = d3 * d6 - d5 * d4; if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return {p: addS(b, sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))), s: [b, c]};
-    const den = 1 / (va + vb + vc); return {p: addS(addS(a, ab, vb * den), ac, vc * den), s: [a, b, c]};
+    const k = pointTriClosest(0, 0, 0, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    return {p: vec(PT), s: [a, b, c].filter((_, i) => k >> i & 1)};
   }
   function tetClosest(a, b, c, d) {
     const side = (p, q, r, s) => { const n = cross(sub(q, p), sub(r, p)); return [dot(n, [-p[0], -p[1], -p[2]]), dot(n, sub(s, p))]; };
@@ -1479,7 +1486,7 @@ globalThis.WaffleCollision3D = (() => {
   // opts: {t, gap, vertical, mode, board (bodies vs folded board), enclosure, enclosureGap,
   //        enclosureBoard, rules (compiled, with m1/m2), project, variant}.
   function check(doc, defs, opts = {}) {
-    const t0 = now(), B = bodies(doc, defs, opts), list = B.list, findings = [];
+    const t0 = now(), B = bodies(doc, defs, opts), list = B.list, findings = [], builds = meshBuilds;
     const stats = {bodies: list.length, pairs: 0, exact: 0, mesh: 0, hull: 0, board: 0, enclosure: 0, buildMs: B.ms};
     const rules = opts.rules?.length ? opts.rules : null, unassessed = new Set();
     const H = r => r ? r.gap ?? 0.25 : opts.gap ?? 0, V = r => r ? r.vertical ?? 0.25 : opts.vertical ?? opts.gap ?? 0;
@@ -1649,6 +1656,7 @@ globalThis.WaffleCollision3D = (() => {
     }
 
     stats.ms = Math.round((now() - t0) * 10) / 10;
+    stats.meshBuilds = meshBuilds - builds;
     if (unassessed.size) stats.unassessedComponents = unassessed.size;
     if (missingEnclosure) stats.missingEnclosure = missingEnclosure;
     return {findings, stats, folded: B.folded, t: B.t};

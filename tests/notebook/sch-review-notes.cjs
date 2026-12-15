@@ -83,4 +83,4 @@ async function run(){
   assert.equal(WaffleSchObjects.hit(frame,[13,10.5],1),0,"Frame hit-test covers drawn title pill");
   console.log("PASS compact pressure validity, cross-sheet and missing pins, Notes in Compare/History, unchanged real connectivity and ERC, snapshot-only print/filtering, stable Review linkage and single-opacity stroke continuations");
 }
-run().catch(e=>{console.error(e);throw e;});
+require("../support/async-suite.cjs")(run);

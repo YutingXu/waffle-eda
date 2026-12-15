@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -239,6 +240,8 @@ ADAPTERS = {
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
 ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/shell/ui/kit.js"))
+# KiCad Béziers sample through the schematic curve owner, never a local cubic (u * u * u).
+ADAPTERS["IO10"] = adapter_sites("WaffleSchCurves.bezierPoints(", r"\b(\w+)\s*\*\s*\1\s*\*\s*\1\b", KICAD)
 
 
 ADAPTERS.update({
@@ -456,6 +459,88 @@ ENFORCED["G03"] = (
     "app/packages/pcb-pours/polygon-pour.js",
     "app/packages/pcb-routing/router.js",
 )
+
+# WaffleGeometry's primitives have one owner each. Every other copy in app/ is counted by file: a new copy,
+# in a new file or beside a known one, fails, and so does a known count that fell (retired copies leave the
+# table). The known copies wait for their areas (pours, routing, DRC, connectivity, packages) to delegate.
+# This is a census of the spellings below, not a guarantee: a copy written another way (other operators,
+# a helper, other names) is not seen, so review still has to catch it.
+KIT_FAMILIES = {
+    "KIT01": ("even-odd edge crossing", "WaffleGeometry.crosses / inRingAt / inFlatRing", re.compile(r'\(\s*[\w$.\[\]]+\s*[<>]=?\s*[\w$.\[\]]+\s*\)\s*!==?\s*\(\s*[\w$.\[\]]+\s*[<>]=?\s*[\w$.\[\]]+\s*\)'), {
+        "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1, "packages/drc/z-clearance.js": 1,
+        "packages/fab-outputs/fab-outputs.js": 1, "packages/fab-outputs/gerber-parse.js": 2, "packages/insights/insights-pcb.js": 1,
+        "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
+        "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2, "packages/pcb-editing/pcb-appearance.js": 1,
+        "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
+        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 7,
+        "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
+        "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
+        "packages/translator-worker/board-shape-sources.js": 1, "shared/geometry-graphics/copper-solver.js": 1,
+        "shared/geometry-graphics/geometry.js": 1, "shell/canvas-host/canvas-gpu.js": 2, "shell/canvas-host/pcb-net-labels.js": 1,
+        "shell/navigation/sync-status.js": 1,
+    }),
+    "KIT02": ("disjoint-set find loop", "WaffleGeometry.unionFind / keyedUnionFind", re.compile(r'\b(\w+)\[\w+\]\s*=\s*\1\[\1\[\w+\]\]|while\s*\(\s*(\w+)\[(\w+)\]\s*!==?\s*\3\s*\)|while\s*\(\s*\w+\.has\(\w+\)\)\s*\w+\s*=\s*\w+\.get\('), {
+        "packages/connectivity/connectivity-live.js": 1, "packages/connectivity/connectivity.js": 1,
+        "packages/import-export-eagle-easyeda/import-eagle.js": 2, "packages/insights/insights-pcb.js": 2, "packages/pcb-autorouter/autorouter.js": 2,
+        "packages/pcb-pours/polygon-pour.js": 2, "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 2,
+        "packages/pdn/pdn.js": 2, "packages/schematic-authoring/sch-clusters.js": 2, "packages/schematic-authoring/sch-objects.js": 2,
+        "packages/schematic-authoring/wire-edit.js": 1,
+        "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
+    }),
+    "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
+        "kernel/model/signals.js": 1, "kernel/transactions/undo-store.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
+        "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
+        "packages/history-diff-merge/history-view.js": 2, "packages/history-diff-merge/revisions.js": 2,
+        "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
+        "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
+        "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/pcb-edit.js": 2, "packages/pcb-editing/via-fence.js": 2,
+        "packages/pcb-pours/pcb-pours.js": 13, "packages/pcb-pours/polygon-pour.js": 31, "packages/pcb-routing/length-tuning.js": 2,
+        "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
+        "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
+        "shell/problems-diagnostics/checks.js": 2,
+    }),
+    "KIT05": ("CRC-32 polynomial", "WaffleZip.crc32", re.compile(r'(?i)\b0xedb88320\b'), {
+        "packages/datasheets/datasheet-document.mjs": 1, "packages/import-export-altium/altium-library-export.js": 1, "shared/encoding-crypto/zip.js":
+        1,
+    }),
+    "KIT06": ("fixed-offset grid cell key", "WaffleGeometry.boxGrid / boxPairs", re.compile(r'\bOFF\s*\)\s*\*\s*SPAN\b'), {
+        "packages/connectivity/connectivity.js": 2, "packages/drc/drc-certs.js": 1, "packages/drc/rules.js": 2, "packages/insights/insights.js": 1,
+        "packages/pcb-pours/polygon-pour.js": 1,
+    }),
+    "KIT07": ("clamped segment projection", "WaffleGeometry.pointSegmentDistance / projectPointOnSegment / closestSegments",
+              re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {
+        "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 2, "packages/drc/creepage.js": 1,
+        "packages/drc/drc-fixes.js": 2, "packages/drc/drc-pours.js": 1, "packages/fab-outputs/gerber-parse.js": 1,
+        "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1, "packages/import-export-eagle-easyeda/import-eagle.js": 1,
+        "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 2,
+        "packages/pcb-routing/length-tuning.js": 3, "packages/pcb-routing/route-feel.js": 1, "packages/pcb-routing/router.js": 1,
+        "packages/pdn/pdn-view.js": 1, "packages/schematic-authoring/wire-edit.js": 2, "packages/si/si.js": 1,
+        "packages/view3d/view3d-measure-layers.js": 1, "shared/geometry-graphics/geometry.js": 1,
+    }),
+}
+
+
+def kit_counts(pattern, root):
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "app"], capture_output=True, text=True, check=True).stdout.split("\0")
+    counts = {}
+    for path in listed:
+        if path.endswith((".js", ".mjs")) and "/vendor/" not in path:
+            found = len(pattern.findall((root / path).read_text(encoding="utf-8")))
+            if found:
+                counts[path.removeprefix("app/")] = found
+    return counts
+
+
+def kit_findings(root):
+    for row, (what, owner, pattern, known) in KIT_FAMILIES.items():
+        counts = kit_counts(pattern, root)
+        for path in sorted(set(counts) | set(known)):
+            have, allowed = counts.get(path, 0), known.get(path, 0)
+            if have > allowed:
+                yield f"app/{path}: {row}: {have - allowed} new private {what}; use {owner}"
+            elif have < allowed:
+                yield f"app/{path}: {row}: {allowed - have} {what} retired; lower its count in KIT_FAMILIES"
 
 # Exact expression boundaries. These loops author native vertices, independent
 # hole placements or a fixed lattice. Winding, import grammar and output
@@ -1069,6 +1154,22 @@ def controls():
     stackup = "app/packages/pcb-stackup/stackup.js"
     if list(placed_footprint_findings(stackup, "const def = defs?.get?.(p.def);\nif (def?.footprint && !seen.has(def)) {seen.add(def); out.push(def);}")):
         raise SystemExit("single-owner placed footprint control failed: definition editor")
+    kit = {
+        "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
+        "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),
+        "KIT01 <=": ("if ((a[1] <= y) !== (b[1] <= y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) odd = !odd;", "if (K.inRingAt(x, y, ring)) odd = !odd;"),
+        "KIT04": ("h = Math.imul(h ^ c, 16777619);", "h = K.fnv1a(s, h);"),
+        "KIT04 hex": ("h = Math.imul(h ^ c, 0x1000193);", "h = K.fnv1a(s, h);"),
+        "KIT04 case": ("let h = 0x811C9DC5;", "let h = K.fnv1a(s);"),
+        "KIT05": ("c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;", "const crc = WaffleZip.crc32(bytes);"),
+        "KIT06": ("const key = (x + OFF) * SPAN + (y + OFF);", "grid.insert(id, x0, y0, x1, y1);"),
+        "KIT07": ("const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;", "const d = K.pointSegmentDistance(p, a, b);"),
+        "KIT07 min": ("const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));", "const t = Math.max(0, Math.min(1, u));"),
+    }
+    for row, (copy, delegate) in kit.items():
+        pattern = KIT_FAMILIES[row.split()[0]][2]
+        if not pattern.search(copy) or pattern.search(delegate):
+            raise SystemExit(f"single-owner {row} kit family control failed")
     print("single-owner controls: retained format policies, solver transfers and hover formatting; rejected local readers and lifecycle copies")
 
 
@@ -1110,11 +1211,15 @@ def main():
                 failed = True
     if not args.row and not args.path:
         failed = placed_footprint_scan(args.root) or failed
+    if not args.row:
+        for finding in kit_findings(args.root):
+            print(finding)
+            failed = True
     if failed:
         raise SystemExit(1)
     pending = [(row, len(set(paths) - set(ENFORCED.get(row, ())))) for row, paths in ROWS.items()]
     pending = [f"{count} {row} paths" for row, count in pending if count]
-    print(f"single-owner: checked {', '.join(selected)}" + ("; pending " + ", ".join(pending) if pending else ""))
+    print(f"single-owner: checked {', '.join(selected)}" + (", " + ", ".join(KIT_FAMILIES) if not args.row else "") + ("; pending " + ", ".join(pending) if pending else ""))
 
 
 if __name__ == "__main__":

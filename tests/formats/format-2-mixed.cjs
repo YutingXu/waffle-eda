@@ -61,4 +61,4 @@ async function main() {
   for (const name of names) assert.equal(F.sha256(unpacked.files.get(name)),F.sha256(read(name)),name);
   console.log("format-2-mixed: 14 exact ZIP members, original image and STEP, two aliases, frozen A and verified source precision");
 }
-globalThis.__testDone = main().catch(error => {console.error(error); process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

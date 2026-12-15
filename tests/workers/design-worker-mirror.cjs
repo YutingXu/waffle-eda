@@ -11,7 +11,7 @@ const send=data=>globalThis.onmessage({data});
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 const region=net=>({net,data:"copper of "+net});
 
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const U=WaffleUndoStore;
   send({type:"begin",generation:1,reset:true,revision:1,ids:["b"],fields:{name:"Mirror"},library:true,assembly:1});
   send({type:"definitions",rows:[]});
@@ -61,4 +61,4 @@ const region=net=>({net,data:"copper of "+net});
   await settle();
   assert.equal(posted[0]?.type,"sync-error");
   console.log("PASS design worker mirror keeps a board's objects and held regions when only its fields change");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

@@ -104,5 +104,4 @@ async function run() {
   assert.ok(printCalcTexts.some(t => t.text === "Calculation" && t.fill === "#1d2530"), "print:true forces light ink even on dark sheet");
   console.log("Public Print and prepared PDF preserve the frozen formula, selectable glyphs, current value, uncertainty and changing assertion state.");
 }
-globalThis.__testDone=run();
-globalThis.__testDone.catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

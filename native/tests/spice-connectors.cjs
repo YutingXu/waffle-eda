@@ -98,4 +98,7 @@ async function test() {
     assert.deepEqual(JSON.parse(check.stdout).filter(a => a.length), [], "no run argument outside the template");
   } finally { ext.shutdown(); }
 }
-test().then(() => console.log("SPICE connectors: saved bench, rawfiles, pin anchor, runner and error links OK"), e => { console.error(e); process.exitCode = 1; });
+require("../../tests/support/async-suite.cjs")(async () => {
+  await test();
+  console.log("SPICE connectors: saved bench, rawfiles, pin anchor, runner and error links OK");
+});

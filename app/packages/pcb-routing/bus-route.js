@@ -434,7 +434,7 @@ globalThis.WaffleBusRoute = (() => {
       via: o.viaStyle && finite(o.viaStyle.diameter) ? {...o.viaStyle} : (() => { const v = rules.via(nets); return {diameter: v.diameter, drill: v.drill}; })(),
       order: null, manualOrder: Array.isArray(o.order) ? o.order.slice() : null,
       legs: [], vias: [], undo: [], base: new Map(), last: null, cursor: null, done: false, swaps: [], dests: null, visited: [], hop: 0, arrivals: [], clicks: [],
-      pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || []), pushVias: o.pushVias !== false
+      interactive: !!o.interactive, pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || []), pushVias: o.pushVias !== false
     };
     // Lane configuration for an order: widths, offsets (centred) and the ribbon half width.
     function cfgFor(order, neck, lay) {
@@ -605,7 +605,7 @@ globalThis.WaffleBusRoute = (() => {
       const direct = C.simplify([...(L.spine.length ? [] : [a]), ...C.connector(start, p, base, bend)]);
       if (!c) head = direct;
       else {
-        c.deadline = now() + st.moveMs;
+        c.until = C.clock() + st.moveMs;
         const last = st.last, sameLaunch = last?.L.gather === L.gather && last.L.spine === L.spine;
         const r = C.walkaround(c, start, p, bend, {side:sameLaunch ? last.side : 0, slack:L.cfg.half + c.maxClr});
         if (r.ok) side = r.side;
@@ -773,8 +773,7 @@ globalThis.WaffleBusRoute = (() => {
       return out;
     }
     function compute(p, pendingJoin = false) {
-      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
-      return span ? span.run(computeHead, p, pendingJoin) : computeHead(p, pendingJoin);
+      return C.realtime(() => computeHead(p, pendingJoin), {span:globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute"), ms:st.interactive ? undefined : Infinity});
     }
     function computeHead(p, pendingJoin = false) {
       const test = lines => firstHit(lines, pendingJoin);
@@ -785,7 +784,7 @@ globalThis.WaffleBusRoute = (() => {
       let pushed = false, status = "ok", res = null;
       const tryPush = sp => {
         const lines = memberLines(L, sp.spine, cfg);
-        const c0 = memberCtx(lay, 0, cfg.widths[0]); c0.deadline = now() + st.moveMs;
+        const c0 = memberCtx(lay, 0, cfg.widths[0]); c0.until = C.clock() + st.moveMs;
         const heads = [...lines.flatMap(m => [{pts: m.pts, hw: m.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}, ...m.pre ? [{pts: m.pre.pts, hw: m.pre.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}] : []]), ...anchoredLines(li)];
         const r = C.shove(null, c0, heads, {ms: st.pushMs, shoves: st.maxShoves, locked: st.locked, pushVias: st.pushVias});
         if (r.ok) return lines;
@@ -952,7 +951,7 @@ globalThis.WaffleBusRoute = (() => {
         return {pitch: r6(pitch), gap: r6(pitch - (cfg.widths[a] + cfg.widths[b]) / 2)};
       })();
       const out = {preview, vias: C.previewVias(st.vias),
-        pushed: pushedItems, hidden, status: r ? r.status : "ok", reached: st.done, end, length: longest, headLength: r ? plen(r.spine || []) : 0,
+        pushed: pushedItems, hidden, status: r ? r.status : "ok", ...r?.timeout ? {timeout: true, statusText: r.statusText} : {}, reached: st.done, end, length: longest, headLength: r ? plen(r.spine || []) : 0,
         mode: st.mode, modeName: C.MODE_NAMES[st.mode], corner: st.corner, cornerName: C.CORNER_NAMES[st.corner], layer: L.layer, width: Math.max(...(cfg.widths || [0.2]).filter(finite)), via: {...st.via}, ms: r ? r.ms : 0,
         halo: r?.spine && r.spine.length > 1 ? {points: r.spine, width: 2 * cfg.half + 2 * clr, layer: L.layer} : null, boundaries: [],
         bus: {nets: nets.slice(), order: (cfg.order || []).map(k => nets[k]), members: rows, target: grp.target, tolerance: grp.tolerance, group: grp.name, neck: !!cfg.neck,
@@ -1716,7 +1715,7 @@ globalThis.WaffleBusRoute = (() => {
     return result;
   }
   function tuneGroup(board, defs, nets, o = {}) {
-    const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength;
+    const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength, w0 = C.clock();
     const grp = groupTarget(board, defs, nets, o);
     const before = measureNets(board, defs, nets, {project: o.project, rules: o.rules});
     const longest = Math.max(...before.map(x => x.length));
@@ -1743,7 +1742,7 @@ globalThis.WaffleBusRoute = (() => {
           for (const z of zs) longestRun = Math.max(longestRun, z.to - z.from);
           const tries = zs.flatMap(z => [3, 1, 0].flatMap(apref => ["low", "high", "centre"].map(a => [z, a, apref])));
           for (const [z, anchor, apref] of tries) {
-            if (now() - t0 > (o.budgetMs ?? 4000)) break;
+            if (C.clock() - w0 > (o.budgetMs ?? 4000)) break;
             const g = zoneGeometry(z, cur, rules, nets, {tolerance: grp.tolerance, target: sc.h == null ? grp.target : o.hopTargets?.[sc.h],
               pairTolerance: grp.withinPair ? grp.pairTolerance : o.pairTolerance, maxSkew: o.maxSkew, anchor, apref, pairs});
             if (!g) continue;
@@ -2054,7 +2053,7 @@ globalThis.WaffleBusRoute = (() => {
   function startSession(d, members, o = {}) {
     clearTunePreview();
     const defs = host.defs();
-    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
+    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), interactive: true, ...o.opts});
     lastNets = members.map(m => m.net);
     ensureRenderer();
     if (!host.startRoute) return false;

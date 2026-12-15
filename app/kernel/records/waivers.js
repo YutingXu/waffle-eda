@@ -31,6 +31,7 @@
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
 //   holdsFor(violation)  canWaive(violation)  signature(item)  diff(before, after)
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
   const HOLDS = Object.freeze(["while-not-worse", "until-changed", "always"]), STORE_VERSION = 1, MAX = 5000, NOTE = 500;
@@ -44,11 +45,8 @@ globalThis.WaffleWaivers = (() => {
   const PCB_FIELDS = ["kind", "x", "y", "angle", "points", "width", "diameter", "drill", "slotLength", "slotAngle", "holeOnly", "w", "h", "shape", "layer", "fromLayer", "toLayer", "net", "pinNets", "def",
     "side", "mirror", "closed", "fill", "keepout", "keepoutRestrictions", "plated", "stackMode", "padStack", "template", "backdrill", "text", "size"];
   const SCH_FIELDS = ["kind", "def", "ref", "unit", "part", "text", "net", "pinNets", "noConnect", "hidden"];
-  function hash(s) {
-    let h1 = 2166136261, h2 = 5381;
-    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
-    return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
-  }
+  // Waiver signatures are saved: the digest must not change.
+  const hash = s => WaffleGeometry.fnvDjb2(s).map(lane => lane.toString(16).padStart(8, "0")).join("");
   function signature(item, kind = "pcb") { return item ? hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
   // checks.js keyOf, for a DRC violation when checks.js is not loaded (headless runners).
   const keyOf = (check, rule, ids, sig) => K()?.keyOf ? K().keyOf(check, rule, ids, sig) : check + ":" + hash(String(rule ?? "") + "|" + [...new Set(ids)].sort().join(",") + "|" + String(sig ?? ""));

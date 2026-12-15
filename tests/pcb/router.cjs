@@ -9,7 +9,9 @@ require("../../app/packages/library/parts.js");
 require("../../app/packages/pcb-routing/router.js");
 require("../../app/packages/pcb-routing/diffpair.js");
 require("./dense-board.js");
-const {now: timer, cpuNow, retrySamples} = require("../analysis/timing-check.js");
+const {now: timer} = require("../analysis/timing-check.js");
+// Work spent by fn, read on the router's work clock (milliseconds of work at its reference rate).
+const workMs = fn => { const c = R.core.clock(); const r = fn(); return [r, R.core.clock() - c]; };
 const R = globalThis.WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -349,6 +351,9 @@ function steps(pts, short) {
   }
   return n;
 }
+// Work is counted, not timed, so a measured amount repeats on every machine. A band of 1.5x either side of the measured
+// value fails when the budget stops holding (more work) and when the work clock stops counting (none).
+const nearWork = (got, measured, what) => assert.ok(got > measured / 1.5 && got < measured * 1.5, what + ": " + got.toFixed(3) + " ms of work, measured " + measured);
 const busBoard = (n, extra = []) => ({kind:"pcb", items:[...Array.from({length:n}, (_, k) => ({id:"b" + k, kind:"track", layer:"Top", width:.2, net:"B" + k, points:[[0, k * .45], [12, k * .45]]})), ...extra]});
 // The y at which a shoved bus track crosses the vertical line at x.
 const yAt = (pts, x) => { for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]); } return null; };
@@ -393,34 +398,28 @@ test("push: a shoved differential pair keeps its gap around the bump", () => {
 });
 
 test("push: shoving a 16-track bus stays linear and within the default budget", () => {
-  retrySamples(() => {
-    const board = busBoard(16);
-    for (const t of board.items) t.points = [[0, t.points[0][1]], [40, t.points[0][1]]];
-    // Give the geometry check time to finish even if the host preempts it.
-    // The measured moves still need to meet the default 5 ms push budget.
-    const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[18, -4], mode:"push",
-      rules:{clearance:.2}, width:.2, pushBudgetMs:50, moveBudgetMs:50});
-    const times = [];
-    let last;
-    try {
-      for (let i = 0; i <= 60; i++) {
-        const y = -2 + 9 * i / 60, start = cpuNow();
-        last = s.move([20, y]);
-        const elapsed = cpuNow() - start;
-        if (i <= 12) continue;
-        assert.equal(last.status, "pushed", "tip at y " + y.toFixed(2));
-        times.push(elapsed);
-      }
-      assert.equal(last.pushed.length, 16);
-      assert.ok(audit([...withPushed(board, last), ...routeItems(last, "S")]).worst >= -1e-6);
-      for (const p of last.pushed) assert.equal(steps(p.points, .3), 0, p.id);
-    } finally { s.cancel(); }
-    console.log("  16-track bus push: worst move " + Math.max(...times).toFixed(2) + " ms");
-    return times;
-  }, times => {
-    const worst = Math.max(...times);
-    return worst < 5 ? "" : "worst bus push " + worst.toFixed(2) + " ms (budget < 5 ms)";
-  });
+  const board = busBoard(16);
+  for (const t of board.items) t.points = [[0, t.points[0][1]], [40, t.points[0][1]]];
+  // Generous budgets, so the moves show the work they need; that still has to fit the default 5 ms push budget.
+  const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[18, -4], mode:"push",
+    rules:{clearance:.2}, width:.2, pushBudgetMs:50, moveBudgetMs:50});
+  const work = [];
+  let last;
+  try {
+    for (let i = 0; i <= 60; i++) {
+      const y = -2 + 9 * i / 60, [r, w] = workMs(() => s.move([20, y]));
+      last = r;
+      if (i <= 12) continue;
+      assert.equal(last.status, "pushed", "tip at y " + y.toFixed(2));
+      work.push(w);
+    }
+    assert.equal(last.pushed.length, 16);
+    assert.ok(audit([...withPushed(board, last), ...routeItems(last, "S")]).worst >= -1e-6);
+    for (const p of last.pushed) assert.equal(steps(p.points, .3), 0, p.id);
+  } finally { s.cancel(); }
+  const worst = Math.max(...work);
+  console.log("  16-track bus push: worst move " + worst.toFixed(2) + " ms of work");
+  nearWork(worst, .9, "worst bus push");
 });
 
 test("push falls back to walkaround when immovable copper blocks it", () => {
@@ -984,14 +983,14 @@ function measureDenseMoves() {
     const s = R.begin(d, defs, {net:v.net, layer:"Top", start:[v.x, v.y], mode, revision:"bench"});
     for (let i = 0; i < 40; i++) {
       const p = [v.x + Math.cos(ang) * (0.5 + i * .3), v.y + Math.sin(ang) * (0.5 + i * .3)];
-      const t = timer(); const r = s.move(p); times.push(timer() - t);
+      const [r, w] = workMs(() => s.move(p)); times.push(w);
       if (i % 13 === 0 && r.status !== "violation") assert.ok(audit([...d.items.filter(o => o.kind !== "part" && Math.hypot((o.x ?? o.points[0][0]) - v.x, (o.y ?? o.points[0][1]) - v.y) < 20), ...routeItems(r, v.net)].filter(o => o.kind !== "pad")).worst >= -1e-6 || r.pushed.length);
     }
     s.cancel();
   }
   const sorted = times.slice().sort((a, b) => a - b);
   const median = sorted[times.length >> 1], p99 = sorted[Math.floor(times.length * .99)], max = sorted.at(-1);
-  console.log("  dense board: world build " + build.toFixed(1) + " ms; move median " + median.toFixed(3) + " ms, p99 " + p99.toFixed(3) + " ms, max " + max.toFixed(3) + " ms over " + times.length + " moves");
+  console.log("  dense board: world build " + build.toFixed(1) + " ms; move median " + median.toFixed(3) + " ms of work, p99 " + p99.toFixed(3) + ", max " + max.toFixed(3) + " over " + times.length + " moves");
   return times;
 }
 
@@ -1385,12 +1384,10 @@ test("dragSession exposes alive getter across restart() and cancel()", () => {
 });
 
 test("dense 25k-object board: move() stays within the interactive budget", () => {
-  retrySamples(measureDenseMoves, times => {
-    const sorted = times.slice().sort((a, b) => a - b);
-    const median = sorted[times.length >> 1], max = sorted.at(-1);
-    if (!(median < 2)) return "median move " + median.toFixed(3) + " ms (budget < 2 ms)";
-    return max < 25 ? "" : "worst move " + max.toFixed(3) + " ms (budget < 25 ms)";
-  });
+  const sorted = measureDenseMoves().sort((a, b) => a - b);
+  const median = sorted[sorted.length >> 1], max = sorted.at(-1);
+  nearWork(median, .27, "median move");
+  nearWork(max, 1.416, "worst move");
 });
 
 test("segmentHit hits a crossing long track before a closer-endpoint via behind it", () => {
@@ -1424,6 +1421,184 @@ test("walkaround runs a fixed-turn walk only when it would differ from one alrea
   // differs from it still runs and gives the shortest path.
   const cluster = walkaround([[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"})));
   assert.deepEqual(cluster.path, [[0, 0], [5.5683, 0], [6.709, -1.1407], [8.8593, -1.1407], [10, 0]]);
+});
+
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("budgets count work, not time: walkaround, push and the grid router route the same on a slow clock", () => {
+  const cluster = [[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"}));
+  const bus = Array.from({length:6}, (_, k) => ({id:"b" + k, kind:"track", layer:"Top", width:.2, net:"B" + k, points:[[14, -3 + k * .45], [26, -3 + k * .45]]}));
+  const board = {kind:"pcb", items:[...cluster, ...bus], outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const run = () => {
+    const out = [];
+    for (const [mode, from, to] of [["walkaround", [0, 0], [10, 0]], ["push", [20, -5], [20, 1]]]) {
+      const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:from, mode, width:.2, rules:{clearance:.2}});
+      const r = s.move(to); out.push([r.status, r.preview.map(x => x.points), r.pushed.map(x => x.points)]); s.cancel();
+    }
+    const g = R.route(board, new Map(), {net:"S", from:[0, 0], to:[10, 0], layers:["Top"], method:"grid", width:.2, rules:{clearance:.2}});
+    out.push([g.ok, g.legs]);
+    return JSON.stringify(out);
+  };
+  const fast = run(), slow = withSlowClock(50, run);
+  assert.match(fast, /^\[\["ok".*\["pushed"/, "the walk reaches the cursor and the push moves the bus");
+  assert.equal(slow, fast);
+});
+
+test("a move's own walkaround and shove budgets stop its work, in each mode", () => {
+  // The cursor sweeps across a 16-track bus. Unbudgeted, the worst move takes 0.54 (walkaround), 0.88 (push) and 1.42 (hug)
+  // ms of work; with 0.1 ms budgets, 0.29, 0.14 and 0.31. About 0.2 ms of a move (anchoring, smoothing, the result) lies
+  // outside the budget checks, so a move stays under its budget plus 0.25 ms.
+  const worst = (mode, ms) => {
+    const board = busBoard(16);
+    for (const t of board.items) t.points = [[0, t.points[0][1]], [40, t.points[0][1]]];
+    const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[18, -4], mode, rules:{clearance:.2}, width:.2, pushBudgetMs:ms, moveBudgetMs:ms});
+    let most = 0;
+    try { for (let i = 0; i <= 20; i++) { const w = R.core.work(); s.move([20, -2 + 9 * i / 20]); most = Math.max(most, R.core.work() - w); } } finally { s.cancel(); }
+    return most / 1000;
+  };
+  for (const mode of ["walkaround", "push", "hug"]) {
+    const free = worst(mode, Infinity), tight = worst(mode, .1);
+    assert.ok(tight < .1 + .25, mode + ": " + tight + " ms of work under a 0.1 ms budget");
+    assert.ok(free > 1.5 * tight, mode + ": unbudgeted " + free + ", budgeted " + tight);
+  }
+});
+
+test("shove geometry counts on the work clock: a bus push charges more than its spatial queries", () => {
+  const run = mode => {
+    const board = busBoard(16);
+    for (const t of board.items) t.points = [[0, t.points[0][1]], [40, t.points[0][1]]];
+    const W = R.world(board, new Map());
+    const s = R.begin(board, new Map(), {world:W, net:"S", layer:"Top", start:[18, -4], mode, rules:{clearance:.2}, width:.2, pushBudgetMs:50, moveBudgetMs:50});
+    const q0 = W.stampV, w0 = R.core.work();
+    let r;
+    try { for (let i = 0; i <= 60; i++) r = s.move([20, -2 + 9 * i / 60]); } finally { s.cancel(); }
+    return {status:r.status, queries:W.stampV - q0, work:R.core.work() - w0};
+  };
+  const push = run("push"), walk = run("walkaround");
+  assert.equal(push.status, "pushed");
+  assert.equal(walk.work, walk.queries, "a walkaround move is all spatial queries");
+  // Box tests, exact distances and hull steps against the pushers add about 2.4 queries' worth per query here
+  // (box tests 0.6, exact distances 1.1, hull steps 0.8).
+  const ratio = push.work / push.queries;
+  assert.ok(ratio > 3.3 && ratio < 3.6, "the push also pays for its walks round the pushers: " + push.work.toFixed(0) + " work, " + push.queries + " queries");
+});
+
+// Runs fn as in a browser (where the interactive entry points arm the real-time backstop), with a backstop clock
+// that reads `ms` later at every call.
+function withCap(ms, fn) {
+  const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now};
+  let t = 0;
+  cap.browser = true; cap.now = () => t += ms;
+  try { return fn(); } finally { Object.assign(cap, saved); }
+}
+
+test("the real-time backstop stops an interactive move and says so; headless calls ignore it", () => {
+  assert.equal(R.core.cap.browser, false, "Node and JSC (tests, CLI) never arm the backstop by default");
+  const cluster = [[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"}));
+  const board = {kind:"pcb", items:cluster, outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const move = o => {
+    const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[0, 0], mode:"walkaround", width:.2, rules:{clearance:.2}, ...o});
+    try { const r = s.move([10, 0]); return {status:r.status, timeout:r.timeout, text:r.statusText, key:JSON.stringify([r.status, r.preview.map(x => x.points)])}; } finally { s.cancel(); }
+  };
+  const route = () => R.route(board, new Map(), {net:"S", from:[0, 0], to:[10, 0], layers:["Top"], width:.2, rules:{clearance:.2}});
+  const full = move({interactive:true}), headless = move({}), routed = JSON.stringify(route().legs);
+  assert.equal(full.status, "ok");
+  const ends = [], saved = globalThis.WaffleDiagnostics, trips = R.core.cap.trips, LIVE = R.core.CAPS.move;
+  globalThis.WaffleDiagnostics = {performance:{begin:() => ({start() {}, end:o => { ends.push(o); }, run(fn, ...a) { const r = fn(...a); ends.push("completed"); return r; }})}};
+  try {
+    // Every backstop read lands a whole cap later: the first budget check after the move starts trips it.
+    const capped = withCap(LIVE, () => move({interactive:true}));
+    assert.equal(capped.timeout, true, "a stopped move says so; it never looks like a budget result");
+    assert.match(capped.text, /^Stopped at the time limit \(200 ms\): /);
+    assert.equal(R.core.cap.trips, trips + 1);
+    assert.deepEqual(ends, ["cancelled"], "the trip ends the move's performance span cancelled");
+    ends.length = 0;
+    assert.equal(withCap(LIVE, () => move({})).key, headless.key, "a session without the interactive option ignores the backstop");
+    assert.equal(withCap(LIVE, () => JSON.stringify(route().legs)), routed, "route() ignores it");
+    assert.equal(withCap(0, () => move({interactive:true})).key, full.key, "the backstop resets after a move; a fast clock never trips it");
+    assert.equal(R.core.cap.trips, trips + 1);
+    assert.ok(ends.length >= 2 && ends.every(o => o === "completed"), ends.join());
+    // The MCP boundary arms it explicitly, in any host.
+    const t = withCap(1, () => { R.core.cap.browser = false; return R.core.realtime(route, {ms:1}); });
+    assert.equal(t.timeout, true);
+    assert.equal(R.core.cap.trips, trips + 2);
+  } finally { globalThis.WaffleDiagnostics = saved; }
+});
+
+test("a stopped head keeps its legality: a violating head the backstop stopped is never anchored", () => {
+  // The start lies inside another net's via clearance, so the head's first segment is a violation. Tripping the
+  // backstop at each of the first reads of a move must leave that status, and the click guard, as they are.
+  const board = {kind:"pcb", items:[{id:"v", kind:"via", x:.5, y:.1, diameter:.4, drill:.2, layer:"Multi", net:"B"}], outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now}, seen = [];
+  cap.browser = true;
+  try {
+    for (const mode of ["walkaround", "hug"]) for (let k = 1; k <= 12; k++) {
+      let reads = 0; cap.now = () => (++reads > k ? 1e12 : 0);
+      const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[0, 0], mode, width:.2, rules:{clearance:.2}, interactive:true});
+      try { const r = s.move([10, 0]); cap.now = () => 0; seen.push({mode, k, status:r.status, timeout:!!r.timeout, anchored:s.click().anchored}); } finally { s.cancel(); }
+    }
+  } finally { Object.assign(cap, saved); }
+  assert.ok(seen.some(x => x.timeout && x.status === "violation"), "some stopped heads are violations: " + JSON.stringify(seen));
+  assert.deepEqual(seen.filter(x => x.status === "violation" && x.anchored), [], "a violating head is never anchored");
+});
+
+test("a tripped backstop stops the work itself, and a nested call never re-arms it", () => {
+  const cluster = [[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"}));
+  const board = {kind:"pcb", items:cluster, outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now};
+  const work = trip => {
+    let t = 0; cap.browser = true; cap.now = () => trip ? t += 1e6 : 0;
+    const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[0, 0], mode:"walkaround", width:.2, rules:{clearance:.2}, interactive:true});
+    try { const w0 = R.core.work(); s.move([10, 0]); return R.core.work() - w0; } finally { s.cancel(); Object.assign(cap, saved); }
+  };
+  const full = work(false), tripped = work(true);
+  // Measured: 32 units of work stopped, 108 not.
+  assert.ok(tripped < full / 2, "a stopped move does " + tripped + " queries of work, an unstopped one " + full);
+  let t = 0; cap.now = () => t;
+  try {
+    const trips = cap.trips;
+    const r = R.core.realtime(() => {
+      t = 50;
+      const inner = R.core.realtime(() => { t = 70; R.core.clock(); return {capped:R.core.capped()}; }, {ms:10});
+      assert.equal(inner.capped, false, "the inner call runs under the outer 100 ms cap, not its own 10 ms");
+      assert.equal(inner.timeout, undefined);
+      t = 150; R.core.clock();
+      return {capped:R.core.capped()};
+    }, {ms:100});
+    assert.deepEqual([r.capped, r.timeout, cap.trips - trips], [true, true, 1]);
+    assert.equal(R.core.capped(), false, "the cap resets when the outer call returns");
+  } finally { Object.assign(cap, saved); }
+});
+
+test("MCP routing tools arm the backstop at ten times time_limit_ms (for each multi_route member) and fail with the time-limit text; direct calls stay unarmed", () => {
+  for (const m of ["route-suggest-engine", "multi-route", "bus-route"]) require("../../app/packages/pcb-routing/" + m + ".js");
+  require("../../mcp/headless.js"); require("../../mcp/authoring.js");
+  const call = (op, args = {}, body) => { try { return JSON.parse(globalThis.WaffleHeadless(JSON.stringify({op, args}), body).split("\n")[0]); } catch (e) { return {error:e.message}; } };
+  const pad = (id, x, y, net) => ({id, kind:"pad", x, y, w:.6, h:.6, shape:"round", drill:0, layer:"Top", net});
+  const d = {...globalThis.Waffle.sheet("pcb", "Board"), outline:[[0, 0], [40, 0], [40, 30], [0, 30]]};
+  d.items.push(pad("a", 2, 10, "S"), pad("b", 30, 10, "S"), pad("g", 15, 10, "GND"));
+  call("load", {digest:"backstop"}, JSON.stringify({...globalThis.Waffle.project("Backstop"), documents:[d]}));
+  const route = {from:{x:2, y:10}, to:{x:30, y:10}, net:"S", time_limit_ms:100}, multi = {starts:[{x:2, y:10}, {x:2, y:11}], nets:["S", "T"], to:[30, 12], time_limit_ms:100};
+  const cap = R.core.cap, now = cap.now, trips = cap.trips;
+  assert.equal(call("route", route).method, "walkaround");
+  assert.equal(call("multi_route", multi).routed, 2);
+  let t = 0, step = 600;
+  cap.now = () => t += step;   // every read of the clock is 600 ms later: past 10 x 100 ms (2 x that for two members) within a few reads
+  try {
+    for (const [op, args] of [["route", route], ["suggest_route", route], ["multi_route", multi]])
+      assert.match(call(op, args).error || "", op === "multi_route" ? /^Stopped at the time limit \(2000 ms\): / : /^Stopped at the time limit \(1000 ms\): /, op);
+    assert.equal(cap.trips, trips + 3);
+    assert.equal(R.route(d, new Map(), {from:[2, 10], to:[30, 10], net:"S"}).ok, true, "R.route itself is not armed");
+    step = 0;   // the backstop resets after each call, and a clock that does not pass 10 x 100 ms never trips it
+    assert.equal(call("route", route).method, "walkaround");
+    assert.equal(cap.trips, trips + 3);
+  } finally { cap.now = now; }
 });
 
 test("offArea marks exactly the grid points insideArea rejects, edges and vertices on grid points included", () => {
@@ -1468,12 +1643,12 @@ test("gridSearch: one A* for the grid router and Route Suggestions, costs from P
   const nx = 6, ny = 1, N = nx * ny, L = 2, pitch = .5, blocked = new Uint8Array(N * L);
   const P = (viaOK, turn = [0, 0, 0, 0, 0]) => ({layerMul:new Float64Array(L).fill(1), dirPref:new Int8Array(L), dir:0, near:0, turn, ortho:false, epsilon:1, viaOK, viaCost:() => 3});
   const G = {nx, ny, N, L, pitch, x0:0, y0:0, blocked, near:null};
-  const straight = R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0]}, Infinity);
+  const straight = R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0]});
   assert.deepEqual(straight.states, [0, 1, 2, 3, 4, 5]);
   assert.equal(straight.cost, 2.5);
   blocked[3] = 1;   // layer 0, cell 3
-  assert.equal(R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}, Infinity).states, null, "no layer change without viaOK");
-  const hop = R.core.gridSearch(G, P(() => true), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}, Infinity);
+  assert.equal(R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}).states, null, "no layer change without viaOK");
+  const hop = R.core.gridSearch(G, P(() => true), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]});
   assert.deepEqual(hop.states.map(s => [s % N, Math.floor(s / N)]), [[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [4, 1], [5, 1]]);
   assert.equal(hop.cost, 2.5 + 3);
 });

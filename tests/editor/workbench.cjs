@@ -199,4 +199,4 @@ async function main(){
   }
   console.log("PASS workbench: document tabs and keyboard focus, schematic/PCB commands, grid units, View panel controls, command menus, revision review, new sheets and boards, direct perimeter creation, naming, undo/redo and saved project reload");
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

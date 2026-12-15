@@ -99,7 +99,7 @@ globalThis.WaffleRouteSuggest = (() => {
     if (m.id !== S.wantSeq) return;
     if (m.stale || m.type === "result" && !m.partial) {
       S.pendingSince = 0;
-      if (trace?.id === m.id) finishTrace(m.stale ? "cancelled" : "completed", true);
+      if (trace?.id === m.id) finishTrace(m.stale || m.capped ? "cancelled" : "completed", true);
     }
     if (m.type !== "result" || m.stale) return;
     show(m.result, m.id, !!m.partial);
@@ -394,9 +394,9 @@ globalThis.WaffleRouteSuggest = (() => {
       if (id !== S.wantSeq) { finishTrace("cancelled", false, current); return; }
       let r;
       current?.attempt?.start();
-      try { r = E().suggest({...b.board, items: b.items}, b.defs, {...b.query, budgetMs: 40}, options); }
+      try { r = globalThis.WaffleRouter.core.realtime(() => E().suggest({...b.board, items: b.items}, b.defs, {...b.query, budgetMs: 40}, options)); }
       catch (error) { finishTrace("failed", false, current); throw error; }
-      finishTrace("completed", true, current);
+      finishTrace(r?.timeout ? "cancelled" : "completed", true, current);
       show(r, id, false);
     }, 0);
   }

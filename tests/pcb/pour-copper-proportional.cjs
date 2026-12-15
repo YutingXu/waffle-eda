@@ -284,7 +284,7 @@ async function run(label, project, {seed, steps}) {
 }
 const steps = quick ? 8 : 24;
 const more = (from, n = +(process.env.SEEDS || 0)) => Array.from({length: n}, (_, i) => from + i);
-(async () => { await test("kept copper and every cache equal a cold start after random edits and refills", async () => {
+require("../support/async-suite.cjs")(async () => { await test("kept copper and every cache equal a cold start after random edits and refills", async () => {
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [1, 2, 3, 4, ...more(100)]) await run("board 40", board(40), {seed, steps});
   assert.ok(stats.kept > 0, "some islands were kept by a refill");
   if (engine) assert.ok(stats.changes > 0 && stats.lod > 0, "changed copper and LOD were compared " + JSON.stringify({...stats, digests: 0}));
@@ -486,4 +486,4 @@ await test("a region edited in place after a view was taken leaves its damage un
 });
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

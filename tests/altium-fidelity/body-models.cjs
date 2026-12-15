@@ -40,7 +40,7 @@ async function measure(fixture) {
     storedBytes, expandedBytes, editMeshBytes:0, visibleSTEPBytes:cache.bodyBytes, visibleBodies:physical.length,
     approximatedFaces:countFaces("approximated"), skippedFaces:countFaces("skipped"), outputSTEPBytes:Buffer.byteLength(step)};
 }
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const fixtures = corpus.filter(p => !requested || p.id === requested);
   assert.ok(fixtures.length, "Unknown public board.");
   for (const p of fixtures) {
@@ -66,4 +66,4 @@ async function measure(fixture) {
       console.log(JSON.stringify({board:p.id, library:path.basename(member.path), inlineBodies:count, placedBodies:physical.length, outputSTEPBytes:Buffer.byteLength(out.data)}));
     }
   }
-})().catch(e => { console.error(e.message); process.exitCode = 1; });
+});

@@ -135,11 +135,12 @@ globalThis.WafflePinSwap = (() => {
     }
     return out;
   }
-  // The part's pads as terminals by number (the first pad of a repeated number), placed once per call.
+  // The part's pads as terminals by number, placed once per call. Every pad of a repeated number is the
+  // pin (pinNets gives them one net): a list, empty for a number with no pad.
   function padsOf(defs, part) {
-    const d = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, undefined, part), pins = new Map(), made = new Map();
-    if (d?.footprint) for (const p of A().pins(part, d, "pcb")) if (!pins.has(String(p.number))) pins.set(String(p.number), p);
-    return n => { n = String(n); if (!made.has(n)) made.set(n, pins.has(n) ? terminal(pins.get(n), part) : null); return made.get(n); };
+    const d = A().placedDefinition(defs, part), pins = new Map(), made = new Map();
+    if (d?.footprint) for (const p of A().pins(part, d, "pcb")) { const n = String(p.number); if (!pins.has(n)) pins.set(n, []); pins.get(n).push(p); }
+    return n => { n = String(n); if (!made.has(n)) made.set(n, (pins.get(n) || []).map(p => terminal(p, part))); return made.get(n); };
   }
   const sharesLayer = (a, b) => a && b && a[0] <= b[1] && b[0] <= a[1];
   const touchesPad = (copper, pad) => sharesLayer(copper.span, pad.span) &&
@@ -180,9 +181,9 @@ globalThis.WafflePinSwap = (() => {
     terms ||= terminals(board, defs);
     const actions = [], pads = padsOf(defs, part), copper = copperByNet(board);
     for (const [a, b] of plan.pairs) for (const [n, to] of [[a, netOf(part, b)], [b, netOf(part, a)]]) {
-      const from = netOf(part, n), pad = pads(n);
-      if (!from || !pad) { actions.push({n, to, copper: [], leads: false}); continue; }
-      const reached = island(copper, from, pad);
+      const from = netOf(part, n), own = pads(n);
+      if (!from || !own.length) { actions.push({n, to, copper: [], leads: false}); continue; }
+      const reached = [...new Set(own.flatMap(pad => island(copper, from, pad)))];
       // Does that copper reach another pad of the old net?
       const others = (terms.get(from) || []).filter(t => !(t.partId === part.id && t.number === n));
       const leads = others.some(t => reached.some(i => touchesPad(i, t)));
@@ -226,8 +227,8 @@ globalThis.WafflePinSwap = (() => {
   function routedPads(nets, part, pads) {
     const out = new Set();
     for (const n of Object.keys(part.pinNets || {})) {
-      const net = netOf(part, n), pad = pads(n);
-      if (net && pad?.span && (nets.get(net) || []).some(i => touchesPad(i, pad))) out.add(n);
+      const net = netOf(part, n), copper = net ? nets.get(net) || [] : [];
+      if (pads(n).some(pad => pad.span && copper.some(i => touchesPad(i, pad)))) out.add(n);
     }
     return out;
   }
@@ -261,7 +262,7 @@ globalThis.WafflePinSwap = (() => {
       if (!I.swappable) continue;
       const pads = padsOf(defs, part), fixed = copper ? routedPads(copper, part, pads) : new Set();
       const at = new Map();
-      for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n)) { const p = pads(padNum); if (p) at.set(padNum, p.at); }
+      for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n)) { const p = pads(padNum)[0]; if (p) at.set(padNum, p.at); }
       // Each pad's airwire for each net it may take, found and measured once (the cost table).
       const table = new Map(), lengths = new Map(), lengthOf = l => lengths.get(l);
       const lineFor = (n, net) => {
@@ -628,7 +629,7 @@ globalThis.WafflePinSwap = (() => {
       if (tool.first) {
         const f = frame(d, defs);
         ring(ctx, tool.first.at, 10 * px, "#ffd33d", px);
-        for (const n of candidates(tool.first)) { const p = f.pads(n); if (p) ring(ctx, p.at, 8 * px, "#7ee787", px, true); }
+        for (const n of candidates(tool.first)) for (const p of f.pads(n)) ring(ctx, p.at, 8 * px, "#7ee787", px, true);
         // Live preview: the airwires after the swap the hovered pad would make.
         const h = tool.hover;
         if (h && h.part.id === tool.first.part.id && h.number !== tool.first.number) {
@@ -636,7 +637,7 @@ globalThis.WafflePinSwap = (() => {
           if (r.plan) {
             const terms = f.terms(), lines = {before: [], after: []};
             for (const [x, y] of r.plan.pairs) for (const [n, m] of [[x, y], [y, x]]) {
-              const at = f.pads(n)?.at; if (!at) continue;
+              const at = f.pads(n)[0]?.at; if (!at) continue;
               const tb = target(terms, netOf(h.part, n), at, h.part.id), ta = target(terms, netOf(h.part, m), at, h.part.id);
               if (tb) lines.before.push([at, tb]); if (ta) lines.after.push([at, ta]);
             }

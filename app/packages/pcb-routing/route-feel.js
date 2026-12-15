@@ -663,6 +663,7 @@ globalThis.WaffleRouteFeel = (() => {
     if (r.corridor) parts.push(r.corridor === "outside" ? "Outside the corridor" : "In corridor");
     if (r.glossCapped) parts.push("Strong gloss stays weak on followed legs");
     if (r.status === "blocked") parts.push("Blocked"); else if (r.status === "violation") parts.push("Violation");
+    if (r.timeout) parts.push(r.statusText);
     if (r.notes?.length) parts.push(...r.notes);
     if (r.transition && r.transition !== "mitered") parts.push(r.transitionName || r.transition);
     return parts.filter(Boolean).join(" · ");

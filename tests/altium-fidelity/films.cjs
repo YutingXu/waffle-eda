@@ -19,7 +19,7 @@ function referenceOffset(offset, [legacyX, legacyY], [actualX, actualY]) {
 function filmBoundary(profile) {
   if (!profile || profile.warnings.length) return null;
   const ring = [];
-  for (const s of profile.shapes) {
+  for (const s of C.flatShapes(profile.shapes)) {
     if (s.k !== "capsule" || !s.dark || ring.length && (s.x1 !== ring.at(-1)[0] || s.y1 !== ring.at(-1)[1])) return null;
     if (!ring.length) ring.push([s.x1, s.y1]);
     ring.push([s.x2, s.y2]);
@@ -36,12 +36,13 @@ function profileGeometry(reference, out, [dx, dy] = [0, 0]) {
   function moved(shape) {
     return {...shape, x1:shape.x1 + dx, x2:shape.x2 + dx, y1:shape.y1 + dy, y2:shape.y2 + dy};
   }
-  const refStrokes = reference.shapes.filter(s => s.k === "capsule" && s.dark);
-  const outStrokes = out.shapes.filter(s => s.k === "capsule" && s.dark);
+  const refShapes = C.flatShapes(reference.shapes), outShapes = C.flatShapes(out.shapes);
+  const refStrokes = refShapes.filter(s => s.k === "capsule" && s.dark);
+  const outStrokes = outShapes.filter(s => s.k === "capsule" && s.dark);
   const outline = refStrokes.length && outStrokes.length ?
     C.compareOutlines({shapes:refStrokes}, {shapes:outStrokes.map(moved)}) : null;
-  const singleWidth = refWidths.length === 1 && refStrokes.length === reference.shapes.length &&
-    outStrokes.length === out.shapes.length && outWidths.length === 1;
+  const singleWidth = refWidths.length === 1 && refStrokes.length === refShapes.length &&
+    outStrokes.length === outShapes.length && outWidths.length === 1;
   let normalizedXor = null;
   if (singleWidth) {
     const shapes = outStrokes.map(s => ({...s, r:refWidths[0] / 2}));

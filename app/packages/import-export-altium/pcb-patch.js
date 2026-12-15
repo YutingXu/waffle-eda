@@ -109,15 +109,10 @@ globalThis.WafflePCBPatch = (() => {
   const PAD_FIELDS=new Set(["x","y","w","h","shape","roundrectRadiusRatio","angle","drill","slotLength","slotAngle",
     "plated","layer","number","net","maskExpansion","pasteExpansion","tent","fabTestpoint","holeOnly","plotLand","stackMode","padStack"]);
   function legacyPadShapeByte(shape,label){
-    const b=R.PAD_SHAPE_TO_BYTE[String(shape||"round").toLowerCase()];
-    if(!b)fail(label,"Unsupported pad shape: "+shape);
-    return b===9?2:b;
+    if(!R.PAD_SHAPE_TO_BYTE[String(shape||"round").toLowerCase()])fail(label,"Unsupported pad shape: "+shape);
+    return R.legacyPadShape(shape);
   }
-  const isRoundRectShape=shape=>R.PAD_SHAPE_TO_BYTE[String(shape||"round").toLowerCase()]===9;
-  function padCornerPct(pad,row){
-    const ratio=Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio)?row:pad);
-    return Math.min(100,Math.max(0,Math.round(ratio*200)));
-  }
+  const isRoundRectShape=R.isRoundRectShape,padCornerPct=R.padCornerPercent;
   function normalizePadLayer(layerName,drill,label){
     if(drill>0)return 74;
     const raw=layerName==="Multi-Layer"?"Multi":(layerName||"Top");
@@ -125,73 +120,17 @@ globalThis.WafflePCBPatch = (() => {
     if(!b)fail(label,"Unsupported pad layer: "+layerName);
     return b;
   }
-  function wrapTyped(type,...blocks){
-    const parts=[new Uint8Array([type])];
-    for(const b of blocks)parts.push(R.binaryFrame(b,0));
-    return R.concatBytes(parts);
-  }
-  function initPrimHeader(buf,layerByte,{net=NONE,poly=NONE,owner=NONE,locked=false,keepout=false,tentTop=false,tentBottom=false,testTop=false,testBottom=false}={}){
-    const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
-    buf[0]=layerByte&0xff;
-    buf[1]=(locked?0:4)|(tentTop?32:0)|(tentBottom?64:0)|(testTop?0x80:0);
-    buf[2]=(keepout?2:0)|(testBottom?1:0);
-    dv.setUint16(3,net,true);
-    dv.setUint16(5,poly,true);
-    dv.setUint16(7,owner,true);
-    dv.setUint16(9,NONE,true);
-    dv.setUint16(11,NONE,true);
-    return dv;
-  }
+  // A pad of an added footprint, in the shared Pads6 layout (altium-records.js padRecord).
   function buildBinaryPad(o,owner,netIdx,label){
     const drill=o.drill>0?o.drill:0;
     const layerByte=normalizePadLayer(o.layer,drill,label);
     const rawShape=String(o.shape||"round").toLowerCase();
     const isTmb=o.stackMode==="tmb"&&["Top","Mid","Bottom"].every(k=>o.padStack?.[k]);
     if(o.stackMode==="full")fail(label,"Full per-layer pad stacks cannot be written to this Altium source format yet.");
-    const topR=isTmb?o.padStack.Top:{w:o.holeOnly?0:o.w,h:o.holeOnly?0:o.h,shape:rawShape};
-    const midR=isTmb?o.padStack.Mid:topR;
-    const botR=isTmb?o.padStack.Bottom:topR;
-    const geom=new Uint8Array(120);
-    const dv=initPrimHeader(geom,layerByte,{
-      net:netIdx,owner,locked:o.locked===true,
-      tentTop:!!o.tent?.top,tentBottom:!!o.tent?.bottom,
-      testTop:!!o.fabTestpoint&&o.fabTestpoint!=="Bottom",
-      testBottom:!!o.fabTestpoint&&o.fabTestpoint!=="Top"
-    });
-    dv.setInt32(13,units(o.x,label),true);dv.setInt32(17,units(-o.y,label),true);
-    dv.setInt32(21,units(topR.w,label),true);dv.setInt32(25,units(topR.h,label),true);
-    dv.setInt32(29,units(midR.w,label),true);dv.setInt32(33,units(midR.h,label),true);
-    dv.setInt32(37,units(botR.w,label),true);dv.setInt32(41,units(botR.h,label),true);
-    dv.setInt32(45,units(drill,label),true);
-    geom[49]=legacyPadShapeByte(topR.shape,label);
-    geom[50]=legacyPadShapeByte(midR.shape,label);
-    geom[51]=legacyPadShapeByte(botR.shape,label);
-    dv.setFloat64(52,R.mod(-(o.angle||0),360),true);
-    geom[60]=o.plated===false?0:1;
-    geom[62]=isTmb?1:0;
-    if(Number.isFinite(o.pasteExpansion)&&!drill){dv.setInt32(86,units(o.pasteExpansion,label),true);geom[101]=2;}
-    if(Number.isFinite(o.maskExpansion)){dv.setInt32(90,units(o.maskExpansion,label),true);geom[102]=2;}
-    const v7=R.v7LayerId(layerByte);
-    if(v7)dv.setUint32(114,v7,true);
-    const hasSlot=drill>0&&Number.isFinite(o.slotLength)&&o.slotLength>drill;
-    const hasRR=isTmb?[topR,midR,botR].some(r=>isRoundRectShape(r.shape)):isRoundRectShape(rawShape);
-    let details=new Uint8Array(0);
-    if(hasSlot||hasRR){
-      details=new Uint8Array(596);
-      const ddv=new DataView(details.buffer);
-      if(hasSlot){
-        details[262]=2;
-        ddv.setInt32(263,units(o.slotLength,label,true),true);
-        ddv.setFloat64(267,R.mod(-(o.slotAngle||0),360),true);
-      }
-      const setRR=(idx,row)=>{
-        if(isRoundRectShape(row.shape)){details[532+idx]=9;details[564+idx]=padCornerPct(o,row);}
-      };
-      if(isTmb){setRR(0,topR);for(let k=1;k<=30;k++)setRR(k,midR);setRR(31,botR);}
-      else if(hasRR){for(let k=0;k<32;k++)setRR(k,topR);}
-    }
-    const nul=R.shortStringBytes(""),sig=R.shortStringBytes("|&|0");
-    return wrapTyped(2,R.shortStringBytes(o.number??""),nul,sig,nul,geom,details);
+    const top=isTmb?o.padStack.Top:{w:o.holeOnly?0:o.w,h:o.holeOnly?0:o.h,shape:rawShape};
+    const rows=isTmb?{top,mid:o.padStack.Mid,bottom:o.padStack.Bottom,tmb:true}:{top};
+    for(const row of [rows.top,rows.mid||top,rows.bottom||top])legacyPadShapeByte(row.shape,label);
+    return R.padRecord(o,rows,layerByte,{net:netIdx,owner,locked:o.locked===true},(v,positive)=>units(v,label,positive));
   }
   function patchPadFrame(sourceBytes,row,before,after,fields,resolveNet,label){
     const origGeom=sourceBytes.subarray(row.geom.start,row.geom.end);
@@ -320,7 +259,7 @@ globalThis.WafflePCBPatch = (() => {
     }
     const nameBytes=fieldSet.has("number")?R.shortStringBytes(after.number??""):sourceBytes.subarray(row.nameBlock.start,row.nameBlock.end);
     const aux=row.auxBlocks.map(b=>sourceBytes.subarray(b.start,b.end));
-    const full=wrapTyped(2,nameBytes,...aux,geom,details);
+    const full=R.typedRecord(2,nameBytes,...aux,geom,details);
     const origSlice=sourceBytes.subarray(row.at,row.end);
     const changed=full.length!==origSlice.length||full.some((v,i)=>v!==origSlice[i]);
     return {bytes:full,changed};
@@ -1880,99 +1819,13 @@ globalThis.WafflePCBPatch = (() => {
     return {replacements,records,changes};
   }
   // ------------------------------------------------------------------ added footprints
-  const TEXT_JUSTIFICATIONS=["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"];
-  function buildBinaryTrack(a,b,layerByte,width,owner,netIdx,opts,label){
-    const geom=new Uint8Array(49),dv=initPrimHeader(geom,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout});
-    dv.setInt32(13,units(a[0],label),true);dv.setInt32(17,units(-a[1],label),true);
-    dv.setInt32(21,units(b[0],label),true);dv.setInt32(25,units(-b[1],label),true);
-    dv.setInt32(29,Math.max(1,units(width,label)),true);
-    const v7=R.v7LayerId(layerByte);
-    if(v7)dv.setUint32(41,v7,true);
-    if(opts?.keepout&&opts.keepoutRestrictions!=null)geom[45]=opts.keepoutRestrictions&0xff;
-    return wrapTyped(4,geom);
-  }
-  function buildBinaryArc(c,r,startDeg,endDeg,layerByte,width,owner,netIdx,opts,label){
-    const hasKeep=!!(opts?.keepout&&opts.keepoutRestrictions!=null);
-    const geom=new Uint8Array(hasKeep?60:56),dv=initPrimHeader(geom,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout});
-    dv.setInt32(13,units(c[0],label),true);dv.setInt32(17,units(-c[1],label),true);
-    dv.setInt32(21,Math.max(1,units(r,label)),true);
-    dv.setFloat64(25,startDeg,true);dv.setFloat64(33,endDeg,true);
-    dv.setInt32(41,Math.max(1,units(width,label)),true);
-    const v7=R.v7LayerId(layerByte);
-    if(v7)dv.setUint32(52,v7,true);
-    if(hasKeep)geom[56]=opts.keepoutRestrictions&0xff;
-    return wrapTyped(1,geom);
-  }
-  function buildBinaryFill(x1,y1,x2,y2,angleDeg,layerByte,owner,netIdx,opts,label){
-    const geom=new Uint8Array(50),dv=initPrimHeader(geom,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout});
-    dv.setInt32(13,units(x1,label),true);dv.setInt32(17,units(-y1,label),true);
-    dv.setInt32(21,units(x2,label),true);dv.setInt32(25,units(-y2,label),true);
-    dv.setFloat64(29,R.mod(-(angleDeg||0),360),true);
-    const v7=R.v7LayerId(layerByte);
-    if(v7)dv.setUint32(42,v7,true);
-    if(opts?.keepout&&opts.keepoutRestrictions!=null)geom[46]=opts.keepoutRestrictions&0xff;
-    return wrapTyped(6,geom);
-  }
-  function buildBinaryVia(o,pos,owner,netIdx,label){
-    const geom=new Uint8Array(316),dv=initPrimHeader(geom,74,{
-      net:netIdx,owner,
-      tentTop:!!o.tent?.top,tentBottom:!!o.tent?.bottom,
-      testTop:!!o.fabTestpoint&&o.fabTestpoint!=="Bottom",
-      testBottom:!!o.fabTestpoint&&o.fabTestpoint!=="Top"
-    });
-    const dia=units(o.diameter,label,true),drill=units(o.drill,label,true);
-    dv.setInt32(13,units(pos[0],label),true);dv.setInt32(17,units(-pos[1],label),true);
-    dv.setInt32(21,dia,true);dv.setInt32(25,drill,true);
-    geom[29]=R.pcbLayerToByte(o.fromLayer||"Top")||1;
-    geom[30]=R.pcbLayerToByte(o.toLayer||"Bottom")||32;
-    if(Number.isFinite(o.maskExpansion)){dv.setInt32(54,units(o.maskExpansion,label),true);geom[66]=2;}
-    geom[74]=0;
-    for(let i=0;i<32;i++)dv.setInt32(75+i*4,dia,true);
-    return wrapTyped(3,geom);
-  }
-  function buildBinaryText(o,layerByte,owner,wideIdx,role,label){
-    const size=o.size>0?o.size:1,width=o.width>0?o.width:Math.min(.25,size/8);
-    const ttf=o.font==="truetype",mirrored=!!o.mirrored,angle=o.angle||0;
-    const geom=new Uint8Array(252),dv=initPrimHeader(geom,layerByte,{owner});
-    let bx=o.x,by=o.y;
-    const jIdx=o.justify?TEXT_JUSTIFICATIONS.indexOf(o.justify):-1;
-    const box=o.sourceTextBox;
-    if(jIdx>=0){
-      geom[132]=jIdx+1;geom[240]=1;
-      dv.setInt32(244,units(o.x,label),true);dv.setInt32(248,units(-o.y,label),true);
-      if(Array.isArray(box?.writingOffset)&&box.writingOffset.length===2&&box.writingOffset.every(Number.isFinite)){
-        const v=Waffle.rotate([mirrored?-box.writingOffset[0]:box.writingOffset[0],box.writingOffset[1]],angle);
-        bx=o.x+v[0];by=o.y+v[1];
-      }
-    }
-    dv.setInt32(13,units(bx,label),true);dv.setInt32(17,units(-by,label),true);
-    dv.setInt32(21,units(size,label),true);
-    dv.setUint16(25,o.strokeFont==="sans"?2:o.strokeFont==="serif"?3:1,true);
-    dv.setFloat64(27,R.mod(-angle,360),true);
-    geom[35]=mirrored?1:0;
-    dv.setInt32(36,units(width,label),true);
-    geom[40]=role==="comment"?1:0;
-    geom[41]=role==="designator"?1:0;
-    if(ttf){
-      geom[43]=1;geom[44]=o.bold?1:0;geom[45]=o.italic?1:0;
-      const fam=String(o.family||"Arial").slice(0,31);
-      for(let i=0;i<fam.length;i++)dv.setUint16(46+i*2,fam.charCodeAt(i),true);
-      if(o.inverted){geom[110]=1;if(Number.isFinite(o.margin))dv.setInt32(111,units(o.margin,label),true);}
-    }
-    dv.setUint32(115,wideIdx>>>0,true);
-    if(box&&box.width>0&&box.height>0){
-      const pen=ttf?0:(o.width||0);
-      dv.setInt32(124,units(box.width+pen,label),true);
-      dv.setInt32(128,units(box.height+pen,label),true);
-      if(box.mode==="frame"){
-        geom[230]=1;
-        if(box.margin>0){geom[231]=1;dv.setInt32(133,units(box.margin,label),true);}
-      }
-    }
-    const v7=R.v7LayerId(layerByte);
-    if(v7)dv.setUint32(226,v7,true);
-    return wrapTyped(5,geom,R.shortStringBytes(o.text??""));
-  }
+  // Added-footprint primitives in the shared layouts (altium-records.js), with values the PcbDoc can hold.
+  const unitsOf=label=>(v,positive)=>units(v,label,positive);
+  const buildBinaryTrack=(a,b,layerByte,width,owner,netIdx,opts,label)=>R.trackRecord(a,b,layerByte,width,{net:netIdx,owner,keepout:!!opts?.keepout,keepoutRestrictions:opts?.keepoutRestrictions},unitsOf(label));
+  const buildBinaryArc=(c,r,startDeg,endDeg,layerByte,width,owner,netIdx,opts,label)=>R.arcRecord(c,r,startDeg,endDeg,layerByte,width,{net:netIdx,owner,keepout:!!opts?.keepout,keepoutRestrictions:opts?.keepoutRestrictions},unitsOf(label));
+  const buildBinaryFill=(x1,y1,x2,y2,angleDeg,layerByte,owner,netIdx,opts,label)=>R.fillRecord(x1,y1,x2,y2,angleDeg,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout,keepoutRestrictions:opts?.keepoutRestrictions},unitsOf(label));
+  const buildBinaryVia=(o,pos,owner,netIdx,label)=>R.viaRecord(o,pos,{net:netIdx,owner},unitsOf(label));
+  const buildBinaryText=(o,layerByte,owner,wideIdx,role,label)=>R.textRecord(o,layerByte,wideIdx,role,{owner},unitsOf(label));
   function buildWideStringEntry(idx,text){
     const str=String(text??""),enc=new Uint8Array((str.length+1)*2),ev=new DataView(enc.buffer);
     for(let i=0;i<str.length;i++)ev.setUint16(i*2,str.charCodeAt(i),true);
@@ -1981,50 +1834,7 @@ globalThis.WafflePCBPatch = (() => {
     out.set(enc,8);
     return out;
   }
-  function buildContourRecord(type,layerByte,owner,netIdx,rings,contourSegs,propsStr,extended,keepout,label){
-    const cleanRings=rings.map(r=>r.length>3&&Math.hypot(r[0][0]-r.at(-1)[0],r[0][1]-r.at(-1)[1])<1e-8?r.slice(0,-1):r).filter(r=>r.length>=3);
-    if(!cleanRings.length)return null;
-    const propBytes=R.concatBytes([R.encodeCp1252(propsStr,true),new Uint8Array([0])]);
-    const header=new Uint8Array(22);
-    const hdv=initPrimHeader(header,layerByte,{net:netIdx,owner,keepout});
-    hdv.setUint16(14,Math.max(0,cleanRings.length-1),true);
-    hdv.setUint32(18,propBytes.length,true);
-    const chunks=[header,propBytes];
-    if(extended){
-      const segs=contourSegs?.length?contourSegs:cleanRings[0].map((a,i)=>({kind:"line",a,b:cleanRings[0][(i+1)%cleanRings[0].length]}));
-      const buf=new Uint8Array(4+37*(segs.length+1)),bv=new DataView(buf.buffer);
-      bv.setUint32(0,segs.length,true);
-      const writeEdge=(i,seg)=>{
-        const base=4+37*i;
-        const pt=seg.kind==="arc"?Waffle.arcPoint(seg,seg.start):seg.a;
-        bv.setInt32(base+1,units(pt[0],label),true);
-        bv.setInt32(base+5,units(-pt[1],label),true);
-        if(seg.kind==="arc"){
-          buf[base]=1;
-          bv.setInt32(base+9,units(seg.c[0],label),true);
-          bv.setInt32(base+13,units(-seg.c[1],label),true);
-          bv.setInt32(base+17,Math.max(1,units(seg.r,label)),true);
-          const s0=seg.ccw?seg.start:seg.end,e0=seg.ccw?seg.end:seg.start;
-          bv.setFloat64(base+21,R.mod(s0,360),true);
-          bv.setFloat64(base+29,R.mod(e0,360),true);
-        }
-      };
-      for(let i=0;i<segs.length;i++)writeEdge(i,segs[i]);
-      const firstPt=segs[0].kind==="arc"?Waffle.arcPoint(segs[0],segs[0].start):segs[0].a;
-      const closeBase=4+37*segs.length;
-      bv.setInt32(closeBase+1,units(firstPt[0],label),true);
-      bv.setInt32(closeBase+5,units(-firstPt[1],label),true);
-      chunks.push(buf);
-    }
-    const startRing=extended?1:0;
-    for(let r=startRing;r<cleanRings.length;r++){
-      const ring=cleanRings[r],rb=new Uint8Array(4+16*ring.length),rdv=new DataView(rb.buffer);
-      rdv.setUint32(0,ring.length,true);
-      ring.forEach(([x,y],k)=>{rdv.setFloat64(4+16*k,x/UNIT,true);rdv.setFloat64(4+16*k+8,-y/UNIT,true);});
-      chunks.push(rb);
-    }
-    return wrapTyped(type,R.concatBytes(chunks));
-  }
+  const buildContourRecord=(type,layerByte,owner,netIdx,rings,contourSegs,propsStr,extended,keepout,label)=>R.contourRecord(type,layerByte,rings,contourSegs,propsStr,extended,{net:netIdx,owner,keepout},unitsOf(label));
   function buildGuidRow(codeVal,primIdx,seed){
     const out=new Uint8Array(24),dv=new DataView(out.buffer);
     dv.setUint32(0,codeVal>>>0,true);dv.setUint32(4,primIdx>>>0,true);

@@ -28,7 +28,7 @@ const copperOf = (d, id) => JSON.stringify((d.pcbDrawing?.pours || []).filter(r 
 const vias = d => d.items.filter(i => i.kind === "via");
 const insightsOf = (p, d, defs) => WaffleInsights.analyze(p, d, defs).insights.filter(x => x.check === "pourFailed" || x.id?.startsWith?.("pourFailed"));
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- serial: the core throws for the second pour's stage 1
   {
     const {p, d, defs} = board(), ids = PP.polygons(d).map(q => q.id);
@@ -99,5 +99,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(PP.stale(d, defs, {project: p}), [f.id], how + ": stale");
     console.log("ok - pooled (" + how + "): only that pour fails; previous copper, stale, the others exact");
   }
-})();
-globalThis.__testDone.catch(e => { console.error(e); if (globalThis.process) process.exitCode = 1; });
+});

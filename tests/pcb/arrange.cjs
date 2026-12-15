@@ -138,7 +138,8 @@ function checkInside(d, ids, region, margin) {
 // Wiring: lazy module, menu items, editor command, ECO option, preference.
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");
-assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\], deps: \["WaffleGeometry"\]\}/.test(read("lazy.js")));
+// arrange.js reads WaffleGeometry, which index.html loads eagerly, so the lazy row needs no dependency.
+assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\]\}/.test(read("lazy.js")));
 assert.ok(/on\(\["WaffleArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
 assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"WaffleArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
