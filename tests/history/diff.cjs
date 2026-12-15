@@ -372,4 +372,4 @@ function reimportNoise() {
   assert.equal(D.compare(x, y).summary.suppressed.metadata, 2, "two metadata fields: two");
 }
 
-globalThis.__testDone = (async () => { await api(); kicad(); reimportNoise(); dense(); })();
+require("../support/async-suite.cjs")(async () => { await api(); kicad(); reimportNoise(); dense(); });

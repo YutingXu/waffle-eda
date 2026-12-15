@@ -875,7 +875,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 }
 
 // ---- 14. Regression test: openOverridesDialog smoke check (UI contract) --------
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const mkEl = tag => {
     const node = {
       tagName: tag.toUpperCase(),
@@ -1163,4 +1163,4 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   }
 
   console.log("PASS pick-and-place: pad centroids (bbox/mean/area/origin), rotated & mirrored parts, SMD/THT/mechanical filtering, per-assembler offsets, precedence, variants, provenance, output jobs, panel mirror, ReDoS, dialog & worker");
-})().catch(err => { console.error(err); process.exitCode = 1; });
+});

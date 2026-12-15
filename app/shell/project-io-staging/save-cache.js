@@ -35,6 +35,7 @@
 //   WaffleSaveCache.textOf(object)      -> the compact JSON text held for an object read, else undefined
 //   WaffleSaveCache.diff(a, b)          -> {size, length, hunks: [[at, del, text]], bytes}
 //   WaffleSaveCache.create()            -> an independent instance (tests)
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleSaveCache = (() => {
   const FRONTIER = 4, LINE = 1024, MAX_D = 64, MERGE_GAP = 256, BIG_KEY = 8192;
   const NONASCII = /[^\x00-\x7f]/;
@@ -76,7 +77,7 @@ globalThis.WaffleSaveCache = (() => {
     return n;
   }
   // A small string hash for chunk boundaries (stable for an item across edits: its id).
-  function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
+  const hash = s => WaffleGeometry.fnv1a(s);
 
   function create(env = {}) {
     const G = globalThis;
@@ -103,9 +104,7 @@ globalThis.WaffleSaveCache = (() => {
     // 64-bit digest instead, so the cache does not hold a second copy of it.
     function keyOf(c) {
       if (c.length <= BIG_KEY) return c;
-      let a = 0x811c9dc5, b = 0x9747b28c;
-      for (let i = 0; i < c.length; i++) { const x = c.charCodeAt(i); a = Math.imul(a ^ x, 0x01000193); b = Math.imul(b ^ x, 0x5bd1e995); }
-      return "\u0000" + c.length + ":" + (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
+      return "\u0000" + c.length + ":" + WaffleGeometry.textDigest(c);
     }
     // An entry keeps no canonical text when its compact text is whole and gives it back: a document
     // item's always does (item: the journal restores an item from that text), another node's is

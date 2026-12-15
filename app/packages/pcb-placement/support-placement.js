@@ -103,7 +103,7 @@ globalThis.WaffleSupportPlace = (() => {
     const parts = [], byId = new Map(), nets = new Map();
     for (const it of board.items) {
       if (it.kind !== "part") continue;
-      const def = defs.get(it.def), fp = def?.footprint;
+      const def = defs.get(it.def), fp = Waffle.placedFootprint(defs, it, board);
       if (!fp) continue;
       const s = sch.get(baseLink(it.link)) || null, sdef = s ? defs.get(s.item.def) : (def.symbol ? def : defs.get(def.mirrorOf));
       const names = new Map();

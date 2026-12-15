@@ -4,7 +4,7 @@
 // shows the canvas again; closing the second pane moves its view to the first; × closes it.
 const assert = require("node:assert/strict");
 const {loadDOM} = require("../integration/integration.cjs");
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {parseHTML} = await loadDOM();
   const {window, document} = parseHTML('<html><body><div id="editor-area"><div id="document-tabs"><div class="document-tab" data-tab="sch">S</div><div class="document-tab" data-tab="pcb">B</div></div>' +
     '<div id="canvas-stage"><canvas id="c1"></canvas></div><div id="canvas-stage-2"><canvas id="c2"></canvas></div></div></body></html>');
@@ -71,4 +71,4 @@ const {loadDOM} = require("../integration/integration.cjs");
   tab.querySelector(".view-tab-close").dispatchEvent(new window.Event("click", {bubbles: true}));
   assert.ok(!V.isOpen("rules") && !tab.isConnected && !box.isConnected && closed === 1);
   console.log("doc-views ok");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

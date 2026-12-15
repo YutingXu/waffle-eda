@@ -207,7 +207,7 @@ async function sheetSyncRegression() {
   assert.throws(() => run({action: "arrange", room_id: "Room_2"}), /no components/);
 }
 
-sheetSyncRegression().then(() => console.log("headless edits: ok")).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
+require("../support/async-suite.cjs")(async () => {
+  await sheetSyncRegression();
+  console.log("headless edits: ok");
 });

@@ -233,7 +233,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
   function visitDrills(doc, defs, visit) {
     for (const item of doc.items || []) {
       if (item.kind==="pad" || item.kind==="via") visit(item,null);
-      if (item.kind==="part") for (const pad of defs.get(item.def)?.footprint?.pads || []) visit(pad,item);
+      if (item.kind==="part") for (const pad of Waffle.placedFootprint(defs, item, doc)?.pads || []) visit(pad,item);
     }
   }
   function drillDrawingSize(project, doc) {

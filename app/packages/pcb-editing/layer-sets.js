@@ -41,7 +41,7 @@ globalThis.WaffleLayerSets = (() => {
     const add = k => {if (k && !isCopper.has(k) && !/^(Top|Bottom|Inner \d+)$/.test(k)) other.add(k);};
     for (const i of doc.items) {
       add(i.layer);
-      if (i.kind === "part") {const g = defs?.get?.(i.def)?.footprint; for (const p of [...(g?.shapes || []), ...(g?.pads || [])]) add(p.layer);}
+      if (i.kind === "part") {const g = Waffle.placedFootprint(defs, i, doc); for (const p of [...(g?.shapes || []), ...(g?.pads || [])]) add(p.layer);}
     }
     return {copper, other:[...other]};
   }

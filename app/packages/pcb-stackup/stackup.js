@@ -601,7 +601,7 @@ globalThis.WaffleStackup = (() => {
       else e.pads++;
     };
     for (const item of doc?.items || []) if (item.kind === "via" || item.kind === "pad") hole(item);
-    for (const part of parts(doc)) for (const pad of defs?.get?.(part.def)?.footprint?.pads || []) hole(pad);
+    for (const part of parts(doc)) for (const pad of Waffle.placedFootprint(defs, part, doc)?.pads || []) hole(pad);
     return [...pairs.values()].map(p => ({...p, used:p.vias + p.pads + p.npth > 0}))
       .sort((a, b) => (a.kind !== "through") - (b.kind !== "through") || copperIndex(a.from) - copperIndex(b.from) || copperIndex(a.to) - copperIndex(b.to));
   }
@@ -648,7 +648,7 @@ globalThis.WaffleStackup = (() => {
       for (const bd of globalThis.Waffle.backdrillsOf(o)) entry(bd.side, bd.toLayer, bd).vias++;
     };
     for (const item of doc?.items || []) scanBd(item);
-    for (const part of parts(doc)) for (const pad of defs?.get?.(part.def)?.footprint?.pads || []) scanBd(pad);
+    for (const part of parts(doc)) for (const pad of Waffle.placedFootprint(defs, part, doc)?.pads || []) scanBd(pad);
     return [...pairs.values()].map(p => ({...p, used:p.vias > 0}))
       .sort((a, b) => (a.side === "bottom" ? 1 : 0) - (b.side === "bottom" ? 1 : 0) || copperIndex(a.toLayer) - copperIndex(b.toLayer));
   }
@@ -699,7 +699,7 @@ globalThis.WaffleStackup = (() => {
       else u.other++;
     }
     for (const part of parts(doc)) {
-      const g = defs?.get?.(part.def)?.footprint;
+      const g = Waffle.placedFootprint(defs, part, doc);
       for (const o of [...(g?.pads || []), ...(g?.shapes || [])]) if (refers(o, key)) {u.total++; u.footprints++;}
     }
     for (const r of doc?.pcbDrawing?.pours || []) if (r.layer === key) {u.total++; u.pours++;}

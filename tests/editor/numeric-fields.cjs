@@ -223,4 +223,4 @@ async function main() {
   }
   console.log("PASS numeric fields: mixed units, SI grid, dimension errors, full precision, domain limits, local geometry, identity and tolerance.");
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

@@ -76,7 +76,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 const until = async test => { for (let i = 0; i < 100 && !test(); i++) await tick(); return test(); };
 const edit = fn => { fn(project); for (const f of listeners.get("change") || []) f(); Live.flush(); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // Join through an invitation naming HOST, and adopt its snapshot.
   const hostReplica = C.create({replica: HOST, project: JSON.parse(JSON.stringify(base))});
   const malReplica = C.create({replica: MAL, project: JSON.parse(JSON.stringify(base))});
@@ -503,5 +503,4 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.ok(!sent.some(message => message.kind === "ops"));
   Live.leave(true); store.reset(); host.derive = originalDerive;
   console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks)");
-  process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}, {exit: true});

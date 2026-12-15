@@ -215,4 +215,6 @@ async function test() {
   assert.equal(E.summary(plan.report).lost.find(row=>row.label==='[Parts view]').detail,'[Native definition omitted]');
   assert.equal((await E.exportImported({session:altered,project:p,choice:'export'})).reason,'[Choose source again]');
 }
-test().finally(()=>{C.cancel();cleanup();}).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(async()=>{
+  try{await test();}finally{C.cancel();cleanup();}
+});

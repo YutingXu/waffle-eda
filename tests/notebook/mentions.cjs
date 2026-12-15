@@ -279,7 +279,7 @@ function makeProject() {
 
 // 7. Cold-start savedView/slide mention jump loads real WaffleLinksDesktop on demand and calls reveal(),
 //    falling back to camera restore when butter.savedViews is disabled.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const { project, schMain } = makeProject();
   const prevPrefs = globalThis.WafflePrefs, prevLazy = globalThis.WaffleLazy, prevDesktop = globalThis.WaffleLinksDesktop, prevButterEditor = globalThis.WaffleButterEditor;
   const applied = [], needed = [], selectedDocs = [], cameras = [];
@@ -333,4 +333,4 @@ function makeProject() {
     if (prevButterEditor === undefined) delete globalThis.WaffleButterEditor; else globalThis.WaffleButterEditor = prevButterEditor;
   }
   console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation, cold-start reveal");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});
