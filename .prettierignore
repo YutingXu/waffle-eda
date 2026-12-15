@@ -1,0 +1,18 @@
+# Prettier formats only JavaScript (.js, .cjs, .mjs) in the folders below (scripts/format.sh).
+/*
+!/app/
+!/extensions/
+!/tests/
+!/mcp/
+!/scripts/
+!/native/
+*.*
+!*.js
+!*.cjs
+!*.mjs
+# Vendored and minified files keep their upstream bytes; test fixtures are data.
+/app/packages/datasheets/pdfjs/
+vendor/
+*.min.js
+*.min.mjs
+/tests/fixtures/

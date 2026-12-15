@@ -1,0 +1,8 @@
+{
+  "printWidth": 120,
+  "trailingComma": "none",
+  "arrowParens": "avoid",
+  "bracketSpacing": false,
+  "quoteProps": "preserve",
+  "objectWrap": "collapse"
+}

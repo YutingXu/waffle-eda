@@ -1,0 +1,2 @@
+# Paths whose JavaScript is formatted and checked by scripts/format.sh --check (one per line).
+# Empty until the whole-tree reformat commit adds "." (all of .prettierignore's scope).
