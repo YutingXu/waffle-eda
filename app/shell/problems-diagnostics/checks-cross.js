@@ -54,7 +54,8 @@ globalThis.WaffleChecksCross = (() => {
   // A board's comparison is reused while the sheets, library and board comparison inputs hold: the
   // synchronous checks keep the plan, the live client the worker's findings. Only the presence of
   // copper on a net affects whether a change is reported, so routing on existing nets compares nothing.
-  const plans = new WeakMap(), PLAN = {scope: "*", direction: "pcb", layout: false};
+  // No scope: each board is compared with the sheets it implements (Waffle.boardScope).
+  const plans = new WeakMap(), PLAN = {direction: "pcb", layout: false};
   function stampOf(p, b) {
     const U = G.WaffleUndoStore, parts = [], copper = new Set();
     let stamp = "";
