@@ -11,7 +11,7 @@ const P = WafflePolygonPour, L = WafflePCBPours;
 const text = fs.readFileSync(path.join(__dirname, "../fixtures/altium/planes-qfn/PlanesQfn.PcbDoc"), "utf8");
 const read = WafflePCB.read("PlanesQfn.PcbDoc", null, text), board = read.documents[0];
 const area = xy => { let a = 0; for (let i = 0; i < xy.length; i += 2) { const j = (i + 2) % xy.length; a += xy[i] * xy[j + 1] - xy[j] * xy[i + 1]; } return Math.abs(a) / 2; };
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(board.stackup.layers.filter(l => /Signal|Plane/.test(l.type)).map(l => l.type), ["Signal", "Signal", "Plane", "Signal"]);
   const plane = board.items.find(i => i.powerPlane), pour = board.items.find(i => i.kind === "polygon" && i.layer === "Inner 1");
   assert.equal(plane.layer, "Inner 2"); assert.ok(pour);
@@ -51,4 +51,4 @@ const area = xy => { let a = 0; for (let i = 0; i < xy.length; i += 2) { const j
     assert.ok(after.every((r, i) => r.every((x, j) => x.every((v, k) => Math.abs(v - before[i][j][k]) < 1e-4))), "the pullback is not applied twice");
   }
   console.log("PASS 4-layer Altium board: inner pour and split plane, rounded QFN pads, inner copper whole at every display level");
-})().catch(e => { console.error(e); process.exit(1); });
+});

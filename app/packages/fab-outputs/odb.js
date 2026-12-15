@@ -196,61 +196,32 @@ globalThis.WaffleODB = (() => {
     }
     if (!drew && first) t.add("P "+pos(first)+" "+aperture+" "+polarity+" "+tool+" 0"+attributes);
   }
-  function encodedArc(t,a,start,end,center,aperture,attributes="",polarity="P") {
-    t.add("A "+pos(start)+" "+pos(end)+" "+pos(center)+" "+aperture+" "+polarity+" 0 "+direction(a)+attributes);
-  }
-  function arcBetween(t,arc,start,end,center,aperture,xy,attributes,polarity) {
-    const A=G.Waffle;
-    const sweep=A.arcSweep(arc);
-    if (same(start,end) && Math.abs(sweep)<360) {
-      const mid=xy.raw(A.arcPoint(arc,arc.start+sweep/2));
-      encodedArc(t,arc,start,mid,center,aperture,attributes,polarity);
-      encodedArc(t,arc,mid,end,center,aperture,attributes,polarity);
-    } else encodedArc(t,arc,start,end,center,aperture,attributes,polarity);
+  // A stroked contour (WaffleFabOutputs.contourPlan) as L and A records.
+  function strokeContour(t,segments,xy,aperture,attributes="",polarity="P") {
+    const plan=G.WaffleFabOutputs.contourPlan(segments,xy.raw);
+    if (!plan) return;
+    let prev=plan.first;
+    for (const op of plan.ops) {
+      if (op.kind==="arc") t.add("A "+pos(op.p)+" "+pos(op.q)+" "+pos(op.c)+" "+aperture+" "+polarity+" 0 "+direction(op)+attributes);
+      else t.add("L "+pos(prev)+" "+pos(op.q)+" "+aperture+" "+polarity+" 0"+attributes);
+      prev=op.q;
+    }
   }
   function arcStroke(t,arc,points,width,xy,polarity) {
     const A=G.Waffle;
-    const start=xy.raw(A.arcPoint(arc,arc.start)), end=xy.raw(A.arcPoint(arc,arc.end)), center=xy.raw(arc.c);
-    if (same(start,center) || same(start,end) && Math.abs(A.arcSweep(arc))<180) {stroke(points,width,t,xy,0,"",polarity);return;}
-    arcBetween(t,arc,start,end,center,t.symbol("r"+xy.aperture(width)),xy,"",polarity);
+    if (!G.WaffleFabOutputs.arcFits(xy.raw(A.arcPoint(arc,arc.start)),xy.raw(A.arcPoint(arc,arc.end)),xy.raw(arc.c),A.arcSweep(arc))) {stroke(points,width,t,xy,0,"",polarity);return;}
+    strokeContour(t,[{...arc,kind:"arc"}],xy,t.symbol("r"+xy.aperture(width)),"",polarity);
   }
   function profileStroke(t,rings,width,xy) {
-    const S=G.WaffleBoardShape, aperture=t.symbol("r"+xy.aperture(width));
+    const aperture=t.symbol("r"+xy.aperture(width));
     const drill=t.attr(".drill"), chain=t.attr(".rout_chain");
-    for (const [i,ring] of rings.entries()) {
-      if (!ring.length) continue;
-      const attributes=";"+drill+"=1,"+chain+"="+(i+1);
-      let start=xy.raw(S.head(ring[0]));
-      for (const segment of ring) {
-        const end=xy.raw(S.tail(segment)), center=segment.kind==="arc" ? xy.raw(segment.c) : null;
-        // A contour joint is the preceding plotted endpoint, including tiny source stitch lines.
-        if (center && !same(start,center) && (!same(start,end)||Math.abs(G.Waffle.arcSweep(segment))>=180))
-          arcBetween(t,segment,start,end,center,aperture,xy,attributes);
-        else if (!same(start,end)) t.add("L "+pos(start)+" "+pos(end)+" "+aperture+" P 0"+attributes);
-        start=end;
-      }
-    }
+    for (const [i,ring] of rings.entries()) strokeContour(t,ring,xy,aperture,";"+drill+"=1,"+chain+"="+(i+1));
   }
+  // A surface contour (WaffleFabOutputs.contourPlan, closed) as OB/OS/OC/OE records.
   function contour(segments,map,type="I") {
-    if (!segments.length) return [];
-    const S=G.WaffleBoardShape, first=map(S.head(segments[0]));
-    const rows=["OB "+pos(first)+" "+type];
-    let prev=first;
-    for (const segment of segments) {
-      const end=map(S.tail(segment));
-      if (segment.kind==="arc") {
-        const center=map(segment.c);
-        if (!same(center,prev) && (!same(prev,end)||Math.abs(G.Waffle.arcSweep(segment))>=180)) {
-          const draw = p => rows.push("OC "+pos(p)+" "+pos(center)+" "+direction(segment));
-          if (same(prev,end) && Math.abs(G.Waffle.arcSweep(segment))<360)
-            draw(map(G.Waffle.arcPoint(segment,segment.start+G.Waffle.arcSweep(segment)/2)));
-          draw(end);
-        } else if (!same(prev,end)) rows.push("OS "+pos(end));
-      } else if (!same(prev,end)) rows.push("OS "+pos(end));
-      prev=end;
-    }
-    if (!same(prev,first)) rows.push("OS "+pos(first));
-    return rows.length>1 ? [...rows,"OE"] : [];
+    const plan=G.WaffleFabOutputs.contourPlan(segments,map,{close:true});
+    if (!plan?.ops.length) return [];
+    return ["OB "+pos(plan.first)+" "+type,...plan.ops.map(op => op.kind==="arc" ? "OC "+pos(op.q)+" "+pos(op.c)+" "+direction(op) : "OS "+pos(op.q)),"OE"];
   }
   function inspectProfileRings(profile,xy) {
     const S=G.WaffleBoardShape, {orient}=G.WaffleGeometry;
@@ -511,7 +482,7 @@ globalThis.WaffleODB = (() => {
       else stroke(f.points,f.width,t,xy,0,"",polarity);
     } else if (f.t==="circle") {
       const at=xy.raw([f.c[0]+f.r,f.c[1]]);
-      encodedArc(t,{ccw:true},at,at,xy.raw(f.c),t.symbol("r"+xy.aperture(f.width)),"",polarity);
+      t.add("A "+pos(at)+" "+pos(at)+" "+pos(xy.raw(f.c))+" "+t.symbol("r"+xy.aperture(f.width))+" "+polarity+" 0 "+direction({ccw:true}));
     } else if (f.t==="region") plotRegion(t,f,xy,polarity);
     else if (f.t==="pour") {
       G.WafflePCBPours.contourSegments(f, f.rings).forEach((ring,i)=>{

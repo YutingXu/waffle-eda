@@ -677,5 +677,4 @@ const done=(async()=>{
   assert.deepEqual(X.workers,[]);
   console.log("extensions tests passed");
 })();
-// Runners that understand it (tests/jsc-shim.js with the proposed patch) wait for this promise.
-globalThis.__testDone=done.catch(e=>{console.error(e);X.shutdown();if(globalThis.process)process.exitCode=1;throw e;});
+require("../support/async-suite.cjs")(()=>done.catch(e=>{X.shutdown();throw e;}));

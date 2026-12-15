@@ -800,11 +800,10 @@ const cases = [
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   [rejectedResult], [drcCopperDelta]
 ];
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);
   if (withSolvers) {
     assert.ok(solversStarted >= 2, "the refill worker started its solve workers: " + solversStarted);
     console.log("solve workers: " + solversStarted + " started");
   }
-})().finally(() => P.live.reset());
-if (require.main === module) globalThis.__testDone.catch(e => {console.error(e);process.exitCode=1;});
+})().finally(() => P.live.reset()));

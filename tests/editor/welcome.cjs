@@ -145,4 +145,4 @@ const run = async () => {
   W.choose("fab", ""); assert.equal(P.get("start.fabPreset"), undefined, "Generic removes the preference");
   console.log("SHIM-OK welcome");
 };
-run().catch(e => console.log("SHIM-FAIL " + e.message + "\n" + e.stack));
+require("../support/async-suite.cjs")(run);

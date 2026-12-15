@@ -540,4 +540,4 @@ function ruleParity() {
     assert.equal(partial.coverage,"scope-only");
   } finally { globalThis.WaffleZClearance = have; }
 }
-main().catch(error => {console.error(error);process.exitCode = 1;});
+require("../support/async-suite.cjs")(main);

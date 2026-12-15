@@ -1015,8 +1015,4 @@ async function main() {
   }
   console.log("adaptive-consumers: " + passed + " tests passed");
 }
-globalThis.__testDone = main();
-globalThis.__testDone.catch(err => {
-  console.error(err);
-  if (typeof process !== "undefined") process.exitCode = 1;
-});
+require("../support/async-suite.cjs")(main);

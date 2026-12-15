@@ -932,6 +932,5 @@ async function run(cases = Object.keys(CASES)) {
 module.exports = run;
 if (require.main === module) {
   const selected = process.argv.slice(2);
-  globalThis.__testDone = run(selected.length ? selected : undefined);
-  if (process.versions?.node) globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+  require("../support/async-suite.cjs")(() => run(selected.length ? selected : undefined));
 }

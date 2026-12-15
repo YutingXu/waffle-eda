@@ -111,8 +111,8 @@ globalThis.WaffleSchAuthor = (() => {
     return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
   }
   const wireEdit = () => globalThis.WaffleWireEdit;
-  function junctions(doc, wire) {
-    return wireEdit()?.autoJunctions?.(doc, wire, {force: true}).map(j => j.id) || [];
+  function junctions(p, doc, wire) {
+    return wireEdit()?.autoJunctions?.(doc, wire, {force: true, defs: defsOf(p)}).map(j => j.id) || [];
   }
   function connectionPoints(p, doc) {
     const defs = defsOf(p), out = [];
@@ -180,7 +180,7 @@ globalThis.WaffleSchAuthor = (() => {
     const net = typeof a.net === "string" ? a.net.trim() : "";
     if (net) wire.net = net;
     doc.items.push(wire);
-    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
+    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(p, doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
   }
   const placeAt = (p, doc, a) => a.at ? pinAt(p, doc, a.at.designator, a.at.pin).at : num(a.x) && num(a.y) ? snapPt(doc, a.x, a.y, a.snap) : fail("Give the position as x and y in mm, or at: {designator, pin}.");
   function addNetLabel(p, a) {
@@ -200,13 +200,10 @@ globalThis.WaffleSchAuthor = (() => {
   function addPowerPort(p, a) {
     const doc = documentOf(p, a.sheet, "schematic"), net = String(a.net ?? "").trim();
     if (!net) fail("Name the power net, e.g. GND or +3V3.");
-    const style = a.style || (/^(0V|GND|VSS|AGND|DGND|PGND)/i.test(net) ? "gnd" : "bar");
-    if (!POWER_STYLES.includes(style)) fail("Power port style is one of " + POWER_STYLES.join(", ") + ".");
-    const at = placeAt(p, doc, a), opts = {text: net, style, ...(a.direction != null ? {direction: a.direction} : {})};
-    const item = globalThis.WaffleSchObjects ? WaffleSchObjects.make("power", at, opts) :
-      {id: A.id(), kind: "power", x: at[0], y: at[1], text: net, style, direction: a.direction ?? (["gnd", "signal", "earth"].includes(style) ? 3 : 1), showName: true};
+    if (a.style != null && !POWER_STYLES.includes(a.style)) fail("Power port style is one of " + POWER_STYLES.join(", ") + ".");
+    const at = placeAt(p, doc, a), item = WaffleSchObjects.make("power", at, {text: net, style: a.style, direction: a.direction});
     doc.items.push(item);
-    return {id: item.id, document_id: doc.id, net, style, at: at.map(round)};
+    return {id: item.id, document_id: doc.id, net, style: item.style, at: at.map(round)};
   }
 
   // ------------------------------------------------------------------ board
@@ -317,14 +314,8 @@ globalThis.WaffleSchAuthor = (() => {
     if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
     return {shape: r.shape, corners: out};
   }
-  function findPart(doc, ref) {
-    const list = doc.items.filter(i => i.kind === "part" && (i.id === ref || up(i.ref) === up(ref)));
-    if (!list.length) fail("No component " + ref + " is on " + doc.name + ".");
-    if (list.length > 1) fail("Several components on " + doc.name + " are called " + ref + ". Use the ID.");
-    return list[0];
-  }
   function moveComponent(p, a) {
-    const doc = documentOf(p, a.board, "pcb"), part = findPart(doc, a.component ?? fail("Name the component (designator or ID)."));
+    const doc = documentOf(p, a.board, "pcb"), part = A.findPart(doc, a.component ?? fail("Name the component (designator or ID)."));
     if (part.locked) fail(part.ref + " is locked.");
     const x = num(a.x) ? a.x : part.x + (num(a.dx) ? a.dx : 0), y = num(a.y) ? a.y : part.y + (num(a.dy) ? a.dy : 0);
     if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");

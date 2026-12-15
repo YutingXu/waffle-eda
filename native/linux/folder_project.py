@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import stat
 import struct
+import sys
 import tempfile
 import unicodedata
 import uuid
@@ -676,6 +677,26 @@ def create_selected(path):
         os.close(fd)
 
 
+def open_selected(path):
+    """The project chosen in the Open dialog, with any committed save finished first, as macOS and Windows
+    do. A save that cannot finish stays in its journal and reaches the page as the selection's status, so
+    the page can offer conflict review before it reads."""
+    root = RootFolder.selected(path)
+    try:
+        root.recover()
+    except (OSError, ValueError):
+        if root._active() is None:
+            root.close()
+            raise
+    return root
+
+
+def chosen(path, creating):
+    """The project folder the user chose in chooseProjectFolder's dialog. Creating makes that folder and names the
+    manifest after it: the page's suggested name only fills the dialog, so it is not a parameter."""
+    return create_selected(path) if creating else open_selected(path)
+
+
 def read_stream(fd, limit, collect=False):
     sha = hashlib.sha256()
     count = 0
@@ -702,15 +723,20 @@ def write_all(fd, data):
         rest = rest[size:]
 
 
+# renameat2(RENAME_NOREPLACE). macOS's renameatx_np(RENAME_EXCL) is the same call, so the conformance
+# drivers (native/tests/host-conformance) run this backend on a Mac too.
+EXCLUSIVE_RENAME = ("renameatx_np", 4) if sys.platform == "darwin" else ("renameat2", 1)
+
+
 def rename_new(src_fd, src, dst_fd, dst):
-    """Linux atomic creation without replacing an occupied name."""
+    """Atomic creation without replacing an occupied name."""
     lib = ctypes.CDLL(None, use_errno=True)
-    call = getattr(lib, "renameat2", None)
+    call = getattr(lib, EXCLUSIVE_RENAME[0], None)
     if call is None:
         raise FolderError("This volume cannot install files exclusively. Choose a local folder.")
     call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     call.restype = ctypes.c_int
-    if call(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), 1) != 0:  # RENAME_NOREPLACE
+    if call(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), EXCLUSIVE_RENAME[1]) != 0:
         error = ctypes.get_errno()
         if error in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.EXDEV):
             raise FolderError("This volume cannot install files exclusively. Choose a local folder.")
@@ -2399,6 +2425,17 @@ class RootFolder:
     @property
     def draft_scope(self):
         return hashlib.sha256(("%d/%d" % self.root_id).encode()).hexdigest()
+
+    def selection(self, grant):
+        """The page's selection for this granted folder. A recovery that has not settled travels as status."""
+        selected = {"grant": grant, "manifest": self.manifest, "name": self.directory.name, "draftScope": self.draft_scope}
+        try:
+            status = self.status()
+            if status["state"] != "settled":
+                selected["status"] = status
+        except (OSError, ValueError) as error:
+            selected["status"] = {"state": "recoveryPending", "paths": [], "error": str(error)}
+        return selected
 
     def draft_asset(self, request, profile, restore=False):
         """A receipt permits only the same private original, root and owner after restart."""

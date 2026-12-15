@@ -78,7 +78,7 @@ console.log("PASS retained source pours, real cutout and route, cold/warm edits 
 
 // A dense board drawn before the sliced connectivity pass (connectivity-live.js) has loaded: the view
 // asks for it and stages no pass that reads the whole board in one task, then draws again once it is here.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const big = Waffle.sheet("pcb","Dense board");
   big.items = Array.from({length:6100},(_,i)=>({id:"v"+i,kind:"via",x:i%100,y:Math.floor(i/100),diameter:0.4,drill:0.2,layer:"Multi",net:"N"+(i%40)}));
   const staged = [], needs = [];
@@ -100,5 +100,5 @@ console.log("PASS retained source pours, real cutout and route, cold/warm edits 
   assert.ok(repaints>0,"the view draws again once the sliced pass is here");
   live.onRepaint(null);
   console.log("PASS a dense board waits for the sliced connectivity pass instead of reading the whole board in one task");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});
 

@@ -43,7 +43,7 @@ function post(task, transfer = []) {
 }
 const rings = r => JSON.stringify(r.islands.map(i => [Array.from(i.ring), Array.from(i.tags), i.links, i.holes.map(h => [Array.from(h.ring), Array.from(h.tags)])]));
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   if (ctx.WaffleEngine.ready) await ctx.WaffleEngine.ready;
   const {d, defs} = makeWaffleBenchmarkBoard(160), p = A.project("P");
   p.documents = [d]; p.library = [...defs.values()];
@@ -80,5 +80,4 @@ const rings = r => JSON.stringify(r.islands.map(i => [Array.from(i.ring), Array.
   assert.ok(step.value, "the partitioned solve finished");
   assert.equal(rings(step.value), expected, "the worker's partitioned solve equals the main thread's");
   console.log("pour-worker-source: ok (" + vertices + " vertices, " + planned.value.length + " batches)");
-  process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}, {exit: true});

@@ -9,7 +9,7 @@ function loadScript(ctx, rel) {
   vm.runInContext(fs.readFileSync(full, "utf8"), ctx, {filename: full});
 }
 
-const done = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const ctx = vm.createContext({
     console,
     AbortController,
@@ -127,6 +127,4 @@ const done = (async () => {
   assert.equal(PH.clampRatio(NaN), 0.5);
 
   console.log("PASS workspace: multi-project registry, scope rotation, native-close queue, cache isolation, and pane helpers");
-})();
-globalThis.__testDone = done;
-done.catch(err => { console.error(err); if (typeof process !== "undefined") process.exitCode = 1; });
+});

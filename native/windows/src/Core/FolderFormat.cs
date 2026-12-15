@@ -39,16 +39,24 @@ namespace Waffle.Windows
             Utf8.GetByteCount(s);
             return s;
         }
+        // Names the refused path, shortened to a readable length on a whole character.
+        internal static HostError InvalidPath(string path)
+        {
+            if (path != null && path.Length > 160) path = path.Substring(0, char.IsHighSurrogate(path[156]) ? 156 : 157) + "…";
+            return new HostError("Invalid folder project path: " + path + ".");
+        }
         internal static string PathName(string path)
         {
-            if (string.IsNullOrEmpty(path) || path.Length > 4096 || !path.IsNormalized(NormalizationForm.FormC)) throw Invalid("path");
+            // 4,096 UTF-8 bytes and 64 components, as on macOS and Linux, so a project saved here opens there.
+            if (string.IsNullOrEmpty(path) || Utf8.GetByteCount(path) > 4096 || !path.IsNormalized(NormalizationForm.FormC)) throw InvalidPath(path);
             string[] parts = path.Split('/');
+            if (parts.Length > 64) throw InvalidPath(path);
             for (int i = 0; i < parts.Length; i++)
             {
                 string part = parts[i];
                 if (part.Length == 0 || Utf8.GetByteCount(part) > 255 || part.EndsWith(".", StringComparison.Ordinal) ||
                     part.EndsWith(" ", StringComparison.Ordinal) || part.Any(c => char.IsControl(c) || "<>:\"\\|?*".IndexOf(c) >= 0) ||
-                    Device.IsMatch(part.Split('.')[0].TrimEnd(' '))) throw Invalid("path");
+                    Device.IsMatch(part.Split('.')[0].TrimEnd(' '))) throw InvalidPath(path);
                 if (i < parts.Length - 1 && DocumentFileSuffixes.Any(s => part.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
                     throw Invalid("document filename used as a directory");
             }

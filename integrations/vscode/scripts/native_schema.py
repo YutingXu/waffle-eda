@@ -357,7 +357,7 @@ def item_shapes():
                         }, ["sourceLayer"])}, ["points"]),
         "label": with_fields(position, label, ["text"]),
         "netlabel": with_fields(position, {**label, "scope": STRING, **letter}, ["text"]),
-        "junction": with_fields(position, {"net": TEXT}),
+        "junction": with_fields(position, {"net": TEXT, "auto": BOOL}),
         "via": with_fields(position, {"diameter": PNM, "drill": NNM, "net": TEXT,
                                       "startLayer": STRING, "endLayer": STRING, "layers": seq(STRING),
                                       "fabTestpoint": nullable(choices("Top", "Bottom", "Both"))}, ["diameter"]),

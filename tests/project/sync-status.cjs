@@ -64,7 +64,7 @@ try {
     on: (event, fn) => hostListeners.set(event, fn), onEdit: fn => hostListeners.set("edit", fn), addRenderer() {}});
 } finally { globalThis.setTimeout = timer; delete globalThis.document; }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.equal(readConnect(), "SIGNAL");
   const before = await S.refresh();
   assert.equal(before.count, fullPlan().length);
@@ -282,4 +282,4 @@ globalThis.__testDone = (async () => {
     globalThis.WaffleECO = engine;
   }
   console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

@@ -424,7 +424,7 @@ async function oneReading() {
   }
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const pcb = I.checks("pcb");
   const steps = quick ? 40 : 120, light = pcb.filter(c => !c.heavy).map(c => c.id), every = pcb.map(c => c.id);
   await test("small board: every reader equals a fresh one after each random edit", async () => {
@@ -447,4 +447,4 @@ async function oneReading() {
   await test("Design Insights keeps the document's order across edits", documentOrder);
   await test("a key found twice is listed once", keyFoundTwice);
   console.log(passed + " change summary reader tests passed");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

@@ -607,7 +607,7 @@ globalThis.WafflePCBDraw = (() => {
     } else if (i.kind === "pad") {
       out.push(...padFeatures(i, null, doc, defs));
     } else if (i.kind === "part") {
-      const fp = defs?.get?.(i.def)?.footprint;
+      const fp = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint;   // the footprint the part draws
       for (const p of fp?.pads || []) for (const f of padFeatures(p, i, doc, defs)) {
         out.push({...f, restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
@@ -620,6 +620,15 @@ globalThis.WafflePCBDraw = (() => {
       else out.push({pts: [[i.x, i.y]], r: (i.size || 1) / 2, layers: [i.layer]});
     }
     return out;
+  }
+  /**
+   * The keep-out kinds (Waffle.keepoutBits) a placed part's footprint holds on any of `layers` (every
+   * layer when omitted): its pads, vias and copper shapes, as keepoutViolations checks them.
+   */
+  function partKeepoutKinds(part, defs, doc, layers) {
+    const kinds = new Set();
+    for (const f of itemFeatures(part, defs, doc)) if (!f.drillOnly && (!layers || layersMeet(f.layers, layers))) kinds.add(f.restriction);
+    return kinds;
   }
   /** Measure Primitives: edge-to-edge clearance between two items. {d, pa, pb, overlap}. */
   function measure(doc, defs, a, b) {
@@ -655,7 +664,7 @@ globalThis.WafflePCBDraw = (() => {
     const keeps = doc.items.filter(i => isKeepout(i) && Array.isArray(i.points)).map(k => ({k, f: itemFeatures(k, defs)[0]})).filter(x => x.f);
     const byFootprint = new Map();
     for (const part of doc.items) if (part.kind === "part") {
-      const fp = defs?.get?.(part.def)?.footprint;
+      const fp = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part)?.footprint;
       if (!fp) continue;
       if (!byFootprint.has(fp)) byFootprint.set(fp, (fp.shapes || []).filter(s => isKeepout(s) && s.points?.length));
       const shapes = byFootprint.get(fp);
@@ -1093,7 +1102,7 @@ globalThis.WafflePCBDraw = (() => {
     const q = worldOf(e), layer = regionLayer(), defs = H.defs();
     if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
-    const pads = parent ? defs.get(it.def)?.footprint?.pads || [] : [it];
+    const pads = parent ? globalThis.WafflePCBAppearance.readDefinition(defs, it.def, H.doc(), it)?.footprint?.pads || [] : [it];
     for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
       if (!f.drillOnly && layersMeet(f.layers, [layer]) && featureGap(f, {pts:[q], r:0}).d <= 0) return parent?.pinNets?.[p.number] ?? p.net ?? "";
     }
@@ -2483,7 +2492,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, keepoutViolations, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
+    isKeepout, keepoutLayers, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,

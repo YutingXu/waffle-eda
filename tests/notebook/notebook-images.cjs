@@ -62,4 +62,4 @@ async function pinnedSession(){
   assert.deepEqual(released,requested);
   console.log("Folder ownership and release verified across a mid-export project switch.");
 }
-pinnedSession().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(pinnedSession);

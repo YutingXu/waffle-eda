@@ -61,4 +61,4 @@ async function run(){
   action("undo");assert.deepEqual((await save()).documents[0].items[1],legacy);
   console.log("PASS marquee / shift selection, group drag, undo, duplicate, cut and paste identities, and a 3–4–5 board measurement with no project edits.");
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

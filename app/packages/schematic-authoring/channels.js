@@ -2813,10 +2813,16 @@ globalThis.WaffleSchChannels = (() => {
     }
     return owner.size ? items.map(i => owner.get(i.id)).filter(Boolean) : [];
   }
-  // Whether Repeat as channels on these objects manages an existing channel group, so its menu entry and
-  // Properties button can say "Manage channel group…".
+  // The owner entry of the one channel group all these owners belong to, else null (none, or several groups).
+  const soleOwner = owners => owners.length && owners.every(o => o.group === owners[0].group) ? owners[0] : null;
+  // Whether Repeat as channels on these objects manages an existing channel group (opens its card), so its
+  // menu entry and Properties button can say "Manage channel group…".
   function managesGroup(doc, defs, ids) {
-    return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && ownersOf(doc, collectSelection(doc, defs, ids).items).length > 0;
+    return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && !!soleOwner(ownersOf(doc, collectSelection(doc, defs, ids).items));
+  }
+  // The menu label of Repeat as channels on these objects: the Edit menu here and the canvas menu (context-menu.js).
+  function repeatLabel(doc, defs, ids, {frame = false} = {}) {
+    return managesGroup(doc, defs, ids) ? "Manage Channel Group…" : frame ? "Repeat Frame as Channels…" : "Repeat as Channels…";
   }
 
   // A longer prefix would crowd the channel labels on the canvas.
@@ -2958,14 +2964,13 @@ globalThis.WaffleSchChannels = (() => {
       return;
     }
     // A selection inside one channel group opens that group's card instead.
-    const owners = ownersOf(doc, initialCollect.items);
+    const owners = ownersOf(doc, initialCollect.items), owner = soleOwner(owners);
+    if (owner) {
+      openGroupPopover(owner.group.id, owner.channel.id);
+      return;
+    }
     if (owners.length) {
-      const distinctGroups = new Set(owners.map(o => o.group.id));
-      if (distinctGroups.size === 1) {
-        openGroupPopover(owners[0].group.id, owners[0].channel.id);
-      } else {
-        HOST.info("Selection overlaps an existing channel group. Click its channel pill to manage or unlink it.");
-      }
+      HOST.info("Selection overlaps an existing channel group. Click its channel pill to manage or unlink it.");
       return;
     }
     const autoAttach = initialCollect.attachedIds.length > 0 && !initialCollect.items.some(i => i.kind === "wire");
@@ -3259,15 +3264,27 @@ globalThis.WaffleSchChannels = (() => {
       }
       if (groupPopover?.groupId) openGroupPopover(groupPopover.groupId, groupPopover.channelId);
     };
-    const offDoc = host.on?.("document", () => onDocChange());
-    const offChg = host.on?.("change", onChange);
+    // The Edit menu entry says what it does to the selection, as the canvas menu and Properties do.
+    let labelQueued = false;
+    const syncMenuLabel = () => {
+      if (labelQueued) return;
+      labelQueued = true;
+      queueMicrotask(() => {
+        labelQueued = false;
+        G.WaffleNavCommon?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
+      });
+    };
+    const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
+    const offChg = host.on?.("change", info => { onChange(info); syncMenuLabel(); });
     // A replace of the same project (a workspace window's refresh after every edit, a History branch switch, Save
     // As reopening its folder) keeps them, as it keeps Lasso, Annotate and the tool surfaces (#381): the editor's
     // reset after it calls cancel(replaced) once that project is current (a branch switch announces its replace
     // before), and they follow it there.
-    const offRep = host.on?.("replace", replaced => { if (!replaced?.sameProject) { groupBaselines.clear(); onDocChange(); } });
+    const offRep = host.on?.("replace", replaced => { if (!replaced?.sameProject) { groupBaselines.clear(); onDocChange(); } syncMenuLabel(); });
     followReplace = replaced => { groupBaselines.clear(); onDocChange(replaced); };
+    host.on?.("selection", syncMenuLabel);
     onDocChange();
+    syncMenuLabel();
 
     if (typeof window !== "undefined") {
       const pillAt = (pane, e) => {
@@ -3452,6 +3469,7 @@ globalThis.WaffleSchChannels = (() => {
     hiddenIds,
     openGroupPopover,
     managesGroup,
+    repeatLabel,
     guardDelete,
     inspectItem,
     open: openDialog,

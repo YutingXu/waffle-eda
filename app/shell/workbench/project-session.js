@@ -9,6 +9,16 @@ globalThis.WaffleProjectSession = (() => {
   const G = globalThis;
   let seq = 0;
 
+  // The name a new project has until the user names it (the starter, New Project, Close Project), in the
+  // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
+  // English default or the active language's.
+  const t = G.WaffleI18n?.define?.({"project.untitled": "Untitled"}) || (() => "Untitled");
+  const untitledName = () => t("project.untitled");
+  function untitled(name) {
+    const text = String(name ?? "").trim();
+    return !text || text === "Untitled" || text === untitledName();
+  }
+
   // Abortable lifetime scope: register disposers or observe AbortSignal;
   // dispose() is idempotent and isolates disposer errors so cleanup always completes.
   function createScope() {
@@ -106,7 +116,7 @@ globalThis.WaffleProjectSession = (() => {
       tabState: o.tabState || {split: null},
       scope: createScope(),
       disposed: false,
-      get name() { return this.project?.name || "Untitled"; },
+      get name() { return this.project?.name || untitledName(); },
       get folder() { return this.fileSession?.folder || null; },
       get imported() { return this.fileSession?.imported || null; },
       isNativeFolder() { return isNativeFolderSession(this.fileSession); },
@@ -172,5 +182,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession});
+  return Object.freeze({create, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
 })();

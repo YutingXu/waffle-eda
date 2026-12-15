@@ -221,4 +221,4 @@ async function main() {
   console.log("part-choices: ok");
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+require("../support/async-suite.cjs")(main);

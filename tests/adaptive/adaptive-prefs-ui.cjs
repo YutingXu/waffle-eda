@@ -780,8 +780,4 @@ async function testUI() {
   }
 }
 
-globalThis.__testDone = testUI().then(() => console.log("Adaptive preferences UI passed"));
-globalThis.__testDone.catch(err => {
-  console.error(err);
-  if (typeof process !== "undefined") process.exitCode = 1;
-});
+require("../support/async-suite.cjs")(() => testUI().then(() => console.log("Adaptive preferences UI passed")));

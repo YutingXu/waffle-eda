@@ -50,7 +50,7 @@ assert.throws(() => W.restore({...initial, windows:[initial.windows[0], {...init
 assert.throws(() => W.plan(detached, "move-tab-to-new-window", {tab:board, newWindow:next}), {code:"tab_missing"});
 assert.throws(() => W.plan(initial, "window-view", {tab:board, bounds:{...viewport, width:-1}}), {code:"invalid_layout"});
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   let revision = 50, epoch = "first writer", shown, barrier, rejectEdit;
   const commands = [];
   globalThis.WaffleNavHost = {on(){}, currentId:()=>schematic, info:message=>{throw Error(message);},
@@ -120,4 +120,4 @@ globalThis.__testDone = (async () => {
   for (const f of heard.edit || []) f({});
   assert.deepEqual(broadcasts, ["change"], "the writer's edit is");
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

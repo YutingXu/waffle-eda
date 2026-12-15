@@ -301,10 +301,13 @@ globalThis.WafflePalette = (() => {
     return Math.min(110, base + ctxBonus);
   }
   let commandCache = null;
-  globalThis.WaffleKeymap?.onChange?.(() => {
+  // The command list reads the keymap and the menu wording: a change to either rebuilds it, and the open
+  // palette's results with it.
+  function invalidateCommands() {
     commandCache = null; legacyDirty = true;
     if (session && IX) queueMicrotask(() => {if (session && query) {refreshSources(); update(false);}});
-  });
+  }
+  globalThis.WaffleKeymap?.onChange?.(invalidateCommands);
   function kind() {return host?.doc()?.kind || globalThis.document?.body?.dataset.kind || "schematic";}
   // Menu path of each data-action in the menu bar: "Tools › Design Rule Check…".
   function menuActions() {
@@ -1723,7 +1726,7 @@ globalThis.WafflePalette = (() => {
   }
   C?.ready(attach);
   if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
-  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
+  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,invalidateCommands,toolGroup,
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach, registerAdaptive,
     searchAll(q,mode="") {
