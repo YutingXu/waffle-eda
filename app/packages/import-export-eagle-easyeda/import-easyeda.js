@@ -16,6 +16,9 @@ if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("
 globalThis.WaffleEasyEDAImport = (() => {
   const A = Waffle, F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const U = .254, MIL = .0254;
+  // The importers' 0.005 mm chord tolerance in source units of `unit` mm: Pro arcs are sampled in mil
+  // (or 10 mil) before they are scaled, so the tolerance must be too.
+  const chordIn = unit => .005 / unit;
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const n360 = a => ((a % 360) + 360) % 360;
   const norm = a => { const v = n360(a); return v > 180 ? v - 360 : v; };
@@ -574,12 +577,12 @@ globalThis.WaffleEasyEDAImport = (() => {
     };
     while (i < a.length) {
       const t = a[i];
-      if (t === "CIRCLE") { i++; const c = [n(), n()], r = n(); out.push(G().circlePoints(c, r).map(map)); line = null; continue; }
+      if (t === "CIRCLE") { i++; const c = [n(), n()], r = n(); out.push(G().circlePoints(c, r, chordIn(MIL)).map(map)); line = null; continue; }
       if (t === "R") { i++; const x = n(), y = n(), w = n(), h = n(); out.push([[x, y], [x + w, y], [x + w, y - h], [x, y - h], [x, y]].map(map)); line = null; continue; }
       if (t === "L") { i++; continue; }
       if (t === "ARC" || t === "CARC") {
         i++; const ang = n(), end = [n(), n()];
-        if (cur) { const pts = G().arcByAngle(cur, end, ang); line.push(...pts.slice(1).map(map)); }
+        if (cur) { const pts = G().arcByAngle(cur, end, ang, chordIn(MIL)); line.push(...pts.slice(1).map(map)); }
         cur = end; continue;
       }
       if (typeof t === "string") { i++; continue; }
@@ -608,7 +611,7 @@ globalThis.WaffleEasyEDAImport = (() => {
       const t = r[0], first = doc.items.length;
       if (t === "LINE" || t === "ARC") {
         const l = layerOf(r[4]), a = [num(r[5]), num(r[6])], b = [num(r[7]), num(r[8])];
-        const pts = t === "ARC" ? G().arcByAngle(a, b, num(r[9])).map(mm) : [mm(a), mm(b)];
+        const pts = t === "ARC" ? G().arcByAngle(a, b, num(r[9]), chordIn(MIL)).map(mm) : [mm(a), mm(b)];
         if (l === "Outline") { edges.push(pts.length > 2 ? {kind: "arc", a: pts[0], m: pts[pts.length >> 1], b: pts.at(-1)} : {kind: "line", a: pts[0], b: pts[1]}); outlineRecords?.push(r.fidelity); return; }
         if (!l) return;
         const width = r4(minor(t === "ARC" ? r[10] : r[9]) * MIL);
@@ -683,7 +686,7 @@ globalThis.WaffleEasyEDAImport = (() => {
         else if (r[0] === "LINE" || r[0] === "ARC") {
           const l = layerOf(r[4]), a = [num(r[5]), num(r[6])], b = [num(r[7]), num(r[8])];
           if (!l || l === "Outline") return;
-          shapes.push({kind: "path", points: r[0] === "ARC" ? G().arcByAngle(a, b, num(r[9])).map(toLocal) : [toLocal(a), toLocal(b)], style: l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer: l,
+          shapes.push({kind: "path", points: r[0] === "ARC" ? G().arcByAngle(a, b, num(r[9]), chordIn(MIL)).map(toLocal) : [toLocal(a), toLocal(b)], style: l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer: l,
             width: r4(minor(r[0] === "ARC" ? r[10] : r[9]) * MIL), closed: false, fill: false});
         }
         else if (r[0] === "POLY" || r[0] === "FILL") {
@@ -778,7 +781,7 @@ globalThis.WaffleEasyEDAImport = (() => {
             points=[];for(let i=0;i+1<(r[2]?.length || 0);i+=2)points.push(mm([num(r[2][i]),num(r[2][i+1])]));
             closed=!!r[3];
           } else if (r[0]==="RECT") { const [x1,y1,x2,y2]=[r[2],r[3],r[4],r[5]].map(v=>num(v)); points=[[x1,y1],[x2,y1],[x2,y2],[x1,y2]].map(mm); }
-          else points=G().circlePoints([num(r[2]),num(r[3])],num(r[4])).map(mm);
+          else points=G().circlePoints([num(r[2]),num(r[3])],num(r[4]),chordIn(U)).map(mm);
           if(points.length>=2) {const style=styles.get(r[r[0]==="POLY"?4:r[0]==="RECT"?9:5]);item={kind:"graphic",points,closed,fill:!!style?.[4],width:r4(soft(style?.[5],1)*U)};}
         }
         if(item){item.id=A.id();doc.items.push(item);used(r.fidelity,item,r[0]==="CIRCLE"?"Circle converted to editable vertices.":undefined);r.fidelity?.produced(doc,doc.items.length-1);}

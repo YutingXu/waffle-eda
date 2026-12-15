@@ -478,23 +478,25 @@ globalThis.WaffleWireEdit = (() => {
     for(const item of doc.items)if(!drop.has(item))doc.items[next++]=item;
     doc.items.length=next;
   }
-  // Removing junction j from the sheet would split a net: two or more wires pass through its point, nothing
-  // else there joins them (a wire vertex, a terminal, another dot), and nothing elsewhere on the sheet does.
-  function loadBearing(doc,defs,j){
-    const p=[j.x,j.y],wires=[];
-    for(const w of doc.items){
-      if(w.kind!=="wire"||!(w.points?.length>1))continue;
-      const v=A.wireVertices(w.points);
-      if(v.some((q,n)=>n&&on(p,v[n-1],q)))wires.push(w);
+  // Of these automatic dots, the ones that join wires that would otherwise be apart. One connectivity run, on
+  // the sheet without them and without any automatic junction (an automatic dot never carries a join), gives
+  // each wire its group; then each dot in turn unites the groups of the wires through its point, and is kept
+  // only if it joined two. Of two dots joining the same wires the first is kept. A wire vertex, a terminal or
+  // a manual dot at the point already joins its wires there; a masked wire is in no group.
+  function joining(doc,defs,dots){
+    const loose=new Set(dots);
+    const groups=A.connectivity({...doc,items:doc.items.filter(i=>!(i.kind==="junction"&&(i.auto||loose.has(i))))},defMapOf(defs)).wireGroup;
+    const wires=doc.items.filter(w=>w.kind==="wire"&&groups.has(w.id)).map(w=>[groups.get(w.id),A.wireVertices(w.points)]);
+    const parent=new Map(),root=k=>{while(parent.has(k))k=parent.get(k);return k;},keep=new Set();
+    for(const j of dots){
+      const p=[j.x,j.y],roots=new Set();
+      for(const [g,v] of wires)if(v.some((q,n)=>n&&on(p,v[n-1],q)))roots.add(root(g));
+      if(roots.size<2)continue;
+      const [first,...rest]=roots;
+      for(const r of rest)parent.set(r,first);
+      keep.add(j);
     }
-    if(wires.length<2)return false;
-    const defMap=defMapOf(defs),masked=globalThis.WaffleSchObjects?.maskedIds?.(doc,defMap);
-    for(const i of doc.items){
-      if(i===j||masked?.has(i.id))continue;
-      if(i.kind==="wire"?A.wireVertices(i.points||[]).some(q=>same(q,p)):A.terminalContacts(i,defMap).some(q=>same(q,p)))return false;
-    }
-    const nets=A.connectivity({...doc,items:doc.items.filter(i=>i!==j)},defMap).byWire;
-    return new Set(wires.map(w=>nets.get(w.id))).size>1;
+    return keep;
   }
   // Automatic junctions for any touched schematic wires (route commit, wire drag, part move/rotate/mirror,
   // paste), at the wire vertices on or along them where needsJunction holds.
@@ -724,20 +726,23 @@ globalThis.WaffleWireEdit = (() => {
     const postWs=[...ws,...out.filter(x=>x?.kind==="wire")],terminals=list.filter(x=>x&&x.kind!=="wire");
     const passOver=passOverIndex(doc,defMap,query);
     if(postWs.length||terminals.length)out.push(...autoJunctions(doc,postWs,{defs:defMap,query,terminals,passOver}));
-    // A junction this edit moved or pasted: where the rule holds it is (or becomes) automatic, as a dot
-    // moved with its wires. Where it does not, an automatic one is removed like any other, unless it alone
-    // joins the wires that pass through it (a dot dropped on a bare crossing): then it becomes manual, so no
-    // later edit prunes it and splits the net. A manual one stays as it is.
-    const dots=list.filter(x=>x?.kind==="junction");
+    // A junction this edit moved, pasted or added: where the rule holds it is (or becomes) automatic, as a
+    // dot moved with its wires. Where it does not, an automatic one is removed like any other, unless it joins
+    // wires that would otherwise be apart (a dot dropped on a bare crossing, joining): then it becomes manual,
+    // so no later edit prunes it and splits the net. A manual one stays as it is, and so does one bound to a
+    // record of an Altium source (as pruning leaves it), which that copy could not write otherwise.
+    const dots=list.filter(x=>x?.kind==="junction"&&!x.schSource);
     if(dots.length){
-      const kept=new Set(doc.items),near=nearItems(doc,query,passOver,[...list,...out]),drop=new Set();
+      const kept=new Set(doc.items),near=nearItems(doc,query,passOver,[...list,...out]),loose=[];
       for(const j of dots){
         if(!kept.has(j)||!!j.auto===needsJunction([j.x,j.y],near([j.x,j.y]),null,defMap))continue;
-        if(!j.auto){j.auto=true;out.push(j);}
-        else if(loadBearing(doc,defMap,j))out.push(manualFor(doc,j),j);
-        else{drop.add(j);out.push(j);}
+        if(j.auto)loose.push(j);else{j.auto=true;out.push(j);}
       }
-      removeItems(doc,drop);
+      if(loose.length){
+        const keep=joining(doc,defMap,loose);
+        for(const j of loose)out.push(...keep.has(j)?[manualFor(doc,j),j]:[j]);
+        removeItems(doc,new Set(loose.filter(j=>!keep.has(j))));
+      }
     }
     if(postWs.length||beforePolys.length){
       out.push(...pruneJunctions(doc,defMap,postWs,beforePolys,{query,passOver,extraItems:[...list,...out]}));

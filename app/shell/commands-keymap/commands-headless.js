@@ -303,6 +303,8 @@ globalThis.WaffleCommandsHeadless = (() => {
           if (!strOk(i.text) && strOk(i.net))
             fail("power item[" + idx + "]: use text (not net) for the power port name, or use add_power_port.");
         }
+        if (i.kind === "junction" && Object.hasOwn(i, "auto") && i.auto !== true)
+          fail("junction item[" + idx + "]: auto is true (an automatic junction, as a read returns it) or absent (a manual one), not " + JSON.stringify(i.auto) + ".");
         if (i.kind === "part") {
           if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
             fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
@@ -326,7 +328,12 @@ globalThis.WaffleCommandsHeadless = (() => {
       const validate = A().validate;
       validate({...p, documents: p.documents.map(d => d === doc ? draft : d)}, {normalize: false});
       for (const item of added) doc.items.push(item);
-      return {document_id: doc.id, added: added.map(item => item.id)};
+      // Added junctions follow the rule for a moved or pasted one (WaffleWireEdit.finish): an automatic dot
+      // where no T needs it is removed, or made manual (a new id) where it joins wires that are otherwise apart.
+      const dots = doc.kind === "schematic" ? added.filter(i => i.kind === "junction") : [];
+      const made = dots.length ? (globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), dots) || []).filter(i => !added.includes(i)) : [];
+      const live = new Set(doc.items);
+      return {document_id: doc.id, added: [...added, ...made].filter(item => live.has(item)).map(item => item.id)};
     }},
     sheet_cross_refs: {run(p, a) {
       // Tools › Cross References: the generated [sheet zone] text beside ports and off-sheet connectors.

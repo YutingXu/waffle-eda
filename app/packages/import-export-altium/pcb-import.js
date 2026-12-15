@@ -304,29 +304,35 @@ globalThis.WafflePCB = (() => {
     const raw=to-from,angle=(raw%360+360)%360;
     return angle || 360;
   }
-  // Board6 perimeter: VX/VY vertices; KIND1 makes the edge to the next vertex
-  // an arc about CX/CY, counter-clockwise from SA to EA. Returns the polygon,
-  // flattened to 0.005 mm chord error, and the exact shape when arcs are
-  // present (doc.boardShape, read by WaffleBoardShape; this module cannot
-  // load it in the import worker, so the shape carries no signature).
-  function outline(p,legacy=false,explicitClose=false) {
-    if(!p)return {points:[],shape:null};
-    const vertices=[];
-    for(let i=0;p["VX"+i]!=null && p["VY"+i]!=null;i++)vertices.push([mm(p["VX"+i]),-mm(p["VY"+i])]);
+  // Board6 perimeters, polygon pours and 3D body outlines: VX/VY vertices; KIND1 makes the edge to the next
+  // vertex an arc about CX/CY, counter-clockwise from SA to EA. Returns the polygon, flattened to 0.005 mm
+  // chord error, and the exact shape when arcs are present (doc.boardShape or a pour's regionShape; a caller
+  // that has WaffleBoardShape signs it). With `read`, an unreadable vertex (NaN) is left out and counted in
+  // `dropped`, and an unreadable arc centre leaves a straight edge; without it, it throws.
+  function outline(p,legacy=false,explicitClose=false,read=mm) {
+    if(!p)return {points:[],shape:null,dropped:0};
+    const vertices=[],from=[];
+    let dropped=0;
+    for(let i=0;p["VX"+i]!=null && p["VY"+i]!=null;i++){
+      const v=[read(p["VX"+i]),-read(p["VY"+i])];
+      if(read!==mm&&!v.every(Number.isFinite)){dropped++;continue;}
+      vertices.push(v);
+      from.push(i);
+    }
     // A native ASCII board ends with a copy of the first vertex. Early Waffle
     // ASCII files omitted it and already use implicit closure.
     if(explicitClose && vertices.length>1 && vertices[0][0]===vertices.at(-1)[0] && vertices[0][1]===vertices.at(-1)[1])vertices.pop();
     const result=[],segs=[],distance=(u,v)=>Math.hypot(u[0]-v[0],u[1]-v[1]);
     let arcs=0;
     for(let i=0;i<vertices.length;i++){
-      const a=vertices[i],b=vertices[(i+1)%vertices.length];result.push(a);
+      const a=vertices[i],b=vertices[(i+1)%vertices.length],k=from[i];result.push(a);
       let arc=null;
-      if(Number(p["KIND"+i])===1&&p["CX"+i]!=null&&p["CY"+i]!=null){
-        const c=[mm(p["CX"+i]),-mm(p["CY"+i])],start=Number(p["SA"+i]),end=Number(p["EA"+i]);
+      if(Number(p["KIND"+k])===1&&p["CX"+k]!=null&&p["CY"+k]!=null){
+        const c=[read(p["CX"+k]),-read(p["CY"+k])],start=Number(p["SA"+k]),end=Number(p["EA"+k]);
         const fromVertex=distance(a,c);
         let r=fromVertex;
-        if(!legacy&&p["R"+i]!=null){
-          try{const declared=mm(p["R"+i]);if(declared>0&&Math.abs(declared-fromVertex)<.02)r=declared;}catch{ /* Recover the radius from the stored vertex. */ }
+        if(!legacy&&p["R"+k]!=null){
+          try{const declared=mm(p["R"+k]);if(declared>0&&Math.abs(declared-fromVertex)<.02)r=declared;}catch{ /* Recover the radius from the stored vertex. */ }
         }
         if(Number.isFinite(start+end)&&r>0){
           const circle={c,r},s=A.arcPoint(circle,start),e=A.arcPoint(circle,end);
@@ -341,7 +347,7 @@ globalThis.WafflePCB = (() => {
         {minSegments:2,maxSegments:3600,maxStep:arc.r>.005?360:90});
       result.push(...points.slice(1,-1));
     }
-    return {points:result,shape:arcs&&result.length>=3?{version:1,contour:segs,cutouts:[],source:"altium"}:null};
+    return {points:result,shape:arcs&&result.length>=3?{version:1,contour:segs,cutouts:[],source:"altium"}:null,dropped};
   }
   const linesOf=ring=>ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]}));
   const truth=s=>/^(true|1|t)$/i.test(s||"");
@@ -624,34 +630,17 @@ globalThis.WafflePCB = (() => {
   // copper pour Waffle models (keep-outs become cutouts). Altium writes NAME
   // as comma-separated character codes. Clearance and connect style come from
   // the rules (Clearance, Polygon Connect Style), so they are left unset.
-  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean}} [options] */
-  function polygon(p,{toLayer,netName,planes,binary=false}={}){
-    const length=s=>{
-      if(s===undefined||s==="")return NaN;
-      const m=/^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um)?\s*$/i.exec(String(s));
-      return m?+m[1]*({mm:1,um:.001,in:25.4,inch:25.4,mil:.0254})[(m[2]||"mil").toLowerCase()]:NaN;
-    };
-    const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase(),pts=[];
-    let curved=false;
+  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean, report?:(key:string,n?:number)=>void}} [options] */
+  function polygon(p,{toLayer,netName,planes,binary=false,report}={}){
+    // An optional length: NaN when absent or unreadable.
+    const length=s=>{try{return s===undefined||s===""?NaN:mm(s);}catch{return NaN;}};
+    const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase();
     const plane=type==="split plane"?planes?.[String(p.LAYER).toUpperCase()]:null;
     if(type!=="polygon"&&!plane)return null;
-    for(let i=0;p["VX"+i]!=null&&p["VY"+i]!=null;i++){
-      const a=[length(p["VX"+i]),-length(p["VY"+i])];pts.push(a);
-      // Arc segment, as pcb-import reads the board outline: Altium sweeps
-      // counter-clockwise (y up) from SA to EA; orient it from a to the next vertex.
-      if(Number(p["KIND"+i])===1&&p["CX"+i]!=null){
-        curved=true;
-        const cx=length(p["CX"+i]),cy=-length(p["CY"+i]),r=Math.hypot(a[0]-cx,a[1]-cy),sa=+p["SA"+i],ea=+p["EA"+i];
-        if(!ok(sa+ea+r)||!r)continue;
-        const edge={kind:"arc",center:[cx,cy],radius:r,start:sa,sweep:sweep(sa,ea)};
-        const arc=WaffleGeometryCurves.project([edge],.005,{minSegments:2,maxSegments:360,maxStep:5});
-        const u=arc[0],v=arc.at(-1);
-        if(Math.hypot(u[0]-a[0],u[1]-a[1])>Math.hypot(v[0]-a[0],v[1]-a[1]))arc.reverse();
-        pts.push(...arc.slice(1,-1));
-      }
-    }
-    const points=pts.filter(q=>q.every(ok));
-    if(points.length>2&&Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<1e-9)points.pop();
+    // The vertices and arcs as the board outline reads them (one parse, one flattening, one arc rule);
+    // an unreadable vertex is left out of the pour and reported.
+    const o=outline(p,false,true,length),points=o.points;
+    if(o.dropped)report?.("Unreadable polygon vertices left out of their pour",o.dropped);
     const layer=plane||(toLayer?toLayer(p.LAYER):p.LAYER);
     if(points.length<3||!/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(layer||""))return null;
     const raw=String(p.NAME||""),coded=/^\d{1,5}(?:,\d{1,5})*$/.test(raw)&&(raw.includes(",")||p.INDEXFORSAVE!=null);
@@ -663,14 +652,9 @@ globalThis.WafflePCB = (() => {
     // the precise choice while the corresponding editable setting is intact.
     if(p.POUROVER!=null&&/^[012]$/.test(p.POUROVERSTYLE||""))
       fields.sourcePourOver={style:Number(p.POUROVERSTYLE),sameNet:fields.pourOverSameNet};
-    if(curved){
-      const shape=outline(p).shape;
-      if(shape){
-        const last=shape.contour.at(-1);
-        if(last.kind==="line"&&last.a[0]===last.b[0]&&last.a[1]===last.b[1])shape.contour.pop();
-        if(globalThis.WaffleBoardShape)shape.sig=WaffleBoardShape.signature(points);
-        fields.regionShape=shape;
-      }
+    if(o.shape){
+      if(globalThis.WaffleBoardShape)o.shape.sig=WaffleBoardShape.signature(points);
+      fields.regionShape=o.shape;
     }
     if(plane){
       if(!fields.net||yes(p.KEEPOUT))return null;
@@ -1978,7 +1962,7 @@ globalThis.WafflePCB = (() => {
       const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
       for(const p of data.filter(p=>p.RECORD?.toLowerCase()==="polygon"&&!isLib)){
-        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes});
+        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,report});
         const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
         const zone=q?{id,...q}:null;
         if(zone){doc.items.push(zone);produced(zone,at(p));evidence?.("Polygon pour",at(p),"kept",zone);}
@@ -2168,7 +2152,7 @@ globalThis.WafflePCB = (() => {
           return;
         }
         let item=null;
-        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true});}catch{item=null;}
+        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,report});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
         item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
         produced(item,src);evidence?.("Polygon pour",src,"kept",item);
