@@ -8,11 +8,12 @@
 // Each run replays fixed seeds; on a difference it prints the shortest sequence it found that still
 // differs and the parts of the digest that differ. LIVE_COLD_SOAK=<n> adds n random seeds.
 // A reload that fails (a sheet file damaged outside Waffle) must reach the user in the status bar.
-// One difference is by design (decision 103): a library member removed outside stays live, marked
-// missing, so the live window keeps drawing its parts, while a fresh window draws nothing for them and
-// reports them once, by part and member. That is checked as a named exception, and any other
-// difference still fails: Restore Saved Copy makes a fresh open equal the live window, and letting it
-// go (Cancel, then opening the folder again) makes the live window equal a fresh open.
+// One difference is by design (decision 103): a library member removed outside (file and manifest row)
+// stays live, marked missing, so the live window keeps drawing its parts and says so in the status bar,
+// with no prompt and no conflict, while a fresh window draws nothing for them and reports them once, by
+// part and member. That is checked as a named exception, and any other difference still fails. With the
+// row kept and the file gone, Restore Saved Copy makes a fresh open equal the live window; with the row
+// removed, opening the folder again makes the window equal a fresh open.
 // Real app controls and workers in Chromium, with native folder grants backed by a temporary directory.
 // Run with installed Chrome and Playwright Core, Python 3, and on macOS the Swift toolchain (the MCP
 // server's folder transactions).
@@ -159,21 +160,28 @@ require("../support/async-suite.cjs")(async () => {
       return {digest: d, errors: cold.errors, status: await cold.page.evaluate(() => globalThis.statusLog || [])};
     } finally { await cold.close(); }
   }
-  // Decision 103, for the library members removed outside: the live window marks each missing (its
-  // conflict offers Restore Saved Copy) and keeps its definition, so it still draws the parts that
-  // use it; a fresh window draws nothing for those parts and reports them once, by part and member.
-  // Returns the differences that remain once those are set aside, plus any broken expectation.
+  // Decision 103, for the library members removed outside (file and manifest row): the live window marks
+  // each missing and keeps its definition, so it still draws the parts that use it, and the status bar
+  // says it was removed from the project. It asks nothing and holds no conflict: Restore cannot bring
+  // back a member the manifest no longer lists. A fresh window draws nothing for those parts and reports
+  // them once, by part and member. Returns the differences that remain once those are set aside, plus
+  // any broken expectation.
   async function exception(live, cold, diffs, removed) {
     if (!removed.length) return diffs;
     const marks = await live.page.evaluate(ids => {
       const h = WaffleNavHost, f = h.folderProject(), p = h.project();
-      return ids.map(id => ({id, missing: f.getDocumentRef(id)?.missing === true, conflict: f.conflicts?.get(id)?.message || "",
-        live: p.library.some(def => def.id === id),
-        parts: p.documents.filter(d => Array.isArray(d.items)).flatMap(d => d.items.filter(i => i.def === id).map(i => ({doc: d.id, id: i.id, ref: i.ref || i.id})))}));
+      const prompts = [...document.querySelectorAll("dialog")].filter(d => d.matches(":modal")).map(d => d.textContent.trim().slice(0, 80));
+      return ids.map(id => { const ref = f.getDocumentRef(id);
+        return {id, missing: ref?.missing === true, conflict: f.conflicts?.get(id)?.message || "", prompts,
+          told: (globalThis.statusLog || []).filter(t => ref && t.includes("removed from the project outside Waffle") && t.includes(ref.name)).length,
+          live: p.library.some(def => def.id === id),
+          parts: p.documents.filter(d => Array.isArray(d.items)).flatMap(d => d.items.filter(i => i.def === id).map(i => ({doc: d.id, id: i.id, ref: i.ref || i.id})))}; });
     }, removed);
     const out = [], allowed = new Set();
     for (const m of marks) {
-      if (!m.missing || !/is missing on disk/.test(m.conflict)) out.push({part: "decision103.live." + m.id, live: "missing " + m.missing + ", conflict " + JSON.stringify(m.conflict), cold: "marked missing, with Restore Saved Copy"});
+      if (!m.missing || m.conflict) out.push({part: "decision103.live." + m.id, live: "missing " + m.missing + ", conflict " + JSON.stringify(m.conflict), cold: "marked missing, with no conflict"});
+      if (m.prompts.length) out.push({part: "decision103.live." + m.id, live: "prompts open: " + JSON.stringify(m.prompts), cold: "no prompt"});
+      if (!m.told) out.push({part: "decision103.live." + m.id, live: "no notice in the status bar", cold: "the status bar says it was removed from the project outside Waffle"});
       if (!m.live) out.push({part: "decision103.live." + m.id, live: "definition dropped", cold: "the definition stays live"});
       if (!m.parts.length) continue;
       const refs = m.parts.map(x => x.ref).join(", "), said = cold.status.filter(t => t.includes(refs) && t.includes(m.id));
@@ -232,11 +240,11 @@ require("../support/async-suite.cjs")(async () => {
       for (const d of small.diffs.slice(0, 12)) console.error("  " + d.part + "\n    live: " + d.live + "\n    cold: " + d.cold);
       if (small.diffs.length > 12) console.error("  … " + (small.diffs.length - 12) + " more");
     }
-    // Decision 103's two ways out. Restore Saved Copy writes the member back, after which a fresh open
-    // equals the live window; letting it go (Cancel, then opening the folder again) makes the live
-    // window equal a fresh open. Restore is checked with the member's file deleted and its manifest row
-    // kept: with the row gone too it cannot restore yet ("Choose the missing project document.").
-    for (const choice of ["Restore Saved Copy", "Cancel"]) {
+    // Decision 103's two ways out. With the member's file deleted and its manifest row kept, the one
+    // prompt offers Restore Saved Copy, which writes the member back, after which a fresh open equals the
+    // live window. With the row removed too, the window asks nothing, even when the watcher repeats, and
+    // keeps the member live, marked missing; opening the folder again makes it equal a fresh open.
+    for (const choice of ["Restore Saved Copy", "Open again"]) {
       runs++;
       const dir = path.join(tmp, "run-" + runs), manifest = path.join(dir, "Sensor.waffle"), removed = [];
       fs.cpSync(SAMPLE, dir, {recursive: true});
@@ -244,16 +252,20 @@ require("../support/async-suite.cjs")(async () => {
       let live = await open(manifest);
       try {
         const before = snapshot(dir);
-        apply({kind: "removeLibrary", file: "remove-library", keepRow: choice !== "Cancel"}, dir, manifest, removed);
-        await host.deliver(live, host.changed(before, dir));
-        const prompt = live.page.locator("dialog[open]").filter({hasText: "is missing on disk"});
-        await prompt.getByRole("button", {name: choice, exact: true}).click();
-        if (choice === "Cancel") {
-          const kept = await live.page.evaluate(id => WaffleNavHost.folderProject().getDocumentRef(id)?.missing === true, removed[0]);
-          assert.ok(kept, "Cancel keeps the removed member live, marked missing");
+        apply({kind: "removeLibrary", file: "remove-library", keepRow: choice !== "Open again"}, dir, manifest, removed);
+        const paths = host.changed(before, dir);
+        await host.deliver(live, paths);
+        if (choice === "Open again") {
+          await host.deliver(live, paths);
+          await settle(live.page);
+          const kept = await live.page.evaluate(id => { const f = WaffleNavHost.folderProject();
+            return {missing: f.getDocumentRef(id)?.missing === true, conflict: f.conflicts.has(id), prompts: [...document.querySelectorAll("dialog")].filter(d => d.matches(":modal")).length}; }, removed[0]);
+          assert.deepEqual(kept, {missing: true, conflict: false, prompts: 0}, "a member removed with its row stays live, marked missing, with no conflict and no prompt");
           await live.close();
           live = await open(manifest);
         } else {
+          const prompt = live.page.locator("dialog[open]").filter({hasText: "is missing on disk"});
+          await prompt.getByRole("button", {name: choice, exact: true}).click();
           const restored = await live.page.waitForFunction(id => { const f = WaffleNavHost.folderProject(); return !f.getDocumentRef(id)?.missing && !f.conflicts.has(id); }, removed[0], {timeout: 15000})
             .then(() => true, () => false);
           if (!restored) {
@@ -269,8 +281,8 @@ require("../support/async-suite.cjs")(async () => {
         const a = await digest(live.page), cold = await coldDigest(manifest, a);
         const diffs = differences(a, cold.digest);
         for (const e of [...live.errors, ...cold.errors]) diffs.unshift({part: "errors", live: e, cold: ""});
-        const what = choice === "Cancel" ? "after letting the removed member go and opening the folder again, the window" : "after Restore Saved Copy, a fresh open";
-        if (!diffs.length) console.log("PASS " + what + " equals " + (choice === "Cancel" ? "a fresh open" : "the live window"));
+        const what = choice === "Open again" ? "after a member is removed with its row and the folder is opened again, the window" : "after Restore Saved Copy, a fresh open";
+        if (!diffs.length) console.log("PASS " + what + " equals " + (choice === "Open again" ? "a fresh open" : "the live window"));
         else {
           failures.push({seed: choice});
           console.error("FAIL " + what + " differs:");
