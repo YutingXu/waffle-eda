@@ -26,7 +26,9 @@ import argparse
 import base64
 import datetime
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -38,6 +40,8 @@ DER_PREFIX = bytes.fromhex("302a300506032b6570032100")  # SubjectPublicKeyInfo f
 # Match WaffleUpdate.parseManifest before writing a manifest that will be signed.
 ASSET_BASENAME = re.compile(r"[A-Za-z0-9_.+-]{1,120}")
 MAX_ASSET_BYTES = 2_000_000_000
+# What every reader accepts (update-check.js parseManifest, the Install Update hosts): x.y.z, no pre-release.
+APP_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 
 def openssl(*args, data=None):
@@ -68,6 +72,10 @@ def versions():
 
 
 def build(args):
+    if not APP_VERSION.fullmatch(args.version):
+        sys.exit(f"Cannot publish {args.version!r} to the updater. Use a plain version such as 0.9.0.")
+    if any(len(note.encode("utf-16-le", "surrogatepass")) > 1000 for note in args.notes or []):
+        sys.exit("Each --notes line must be at most 500 characters.")
     fmt, api = versions()
     assets = []
     for f in args.files:
@@ -79,6 +87,8 @@ def build(args):
         data = path.read_bytes()
         if not 1 <= len(data) <= MAX_ASSET_BYTES:
             sys.exit(f"Cannot list {name!r} as an update download. Its size must be 1 to {MAX_ASSET_BYTES} bytes.")
+        if any(a["name"] == name for a in assets):
+            sys.exit(f"{name!r} is listed twice. Pass each file once.")
         assets.append({"platform": platform_of(name), "name": name, "url": args.url_base.rstrip("/") + "/" + name,
                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
     manifest = {"format": "atrium-release", "version": 1, "app": args.version,
@@ -86,7 +96,16 @@ def build(args):
                 "formats": {"writes": fmt, "reads": fmt}, "apiVersions": [api],
                 "notes": args.notes or [], "assets": assets,
                 "rollback": args.url_base.split("/releases/", 1)[0].rstrip("/") + "/blob/main/docs/upgrading.md#rolling-back"}
-    Path(args.out).write_text(json.dumps(manifest, indent=2) + "\n")
+    data = (json.dumps(manifest, indent=2) + "\n").encode()
+    # Every reader applies the same rules (tests/fixtures/compat/release/manifest-rules.json): check with the Linux host's.
+    spec = importlib.util.spec_from_file_location("waffle_self_update", ROOT / "native/linux/self_update.py")
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    try:
+        host.parse_manifest(data)
+    except host.UpdateError:
+        sys.exit("Waffle would not read this manifest (too large, or outside the rules in tests/fixtures/compat/release/manifest-rules.json).")
+    Path(args.out).write_bytes(data)
     print("wrote", args.out, "(%d assets, format %s, API %d)" % (len(assets), fmt, api))
 
 
@@ -145,8 +164,10 @@ def main(argv):
     if args.cmd == "keygen":
         if Path(args.out).exists():
             sys.exit(args.out + " exists; not replaced.")
-        openssl("genpkey", "-algorithm", "ed25519", "-out", args.out)
-        Path(args.out).chmod(0o600)
+        key = openssl("genpkey", "-algorithm", "ed25519")
+        # Private from the first byte: the file is created with mode 600, never widened and narrowed.
+        with os.fdopen(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            out.write(key)
         print("public key (app/shell/workbench/update-check.js PUBLIC_KEY):", public_hex(args.out))
         return 0
     return {"build": build, "sign": sign, "verify": verify}[args.cmd](args) or 0

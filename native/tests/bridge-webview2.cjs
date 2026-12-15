@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../bridge.js"), "utf8");
 const appSource = name => fs.readFileSync(path.join(__dirname,"../../app",name),"utf8");
 
-function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false, mcpServerPath = null} = {}) {
+function load({top = true, mac = false, gtk = false, launch = false, workspace = false, input = false, mcpServerPath = null, flags = {}} = {}) {
   const calls = [], events = [], listeners = [];
   const webview = {postMessage(s) { calls.push(JSON.parse(s)); }, addEventListener(type, fn) { if (type === "message") listeners.push(fn); }};
   const windowEvents = new EventTarget(), document = new EventTarget();
@@ -18,6 +18,7 @@ function load({top = true, mac = false, gtk = false, launch = false, workspace =
   const window = {...native, dispatchEvent(e) { events.push(e); },
     addEventListener: windowEvents.addEventListener.bind(windowEvents), removeEventListener: windowEvents.removeEventListener.bind(windowEvents)};
   window.top = top ? window : {};
+  Object.assign(window, flags);
   if (mcpServerPath !== null) window.__waffleMcpServerPath = mcpServerPath;
   const CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
   const context = {window, document, innerWidth:800, innerHeight:600, AbortController, DOMException, File, atob, btoa,
@@ -373,8 +374,92 @@ async function typedDrops() {
   assert.deepEqual(unsupportedEvents[0].files, ["slides.pptx"]);
 }
 
+// Install Update (app/shell/workbench/update-check.js): only a host that sets __waffleUpdateInstall offers it;
+// a version started by the updater reports updateReady only once its editor has started.
+async function updateBridge() {
+  for (const options of [{}, {gtk:true}, {mac:true}]) {
+    const plain = load(options).window.WaffleHost;
+    assert.equal(plain.capabilities.installUpdate, undefined, "no install capability by default");
+    assert.equal(plain.installUpdate, undefined);
+  }
+  const {window, calls, host} = load({flags:{__waffleUpdateInstall:true}});
+  const api = window.WaffleHost;
+  assert.equal(api.capabilities.installUpdate, true);
+  assert.equal(api.capabilities.toolWindows, true);
+  const asked = api.updateCapability("0.9.0");
+  assert.equal(calls.at(-1).action, "updateCapability");
+  assert.equal(calls.at(-1).version, "0.9.0", "the host is asked about the offered version");
+  host({id:calls.at(-1).id, result:{canInstall:true, platform:"windows", reason:null}, error:null});
+  assert.equal((await asked).canInstall, true);
+  const installing = api.installUpdate({manifest:new TextEncoder().encode("{}"), signature:"c2ln", data:new Uint8Array([1, 2, 3])});
+  assert.deepEqual({...calls.at(-1), id:0}, {id:0, action:"installUpdate", manifest:"e30=", signature:"c2ln", data:"AQID"});
+  host({id:calls.at(-1).id, result:{outcome:"cancelled"}, error:null});
+  assert.deepEqual(await installing, {outcome:"cancelled"});
+  const refused = api.installUpdate({manifest:new Uint8Array(1), signature:"", data:new Uint8Array(1)});
+  host({id:calls.at(-1).id, result:null, error:"The release manifest's signature is not valid, so nothing was installed."});
+  await assert.rejects(refused, /signature is not valid/);
+
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  // workbench: the page's prepareWorkbench; startPage: the launch shows the start page, so prepareLaunch never runs.
+  const started = async ({prepareLaunch = () => {}, workbench = async () => {}, startPage = false, flags = {__waffleUpdateReady:true}} = {}) => {
+    const w = load({launch:true, flags});
+    w.context.document.readyState = "complete";
+    if (startPage) w.context.document.querySelector = selector => selector === "dialog[open]" ? {matches: s => s === ".sp-dialog.sp-launch"} : null;
+    let launches = 0;
+    w.context.WaffleNavHost = {isStarter: () => startPage, isDirty: () => false, prepareWorkbench: workbench,
+      prepareLaunch: () => { launches++; return prepareLaunch(); }};
+    w.timers.shift().callback();
+    await settle();
+    w.timers.find(timer => timer.delay === 100).callback();
+    await settle();
+    return {calls: w.calls, launches};
+  };
+  const ready = [{action:"launchReady"}, {action:"updateReady"}], revealed = [{action:"launchReady"}];
+  assert.deepEqual((await started()).calls, ready, "a started workbench reports ready");
+  assert.deepEqual((await started({prepareLaunch: () => Promise.reject(Error("Properties failed"))})).calls, revealed,
+    "a launch whose preparation failed is revealed but never reported ready");
+  assert.deepEqual((await started({prepareLaunch: () => { throw Error("Properties failed"); }})).calls, revealed);
+  assert.deepEqual((await started({workbench: async () => { throw Error("workbench failed"); }})).calls, revealed,
+    "a workbench that fails to load is never reported ready");
+  const home = await started({startPage: true});
+  assert.equal(home.launches, 0, "the start page does not prepare a project launch");
+  assert.deepEqual(home.calls, ready, "the start page reports ready once the workbench has loaded");
+  assert.deepEqual((await started({startPage: true, workbench: async () => { throw Error("workbench failed"); }})).calls, revealed,
+    "on the start page too, a workbench that fails to load is never reported ready");
+  let finishLoading;
+  const pending = await started({startPage: true, workbench: () => new Promise(resolve => { finishLoading = resolve; })});
+  assert.deepEqual(pending.calls, revealed, "ready waits for the workbench, not for the start page");
+  finishLoading();
+  await settle();
+  assert.deepEqual(pending.calls, ready);
+  assert.deepEqual((await started({flags: {}})).calls, revealed, "an ordinary launch never reports updateReady");
+
+  const slow = load({launch:true, flags:{__waffleUpdateReady:true}}), ordinary = load({launch:true});
+  for (const w of [slow, ordinary]) {
+    w.context.document.readyState = "interactive";
+    for (let i = 0; i < 200 && w.timers.length; i++) w.timers.shift().callback();
+  }
+  assert.equal(ordinary.timers.length, 0, "an ordinary launch stops looking after about two seconds");
+  assert.equal(slow.timers.length, 1, "a version started by the updater keeps looking");
+  assert.equal(slow.timers[0].delay, 250, "more slowly");
+  slow.context.WaffleNavHost = {isStarter: () => false, isDirty: () => false, prepareWorkbench: async () => {}};
+  slow.timers.shift().callback();
+  slow.timers.find(timer => timer.delay === 100).callback();
+  await settle();
+  assert.deepEqual(slow.calls, ready, "a slow healthy start still reports ready");
+  // ... but not forever: after about two minutes it stops, and says so.
+  const stuck = load({launch:true, flags:{__waffleUpdateReady:true}}), said = [];
+  stuck.context.document.readyState = "interactive";
+  stuck.context.WaffleNavHost = {info: message => said.push(message)};
+  let ticks = 0;
+  for (; ticks < 1000 && stuck.timers.length; ticks++) stuck.timers.shift().callback();
+  assert.ok(ticks > 600 && ticks < 610 && stuck.timers.length === 0, "an updated launch that never settles stops looking: " + ticks);
+  assert.deepEqual(said, ["Waffle didn't finish starting after the update."]);
+}
+
 async function main() {
   await launchSettle();
+  await updateBridge();
   await currentFolderActions(false);
   await currentFolderActions(true);
   await typedDrops();

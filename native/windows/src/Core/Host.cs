@@ -171,6 +171,7 @@ namespace Waffle.Windows
         {
             ready = false; pageGeneration++; ClearOpening(); importingProject = null; ButterDropEnabled=false; typedDrop=null; ResetImportedSave(); pendingImportTokens.Clear(); ClearFolders(); ClearNativeDocuments(); pickedHistory = gitSource = null;
             closeAfterSave = null; foreignCloseRequested = foreignImportId = null;
+            var updateSave = savedForUpdate; savedForUpdate = null; updateSave?.Invoke(false);
             // A reloaded or failed page has no session to share: after any lanStart still queued.
             var lan = Lan;
             collab.Post(() => lan.Stop());
@@ -402,6 +403,13 @@ namespace Waffle.Windows
                 }
                 case "saveForClose":
                 {
+                    if (savedForUpdate != null)
+                    {
+                        var saved = savedForUpdate;
+                        savedForUpdate = null;
+                        saved(True(request, "saved") && !Dirty);
+                        return;
+                    }
                     if (foreignCloseRequested != null) return;
                     // The page's "dirty" report comes first: close only a project left clean.
                     var close = closeAfterSave;
@@ -462,6 +470,7 @@ namespace Waffle.Windows
                     if(!handled) Reply(id,null,"Project source and archive integration is unavailable.");
                     return;
                 case "butterDropTake": TakeTypedDrop(id,request); return;
+                case "updateCapability": case "installUpdate": UpdateAction(id, action, request); return;
                 case "workspaceWindow":
                     if (!ready || WorkspaceMessage == null) throw new HostError("Project windows need a ready native editor.");
                     var page = pageGeneration;

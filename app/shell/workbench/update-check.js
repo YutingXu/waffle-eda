@@ -8,9 +8,12 @@
 //   GitHub Release and verifies the signature with PUBLIC_KEY, embedded below. With no key (the
 //   placeholder until the maintainer sets one) nothing is fetched and nothing is trusted; a
 //   manifest whose signature is missing or wrong is ignored.
-// - Never installs anything. A download starts only on click; its size and SHA-256 must match the
-//   signed manifest; then the file is handed to the user (a save panel) to run the platform's
-//   installer. Rolling back is documented in docs/upgrading.md.
+// - A download starts only on click; its size and SHA-256 must match the signed manifest. Then
+//   the file is handed to the user (a save panel) to run the platform's installer, or, where the
+//   host can install it (WaffleHost.capabilities.installUpdate: the Windows portable zip and the
+//   Linux .deb), Install Update hands the signed manifest and the bytes to the host, which checks
+//   them again itself before it asks to restart (native/windows/src/Core/SelfUpdate.cs,
+//   native/linux/self_update.py). Rolling back is documented in docs/upgrading.md.
 //
 // The loader requests startup() on a version change or when an opted-in daily check is due.
 globalThis.WaffleUpdate = (() => {
@@ -44,9 +47,11 @@ globalThis.WaffleUpdate = (() => {
     "update.available": "Waffle {version} is available.",
     "update.available_on": "Waffle {version} is available ({date}\u0029.",
     "update.download": "Download {file} ({size} MB)",
+    "update.install": "Install Update ({size} MB)",
     "update.downloading": "Downloading {file}…",
     "update.saved": "Checked and saved. {how}",
-    "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}."
+    "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
+    "update.installs_on_click": "Waffle installs an update only when you click Install Update. To go back to this version later, see {where}."
   });
 
   // ---- versions --------------------------------------------------------------------------------------
@@ -127,14 +132,17 @@ globalThis.WaffleUpdate = (() => {
   function times(point, n) { let r = [0n, 1n, 1n, 0n], q = point; while (n > 0n) { if (n & 1n) r = add(r, q); q = add(q, q); n >>= 1n; } return r; }
   function encode([X, Y, Z]) { const z = inv(Z), x = X * z % P; let y = Y * z % P; const out = new Uint8Array(32); for (let i = 0; i < 32; i++) { out[i] = Number(y & 255n); y >>= 8n; } out[31] |= Number(x & 1n) << 7; return out; }
   let BASE;
-  const hex = s => typeof s === "string" && /^([0-9a-f]{2})*$/i.test(s) ? Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16)) : null;
-  // message, signature: Uint8Array; publicKey: Uint8Array(32) or 64 hex digits. True only for a valid signature.
+  const hex = s => typeof s === "string" && /^([0-9a-f]{2})*$/.test(s) ? Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16)) : null;
+  const identity = p => encode(p).every((b, i) => b === (i === 0 ? 1 : 0));
+  // message, signature: Uint8Array; publicKey: Uint8Array(32) or 64 lower-case hex digits. True only for a valid
+  // signature. A small-order key, which with R = identity and S = 0 would verify any message, is refused.
+  // tests/fixtures/compat/release/ed25519-vectors.json holds the cases the hosts' verifiers share.
   function verify(message, signature, publicKey) {
     try {
       const pub = typeof publicKey === "string" ? hex(publicKey) : publicKey;
       if (!pub || pub.length !== 32 || !(signature instanceof Uint8Array) || signature.length !== 64) return false;
       const A = decode(pub), R = decode(signature.subarray(0, 32)), S = le(signature.subarray(32));
-      if (!A || !R || S >= L) return false;
+      if (!A || !R || S >= L || identity(times(A, 8n))) return false;
       BASE ||= decode(Uint8Array.from({length: 32}, (_, i) => i === 0 ? 0x58 : 0x66));
       const all = new Uint8Array(64 + message.length); all.set(signature.subarray(0, 32)); all.set(pub, 32); all.set(message, 64);
       const k = mod(le(sha512(all)), L), left = encode(times(BASE, S)), right = encode(add(R, times(A, k)));
@@ -143,14 +151,22 @@ globalThis.WaffleUpdate = (() => {
   }
 
   // ---- the release manifest --------------------------------------------------------------------------------
+  // The hosts apply the same rules before installing (native/windows/src/Core/SelfUpdate.cs UpdateTrust,
+  // native/linux/self_update.py): a strict x.y.z version, integer values, and one canonical signature.
+  const VERSION_OK = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/, SIGNATURE_OK = /^[A-Za-z0-9+/]{85}[AQgw]==$/;
   const URL_OK = /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//;
+  const MAX_MANIFEST = 512 * 1024;
+  // As the hosts' JSON readers: every number finite, and no value more than 64 levels below the top.
+  const readable = (v, depth = 0) => depth <= 64 &&
+    (typeof v === "number" ? Number.isFinite(v) : !v || typeof v !== "object" || Object.values(v).every(x => readable(x, depth + 1)));
   function parseManifest(text) {
     let m;
     try { m = JSON.parse(text); } catch { throw Error("The release manifest is not valid JSON."); }
     const bad = why => { throw Error("The release manifest is not usable: " + why + "."); };
+    if (!readable(m)) bad("a number or nesting no Waffle host reads");
     if (!m || m.format !== "atrium-release") bad("unknown format");
     if (m.version !== 1) bad("version " + m.version + " needs a newer Waffle to read");
-    if (typeof m.app !== "string" || !/^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(m.app)) bad("no app version");
+    if (typeof m.app !== "string" || !VERSION_OK.test(m.app)) bad("no app version");
     if (!Array.isArray(m.assets) || m.assets.length > 50) bad("no downloads");
     for (const a of m.assets) {
       if (!a || typeof a.name !== "string" || !/^[\w.+-]{1,120}$/.test(a.name) || typeof a.url !== "string" || !URL_OK.test(a.url)) bad("a download has no https GitHub address");
@@ -159,7 +175,17 @@ globalThis.WaffleUpdate = (() => {
     if (m.notes != null && (!Array.isArray(m.notes) || !m.notes.every(n => typeof n === "string" && n.length <= 500))) bad("notes must be text");
     return m;
   }
-  const b64 = s => { const t = G.atob(String(s).trim()); return Uint8Array.from(t, c => c.charCodeAt(0)); };
+  // The .sig file: one padded base64 signature, then optional trailing whitespace.
+  const signatureText = text => { const s = text.replace(/[ \t\r\n]+$/, ""); return SIGNATURE_OK.test(s) ? s : null; };
+  const b64 = s => Uint8Array.from(G.atob(s), c => c.charCodeAt(0));
+  const utf8 = bytes => new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
+  // The manifest's bytes: at most 512 KiB of strict UTF-8, no byte-order mark, then parseManifest's rules.
+  function readManifest(bytes) {
+    if (bytes.length > MAX_MANIFEST) throw Error("The release manifest is too large.");
+    let text;
+    try { text = utf8(bytes); } catch { throw Error("The release manifest is not valid JSON."); }
+    return parseManifest(text);
+  }
   const bytesOf = async res => new Uint8Array(await res.arrayBuffer());
   const request = {credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "follow"};
   // {status: "unavailable" | "up-to-date" | "available", manifest?, notes}. Throws on network or signature problems.
@@ -173,11 +199,13 @@ globalThis.WaffleUpdate = (() => {
     if (!doc.ok) throw Error("The release manifest could not be downloaded (" + doc.status + ").");
     if (!sig.ok) throw Error("The release manifest is not signed, so it was ignored.");
     const body = await bytesOf(doc);
-    let signature;
-    try { signature = b64(new TextDecoder().decode(await bytesOf(sig))); } catch { signature = null; }
-    if (!signature || !verify(body, signature, key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
-    const manifest = parseManifest(new TextDecoder().decode(body));
-    return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest)};
+    let text = null;
+    try { text = signatureText(utf8(await bytesOf(sig))); } catch {}
+    if (!text || !verify(body, b64(text), key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
+    const manifest = readManifest(body);
+    // signed: the exact bytes and signature, for a host that checks them itself before installing.
+    return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest),
+      signed: {manifest: body, signature: text}};
   }
 
   // ---- compatibility notes ------------------------------------------------------------------------------------
@@ -205,8 +233,8 @@ globalThis.WaffleUpdate = (() => {
     windows: "Unzip it and replace the old Waffle folder. Quit Waffle first.",
     source: "Unpack it in place of the old copy."
   };
-  // Only on click. Verifies size and SHA-256 against the signed manifest, then saves the file for the user.
-  async function download(asset, o = {}) {
+  // Only on click. Verifies size and SHA-256 against the signed manifest.
+  async function fetchChecked(asset, o) {
     const get = o.fetch || G.fetch?.bind(G);
     const res = await get(asset.url, request);
     if (!res.ok) throw Error(asset.name + " could not be downloaded (" + res.status + ").");
@@ -214,9 +242,27 @@ globalThis.WaffleUpdate = (() => {
     if (bytes.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
     const digest = G.crypto?.subtle && !o.noSubtle ? Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") : sha256(bytes);
     if (digest !== asset.sha256) throw Error(asset.name + " does not match the signed checksum, so it was discarded.");
+    return bytes;
+  }
+  // Saves the checked file for the user.
+  async function download(asset, o = {}) {
+    const bytes = await fetchChecked(asset, o);
     const save = o.save || ((name, data) => G.WaffleIO.exportFile(name, data));
     const saved = await save(asset.name, bytes);
     return {saved: saved !== false, how: HOW[asset.platform] || HOW.source};
+  }
+  // The host's install capability for an offered version: {canInstall, platform, reason, asset}, asset
+  // naming the one download it installs; null where the host has none (macOS, a browser). o.host: tests.
+  async function installer(version, o = {}) {
+    const h = o.host || G.WaffleHost;
+    if (!h?.capabilities?.installUpdate) return null;
+    try { return await h.updateCapability(version); } catch { return null; }
+  }
+  // Only on click of a version the user was shown: the host checks the signed manifest and the bytes
+  // again, asks to restart (Save All first), and answers {outcome: "restarting" | "cancelled" | "download", reason?}.
+  async function install(asset, signed, o = {}) {
+    const bytes = await fetchChecked(asset, o);
+    return (o.host || G.WaffleHost).installUpdate({manifest: signed.manifest, signature: signed.signature, data: bytes});
   }
 
   // ---- state ------------------------------------------------------------------------------------------------------
@@ -307,7 +353,8 @@ globalThis.WaffleUpdate = (() => {
       seen();
     } catch {}
   }
-  function open(host) {
+  // o: as check() (tests); the app passes nothing.
+  function open(host, o = {}) {
     const S = G.WaffleShell;
     if (!S?.dialog) { host?.info?.(t("update.version_notes", {version: APP_VERSION, notes: notes().join(" ")})); return null; }
     const toggle = el("input", null, "ui-checkbox"); toggle.type = "checkbox"; toggle.checked = enabled(); toggle.id = "update-check-auto";
@@ -323,7 +370,7 @@ globalThis.WaffleUpdate = (() => {
     now.onclick = async () => {
       now.disabled = true; status.textContent = "Checking…"; result.replaceChildren();
       try {
-        const r = await check();
+        const r = await check(o);
         writeState({...readState(), lastCheck: Date.now(), latest: r.manifest?.app});
         if (r.status === "unavailable") { status.textContent = r.reason; return; }
         if (r.status === "up-to-date") { status.textContent = t("update.up_to_date", {version: APP_VERSION}); return; }
@@ -332,26 +379,42 @@ globalThis.WaffleUpdate = (() => {
         const list = el("ul", null, "update-notes"); for (const n of [...(m.notes || []), ...r.notes]) list.append(el("li", n));
         result.append(list);
         const mine = m.assets.filter(a => a.platform === platform()), shown = mine.length ? mine : m.assets;
+        const can = await installer(m.app, o), named = can?.canInstall ? m.assets.filter(a => a.name === can.asset) : [];
+        if (named.length === 1) {
+          const a = named[0], b = el("button", t("update.install", {size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
+          b.onclick = async () => {
+            b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
+            let restarting = false;
+            try {
+              const done = await install(a, r.signed, o);
+              restarting = done?.outcome === "restarting";
+              status.textContent = restarting ? "Restarting Waffle…" : done?.outcome === "download" ? done.reason : "Install cancelled.";
+            } catch (e) { status.textContent = e.message; }
+            // Once Waffle is quitting, a second click must not start a second install.
+            finally { b.disabled = restarting; if (restarting) now.disabled = true; }
+          };
+          result.append(b);
+        } else if (can?.reason) result.append(el("p", can.reason, "side-note"));
         for (const a of shown) {
           const b = el("button", t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
           b.onclick = async () => {
             b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
-            try { const d = await download(a); status.textContent = d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."; }
+            try { const d = await download(a, o); status.textContent = d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."; }
             catch (e) { status.textContent = e.message; }
             finally { b.disabled = false; }
           };
           result.append(b);
         }
-        result.append(el("p", t("update.never_installs", {where: ROLLBACK}), "side-note"));
+        result.append(el("p", t(named.length === 1 ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK}), "side-note"));
       } catch (e) { status.textContent = e.message; }
       finally { now.disabled = !toggle.checked; }
     };
-    if (!PUBLIC_KEY) status.textContent = "This build has no release signing key, so it can\u2019t check for updates. Your version and its compatibility are shown above.";
+    if (!(o.publicKey ?? PUBLIC_KEY)) status.textContent = "This build has no release signing key, so it can\u2019t check for updates. Your version and its compatibility are shown above.";
     return S.dialog({title: "Check for Updates", className: "update-dialog", body: [here, label, now, status, result], actions: [
       {label: "What’s New", run: () => { G.WaffleLazy?.need?.("WaffleWhatsNew").then(W => W.open(host)).catch(() => {}); }},
       {label: "Close", primary: true}]}); // i18n-ignore: common button
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
-  return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, check, notes, download,
-    platform, startup, open});
+  return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, readManifest, signatureText, check, notes, download,
+    installer, install, platform, startup, open});
 })();
