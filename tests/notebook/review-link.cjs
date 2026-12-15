@@ -4,7 +4,7 @@
 // Comments/Undo APIs. Pass its checkout until the shared widget owner lands.
 const assert = require("node:assert/strict");
 const path = require("node:path");
-for (const name of ["model", "review-comments", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["model", "review-comments", "undo-store", "widget-catalogue"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require(path.resolve(process.argv[2] || path.join(__dirname, "../.."), "app/packages/widgets/sheet-widgets.js"));
 
 const widgets = WaffleSheetWidgets, comments = WaffleReviewComments, undo = WaffleUndoStore;

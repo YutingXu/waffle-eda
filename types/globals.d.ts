@@ -276,6 +276,8 @@ interface WaffleModelAPI {
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
+  /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
+  findPart(doc: {name: string; items: Item[]}, key: string): PartItem;
   childSheet<D extends DocumentBase>(project: {documents?: D[]} | null | undefined, doc: {id?: string} | null | undefined, symbol: {sheet?: string} | null | undefined): D | null;
   pristineImportPlaceholder(doc: DocumentBase): boolean;
   isOffsheet(item: {kind: string; schPaint?: any}): boolean;

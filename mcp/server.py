@@ -103,13 +103,15 @@ TOOLS = [
      dict(section={"enum":["changes","categories","fields"]}, area={"enum":REVIEW_AREAS},
           status={"enum":REVIEW_STATUSES}, query=STRING, key=STRING, **PAGES), []),
     ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. For filtered search (by designator, value, footprint, sheet, or proximity), use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
-    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. document_id accepts ID or name." + UNTRUSTED_TEXT_NOTE, dict(component_id=STRING, document_id=STRING), ["component_id"]),
+    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. component_id is the component's ID or designator "
+     "(a designator on several documents is refused with the candidates: add document_id). document_id accepts ID or name." + UNTRUSTED_TEXT_NOTE, dict(component_id=STRING, document_id=STRING), ["component_id"]),
     ("list_nets", "Read PCB pad and route net assignments, or schematic labels and wire annotations. Schematic net compilation is available in the editor. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
     ("board_connectivity", "Inspect copper connectivity on a saved PCB. Page net islands, ratsnest airwires, shorted islands or source-geometry notes. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, section={"enum":["nets","airwires","shorts","source_notes"]}, **PAGES), []),
     ("list_source_rules", "Inspect imported Altium rules, original fields, scope, priority and transferable minimums in mm. A null candidate requires source-tool interpretation. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, priority={"type":["string","integer"]}, **PAGES), []),
     ("check_board_rules", "Page clearance, track-width and via-drill findings from the editor's PCB checker. Board-specific rules override project defaults. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
     ("list_library", "Page symbol and footprint definitions in the saved project. Use find_parts for structured part search or query for placed parts." + UNTRUSTED_TEXT_NOTE, dict(**PAGES), []),
-    ("propose_component_edits", "Write a separate .waffle-ai proposal beside the project for review in Waffle. The project file is never changed by this tool.", {
+    ("propose_component_edits", "Write a separate .waffle-ai proposal beside the project for review in Waffle. The project file is never changed by this tool. "
+     "component_id is the component's ID or a designator that names one component.", {
         "changes": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "properties": {"component_id": STRING, "field": {"enum": sorted(EDIT_FIELDS)}, "value": {"type": ["string", "number"]}}, "required": ["component_id", "field", "value"], "additionalProperties": False}}}, ["changes"])
 ]
 
@@ -242,13 +244,14 @@ def error_shape(error):
                 else "not_found" if isinstance(error, KeyError) else "invalid_arguments" if isinstance(error, (TypeError, RecursionError))
                 else "io_error" if isinstance(error, OSError) else "invalid_arguments" if str(error) == "Unknown tool or invalid arguments." else "tool_failed")
     message = "The arguments are nested too deeply." if isinstance(error, RecursionError) else (
-        "Not found: " + str(error.args[0])[:200] if isinstance(error, KeyError) and error.args else str(error))
+        "Not found: " + str(error.args[0])[:200] + ". Check the ID or name against the list tool for that kind of object "
+        "(list_documents, list_components, list_items or list_library)." if isinstance(error, KeyError) and error.args else str(error))
     return {"code": code, "message": message, "retryable": code in RETRYABLE}
 
 
 def error_result(error):
     shape = error_shape(error)
-    return {"content": [{"type": "text", "text": str(error) if not isinstance(error, RecursionError) else shape["message"]}],
+    return {"content": [{"type": "text", "text": shape["message"]}],
             "isError": True, "structuredContent": {"error": shape}}
 
 
@@ -408,7 +411,7 @@ class Server:
         self.initialized = False
         self._tools_changed = False
         self.project = None
-        self.documents = self.defs = self.parts = None
+        self.documents = self.defs = None
         self.digest = None
         self.board_runner = None
         self._performance_generation = None
@@ -681,7 +684,7 @@ class Server:
         }
 
     def release_design(self):
-        self.project = self.documents = self.defs = self.parts = None
+        self.project = self.documents = self.defs = None
         self.board_reports.clear()
 
     def saved_bytes(self, require=False, models=False, recover=False, local_sources=False, reuse=False):
@@ -757,7 +760,6 @@ class Server:
     def index_design(self, p):
         self.documents = {d["id"]: d for d in p["documents"]}
         self.defs = {d["id"]: d for d in p["library"]}
-        self.parts = {i["id"]: (d, i) for d in p["documents"] for i in d["items"] if i["kind"] == "part"}
         self.project = p
         return p
 
@@ -829,13 +831,32 @@ class Server:
         finally:
             self._performance_tool = False
 
+    @staticmethod
+    def _find_part(docs, key, document=None):
+        """A placed component by ID or designator (case-insensitive; an ID wins), on one document or anywhere in the
+        project: the rule of Waffle.findPart (model.js), which the engine's tools use. These read tools run on the
+        saved JSON without the engine. A designator that names several components is an error listing them."""
+        key = str(key)
+        scope = [document] if document is not None else docs
+        hits = [(d, i) for d in scope for i in d["items"] if i.get("kind") == "part" and i.get("id") == key] or \
+               [(d, i) for d in scope for i in d["items"] if i.get("kind") == "part" and str(i.get("ref", "")).strip().upper() == key.strip().upper()]
+        where = "on " + str(document.get("name") or document["id"]) if document is not None else "in the project"
+        if not hits:
+            raise ToolError("No component " + key[:200] + " is " + where + " (by ID or designator). "
+                            "list_components lists the components with their IDs and designators.", "not_found")
+        if len(hits) > 1:
+            raise ToolError("Several components are called " + key[:200] + " " + where + ": " +
+                            ", ".join("%s on %s (ID %s)" % (i.get("ref") or "?", d.get("name") or d["id"], i["id"]) for d, i in hits[:20]) +
+                            (", …" if len(hits) > 20 else "") + ". Pass one ID, or a document_id.", "invalid_arguments")
+        return hits[0]
+
     def _pick_doc(self, docs, document_id, *, require_pcb=False):
         if document_id is not None:
             hit = (next((d for d in docs if d["id"] == document_id), None)
                    or next((d for d in docs if d.get("name") == document_id), None)
                    or next((d for d in docs if str(d.get("name", "")).casefold() == str(document_id).casefold()), None))
             if hit is None:
-                raise KeyError(document_id)
+                raise ToolError("The project has no document " + str(document_id)[:200] + ". list_documents lists the documents with their IDs.", "not_found")
         else:
             hit = next((d for d in docs if d["kind"] == "pcb"), None)
             if hit is None and not require_pcb:
@@ -913,18 +934,12 @@ class Server:
                 matches = [x for x in self.defs.values() if str(x.get("name", "")).casefold() == cf]
                 defn = next((x for x in matches if not x.get("mirrorOf")), matches[0] if matches else None)
             if defn is None:
-                raise KeyError(key)
+                raise ToolError("The library has no definition " + str(key)[:200] + " (by ID or name). list_library lists the definitions with their IDs.", "not_found")
             member_id = defn["id"] if defn["id"] in self.scoped_members else defn.get("mirrorOf")
             return {"definition": _strip_library_def(defn), "untrusted_design_text": True, **self._provenance(member_id=member_id)}
         if name == "inspect_component":
-            if "document_id" in a:
-                doc = self._pick_doc(p["documents"], scoped_doc_id, require_pcb=False)
-                i = next((item for item in doc["items"] if item["kind"] == "part" and item["id"] == a["component_id"]), None)
-                if i is None:
-                    raise KeyError(a["component_id"])
-                d = doc
-            else:
-                d, i = self.parts[a["component_id"]]
+            doc = self._pick_doc(p["documents"], scoped_doc_id, require_pcb=False) if "document_id" in a else None
+            d, i = self._find_part(p["documents"], a["component_id"], doc)
             return {"document": d["id"], "component": i, "definition": self.defs[i["def"]], "untrusted_design_text": True}
         if name == "inspect_item":
             include_pour = bool(a.get("include_pour_geometry"))
@@ -934,7 +949,11 @@ class Server:
             else:
                 doc, item = next(((doc, i) for doc in p["documents"] for i in doc["items"] if i["id"] == a["item_id"]), (None, None))
             if item is None:
-                raise KeyError(a["item_id"])
+                parts = [(d, i) for d in ([doc] if doc else p["documents"]) for i in d["items"]
+                         if i.get("kind") == "part" and str(i.get("ref", "")).casefold() == str(a["item_id"]).casefold()]
+                raise ToolError("No item " + str(a["item_id"])[:200] + " is " + ("on " + str(doc.get("name") or doc["id"]) if doc else "in the project") + ". " +
+                                ("inspect_item takes an item ID; " + str(a["item_id"])[:64] + " is a component designator: use inspect_component, or the ID " +
+                                 " or ".join(i["id"] for _, i in parts[:5]) + "." if parts else "list_items lists the items with their IDs."), "not_found")
             return {"document_id": doc["id"], "item": _format_item(item, include_pour), "untrusted_design_text": True,
                     **self._provenance(member_id=doc["id"], doc=doc)}
         if name == "propose_component_edits":
@@ -1097,7 +1116,7 @@ class Server:
             if not isinstance(c, dict) or set(c) != {"component_id", "field", "value"}:
                 raise ValueError("Invalid change fields.")
             field, val = c["field"], c["value"]
-            d, i = self.parts[c["component_id"]]
+            d, i = self._find_part(self.project["documents"], c["component_id"])
             if field not in EDIT_FIELDS or (i["id"],field) in seen:
                 raise ValueError("Unknown or repeated field.")
             if field in {"ref","value"}:
