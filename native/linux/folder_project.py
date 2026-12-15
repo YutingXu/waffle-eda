@@ -677,6 +677,12 @@ def create_selected(path):
         os.close(fd)
 
 
+def chosen(path, creating):
+    """The project folder the user chose in chooseProjectFolder's dialog. Creating makes that folder and names the
+    manifest after it: the page's suggested name only fills the dialog, so it is not a parameter."""
+    return create_selected(path) if creating else RootFolder.selected(path)
+
+
 def read_stream(fd, limit, collect=False):
     sha = hashlib.sha256()
     count = 0

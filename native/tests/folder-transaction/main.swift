@@ -68,17 +68,9 @@ func checkDeviceBarriers(_ path:String) throws -> [String:Any] {
 do {
     let args = CommandLine.arguments
     guard args.count == 4 else { throw FolderFailure("Expected root, manifest name and command.") }
-    // The selection chooseProjectFolder replies with (main.swift): the root is the path the user chose and
-    // the page's suggested name is unused, as in the save panel.
+    // chooseProjectFolder's selection, from the same call main.swift makes; ROOT is the path the user chose.
     if args[3] == "create" || args[3] == "open" {
-        let url = URL(fileURLWithPath:args[1])
-        var s = stat()
-        let isFolder = lstat(url.path,&s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
-        let offered = args[3] == "create"
-            ? try FolderTransactions.offer(root:url, manifest:try FolderTransactions.createRoot(at:url), newProject:true)
-            : try FolderTransactions.offer(root:isFolder ? url : url.deletingLastPathComponent(),
-                                           manifest:isFolder ? nil : url.lastPathComponent, newProject:false)
-        output(offered.selection)
+        output(try FolderTransactions.chosen(URL(fileURLWithPath:args[1]), creating:args[3] == "create").selection)
         exit(0)
     }
     let store = try FolderTransactions(root:URL(fileURLWithPath:args[1]),manifest:args[2],checkpoint:checkpoint)

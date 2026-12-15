@@ -1,5 +1,37 @@
 [
  {
+  "id": "create-into-fresh-folder",
+  "message": "chooseProjectFolder {mode:\"create\"}",
+  "baseline": false,
+  "why": "Every host answers a first save into a new folder with the full selection (folder-project-ui.js create). Never baselined: a host that stops answering fails here.",
+  "before": {
+   "Projects/": ""
+  },
+  "steps": [
+   {
+    "command": "create",
+    "selection": "Projects/Sensor",
+    "manifest": "Sensor.waffle",
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ],
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "name": "Sensor"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Projects/Sensor": []
+  }
+ },
+ {
   "id": "create-names-manifest-after-folder",
   "message": "chooseProjectFolder {mode:\"create\"}",
   "why": "docs/format-2.md, first Save: a folder such as `Sensor Board/` with `Sensor Board.waffle` inside. The page's name only suggests the folder (closed beta 0.8.5 report B1).",
@@ -17,7 +49,13 @@
       "manifest": "USB Bridge.waffle",
       "name": "USB Bridge"
      }
-    }
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ]
    }
   ],
   "after": {
@@ -100,6 +138,169 @@
        "state": "conflict"
       }
      }
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ]
+   }
+  ],
+  "after": {
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+  }
+ },
+ {
+  "id": "read-returns-base64-data",
+  "message": "folderRead",
+  "why": "folder-transaction/README.md: a read returns each file as base64 `data` with its sha256 and length; the page decodes `data` (folder-project-engine.js).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "read",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "paths": [
+      "Power.wsch"
+     ]
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "files": [
+       {
+        "path": "Power.wsch",
+        "data": "eyJraW5kIjoic2NoZW1hdGljIiwiZm9ybWF0VmVyc2lvbiI6IjIuMCIsImlkIjoiczEifQp7ImtpbmQiOiJuZXRsYWJlbCIsImlkIjoibjEiLCJ0ZXh0IjoiQSJ9Cg=="
+       }
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "status-reports-settled-shape",
+  "message": "folderStatus",
+  "why": "folder-transaction/README.md: status is {state, paths}; the page reads state and paths directly (folder-project.js).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "status",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "expect": {
+     "ok": true,
+     "result": {
+      "state": "settled",
+      "paths": []
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "resolve-conflict-keeps-saved-bytes",
+  "message": "folderConflict, folderResolve",
+  "why": "docs/format-2.md, conflict review: resolving with \"staged\" installs those bytes and settles the journal.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "acknowledged"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "write",
+    "files": {
+     "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+    }
+   },
+   {
+    "command": "resolve",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "use": "staged",
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+  }
+ },
+ {
+  "id": "resolve-conflict-keeps-outside-bytes",
+  "message": "folderConflict, folderResolve",
+  "why": "docs/format-2.md, conflict review: resolving with \"external\" installs those bytes and settles the journal.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "acknowledged"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "write",
+    "files": {
+     "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+    }
+   },
+   {
+    "command": "resolve",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "use": "external",
+    "expect": {
+     "saved": true
     }
    }
   ],
@@ -528,7 +729,7 @@
  {
   "id": "commit-refuses-case-duplicate",
   "message": "folderCommit",
-  "why": "docs/format-2.md, Paths and external changes: reject case-folded duplicates.",
+  "why": "docs/format-2.md, Paths and external changes: reject case-folded duplicates. Run only on a case-sensitive volume: on APFS or NTFS the existing file refuses the save for another reason.",
   "before": {
    "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
    "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
@@ -562,6 +763,85 @@
   "after": {
    "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
    "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  },
+  "requires": [
+   "case-sensitive"
+  ]
+ },
+ {
+  "id": "commit-refuses-backslash",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject backslashes.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "a\\b.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"a\\\\b.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/a\\b.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-trailing-space",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject trailing dots and spaces.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheets /Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Sheets /Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/Sheets /Power.wsch": null
   }
  }
 ]

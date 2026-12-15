@@ -1152,9 +1152,18 @@ final class FolderTransactions {
         result["draftScope"] = draftScope
         return result
     }
-    /// The store and the page's selection for a chosen folder: a new project's manifest, or the selected
-    /// manifest after recovery. A recovery that cannot settle leaves `status` in the selection for review.
-    static func offer(root: URL, manifest: String?, newProject: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
+    /// The store and the page's selection for the folder or manifest the user chose. Creating makes the chosen
+    /// folder and names the manifest after it: the page's suggested name only fills the save panel, so it is
+    /// not a parameter. Opening selects the folder's manifest after recovery; a recovery that cannot settle
+    /// leaves `status` in the selection for review.
+    static func chosen(_ url: URL, creating: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true) }
+        var s = stat()
+        let isFolder = lstat(url.path,&s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
+        return try offer(root:isFolder ? url : url.deletingLastPathComponent(), manifest:isFolder ? nil : url.lastPathComponent,
+                         newProject:false)
+    }
+    private static func offer(root: URL, manifest: String?, newProject: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
         let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root))
         var pending: [String:Any]?
         if !newProject {

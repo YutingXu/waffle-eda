@@ -207,7 +207,7 @@ jobs:
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: '1'
           DOTNET_NOLOGO: '1'
-        run: python -B native/tests/host-conformance/run.py --only windows
+        run: python -B native/tests/host-conformance/run.py --only windows --require windows
       - name: Build and package the Windows host
         if: ${{ !cancelled() }}
         timeout-minutes: 15

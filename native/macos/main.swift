@@ -2168,13 +2168,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     /// Used by File > Open, Finder, archive extraction, and an explicitly selected new folder.
     /// The renderer adopts the grant only after it validates its requested visible document.
-    func offerFolder(_ url: URL, id: Int, asFile: Bool, newManifest: String? = nil, memberPath: String? = nil) {
+    func offerFolder(_ url: URL, id: Int, asFile: Bool, creating: Bool = false, memberPath: String? = nil) {
         folderQueue.async { [self] in
             do {
-                if newManifest == nil { try ProjectFileType.checkSelection(url) }
-                let isFolder = Self.isFolder(url)
-                let (store, selected) = try FolderTransactions.offer(root:isFolder ? url : url.deletingLastPathComponent(),
-                    manifest:newManifest ?? (isFolder ? nil : url.lastPathComponent), newProject:newManifest != nil)
+                if !creating { try ProjectFileType.checkSelection(url) }
+                let (store, selected) = try FolderTransactions.chosen(url, creating:creating)
                 let name = store.manifest
                 guard self.folders.count < 8 else { throw FolderFailure("Close a project before choosing another folder.") }
                 let grant = store.grant
@@ -2484,10 +2482,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         panel.beginSheetModal(for:window) { response in
             guard self.currentRequest(id) else { return }
             guard response == .OK, let url = panel.url else { self.reply(id,false); return }
-            do {
-                let name = try FolderTransactions.createRoot(at:url)
-                self.offerFolder(url,id:id,asFile:false,newManifest:name)
-            } catch { self.reply(id,error:error.localizedDescription) }
+            self.offerFolder(url,id:id,asFile:false,creating:true)
         }
     }
 

@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """The page-to-host message interface, checked against all three native hosts.
 
-native/bridge.js is the only page code that sends a host message. This check reads every action
-it sends and every action each host's dispatcher accepts, and fails when a host lacks an action
-the bridge offers it, or accepts one the bridge never sends it. Actions the bridge offers to some
-hosts only are listed in OFFERED with the bridge's reason; host-private messages sent by a host's
-own injected script are listed in PRIVATE. Known gaps are in baseline.json ("interface"), a list
-that may only shrink.
+native/bridge.js is the only page code that sends a host message. offered.cjs runs it once per platform
+shape and lists the actions each host can be sent; this check reads every action each host's dispatcher
+accepts and fails when a host lacks an action it can be sent, or accepts one it is never sent. Every send
+must name its action as a double-quoted literal, so no action escapes the reading. Known gaps are in
+baseline.json ("interface"), each with the reason it is safe; the list may only shrink. Host-private
+messages sent by a host's own injected script are listed in PRIVATE.
 
     python3 native/tests/host-conformance/interface.py           # check
     python3 native/tests/host-conformance/interface.py --table   # print the action table
 """
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,27 +32,6 @@ DISPATCH = {
     "linux": [("native/linux/waffle.py", r"\n    def on_message\(_manager, result\):", r"\n    def policy\(_editor, decision, kind\):")],
 }
 
-# Actions bridge.js offers to some hosts only, and why.
-OFFERED = {
-    # `...(!webview ? {...})`: WebView2 has no opaque library-folder grants or system-browser bridge.
-    "chooseLibraryFolder": {"macos", "linux"}, "libraryFolderList": {"macos", "linux"},
-    "libraryFolderRead": {"macos", "linux"}, "libraryFolderWrite": {"macos", "linux"},
-    "forgetLibraryFolder": {"macos", "linux"}, "openKiCadLicence": {"macos", "linux"}, "openURL": {"macos", "linux"},
-    # The macOS title bar (data-waffle-native-titlebar="macos") and WKWebView's verified reads.
-    "macShortcutGlyphs": {"macos"}, "inputDiagnostics": {"macos"}, "folderReadVerified": {"macos"},
-    "revealProject": {"macos"},
-    # WebView2 only: same-network sockets and the drop target that WebView2 does not deliver to the page.
-    "lanConnect": {"windows"}, "lanSend": {"windows"}, "lanClose": {"windows"},
-    "notebookDropTarget": {"windows"}, "notebookDropAccept": {"windows"}, "notebookDropCancel": {"windows"},
-    # Replies to a host that cannot await the page's promise (WebKitGTK, WebView2); WKWebView awaits it.
-    "saveForClose": {"windows", "linux"}, "foreignCloseReviewed": {"windows", "linux"}, "butterDropFinish": {"windows", "linux"},
-    # printPDF: WebView2 prints the mounted pages itself (window.print), so Windows never receives it.
-    "printPDF": {"macos", "linux"},
-    # Reached only with a drop token the host issued: Windows' notebookDropOffer, or the script WebKitGTK
-    # injects for a dropped file. WKWebView hands the page the files themselves, so macOS issues none.
-    "notebookDrop": {"windows", "linux"},
-}
-
 # Messages a host's own injected script sends (not bridge.js).
 PRIVATE = {
     "macos": {"captionDragArea"},   # main.swift's caption script
@@ -62,13 +44,44 @@ def text(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
+SENDERS = r"\b(?:request|importRequest|readGit|forFolder)\("
+
+
 def bridge_actions():
     src = text("native/bridge.js")
     found = set()
-    for pattern in (r'\brequest\("(\w+)"', r'\bimportRequest\("(\w+)"', r'\breadGit\("(\w+)"', r'\bforFolder\("(\w+)"',
-                    r'\baction\s*:\s*"(\w+)"', r'"action"\s*:\s*"(\w+)"'):
+    for pattern in (SENDERS + r'\s*"(\w+)"', r'\baction\s*:\s*"(\w+)"', r'"action"\s*:\s*"(\w+)"'):
         found |= set(re.findall(pattern, src))
     return found
+
+
+def unparsed_sends():
+    """Send calls whose action is not a double-quoted literal. The wrappers forward their `action` parameter."""
+    src, rows = text("native/bridge.js"), []
+    for m in re.finditer(SENDERS + r'\s*([^\s,)]+)', src):
+        if src[max(0, m.start() - 9):m.start()] != "function " and not re.fullmatch(r'"\w+"|action', m.group(1)):
+            rows.append(f"bridge.js:{src.count(chr(10), 0, m.start()) + 1} sends {m.group(1)}, not a literal action")
+    for m in re.finditer(r'\baction\s*:\s*([^\s,}]+)', src):
+        if not re.fullmatch(r'"\w+"', m.group(1)):
+            rows.append(f"bridge.js:{src.count(chr(10), 0, m.start()) + 1} sends action {m.group(1)}, not a literal")
+    return rows
+
+
+def node():
+    version = re.search(r"^NODE_VERSION=(\S+)", text("scripts/ci/install-node.sh"), re.M).group(1)
+    pinned = Path(os.environ.get("ATRIUM_CI_CACHE", Path.home() / ".cache/atrium-ci")) / f"node-{version}/bin/node"
+    found = os.environ.get("NODE") or shutil.which("node") or (str(pinned) if pinned.exists() else None)
+    if not found:
+        raise SystemExit(f"interface.py needs Node: set NODE, or install it with PREFIX={pinned.parent.parent} "
+                         "sh scripts/ci/install-node.sh")
+    return found
+
+
+def offered():
+    """{host: actions bridge.js can send it}, from offered.cjs."""
+    out = subprocess.run([node(), str(Path(__file__).with_name("offered.cjs")), str(ROOT / "native/bridge.js")],
+                         capture_output=True, text=True, check=True)
+    return {host: set(actions) for host, actions in json.loads(out.stdout).items()}
 
 
 def host_actions(host):
@@ -95,31 +108,31 @@ def host_actions(host):
 
 
 def gaps():
-    sent = bridge_actions()
+    sent, offer = bridge_actions(), offered()
     handled = {h: host_actions(h) for h in HOSTS}
-    rows = []
+    rows = unparsed_sends()
     for action in sorted(sent.union(*handled.values())):
-        offered = OFFERED.get(action, set(HOSTS)) if action in sent else set()
         for host in HOSTS:
             if action in PRIVATE[host]:
                 continue
-            if host in offered and action not in handled[host]:
+            if action in offer[host] and action not in handled[host]:
                 rows.append(f"{host} lacks {action}")
-            elif host not in offered and action in handled[host]:
+            elif action not in offer[host] and action in handled[host]:
                 rows.append(f"{host} handles {action}, which bridge.js never sends it")
-    return sent, handled, rows
+    return sent, offer, handled, rows
 
 
 def main():
-    sent, handled, rows = gaps()
+    sent, offer, handled, rows = gaps()
     if "--table" in sys.argv:
         print("| action | sent by bridge.js | " + " | ".join(HOSTS) + " |\n|---|---|---|---|---|")
         for action in sorted(sent.union(*handled.values())):
-            offered = OFFERED.get(action, set(HOSTS)) if action in sent else set()
-            cells = [handled[h].get(action) or ("**missing**" if h in offered else "-") for h in HOSTS]
+            cells = [handled[h].get(action) or ("**missing**" if action in offer[h] else "-") for h in HOSTS]
             print(f"| {action} | {'yes' if action in sent else 'no'} | " + " | ".join(cells) + " |")
         return 0
-    known = set(json.loads(text("native/tests/host-conformance/baseline.json"))["interface"])
+    reasons = json.loads(text("native/tests/host-conformance/baseline.json"))["interface"]
+    rows += [f"baseline.json gives no reason for: {gap}" for gap, why in reasons.items() if not str(why).strip()]
+    known = set(reasons)
     new, fixed = sorted(set(rows) - known), sorted(known - set(rows))
     for row in new:
         print("FAIL  " + row)

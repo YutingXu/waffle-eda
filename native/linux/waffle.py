@@ -2152,8 +2152,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             panel.destroy()
         if selected is None:
             return False
-        root = folder_project.create_selected(selected) if creating else folder_project.RootFolder.selected(selected)
-        return grant_folder(root)
+        return grant_folder(folder_project.chosen(selected, creating))
 
     def notebook_action(action, request):
         def finished(value=None, error=None):

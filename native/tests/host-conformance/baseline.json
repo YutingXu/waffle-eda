@@ -1,32 +1,137 @@
 {
  "interface": {
-  "windows handles printPDF, which bridge.js never sends it": "WebView2 prints the mounted pages (window.print); the reply is dead code"
+  "linux lacks notebookDropAccept": "watchDropTarget returns unless the page runs under WebView2 (`if (!webview) return`)",
+  "linux lacks notebookDropCancel": "watchDropTarget returns unless the page runs under WebView2 (`if (!webview) return`)",
+  "linux lacks notebookDropTarget": "watchDropTarget returns unless the page runs under WebView2 (`if (!webview) return`)",
+  "macos lacks notebookDropAccept": "watchDropTarget returns unless the page runs under WebView2 (`if (!webview) return`)",
+  "macos lacks notebookDropCancel": "watchDropTarget returns unless the page runs under WebView2 (`if (!webview) return`)",
+  "macos lacks notebookDropTarget": "watchDropTarget returns unless the page runs under WebView2 (`if (!webview) return`)",
+  "linux lacks revealProject": "canRevealProject is true only on the WKWebView channel (`wk && channel === wk`)",
+  "windows lacks revealProject": "canRevealProject is true only on the WKWebView channel (`wk && channel === wk`)",
+  "macos lacks saveForClose": "sent only when the host asks for a report; WKWebView awaits the returned promise instead (main.swift calls it with report false or none)",
+  "macos lacks foreignCloseReviewed": "sent only when the host asks for a report; WKWebView awaits the returned promise instead (main.swift calls it with report false or none)",
+  "macos lacks butterDropFinish": "finishTypedDrop answers WebView2's butterDropOffer and the script WebKitGTK injects; WKWebView awaits __waffleNativeDropOffer directly",
+  "macos lacks notebookDrop": "needs a drop token the host issued; WKWebView hands the page the files themselves, so macOS issues none"
  },
  "cases": {
   "create-names-manifest-after-folder": {
-   "windows": "FolderHost.cs ChooseFolder names the manifest after the page's suggestion (closed beta 0.8.5 B1)",
-   "double": "editor-folders.cjs names the manifest after the page's suggestion and ignores mode"
+   "windows": {
+    "why": "FolderHost.cs ChooseFolder names the manifest after the page's suggestion (closed beta 0.8.5 B1)",
+    "got": {
+     "result": {
+      "manifest": "Untitled.waffle"
+     }
+    }
+   },
+   "double": {
+    "why": "editor-folders.cjs names the manifest after the page's suggestion and ignores mode",
+    "got": {
+     "result": {
+      "manifest": "Untitled.waffle"
+     }
+    }
+   }
   },
   "open-reports-interrupted-save-conflict": {
-   "windows": "FolderProject.Info never carries status, so the page cannot offer conflict review",
-   "linux": "the selection reports recoveryPending: recovery runs at the first read, not at selection"
+   "windows": {
+    "why": "FolderProject.Info never carries status, so the page cannot offer conflict review",
+    "got": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "status": null
+     }
+    }
+   },
+   "linux": {
+    "why": "the selection reports recoveryPending: recovery runs at the first read, not at selection",
+    "got": {
+     "ok": true,
+     "result": {
+      "status": {
+       "state": "recoveryPending"
+      }
+     }
+    }
+   }
   },
   "commit-refuses-device-name-before-space": {
-   "macos": "portableParts does not trim the stem before the device check; owner review",
-   "linux": "relative() does not trim the stem before the device check; owner review",
-   "double": "WaffleProjectArchive.portable does not trim the stem before the device check; owner review"
+   "macos": {
+    "why": "portableParts does not trim the stem before the device check; owner review",
+    "got": {
+     "saved": true
+    }
+   },
+   "linux": {
+    "why": "relative() does not trim the stem before the device check; owner review",
+    "got": {
+     "saved": true
+    }
+   },
+   "double": {
+    "why": "WaffleProjectArchive.portable does not trim the stem before the device check; owner review",
+    "got": {
+     "saved": true
+    }
+   }
   },
   "commit-refuses-c1-control": {
-   "macos": "portableParts refuses U+0000 to U+001F and U+007F only; owner review",
-   "linux": "relative() refuses U+0000 to U+001F and U+007F only; owner review"
+   "macos": {
+    "why": "portableParts refuses U+0000 to U+001F and U+007F only; owner review",
+    "got": {
+     "saved": true
+    }
+   },
+   "linux": {
+    "why": "relative() refuses U+0000 to U+001F and U+007F only; owner review",
+    "got": {
+     "saved": true
+    }
+   }
   },
   "commit-refuses-65-components": {
-   "windows": "FolderFormat.PathName has no component limit",
-   "double": "WaffleProjectArchive.portable has no component limit"
+   "windows": {
+    "why": "FolderFormat.PathName has no component limit",
+    "got": {
+     "saved": true
+    }
+   },
+   "double": {
+    "why": "WaffleProjectArchive.portable has no component limit",
+    "got": {
+     "saved": true
+    }
+   }
   },
   "commit-refuses-4097-utf8-bytes": {
-   "windows": "FolderFormat.PathName counts UTF-16 units, not UTF-8 bytes",
-   "double": "WaffleProjectArchive.portable has no path length limit"
+   "windows": {
+    "why": "FolderFormat.PathName counts UTF-16 units, not UTF-8 bytes",
+    "got": {
+     "saved": true
+    }
+   },
+   "double": {
+    "why": "WaffleProjectArchive.portable has no path length limit",
+    "got": {
+     "saved": true
+    }
+   }
+  },
+  "read-returns-base64-data": {
+   "double": {
+    "why": "WaffleBrowserProject folderRead returns raw bytes under `bytes`, not base64 `data`",
+    "got": {
+     "ok": true,
+     "result": {
+      "files": [
+       {
+        "path": "Power.wsch",
+        "data": null
+       }
+      ]
+     }
+    }
+   }
   }
  }
 }
