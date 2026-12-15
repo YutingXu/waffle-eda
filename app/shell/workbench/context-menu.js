@@ -514,10 +514,11 @@ globalThis.WaffleContextMenu = (() => {
         const run = async () => {
           try {
             if (ctx.project) {
-              // A project menu acts on its project as it is now: an edit while the menu was open (undo, an import
-              // landing) replaced the project object but kept its id. A project closed since does nothing.
+              // A project menu acts on its project as it is now: undo, redo, Add Existing or a mirror refresh while
+              // the menu was open replaced the project object but kept the project. A project closed since, or one
+              // another project replaced in its place (replacedSlots), leaves its menu with nothing to act on.
               const session = ctx.projectId != null && ctx.host.session(ctx.projectId);
-              if (!session) return;
+              if (!session || (replacedSlots.get(ctx.projectId) || 0) !== ctx.slot) return;
               ctx.project = session.project;
               if (ctx.host.project() !== ctx.project && !e.keepInactive) {
                 if (!await ctx.host.activateProject?.(ctx.projectId) || ctx.host.activeProjectId() !== ctx.projectId) return;
@@ -882,6 +883,7 @@ globalThis.WaffleContextMenu = (() => {
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = focus;
     lastCtx = ctx;
+    if (ctx?.project) ctx.slot = replacedSlots.get(ctx.projectId) || 0;
     const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     items(root)[0]?.focus();
@@ -936,6 +938,10 @@ globalThis.WaffleContextMenu = (() => {
 
   // ------------------------------------------------------------------ actions
   let lastCtx = null;
+  // How often another project has taken each project slot's place (Open into it, Close Project's empty workspace):
+  // a replace event that is not sameProject (and not a switch between open projects). Undo, redo, Add Existing
+  // and a mirror refresh keep the project: sameProject, or no replace event at all.
+  const replacedSlots = new Map();
   globalThis.WaffleKeymap?.onChange(() => {
     if (!root || !lastCtx) return;
     const kind = lastCtx.kind || lastCtx.doc?.kind;
@@ -1028,7 +1034,11 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("add-existing", () => addExisting(host));
     host.registerAction("reveal-project", () => revealProject(host));
     host.on?.("document", () => {lastCtx = null;});
-    host.on?.("replace", () => {lastCtx = null;});
+    host.on?.("replace", detail => {
+      lastCtx = null;
+      const id = host.activeProjectId?.();
+      if (!detail?.sameProject && !detail?.switched && id != null) replacedSlots.set(id, (replacedSlots.get(id) || 0) + 1);
+    });
     host.on?.("selection", () => {if (lastCtx && !root) lastCtx = null;});
   }
   // The browser's editing menu also contains page navigation or inspection commands.

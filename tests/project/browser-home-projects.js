@@ -267,20 +267,21 @@ module.exports = async function homeProjects(browser) {
       await shown("Validate Project");
       return [opened, H.project() === original, menus];
     }), [true, true, [true, true]], "ordinary project replacement stays undoable, and the project's menus open before the panel follows it");
-    // A redo while the project's menu is open replaces the project object again: the chosen command still acts.
+    // A refresh of the same project while its menu is open (a workspace window's mirror refresh; Add Existing and a
+    // history branch switch do the same) replaces the project object: the chosen command still acts. (Another
+    // project taking its place leaves the old menu inert: browser-workbench-tree.js, projectMenuTargets.)
     assert.deepEqual(await page.evaluate(async () => {
       const H = WaffleNavHost, act = H.act, acted = [], modules = WaffleLazy.forAction("erc", H.doc().kind);
       if (modules) await WaffleLazy.need(modules);
-      const summary = document.querySelector(".project-tree > summary"), box = summary.getBoundingClientRect();
+      const shown = H.project(), summary = document.querySelector(".project-tree > summary"), box = summary.getBoundingClientRect();
       summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
       await WaffleLazy.need("WaffleContextMenu");
       const item = [...document.querySelectorAll(".nav-menu-portal .nav-menu-item")].find(row => row.textContent.startsWith("Project Options…"));
-      H.historyGo(1);
+      const same = await H.replaceProject(Waffle.clone(shown), {workspaceMirror:true, force:true});
       H.act = action => { acted.push(action); };
       try { item.click(); } finally { H.act = act; }
-      H.historyGo(-1);
-      return acted;
-    }), ["erc"], "a project menu command chosen after its project object was replaced still acts");
+      return [same && H.project() !== shown, acted];
+    }), [true, ["erc"]], "a project menu command chosen after a refresh replaced the project object still acts");
 
     const before = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.id));
     const addExisting = async () => {
