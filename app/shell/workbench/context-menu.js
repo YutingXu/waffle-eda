@@ -167,7 +167,7 @@ globalThis.WaffleContextMenu = (() => {
     ],
     frame: [
       // A frame of a channel group opens that group's card (channels.js), so the entry says so.
-      ["Repeat Frame as Channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.managesGroup?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id]) ? "Manage Channel Group…" : "Repeat Frame as Channels…")}],
+      ["Repeat Frame as Channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.repeatLabel?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id], {frame:true}) ?? "Repeat Frame as Channels…")}],
       ["Convert Frame to Sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}],
       ...EDIT, ...TAIL
     ],

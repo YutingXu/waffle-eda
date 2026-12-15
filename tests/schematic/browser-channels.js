@@ -379,6 +379,50 @@ async function browserChannels(browser) {
         WaffleNavHost.select(list, list[0]);
       });
       await spage.locator("#inspector button", {hasText: "Manage channel group…"}).waitFor();
+      // The Edit menu says the same (#387), and goes back to Repeat for objects of no group. Its text
+      // follows the selection before the menu opens, as Quick Search reads it from there.
+      const editLabel = async () => {
+        const read = () => spage.evaluate(() => WaffleNavCommon.menuLabel(document.querySelector('.work-menu[data-menu="edit"] [data-action="sch-repeat-channels"]')));
+        await spage.evaluate(() => new Promise(requestAnimationFrame));
+        const closed = await read();
+        await spage.locator('.work-menu[data-menu="edit"] > summary').click();
+        assert.equal(await read(), closed, "opening the menu does not change its text");
+        await spage.keyboard.press("Escape");
+        return closed;
+      };
+      assert.equal(await editLabel(), "Manage Channel Group…", "the Edit menu manages the selection's group");
+      // A channel's frame shows Manage channel group… once, in its Channel section.
+      await spage.evaluate(() => { const id = WaffleNavHost.doc().channelGroups[0].channels[1].frameId; WaffleNavHost.select([id], id); });
+      await spage.locator("#inspector button", {hasText: "Unlink "}).waitFor();
+      assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 1, "a channel frame shows Manage channel group… once");
+      assert.equal(await spage.locator("#inspector button", {hasText: "Repeat frame as channels…"}).count(), 0);
+      // The canvas menu of that frame takes its label from the same owner as the Edit menu.
+      await spage.evaluate(() => WaffleNavHost.canvas().focus());
+      await spage.keyboard.press("Shift+F10");
+      const frameMenu = spage.getByRole("menu").first();
+      await frameMenu.getByRole("menuitem", {name: "Manage Channel Group…"}).waitFor({timeout: 5000});
+      assert.equal(await frameMenu.getByRole("menuitem", {name: /Repeat .*as Channels/}).count(), 0, "the frame's canvas menu manages its group");
+      await spage.keyboard.press("Escape");
+      await spage.evaluate(() => {
+        const d = WaffleNavHost.doc(), owned = new Set(d.channelGroups.flatMap(g => g.channels.flatMap(c => [c.frameId, ...Object.values(c.members || {})])));
+        const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
+        WaffleNavHost.select([free.id], free.id);
+      });
+      assert.equal(await editLabel(), "Repeat as Channels…", "the Edit menu repeats objects of no group");
+      // Members of two groups: Repeat opens no card (it says the selection overlaps a group), so no entry offers to manage one.
+      const two = await spage.evaluate(() => {
+        const H = WaffleNavHost, C = WaffleSchChannels, p = H.project(), d = H.doc(), defs = H.defs();
+        const owned = new Set(d.channelGroups.flatMap(g => g.channels.flatMap(c => [c.frameId, ...Object.values(c.members || {})])));
+        const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
+        H.edit(() => { C.applyPlan(p, d, C.buildPlan(p, d, defs, [free.id], {count: 2, wrapFrames: true})); }, "Second group");
+        const [g1, g2] = d.channelGroups, list = [Object.values(g1.channels[0].members)[0], Object.values(g2.channels[0].members)[0]];
+        H.select(list, list[0]);
+        return d.channelGroups.length;
+      });
+      assert.equal(two, 2);
+      assert.equal(await editLabel(), "Repeat as Channels…", "members of two groups: the Edit menu does not offer to manage one");
+      await spage.locator("#inspector button", {hasText: "Repeat as channels…"}).waitFor();
+      assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 0, "nor does Properties");
       assert.deepEqual(serrors, [], "no page errors: " + serrors.join("; "));
     } finally {
       await small.close();
