@@ -209,15 +209,40 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
 
     // -----------------------------------------------------------------------
+    // The commands of a Gerber file in order (Gerber 2024.05, 3.3): {ext: [words]} for each %...%
+    // extended block, {word} for each *-terminated word command.
+    function* gerberCommands(text, warnings) {
+      const n = text.length;
+      let i = 0;
+      while (i < n) {
+        const ch = text[i];
+        if (ch === "\n" || ch === "\r" || ch === " " || ch === "\t") { i++; continue; }
+        if (ch === "%") {
+          const end = text.indexOf("%", i + 1);
+          if (end < 0) { warnings.push("unterminated extended command"); return; }
+          const cmds = text.slice(i + 1, end).replace(/[\r\n]/g, "").split("*").filter(s => s.length);
+          i = end + 1;
+          if (cmds.length) yield {ext: cmds};
+          continue;
+        }
+        const end = text.indexOf("*", i);
+        if (end < 0) return;
+        const w = text.slice(i, end).replace(/[\r\n\s]/g, "");
+        i = end + 1;
+        if (w) yield {word: w};
+      }
+    }
+
     // Gerber parser. Returns {units, format, shapes, flashes, draws, regions,
     // regionCount, drawCount, flashCount, arcDrawCount, arcRegionCount,
     // apertures, attributes, warnings, bbox}.
     function parseGerber(text, options = {}) {
       const chord = options.chord ?? 0.0005;
       const warnings = [], attributes = {file: {}, apertureFunctions: {}};
-      let fmt = null, toMM = null, units = null;
       const apertures = new Map(), macros = new Map(), badHoles = new Set();
-      const setUnits = u => { units = u; toMM = u === "in" ? MM_PER_IN : 1; };
+      // File-wide interpreter state; the graphics state of the file and of each %AB block is a context.
+      const st = {fmt: null, toMM: null, units: null, apFn: null, objAttrs: null};
+      const setUnits = u => { st.units = u; st.toMM = u === "in" ? MM_PER_IN : 1; };
 
       // Context stack supports nested %AB...% aperture blocks seamlessly.
       const makeCtx = (blockCode = null) => ({
@@ -225,7 +250,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         shapes: [], flashes: [], draws: [], regions: [],
         srStack: [],
         cur: [0, 0], ap: null, interp: "G01", quadrant: "G75",
-        incremental: fmt?.mode === "I",
+        incremental: st.fmt?.mode === "I",
         region: false, contour: null, contours: [], dark: true,
         lm: "N", lr: 0, ls: 1,
         regionCount: 0, drawCount: 0, flashCount: 0, arcDrawCount: 0, arcRegionCount: 0,
@@ -233,13 +258,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const ctxStack = [makeCtx(null)];
       const ctx = () => ctxStack[ctxStack.length - 1];
 
-      let apFn = null;
       const apAttrs = Object.create(null);
       const objAttrs = Object.create(null);
-      let curObjAttrs = null;
       const syncObjAttrs = () => {
         const keys = Object.keys(objAttrs);
-        curObjAttrs = keys.length ? Object.freeze({...objAttrs}) : null;
+        st.objAttrs = keys.length ? Object.freeze({...objAttrs}) : null;
       };
       const mergeAttrs = (base, extra) => {
         if (!base) return extra || null;
@@ -249,16 +272,83 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 
       function coord(str, axis) {
         if (str == null) return null;
-        if (!fmt) { warnings.push("coordinate before %FS; assuming 2:6 leading-zero omission"); fmt = {zeros: "L", mode: "A", x: [2, 6], y: [2, 6]}; }
-        if (!toMM) { warnings.push("coordinate before units; assuming mm"); setUnits("mm"); }
-        if (str.includes(".")) return +str * toMM;
-        const [ip, dp] = fmt[axis], neg = str.startsWith("-"), digits = str.replace(/^[+-]/, "");
-        const v = fmt.zeros === "T" ? +(digits.padEnd(ip + dp, "0")) / 10 ** dp : +digits / 10 ** dp;
-        return (neg ? -v : v) * toMM;
+        if (!st.fmt) { warnings.push("coordinate before %FS; assuming 2:6 leading-zero omission"); st.fmt = {zeros: "L", mode: "A", x: [2, 6], y: [2, 6]}; }
+        if (!st.toMM) { warnings.push("coordinate before st.units; assuming mm"); setUnits("mm"); }
+        if (str.includes(".")) return +str * st.toMM;
+        const [ip, dp] = st.fmt[axis], neg = str.startsWith("-"), digits = str.replace(/^[+-]/, "");
+        const v = st.fmt.zeros === "T" ? +(digits.padEnd(ip + dp, "0")) / 10 ** dp : +digits / 10 ** dp;
+        return (neg ? -v : v) * st.toMM;
       }
 
+      // Aperture macro primitives (Gerber 2024.05, 4.5.1): code -> (modifiers, place, exposure, scale) -> shapes.
+      const PRIMITIVES = {
+        1(v, T, exp, ls) {
+          const c = T([v[2], v[3]], v[4] || 0);
+          return [{k: "circle", x: c[0], y: c[1], r: v[1] * st.toMM / 2 * ls, dark: exp}];
+        },
+        2(v, T, exp) {
+          const [, w, xs, ys, xe, ye, r] = v, dx = xe - xs, dy = ye - ys, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w / 2, ny = dx / l * w / 2;
+          return [{k: "poly", rings: [[T([xs + nx, ys + ny], r), T([xe + nx, ye + ny], r), T([xe - nx, ye - ny], r), T([xs - nx, ys - ny], r)]], dark: exp}];
+        },
+        21(v, T, exp) {
+          const [, w, h, cx, cy, r] = v;
+          return [{k: "poly", rings: [[T([cx - w / 2, cy - h / 2], r), T([cx + w / 2, cy - h / 2], r), T([cx + w / 2, cy + h / 2], r), T([cx - w / 2, cy + h / 2], r)]], dark: exp}];
+        },
+        22(v, T, exp) {
+          const [, w, h, lx, ly, r] = v;
+          return [{k: "poly", rings: [[T([lx, ly], r), T([lx + w, ly], r), T([lx + w, ly + h], r), T([lx, ly + h], r)]], dark: exp}];
+        },
+        4(v, T, exp) {
+          const n = Math.round(v[1]), ring = [];
+          for (let k = 0; k <= n; k++) ring.push(T([v[2 + 2 * k], v[3 + 2 * k]], v[4 + 2 * n] || 0));
+          return [{k: "poly", rings: [ring.slice(0, -1)], dark: exp}];
+        },
+        5(v, T, exp) {
+          const n = Math.round(v[1]), ring = [];
+          for (let k = 0; k < n; k++) { const ang = 2 * Math.PI * k / n; ring.push(T([v[2] + v[4] / 2 * Math.cos(ang), v[3] + v[4] / 2 * Math.sin(ang)], v[5] || 0)); }
+          return [{k: "poly", rings: [ring], dark: exp}];
+        },
+        6(v, T, exp, ls) {
+          const [cx, cy, od, rw, gap, maxRings, ct, cl, r = 0] = v, out = [];
+          const cnt = Math.max(0, Math.floor(maxRings || 0));
+          for (let k = 0; k < cnt; k++) {
+            const ro = od / 2 - k * (rw + gap), ri = ro - rw;
+            if (ro <= 0) break;
+            if (ri <= 0) {
+              const c = T([cx, cy], r);
+              out.push({k: "circle", x: c[0], y: c[1], r: ro * st.toMM * ls, dark: exp});
+              break;
+            }
+            const steps = Math.max(24, arcSteps(ro * st.toMM, 2 * Math.PI, chord));
+            const outer = [], inner = [];
+            for (let j = 0; j < steps; j++) { const ang = 2 * Math.PI * j / steps; outer.push(T([cx + ro * Math.cos(ang), cy + ro * Math.sin(ang)], r)); }
+            for (let j = steps - 1; j >= 0; j--) { const ang = 2 * Math.PI * j / steps; inner.push(T([cx + ri * Math.cos(ang), cy + ri * Math.sin(ang)], r)); }
+            out.push({k: "poly", rings: [outer, inner], dark: exp});
+          }
+          if (ct > 0 && cl > 0) {
+            const hw = cl / 2, hh = ct / 2;
+            out.push({k: "poly", rings: [[T([cx - hw, cy - hh], r), T([cx + hw, cy - hh], r), T([cx + hw, cy + hh], r), T([cx - hw, cy + hh], r)]], dark: exp});
+            out.push({k: "poly", rings: [[T([cx - hh, cy - hw], r), T([cx + hh, cy - hw], r), T([cx + hh, cy + hw], r), T([cx - hh, cy + hw], r)]], dark: exp});
+          }
+          return out;
+        },
+        7(v, T, exp, ls) {
+          const [cx, cy, od, id, gap, r] = v, ro = od / 2, ri = id / 2, g = gap / 2, out = [];
+          const ao = Math.asin(Math.min(1, g / ro)), ai = Math.asin(Math.min(1, g / Math.max(ri, 1e-9)));
+          const no = arcSteps(ro * st.toMM * ls, Math.PI / 2 - 2 * ao, chord), ni = arcSteps(Math.max(ri, 1e-9) * st.toMM * ls, Math.PI / 2 - 2 * ai, chord);
+          for (let q = 0; q < 4; q++) {
+            const ring = [], a0 = q * Math.PI / 2, a1 = a0 + Math.PI / 2;
+            for (let k = 0; k <= no; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / no; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
+            for (let k = ni; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / ni; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
+            out.push({k: "poly", rings: [ring], dark: exp});
+          }
+          return out;
+        }
+      };
+      PRIMITIVES[20] = PRIMITIVES[2];
+
       function apertureShapes(a, at, isDark, lm, lr, ls, attrs) {
-        const [x, y] = at, p = a.params.map(v => v * toMM), out = [];
+        const [x, y] = at, p = a.params.map(v => v * st.toMM), out = [];
         const hasXf = lm !== "N" || lr !== 0 || ls !== 1;
         const Tloc = q => hasXf ? transformPt(q, x, y, lm, lr, ls) : [x + q[0], y + q[1]];
         const pushShape = sh => {
@@ -295,7 +385,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         } else if (a.type === "P") {
           const R = p[0] / 2, n = Math.max(3, Math.round(a.params[1] || 3)), r0 = a.params[2] || 0, ring = [];
           for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
-          if (!holed(() => ring, (a.params[3] || 0) * toMM, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
+          if (!holed(() => ring, (a.params[3] || 0) * st.toMM, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
         } else if (a.type === "M") {
           // Exposure off erases only within the same macro (4.5.1, Exposure Parameter): with any
           // such primitive the flash is one group whose primitives keep their exposure as `dark`.
@@ -308,61 +398,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
             const exp = code === 6 || code === 7 || v[0] !== 0;
             const T = (q, r) => {
               const t = rot(q, r);
-              return Tloc([t[0] * toMM, t[1] * toMM]);
+              return Tloc([t[0] * st.toMM, t[1] * st.toMM]);
             };
-            if (code === 1) {
-              const c = T([v[2], v[3]], v[4] || 0);
-              parts.push({k: "circle", x: c[0], y: c[1], r: v[1] * toMM / 2 * ls, dark: exp});
-            } else if (code === 2 || code === 20) {
-              const [, w, xs, ys, xe, ye, r] = v, dx = xe - xs, dy = ye - ys, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w / 2, ny = dx / l * w / 2;
-              parts.push({k: "poly", rings: [[T([xs + nx, ys + ny], r), T([xe + nx, ye + ny], r), T([xe - nx, ye - ny], r), T([xs - nx, ys - ny], r)]], dark: exp});
-            } else if (code === 21) {
-              const [, w, h, cx, cy, r] = v;
-              parts.push({k: "poly", rings: [[T([cx - w / 2, cy - h / 2], r), T([cx + w / 2, cy - h / 2], r), T([cx + w / 2, cy + h / 2], r), T([cx - w / 2, cy + h / 2], r)]], dark: exp});
-            } else if (code === 22) {
-              const [, w, h, lx, ly, r] = v;
-              parts.push({k: "poly", rings: [[T([lx, ly], r), T([lx + w, ly], r), T([lx + w, ly + h], r), T([lx, ly + h], r)]], dark: exp});
-            } else if (code === 4) {
-              const n = Math.round(v[1]), ring = [];
-              for (let k = 0; k <= n; k++) ring.push(T([v[2 + 2 * k], v[3 + 2 * k]], v[4 + 2 * n] || 0));
-              parts.push({k: "poly", rings: [ring.slice(0, -1)], dark: exp});
-            } else if (code === 5) {
-              const n = Math.round(v[1]), ring = [];
-              for (let k = 0; k < n; k++) { const ang = 2 * Math.PI * k / n; ring.push(T([v[2] + v[4] / 2 * Math.cos(ang), v[3] + v[4] / 2 * Math.sin(ang)], v[5] || 0)); }
-              parts.push({k: "poly", rings: [ring], dark: exp});
-            } else if (code === 6) {
-              const [cx, cy, od, rw, gap, maxRings, ct, cl, r = 0] = v;
-              const cnt = Math.max(0, Math.floor(maxRings || 0));
-              for (let k = 0; k < cnt; k++) {
-                const ro = od / 2 - k * (rw + gap), ri = ro - rw;
-                if (ro <= 0) break;
-                if (ri <= 0) {
-                  const c = T([cx, cy], r);
-                  parts.push({k: "circle", x: c[0], y: c[1], r: ro * toMM * ls, dark: exp});
-                  break;
-                }
-                const steps = Math.max(24, arcSteps(ro * toMM, 2 * Math.PI, chord));
-                const outer = [], inner = [];
-                for (let j = 0; j < steps; j++) { const ang = 2 * Math.PI * j / steps; outer.push(T([cx + ro * Math.cos(ang), cy + ro * Math.sin(ang)], r)); }
-                for (let j = steps - 1; j >= 0; j--) { const ang = 2 * Math.PI * j / steps; inner.push(T([cx + ri * Math.cos(ang), cy + ri * Math.sin(ang)], r)); }
-                parts.push({k: "poly", rings: [outer, inner], dark: exp});
-              }
-              if (ct > 0 && cl > 0) {
-                const hw = cl / 2, hh = ct / 2;
-                parts.push({k: "poly", rings: [[T([cx - hw, cy - hh], r), T([cx + hw, cy - hh], r), T([cx + hw, cy + hh], r), T([cx - hw, cy + hh], r)]], dark: exp});
-                parts.push({k: "poly", rings: [[T([cx - hh, cy - hw], r), T([cx + hh, cy - hw], r), T([cx + hh, cy + hw], r), T([cx - hh, cy + hw], r)]], dark: exp});
-              }
-            } else if (code === 7) {
-              const [cx, cy, od, id, gap, r] = v, ro = od / 2, ri = id / 2, g = gap / 2;
-              const ao = Math.asin(Math.min(1, g / ro)), ai = Math.asin(Math.min(1, g / Math.max(ri, 1e-9)));
-              const no = arcSteps(ro * toMM * ls, Math.PI / 2 - 2 * ao, chord), ni = arcSteps(Math.max(ri, 1e-9) * toMM * ls, Math.PI / 2 - 2 * ai, chord);
-              for (let q = 0; q < 4; q++) {
-                const ring = [], a0 = q * Math.PI / 2, a1 = a0 + Math.PI / 2;
-                for (let k = 0; k <= no; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / no; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
-                for (let k = ni; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / ni; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
-                parts.push({k: "poly", rings: [ring], dark: exp});
-              }
-            } else warnings.push("macro primitive " + code + " is not supported");
+            const make = PRIMITIVES[code];
+            if (make) parts.push(...make(v, T, exp, ls));
+            else warnings.push("macro primitive " + code + " is not supported");
           }
           if (parts.every(sh => sh.dark)) for (const sh of parts) { sh.dark = isDark; pushShape(sh); }
           else pushShape({k: "group", shapes: parts, dark: isDark});
@@ -386,7 +426,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         return byXf.get(key);
       }
       function sweepShape(a, c) {
-        const p = a.params.map(v => v * toMM);
+        const p = a.params.map(v => v * st.toMM);
         const hasXf = c.lm !== "N" || c.lr !== 0 || c.ls !== 1;
         const T = q => hasXf ? transformPt(q, 0, 0, c.lm, c.lr, c.ls) : q;
         if (a.type === "C") return {r: p[0] / 2 * c.ls};
@@ -399,14 +439,14 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         warnings.push("drawing with a non-circular, non-rectangular aperture: swept as its bounding circle");
         return {r: Math.max(p[0] || 0, p[1] || 0) / 2 * c.ls};
       }
-      const sweepWidth = (a, c) => (a.type === "C" ? a.params[0] * toMM : Math.min(a.params[0] || 0, a.params[1] ?? a.params[0] ?? 0) * toMM) * (c?.ls ?? 1);
+      const sweepWidth = (a, c) => (a.type === "C" ? a.params[0] * st.toMM : Math.min(a.params[0] || 0, a.params[1] ?? a.params[0] ?? 0) * st.toMM) * (c?.ls ?? 1);
       function segment(a, b, c) {
         if (!c.ap) { warnings.push("draw without an aperture"); return; }
         const s = sweepOf(c.ap, c);
         const base = s.r != null
           ? {k: "capsule", x1: a[0], y1: a[1], x2: b[0], y2: b[1], r: s.r, dark: c.dark, apCode: c.ap.code}
           : {k: "poly", rings: [hull([...s.poly.map(q => [a[0] + q[0], a[1] + q[1]]), ...s.poly.map(q => [b[0] + q[0], b[1] + q[1]])])], dark: c.dark, apCode: c.ap.code};
-        if (curObjAttrs) base.attrs = curObjAttrs;
+        if (st.objAttrs) base.attrs = st.objAttrs;
         c.shapes.push(base);
       }
       function arcTo(to, ij, c) {
@@ -427,7 +467,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }
         const arc = arcPoints(c.cur, to, center, cw, c.quadrant === "G75", chord);
         if (options.verifyArcs) {
-          const tick = Math.hypot(10 ** -fmt.x[1], 10 ** -fmt.y[1]) * toMM;
+          const tick = Math.hypot(10 ** -st.fmt.x[1], 10 ** -st.fmt.y[1]) * st.toMM;
           if (!arc.radius || !arc.points.length || arc.radiusMismatch > 2 * tick + 1e-9)
             warnings.push("invalid circular interpolation");
         }
@@ -459,201 +499,201 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         while (c.srStack.length) endSR(c);
       }
 
-      // Split into commands: extended (%...%) blocks and word commands ending in *.
-      let i = 0;
-      const n = text.length;
-      while (i < n) {
-        const ch = text[i];
-        if (ch === "\n" || ch === "\r" || ch === " " || ch === "\t") { i++; continue; }
-        const c = ctx();
-        if (ch === "%") {
-          const end = text.indexOf("%", i + 1);
-          if (end < 0) { warnings.push("unterminated extended command"); break; }
-          const body = text.slice(i + 1, end).replace(/[\r\n]/g, "");
-          i = end + 1;
-          const cmds = body.split("*").filter(s => s.length);
-          if (!cmds.length) continue;
-          for (let ci = 0; ci < cmds.length; ci++) {
-            const head = cmds[ci];
-            if (head.startsWith("AM")) {
-              const name = head.slice(2), prims = [];
-              for (const line of cmds.slice(ci + 1)) {
-                const t = line.trim();
-                if (!t || t.startsWith("0 ") || t === "0") continue;
-                const asg = /^\$(\d+)=(.*)$/.exec(t);
-                if (asg) { prims.push({assign: +asg[1], expr: asg[2]}); continue; }
-                const parts = t.split(",");
-                prims.push({code: +parts[0], args: parts.slice(1)});
-              }
-              macros.set(name, prims);
-              break;
-            }
-            if (head.startsWith("FS")) {
-              const m = /^FS([LTD])?([AI])?X(\d)(\d)Y(\d)(\d)/.exec(head);
-              if (!m) { warnings.push("bad FS " + head); continue; }
-              fmt = {zeros: m[1] === "T" ? "T" : "L", mode: m[2] === "I" ? "I" : "A", x: [+m[3], +m[4]], y: [+m[5], +m[6]]};
-              c.incremental = fmt.mode === "I";
-            } else if (head.startsWith("MO")) setUnits(head.slice(2) === "IN" ? "in" : "mm");
-            else if (head.startsWith("AD")) {
-              const m = /^ADD(\d+)([^,]+)(?:,(.*))?$/.exec(head);
-              if (!m) { warnings.push("bad AD " + head); continue; }
-              const name = m[2], params = m[3] ? m[3].split("X").map(Number) : [];
-              const std = /^[CROP]$/.test(name);
-              apertures.set(+m[1], {code: +m[1], type: std ? name : "M", name, params, macro: std ? null : macros.get(name), fn: apFn, attrs: Object.keys(apAttrs).length ? {...apAttrs} : null});
-              if (!std && !macros.has(name)) warnings.push("aperture macro " + name + " is not defined");
-            } else if (head.startsWith("AB")) {
-              if (head === "AB") {
-                if (ctxStack.length > 1) {
-                  flushAllSR(c);
-                  if (c.region) warnings.push("aperture block ended inside a region");
-                  ctxStack.pop();
-                  apertures.set(c.blockCode, {code: c.blockCode, type: "B", name: "AB" + c.blockCode, params: [], block: c, fn: apFn});
-                } else warnings.push("unexpected %AB*% outside aperture block");
-              } else {
-                const m = /^ABD(\d+)$/.exec(head);
-                if (!m) { warnings.push("bad AB " + head); continue; }
-                ctxStack.push(makeCtx(+m[1]));
-              }
-            } else if (head.startsWith("LP")) c.dark = head[2] !== "C";
-            else if (head === "LMN" || head === "LMX" || head === "LMY" || head === "LMXY") c.lm = head.slice(2);
-            else if (/^LR[+-]?[\d.]+$/.test(head)) c.lr = +head.slice(2);
-            else if (/^LS[\d.]+$/.test(head)) { const s = +head.slice(2); if (s > 0 && Number.isFinite(s)) c.ls = s; else warnings.push("bad LS " + head); }
-            else if (head.startsWith("SR")) {
-              const m = /^SR(?:X(\d+)Y(\d+)I([\d.+-]+)J([\d.+-]+))?$/.exec(head);
-              if (!m || !m[1]) endSR(c);
-              else if (+m[1] < 1 || +m[2] < 1) warnings.push("bad SR repeat " + head);
-              else if (+m[1] === 1 && +m[2] === 1) endSR(c);
-              else c.srStack.push({x: +m[1], y: +m[2], i: +m[3] * (toMM || 1), j: +m[4] * (toMM || 1), start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
-            } else if (head.startsWith("TF")) { const [k, ...v] = head.slice(2).split(","); attributes.file[k] = v.join(","); }
-            else if (head.startsWith("TA")) {
-              const [k, ...v] = head.slice(2).split(","), val = v.join(",");
-              apAttrs[k] = val;
-              if (k === ".AperFunction") apFn = val;
-            } else if (head.startsWith("TD")) {
-              const k = head.slice(2);
-              if (!k) {
-                apFn = null;
-                for (const key of Object.keys(apAttrs)) delete apAttrs[key];
-                for (const key of Object.keys(objAttrs)) delete objAttrs[key];
-                syncObjAttrs();
-              } else {
-                delete apAttrs[k];
-                if (k === ".AperFunction") apFn = null;
-                if (Object.hasOwn(objAttrs, k)) { delete objAttrs[k]; syncObjAttrs(); }
-              }
-            } else if (head.startsWith("TO")) {
-              const [k, ...v] = head.slice(2).split(",");
-              objAttrs[k] = v.join(",");
-              syncObjAttrs();
-            } else if (/^(IP|MI|OF|SF|IR|AS|IN|LN)/.test(head)) {
-              if (!/^(IN|LN)/.test(head) && !/^(IPPOS|MIA0B0|OFA0B0|SFA1B1|IR0|ASAXBY)$/.test(head))
-                warnings.push("deprecated image command " + head + " is ignored");
-            } else if (/^L[MRS]/.test(head)) warnings.push("bad object transformation " + head);
-            else warnings.push("unknown extended command " + head.slice(0, 12));
+      // Extended commands (Gerber 2024.05, chapter 4): the first whose test matches the command handles it.
+      // AM takes the rest of its block as the macro body and returns true.
+      const EXTENDED = [
+        [h => h.startsWith("AM"), (head, c, rest) => {
+          const prims = [];
+          for (const line of rest) {
+            const t = line.trim();
+            if (!t || t.startsWith("0 ") || t === "0") continue;
+            const asg = /^\$(\d+)=(.*)$/.exec(t);
+            if (asg) { prims.push({assign: +asg[1], expr: asg[2]}); continue; }
+            const parts = t.split(",");
+            prims.push({code: +parts[0], args: parts.slice(1)});
           }
-          continue;
+          macros.set(head.slice(2), prims);
+          return true;
+        }],
+        [h => h.startsWith("FS"), (head, c) => {
+          const m = /^FS([LTD])?([AI])?X(\d)(\d)Y(\d)(\d)/.exec(head);
+          if (!m) { warnings.push("bad FS " + head); return; }
+          st.fmt = {zeros: m[1] === "T" ? "T" : "L", mode: m[2] === "I" ? "I" : "A", x: [+m[3], +m[4]], y: [+m[5], +m[6]]};
+          c.incremental = st.fmt.mode === "I";
+        }],
+        [h => h.startsWith("MO"), head => setUnits(head.slice(2) === "IN" ? "in" : "mm")],
+        [h => h.startsWith("AD"), head => {
+          const m = /^ADD(\d+)([^,]+)(?:,(.*))?$/.exec(head);
+          if (!m) { warnings.push("bad AD " + head); return; }
+          const name = m[2], params = m[3] ? m[3].split("X").map(Number) : [];
+          const std = /^[CROP]$/.test(name);
+          apertures.set(+m[1], {code: +m[1], type: std ? name : "M", name, params, macro: std ? null : macros.get(name), fn: st.apFn, attrs: Object.keys(apAttrs).length ? {...apAttrs} : null});
+          if (!std && !macros.has(name)) warnings.push("aperture macro " + name + " is not defined");
+        }],
+        [h => h.startsWith("AB"), (head, c) => {
+          if (head === "AB") {
+            if (ctxStack.length > 1) {
+              flushAllSR(c);
+              if (c.region) warnings.push("aperture block ended inside a region");
+              ctxStack.pop();
+              apertures.set(c.blockCode, {code: c.blockCode, type: "B", name: "AB" + c.blockCode, params: [], block: c, fn: st.apFn});
+            } else warnings.push("unexpected %AB*% outside aperture block");
+            return;
+          }
+          const m = /^ABD(\d+)$/.exec(head);
+          if (!m) { warnings.push("bad AB " + head); return; }
+          ctxStack.push(makeCtx(+m[1]));
+        }],
+        [h => h.startsWith("LP"), (head, c) => { c.dark = head[2] !== "C"; }],
+        [h => h === "LMN" || h === "LMX" || h === "LMY" || h === "LMXY", (head, c) => { c.lm = head.slice(2); }],
+        [h => /^LR[+-]?[\d.]+$/.test(h), (head, c) => { c.lr = +head.slice(2); }],
+        [h => /^LS[\d.]+$/.test(h), (head, c) => { const v = +head.slice(2); if (v > 0 && Number.isFinite(v)) c.ls = v; else warnings.push("bad LS " + head); }],
+        [h => h.startsWith("SR"), (head, c) => {
+          const m = /^SR(?:X(\d+)Y(\d+)I([\d.+-]+)J([\d.+-]+))?$/.exec(head);
+          if (!m || !m[1]) endSR(c);
+          else if (+m[1] < 1 || +m[2] < 1) warnings.push("bad SR repeat " + head);
+          else if (+m[1] === 1 && +m[2] === 1) endSR(c);
+          else c.srStack.push({x: +m[1], y: +m[2], i: +m[3] * (st.toMM || 1), j: +m[4] * (st.toMM || 1), start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
+        }],
+        [h => h.startsWith("TF"), head => { const [k, ...v] = head.slice(2).split(","); attributes.file[k] = v.join(","); }],
+        [h => h.startsWith("TA"), head => {
+          const [k, ...v] = head.slice(2).split(","), val = v.join(",");
+          apAttrs[k] = val;
+          if (k === ".AperFunction") st.apFn = val;
+        }],
+        [h => h.startsWith("TD"), head => {
+          const k = head.slice(2);
+          if (!k) {
+            st.apFn = null;
+            for (const key of Object.keys(apAttrs)) delete apAttrs[key];
+            for (const key of Object.keys(objAttrs)) delete objAttrs[key];
+            syncObjAttrs();
+          } else {
+            delete apAttrs[k];
+            if (k === ".AperFunction") st.apFn = null;
+            if (Object.hasOwn(objAttrs, k)) { delete objAttrs[k]; syncObjAttrs(); }
+          }
+        }],
+        [h => h.startsWith("TO"), head => {
+          const [k, ...v] = head.slice(2).split(",");
+          objAttrs[k] = v.join(",");
+          syncObjAttrs();
+        }],
+        [h => /^(IP|MI|OF|SF|IR|AS|IN|LN)/.test(h), head => {
+          if (!/^(IN|LN)/.test(head) && !/^(IPPOS|MIA0B0|OFA0B0|SFA1B1|IR0|ASAXBY)$/.test(head))
+            warnings.push("deprecated image command " + head + " is ignored");
+        }],
+        [h => /^L[MRS]/.test(h), head => warnings.push("bad object transformation " + head)],
+        [() => true, head => warnings.push("unknown extended command " + head.slice(0, 12))]
+      ];
+      function extended(cmds, c) {
+        for (let ci = 0; ci < cmds.length; ci++) {
+          const head = cmds[ci];
+          if (EXTENDED.find(([test]) => test(head))[1](head, c, cmds.slice(ci + 1))) break;
         }
-        const end = text.indexOf("*", i);
-        if (end < 0) break;
-        let w = text.slice(i, end).replace(/[\r\n\s]/g, "");
-        i = end + 1;
-        if (!w) continue;
-        if (w.startsWith("G04")) continue;
-        if (w === "M02" || w === "M00" || w === "M01") { if (w === "M02") break; continue; }
-        let g;
-        while ((g = /^G(\d+)/.exec(w))) {
-          const code = +g[1];
-          w = w.slice(g[0].length);
-          if (code === 1 || code === 2 || code === 3) c.interp = "G0" + code;
-          else if (code === 74 || code === 75) c.quadrant = "G" + code;
-          else if (code === 36) { c.region = true; c.contour = null; c.contours = []; }
-          else if (code === 37) {
-            closeRegion(c);
-            if (c.contours.length) {
-              for (const ring of c.contours) {
-                const sh = {k: "poly", rings: [ring], dark: c.dark};
-                if (curObjAttrs) sh.attrs = curObjAttrs;
-                c.shapes.push(sh);
-                c.regions.push({ring, dark: c.dark, ...(curObjAttrs ? {attrs: curObjAttrs} : {})});
-              }
-              c.regionCount += c.contours.length;
+      }
+      // G codes (Gerber 2024.05, 4.7 and 8.1): modal interpolation, quadrant mode, regions, units, notation.
+      function gCode(code, c) {
+        if (code === 1 || code === 2 || code === 3) c.interp = "G0" + code;
+        else if (code === 74 || code === 75) c.quadrant = "G" + code;
+        else if (code === 36) { c.region = true; c.contour = null; c.contours = []; }
+        else if (code === 37) {
+          closeRegion(c);
+          if (c.contours.length) {
+            for (const ring of c.contours) {
+              const sh = {k: "poly", rings: [ring], dark: c.dark};
+              if (st.objAttrs) sh.attrs = st.objAttrs;
+              c.shapes.push(sh);
+              c.regions.push({ring, dark: c.dark, ...(st.objAttrs ? {attrs: st.objAttrs} : {})});
             }
-            c.region = false; c.contours = [];
-          } else if (code === 70) setUnits("in");
-          else if (code === 71) setUnits("mm");
-          else if (code === 90) c.incremental = false;
-          else if (code === 91) c.incremental = true;
-          else if (code === 54 || code === 55) { /* deprecated select prefix */ }
-          else warnings.push("G" + code + " is not supported");
+            c.regionCount += c.contours.length;
+          }
+          c.region = false; c.contours = [];
+        } else if (code === 70) setUnits("in");
+        else if (code === 71) setUnits("mm");
+        else if (code === 90) c.incremental = false;
+        else if (code === 91) c.incremental = true;
+        else if (code === 54 || code === 55) { /* deprecated select prefix */ }
+        else warnings.push("G" + code + " is not supported");
+      }
+      // D01: a draw, or a contour edge inside a region.
+      function interpolate(to, ij, c) {
+        if (c.region) {
+          if (!c.contour) c.contour = [c.cur.slice()];
+          if (c.interp === "G01") c.contour.push(to.slice());
+          else { c.arcRegionCount++; c.contour.push(...arcTo(to, ij, c).points); }
+          return;
         }
-        if (!w) continue;
+        c.drawCount++;
+        const attrs = st.objAttrs;
+        if (c.interp === "G01") {
+          segment(c.cur, to, c);
+          c.draws.push({points: [c.cur.slice(), to.slice()], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, ...(attrs ? {attrs} : {})});
+          return;
+        }
+        c.arcDrawCount++;
+        const arc = arcTo(to, ij, c), pts = arc.points;
+        const s = c.ap && sweepOf(c.ap, c);
+        // A round pen on a true circle stays one arc shape; anything else is swept chord by chord.
+        if (s?.r != null && arc.radiusMismatch <= chord) {
+          const sh = {k: "arc", x1: c.cur[0], y1: c.cur[1], x2: to[0], y2: to[1], cx: arc.centre[0], cy: arc.centre[1], R: arc.radius, a0: arc.a0, da: arc.da, r: s.r, dark: c.dark, apCode: c.ap.code};
+          if (attrs) sh.attrs = attrs;
+          c.shapes.push(sh);
+        } else {
+          let p0 = c.cur;
+          for (const q of pts) { segment(p0, q, c); p0 = q; }
+        }
+        c.draws.push({points: [c.cur.slice(), ...pts], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, arc: true, ...(attrs ? {attrs} : {})});
+      }
+      // D03: flash the current aperture; a block aperture also records its flashes, draws and regions.
+      function flash(to, c) {
+        if (!c.ap) { warnings.push("flash without an aperture"); return; }
+        const attrs = st.objAttrs;
+        const s = apertureShapes(c.ap, to, c.dark, c.lm, c.lr, c.ls, attrs);
+        c.shapes.push(...s);
+        c.flashCount++;
+        c.flashes.push({x: to[0], y: to[1], ap: c.ap, shapes: s, dark: c.dark, fn: c.ap.fn, ...(attrs ? {attrs} : {})});
+        if (c.ap.type !== "B") return;
+        const b = c.ap.block;
+        for (const bf of b.flashes) {
+          const p = transformPt([bf.x, bf.y], to[0], to[1], c.lm, c.lr, c.ls);
+          const fAttrs = mergeAttrs(bf.attrs, attrs);
+          const fShapes = bf.shapes.map(bs => transformShape(bs, to[0], to[1], c.lm, c.lr, c.ls, c.dark ? bs.dark : !bs.dark, fAttrs));
+          c.flashes.push({x: p[0], y: p[1], ap: bf.ap, shapes: fShapes, dark: c.dark ? bf.dark : !bf.dark, fn: bf.fn, fromBlock: true, ...(fAttrs ? {attrs: fAttrs} : {})});
+        }
+        for (const bd of b.draws) {
+          const dAttrs = mergeAttrs(bd.attrs, attrs);
+          c.draws.push({...bd, points: bd.points.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls)), width: bd.width * c.ls, dark: c.dark ? bd.dark : !bd.dark, ...(dAttrs ? {attrs: dAttrs} : {})});
+        }
+        for (const br of b.regions) {
+          const rAttrs = mergeAttrs(br.attrs, attrs);
+          c.regions.push({ring: br.ring.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls)), dark: c.dark ? br.dark : !br.dark, ...(rAttrs ? {attrs: rAttrs} : {})});
+        }
+      }
+      // One word command; true at M02 (end of file).
+      function word(w, c) {
+        if (w.startsWith("G04")) return;
+        if (w === "M02" || w === "M00" || w === "M01") return w === "M02";
+        let g;
+        while ((g = /^G(\d+)/.exec(w))) { gCode(+g[1], c); w = w.slice(g[0].length); }
+        if (!w) return;
         const dm = /^D(\d+)$/.exec(w);
-        if (dm && +dm[1] >= 10) { c.ap = apertures.get(+dm[1]) || null; if (!c.ap) warnings.push("D" + dm[1] + " selected but not defined"); continue; }
+        if (dm && +dm[1] >= 10) { c.ap = apertures.get(+dm[1]) || null; if (!c.ap) warnings.push("D" + dm[1] + " selected but not defined"); return; }
         const m = /^(?:X([+-]?[\d.]+))?(?:Y([+-]?[\d.]+))?(?:I([+-]?[\d.]+))?(?:J([+-]?[\d.]+))?(?:D0*([123]))?$/.exec(w);
-        if (!m) { warnings.push("unparsed block " + w.slice(0, 20)); continue; }
+        if (!m) { warnings.push("unparsed block " + w.slice(0, 20)); return; }
         const dx = m[1] != null ? coord(m[1], "x") : null, dy = m[2] != null ? coord(m[2], "y") : null;
-        const to = c.incremental
-          ? [c.cur[0] + (dx ?? 0), c.cur[1] + (dy ?? 0)]
-          : [dx ?? c.cur[0], dy ?? c.cur[1]];
+        const to = c.incremental ? [c.cur[0] + (dx ?? 0), c.cur[1] + (dy ?? 0)] : [dx ?? c.cur[0], dy ?? c.cur[1]];
         const ij = [m[3] != null ? coord(m[3], "x") : 0, m[4] != null ? coord(m[4], "y") : 0];
         const d = m[5] ? +m[5] : (m[1] != null || m[2] != null ? 1 : 0);
-        if (d === 2) {
-          if (c.region) { closeRegion(c); c.contour = [to.slice()]; }
-          c.cur = to;
-        } else if (d === 1) {
-          if (c.region) {
-            if (!c.contour) c.contour = [c.cur.slice()];
-            if (c.interp === "G01") c.contour.push(to.slice());
-            else { c.arcRegionCount++; c.contour.push(...arcTo(to, ij, c).points); }
-          } else {
-            c.drawCount++;
-            const attrs = curObjAttrs;
-            if (c.interp === "G01") {
-              segment(c.cur, to, c);
-              c.draws.push({points: [c.cur.slice(), to.slice()], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, ...(attrs ? {attrs} : {})});
-            } else {
-              c.arcDrawCount++;
-              const arc = arcTo(to, ij, c), pts = arc.points;
-              const s = c.ap && sweepOf(c.ap, c);
-              // A round pen on a true circle stays one arc shape; anything else is swept chord by chord.
-              if (s?.r != null && arc.radiusMismatch <= chord) {
-                const sh = {k: "arc", x1: c.cur[0], y1: c.cur[1], x2: to[0], y2: to[1], cx: arc.centre[0], cy: arc.centre[1], R: arc.radius, a0: arc.a0, da: arc.da, r: s.r, dark: c.dark, apCode: c.ap.code};
-                if (attrs) sh.attrs = attrs;
-                c.shapes.push(sh);
-              } else {
-                let p0 = c.cur;
-                for (const q of pts) { segment(p0, q, c); p0 = q; }
-              }
-              c.draws.push({points: [c.cur.slice(), ...pts], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, arc: true, ...(attrs ? {attrs} : {})});
-            }
-          }
-          c.cur = to;
-        } else if (d === 3) {
-          c.cur = to;
-          if (!c.ap) { warnings.push("flash without an aperture"); continue; }
-          const attrs = curObjAttrs;
-          const s = apertureShapes(c.ap, to, c.dark, c.lm, c.lr, c.ls, attrs);
-          c.shapes.push(...s);
-          c.flashCount++;
-          c.flashes.push({x: to[0], y: to[1], ap: c.ap, shapes: s, dark: c.dark, fn: c.ap.fn, ...(attrs ? {attrs} : {})});
-          if (c.ap.type === "B") {
-            const b = c.ap.block;
-            for (const bf of b.flashes) {
-              const p = transformPt([bf.x, bf.y], to[0], to[1], c.lm, c.lr, c.ls);
-              const fAttrs = mergeAttrs(bf.attrs, attrs);
-              const fShapes = bf.shapes.map(bs => transformShape(bs, to[0], to[1], c.lm, c.lr, c.ls, c.dark ? bs.dark : !bs.dark, fAttrs));
-              c.flashes.push({x: p[0], y: p[1], ap: bf.ap, shapes: fShapes, dark: c.dark ? bf.dark : !bf.dark, fn: bf.fn, fromBlock: true, ...(fAttrs ? {attrs: fAttrs} : {})});
-            }
-            for (const bd of b.draws) {
-              const dAttrs = mergeAttrs(bd.attrs, attrs);
-              c.draws.push({...bd, points: bd.points.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls)), width: bd.width * c.ls, dark: c.dark ? bd.dark : !bd.dark, ...(dAttrs ? {attrs: dAttrs} : {})});
-            }
-            for (const br of b.regions) {
-              const rAttrs = mergeAttrs(br.attrs, attrs);
-              c.regions.push({ring: br.ring.map(q => transformPt(q, to[0], to[1], c.lm, c.lr, c.ls)), dark: c.dark ? br.dark : !br.dark, ...(rAttrs ? {attrs: rAttrs} : {})});
-            }
-          }
-        }
+        if (d === 2 && c.region) { closeRegion(c); c.contour = [to.slice()]; }
+        if (d === 1) interpolate(to, ij, c);
+        if (d) c.cur = to;
+        if (d === 3) flash(to, c);
+      }
+      for (const cmd of gerberCommands(text, warnings)) {
+        const c = ctx();
+        if (cmd.ext) extended(cmd.ext, c);
+        else if (word(cmd.word, c)) break;
       }
       while (ctxStack.length > 1) {
         const orphan = ctxStack.pop();
@@ -664,7 +704,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       flushAllSR(root);
       if (root.region) warnings.push("file ended inside a region");
       return {
-        units, format: fmt, shapes: root.shapes, flashes: root.flashes, draws: root.draws, regions: root.regions,
+        units: st.units, format: st.fmt, shapes: root.shapes, flashes: root.flashes, draws: root.draws, regions: root.regions,
         regionCount: root.regionCount, drawCount: root.drawCount, flashCount: root.flashCount,
         arcDrawCount: root.arcDrawCount, arcRegionCount: root.arcRegionCount,
         apertures, attributes, warnings, bbox: bboxOf(root.shapes), contentBox: bboxOf(root.shapes, false)
