@@ -118,4 +118,6 @@ async function main() {
   assert.deepEqual(legs(await plot(project)),legs(oracle));
   console.log("PASS public PiDP legend bytes and half-nanometre track endpoints after native reopen, edit, Undo and Discard");
 }
-main().finally(() => { C.cancel(); cleanup(); }).catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(async () => {
+  try { await main(); } finally { C.cancel(); cleanup(); }
+});

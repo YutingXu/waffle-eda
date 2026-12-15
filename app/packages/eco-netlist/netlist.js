@@ -38,7 +38,7 @@ globalThis.WaffleNetlist = (() => {
     const type = globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical;
     return type === 7 && p?.kicadElectrical === "power_out" ? "power_out" : TYPES[type] || "passive";
   };
-  const footprintName = d => String(d?.footprint?.name || d?.footprintName || "").trim();
+  const footprintName = (d, fp = d?.footprint) => String(fp?.name || d?.footprintName || "").trim();
   function extract(p, o = {}) {
     const defs = o.defs || new Map(p.library.map(d => [d.id, d])), issues = [];
     const sheets = p.documents.filter(d => d.kind === "schematic");
@@ -55,8 +55,10 @@ globalThis.WaffleNetlist = (() => {
       if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);
+        // A part inside a compile mask is not compiled, so it is left out, as from the BOM.
+        const masked = WaffleSchObjects.maskedIds(sheet, defs);
         for (const i of sheet.items) {
-          if (i.kind !== "part") continue;
+          if (i.kind !== "part" || masked.has(i.id)) continue;
           if (!annotated(i.ref)) { issues.push(sheet.name + " / " + (i.ref || "(no designator)") + " is not annotated and is left out."); continue; }
           const d = defs.get(i.def);
           if (!d?.symbol) continue;
@@ -79,13 +81,13 @@ globalThis.WaffleNetlist = (() => {
       document = board.id;
       for (const i of board.items) {
         if (i.kind !== "part" || !annotated(i.ref)) continue;
-        const d = defs.get(i.def);
+        const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
         if (comps.has(up(i.ref))) { issues.push("Duplicate board designator " + i.ref + "; only the first is listed."); continue; }
         o.onPart?.(i.ref, board, i);
-        const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d), part: d?.name || "", description: d?.description || "",
+        const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",
           parameters: i.parameters || null, def: d?.id || null});
         const names = new Map((d?.symbol?.pins || []).map(x => [String(x.number), x]));
-        for (const pad of d?.footprint?.pads || []) {
+        for (const pad of fp?.pads || []) {
           // A pad with no number is still a node (Altium writes "U1-"): an exposed pad on GND, say.
           // Footprint-owned vias and thermal vias are not.
           if (pad.kind === "via" || pad.thermalVia) continue;

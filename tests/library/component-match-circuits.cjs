@@ -173,8 +173,8 @@ function linkedPair(id,ref,nets,version,boardId,options={}) {
   assert.ok(one.review && one.reasons.some(r=>r.includes("sheet instances")));
 }
 
-globalThis.__testDone = C.inSlices(C.steps(old,changed,{background:true})).then(async m => {
+require("../support/async-suite.cjs")(() => C.inSlices(C.steps(old,changed,{background:true})).then(async m => {
   assert.deepEqual([...m.pairs],[...result.pairs]);
   assert.equal(await C.inSlices(C.steps(old,changed),()=>false),null);
   console.log("PASS component electrical witnesses, changed net names, connector pinout changes, repeated circuits, pasted source IDs and polarity");
-});
+}));

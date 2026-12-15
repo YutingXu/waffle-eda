@@ -14,6 +14,7 @@
 // tiles()/shift() split a page larger than the paper over several sheets.
 // Streams use a built-in deflate, so output is
 // synchronous and deterministic: the same pages give the same bytes.
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../geometry-graphics/geometry.js");
 globalThis.WafflePDF = (() => {
   const TAU = Math.PI * 2;
 
@@ -260,8 +261,7 @@ globalThis.WafflePDF = (() => {
   function type0(glyphs, alloc, objs, stream, ref, E = embedded, cidToGid = null) {
     const codes = [...glyphs.keys()].sort((a,b) => a-b), k = 1000 / E.unitsPerEm;
     const gids = cidToGid ? [...new Set(cidToGid)].sort((a,b)=>a-b) : codes;
-    let h = 0x811c9dc5;
-    for (const g of gids) h = Math.imul(h ^ g, 0x01000193) >>> 0;
+    let h = WaffleGeometry.fnv1a(gids);
     let tag = "";
     for (let i = 0; i < 6; i++) { tag += String.fromCharCode(65 + h % 26); h = Math.floor(h / 26) + i * 7919; }
     const name = tag + "+" + E.name, cid = alloc(), desc = alloc(), file = alloc(), cmap = alloc();

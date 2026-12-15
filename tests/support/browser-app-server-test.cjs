@@ -276,4 +276,4 @@ async function main() {
   console.log("Actual fixture handler checked through in-memory loopback, stream and close adapters");
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+require("./async-suite.cjs")(main);

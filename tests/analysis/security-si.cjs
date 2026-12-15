@@ -2,7 +2,7 @@
 // Signal-integrity API and extension edit paths under hostile callers.
 //   scripts/test-jsc.sh security-si        or      node tests/analysis/security-si.cjs
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "spatial", "altium-rules", "connectivity", "rules", "dfa", "rooms", "pcb-appearance", "stackup", "autorouter", "fanout",
+for (const m of ["model", "parts", "spatial", "altium-rules", "connectivity", "rules", "dfa", "rooms", "pcb-appearance", "pcb-draw", "stackup", "autorouter", "fanout",
   "autoplace", "route-planner", "plane-planner", "eco", "annotate", "polygon-pour", "bom", "length-tuning", "proposal", "atrium-api", "field-solver"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, API = WaffleAPI, FS = WaffleFieldSolver;
 
@@ -87,9 +87,9 @@ async function featureEditsDoNotWriteThrough() {
   assert.equal(JSON.stringify(h.project), before, "a declined proposal changed nothing");
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   await fieldSolveTimeoutStaysOffTheUIThread();
   await fieldSolvesShareOneWorker();
   await featureEditsDoNotWriteThrough();
   console.log("security-si ok");
-})();
+});

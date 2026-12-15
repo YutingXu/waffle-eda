@@ -934,9 +934,9 @@ globalThis.WaffleAPI = (() => {
     // AI placement, routing and plane proposals (autoplace.js): dryRun reports, else review.
     function aiPlan(kind, o = {}, mode) {
       const M = globalThis.WaffleAutoplace || globalThis.WaffleLazy?.need?.("WaffleAutoplace") || Promise.reject(Error("AI planning is unavailable in this build."));
-      return then(M, () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
+      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind), () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
         if (o.dryRun) { const copy = JSON.parse(JSON.stringify(project())); return toPlain(P.feature(kind, copy, id, defs(), o)); }
-        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); });
+        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); }));
     }
     function runFeature(action, o, mode) {
       const request = {mode, live: project(), target: options.target?.(), epoch: options.editEpoch?.()};
@@ -967,7 +967,7 @@ globalThis.WaffleAPI = (() => {
             nets.get(net).push(item.ref + "." + pin.number);
             return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})};
           }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
-          comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: def?.footprint?.name || null, sheet: d.id, pins: rows});
+          comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(defs(), item, d)?.name || null, sheet: d.id, pins: rows});
         }
       }
       comps.sort((a, b) => a.ref.localeCompare(b.ref, undefined, {numeric: true}));
@@ -1186,7 +1186,8 @@ globalThis.WaffleAPI = (() => {
     function slideRefs() {
       return host.documentRefs?.() ?? globalThis.WaffleNavHost?.documentRefs?.() ?? [];
     }
-    function slideFolder(p) {
+    // The folder session that owns project p, when p is a folder project (its members load on demand).
+    function folderOf(p) {
       const f = host.folderProject?.() ?? globalThis.WaffleNavHost?.folderProject?.();
       return f && (globalThis.WaffleNavHost?.project?.() === p || host.project?.() === p) ? f : null;
     }
@@ -1273,7 +1274,7 @@ globalThis.WaffleAPI = (() => {
       const refs = slideRefs();
       const documentId = slide.source?.kind === "frame" ? slide.source.documentId : V.find(p, slide.source?.savedViewId)?.documentId;
       let doc = documentId ? V.document(p, documentId, refs) : null;
-      const folder = slideFolder(p);
+      const folder = folderOf(p);
       if (documentId && doc && !doc.missing && !Array.isArray(doc.items) && folder) {
         doc = await folder.ensureDocument(documentId, {purpose: "Slides export"});
       }
@@ -1524,6 +1525,16 @@ globalThis.WaffleAPI = (() => {
       const perm = h[0];
       if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
     }
+    // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
+    const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
+    // A folder project loads its members and definitions on demand. A call that reads or edits the project
+    // (read:project or an edit, and documents.activate) waits until all of them are loaded, as MCP does, so
+    // no document, part, net or definition is left out of its answer. Every call returns a Promise already.
+    function projectLoaded(method, perm) {
+      if (perm !== R && perm !== E && method !== "documents.activate" || READS_ON_DEMAND.has(method)) return null;
+      const f = folderOf(project());
+      return f && !f.completeFor("extension") ? f.requireClosure({purpose: "extension"}) : null;
+    }
     // `inProcess` callers get copies so a script can never mutate the live model.
     function call(method, args = [], inProcess = true) {
       const h = handlers[method];
@@ -1532,7 +1543,13 @@ globalThis.WaffleAPI = (() => {
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
       assertAllowed(method);
-      const value = fn(...(Array.isArray(args) ? args : [args]));
+      const run = () => fn(...(Array.isArray(args) ? args : [args])), loading = projectLoaded(method, perm);
+      // Permissions and the deadline are checked again after the wait: either may have changed during it.
+      const value = loading ? loading.then(() => {
+        assertAllowed(method);
+        if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
+        return run();
+      }) : run();
       if (!inProcess) return value;
       return value && typeof value.then === "function" ? value.then(clone) : clone(value);
     }

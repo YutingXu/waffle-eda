@@ -212,6 +212,10 @@ function synthetic(o = {}) {
   const open = synthetic({load: false}).r.metrics.find(m => m.role === "receiver");
   const shunt = synthetic({ref: "C9", load: "100N"}).p.shunts[0];
   assert.equal(shunt.kind, "C"); near("engine: a 100N shunt capacitor is stamped as 100 nF", shunt.value, 1e-7, 1e-12);
+  // A shunt whose value does not parse is left out of the circuit, with the warning a series part gets.
+  assert.deepEqual(synthetic().p.warnings, [], "a 50 Ω shunt parses");
+  for (const value of ["8.06k±1%", "49R9 1%", "1g"])
+    assert.deepEqual(synthetic({load: value}).p.warnings, ["R9 (" + value + ") has no usable value; it is left out."], "the unparsed shunt " + value + " is reported");
   near("engine: open line doubles", open.max, 1.0, 5e-3);
   // Lossy: 10 Ω of series R over the line (α = R/2Z0): first arrival ≈ 0.5·e^(−R/2Z0), DC 50/110.
   const Rtot = 10, alpha = Rtot / 100 / (2 * 50) * 8.685889638;
@@ -413,6 +417,5 @@ const done = (async () => {
   for (const r of rows) console.log(r.name.padEnd(64) + " got " + String(Number(Number(r.got).toPrecision(6))).padStart(12) + "  want " + String(Number(Number(r.want).toPrecision(6))).padStart(10) + "  err " + (Number.isFinite(r.err) ? r.err.toExponential(2) : r.err));
   console.log("si-sim: ok");
 })();
-globalThis.__testDone = done;
+require("../support/async-suite.cjs")(() => done);
 module.exports = done;
-done.catch(e => { console.error(e && e.stack || e); if (globalThis.process) process.exitCode = 1; });

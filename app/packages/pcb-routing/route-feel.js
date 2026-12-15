@@ -376,7 +376,7 @@ globalThis.WaffleRouteFeel = (() => {
     for (const i of near) {
       if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .6, h: i.h || i.diameter || .6, angle: i.angle || 0, id: i.id, net: i.net ?? "", layer: padLayer(i, null), label: "Pad"});
       else if (i.kind === "part") {
-        const def = defs.get(i.def); if (!def?.footprint) continue;
+        const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, d, i); if (!def?.footprint) continue;
         for (const pin of A.pins(i, def, "pcb")) {
           if (pin.hidden) continue;
           const w = +pin.w || +pin.size || +pin.diameter || .6, hh = +pin.h || +pin.size || +pin.diameter || .6;
@@ -663,6 +663,7 @@ globalThis.WaffleRouteFeel = (() => {
     if (r.corridor) parts.push(r.corridor === "outside" ? "Outside the corridor" : "In corridor");
     if (r.glossCapped) parts.push("Strong gloss stays weak on followed legs");
     if (r.status === "blocked") parts.push("Blocked"); else if (r.status === "violation") parts.push("Violation");
+    if (r.timeout) parts.push(r.statusText);
     if (r.notes?.length) parts.push(...r.notes);
     if (r.transition && r.transition !== "mitered") parts.push(r.transitionName || r.transition);
     return parts.filter(Boolean).join(" · ");

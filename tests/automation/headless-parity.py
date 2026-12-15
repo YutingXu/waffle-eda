@@ -9,6 +9,7 @@ Run: python3 tests/automation/headless-parity.py
 """
 import importlib.util
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -143,6 +144,64 @@ class Inventory(unittest.TestCase):
             if status == "command":
                 self.assertIn(target, C.COMMANDS, action)
         self.assertFalse(set(C.COMMANDS) & set(C.ALIASES))
+
+    def test_each_engine_module_is_registered_once(self):
+        # board_runner.ModuleTable raises on a second entry for a name, whatever route it arrives by (#218 via_fence,
+        # #239 propose_planes lost ipc2152). So import every MCP module, in both orders, in a fresh interpreter, and
+        # register every Butter adapter's table as module_plan does. The table cannot see a key repeated inside one
+        # dict display (Python keeps the last), so that is checked in the source (pyflakes F601).
+        import ast
+        names = sorted(f.stem for f in (ROOT / "mcp").glob("*.py"))
+        script = (
+            "import importlib, sys\n"
+            "sys.path[:0] = sys.argv[1:3]\n"
+            "import board_runner, butter_commands\n"
+            "for name in sys.argv[3:]:\n"
+            "    table = getattr(importlib.import_module(name), 'MODULES', None)\n"
+            "    if name.startswith('butter_') and isinstance(table, dict) and table is not board_runner.MODULES:\n"
+            "        for key, entry in table.items():\n"
+            "            butter_commands._register(key, entry)\n"
+        )
+        for order in (names, names[::-1]):
+            run = subprocess.run([sys.executable, "-B", "-c", script, str(ROOT / "mcp"), str(ROOT / "native"), *order],
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        repeated = []
+        for f in sorted((ROOT / "mcp").glob("*.py")):
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Dict):
+                    keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
+                    repeated += [f"{f.name}:{node.lineno} {k!r}" for k in sorted(set(keys), key=str) if keys.count(k) > 1]
+        self.assertEqual(repeated, [])
+        with self.assertRaisesRegex(KeyError, "registered twice"):
+            MODULES["model"] = MODULES["model"]
+        self.assertIn("ipc2152", MODULES["calculators"][1], "track width and via current calculators need IPC-2152")
+
+    def test_worker_bundles_hold_what_each_file_requires(self):
+        # A file registered under two names loads twice in one run, and a second name can drop the first one's
+        # dependencies. A worker runs its bundle with no require, so every file a bundle member requires under
+        # Node must be in the same bundle (pdf-fonts.js without truetype.js decoded no Altium TrueType text).
+        names = {}
+        for name, (path, _, _) in MODULES.items():
+            if path is not None:
+                names.setdefault(Path(path).resolve(), []).append(name)
+        self.assertEqual({str(p): n for p, n in names.items() if len(n) > 1}, {})
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            worker = load("bundle_worker_script", ROOT / "scripts" / "bundle-worker.py")
+        app = ROOT / "app"
+        table = json.loads((app / "translator-worker-modules.js").read_text(encoding="utf-8").split(" = ", 1)[1].rstrip(";\n"))
+        guarded = re.compile(r'^if \(!globalThis\.\w+ && typeof require === "function"\) require\("([^"]+)"\);', re.M)
+        missing = set()
+        for bundle, files in table.items():
+            for file in files:
+                for target in guarded.findall((app / file).read_text(encoding="utf-8")):
+                    need = (app / file).parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
+                    if need not in files and need not in worker.OMIT:
+                        missing.add((file, need))
+        # pcb-draw.js needs WafflePCBText only for a dimension's text strokes, which only resolved-geometry.js,
+        # fab-outputs.js and kicad-export.js ask for; no bundle without pcb-text.js holds them, and pcb-text.js
+        # would add four files (about 113 KB) to the pour worker and seven other bundles.
+        self.assertEqual(missing - {("packages/pcb-editing/pcb-draw.js", "packages/pcb-editing/pcb-text.js")}, set())
 
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()

@@ -76,7 +76,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 const until = async test => { for (let i = 0; i < 100 && !test(); i++) await tick(); return test(); };
 const edit = fn => { fn(project); for (const f of listeners.get("change") || []) f(); Live.flush(); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // Join through an invitation naming HOST, and adopt its snapshot.
   const hostReplica = C.create({replica: HOST, project: JSON.parse(JSON.stringify(base))});
   const malReplica = C.create({replica: MAL, project: JSON.parse(JSON.stringify(base))});
@@ -157,16 +157,20 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   const jumps = [];
   host.historyGo = (n, tip) => jumps.push([n, tip]);
   require("../../app/packages/history-diff-merge/history-panel.js");
+  // The confirmation is a shared dialog (app/shell/ui/dialog.js), present only for these steps.
+  require("../../app/shell/ui/dialog.js");
+  globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog};
   const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");
-  cancel.onclick({stopPropagation() {}});
-  assert.ok(Live.active() && !jumps.length, "Cancel stays in the session");
+  cancel.click();
+  assert.ok(!dialogFor() && Live.active() && !jumps.length, "Cancel stays in the session");
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and Open");
-  confirm.onclick({stopPropagation() {}});
+  confirm.click();
   assert.ok(!Live.active(), "confirming leaves the session first");
   assert.deepEqual(jumps, [[0, "tip-1"]], "then opens the branch privately");
+  delete globalThis.WaffleShell;
 
   // Energy: one 20 s heartbeat, on the transport's keepalive beat (no interval of the session's
   // own); nothing faster while nobody drags.
@@ -499,5 +503,4 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.ok(!sent.some(message => message.kind === "ops"));
   Live.leave(true); store.reset(); host.derive = originalDerive;
   console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks)");
-  process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}, {exit: true});

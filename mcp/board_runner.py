@@ -29,8 +29,29 @@ def _app(name, *deps, optional=False):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
 
-# name -> (file, dependencies, optional)
-MODULES = {
+class ModuleTable(dict):
+    """The engine module table: name -> (file, dependencies, optional). Each name is registered once, by any route
+    (item assignment, update, |=): a second entry raises instead of replacing the first or being dropped (#218, #239)."""
+
+    def __setitem__(self, name, entry):
+        if name in self:
+            raise KeyError(f"Engine module {name!r} is registered twice.")
+        super().__setitem__(name, entry)
+
+    def update(self, *tables, **entries):
+        for table in (*tables, entries):
+            for name, entry in dict(table).items():
+                self[name] = entry
+
+    def __ior__(self, table):
+        self.update(table)
+        return self
+
+    def setdefault(self, name, entry):
+        raise TypeError(f"Register engine module {name!r} with MODULES[name] = entry; setdefault would hide a second entry.")
+
+
+MODULES = ModuleTable({
     "headless": (HERE / "headless.js", (), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
@@ -52,7 +73,7 @@ MODULES = {
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "base64"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure"), False),
-    "collab-crdt": _app("kernel/collab/collab-crdt"),
+    "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # The format registry and native editor validation are shared with the desktop.
     "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
@@ -67,7 +88,8 @@ MODULES = {
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),
     "electrical-material": _app("shared/engineering-constants/electrical-material"),
-    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material"),
+    # As the editor's WaffleCalc (index.html): track width, via current and impedance need these solvers.
+    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material", "stackup", "impedance", "ipc2152"),
     "calculation-records": _app("kernel/records/calculation-records", "note-fields"),
     "calculation-display": _app("packages/calculations/calculation-display", "calculation-records", "calculation-core"),
     "calculation-intent": _app("packages/calculations/calculation-intent"),
@@ -89,10 +111,10 @@ MODULES = {
     "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "edit-selection"),
     "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
-    "altium-records": _app("shared/parsers/altium-records"),
+    "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
-    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
@@ -108,9 +130,9 @@ MODULES = {
     "rules-engine": _app("packages/drc/rules", "model", "land-contours", "geometry-curves", "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "design-query", "query-exchange"),
     "rules": _app("kernel/records/project-rules", "rules-engine"),
     # Signals and tags (format 1.4, app/kernel/model/signals.js): validates project.signals and keeps the legacy mirror.
-    "signals": _app("kernel/model/signals", "model", "net-intent", "edit-summary"),
+    "signals": _app("kernel/model/signals", "geometry", "model", "net-intent", "edit-summary"),
     "blocks": _app("packages/schematic-authoring/blocks", "placement"),
-    "net-ties": _app("kernel/model/net-ties"),
+    "net-ties": _app("kernel/model/net-ties", "geometry"),
     # Rust/WebAssembly kernels (app/engine-core.js); connectivity.js falls back to JS without them.
     "engine-core": _app("engine-core", optional=True),
     "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core"),
@@ -154,7 +176,7 @@ MODULES = {
     "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
     "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
-    "board-shape-core": _app("kernel/geometry/board-shape-core", "model", "geometry-curves"),
+    "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
     "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
     "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
@@ -162,23 +184,24 @@ MODULES = {
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "sch-objects"),
-    "spatial": _app("kernel/model/spatial"),
+    "spatial": _app("kernel/model/spatial", "geometry"),
     "sch-appearance": _app("packages/schematic-authoring/sch-appearance", "model"),
     "sch-curves": _app("packages/schematic-authoring/sch-curves", "model"),
     "canvas": _app("shell/canvas-host/canvas", "model", "pcb-appearance", "pcb-text", "designator-place", "pcb-pours", "spatial", "connectivity",
                    "sch-appearance", "stackup"),
     "svg-canvas": (HERE / "svg-canvas.js", ("headless",), False),
     "raster-canvas": (HERE / "raster-canvas.js", ("headless", "stroke-font", "base64"), False),
-    "vectorize": _app("shared/geometry-graphics/vectorize"),
+    "vectorize": _app("shared/geometry-graphics/vectorize", "geometry"),
     "pcb-text-rich": _app("packages/pcb-editing/pcb-text-rich", "vectorize"),
     "stroke-font": _app("shared/geometry-graphics/stroke-font"),
     "pcb-text": _app("packages/pcb-editing/pcb-text", "pcb-appearance", "stroke-font", "pcb-text-rich"),
     "designator-place": _app("packages/pcb-placement/designator-place", "model", "pcb-text"),
     "path-record": _app("shared/geometry-graphics/path-record"),
-    "pdf": _app("shared/pdf-fonts/pdf", "path-record"),
+    "pdf": _app("shared/pdf-fonts/pdf", "geometry", "path-record"),
     "notebook-output": _app("packages/fab-outputs/notebook-output"),
     "stix-math-data": _app("shared/pdf-fonts/vendor/stix-two-math"),
-    "math-font": _app("packages/notebook-authoring/math-font", "base64", "stix-math-data"),
+    "truetype": _app("shared/pdf-fonts/truetype"),
+    "math-font": _app("packages/notebook-authoring/math-font", "base64", "truetype", "stix-math-data"),
     "math-tex": _app("packages/notebook-authoring/math-tex"),
     "math-pdf": _app("packages/notebook-authoring/math-pdf"),
     "math": _app("packages/notebook-authoring/math", "math-font", "math-tex", "math-pdf"),
@@ -211,17 +234,18 @@ MODULES = {
     "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),
     "review-notes-model": _app("packages/review/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
                                "sch-note-ink", "sch-note-leader", "sch-note-layer"),
-    "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
+    "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "dejavu", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
-    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "pdf", "dejavu"),
+    # The TrueType reader alone; print loads WafflePDF and DejaVu first, so the font installs on load.
+    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "truetype"),
     "drawing-fab": _app("packages/drawings/drawing-fab", "stackup", "viastack", "impedance", optional=True),
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
     "messages": _app("shell/problems-diagnostics/messages"),
     "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records", "sch-curves"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
@@ -240,8 +264,7 @@ MODULES = {
     "source-file": _app("kernel/format2/source-file", "sha256"),
     "altium-ids": _app("shared/parsers/altium-ids"),  # stable ids of imported Altium objects
     "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
-    "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "typeface-reader"),
-    "typeface-reader": _app("shared/pdf-fonts/pdf-fonts", "base64"),
+    "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "pdf-fonts"),
     "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
     "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "sexpr", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
@@ -297,8 +320,10 @@ MODULES = {
     "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
-    "waivers": _app("kernel/records/waivers", "model", optional=True),
+    "waivers": _app("kernel/records/waivers", "geometry", "model", optional=True),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
+    # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
+    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
@@ -319,7 +344,7 @@ MODULES = {
     # registered after the schematic checks, as the editor loads them.
     "net-intent-index": _app("packages/insights/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
     "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
-    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", "ipc2152", optional=True),
+    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", optional=True),
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
@@ -351,11 +376,11 @@ MODULES = {
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
     "library-store": _app("packages/library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
-    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit"),
+    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
-    "footprint-packages": _app("packages/library/footprint-packages", optional=True),
+    "footprint-packages": _app("packages/library/footprint-packages", "spatial", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),
-}
+})
 
 
 def resolve(names):

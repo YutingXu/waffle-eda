@@ -1001,6 +1001,8 @@ globalThis.WaffleSourceCopy = (() => {
       // An object drawn in Waffle acquires source styling on its first native export.
       const ignored = new Set(itemFields);
       if (newRecord && !i.schPaint) ignored.add("schPaint");
+      // A new automatic junction is written as an Altium junction, which has no such mark (sch-patch.js).
+      if (newRecord && i.kind === "junction") ignored.add("auto");
       if (newRecord && i.kind === "part" && doc.kind === "schematic") {
         for (const f of ["refAt", "valueAt", "showRef", "showValue", "paramShow", "parameters", "altiumSourceId"]) if (!Object.hasOwn(i, f)) ignored.add(f);
         ignored.add("footprintName");
@@ -1072,7 +1074,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(i.kind==="part"){
         const expected=defs.get(i.def),observed=reopened.defs.get(actual.def);
         if (newRecord) {
-          const expFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expected, i) : expected?.footprint;
+          const expFp = Waffle.placedFootprint(defs, i, doc);
           const ok = doc.kind === "pcb"
             ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets)
             : equalAddedSchSymbol(expected, observed, i, tol);

@@ -64,7 +64,7 @@ function system(enabled) {
   for (const change of [...mediaListeners]) change();
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.equal(token("ease-decelerate").replace(/\s/g,""),"cubic-bezier(.23,1,.32,1)");
   assert.equal(token("ease-standard").replace(/\s/g,""),"cubic-bezier(.77,0,.175,1)");
   for (const alias of ["ease-accelerate","ease-spring"]) {
@@ -166,4 +166,4 @@ globalThis.__testDone = (async () => {
   assert.equal(observers.size,0);
   assert.equal(frames,0,"WAAPI and the policy observer need no editor RAF");
   console.log("UI motion: shared easing, evaluated reversal, FLIP, occlusion, Off, Reduced Motion, keyboard and Efficiency passed");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

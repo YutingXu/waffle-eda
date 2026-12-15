@@ -95,4 +95,4 @@ async function workerReplace() {
   await assert.rejects(W.run("find-search",args,{...snapshot,signal:controller.signal}),{name:"AbortError"});
   console.log("PASS find-replace: fields, scopes, regex and checked worker plans with cross-document Undo/Redo");
 }
-workerReplace().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(workerReplace);

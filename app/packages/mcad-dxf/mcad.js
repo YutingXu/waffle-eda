@@ -141,7 +141,7 @@ globalThis.WaffleMCAD = (() => {
     const parts = [], holes = [], keepouts = [], bends = [];
     for (const i of doc.items || []) {
       if (i.kind === "part") {
-        const def = defs.get(i.def);
+        const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
         if (!def?.footprint) continue;
         parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(i.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
           side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(i, def, project), package: String(def.footprint.name || def.name || def.id), def: def.id,
@@ -274,17 +274,23 @@ globalThis.WaffleMCAD = (() => {
       }
     }
     // Holes: by identifier, else by position (and diameter, preferring matching slot/round kind).
-    const freeHoles = snap.holes.filter(h => !h.owner), allHoles = snap.holes;
+    // A grid of the board's holes keeps position matching linear (spatial hashing, Teschner et al. 2003);
+    // query returns hits in snapshot order, so the first match is the one a linear scan finds.
+    const freeHoles = snap.holes.filter(h => !h.owner), holeGrid = G.WaffleSpatial.create(snap.holes, x => [x.x, x.y, x.x, x.y], 1);
+    // The box is widened by more than the rounding of h ± r and of the distance (8 units in the last
+    // place of |h| + r, Goldberg 1991), so the distance check alone decides, as the linear scan did.
+    const slack = (v, r) => 4 * Number.EPSILON * (Math.abs(v) + r);
+    const unseenNear = (h, r) => {
+      const mx = slack(h.x, r), my = slack(h.y, r);
+      return holeGrid.query([h.x - r - mx, h.y - r - my, h.x + r + mx, h.y + r + my]).filter(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= r);
+    };
+    const posTol = Math.max(tol, 0.02);
     for (let h of design.holes || []) {
       let key = keyOf(doc, h.ident, snap);
-      const posTol = Math.max(tol, 0.02);
       if (!key) {
-        const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= posTol && Math.abs(x.d - h.d) <= 0.01 && Boolean(x.slot) === Boolean(h.slot))
-          || allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= posTol && Math.abs(x.d - h.d) <= 0.01)
-          || (h.slot && allHoles.find(x => !seen.has(x.key) && x.slot && Math.hypot(x.x - h.x, x.y - h.y) <= posTol));
-        if (near) key = near.key;
+        const near = unseenNear(h, posTol), sameD = near.filter(x => Math.abs(x.d - h.d) <= 0.01);
+        key = (sameD.find(x => Boolean(x.slot) === Boolean(h.slot)) || sameD[0] || (h.slot && near.find(x => x.slot)))?.key;
       }
-      if (!key && opts.matchHolesLoosely) { const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= 0.05); if (near) key = near.key; }
       const cur = key && snap.index.get(key);
       if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
       seen.add(key);

@@ -362,6 +362,33 @@ async function checkTintedContrast(page, label, failures) {
   failures.push(...problems.map(m => label + ": " + m));
 }
 
+// The Dialog family shows the shared dialog's states: the busy specimen holds Rename (dimmed like a disabled button)
+// and keeps Cancel live, its status line is announced, and "Open one" opens the shared dialog itself, whose run is
+// held the same way and whose Escape closes it while the run is pending.
+async function checkDialogStates(page) {
+  const out = [];
+  const specimen = await page.evaluate(() => {
+    const [, busy] = document.querySelectorAll("#ui-dialog .ui-gallery-dialog");
+    const row = busy.querySelector(".ui-dialog-actions"), [cancel, rename] = row.querySelectorAll("button");
+    return {busy:row.getAttribute("aria-busy"), status:row.querySelector(".ui-dialog-status")?.getAttribute("role"),
+      cancel:[cancel.inert, getComputedStyle(cancel).opacity], rename:[rename.inert, getComputedStyle(rename).opacity]};
+  });
+  const want = {busy:"true", status:"status", cancel:[false, "1"], rename:[true, "0.45"]};
+  if (JSON.stringify(specimen) !== JSON.stringify(want)) out.push("busy dialog specimen " + JSON.stringify(specimen) + ", expected " + JSON.stringify(want));
+  await page.locator("#ui-dialog button", {hasText:"Open Dialog…"}).click();
+  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename Net"})});
+  await dlg.waitFor();
+  const opened = await dlg.evaluate(d => [document.activeElement === d.querySelector("input"), d.querySelector(".ui-dialog-status")?.getAttribute("role")]);
+  if (opened.join() !== "true,status") out.push("live dialog opened with " + JSON.stringify(opened) + ", expected focus on Name and an announced status");
+  await dlg.locator("button", {hasText:"Rename"}).click();
+  const held = await dlg.evaluate(d => [d.querySelector(".ui-dialog-actions").getAttribute("aria-busy"),
+    ...[...d.querySelectorAll("button")].map(b => b.textContent + ":" + b.inert)]);
+  if (!held.includes("true") || !held.includes("Rename:true") || !held.includes("Cancel:false")) out.push("live dialog run held " + JSON.stringify(held));
+  await page.keyboard.press("Escape");
+  await dlg.waitFor({state:"detached", timeout:500}).catch(() => out.push("Escape did not close the live dialog during its run"));
+  return out;
+}
+
 module.exports = async function gallery(browser) {
   const failures = [], styles = {}, out = opt("--out"), docs = opt("--docs");
   const families = documented();
@@ -381,6 +408,7 @@ module.exports = async function gallery(browser) {
         if (missing.length || extra.length) failures.push("gallery and docs/ui-library.md disagree: missing " + missing.join(",") + "; undocumented " + extra.join(","));
       }
       await checkTintedContrast(page, profile.name, failures);
+      if (profile.name === "light") failures.push(...await checkDialogStates(page));
       // Native-behaviour policies on every specimen.
       const quirks = await page.evaluate(() => {
         const out = [];

@@ -1232,7 +1232,7 @@ globalThis.WafflePanel = (() => {
     for (const i of board.items) {
       if (i.kind === "pad" && fin(i.x) && fin(i.y)) { padAt(i, null, i.number ? "pad " + i.number : "pad"); continue; }
       if (i.kind !== "part") continue;
-      const def = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(def, i) : def?.footprint;
+      const def = defs.get(i.def), fp = A().placedFootprint(defs, i, board);
       if (!fp) continue;
       const court = Array.isArray(fp.courtyard) ? fp.courtyard.filter(q => Array.isArray(q)) : [];
       let local = court.length >= 3 ? court : null;
@@ -1300,8 +1300,8 @@ globalThis.WafflePanel = (() => {
     for (const w of G.warnings) add("warning", "board", w);
     if (!G.instances.length) { add("error", "empty", "The panel has no boards."); return {items: out, profile: profileId, approximate: true, note: APPROX, size: [G.W, G.H]}; }
     for (const e of G.errors) add("error", e.code, e.message);
-    let blocked = G.errors.length > 0;
-    try { const {problems} = boardProblems(project, G, options); for (const e of problems) add("error", e.code, e.message); blocked ||= problems.length > 0; }
+    let blocked = G.errors.length > 0, modelOf = null;
+    try { const r = boardProblems(project, G, options); modelOf = r.modelOf; for (const e of r.problems) add("error", e.code, e.message); blocked ||= r.problems.length > 0; }
     catch (e) { add("warning", "analyse", "The boards could not be analysed: " + e.message); blocked = true; }
     const name = (profile?.short || profileId) + " (approximate)";
     const [mw, mh] = rules.maxPanel || [Infinity, Infinity];
@@ -1340,12 +1340,16 @@ globalThis.WafflePanel = (() => {
     // Copper against V-score lines and mouse-bite holes.
     if (!blocked && (G.vlines.length || G.bites.length)) {
       let model = null;
-      try { model = analyse(project, doc, options); } catch (e) { add("warning", "analyse", "Copper could not be checked: " + e.message); }
+      // The layout and board models above are the ones a panel output is made from.
+      try { model = analyse(project, doc, options, {doc, layout: G, modelOf}); } catch (e) { add("warning", "analyse", "Copper could not be checked: " + e.message); }
       if (model) {
-        const shapes = copperShapes(model);
+        // Copper in the spatial grid by its capsule box: a shape outside a query box grown by the
+        // clearance is farther than the clearance, and hits come back in shape order.
+        const shapes = copperShapes(model), grid = WaffleSpatial.create(shapes, s => [Math.min(s.a[0], s.b[0]) - s.r, Math.min(s.a[1], s.b[1]) - s.r, Math.max(s.a[0], s.b[0]) + s.r, Math.max(s.a[1], s.b[1]) + s.r]);
+        const around = (a, b, m) => grid.query([Math.min(a[0], b[0]) - m, Math.min(a[1], b[1]) - m, Math.max(a[0], b[0]) + m, Math.max(a[1], b[1]) + m]);
         for (const l of G.vlines) {
           let min = Infinity, at = null;
-          for (const s of shapes) {
+          for (const s of around(l.a, l.b, rules.vScoreClearance)) {
             const d = WaffleGeometry.segmentDistance(s.a, s.b, l.a, l.b) - s.r;
             if (d < min) { min = d; at = l.axis === "x" ? [l.at, s.a[1]] : [s.a[0], l.at]; }
           }
@@ -1353,7 +1357,7 @@ globalThis.WafflePanel = (() => {
         }
         let near = 0, worst = Infinity, where = null;
         for (const b of G.bites) {
-          for (const s of shapes) {
+          for (const s of around(b.at, b.at, rules.edgeClearance + b.d / 2)) {
             const d = A().nearSegment(b.at, s.a, s.b) - s.r - b.d / 2;
             if (d < rules.edgeClearance - 1e-6) { near++; if (d < worst) { worst = d; where = b.at; } break; }
           }

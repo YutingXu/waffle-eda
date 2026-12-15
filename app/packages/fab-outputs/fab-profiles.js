@@ -183,6 +183,9 @@ globalThis.WaffleFabProfiles = (() => {
     try {const raw = JSON.parse(s?.getItem(STORE) || "[]"); return Array.isArray(raw) ? raw.map(p => {try {return cleanProfile(p);} catch {return null;}}).filter(Boolean) : [];}
     catch {return [];}
   }
+  // The stored user profiles exactly as kept: a cache key (userProfiles() cleans them, and a profile
+  // stored without a valid id gets a new one on every read).
+  function storedText() {const s = storage(); try {return s?.getItem(STORE) ?? "";} catch {return "";}}
   function writeUser(list) {const s = storage(); try {s?.setItem(STORE, JSON.stringify(list)); return !!s;} catch {return false;}}
   function saveUser(profile) {
     const p = cleanProfile(profile), list = userProfiles().filter(x => x.id !== p.id);
@@ -330,7 +333,7 @@ globalThis.WaffleFabProfiles = (() => {
         flag(i.id, i.points[0], g - (i.width || 0) / 2, "Track");
       } else if (i.kind === "via" || i.kind === "pad") flag(i.id, [i.x, i.y], segDist([i.x, i.y]) - Math.max(i.diameter || 0, i.w || 0, i.h || 0) / 2, i.kind === "via" ? "Via" : "Pad");
       else if (i.kind === "part") {
-        const fp = defs?.get?.(i.def)?.footprint;
+        const fp = Waffle.placedFootprint(defs, i, board);
         for (const p of fp?.pads || []) {const at = A.world([p.x, p.y], i); flag(i.id, at, segDist(at) - Math.max(p.w || 0, p.h || 0) / 2, "Pad " + (i.ref || "") + "-" + (p.number || ""));}
       }
     }
@@ -341,7 +344,7 @@ globalThis.WaffleFabProfiles = (() => {
     const check = s => {if (s.kind === "text" || s.kind === "label") {if ((s.size || .75) + EPS < (p.silkHeight || 0)) small++;} else if (s.width > 0 && s.width + EPS < (p.silkWidth || 0)) thin++;};
     for (const i of board.items || []) {
       if ((i.layer === "Silk" || i.layer === "Bottom silk") && (i.kind === "graphic" || i.kind === "label")) check(i);
-      if (i.kind === "part") for (const s of defs?.get?.(i.def)?.footprint?.shapes || []) if (s.style === "silk" || s.layer === "Silk" || s.layer === "Bottom silk") check(s);
+      if (i.kind === "part") for (const s of Waffle.placedFootprint(defs, i, board)?.shapes || []) if (s.style === "silk" || s.layer === "Silk" || s.layer === "Bottom silk") check(s);
     }
     return {thin, small};
   }
@@ -564,6 +567,6 @@ globalThis.WaffleFabProfiles = (() => {
     return d;
   }
 
-  return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, saveUser, removeUser, exportText, importText,
+  return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, saveUser, removeUser, exportText, importText,
     ruleRecords, profileTemplates, applyProfile, install, compare, edgeCheck, fromBoard, open, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

@@ -531,4 +531,4 @@ async function main() {
   }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
-globalThis.__testDone=main().catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(main);

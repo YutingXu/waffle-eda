@@ -794,6 +794,7 @@ async function viewerLifetime(){
   assert.equal(hb.inst?.kind,"board","surface pick reaches the board");
   log("synthetic: model+mesh "+(t1-t0).toFixed(0)+" ms, scene "+(t2-t1).toFixed(1)+" ms, "+scene.triangles+" triangles (no copper/silk), "+(scene.cpuBytes/1048576).toFixed(1)+" MB; hover pick "+((t4-t3)/200).toFixed(3)+" ms ("+hits+"/200 hits); board surface pick "+(t6-t5).toFixed(1)+" ms");
 }
-viewerLifetime().then(()=>{
+require("../support/async-suite.cjs")(async()=>{
+  await viewerLifetime();
   log("PASS view3d: camera maths, instanced scene, picking, layer compaction, cache, GL and STEP lifetime, fallback and lazy loading.");
-}).catch(error=>{console.error(error);process.exitCode=1;});
+});

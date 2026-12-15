@@ -194,10 +194,10 @@ globalThis.WaffleAltiumExport = (() => {
         // Altium turns a symbol and then mirrors it; Waffle mirrors and then turns, so a mirrored
         // part's turn is reversed in ORIENTATION (sch-import.js componentAngle).
         const footprint = project.documents.filter(d => d.kind === "pcb").flatMap(d => d.items).find(b => b.kind === "part" && b.link && b.link === i.link);
-        const boardFpName = footprint && (Atr.resolveFootprint ? Atr.resolveFootprint(defs.get(footprint.def), footprint)?.name : defs.get(footprint.def)?.footprint?.name);
+        const boardFpName = footprint && Atr.placedFootprint(defs, footprint)?.name;
         const wantSchFp = String(i.footprintName || "").trim();
-        const schResolved = Atr.resolveFootprint ? Atr.resolveFootprint(def, i) : def.footprint;
-        const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? schResolved.name.trim() : wantSchFp;
+        const schResolved = Atr.placedFootprint(defs, i);
+        const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? String(schResolved.name).trim() : wantSchFp;
         const fpName = String(boardFpName || matchedSchFp || schResolved?.name || def.footprintName || "").trim();
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", parts + 1],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],
@@ -297,7 +297,7 @@ globalThis.WaffleAltiumExport = (() => {
       } else if (i.kind === "graphic") {
         if (shapeRecords(-1, -1, {...i, kind: "path"}, p => p, 128) >= 0) counts.graphics++;
       } else if (i.kind === "busentry") {
-        const end = globalThis.WaffleSchObjects?.busEntryEnd ? WaffleSchObjects.busEntryEnd(i) : [i.x + (i.size || 2.54), i.y - (i.size || 2.54)];
+        const end = WaffleSchObjects.busEntryEnd(i);
         push([["RECORD", 37], ...at("LOCATION", [i.x, i.y]), ...at("CORNER", end), ["LINEWIDTH", 1], ["COLOR", 8388608]]); counts.graphics++;
       } else if (i.kind === "noerc") {
         push([["RECORD", 22], ...at("LOCATION", [i.x, i.y]), ["COLOR", 255], ["ISACTIVE", "T"]]); counts.graphics++;
@@ -340,6 +340,14 @@ globalThis.WaffleAltiumExport = (() => {
         push([["RECORD",28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",1],["WORDWRAP","T"],["CLIPTORECT","T"],
           ["SHOWBORDER",T(i.border!==false)],["ALIGNMENT",1],["TEXT",text(value.replace(/\r?\n/g,"~1"))]]);counts.graphics++;
         if(rich) report(note?"Notebook content was exported as a static text frame with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
+      } else if (i.kind === "compilemask") {
+        // Altium's own Compile Mask (lower left, upper right); a collapsed one is not applied. The objects it covers stay as they are.
+        // As in Altium's files, IndexInSheet counts the sheet's own objects before it (records with no owner, less the sheet record).
+        const [x0, y0, x1, y1] = WaffleSchObjects.frameBounds(i), index = lines.filter(l => !/\|OWNERINDEX=/i.test(l)).length - 1;
+        push([["RECORD", 211], ["INDEXINSHEET", index], ["OWNERPARTID", -1], ["UNIQUEID", uniqueId(i.id)], ...at("LOCATION", [x0, y1]), ...at("CORNER", [x1, y0]),
+          ["COLOR", 128], ["AREACOLOR", 16448250], ...(i.enabled === false ? [["COLLAPSED", "T"]] : [])]);
+        counts.graphics++;
+        if (i.text) report("Altium compile masks have no caption; the caption was dropped.");
       } else if (i.kind === "image") report("Embedded images were omitted.");
       else report("Unsupported sheet item " + i.kind + " omitted.");
     }
@@ -537,7 +545,7 @@ globalThis.WaffleAltiumExport = (() => {
     const pairsOf = part => {
       const pn = part?.pinNets;
       if (!pn) return [];
-      if (S?.seriesPairs) return S.seriesPairs(part, defs.get(part.def), project?.signals, {through: true});
+      if (S?.seriesPairs) return S.seriesPairs(part, A().placedDefinition(defs, part), project?.signals, {through: true});
       const ps = Object.keys(pn).filter(p => pn[p]);
       return ps.length === 2 ? [ps] : [];
     };
@@ -614,7 +622,7 @@ globalThis.WaffleAltiumExport = (() => {
     const netSet = new Set();
     for (const i of doc.items) { if (i.net) netSet.add(i.net); for (const v of Object.values(i.pinNets || {})) if (v) netSet.add(v); }
     for (const i of doc.items) if (i.kind === "part") {
-      const fp = Atr.resolveFootprint ? Atr.resolveFootprint(defs.get(i.def), i) : defs.get(i.def)?.footprint;
+      const fp = Atr.placedFootprint(defs, i, doc);
       for (const p of fp?.pads || []) if (p.net) netSet.add(p.net);
       for (const s of fp?.shapes || []) if (s.net) netSet.add(s.net);
     }
@@ -668,7 +676,7 @@ globalThis.WaffleAltiumExport = (() => {
     for (const i of doc.items) {
       markObj(i);
       if (i.kind === "part") {
-        const fp = Atr.resolveFootprint ? Atr.resolveFootprint(defs.get(i.def), i) : defs.get(i.def)?.footprint;
+        const fp = Atr.placedFootprint(defs, i, doc);
         for (const p of fp?.pads || []) markObj(p);
         for (const s of fp?.shapes || []) mark(s.layer);
       }
@@ -779,7 +787,7 @@ globalThis.WaffleAltiumExport = (() => {
       if (i.kind === "via") collectViaPairs(i);
       else if (i.kind === "pad" && i.drill > 0) recordDrillPair("Top", "Bottom");
       else if (i.kind === "part") {
-        const fp = Atr.resolveFootprint ? Atr.resolveFootprint(defs.get(i.def), i) : defs.get(i.def)?.footprint;
+        const fp = Atr.placedFootprint(defs, i, doc);
         for (const p of fp?.pads || []) {
           if (p.kind === "via") collectViaPairs(p);
           else if (p.drill > 0) recordDrillPair("Top", "Bottom");
@@ -1263,8 +1271,8 @@ globalThis.WaffleAltiumExport = (() => {
       if (i.sourcePour != null && replaced.has(i.sourcePour)) continue;
       if (i.kind === "part") {
         const def = defs.get(i.def);
-        const resolvedFp = Atr.resolveFootprint ? Atr.resolveFootprint(def, i) : def?.footprint;
-        const fp = (!i.footprintName || resolvedFp === def?.footprint) && observer?.precision?.footprint(doc, def) || resolvedFp;
+        const resolvedFp = Atr.placedFootprint(defs, i, doc);
+        const fp = (!i.footprintName || Atr.resolveFootprint(def, i) === def?.footprint) && observer?.precision?.footprint(doc, def) || resolvedFp;
         if (!fp) { report("Components without a footprint omitted."); continue; }
         const id = componentId++, side = i.layer === "Bottom" ? "Bottom" : "Top", world = p => Atr.world(p, i);
         const linked=Array.isArray(i.boardLabels)?i.boardLabels:doc.pcbDrawing?.annotations && /^components(?:6)?\/data#\d+$/.test(i.sourceRecord||"") ?
@@ -1544,10 +1552,10 @@ globalThis.WaffleAltiumExport = (() => {
         const sources = new Set([d]);
         for (const item of d.items) {
           if (item.kind !== "part") continue;
-          const def = defs.get(item.def), fp = Atr.resolveFootprint ? Atr.resolveFootprint(def, item) : def?.footprint;
+          const def = defs.get(item.def), fp = Atr.placedFootprint(defs, item, d);
           if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
           if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
-            const m3 = item.model3d || ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp?.model3d;
+            const m3 = item.model3d || ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d;
             if (m3 && !modelFiles.has(m3)) {
               const resolved = AR.resolveStepModel(m3, project);
               if (resolved?.corrupt) {

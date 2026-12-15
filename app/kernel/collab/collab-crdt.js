@@ -40,6 +40,7 @@
 // nothing may claim edits by this replica that it never made, a session admits LIMITS.authors
 // replicas and a register keeps the newest LIMITS.writers contributions (a deterministic cut, so
 // every replica keeps the same ones).
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleCollabCRDT = (() => {
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
   const maxAuthors = 256;
@@ -816,12 +817,8 @@ globalThis.WaffleCollabCRDT = (() => {
       if (verdicts.size > 50000) verdicts = new Map();
       verdicts.set(key, good); return good;
     }
-    // FNV-1a over a string, as two 32-bit halves (verdict keys).
-    function digest(text) {
-      let a = 0x811c9dc5, b = 0x9747b28c;
-      for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 0x5bd1e995); }
-      return (a >>> 0).toString(36) + (b >>> 0).toString(36) + text.length.toString(36);
-    }
+    // A 64-bit digest of a string and its length (verdict keys, in memory only).
+    const digest = text => WaffleGeometry.textDigest(text) + ":" + text.length.toString(36);
 
     // ---- the view, brought up to date for what an edit touched ---------------------------------
     // The view is internal: project() hands out a copy and patches write copies, so nothing outside

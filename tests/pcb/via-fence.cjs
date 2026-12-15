@@ -198,6 +198,29 @@ test("area stitching is pour-aware and joins the ground copper (connectivity)", 
   assert.ok(q.add.length > 50 && q.add.every(v => !(v.x > 45 - .25 && v.x < 58 + .25 && v.y > 25 - .25 && v.y < 38 + .25)) && q.stats.reasons.otherPour > 0);
 });
 
+test("area stitching reads each row's outline crossings once and only the edges near a candidate", () => {
+  // A 2,000-vertex circle: a copy of the engine loaded with counting geometry calls. Every edge to every
+  // candidate was 8,172,000 point-segment distances and 5,219 full ring scans.
+  const G = WaffleGeometry, seg = G.pointSegmentDistanceSquared, ring = G.inRingAt, file = require.resolve(require("../support/app-source-paths.cjs").appFile("via-fence.js"));
+  let segs = 0, rings = 0, E;
+  G.pointSegmentDistanceSquared = (...a) => (segs++, seg(...a)); G.inRingAt = (...a) => (rings++, ring(...a));
+  try { delete require.cache[file]; require(file); E = globalThis.WaffleViaFence; } finally { G.pointSegmentDistanceSquared = seg; G.inRingAt = ring; globalThis.WaffleViaFence = F; }
+  const n = 2000, outline = Array.from({length: n}, (_, k) => [50 + 50 * Math.cos(2 * Math.PI * k / n), 50 + 50 * Math.sin(2 * Math.PI * k / n)]);
+  const p = E.plan({id: id(), kind: "pcb", name: "B", items: [], outline, grid: .1}, defs, {kind: "area", params: {net: "GND", pitch: 1.5, pourLayers: "none", nudge: false}});
+  const c = p.stats.candidates, margin = p.add[0].diameter / 2;
+  assert.ok(segs <= 2 * c && rings === 0, segs + " distances, " + rings + " ring scans for " + c + " candidates");
+  // The candidates are exactly the hex lattice points inside the circle and a via radius from its edge.
+  const dist = (x, y) => { let m = Infinity; for (let i = 0, j = n - 1; i < n; j = i++) m = Math.min(m, seg(x, y, ...outline[j], ...outline[i])); return Math.sqrt(m); };
+  const dy = 1.5 * Math.sqrt(3) / 2;
+  let want = 0;
+  for (let y = Math.ceil(0 / dy) * dy, row = 0; y <= 100 + 1e-9; y += dy, row++) {
+    const shift = (row & 1) ? .75 : 0;
+    for (let x = Math.ceil((0 - shift) / 1.5) * 1.5 + shift; x <= 100 + 1e-9; x += 1.5) if (ring(x, y, outline) && dist(x, y) >= margin) want++;
+  }
+  assert.equal(c, want);
+  assert.ok(p.add.every(v => ring(v.x, v.y, outline) && dist(v.x, v.y) >= margin));
+});
+
 // ---------------------------------------------------------------- return paths
 test("return-path check and fixer", () => {
   const sv = via(30, 20, "SIG");
@@ -342,8 +365,35 @@ test("flex regions (WaffleStackup.regionsResolved) are avoided", () => {
   } finally { globalThis.WaffleStackup = S; }
 });
 
+test("keep-outs stop fence and stitch vias only when they restrict vias (Waffle.keepoutBlocks)", () => {
+  for (const m of ["pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = (kind, restrictions) => {
+    const t = track([[10, 20], [50, 20]], "RF", .3);
+    const items = [t];
+    if (restrictions !== undefined) items.push({id:"ko", kind:"graphic", layer:"Keepout", width:0, closed:true, fill:true, points:rect(0, 0, 30, 40), keepoutRestrictions:restrictions});
+    const b = board(items);
+    const p = F.plan(b, defs, kind === "path" ? {kind:"path", source:{trackIds:[t.id]}, params:{net:"GND", pitch:1, ends:"terminate", nudge:false}}
+      : {kind:"area", params:{net:"GND", pitch:3, pourLayers:"none"}});
+    b.items.push(...p.add);
+    return {placed:p.add.length, inside:p.add.filter(v => v.x < 30).length, rows:WafflePCBDraw.keepoutViolations(b, defs, {limit:Infinity}).filter(v => p.add.some(a => a.id === v.id))};
+  };
+  for (const kind of ["path", "area"]) {
+    const free = run(kind);
+    assert.ok(free.inside > 0, kind + ": vias fall where the keep-out goes");
+    // A track-only keep-out lets the vias through: the same vias as without it.
+    const tracks = run(kind, Waffle.keepoutBits.track);
+    assert.equal(tracks.placed, free.placed, kind + ": a track-only keep-out stops no via");
+    assert.deepEqual(tracks.rows, [], kind);
+    // A via keep-out keeps them all out.
+    const vias = run(kind, Waffle.keepoutBits.via);
+    assert.equal(vias.inside, 0, kind + ": no via in a via keep-out");
+    assert.ok(vias.placed > 0, kind);
+    assert.deepEqual(vias.rows, [], kind);
+  }
+});
+
 // ---------------------------------------------------------------- performance
-test("dense board: fencing a 200 mm net at 1 mm pitch, both sides, < 50 ms", () => {
+test("dense board: fencing a 200 mm net at 1 mm pitch, both sides, takes the measured work", () => {
   const {d, defs: dd} = makeWaffleBenchmarkBoard();
   let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
   // A 200 mm meandering net through the dense area.
@@ -352,12 +402,13 @@ test("dense board: fencing a 200 mm net at 1 mm pitch, both sides, < 50 ms", () 
   const t0 = timer(); WaffleRouter.world(d, dd, {revision:"bench"}); const build = timer() - t0;
   const runs = [];
   let p;
-  for (let i = 0; i < 5; i++) { const t = timer(); p = F.plan(d, dd, {kind:"path", source:{net:"RF"}, params:{net:"GND", pitch:1}}, {revision:"bench"}); runs.push(timer() - t); }
+  for (let i = 0; i < 5; i++) { const c = WaffleRouter.core.clock(); p = F.plan(d, dd, {kind:"path", source:{net:"RF"}, params:{net:"GND", pitch:1}}, {revision:"bench"}); runs.push(WaffleRouter.core.clock() - c); }
   runs.sort((a, b) => a - b);
   const len = pts.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
-  console.log("  dense " + d.items.length + " items, net " + len.toFixed(0) + " mm: world build " + build.toFixed(1) + " ms (cached afterwards), fence median " + runs[2].toFixed(1) + " ms, best " + runs[0].toFixed(1) + " ms; " + p.stats.candidates + " candidates, " + p.stats.placed + " placed, " + p.stats.skipped + " skipped, " + p.stats.nudged + " nudged");
+  console.log("  dense " + d.items.length + " items, net " + len.toFixed(0) + " mm: world build " + build.toFixed(1) + " ms (cached afterwards), fence median " + runs[2].toFixed(1) + " ms of work, best " + runs[0].toFixed(1) + "; " + p.stats.candidates + " candidates, " + p.stats.placed + " placed, " + p.stats.skipped + " skipped, " + p.stats.nudged + " nudged");
   assert.ok(len >= 200);
-  assert.ok(runs[2] < 50, "fence " + runs[2]);
+  // Work is counted, not timed: a band of 1.5x either side of the measured 2.4 ms fails when the clock stops counting too.
+  assert.ok(runs[2] > 2.4 / 1.5 && runs[2] < 2.4 * 1.5, "fence " + runs[2] + " ms of work");
 });
 
 let failed = 0;

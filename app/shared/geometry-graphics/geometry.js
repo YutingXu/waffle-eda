@@ -1,15 +1,23 @@
 "use strict";
 
 globalThis.WaffleGeometry = (() => {
-  // The autorouter embeds this factory in its Blob Worker.
+  // Blob workers embed this factory whole (the autorouter), so it closes over nothing outside itself.
   function create() {
-    // Even-odd crossings use a strict half-open edge test. Callers choose their
-    // own boundary tolerance and how to combine an outline with holes.
+    // Named length tolerances in millimetres, with the values their owners already use. Where two meet
+    // (a curve flattened at one and joined at another), the caller decides; the table only names them.
+    const tolerance = Object.freeze({
+      chord: 1e-3, // land contour vertices touching (land-contours.js)
+      curveChain: 1e-2, // consecutive curve edges joined into one path (board-shape-core.js CHAIN_TOL)
+    });
+    // The even-odd test of one edge: does the ray from (x, y) towards +x cross (ax, ay)-(bx, by)? The
+    // half-open test in y counts a vertex on the ray once (Haines, Point in Polygon Strategies, Graphics
+    // Gems IV, 1994). Callers choose their own boundary tolerance and how to combine outlines and holes.
+    const crosses = (x, y, ax, ay, bx, by) => (ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax;
     function inRingAt(x, y, ring) {
       let inside = false;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const a = ring[i], b = ring[j];
-        if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+        if (crosses(x, y, a[0], a[1], b[0], b[1])) inside = !inside;
       }
       return inside;
     }
@@ -20,76 +28,356 @@ globalThis.WaffleGeometry = (() => {
     function inFlatRing(x, y, ring) {
       let inside = false;
       for (let i = 0, n = ring.length >> 1, j = n - 1; i < n; j = i++) {
-        const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
-        if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+        if (crosses(x, y, ring[2 * i], ring[2 * i + 1], ring[2 * j], ring[2 * j + 1])) inside = !inside;
       }
       return inside;
     }
-    function pointSegmentDistanceSquared(px, py, ax, ay, bx, by) {
-      const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
-      let t = l > 0 ? ((px - ax) * dx + (py - ay) * dy) / l : 0;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const x = ax + dx * t - px, y = ay + dy * t - py;
-      return x * x + y * y;
-    }
     const orientAt = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const orient = (a, b, c) => orientAt(a[0], a[1], b[0], b[1], c[0], c[1]);
+    const opposite = (a, b) => (a > 0 && b < 0) || (a < 0 && b > 0);
+    // A zero orientation is a touch or overlap, not a crossing.
+    function strictCrossing(a, b, c, d) {
+      return opposite(orient(c, d, a), orient(c, d, b)) && opposite(orient(a, b, c), orient(a, b, d));
+    }
+    // Every point-to-segment distance below is the norm of the residual x - t d, with x = p - a, d = b - a
+    // and t the projection clamped to [0, 1] (Ericson, Real-Time Collision Detection, 2005, 5.1.2). The
+    // residual is taken in segment-local coordinates rather than from the rebuilt point a + t d, so its
+    // rounding scales with the segment, not with the board origin (Shewchuk, Lecture Notes on Geometric
+    // Robustness, 2013: evaluate geometry relative to a nearby point). A point that lies on the segment's
+    // line inside it is at 0 exactly: its cross product x × d is exactly 0 there (always, on an
+    // axis-parallel track), while x - t d with a rounded t can miss 0 by an ulp.
+    let rx = 0, ry = 0;
+    function residual(px, py, ax, ay, bx, by) {
+      const x = px - ax, y = py - ay, dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;
+      const onLine = t > 0 && t < 1 && x * dy === y * dx;
+      rx = onLine ? 0 : x - t * dx;
+      ry = onLine ? 0 : y - t * dy;
+      return t;
+    }
+    function pointSegmentDistanceSquared(px, py, ax, ay, bx, by) {
+      residual(px, py, ax, ay, bx, by);
+      return rx * rx + ry * ry;
+    }
+    function pointSegmentDistance(p, a, b) {
+      residual(p[0], p[1], a[0], a[1], b[0], b[1]);
+      return Math.hypot(rx, ry);
+    }
+    function projectPointOnSegment(p, a, b) {
+      const t = residual(p[0], p[1], a[0], a[1], b[0], b[1]);
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    }
     function segmentDistanceSquared(ax, ay, bx, by, cx, cy, dx, dy) {
       const a = orientAt(cx, cy, dx, dy, ax, ay), b = orientAt(cx, cy, dx, dy, bx, by);
       const c = orientAt(ax, ay, bx, by, cx, cy), d = orientAt(ax, ay, bx, by, dx, dy);
-      if (((a > 0 && b < 0) || (a < 0 && b > 0)) && ((c > 0 && d < 0) || (c < 0 && d > 0))) return 0;
+      if (opposite(a, b) && opposite(c, d)) return 0;
       const p = pointSegmentDistanceSquared;
       return Math.min(p(ax, ay, cx, cy, dx, dy), p(bx, by, cx, cy, dx, dy), p(cx, cy, ax, ay, bx, by), p(dx, dy, ax, ay, bx, by));
     }
-    return {inRing, inRingAt, inFlatRing, orientAt, pointSegmentDistanceSquared, segmentDistanceSquared};
-  }
-  const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  const opposite = (a, b) => (a > 0 && b < 0) || (a < 0 && b > 0);
-  // A zero orientation is a touch or overlap, not a crossing.
-  function strictCrossing(a, b, c, d) {
-    return opposite(orient(c, d, a), orient(c, d, b)) && opposite(orient(a, b, c), orient(a, b, d));
-  }
-  function fraction(x, y, dx, dy) {
-    const length2 = dx * dx + dy * dy;
-    return length2 ? Math.max(0, Math.min(1, (x * dx + y * dy) / length2)) : 0;
-  }
-  function projectPointOnSegment(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], t = fraction(p[0] - a[0], p[1] - a[1], dx, dy);
-    return [a[0] + dx * t, a[1] + dy * t];
-  }
-  // Keep only the closest witness across the caller's segments. Ties retain the
-  // first pair in endpoint order p, q, r, s. Only a winning projection needs a point.
-  function closestSegments(p, q, r, s, best = null) {
-    if (best?.d === 0) return best;
-    const o1 = orient(p, q, r), o2 = orient(p, q, s), o3 = orient(r, s, p), o4 = orient(r, s, q);
-    if (opposite(o1, o2) && opposite(o3, o4)) {
-      const t = o3 / (o3 - o4), at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-      return {d:0, pa:at, pb:at};
+    function segmentDistance(a, b, c, d) {
+      if (strictCrossing(a, b, c, d)) return 0;
+      return Math.min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),
+        pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b));
     }
-    function consider(point, a, b, reverse) {
-      const dx = b[0] - a[0], dy = b[1] - a[1], t = fraction(point[0] - a[0], point[1] - a[1], dx, dy);
-      const x = a[0] + dx * t, y = a[1] + dy * t, ex = point[0] - x, ey = point[1] - y;
-      if (best && (Math.abs(ex) >= best.d || Math.abs(ey) >= best.d)) return;
-      const d = Math.hypot(ex, ey);
-      if (!best || d < best.d) best = reverse ? {d, pa:[x,y], pb:point} : {d, pa:point, pb:[x,y]};
+    // Keep only the closest witness across the caller's segments. Ties retain the
+    // first pair in endpoint order p, q, r, s. Only a winning projection needs a point.
+    function closestSegments(p, q, r, s, best = null) {
+      if (best?.d === 0) return best;
+      const o1 = orient(p, q, r), o2 = orient(p, q, s), o3 = orient(r, s, p), o4 = orient(r, s, q);
+      if (opposite(o1, o2) && opposite(o3, o4)) {
+        const t = o3 / (o3 - o4), at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        return {d:0, pa:at, pb:at};
+      }
+      function consider(point, a, b, reverse) {
+        const t = residual(point[0], point[1], a[0], a[1], b[0], b[1]);
+        if (best && (Math.abs(rx) >= best.d || Math.abs(ry) >= best.d)) return;
+        const d = Math.hypot(rx, ry);
+        // (a NaN gap never replaces a number)
+        if (best && !(d < best.d)) return;
+        const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        best = reverse ? {d, pa:at, pb:point} : {d, pa:point, pb:at};
+      }
+      consider(p, r, s, false);
+      if (p !== q) consider(q, r, s, false);
+      consider(r, p, q, true);
+      if (r !== s) consider(s, p, q, true);
+      return best;
     }
-    consider(p, r, s, false);
-    if (p !== q) consider(q, r, s, false);
-    consider(r, p, q, true);
-    if (r !== s) consider(s, p, q, true);
-    return best;
-  }
-  // Route gap tests use the residual in segment-local coordinates. Adding a
-  // large origin to the projected vector first changes the rounded distance.
-  function pointSegmentDistance(p, a, b) {
-    const x = p[0] - a[0], y = p[1] - a[1], dx = b[0] - a[0], dy = b[1] - a[1];
-    const t = fraction(x, y, dx, dy);
-    return Math.hypot(x - t * dx, y - t * dy);
-  }
-  function segmentDistance(a, b, c, d) {
-    const o1 = orient(c, d, a), o2 = orient(c, d, b), o3 = orient(a, b, c), o4 = orient(a, b, d);
-    if (opposite(o1, o2) && opposite(o3, o4)) return 0;
-    return Math.min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),
-      pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b));
+    const grow = (a, n) => {
+      if (n <= a.length) return a;
+      const b = new a.constructor(Math.max(n, 2 * a.length));
+      b.set(a);
+      return b;
+    };
+    // A uniform hash grid of integer ids over boxes: cell (floor(x / size), floor(y / size)) lists the
+    // ids of the boxes covering it, in insertion order. Cells and lists live in typed arrays. Cells are
+    // found by linear probing with backward-shift deletion (Knuth, TAOCP vol. 3, 6.4, Algorithm R), and
+    // a creation-order chain lets a box over many empty cells test only the stored ones.
+    function boxGrid(size) {
+      let slots = new Int32Array(16), shift = 28, cells = 0, top = 0, free = -1, oldest = -1, newest = -1;
+      let cellX = new Float64Array(8), cellY = new Float64Array(8), head = new Int32Array(8), tail = new Int32Array(8);
+      let older = new Int32Array(8), newer = new Int32Array(8);
+      let ids = new Int32Array(16), next = new Int32Array(16), nodes = 0, spare = -1;
+      let stamp = new Int32Array(0), mark = 0, idTop = 0;
+      const cell = v => Math.floor(v / size);
+      // A cell walk steps by one, which never ends past 2^53 or at an infinite bound (a NaN bound walks no
+      // cell). insert, remove and walk refuse such a range (WaffleSpatial coarsens until it is safe); query
+      // then tests the stored cells instead. A safe range is still walked cell by cell, so the caller bounds
+      // how many cells a box may cover (WaffleSpatial: 24; boxPairs sends a box over 4096 cells to its big list).
+      const stalls = c => c === c && !Number.isSafeInteger(c);
+      const walkable = (cx0, cy0, cx1, cy1) => Number.isSafeInteger(cx0) && Number.isSafeInteger(cy0) && Number.isSafeInteger(cx1) && Number.isSafeInteger(cy1);
+      function cellRange(x0, y0, x1, y1) {
+        const r = [cell(x0), cell(y0), cell(x1), cell(y1)];
+        if (r.some(stalls)) throw RangeError("boxGrid: a cell bound is past 2^53 or infinite");
+        return r;
+      }
+      // Each coordinate is spread by its own odd multiplier (the MurmurHash3 fmix32 constants) before the
+      // golden-ratio multiplicative hash takes the top bits (Knuth, TAOCP vol. 3, 6.4). x | 0 keeps the low
+      // 32 bits, so cells 2^32 apart share a home slot; they stay distinct cells (lookup compares the whole
+      // coordinate) and only probe further.
+      function home(x, y) {
+        const h = Math.imul(x | 0, 0x85ebca6b) ^ Math.imul(y | 0, 0xc2b2ae35);
+        return Math.imul(h ^ h >>> 16, 0x9e3779b1) >>> shift;
+      }
+      function slotOf(x, y) {
+        for (let s = home(x, y), mask = slots.length - 1; ; s = s + 1 & mask) {
+          const c = slots[s] - 1;
+          if (c < 0 || cellX[c] === x && cellY[c] === y) return s;
+        }
+      }
+      function rehash(n) {
+        slots = new Int32Array(n);
+        shift = Math.clz32(n) + 1;
+        for (let c = oldest; c >= 0; c = newer[c]) slots[slotOf(cellX[c], cellY[c])] = c + 1;
+      }
+      function addCell(x, y) {
+        if (2 * (cells + 1) > slots.length) rehash(2 * slots.length);
+        let c = free;
+        if (c >= 0) free = newer[c];
+        else {
+          c = top++;
+          if (top > cellX.length) [cellX, cellY, head, tail, older, newer] = [cellX, cellY, head, tail, older, newer].map(a => grow(a, top));
+        }
+        cellX[c] = x;
+        cellY[c] = y;
+        head[c] = tail[c] = newer[c] = -1;
+        older[c] = newest;
+        if (newest >= 0) newer[newest] = c;
+        else oldest = c;
+        newest = c;
+        slots[slotOf(x, y)] = c + 1;
+        cells++;
+        return c;
+      }
+      function dropCell(s, c) {
+        for (let j = s, mask = slots.length - 1; ; s = j) {
+          slots[s] = 0;
+          for (;;) {
+            j = j + 1 & mask;
+            const moved = slots[j] - 1;
+            if (moved < 0) break;
+            const k = home(cellX[moved], cellY[moved]);
+            if (s <= j ? k <= s || k > j : k <= s && k > j) break;
+          }
+          if (!slots[j]) break;
+          slots[s] = slots[j];
+        }
+        const o = older[c], n = newer[c];
+        if (o >= 0) newer[o] = n;
+        else oldest = n;
+        if (n >= 0) older[n] = o;
+        else newest = o;
+        newer[c] = free;
+        free = c;
+        cells--;
+      }
+      function insert(id, x0, y0, x1, y1) {
+        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        if (id >= idTop) idTop = id + 1;
+        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
+          const s = slots[slotOf(x, y)], c = s ? s - 1 : addCell(x, y);
+          let node = spare;
+          if (node >= 0) spare = next[node];
+          else {
+            node = nodes++;
+            ids = grow(ids, nodes);
+            next = grow(next, nodes);
+          }
+          ids[node] = id;
+          next[node] = -1;
+          if (tail[c] >= 0) next[tail[c]] = node;
+          else head[c] = node;
+          tail[c] = node;
+        }
+      }
+      // The box must be the one the id was inserted with.
+      function remove(id, x0, y0, x1, y1) {
+        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
+          const s = slotOf(x, y), c = slots[s] - 1;
+          let prior = -1, node = c < 0 ? -1 : head[c];
+          while (node >= 0 && ids[node] !== id) {
+            prior = node;
+            node = next[node];
+          }
+          if (node < 0) continue;
+          if (prior >= 0) next[prior] = next[node];
+          else head[c] = next[node];
+          if (tail[c] === node) tail[c] = prior;
+          next[node] = spare;
+          spare = node;
+          if (head[c] < 0) dropCell(s, c);
+        }
+      }
+      function list(c, visit) {
+        for (let node = head[c]; node >= 0; node = next[node]) if (visit(ids[node]) === true) return true;
+        return false;
+      }
+      // Every id of every stored cell the box covers, rows then columns, repeats included. After each
+      // stored cell, done() may stop the walk; so may visit() by returning true.
+      function walk(x0, y0, x1, y1, visit, done) {
+        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
+          const c = slots[slotOf(x, y)] - 1;
+          if (c >= 0 && (list(c, visit) || done?.() === true)) return true;
+        }
+        return false;
+      }
+      // Each id stored in a cell the box covers, once.
+      function query(x0, y0, x1, y1, visit, done) {
+        stamp = grow(stamp, idTop);
+        if (++mark === 0x7fffffff) {
+          stamp.fill(0);
+          mark = 1;
+        }
+        const now = mark, once = id => {
+          if (stamp[id] === now) return;
+          stamp[id] = now;
+          return visit(id);
+        };
+        const cx0 = cell(x0), cy0 = cell(y0), cx1 = cell(x1), cy1 = cell(y1);
+        if (walkable(cx0, cy0, cx1, cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 3 * cells) return walk(x0, y0, x1, y1, once, done);
+        for (let c = oldest; c >= 0; c = newer[c]) {
+          if (cellX[c] >= cx0 && cellX[c] <= cx1 && cellY[c] >= cy0 && cellY[c] <= cy1 && list(c, once)) return true;
+        }
+        return false;
+      }
+      return {insert, remove, walk, query, get cells() { return cells; }};
+    }
+    // The broad phase of the DRC (rules.js pairs(), with its twin engine/src/pairs.rs): visit(i, j) for
+    // each pair of boxes (x0, y0, x1, y1 at 4 i) within reach, in the order those visit them while their
+    // cell keys stay exact (below 2^53). A box over more than 4096 cells, or whose reach has a cell bound
+    // past 2^53, meets every other box directly.
+    function boxPairs(boxes, size, reach, visit) {
+      const n = boxes.length >> 2, grid = boxGrid(size), big = [], isBig = new Uint8Array(n), stamp = new Int32Array(n).fill(-1);
+      const cell = v => Math.floor(v / size);
+      const stalls = v => {
+        const c = cell(v);
+        return c === c && !Number.isSafeInteger(c);
+      };
+      const near = (i, j) => !(boxes[4 * j] - boxes[4 * i + 2] > reach || boxes[4 * i] - boxes[4 * j + 2] > reach ||
+        boxes[4 * j + 1] - boxes[4 * i + 3] > reach || boxes[4 * i + 1] - boxes[4 * j + 3] > reach);
+      for (let i = 0; i < n; i++) {
+        const x0 = boxes[4 * i], y0 = boxes[4 * i + 1], x1 = boxes[4 * i + 2], y1 = boxes[4 * i + 3];
+        const far = stalls(x0 - reach) || stalls(y0 - reach) || stalls(x1 + reach) || stalls(y1 + reach);
+        if (far || (cell(x1) - cell(x0) + 1) * (cell(y1) - cell(y0) + 1) > 4096) {
+          big.push(i);
+          isBig[i] = 1;
+        } else grid.insert(i, x0, y0, x1, y1);
+      }
+      let count = 0, i = 0;
+      const later = j => {
+        if (j <= i || stamp[j] === i) return;
+        stamp[j] = i;
+        if (!near(i, j)) return;
+        count++;
+        visit(i, j);
+      };
+      for (; i < n; i++) {
+        if (!isBig[i]) grid.walk(boxes[4 * i] - reach, boxes[4 * i + 1] - reach, boxes[4 * i + 2] + reach, boxes[4 * i + 3] + reach, later);
+      }
+      for (const b of big) for (let j = 0; j < n; j++) {
+        if (j === b || isBig[j] && j < b || !near(b, j)) continue;
+        count++;
+        visit(b, j);
+      }
+      return count;
+    }
+    // Disjoint sets over 0..n-1, grown by add(): union by size, the larger (or the first) root stays the
+    // root, and path halving (Tarjan and van Leeuwen, Worst-case analysis of set union algorithms, 1984).
+    function unionFind(n = 0) {
+      let parent = new Int32Array(Math.max(16, n)), size = new Int32Array(parent.length), count = 0;
+      function add() {
+        parent = grow(parent, count + 1);
+        size = grow(size, count + 1);
+        parent[count] = count;
+        size[count] = 1;
+        return count++;
+      }
+      while (count < n) add();
+      function find(i) {
+        while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+        return i;
+      }
+      function union(a, b) {
+        a = find(a);
+        b = find(b);
+        if (a === b) return false;
+        if (size[a] < size[b]) [a, b] = [b, a];
+        parent[b] = a;
+        size[a] += size[b];
+        return true;
+      }
+      return {add, find, union, get size() { return count; }};
+    }
+    // The same sets over arbitrary keys. root() of a key never joined is the key itself.
+    function keyedUnionFind() {
+      const index = new Map(), keys = [], sets = unionFind();
+      const id = key => {
+        let i = index.get(key);
+        if (i === undefined) {
+          index.set(key, i = sets.add());
+          keys.push(key);
+        }
+        return i;
+      };
+      return {
+        root: key => index.has(key) ? keys[sets.find(index.get(key))] : key,
+        join: (a, b) => sets.union(id(a), id(b)),
+      };
+    }
+    // FNV-1a over the UTF-16 units of a string, or over an array of 32-bit integers (Fowler, Noll and Vo;
+    // IETF draft-eastlake-fnv). Pass a result back as h to continue it.
+    function fnv1a(v, h = 0x811c9dc5) {
+      if (typeof v === "string") for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v.charCodeAt(i), 16777619);
+      else for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v[i], 16777619);
+      return h >>> 0;
+    }
+    // FNV-1a and djb2 (h * 33 ^ c, Bernstein) over the UTF-16 units: the two lanes as unsigned 32-bit
+    // integers. Waiver signatures and Altium export ids are made from them, so they must not change.
+    function fnvDjb2(s) {
+      let a = 0x811c9dc5, b = 5381;
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619);
+        b = Math.imul(b, 33) ^ c;
+      }
+      return [a >>> 0, b >>> 0];
+    }
+    // A 64-bit text key in base 36: FNV-1a and a multiplicative lane, "a.b". Callers that key a cache by
+    // the text's digest add the length. It is not persisted.
+    function textDigest(s) {
+      let a = 0x811c9dc5, b = 0x9747b28c;
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619);
+        b = Math.imul(b ^ c, 0x5bd1e995);
+      }
+      return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
+    }
+    return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, boxGrid, boxPairs,
+      unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.
   function createAffine3D() {
@@ -153,7 +441,7 @@ globalThis.WaffleGeometry = (() => {
     }
     return best;
   }
-  return {...base, orient, strictCrossing, projectPointOnSegment, pointSegmentDistance, closestSegments, segmentDistance, simplifyPolyline, polylineLength, polylineDistance, create, createAffine3D, affine3D: createAffine3D()};
+  return {...base, simplifyPolyline, polylineLength, polylineDistance, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;

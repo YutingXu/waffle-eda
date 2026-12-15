@@ -84,6 +84,29 @@ test("walls: the ghost changes layer around Top copper and the alternatives diff
   const kinds = new Set(r.alternatives.map(a => a.kind)); assert.ok(kinds.size === r.alternatives.length, "no duplicates");
 });
 
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("suggestion budgets count work, not time: the alternatives are the same on a slow clock", () => {
+  const {d, defs} = board({wall: true});
+  const run = () => JSON.stringify(E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top"}).alternatives.map(a => [a.kind, a.legs, a.vias]));
+  const fast = run();
+  assert.ok(JSON.parse(fast).length > 1);
+  assert.equal(withSlowClock(50, run), fast);
+});
+
+test("a suggestion that runs out of work keeps the first alternative only", () => {
+  const {d, defs} = board({wall: true});
+  const count = budgetMs => E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", budgetMs}).alternatives.length;
+  assert.ok(count(undefined) > 1);
+  assert.equal(count(0), 1);
+});
+
 test("router: unplated holes and board edges block Bottom too", () => {
   const {d, defs} = board({layer: "Bottom", items: [{id: "h", kind: "pad", x: 20, y: 15, w: 1, h: 1, drill: 1, plated: false, layer: "Multi"}]});
   const W = R.world(d, defs), rules = R.core.rulesFor(d);
@@ -405,6 +428,28 @@ test("length targets: a short connection is tuned into the band; over the band i
   assert.equal(over.ok, false); assert.match(over.reason, /over the length target/);
 });
 
+// A track-only keep-out on a routing layer lets through vias cross it (Waffle.keepoutBlocks); the DRC
+// (WafflePCBDraw.keepoutViolations) finds none of the suggested copper in a keep-out.
+test("a track-only keep-out on an inner layer lets through vias cross it", () => {
+  for (const f of ["spatial", "pcb-appearance", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const suggest = (ko, layers) => {
+    // SMD ends and a Top wall across the whole board: every route changes layer twice.
+    const {d, defs} = board({layer: "Top", items: [{id: "wall", kind: "track", layer: "Top", width: 0.3, net: "GND", points: [[20, -1], [20, 31]]},
+      {id: "ko", kind: "graphic", width: 0, closed: true, fill: true, ...ko}]});
+    if (layers) d.stackup = {version: 1, layers: globalThis.WaffleStackup.preset("4").layers, drillPairs: []};
+    const r = E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", ...(layers ? {layers} : {})});
+    assert.ok(r.ok, r.reason);
+    for (const a of r.alternatives) {
+      const plan = E.toPlan(a, {net: "SIG"}), ids = new Set(plan.add.map(i => i.id));
+      assert.deepEqual(WafflePCBDraw.keepoutViolations({...d, items: [...d.items, ...plan.add]}, defs, {limit: Infinity}).filter(v => ids.has(v.id)), [], a.kind);
+    }
+    return r.alternatives;
+  };
+  const inner = suggest({layer: "Inner 1", keepout: true, points: rect(0, 0, 40, 30), keepoutRestrictions: A.keepoutBits.track}, ["Top", "Inner 1", "Bottom"]);
+  assert.ok(inner[0].vias.length >= 2, "through vias cross an Inner 1 track-only keep-out");
+});
+
 test("differential pairs: a coupled single-layer ghost with both tracks legal", () => {
   const d = A.sheet("pcb", "Pair"); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
   const pad = (id, x, y, net) => ({id, kind: "pad", x, y, w: 0.5, h: 0.5, shape: "rect", layer: "Top", net});
@@ -682,9 +727,9 @@ test("pair suggestions reject via transitions that violate partner-net via rules
   const r = E.suggest(d, new Map(), {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top", toLayer: "Bottom", pair: {partner: "D_N", from2: [5, 15.4], to2: [35, 15.4], gap: 0.3, width: 0.2}});
   assert.equal(r.ok, false, "should refuse when partner net via fails viaFitsSpan");
 });
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }
     catch (e) { console.log("FAIL " + name); throw e; }
   }
-})();
+});

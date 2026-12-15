@@ -425,61 +425,9 @@ globalThis.WafflePCBAppearance = (() => {
     if(parent && String(p.number??""))return true;
     return opts.netNames!==false && !!padNet(p,parent) && (!(g.drill>0) || !parent && p.kind==="via");
   }
-  const legacyMirror=/^(p2:)?[0-9a-f]{8}(?:\/i(\d+))?$/;
-  const mirrorReads=new WeakMap();
-  const padArtwork=p=>p.poly||p.padStack;
-  function retainedMirrorSource(def){
-    const legacy=def?.mirrorOf&&legacyMirror.exec(def.mirrorSig||"");
-    return legacy&&def.footprint?.pads?.some(p=>Waffle.pcbMirror.rotatedSlot(p)||!legacy[1]&&padArtwork(p))?def.mirrorOf:null;
-  }
-  function sameGeometry(a,b,depth=0){
-    if(a===b)return true;
-    if(!a || !b || typeof a!=="object" || typeof b!=="object" || Array.isArray(a)!==Array.isArray(b) || depth>64)return false;
-    const keys=Object.keys(a);
-    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && sameGeometry(a[k],b[k],depth+1));
-  }
-  function definitionArtwork(def){
-    const {id,mirrorOf,mirrorSig,...value}=Waffle.definitionGeometry(def);
-    return value;
-  }
-  // A native reopen can change field order and terminal row IDs. Prove the
-  // retained definition is exactly the old derivation before projecting a
-  // correction. Source edits and local overrides remain authoritative.
-  function resolveItemDef(def, item) {
-    if (!def || !item?.footprintName) return def;
-    const fp = Waffle.resolveFootprint?.(def, item);
-    return fp && fp !== def.footprint ? {...def, footprint: fp} : def;
-  }
+  // The definition a placed part draws (Waffle.placedDefinition).
   function readDefinition(defs,id,doc,item){
-    const def=defs?.get(id);
-    if(!def?.mirrorOf)return resolveItemDef(def, item);
-    const legacy=legacyMirror.exec(def.mirrorSig||"");
-    if(!legacy)return resolveItemDef(def, item);
-    const source=defs.get(def.mirrorOf);
-    if(!source?.footprint || source.stub || source.mirrorOf || !def.footprint)return resolveItemDef(def, item);
-    const innerBefore=+legacy[2]||0;
-    const inner=Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l=>/^Inner \d+$/.test(l?.key)).length : innerBefore;
-    const committed=doc && globalThis.WaffleUndoStore?.documentVersions?.(doc);
-    const prior=committed && mirrorReads.get(def);
-    if(prior?.source===source && prior.inner===inner && prior.version===committed.library)return resolveItemDef(prior.value, item);
-    const pads=def.footprint.pads||[], mirror=Waffle.pcbMirror;
-    const fixArtwork=!legacy[1] && pads.some(padArtwork) &&
-      (inner || !pads.some(p=>Object.keys(p.padStack||{}).some(k=>/^Inner \d+$/.test(k))));
-    let value=def;
-    if(fixArtwork || pads.some(mirror.rotatedSlot)){
-      const authored=definitionArtwork(source);
-      const footprint=mirror.footprint(authored.footprint,innerBefore,true);
-      if(legacy[1])footprint.pads=footprint.pads.map(p=>mirror.padArtwork(p,innerBefore));
-      if(sameGeometry({...authored,footprint},definitionArtwork(def))){
-        const corrected=pads.map(p=>{
-          const q=fixArtwork?mirror.padArtwork(p,inner):p;
-          return mirror.rotatedSlot(q)?{...q,slotAngle:-q.slotAngle}:q;
-        });
-        if(!sameGeometry(pads,corrected))value={...def,footprint:{...def.footprint,pads:corrected}};
-      }
-    }
-    if(committed)mirrorReads.set(def,{source,inner,version:committed.library,value});
-    return resolveItemDef(value, item);
+    return Waffle.placedDefinition(defs,item?.def===id?item:{def:id,footprintName:item?.footprintName},doc);
   }
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
@@ -571,6 +519,26 @@ globalThis.WafflePCBAppearance = (() => {
   function partBounds(part,geometry){
     return placedBounds(part,localBounds(geometry));
   }
+  // Fill a placed part's pads on a 2-D context in board millimetres, for dialog thumbnails: each land
+  // core (WaffleResolvedLand) grown by its corner radius. Returns the bounds of the copper, or null.
+  function paintPads(ctx,part,def){
+    const L=globalThis.WaffleResolvedLand,extent=[];
+    ctx.save();
+    ctx.strokeStyle=ctx.fillStyle;ctx.lineCap=ctx.lineJoin="round";
+    for(const p of def?.footprint?.pads||[]){
+      const land=L.geometry(p);
+      if(!land)continue;
+      const {at,angle,mirror}=L.place(land,part),{core,r}=L.core(land,at,angle,mirror);
+      ctx.beginPath();
+      if(core.length===1)ctx.arc(at[0],at[1],r,0,2*Math.PI);
+      else{core.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));if(core.length>2)ctx.closePath();}
+      if(core.length!==2)ctx.fill();
+      if(core.length>1&&r>0){ctx.lineWidth=2*r;ctx.stroke();}
+      for(const [x,y] of core)extent.push([x-r,y-r],[x+r,y+r]);
+    }
+    ctx.restore();
+    return Waffle.bounds(extent);
+  }
   // The order probe, band planner and painter all read the same implicit
   // reference position as the camera moves. Its bounds and pose come from
   // the board and library, so a new camera needs no new transform.
@@ -641,7 +609,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,retainedMirrorSource,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,isKeepout,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

@@ -67,7 +67,7 @@ if (dirs.length === 2) {
     }
     console.log(JSON.stringify(output,null,2));
   }
-  globalThis.__testDone = verify();
+  require("../support/async-suite.cjs")(verify);
 } else {
   console.log("Optional Altium revision check: pass two exported snapshot directories to compare them.");
 }

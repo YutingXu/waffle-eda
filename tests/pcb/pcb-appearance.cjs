@@ -461,3 +461,28 @@ if(flag>=0){
   view.fit(d,byDef,"board");view.render(d,byDef,{grid:false,layer:"Top"});
   console.log("PASS PDP V3 imported board: all 52 visible designators match source anchors, heights, orientations and mirroring; all suppressed comments stay hidden.");
 }
+{
+  // Dialog thumbnails (via fencing) fill each pad where the part places it: rotation and mirror come from
+  // the part's angle and mirror (never a `rot` field), checked on every pad of the dense benchmark board.
+  require(require("../support/app-source-paths.cjs").appFile("parts.js"));require("./dense-board.js");
+  const {d,defs}=makeWaffleBenchmarkBoard(40),parts=d.items.filter(i=>i.kind==="part");
+  parts.forEach((p,i)=>{if(i%3===0)p.mirror=true;});
+  assert.ok(parts.some(p=>p.angle%360) && parts.some(p=>p.mirror));
+  let shapes=[],path=[],checked=0;
+  const ctx={save(){},restore(){},beginPath(){path=[];},moveTo(x,y){path.push([x,y]);},lineTo(x,y){path.push([x,y]);},closePath(){},
+    arc(x,y,r){path.push([x,y]);},fill(){path.filled=true;shapes.push(path);},stroke(){if(shapes.at(-1)!==path)shapes.push(path);}};
+  for(const p of parts){
+    shapes=[];
+    const def=PCB.readDefinition(defs,p.def,d,p),pads=def.footprint.pads.filter(q=>WaffleResolvedLand.geometry(q));
+    const box=PCB.paintPads(ctx,p,def);
+    assert.equal(shapes.length,pads.length,p.ref+": one shape per pad");
+    pads.forEach((q,k)=>{
+      const pts=shapes[k],c=[pts.reduce((s,a)=>s+a[0],0)/pts.length,pts.reduce((s,a)=>s+a[1],0)/pts.length],at=Waffle.world([q.x,q.y],p);
+      assert.ok(Math.hypot(c[0]-at[0],c[1]-at[1])<1e-6,p.ref+" pad "+q.number+" painted at "+c+", placed at "+at);
+      assert.ok(pts.length===2||pts.filled,p.ref+" pad "+q.number+" filled");
+      assert.ok(at[0]>=box[0]&&at[0]<=box[2]&&at[1]>=box[1]&&at[1]<=box[3],p.ref+" bounds hold pad "+q.number);
+      checked++;
+    });
+  }
+  console.log("PASS thumbnail pads painted at their placed positions ("+checked+" pads, rotated and mirrored parts)");
+}

@@ -160,6 +160,10 @@
 
 globalThis.WaffleHeadless = (() => {
   const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), fab: null};
+  // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
+  // live-pour workers install theirs: the project commands read, and the session version as the library
+  // version, which every edit moves through touched(). An editor journal loaded first is left in place.
+  if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => S.work || S.base, libraryVersion: () => S.version, unrecorded: () => false});
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fail = m => { throw Error(m); };
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
@@ -169,12 +173,18 @@ globalThis.WaffleHeadless = (() => {
 
   const project = () => S.work || S.base || fail("Load the saved project first.");
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+  // A document by ID or name (the rule of the server's _pick_doc and run_command's document_id), else the
+  // first of the kind. A document of another kind is refused, never read as "no findings".
   function documentFor(p, id, kind) {
-    const d = id != null ? p.documents.find(x => x.id === id) : p.documents.find(x => x.kind === kind) || p.documents[0];
-    if (!d) fail(id != null ? "The project has no document " + id + "." : "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
-    if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document ID." : "Choose a schematic document ID.");
+    const named = id != null && (p.documents.find(x => x.id === id) || p.documents.find(x => x.name === id) ||
+      p.documents.find(x => String(x.name).toLowerCase() === String(id).toLowerCase()));
+    const d = id != null ? named : p.documents.find(x => x.kind === kind) || p.documents[0];
+    if (!d) fail(id != null ? "The project has no document " + id + ". list_documents lists the documents with their IDs." :
+      "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
+    if (kind && d.kind !== kind) fail("Document " + d.name + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
     return d;
   }
+  const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
   const board = (p, id) => documentFor(p, id, "pcb");
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
@@ -231,8 +241,8 @@ globalThis.WaffleHeadless = (() => {
 
   // ---------------------------------------------------------------- ERC
   function erc(a) {
-    const p = project(), documentId = a.document_id;
-    if (documentId != null) documentFor(p,documentId);
+    // document_id narrows the findings to one schematic sheet; the whole project is still compiled.
+    const p = project(), documentId = a.document_id != null ? documentFor(p, a.document_id, "schematic").id : null;
     const r = need("WaffleERC", "packages/erc/erc.js").run(p);
     const want = new Set(a.classes || ["Fatal", "Error", "Warning", "Info"]), limit = a.limit ?? 50, checks = a.checks ? new Set(a.checks) : null;
     const classes = {}, byCheck = {};
@@ -811,8 +821,8 @@ globalThis.WaffleHeadless = (() => {
   function endpoint(doc, defs, end, name) {
     if (!end) fail("Give the connection's " + name + " point.");
     if (end.component != null) {
-      const part = doc.items.find(i => i.kind === "part" && (i.id === end.component || i.ref === end.component)) || fail("No component " + end.component + " is on this board.");
-      const pads = defs.get(part.def)?.footprint?.pads || [];
+      const part = Waffle.findPart(doc, end.component);
+      const pads = Waffle.placedFootprint(defs, part, doc)?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
       const layer = globalThis.WafflePCBAppearance?.padLayer?.(part, pad);
@@ -831,6 +841,15 @@ globalThis.WaffleHeadless = (() => {
     return {tracks: add.filter(i => i.kind === "track").length, vias: add.filter(i => i.kind === "via").length,
       removed: (plan.remove || []).length, modified: (plan.modify || []).length};
   }
+  // time_limit_ms is an effort budget: milliseconds of routing work on a reference machine (WaffleRouter.core.clock), so a
+  // result repeats on any machine. Only at this boundary does real time also stop a call, at ten times the budget; the call
+  // then fails with the router's time-limit text rather than returning what a spent budget would. times: how many
+  // times the call spends the budget (multi_route: once for each member).
+  function effort(R, a, fallbackMs, fn, times = 1) {
+    const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * times * (a.time_limit_ms ?? fallbackMs)});
+    if (r?.timeout) fail(r.statusText + ".");
+    return r;
+  }
   function route(a) {
     const R = need("WaffleRouter", "packages/pcb-routing/router.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
@@ -845,7 +864,7 @@ globalThis.WaffleHeadless = (() => {
       if (!room) fail("This board has no room " + a.room + ".");
       o.corridor = room.points;
     } else if (a.corridor != null) o.corridor = a.corridor;
-    const r = R.route(doc, defs, o);
+    const r = effort(R, a, 2000, () => R.route(doc, defs, o));
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);
     touched();
@@ -856,7 +875,7 @@ globalThis.WaffleHeadless = (() => {
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
-    if (a.components) scope.components = a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
+    if (a.components) scope.components = a.components.map(c => Waffle.findPart(doc, c).id);
     /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
     const plan = engine === "v2"
       ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
@@ -873,7 +892,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function fanout(a) {
     const F = need("WaffleFanout", "packages/pcb-autorouter/fanout.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
-    const components = a.components && a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
+    const components = a.components && a.components.map(c => Waffle.findPart(doc, c).id);
     const fn = (a.engine === "v2" && F.planV2) /* fanout-v2 */ || F.plan || F.headless || F.run || fail("WaffleFanout has no headless entry point.");
     const options = {project: p, components, auto: !components};
     if (a.style) options.style = a.style;
@@ -1716,7 +1735,8 @@ globalThis.WaffleHeadless = (() => {
 
   function listNotebook(a) {
     const p = project();
-    const out = WaffleNotebook.read(p, {docId: a.document_id, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
+    const docId = a.document_id != null ? documentFor(p, a.document_id).id : undefined;
+    const out = WaffleNotebook.read(p, {docId, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
     const docs = new Map((p.documents || []).map(d => [d.id, d]));
     const extItems = [];
     for (const row of out.rows || []) {
@@ -1807,7 +1827,7 @@ globalThis.WaffleHeadless = (() => {
     const net = a.net ?? (from.net || to.net), Hb = globalThis.WaffleRouteHabits;
     let bias = {};
     if (Hb && a.habits !== false) { const rules = WaffleRouter.core.rulesFor(doc, {}, p), layers = E.routingLayers(doc, defs, rules, net), prof = Hb.fromBoard(doc, defs, {project: p}); if (prof.routes >= 3) bias = Hb.bias(prof, Hb.classOf(doc, net, p), layers); }
-    const r = E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer || from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p});
+    const r = effort(WaffleRouter, a, 1500, () => E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer || from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p}));
     if (!r.ok) fail("No legal suggestion (" + (r.reason || "blocked") + ").");
     const list = r.alternatives.slice(0, Math.max(1, a.alternatives ?? 4));
     return {document_id: doc.id, net, read_only: true, ms: Math.round(r.ms), alternatives: list.map((x, i) => {
@@ -1957,7 +1977,7 @@ globalThis.WaffleHeadless = (() => {
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
-    .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan}, body);
+    .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // Materialise affected fields on a detached copy before a working edit can
   // be reported, proposed or saved. Projects without bindings skip this path.
   let numericJob;

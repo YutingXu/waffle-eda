@@ -276,6 +276,8 @@ interface WaffleModelAPI {
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
+  /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
+  findPart(doc: {name: string; items: Item[]}, key: string): PartItem;
   childSheet<D extends DocumentBase>(project: {documents?: D[]} | null | undefined, doc: {id?: string} | null | undefined, symbol: {sheet?: string} | null | undefined): D | null;
   pristineImportPlaceholder(doc: DocumentBase): boolean;
   isOffsheet(item: {kind: string; schPaint?: any}): boolean;
@@ -285,6 +287,12 @@ interface WaffleModelAPI {
   footprintsOf(def: Definition | undefined | null): FootprintDef[];
   /** The footprint a part uses: its `footprintName` (or the name given) among the definition's footprints, else the active one. */
   resolveFootprint(def: Definition | undefined | null, item?: string | {footprintName?: unknown} | null): FootprintDef | null;
+  /** The footprint a placed part uses (resolveFootprint), a legacy-saved mirror definition's pads read corrected. */
+  placedFootprint(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): FootprintDef | null;
+  /** The definition with the placed footprint (placedFootprint) in it, for helpers that take a whole definition. */
+  placedDefinition(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): Definition | undefined;
+  /** The definition a mirror definition was derived from, when its stored geometry is still that derivation. */
+  retainedMirrorSource(def: Definition | undefined | null): string | null;
   /** The symbol, or on a board the footprint `item` resolves to (resolveFootprint). */
   geometries(def: Definition | undefined | null, kind: DocumentKind, item?: string | {footprintName?: unknown} | null): Geometry | undefined;
   /** A symbol's display mode names ("Normal", "De Morgan", ...). */
@@ -350,6 +358,8 @@ interface WaffleModelAPI {
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
   /** Number of non-zero wire arms meeting at `p` along `points`. */
   wireArms(p: Point, points: Point[]): number;
+  /** Where a schematic object touches a wire electrically: pins, junction, non-bus net label, net sources. */
+  terminalContacts(item: Item, defs: Map<string, Definition>): Point[];
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
   /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */

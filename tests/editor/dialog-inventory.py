@@ -8,7 +8,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "docs/dialog-inventory.md"
-CONSTRUCTOR = re.compile(r"""(?<![\w$])(?:createElement|el|element|mk|node)\(\s*["']dialog["']""")
+# The one definition of a script building its own <dialog>; tests/maintenance/ui-library-lint.py uses it too.
+CONSTRUCTOR = re.compile(r"""(?<![\w$])(?:createElement|el|elWithAttributes|element|mk|node)\(\s*["'`]dialog["'`]""")
 ROLE = re.compile(r"""setAttribute\(\s*["']role["']\s*,\s*["']dialog["']""")
 STATIC = re.compile(r"^\s*(<dialog\b[^>]*>)", re.M)
 SHELL = re.compile(r"""\b(?:WaffleShell|WaffleUI|Shell|S)\.dialog\(\s*\{""")

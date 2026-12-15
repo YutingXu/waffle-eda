@@ -1,44 +1,49 @@
 "use strict";
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Coarser grids store objects spanning many fine cells, such as an imported
 // perimeter or a long bus. Order always follows the document's item sequence.
+// Each level is a WaffleGeometry.boxGrid of entry ids; an entry's box is kept in
+// a column, so removal recomputes its cells from the box it was stored with.
 globalThis.WaffleSpatial = (() => {
   const overlaps=(b,q)=>b[0]<=q[2] && b[2]>=q[0] && b[1]<=q[3] && b[3]>=q[1];
   const encloses=(a,b)=>a[0]<=b[0] && a[1]<=b[1] && a[2]>=b[2] && a[3]>=b[3];
-  const key=(x,y)=>x+","+y;
   const DENSE_ENTRY_LIMIT=131072;
   function create(items,getBox,pitch=4) {
-    const entries=new Map(), levels=new Map();
+    const {boxGrid}=globalThis.WaffleGeometry;
+    const entries=new Map(), levels=new Map(), byId=[], freeIds=[];
+    let boxes=new Float64Array(64);
     let denseRows=null, denseBox=null;
     let entryCount=0; // The item map can omit older repeated inserts.
-    function cells(box,size){
-      return [Math.floor(box[0]/size),Math.floor(box[1]/size),Math.floor(box[2]/size),Math.floor(box[3]/size)];
-    }
-    const count=r=>(r[2]-r[0]+1)*(r[3]-r[1]+1);
+    const span=(box,size)=>(Math.floor(box[2]/size)-Math.floor(box[0]/size)+1)*(Math.floor(box[3]/size)-Math.floor(box[1]/size)+1);
+    // A cell walk steps by one, which stalls past 2^53: a box is stored at a size where its cells are safe integers.
+    const walkable=(box,size)=>box.every(v=>Number.isSafeInteger(Math.floor(v/size)));
+    const hit=(e,q)=>{const i=4*e.id;return boxes[i]<=q[2] && boxes[i+2]>=q[0] && boxes[i+1]<=q[3] && boxes[i+3]>=q[1];};
     function store(item,order,entry){
       const box=getBox(item);
       if(!box || !box.every(Number.isFinite))return;
-      let size=pitch, range=cells(box,size);
-      while(count(range)>24){size*=4;range=cells(box,size);}
-      if(!levels.has(size))levels.set(size,new Map());
-      const grid=levels.get(size),keys=[];
-      if(entry){entry.box=box;entry.size=size;entry.keys=keys;}
-      else entry={item,order,box,size,keys};
+      let size=pitch;
+      while(span(box,size)>24||!walkable(box,size))size*=4;
+      const id=freeIds.length?freeIds.pop():byId.length;
+      if(entry){entry.id=id;entry.size=size;}
+      else entry={item,order,id,size};
+      byId[id]=entry;
+      if(4*id+4>boxes.length){const grown=new Float64Array(2*boxes.length);grown.set(boxes);boxes=grown;}
+      boxes[4*id]=box[0];boxes[4*id+1]=box[1];boxes[4*id+2]=box[2];boxes[4*id+3]=box[3];
+      let grid=levels.get(size);
+      if(!grid)levels.set(size,grid=boxGrid(size));
+      grid.insert(id,box[0],box[1],box[2],box[3]);
       denseRows=denseBox=null;
       entries.set(item,entry);entryCount++;
-      for(let y=range[1];y<=range[3];y++)for(let x=range[0];x<=range[2];x++){
-        const k=key(x,y);
-        if(!grid.has(k))grid.set(k,{x,y,entries:new Set()});
-        grid.get(k).entries.add(entry);keys.push(k);
-      }
       return true;
     }
     function insert(item,order){store(item,order);}
     for(let i=0;i<items.length;i++)insert(items[i],i);
     function remove(item){
       const prior=entries.get(item);if(!prior)return;
-      const grid=levels.get(prior.size);
-      for(const k of prior.keys){const bucket=grid.get(k);bucket.entries.delete(prior);if(!bucket.entries.size)grid.delete(k);}
-      if(!grid.size)levels.delete(prior.size);
+      const grid=levels.get(prior.size), i=4*prior.id;
+      grid.remove(prior.id,boxes[i],boxes[i+1],boxes[i+2],boxes[i+3]);
+      if(!grid.cells)levels.delete(prior.size);
+      byId[prior.id]=undefined;freeIds.push(prior.id);
       denseRows=denseBox=null;
       entries.delete(item);entryCount--;return prior.order;
     }
@@ -64,7 +69,7 @@ globalThis.WaffleSpatial = (() => {
       const scan=()=>{
         const hits=[];
         if(denseRows&&!keep){
-          for(const e of denseRows)if(overlaps(e.box,box))hits.push(e.item);
+          for(const e of denseRows)if(hit(e,box))hits.push(e.item);
         }else{
           // Seed the bounded reference array only after validating every rank.
           const rows=!keep && entryCount<=DENSE_ENTRY_LIMIT ? new Array(entryCount) : null;
@@ -74,7 +79,7 @@ globalThis.WaffleSpatial = (() => {
             if(!e || !(e.order>rank))return;
             rank=+e.order;
             if(rows)rows[i++]=e;
-            if(overlaps(e.box,box)&&(!keep||keep(item)))hits.push(item);
+            if(hit(e,box)&&(!keep||keep(item)))hits.push(item);
           }
           if(rows){if(i!==entryCount)return;denseRows=rows;}
         }
@@ -83,25 +88,14 @@ globalThis.WaffleSpatial = (() => {
       };
       // An enclosing view still contains the previously counted dense hits.
       if(denseBox&&!keep&&limit<Infinity&&encloses(box,denseBox))return scan();
-      let bucketsLeft=32;
-      const found=new Set();
-      const add=keep ? bucket=>{if(bucket)for(const e of bucket.entries)if(overlaps(e.box,box)&&keep(e.item))found.add(e);}
-        : bucket=>{if(bucket)for(const e of bucket.entries)if(overlaps(e.box,box))found.add(e);};
-      for(const [size,grid] of levels){
-        const r=cells(box,size);
-        if(count(r)>grid.size*3){
-          // At overview zoom the viewport may cover millions of empty cells.
-          for(const bucket of grid.values())if(bucket.x>=r[0]&&bucket.x<=r[2]&&bucket.y>=r[1]&&bucket.y<=r[3])add(bucket);
-        }else{
-          for(let y=r[1];y<=r[3];y++)for(let x=r[0];x<=r[2];x++){
-            const bucket=grid.get(key(x,y));add(bucket);
-            if(bucket && found.size>=limit && --bucketsLeft===0){
-              const hits=scan();if(hits)return hits;
-            }
-          }
-        }
-      }
-      return Array.from(found).sort((a,b)=>a.order-b.order).map(e=>e.item);
+      let bucketsLeft=32, hits;
+      const found=[];
+      const add=keep ? id=>{const e=byId[id];if(hit(e,box)&&keep(e.item))found.push(e);}
+        : id=>{const e=byId[id];if(hit(e,box))found.push(e);};
+      // At overview zoom the viewport may cover millions of empty cells; the grid then tests its stored ones.
+      const counted=()=>found.length>=limit && --bucketsLeft===0 && !!(hits=scan());
+      for(const grid of levels.values())if(grid.query(box[0],box[1],box[2],box[3],add,counted))return hits;
+      return found.sort((a,b)=>a.order-b.order).map(e=>e.item);
     }
     // Such a viewport intersects at most four cells per stored level.
     const smallQuery = box => box[2]-box[0]<=pitch && box[3]-box[1]<=pitch;

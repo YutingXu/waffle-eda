@@ -118,22 +118,20 @@ globalThis.WaffleVisualHistory = (() => {
     }
     function branchDialog(){
       if(!chosen?.commit||!source)return;
-      const selection=chosen,owner=source,dialog=el("dialog","work-dialog"),heading=el("h2",null,"Create Git branch");
+      const selection=chosen,owner=source;
       const field=el("input","ui-field");field.placeholder="Branch name";field.setAttribute("aria-label","Branch name");field.autocomplete="off";
       const note=el("p",null,"Create a local branch at "+selection.commit.revision.slice(0,8)+". Your current checkout stays open.");
       const error=el("p");error.setAttribute("role","status");
-      const ok=button("Create branch",async()=>{
-        if(!field.value.trim()||selection!==chosen||owner!==source||!owner.current())return;
-        ok.disabled=true;
+      // An empty name or a changed selection does nothing; a failure stays open with the error (or, once the
+      // dialog has closed, goes to the status line through the shared dialog).
+      const create=dialog=>!field.value.trim()||selection!==chosen||owner!==source||!owner.current()?false:(async()=>{
         try{const r=await owner.query("createBranch",{name:field.value.trim(),revision:selection.commit.revision,confirm:true});host.info("Created branch "+r.branch);dialog.close();gitDone=false;loadGit();}
-        catch(e){error.textContent=e.message;ok.disabled=false;}
-      });
-      const footer=el("div");
-      ok.dataset.variant="primary";
-      footer.append(button("Cancel",()=>dialog.close()),ok);
-      dialog.append(heading,note,field,error,footer);
-      G.WaffleUI.adoptDialog(dialog,{title:heading,body:[note],actions:footer});
-      dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();field.focus();
+        catch(e){if(!dialog.open)throw e;error.textContent=e.message;return false;}
+      })();
+      // The field keeps its own width: the shell dialog stretches an input that is a direct child.
+      const row=el("div");row.append(field);
+      const actions=[{label:"Cancel",size:"sm"},{label:"Create branch",primary:true,size:"sm",run:create}];
+      G.WaffleShell.dialog({title:"Create Git branch",body:[note,row,error],initialFocus:field,actions});
     }
     function display(model){
       if(!chosen)return;

@@ -164,4 +164,4 @@ async function main() {
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};
-if (require.main === module) globalThis.__testDone = main().catch(e=>{console.error(e);process.exitCode=1;});
+if (require.main === module) require("../support/async-suite.cjs")(main);
