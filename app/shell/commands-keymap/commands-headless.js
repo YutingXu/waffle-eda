@@ -26,6 +26,8 @@ globalThis.WaffleCommandsHeadless = (() => {
   const {read, allowsLockedRevision} = need("WaffleLegacyCommandContract", "shell/commands-keymap/legacy-command-contract.js");
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+  const appearance = () => need("WaffleSchAppearance", "packages/schematic-authoring/sch-appearance.js");
+  const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet"}, named = k => KIND_NAMES[k] || k;
 
   // add_items builds schematic objects as the editor and the authoring tools do: WaffleSchObjects.make
   // fills what the caller leaves out (a power port's glyph from its net name, a port's io), and the
@@ -59,9 +61,9 @@ globalThis.WaffleCommandsHeadless = (() => {
     const d = a.document_id != null
       ? p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id) ||
         p.documents.find(x => String(x.name || "").toLowerCase() === ref)
-      : item != null && p.documents.find(x => fits(x) && x.items.some(i => i.id === item)) || p.documents.find(fits) || p.documents[0];
-    if (!d) fail(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no " + (kind === "pcb" ? "PCB layout." : kind === "schematic" ? "schematic." : "documents."));
-    if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document." : "Choose a schematic document.");
+      : item != null && p.documents.find(x => fits(x) && x.items.some(i => i.id === item)) || p.documents.find(fits);
+    if (!d) fail(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no " + (kind ? named(kind) : "documents") + ".");
+    if (kind && d.kind !== kind) fail("document_id " + JSON.stringify(a.document_id) + " is a " + named(d.kind) + "; this command takes a " + named(kind) + ". list_documents lists the documents.");
     return d;
   }
   // One run() at a time: the project a `where` is evaluated in, and what it resolved to.
@@ -507,14 +509,24 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (a.on) doc.hopOvers = true; else delete doc.hopOvers;
       return {document_id: doc.id, hop_overs: !!a.on};
     }},
+    // Properties › Document settings › Sheet size and Orientation, through the inspector's writer. Without
+    // size and orientation it reads the setup.
+    sheet_setup: {readWhen: a => a?.size == null && a?.orientation == null, run(p, a) {
+      const doc = docOf(p, a, "schematic"), before = appearance().sheetSetup(doc);
+      if (a.size == null && a.orientation == null) return {document_id: doc.id, ...before};
+      return {document_id: doc.id, before, ...appearance().setSheetSetup(doc, a)};
+    }},
     add_document: {run(p, a) {
       const name = a.name.trim() || fail("Give the document a name.");
       const key = name.toLowerCase();
       if (p.documents.some(d => String(d.name || "").toLowerCase() === key)) fail("A document is already named " + name + ".");
+      const setup = a.size != null || a.orientation != null;
+      if (setup && a.kind !== "schematic") fail((a.size != null ? "size" : "orientation") + " sets up a schematic sheet; kind is \"" + a.kind + "\", so leave it out or use kind \"schematic\".");
       const d = A().sheet ? A().sheet(a.kind, name) : null;
       if (!d) fail("This build cannot create documents.");
+      const sheet = setup ? appearance().setSheetSetup(d, a) : null;
       p.documents.push(d);
-      return {document_id: d.id, kind: d.kind, name: d.name};
+      return {document_id: d.id, kind: d.kind, name: d.name, ...(sheet ? {sheet} : {})};
     }},
     rename_document: {run(p, a) {
       const doc = docOf(p, a), name = a.name.trim() || fail("Give the document a name.");

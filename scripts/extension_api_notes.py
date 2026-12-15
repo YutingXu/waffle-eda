@@ -154,7 +154,7 @@ NOTES = {
     "transaction": dict(local=True, via="transaction.commit", sig="transaction(label, fn)",
         summary="Collect edits and apply them as one guarded proposal and one undo step.",
         params=[("label", "string", "Undo label (optional; `transaction(fn)` works)."),
-                ("fn", "function(tx)", "Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline})`, `addDefinition(def) → id`, `select(ids)`. May be async.")],
+                ("fn", "function(tx)", "Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline, sheet})` (`sheet` is a schematic's `{size, orientation}`, the choices of Properties › Document settings), `addDefinition(def) → id`, `select(ids)`. May be async.")],
         returns="`{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review. `result` is what `fn` returned.",
         limits=["MAX_OPS_TRANSACTION"],
         notes="Every operation is checked against the model rules and the whole project is validated afterwards; if anything fails, nothing changes and the error names the operation. With `propose:edits` the user reviews the changes and may keep a subset. Reads inside `fn` see the project as it was before. Object kinds that can be added: part, wire, track, graphic, label, netlabel, junction, via, pad.",

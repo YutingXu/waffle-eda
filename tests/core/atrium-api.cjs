@@ -4,6 +4,7 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/schematic-authoring/sch-appearance.js");
 require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
@@ -146,6 +147,23 @@ assert.equal(api.items.get(sr1.id).x,sr1.x+2.54);
   }finally{if(had)globalThis.WaffleSchObjects=had;else delete globalThis.WaffleSchObjects;}
 }
 
+// ------------------------------------------- a schematic's sheet size and orientation
+// setDocument sets them through the Properties inspector's writer (WaffleSchAppearance.setSheetSetup), as one
+// step. The writer replaces the sheet record, so a draft leaves the live one as it was.
+{
+  const h=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}),live=()=>h.project.documents.find(d=>d.id===sheet.id);
+  live().sheet={titleBlock:"iso",zones:{x:3}};
+  const set={op:"document",doc:sheet.id,set:{sheet:{size:"A3",orientation:"portrait"}}};
+  assert.ok(h.api.proposals.draft("transaction",{ops:[set]}).changes?.length,"the draft proposes the new setup");
+  assert.deepEqual(live().sheet,{titleBlock:"iso",zones:{x:3}},"a draft changes nothing live");
+  assert.ok(h.api.transaction("Sheet",tx=>tx.setDocument(sheet.id,set.set)).applied);
+  assert.deepEqual(WaffleSchAppearance.sheetSetup(live()),{size:"A3",orientation:"portrait",width:297,height:420});
+  assert.deepEqual(live().sheet,{titleBlock:"iso",size:"A3",orientation:"portrait"},"the zones of the old paper go");
+  assert.equal(h.steps.length,1);
+  assert.ok(h.api.transaction("Sheet",tx=>tx.setDocument(sheet.id,{sheet:{size:"none"}})).applied);
+  assert.equal(live().sheet.infinite,true);
+}
+
 // ------------------------------------------------- validation rejects bad edits
 const bad=[
   [tx=>tx.add({kind:"blob",x:0,y:0}),/unknown object kind/],
@@ -157,6 +175,9 @@ const bad=[
   [tx=>tx.remove("missing-id"),/does not exist/],
   [tx=>tx.setDocument(board.id,{grid:-1}),/invalid grid/],
   [tx=>tx.setDocument(board.id,{kind:"schematic"}),/cannot be set/],
+  [tx=>tx.setDocument(board.id,{sheet:{size:"A3"}}),/^Error: Operation 1 \(document\): The sheet setup belongs to a schematic; this document is a pcb\.$/],
+  [tx=>tx.setDocument(sheet.id,{sheet:{size:"B5"}}),/^Error: Operation 1 \(document\): size "B5" is not a size this sheet offers; it is one of A4, A3, .*, none \(none: an infinite sheet\)\.$/],
+  [tx=>tx.setDocument(sheet.id,{sheet:{titleBlock:"iso"}}),/sheet takes size and orientation/],
   [tx=>tx.add({kind:"via",id:track.id,x:0,y:0,diameter:.5}),/already used/],
   [tx=>tx.add({kind:"via",x:0,y:0,diameter:-1}),/not valid/],
   [tx=>{tx.update(r1.id,{ref:"R99"});tx.add({kind:"via",x:0,y:0,diameter:0});},/not valid/]

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "wire-edit", "eco", "pcb-edit", "sch-author"])
+  "wire-edit", "eco", "pcb-edit", "sch-author", "sch-appearance"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -78,6 +78,54 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(sch.grid, grid);
   assert.equal(H.run(project, "set_grid", {document_id: pcb.name, grid: .5}).document_id, pcb.id);
   assert.equal(pcb.grid, .5);
+}
+
+// sheet_setup sets a sheet's size and orientation through the Properties inspector's writer
+// (WaffleSchAppearance.setSheetSetup) and reads them without either; add_document takes the same setup
+// for a schematic. Every refusal names the argument and the choices, and changes nothing.
+{
+  const project = A.project("Sheet setup"), [sch, pcb] = project.documents, run = args => H.run(project, "sheet_setup", args);
+  assert.equal(H.kind("sheet_setup", {}), "read");
+  assert.equal(H.kind("sheet_setup", {orientation: "portrait"}), "edit");
+  const altiumA4 = {size: "Altium A4", orientation: "landscape", width: 292.1, height: 193.04};
+  assert.deepEqual(run({}), {document_id: sch.id, ...altiumA4}, "a sheet saved without a setup is Altium A4");
+  sch.sheet = {titleBlock: "iso", zones: {x: 3}};
+  assert.deepEqual(run({document_id: sch.name, size: "A3", orientation: "portrait"}),
+    {document_id: sch.id, before: altiumA4, size: "A3", orientation: "portrait", width: 297, height: 420});
+  assert.deepEqual(sch.sheet, {titleBlock: "iso", size: "A3", orientation: "portrait"}, "the zones of the old paper go; the title block stays");
+  const kept = sch.sheet;
+  assert.deepEqual(run({size: "A3"}).size, "A3");
+  assert.equal(sch.sheet, kept, "the same size again changes nothing");
+  const refused = [
+    [{document_id: pcb.id, size: "A3"}, "document_id " + JSON.stringify(pcb.id) + " is a PCB layout; this command takes a schematic sheet. list_documents lists the documents."],
+    [{size: "B5"}, "size \"B5\" is not a size this sheet offers; it is one of " + WaffleSchAppearance.sheetSizes.map(s => s.name).join(", ") + ", none (none: an infinite sheet)."],
+    [{size: "source"}, /^size "source" is not a size this sheet offers; it is one of A4, A3, /],
+    [{orientation: "upright"}, "orientation \"upright\" is not an orientation; it is one of landscape, portrait."],
+  ];
+  for (const [args, message] of refused) assert.throws(() => run(args), {message}, JSON.stringify(args));
+  assert.equal(sch.sheet, kept, "a refusal changes nothing");
+  // An infinite sheet has no orientation until it gets a paper size again.
+  assert.deepEqual(run({size: "none"}), {document_id: sch.id, before: {size: "A3", orientation: "portrait", width: 297, height: 420}, size: "none"});
+  assert.throws(() => run({orientation: "landscape"}), /^Error: orientation "landscape" needs a paper size, and this sheet is infinite; give size too, one of A4, /);
+  assert.deepEqual(run({size: "ANSI B", orientation: "landscape"}).width, 431.8);
+  assert.equal(sch.sheet.infinite, undefined);
+  // A sheet that keeps its source document's frame offers only that frame and an infinite sheet.
+  sch.schDrawing = {width: 250, height: 180};
+  assert.deepEqual(run({}), {document_id: sch.id, size: "source", width: 250, height: 180});
+  assert.throws(() => run({size: "A3"}), {message: "size \"A3\" is not a size this sheet offers (it keeps the frame of its source document); it is one of source, none (none: an infinite sheet)."});
+  assert.throws(() => run({orientation: "portrait"}), /orientation "portrait" does not apply: this sheet keeps the frame of its source document/);
+  assert.equal(run({size: "none"}).size, "none");
+  assert.deepEqual(run({size: "source"}), {document_id: sch.id, before: {size: "none"}, size: "source", width: 250, height: 180});
+  delete sch.schDrawing;
+  // add_document: a schematic with its setup; a board refuses one and is not added.
+  const added = H.run(project, "add_document", {kind: "schematic", name: "Power", size: "A3"});
+  assert.deepEqual(added.sheet, {size: "A3", orientation: "landscape", width: 420, height: 297});
+  assert.deepEqual(project.documents.find(d => d.id === added.document_id).sheet, {size: "A3"});
+  assert.throws(() => H.run(project, "add_document", {kind: "pcb", name: "Board 2", orientation: "portrait"}),
+    {message: "orientation sets up a schematic sheet; kind is \"pcb\", so leave it out or use kind \"schematic\"."});
+  assert.throws(() => H.run(project, "add_document", {kind: "schematic", name: "Bad", size: "A5"}), /^Error: size "A5" is not a size this sheet offers/);
+  assert.deepEqual(project.documents.map(d => d.name), ["Schematic", "Board layout", "Power"]);
+  A.validate(project);
 }
 
 // Without document_id, a command acts on the document that holds the given ids.
