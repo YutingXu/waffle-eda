@@ -142,4 +142,17 @@ const DATE = "2026-11-19T12:00:00Z";
     assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), [], "full-circle record r " + r);
   }
 }
+// A hole edited far from the origin (X 1e16 mm, past 2^53 grid cells of 1 mm) is a new hole, as a
+// linear scan finds; matching it against a board of ten mounting holes returns.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  for (let i = 0; i < 10; i++) d.items.push({id: "m" + i, kind: "pad", number: "", x: 5 + i * 4, y: 10, w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", net: "", plated: false});
+  const w = F.write(p, d, {date: DATE}), lines = w.emn.text.split("\n"), at = lines.findIndex(l => /^\.DRILLED_HOLES/.test(l)) + 1;
+  for (const x of ["1e16", "3e16", "-1e16"]) {
+    const f = lines[at].trim().split(/\s+/);
+    f[1] = x;
+    const edited = [...lines.slice(0, at), f.join(" "), ...lines.slice(at + 1)].join("\n");
+    assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => o.kind), ["hole-add"], "a hole at X " + x);
+  }
+}
 console.log("SHIM-OK");
