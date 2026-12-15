@@ -70,6 +70,37 @@ globalThis.WaffleFabOutputs = (() => {
   }
   const copper = l => PCB.index(l) >= 0;
   const sameXY = (a, b) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
+  // Whether an arc from p to q around c, all on the output grid, can be written as an arc: no
+  // zero radius, and coincident ends only for at least a half turn (which is then split).
+  const arcFits = (p, q, c, sweep) => !sameXY(p, c) && !sameXY(q, c) && (!sameXY(p, q) || Math.abs(sweep) >= 180);
+  // One contour (Board Shape segments) on an output grid `map`, for the Gerber, ODB++ and IPC-2581
+  // writers: {first, ops: [{kind: "line", q} | {kind: "arc", p, q, c, ccw}]}. An arc starts at the
+  // previous plotted point, so a source gap before it stays inside the arc, or with `heads` (the
+  // Gerber writer) at its own plotted head, joined by a line across the gap. A partial turn whose
+  // ends coincide is split at its middle; an arc that does not fit becomes a line; `close` adds a
+  // line back to the first point.
+  function contourPlan(segments, map, {close = false, heads = false} = {}) {
+    if (!segments.length) return null;
+    const S = WaffleBoardShape, first = map(S.head(segments[0])), ops = [];
+    let prev = first;
+    const line = q => { if (!sameXY(prev, q)) { ops.push({kind: "line", q}); prev = q; } };
+    const arc = (g, q, c) => { ops.push({kind: "arc", p: prev, q, c, ccw: g.ccw}); prev = q; };
+    for (const g of segments) {
+      const q = map(S.tail(g));
+      if (g.kind === "arc") {
+        const p = heads ? map(S.head(g)) : prev, c = map(g.c), sweep = A.arcSweep(g);
+        if (arcFits(p, q, c, sweep)) {
+          line(p);
+          if (!sameXY(p, q) || Math.abs(sweep) >= 360) { arc(g, q, c); continue; }
+          const mid = map(A.arcPoint(g, g.start + sweep / 2));
+          if (!sameXY(mid, c)) { arc(g, mid, c); arc(g, q, c); continue; }
+        }
+      }
+      line(q);
+    }
+    if (close) line(first);
+    return {first, ops};
+  }
   function isoDate(date) {
     const pad = n => String(n).padStart(2, "0"), off = -date.getTimezoneOffset();
     return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + "T" + pad(date.getHours()) + ":" +
@@ -1174,23 +1205,10 @@ globalThis.WaffleFabOutputs = (() => {
       lines.push(xy(q[0]) + "D01*", "G37*");
       return true;
     }
-    function arcCommand(g, start, end) {
-      const center = out(g.c);
-      return (g.ccw ? "G03" : "G02") + xy(end) + "I" + (center[0] - start[0]) + "J" + (center[1] - start[1]) + "D01*";
-    }
-    function drawArc(g, start, end) {
-      // A partial turn whose endpoints share a plot coordinate must never become a full circle.
-      if (sameXY(start, end) && Math.abs(A.arcSweep(g)) < 360) {
-        const mid = out(A.arcPoint(g, g.start + A.arcSweep(g) / 2));
-        if (sameXY(mid, out(g.c))) lines.push("G01*", xy(end) + "D01*");
-        else lines.push(arcCommand(g, start, mid), arcCommand(g, mid, end));
-      } else lines.push(arcCommand(g, start, end));
-    }
     function arcStroke(g, points, width, fn) {
-      const start = out(A.arcPoint(g, g.start)), end = out(A.arcPoint(g, g.end)), center = out(g.c);
-      const sweep = A.arcSweep(g);
       // A zero offset is invalid. Coincident quantised endpoints mean a complete turn in Gerber.
-      if (sameXY(start, center) || sameXY(end, center) || sameXY(start, end) && Math.abs(sweep) < 180) {
+      const sweep = A.arcSweep(g);
+      if (!arcFits(out(A.arcPoint(g, g.start)), out(A.arcPoint(g, g.end)), out(g.c), sweep)) {
         const C = WaffleGeometryCurves;
         // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
         stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
@@ -1198,29 +1216,24 @@ globalThis.WaffleFabOutputs = (() => {
         return;
       }
       select(aperture("C," + val(width), fn));
-      lines.push(xy(start) + "D02*");
-      drawArc(g, start, end);
-      lines.push("G01*");
+      drawArc(g);
     }
-    // One exact contour of a stroked profile or a filled region.
+    // One stroked arc with exact G02/G03 opcodes (split where its plotted ends coincide).
+    const drawArc = g => drawContour([{...g, kind: "arc"}]);
+    // One exact contour of a stroked profile or a filled region (G75 is set in the header).
     function drawContour(c) {
-      if (!c.length) return;
-      const S = WaffleBoardShape;
-      let cur = out(S.head(c[0])), linear = true;
-      lines.push(xy(cur) + "D02*");
-      for (const g of c) {
-        const p = out(S.head(g)), q = out(S.tail(g)), center = g.kind === "arc" ? out(g.c) : null;
-        if (g.kind === "arc" && !sameXY(p, center) && !sameXY(q, center) && (!sameXY(p, q) || Math.abs(A.arcSweep(g)) >= 180)) {
-          if (p[0] !== cur[0] || p[1] !== cur[1]) {
-            if (!linear) { lines.push("G01*"); linear = true; }
-            lines.push(xy(p) + "D01*");
-          }
-          drawArc(g, p, q); linear = false;
+      const plan = contourPlan(c, out, {heads: true});
+      if (!plan) return;
+      let linear = true;
+      lines.push(xy(plan.first) + "D02*");
+      for (const op of plan.ops) {
+        if (op.kind === "arc") {
+          lines.push((op.ccw ? "G03" : "G02") + xy(op.q) + "I" + (op.c[0] - op.p[0]) + "J" + (op.c[1] - op.p[1]) + "D01*");
+          linear = false;
         } else {
           if (!linear) { lines.push("G01*"); linear = true; }
-          if (q[0] !== cur[0] || q[1] !== cur[1]) lines.push(xy(q) + "D01*");
+          lines.push(xy(op.q) + "D01*");
         }
-        cur = q;
       }
       if (!linear) lines.push("G01*");
     }
@@ -2395,7 +2408,7 @@ globalThis.WaffleFabOutputs = (() => {
     d.showModal();
   }
 
-  return Object.freeze({open, analyse, plan, build, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  return Object.freeze({open, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
     plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

@@ -446,5 +446,4 @@ function run() {
   }
   console.log("PASS three-way merge: different parts auto-merge, the same part conflicts (ours/theirs/both), net rename + added part auto-merge, comments, deletes, document fields, driver entry, file layout, 25.6k board.");
 }
-globalThis.__testDone = Promise.resolve().then(run);
-globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(() => Promise.resolve().then(run));

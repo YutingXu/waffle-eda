@@ -425,4 +425,4 @@ async function coreSecurityAndFieldsRegressions() {
     assert.equal((await Q.count(source,{project:labelProj,documentId:"ls",revision:2})).count,expected.length,source+" (indexed)");
   }
 }
-read().catch(e=>{ console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(read);

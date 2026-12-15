@@ -285,4 +285,4 @@ function dfaViolationRow() {
 }
 
 const restoreWorker = require("../support/import-worker.cjs")({client: true});
-globalThis.__testDone = importDXF().finally(restoreWorker).then(sharedPerformanceOwners).then(dfaViolationRow).then(() => console.log("typing-regressions: ok"));
+require("../support/async-suite.cjs")(() => importDXF().finally(restoreWorker).then(sharedPerformanceOwners).then(dfaViolationRow).then(() => console.log("typing-regressions: ok")));

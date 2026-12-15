@@ -366,6 +366,7 @@ async function nativeTerminalAndRelease() {
   assert.equal(L.resolve(JSON.parse(raw),release).target.label,"A");
 }
 
-authoredBacklinkParity().then(nativeTerminalAndRelease).then(() =>
-  console.log("Link parity passed for real query save, rebind, delete and Undo, and native terminal and release identities."),
-  error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(async () => {
+  await authoredBacklinkParity().then(nativeTerminalAndRelease);
+  console.log("Link parity passed for real query save, rebind, delete and Undo, and native terminal and release identities.");
+});

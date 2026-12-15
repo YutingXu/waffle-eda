@@ -352,7 +352,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
 }
 // Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close, #6 WAI-ARIA tablist keys).
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const saved = {
     document: globalThis.document, Option: globalThis.Option, ResizeObserver: globalThis.ResizeObserver,
     requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
@@ -466,4 +466,4 @@ globalThis.__testDone = (async () => {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
   }
   console.log("bom tests passed");
-})().catch(e => { console.error(e); if (globalThis.process) process.exitCode = 1; throw e; });
+});

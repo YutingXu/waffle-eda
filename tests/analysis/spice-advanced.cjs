@@ -111,7 +111,7 @@ const assertSerializable = (res, label) => {
 }
 
 // ------------------------------------------------------------------ 8. ngspice-wasm MEMFS adapter & 9. Extension commands
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const dirty = "* untrusted\n.include /etc/passwd\n.lib /tmp/evil.lib\n.control\nshell rm -rf /\n.endc\ncodemodel foo.cm\nV1 in 0 5\nR1 in out 1k\nR2 out 0 1k\n.end";
   const built = Wasm.buildBatchDeck(dirty, {type: "op"}, {temp: 85, compat: "lt"});
   assert.ok(!/passwd|evil|shell|codemodel|\.control/i.test(built.deck) && built.stripped.length >= 4 && built.deck.includes(".temp 85") && built.deck.includes("* ngbehavior=lt"));
@@ -181,4 +181,4 @@ const assertSerializable = (res, label) => {
   const csvLines = csvExp.data.trim().split("\n");
   assert.ok(csvLines[0].includes("onoise_spectrum") && csvLines[0].includes("inoise_spectrum") && csvLines[0].includes("gain") && csvLines.length > 5 && csvLines[1].split(",").length === 4);
   console.log("spice-advanced tests passed");
-})().catch(e => { console.error(e); process.exit(1); });
+});

@@ -20,7 +20,7 @@ const performanceRow = (component, operation) =>
 function answer({worker, packet} = inbox.shift()) {
   worker.onmessage({data:{id:packet.id, result:packet.task}});
 }
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const recording = diagnostics.startPerformance();
   const pool = W.create("test-private-pool", () => "", {size:4, local: task => task});
   const warm = pool.map([1, 2, 3, 4]);
@@ -280,4 +280,4 @@ globalThis.__testDone = (async () => {
     if (saved.land === undefined) delete globalThis.WaffleLandContours; else globalThis.WaffleLandContours = saved.land;
   }
   console.log("worker-pool: warm cap, kernel upgrade, cancellation, local fallback and hang watchdog OK");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

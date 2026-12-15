@@ -246,4 +246,4 @@ async function main() {
     console.log("\nMedians across fresh processes. Peak heap sampled each 1 ms timer and at operation return. Extra heap is relative to both parsed inputs after GC. Peak RSS growth is above the process high-water mark after parsing. Forced GCs are outside phase timings. Gap includes foreground work and GC pauses.");
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

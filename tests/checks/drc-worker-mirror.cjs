@@ -321,9 +321,9 @@ async function enclosureCancelEndToEnd() {
   } finally { Object.assign(G, saved); }
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   await queue();
   await client();
   await enclosureCancelEndToEnd();
   differential();
-})().catch(e => {console.error(e); process.exitCode = 1;});
+});

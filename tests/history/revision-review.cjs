@@ -161,4 +161,4 @@ async function gitFixture(){
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
 async function main(){await gitFixture();await dialogCheck();await benchmarks();}
-globalThis.__testDone=main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

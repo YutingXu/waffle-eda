@@ -66,4 +66,4 @@ async function run() {
   } finally {globalThis.WaffleNumericFields=N;}
   console.log("PASS registered numeric write, 1,000-input AVERAGE with two visited nodes, SUM, conditional division, field dimensions, tagged counts and cold authored replacements.");
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

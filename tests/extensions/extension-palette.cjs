@@ -166,4 +166,4 @@ const run = async () => {
   await X.uninstall("example.divider"); assert.equal(keymap.command(shortcut),null); assert.equal(P.shortcutId(shortcut),null);
   X.shutdown(); console.log("palette extension contributions, three examples, scoped search, grants, cancellation, limits, math dispatch and one-step Undo passed");
 };
-globalThis.__testDone = run().catch(e => {console.error(e.stack || e); globalThis.WaffleExtensions?.shutdown(); if (globalThis.process) process.exitCode=1; throw e;});
+require("../support/async-suite.cjs")(() => run().catch(e => {globalThis.WaffleExtensions?.shutdown(); throw e;}));

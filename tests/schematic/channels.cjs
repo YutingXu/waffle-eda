@@ -800,6 +800,22 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
   assert.ok(separate(), "Reset leaves no junction shorting the bare crossing");
 }
 
+// A channel copy of an automatic junction is automatic too (#382): deleting the copy's T wire prunes it.
+{
+  const {p, sch, defs} = makeChannelFixture(), g = 2.54;
+  const X = {id: A.id(), kind: "wire", points: [[60 * g, 40 * g], [66 * g, 40 * g]]}, T = {id: A.id(), kind: "wire", points: [[63 * g, 40 * g], [63 * g, 44 * g]]};
+  sch.items.push(X, T);
+  const [dot] = WaffleWireEdit.finish(sch, defs, [T]);
+  assert.equal(dot?.auto, true, "the T gets an automatic junction");
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, [X.id, T.id, dot.id], {count: 2, prefix: "CH", layout: "row"}));
+  const members = group.channels[1].members, copy = sch.items.find(i => i.id === members[dot.id]), stem = sch.items.find(i => i.id === members[T.id]);
+  assert.equal(copy?.auto, true, "the channel copy of the junction is automatic");
+  const before = WaffleWireEdit.wireSnapshot(sch, defs, [stem]);
+  A.takeItems(sch, new Set([stem.id]));
+  WaffleWireEdit.finish(sch, defs, [], {beforePolys: before});
+  assert.ok(!sch.items.includes(copy), "deleting the copy's T wire prunes the copied junction");
+}
+
 // Repeat finishes the copies' wires: a copy whose wire ends on a wire already on the sheet gets the
 // T-junction any other edit would place; with no such contact the nets are the same as without defs.
 {
