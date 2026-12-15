@@ -495,9 +495,17 @@ function checkField(M, e, target, normName) {
   }
 
   if (rec === 31) {
-    if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|SYSTEMFONT|DISPLAY_UNIT|USEMBCS|ISBOC|HOTSPOTGRIDON|HOTSPOTGRIDSIZE|BORDERON|SHEETNUMBERSPACESIZE|VISIBLEGRIDON|VISIBLEGRIDSIZE|SNAPGRIDON|SHOWTEMPLATEGRAPHICS|TEMPLATEFILENAME|USECUSTOMSHEET|CUSTOMXZONES|CUSTOMYZONES|CUSTOMMARGINWIDTH)$/.test(normName))
+    if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|SYSTEMFONT|DISPLAY_UNIT|USEMBCS|ISBOC|BORDERON|SHEETNUMBERSPACESIZE|SHOWTEMPLATEGRAPHICS|TEMPLATEFILENAME|USECUSTOMSHEET|CUSTOMXZONES|CUSTOMYZONES|CUSTOMMARGINWIDTH)$/.test(normName))
       return {outside:"Sheet template/display/font table preference, held on schDrawing when appearance is enabled."};
-    if (normName === "SNAPGRIDSIZE") return near(target.grid, mm({X:f.SNAPGRIDSIZE, X_FRAC:0}, "X")) ? {held:true} : {lost:"snap grid size"};
+    // The snap, visible and electrical (hotspot) grids: an on/off flag and a size in DXP units with _FRAC.
+    const grid = /^(SNAPGRID|VISIBLEGRID|HOTSPOTGRID)(ON|SIZE|SIZE_FRAC)$/.exec(normName);
+    if (grid) {
+      const [size, on] = {SNAPGRID:[target.grid, target.snapGridOn], VISIBLEGRID:[target.schDrawing?.grid, target.schDrawing?.showGrid],
+        HOTSPOTGRID:[target.electricalGrid, target.electricalGridOn]}[grid[1]];
+      const what = grid[1].toLowerCase().replace("grid", " grid");
+      if (grid[2] === "ON") return (on !== false) === /^(T|true|1)$/i.test(f[normName]) ? {held:true} : {lost:what + " on/off"};
+      return near(size, mm(f, grid[1] + "SIZE")) ? {held:true} : {lost:what + " size"};
+    }
     if (["SHEETSTYLE", "CUSTOMX", "CUSTOMY", "WORKSPACEORIENTATION"].includes(normName)) return {outside:"Schematic paper size/orientation formatting."};
   }
 

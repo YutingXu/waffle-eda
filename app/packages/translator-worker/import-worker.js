@@ -58,9 +58,17 @@
     return view;
   }
   const exportSessions = new Map();
+  // The kernel keeps derived views (Waffle.gate) only under a change journal. An export reads one model that
+  // does not change while it runs: each export holds it as one journal version.
+  let exporting = null, exports = 0;
+  if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => exporting, libraryVersion: () => exports, unrecorded: () => false});
+  function journalled(model, run) {
+    exporting = model; exports++;
+    try { return run(); } finally { exporting = null; }
+  }
   function exportRequest(data) {
     const options = data.options || {};
-    if (data.session == null) return WaffleTranslators.export(data.translator,data.model,options);
+    if (data.session == null) return journalled(data.model, () => WaffleTranslators.export(data.translator,data.model,options));
     if (!Number.isSafeInteger(data.session) || !Number.isSafeInteger(data.snapshot))
       throw Error("Invalid output job snapshot.");
     let scope = exportSessions.get(data.session);
@@ -71,7 +79,7 @@
     if (data.model) scope.models.set(data.snapshot,{model:data.model,provenance:data.provenance});
     const snapshot = scope.models.get(data.snapshot);
     if (!snapshot) throw Error("The output job snapshot is unavailable.");
-    return scope.export(data.translator,snapshot.model,{...options,provenance:snapshot.provenance});
+    return journalled(snapshot.model, () => scope.export(data.translator,snapshot.model,{...options,provenance:snapshot.provenance}));
   }
   self.onmessage = ({data}) => {
     if (data?.operation === "close-export-session") {

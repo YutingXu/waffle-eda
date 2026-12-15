@@ -27,6 +27,31 @@ globalThis.WaffleCommandsHeadless = (() => {
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
+  // add_items builds schematic objects as the editor and the authoring tools do: WaffleSchObjects.make
+  // fills what the caller leaves out (a power port's glyph from its net name, a port's io), and the
+  // caller's own fields win. Values the caller did not give and make leaves unset are dropped.
+  const schematicObject = (doc, i) => doc.kind === "schematic" && !!globalThis.WaffleSchObjects?.KINDS.has(i.kind);
+  const made = (i, fields) => Object.fromEntries(Object.entries({...WaffleSchObjects.make(i.kind, [i.x, i.y], fields), ...fields}).filter(([, v]) => v !== undefined));
+  // The model validator says only that the project is invalid. Name the item it refuses (each new item
+  // is checked alone against its document) and, when one field decides it, that field: the first whose
+  // default (for a schematic object) or removal makes the item valid. The batch stays all-or-nothing.
+  function rejected(error, project, draft, added) {
+    const valid = item => {
+      try { A().validate(project, {normalize: false, scoped: new Map([[draft, [item]]])}); return true; } catch { return false; }
+    };
+    const idx = added.findIndex(item => !valid(item));
+    if (idx < 0) return error;
+    const item = added[idx], fallback = schematicObject(draft, item) ? made(item, {}) : {};
+    const field = Object.keys(item).filter(k => k !== "id" && k !== "kind").find(k => {
+      const trial = {...item};
+      if (Object.hasOwn(fallback, k) && fallback[k] !== item[k]) trial[k] = fallback[k]; else delete trial[k];
+      return valid(trial);
+    });
+    const S = globalThis.WaffleSchObjects, choices = S && {style: Object.keys(S.POWER), io: S.IO, side: S.SIDES}[field];
+    return Error("item[" + idx + "] (" + item.kind + ")" + (field ? ": " + field + " " + String(JSON.stringify(item[field])).slice(0, 80) + " is not valid" +
+      (choices && schematicObject(draft, item) ? "; it is one of " + choices.join(", ") : "") : " is not valid") + ". Nothing was added.");
+  }
+
   // Without document_id, the document that holds the given item (`id`, else the first of `ids`).
   function docOf(p, a, kind) {
     const fits = x => !kind || x.kind === kind, item = typeof a.id === "string" ? a.id : Array.isArray(a.ids) ? a.ids[0] : null;
@@ -55,10 +80,14 @@ globalThis.WaffleCommandsHeadless = (() => {
   function targets(doc, a, {required = true, min = 1} = {}) {
     if (a.where != null) return where(doc, a, min);
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
-    for (const id of a.ids || []) { if (!byId.has(id)) fail("Document " + doc.name + " has no object " + id + "."); out.add(id); }
+    for (const id of a.ids || []) {
+      if (!byId.has(id)) fail("Document " + doc.name + " has no object with ID " + id + "." + (doc.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(id).toUpperCase()) ?
+        " " + id + " is a designator: pass it in designators." : ""));
+      out.add(id);
+    }
     for (const ref of a.designators || []) {
       const hit = doc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === String(ref).toUpperCase());
-      if (!hit.length) fail("Document " + doc.name + " has no component " + ref + ".");
+      if (!hit.length) fail("Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
       for (const i of hit) out.add(i.id);
     }
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
@@ -319,12 +348,14 @@ globalThis.WaffleCommandsHeadless = (() => {
           const unknown = Object.keys(i).filter(k => !commonKeys.has(k) && !allowed.has(k));
           if (unknown.length) fail(i.kind + " item[" + idx + "]: unknown key(s): " + unknown.join(", ") + ".");
         }
-        added.push(i);
+        added.push(schematicObject(doc, i) ? made(i, i) : i);
       }
-      const draft = {...doc, items: doc.items.concat(added)};
-      /** @type {(project: unknown, options: {normalize: boolean}) => Project} */
-      const validate = A().validate;
-      validate({...p, documents: p.documents.map(d => d === doc ? draft : d)}, {normalize: false});
+      const draft = {...doc, items: doc.items.concat(added)}, next = {...p, documents: p.documents.map(d => d === doc ? draft : d)};
+      try {
+        A().validate(next, {normalize: false});
+      } catch (error) {
+        throw rejected(error, next, draft, added);
+      }
       for (const item of added) doc.items.push(item);
       return {document_id: doc.id, added: added.map(item => item.id)};
     }},
@@ -364,7 +395,11 @@ globalThis.WaffleCommandsHeadless = (() => {
             const hit = d.items.find(i => i.kind === "part" && i.id === c.component_id);
             if (hit) { targetDoc = d; matches = [hit]; break; }
           }
-          if (!matches.length) fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component " + c.component_id + ".");
+          if (!matches.length) {
+            const named = (scopedDoc ? [scopedDoc] : p.documents).some(d => d.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(c.component_id).toUpperCase()));
+            fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component with ID " + c.component_id + "." +
+              (named ? " " + c.component_id + " is a designator: pass it as designator (with document_id)." : " list_components lists the components with their IDs."));
+          }
         } else if (c.designator != null) {
           targetDoc = fallbackDoc;
           const want = String(c.designator).toUpperCase();

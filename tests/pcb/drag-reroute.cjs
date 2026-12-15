@@ -14,7 +14,9 @@ require("../../app/packages/pcb-routing/router.js");
 require("../../app/packages/pcb-routing/diffpair.js");
 require("../../app/packages/pcb-routing/drag-reroute.js");
 require("./dense-board.js");
-const {now: timer, retrySamples} = require("../analysis/timing-check.js");
+const {now: timer} = require("../analysis/timing-check.js");
+// Work spent by fn, read on the router's work clock (milliseconds of work at its reference rate).
+const workMs = fn => { const c = R.core.clock(); fn(); return R.core.clock() - c; };
 const R = globalThis.WaffleRouter, D = globalThis.WaffleDragReroute;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -81,6 +83,77 @@ const applied = (board, plan) => { const b = clone(board); R.apply(b, plan); ret
 const moveParts = (b, ids, d) => { for (const it of b.items) if (ids.includes(it.id)) { it.x += d[0]; it.y += d[1]; } return b; };
 
 // ---------------------------------------------------------------- tests
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("re-route budgets count work, not time: moves and the drop are the same on a slow clock", () => {
+  const run = () => {
+    const {board, defs:qd} = qfnBoard(10, {extra:[{id:"wall", kind:"track", points:[[-9, 7.5], [9, 7.5]], width:.25, layer:"Top", net:"W"}]});
+    const s = D.dragSession(board, qd, ["U1"], {revision:"slow", frameMs:1.5, cap:40});
+    const out = [];
+    for (let i = 1; i <= 6; i++) out.push(s.move([i * .1, i * .15]).pushed.map(p => [p.id, p.status, p.points]));
+    const plan = s.commit();
+    return JSON.stringify([out, plan.modify, plan.remove, plan.routed, plan.rubber]);
+  };
+  const fast = run();
+  assert.equal(withSlowClock(50, run), fast);
+});
+
+test("a dragged part's copper moves as copies of its own features: same shapes, owners and nets", () => {
+  const board = {kind:"pcb", items:[{id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}}], outline:[[-10, -10], [10, -10], [10, 10], [-10, 10]]};
+  const W = R.world(board, defs, {revision:"shift"});
+  const own = [];
+  for (let o = 0; o < W.owners.length; o++) if (W.owners[o].id === "U1") for (let f = W.owners[o].first; f < W.owners[o].first + W.owners[o].count; f++) own.push(f);
+  const s = D.dragSession(board, defs, ["U1"], {revision:"shift"});
+  try {
+    s.move([.3, .2]);
+    const moved = Array.from({length:W.n - W.nPersist}, (_, i) => W.nPersist + i);
+    assert.equal(moved.length, own.length, "one copy per feature (the two rect pads were " + own.length + " polygons)");
+    moved.forEach((f, i) => {
+      const g = own[i];
+      assert.deepEqual([W.kind[f], W.own[f], W.net[f], W.lo[f], W.hi[f], W.r[f], W.plen[f]], [W.kind[g], W.own[g], W.net[g], W.lo[g], W.hi[g], W.r[g], W.plen[g]]);
+      assert.ok(Math.abs(W.ax[f] - W.ax[g] - .3) < 1e-9 && Math.abs(W.ay[f] - W.ay[g] - .2) < 1e-9, "moved by the offset");
+    });
+  } finally { s.cancel(); }
+});
+
+test("a push or hug re-route keeps clear of the dragged part's own other-net pads", () => {
+  // The moved pads were scene lines with no owner, which a shove reads as route copper and passes through.
+  for (const [mode, ex, ey, d] of [["push", 6, 1, [-.7, .9]], ["hug", 5.3, 2.8, [.9, 2.7]]]) {
+    const board = {kind:"pcb", items:[
+      {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+      {id:"t", kind:"track", points:[[-1, 0], [-1, ey], [ex, ey]], width:.3, layer:"Top", net:"A"},
+      {id:"v", kind:"via", x:ex, y:ey, diameter:.6, drill:.3, layer:"Multi", net:"A"}], outline:[[-15, -10], [15, -10], [15, 10], [-15, 10]]};
+    const s = D.dragSession(board, defs, ["U1"], {revision:"own-pads-" + mode, mode});
+    for (let i = 1; i <= 6; i++) s.move([d[0] * i / 6, d[1] * i / 6]);
+    assert.equal(s.flush().routed, 1, mode);
+    const after = applied(board, s.commit()), a = audit(after.items, defs);
+    assert.ok(a.worst >= -1e-6, mode + ": " + JSON.stringify(a) + " " + JSON.stringify(after.items.find(i => i.id === "t").points));
+    assert.ok(connected(after, defs, "A"), mode);
+  }
+});
+
+test("a push re-route reaches its own pad past the moved pad's drill hole (same-net hole exemption)", () => {
+  const th = new Map([["th2", {id:"th2", footprint:{pads:[{number:"1", x:-1.5, y:0, w:1, h:1, shape:"circle", drill:.8, layer:"Multi"}, {number:"2", x:1.5, y:0, w:1, h:1, shape:"circle", drill:.8, layer:"Multi"}]}}]]);
+  const board = {kind:"pcb", items:[
+    {id:"J1", kind:"part", def:"th2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+    {id:"t", kind:"track", points:[[-1.5, 0], [-6, 0]], width:.25, layer:"Bottom", net:"A"},
+    {id:"v", kind:"via", x:-6, y:0, diameter:.6, drill:.3, layer:"Multi", net:"A"},
+    {id:"u", kind:"track", points:[[1.5, 0], [6, 0]], width:.25, layer:"Bottom", net:"B"},
+    {id:"w", kind:"via", x:6, y:0, diameter:.6, drill:.3, layer:"Multi", net:"B"}], outline:[[-15, -10], [15, -10], [15, 10], [-15, 10]]};
+  const s = D.dragSession(board, th, ["J1"], {revision:"holes", mode:"push", holes:true});
+  for (let i = 1; i <= 5; i++) s.move([0, .6 * i]);
+  const r = s.flush();
+  assert.equal(r.routed, 2, r.statusText);
+  assert.deepEqual(r.pushed.map(p => [p.id, p.points[0]]), [["t", [-1.5, 3]], ["u", [1.5, 3]]], "each track ends on its moved pad");
+  s.cancel();
+});
+
 test("re-route keeps the layer, width and corner style, and clears other copper", () => {
   const board = {kind:"pcb", items:[
     {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
@@ -209,23 +282,22 @@ test("the live cap is honoured: the rest show as connection lines and are routed
 });
 
 test("each move stays inside its time slice; latest wins and nothing starves", () => {
-  retrySamples(() => {
-    const {board, defs:qd} = qfnBoard(10);
-    const s = D.dragSession(board, qd, ["U1"], {revision:"slice", frameMs:1.5, cap:40});
-    const times = [], seen = new Set();
-    try {
-      for (let i = 1; i <= 40; i++) {
-        const t = timer(); const r = s.move([i * .02, .5 * Math.sin(i / 5)]); times.push(timer() - t);
-        for (const p of r.pushed) if (p.status === "routed" || p.status === "pushed") seen.add(p.id);
-      }
-      assert.equal(seen.size, 40, "every connection is re-routed at some point (" + seen.size + ")");
-      const r = s.flush(); assert.equal(r.pending, false); assert.equal(r.routed, 40);
-    } finally { s.cancel(); }
-    return times;
-  }, times => {
-    const p90 = sortedTimes(times)[Math.floor(times.length * .9)];
-    return p90 < 6 ? "" : "p90 drag move " + p90.toFixed(2) + " ms (budget < 6 ms)";
-  });
+  const {board, defs:qd} = qfnBoard(10);
+  const s = D.dragSession(board, qd, ["U1"], {revision:"slice", frameMs:1.5, cap:40});
+  const work = [], seen = new Set();
+  try {
+    for (let i = 1; i <= 40; i++) {
+      let r;
+      work.push(workMs(() => { r = s.move([i * .02, .5 * Math.sin(i / 5)]); }));
+      for (const p of r.pushed) if (p.status === "routed" || p.status === "pushed") seen.add(p.id);
+    }
+    assert.equal(seen.size, 40, "every connection is re-routed at some point (" + seen.size + ")");
+    const r = s.flush(); assert.equal(r.pending, false); assert.equal(r.routed, 40);
+  } finally { s.cancel(); }
+  // A slice ends after the unit that crosses it, and a unit's own budget is the slice.
+  const max = Math.max(...work);
+  console.log("  QFN-40 drag in 1.5 ms slices: worst move " + max.toFixed(2) + " ms of work");
+  assert.ok(max <= 2 * 1.5 + .5, "worst drag move " + max.toFixed(2) + " ms of work (slice 1.5 ms)");
 });
 
 test("chains of one-segment tracks are followed through plain joints to the via; branch points anchor", () => {
@@ -428,11 +500,11 @@ function measureDenseDrag() {
   const t1 = timer(), s = D.dragSession(d, bd, ["U1"], {revision:"dense", frameMs:3}); const start = timer() - t1;
   assert.equal(s.state.connections, 48); assert.equal(s.state.live, 32);
   const times = [];
-  for (let i = 1; i <= 80; i++) { const t = timer(); s.move([0.015 * i, 0.01 * i * Math.cos(i / 9)]); times.push(timer() - t); }
+  for (let i = 1; i <= 80; i++) times.push(workMs(() => s.move([0.015 * i, 0.01 * i * Math.cos(i / 9)])));
   const r = s.flush();
   const sorted = sortedTimes(times);
   const med = sorted[times.length >> 1], p95 = sorted[Math.floor(times.length * .95)], max = sorted.at(-1);
-  console.log("  dense drag: world " + build.toFixed(1) + " ms, session " + start.toFixed(2) + " ms; move median " + med.toFixed(2) + " ms, p95 " + p95.toFixed(2) + " ms, max " + max.toFixed(2) + " ms; " + r.routed + " routed, " + r.rubber + " as lines");
+  console.log("  dense drag: world " + build.toFixed(1) + " ms, session " + start.toFixed(2) + " ms; move median " + med.toFixed(2) + " ms of work, p95 " + p95.toFixed(2) + ", max " + max.toFixed(2) + "; " + r.routed + " routed, " + r.rubber + " as lines");
   assert.equal(r.routed, 32); assert.equal(r.airwires.length, 16);
   const t2 = timer(), plan = s.commit(), drop = timer() - t2;
   console.log("  drop: " + drop.toFixed(1) + " ms, " + plan.routed + " routed, " + plan.rubber + " rubber");
@@ -440,6 +512,19 @@ function measureDenseDrag() {
   assert.ok(plan.routed >= 44, plan.message);
   return times;
 }
+
+test("a re-route unit that cannot route spends no more than the frame budget", () => {
+  // A wall of 14 other-net tracks across the east escapes: 12 to 14 connections cannot be re-routed. Measured: the drag
+  // and the flush take 35.8 ms of work with 2 ms frames and 8.9 ms with 0.25 ms frames.
+  const work = frameMs => {
+    const extra = Array.from({length:14}, (_, k) => ({id:"w" + k, kind:"track", net:"W" + k, layer:"Top", width:.15, points:[[5.2 + k * .3, -9], [5.2 + k * .3, 9]]}));
+    const {board, defs:qd} = qfnBoard(10, {extra});
+    const s = D.dragSession(board, qd, ["U1"], {revision:"unit" + frameMs, frameMs, cap:40});
+    try { return workMs(() => { for (let i = 1; i <= 10; i++) s.move([.15 * i, .05 * i]); assert.ok(s.flush().routed >= 26); }); } finally { s.cancel(); }
+  };
+  const wide = work(2), tight = work(.25);
+  assert.ok(wide > 3 * tight, "2 ms frames " + wide.toFixed(2) + ", 0.25 ms frames " + tight.toFixed(2) + " ms of work");
+});
 
 test("restart() mid-drag after footprint flip preserves same-layer connections and restores live positions", () => {
   const fdefs = new Map([["f2", {id:"f2", footprint:{pads:[
@@ -522,10 +607,10 @@ test("pairsCached forwards {project, rules} and keys cache by them so project-de
 });
 
 test("dense 25.6k-object board: a QFN-48 with 48 tracks, cap 32, move budget", () => {
-  retrySamples(measureDenseDrag, times => {
-    const p95 = sortedTimes(times)[Math.floor(times.length * .95)];
-    return p95 < 5.5 ? "" : "p95 drag move " + p95.toFixed(2) + " ms (budget < 5.5 ms)";
-  });
+  const p95 = sortedTimes(measureDenseDrag())[Math.floor(80 * .95)];
+  console.log("  dense QFN-48 drag: p95 move " + p95.toFixed(2) + " ms of work");
+  // Work is counted, not timed: a band of 1.5x either side of the measured 3.62 ms fails when the clock stops counting too.
+  assert.ok(p95 > 3.62 / 1.5 && p95 < 3.62 * 1.5, "p95 drag move " + p95.toFixed(2) + " ms of work, measured 3.62");
 });
 
 let failed = 0;
