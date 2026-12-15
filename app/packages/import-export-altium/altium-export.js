@@ -196,7 +196,7 @@ globalThis.WaffleAltiumExport = (() => {
         const footprint = project.documents.filter(d => d.kind === "pcb").flatMap(d => d.items).find(b => b.kind === "part" && b.link && b.link === i.link);
         const boardFpName = footprint && Atr.placedFootprint(defs, footprint)?.name;
         const wantSchFp = String(i.footprintName || "").trim();
-        const schResolved = Atr.resolveFootprint(def, i);
+        const schResolved = Atr.placedFootprint(defs, i);
         const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? schResolved.name.trim() : wantSchFp;
         const fpName = String(boardFpName || matchedSchFp || schResolved?.name || def.footprintName || "").trim();
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", parts + 1],

@@ -1580,7 +1580,7 @@ globalThis.WaffleRules = (() => {
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
       at=[it.x,it.y];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;padNet=it.net||"";span=layerSpan(it,null);
     }else{
-      const number=anchor.slice(k+1),pad=it.kind==="part"&&A.resolveFootprint(defs?.get(it.def),it)?.pads?.find(p=>String(p.number)===number);
+      const number=anchor.slice(k+1),pad=it.kind==="part"&&A.placedFootprint(defs,it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
       at=A.world([pad.x,pad.y],it);r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
@@ -1800,8 +1800,7 @@ globalThis.WaffleRules = (() => {
       }
       else if(item.kind==="label"&&SILK.has(item.layer))geo.silkText++;
       else if(item.kind==="part") {
-        const view=globalThis.WafflePCBAppearance;
-        const fp=A.resolveFootprint(view?.readDefinition?.(defs,item.def,doc,item)??defs.get(item.def),item);
+        const fp=A.placedFootprint(defs,item,doc);
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
@@ -1890,7 +1889,7 @@ globalThis.WaffleRules = (() => {
           collect(item,item.layer||(item.kind==="label"?"Silk":null),item,null,null);
         continue;
       }
-      const def=defs.get(item.def),fp=A.resolveFootprint(def,item);
+      const def=defs.get(item.def),fp=A.placedFootprint(defs,item,doc);
       if(!fp)continue;
       (fp.shapes||[]).forEach((s,n)=>{
         const layer=PCB?.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
@@ -4227,7 +4226,7 @@ globalThis.WaffleRules = (() => {
     if(i.kind==="part"){
       const top=i.layer==="Bottom"?"Bottom":"Top";
       out.push({id:i.id,item:i,component:i.ref,kind:"part",layer:top,span:sideSpan(top),at:[i.x,i.y],box:[i.x,i.y,i.x,i.y]});
-      const pads=A.resolveFootprint(globalThis.WafflePCBAppearance?.readDefinition?.(defs,i.def,doc,i)??defs?.get?.(i.def),i)?.pads||[];
+      const pads=A.placedFootprint(defs,i,doc)?.pads||[];
       for(const p of pads)land(p.kind?p:{...p,kind:"pad"},i,"pad");
     }else land(i,null,i.kind==="polygon"?"polygon":i.kind==="label"||i.kind==="text"?"text":undefined);
     return out;

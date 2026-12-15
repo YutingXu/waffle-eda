@@ -365,6 +365,18 @@ globalThis.WaffleComponentClasses = (() => {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/component-classes.css"; document.head.append(l);
   }
+  // The member table's row for each part by ref: its value, the footprint it is placed with, and its side.
+  function memberInfo(board, defs) {
+    const map = new Map();
+    for (const p of parts(board)) {
+      const def = defs?.get?.(p.def);
+      const fp = Waffle.placedFootprint(defs, p, board)?.name || def?.footprintName || p.parameters?.Footprint || "—";
+      const val = p.value || def?.value || def?.name || "—";
+      const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
+      map.set(p.ref, {part: p, def, fp, val, layer});
+    }
+    return map;
+  }
   const SOURCE = {user: "User", sheet: "Sheet", room: "Room", parameter: "Param"};
   const SOURCE_DESC = {user: "User class", sheet: "Generated from schematic sheet", room: "Generated from PCB room", parameter: "Generated from ComponentClass parameter"};
   function open(host) {
@@ -498,18 +510,7 @@ globalThis.WaffleComponentClasses = (() => {
           });
         }
 
-        function partInfoMap() {
-          const board = host.doc(), defs = host.defs?.();
-          const map = new Map();
-          for (const p of parts(board)) {
-            const def = defs?.get?.(p.def);
-            const fp = Waffle.placedFootprint(defs, p, board)?.name || def?.footprintName || p.parameters?.Footprint || "—";
-            const val = p.value || def?.value || def?.name || "—";
-            const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
-            map.set(p.ref, {part: p, def, fp, val, layer});
-          }
-          return map;
-        }
+        const partInfoMap = () => memberInfo(host.doc(), host.defs?.());
 
         function paintMap() {
           if (closed || !mapCanvas || !mapCanvas.isConnected || mapCanvas.clientWidth === 0) return;
@@ -871,5 +872,5 @@ globalThis.WaffleComponentClasses = (() => {
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 
   return Object.freeze({validate, list, map, names, has, classesOf, set, add, removeMembers, remove, rename, renameRefs, headless,
-    allows, setFilter, filterValue, filterControl, open, install, paramClasses});
+    allows, setFilter, filterValue, filterControl, open, install, paramClasses, memberInfo});
 })();

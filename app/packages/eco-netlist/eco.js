@@ -85,7 +85,7 @@ globalThis.WaffleECO = (() => {
       }
       add("value",bp.value,sp.value);
       comparePinPads({
-        sd,bp,fp:A.resolveFootprint(bd,bp),pinRef:sp.ref,padRef:bp.ref,pinTarget:sp,issues,
+        sd,bp,fp:A.placedFootprint(defs,bp),pinRef:sp.ref,padRef:bp.ref,pinTarget:sp,issues,
         netOf:pinNum=>{const r=c.net(pinNum);return {net:r.net,bad:ctx.bad.has(r.net)};},
         onPad:(number,before,after)=>add("net",before,after,number)
       });
@@ -392,7 +392,7 @@ globalThis.WaffleECO = (() => {
       if((++tick&127)===0)yield;
       const p=byTarget.get(id),pick=targetPicks.get(id),signature=stamp(targetRecords.get(id));
       const assigned=taken.has(id),waiting=waitingTargets.has(id);
-      const row={target:id,ref:p.ref,at:[p.x,p.y],value:p.value||"",footprint:A.resolveFootprint(defs.get(p.def),p)?.name||"",locked:!!p.locked,stamp:signature,assigned,waiting};
+      const row={target:id,ref:p.ref,at:[p.x,p.y],value:p.value||"",footprint:A.placedFootprint(defs,p)?.name||"",locked:!!p.locked,stamp:signature,assigned,waiting};
       if(!assigned&&!waiting){
         if(p.locked||opts.direction==="sch")row.choice="keep";
         else if(pick?.stamp===signature&&["keep","remove"].includes(pick.action))row.choice=pick.action;
@@ -566,7 +566,7 @@ globalThis.WaffleECO = (() => {
           after:want?.channel.label||"",channel:want?.channel.id||"",channelGroup:want?.group.id||""});
       if(c.ref!==bp.ref)add({...t,action:"ref",id:changeId("ref",bp.id),object:bp.ref,before:bp.ref,after:c.ref});
       if(c.value!==(bp.value??""))add({...t,action:"value",id:changeId("value",bp.id),object:c.ref,before:bp.value??"",after:c.value});
-      let fp=A.resolveFootprint(bd,bp),fpId=null;
+      let fp=A.placedFootprint(defs,bp),fpId=null;
       if(c.fd&&c.fp&&fp&&up(c.fp.name)!==up(fp.name)){
         if(bp.locked)issues.add(board.name+" / "+bp.ref+" is locked; its footprint stays "+fp.name+".");
         else{
@@ -840,8 +840,8 @@ globalThis.WaffleECO = (() => {
         }else issues.add("The board designators of "+before+" do not share one designator under the project's channel naming scheme.");
       }
       if(consistent(p=>p.value??"","comment")&&(bp.value??"")!==c.value)add({...t,action:"value",id:changeId("value",c.key),object:c.ref,before:c.value,after:bp.value??""});
-      const bfp=A.resolveFootprint(bd,bp),wantSchFp=wanted(c.sd,c);
-      if(consistent(p=>up(A.resolveFootprint(defs.get(p.def),p)?.name),"footprint")&&bfp&&up(bfp.name)!==up(wantSchFp)){
+      const bfp=A.placedFootprint(defs,bp),wantSchFp=wanted(c.sd,c);
+      if(consistent(p=>up(A.placedFootprint(defs,p)?.name),"footprint")&&bfp&&up(bfp.name)!==up(wantSchFp)){
         const ownAlt=c.sd&&A.footprintsOf(c.sd).find(f=>up(f.name)===up(bfp.name));
         if(ownAlt){
           const nextFpName=c.sd.footprint&&up(ownAlt.name)!==up(c.sd.footprint.name)?ownAlt.name:null;
@@ -928,7 +928,7 @@ globalThis.WaffleECO = (() => {
     for(const c of cx.comps.values()){
       const m=cx.matched.get(c.key);if(!m)continue;
       if(c.links.includes(m.bp.link)||m.how==="id"||m.how==="source")locations[m.bp.id]=c.location;
-      const bp=m.bp,bd=cx.defs.get(bp.def),s=[c.ref,c.value,c.fp?.name||wanted(c.sd,c)],d=[bp.ref,bp.value??"",A.resolveFootprint(bd,bp)?.name||""];
+      const bp=m.bp,bd=cx.defs.get(bp.def),s=[c.ref,c.value,c.fp?.name||wanted(c.sd,c)],d=[bp.ref,bp.value??"",A.placedFootprint(cx.defs,bp)?.name||""];
       const next=(base[bp.id]||[null,null,null]).slice(0,3);
       for(let i=0;i<3;i++)if(i===1?s[i]===d[i]:up(s[i])===up(d[i]))next[i]=d[i];
       if(next.some(v=>v!=null))base[bp.id]=next;
@@ -1303,7 +1303,7 @@ globalThis.WaffleECO = (() => {
   }
   // Routed copper (tracks, arcs, vias) that touches a footprint's pads.
   function padCopper(board,defs,part){
-    const fp=A.resolveFootprint(defs.get(part.def),part);if(!fp)return {tracks:0,vias:0};
+    const fp=A.placedFootprint(defs,part,board);if(!fp)return {tracks:0,vias:0};
     const pads=(fp.pads||[]).map(p=>{const at=A.world([p.x,p.y],part),r=Math.max(p.w,p.h)/2+0.05;return [at[0]-r,at[1]-r,at[0]+r,at[1]+r];});
     const on=pt=>pads.some(b=>pt[0]>=b[0]&&pt[0]<=b[2]&&pt[1]>=b[1]&&pt[1]<=b[3]);
     let tracks=0,vias=0;
@@ -1695,7 +1695,7 @@ globalThis.WaffleECO = (() => {
       else for(const id of sheetIds)ids.add(id);
       if(c.action==="addComponent"||c.action==="room"){
         const adds=c.action==="room"?current.changes.filter(x=>x.action==="addComponent"&&c.members?.includes(x.partId)):[c];
-        for(const a of adds){const d=defs.get(a.def),fp=d&&A.resolveFootprint(d,a),b=fp&&footprintBox(fp);if(b)ghost.push([b[0]+a.at[0],b[1]+a.at[1],b[2]+a.at[0],b[3]+a.at[1]]);}
+        for(const a of adds){const fp=A.placedFootprint(defs,a),b=fp&&footprintBox(fp);if(b)ghost.push([b[0]+a.at[0],b[1]+a.at[1],b[2]+a.at[0],b[3]+a.at[1]]);}
         boxes.push(...ghost);
       }
       const items=doc.items.filter(i=>ids.has(i.id));

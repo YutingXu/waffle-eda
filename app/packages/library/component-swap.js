@@ -259,7 +259,7 @@ globalThis.WaffleSwap = (() => {
     const list=A().footprintsOf(def);
     const target=list.find(f=>f.name===want)||list.find(f=>String(f.name||"").trim().toUpperCase()===want.toUpperCase());
     if(!target)return fail("Footprint "+want+" is not defined on "+(def.name||part.ref)+".");
-    const current=A().resolveFootprint(def,part);
+    const current=A().placedFootprint(defs,part,doc);
     if(current&&String(current.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase())
       return fail(part.ref+" already uses "+target.name+".");
     const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),items=[];

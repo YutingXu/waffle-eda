@@ -15,7 +15,7 @@ for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board
   "zip", "vectorize", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "viastack",
   "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "variants", "zipjs-deflate", "odb-eda", "erc", "export-easyeda-pro",
   "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr",
-  "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad"]) require(af(f + ".js"));
+  "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad", "arrange"]) require(af(f + ".js"));
 
 const FIX = path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander");
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
@@ -94,6 +94,14 @@ const probes = {
   "teardrops": ({pcb, defs}) => round(WaffleTeardrops.plan(pcb, defs, {}).add ?? WaffleTeardrops.plan(pcb, defs, {})),
   "fanout": ({pcb, defs}) => round(WaffleFanout.plan(pcb, defs, {parts: [firstPart(pcb).id]})),
   "designator placement": ({pcb, defs}) => round(WaffleDesignatorPlan.run(pcb, defs, {}).moves),
+  "component classes member table": ({pcb, defs}) => [...WaffleComponentClasses.memberInfo(pcb, defs)].map(([ref, row]) => [ref, row.fp]),
+  // Arrange packs parts unlocked and moved off the board by their boxes, clear of the fixed parts' boxes, and pulls them
+  // toward fixed parts on the same nets.
+  "arrange": ({pcb, defs}) => {
+    const parts = pcb.items.filter(i => i.kind === "part").sort((a, b) => String(a.ref).localeCompare(String(b.ref))).slice(0, 6);
+    for (const i of parts) { i.x += 500; i.locked = false; }
+    return round(WaffleArrange.plan(pcb, defs, {ids: parts.map(i => i.id), region: "board"}).moves);
+  },
 };
 
 const results = [];

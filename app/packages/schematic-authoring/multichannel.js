@@ -291,7 +291,7 @@ globalThis.WaffleMultichannel = (() => {
           nets.get(net).push(v.ref + "." + pin.number);
           return {number:String(pin.number), name:pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn:pin.fn} : {}), ...(pin.part ? {unit:pin.part} : {})};
         }).sort((a, b) => natural(a.number, b.number));
-        comps.push({id:item.id, ref:v.ref, value:item.value || "", definition:def?.name || "", footprint:Waffle.resolveFootprint(def, item)?.name || null, sheet:inst.doc.id,
+        comps.push({id:item.id, ref:v.ref, value:item.value || "", definition:def?.name || "", footprint:Waffle.placedFootprint(defs, item)?.name || null, sheet:inst.doc.id,
           channel:inst.suffix ? inst.suffix.slice(1) : null, pins:rows});
       }
     }
@@ -400,7 +400,7 @@ globalThis.WaffleMultichannel = (() => {
         let bp = byLink.get(link);
         // A board laid out before channels existed: its footprints become channel 1.
         if (!bp && inst.ordinal === 1) {const legacy = byLink.get(p.link); if (legacy && !legacy.channel && !claimed.has(legacy.id)) bp = legacy;}
-        const def = defs.get(p.def), footprint = Waffle.resolveFootprint(def, p), pads = footprint?.pads || [];
+        const def = defs.get(p.def), footprint = Waffle.placedFootprint(defs, p), pads = footprint?.pads || [];
         const nets = {};
         for (const pad of pads) if (pad.number !== "") nets[pad.number] = map?.byPin.get(p.id + "/" + pad.number) || "";
         if (bp) {
