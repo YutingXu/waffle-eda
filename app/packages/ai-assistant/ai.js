@@ -185,7 +185,7 @@ globalThis.WaffleAI=(()=>{
     wsInput.spellcheck=false;wsInput.autocomplete="off";wsInput.setAttribute("aria-label","Workspace root folder");
     const configuration=(path,ws)=>JSON.stringify({mcpServers:{"waffle-eda":{command:cmd,args:serverArgs(pythonScript,path||(ws?"":placeholder),access.value,ws)}}},null,2);
     const input=mk("input",null,"ui-field"), output=mk("pre",null,"ai-code-block"), copy=button("Copy configuration",null,"secondary","sm"), status=mk("span",null,"ui-status-line");
-    input.id="ai-saved-project";input.type="text";input.value=globalThis.WaffleHost?.projectPath||"";input.placeholder=os==="windows"?"C:\\path\\to\\Design.waffle (or .PrjPcb / .kicad_pro)":"/path/to/Design.waffle (or .PrjPcb / .kicad_pro)";
+    input.id="ai-saved-project";input.type="text";input.placeholder=os==="windows"?"C:\\path\\to\\Design.waffle (or .PrjPcb / .kicad_pro)":"/path/to/Design.waffle (or .PrjPcb / .kicad_pro)";
     input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");input.setAttribute("aria-label","Saved project");
     output.setAttribute("data-config-preview","");copy.setAttribute("data-copy-config","");
     status.setAttribute("data-copy-status","");status.setAttribute("role","status");

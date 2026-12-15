@@ -386,7 +386,7 @@ globalThis.WaffleTutorial = (() => {
       c.track = TRACKS.includes(opts.track) ? opts.track : saved?.track || c.track;
       const project = await build();
       const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
-      if (!host.isStarter?.() && host.project?.() && !inSandbox()) c.returnTo = {project: JSON.parse(JSON.stringify(host.project())), dirty: !!host.isDirty?.(), path: globalThis.WaffleHost?.projectPath || null};
+      if (!host.isStarter?.() && host.project?.() && !inSandbox()) c.returnTo = {project: JSON.parse(JSON.stringify(host.project())), dirty: !!host.isDirty?.()};
       const ok = await host.replaceProject(project, {copy: true});
       if (ok === false) { c.returnTo = null; host.info?.(t("status.kept")); emit("kept"); return false; }
       c.ids = {sch: sch.id, pcb: pcb.id};
@@ -424,12 +424,10 @@ globalThis.WaffleTutorial = (() => {
     c.restart = () => { save(storage, null); try { store(storage)?.removeItem(KEY); } catch {} return c.begin({track: c.track}); };
     // Back to the practice project after another one was opened (asks if that one has edits).
     c.returnToSandbox = async () => { if (!c.last) return false; const ok = await host.replaceProject(JSON.parse(JSON.stringify(c.last)), {copy: true}); if (ok !== false) evaluate(); return ok !== false; };
-    // Leave the practice project: reopen the user's project (its file when it was saved and clean).
+    // Leave the practice project: put the user's project back as it was.
     c.goBack = async () => {
       const r = c.returnTo; if (!r) return false;
-      let ok = false;
-      if (r.path && !r.dirty && globalThis.WaffleHost?.openRecent) { try { await WaffleHost.openRecent(r.path); ok = true; } catch {} }
-      if (!ok) ok = await host.replaceProject(r.project, {force: true, ...(r.dirty ? {} : {dirty: false})}) !== false;
+      const ok = await host.replaceProject(r.project, {force: true, ...(r.dirty ? {} : {dirty: false})}) !== false;
       if (ok) { c.returnTo = null; host.info?.(t("status.returned", {name: r.project.name})); }
       return ok;
     };

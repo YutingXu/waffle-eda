@@ -47,7 +47,7 @@ async function run() {
     await page.addInitScript(name => {
       const entry = {grant: "opened-folder", manifest: name, name: "Sensor Board"};
       window.WaffleHost = {
-        projectGeneration: 0, projectPath: null, folderGitGrant: null,
+        projectGeneration: 0, folderGitGrant: null,
         open: async () => [{name, folderProject: entry}], finishedOpening() {},
         clearProjectPath() {},
         async folderAdopt({grant}) { this.folderGitGrant = grant; this.projectGeneration++; return true; },

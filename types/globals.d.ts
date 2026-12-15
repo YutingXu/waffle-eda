@@ -53,7 +53,6 @@ interface WaffleHostAPI {
   rememberImportExport?(selection: {file: File; destination: string}): Promise<boolean>;
   recalledImportExport?(selection: {file: File}): Promise<{destination: string; name: string} | null>;
   forgetImportExport?(selection: {file: File}): Promise<boolean>;
-  readonly projectPath: string | null;
   readonly folderGitGrant?: string | null;
   readonly historyPath: string | null;
   readonly projectGeneration: number;
