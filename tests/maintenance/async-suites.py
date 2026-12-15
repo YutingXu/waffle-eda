@@ -31,6 +31,7 @@ NOT_SUITES = {
     "tests/run.cjs": "the Node runner itself; it runs the suites and sets its own exit code",
     "tests/native-bridge/touch-webview-probe.js": "an expression evaluated in the desktop WebView, not run by Node",
     "tests/fixed-placement-routing/fetch.cjs": "a cache-preparation script run by hand, not a suite",
+    "native/tests/host-conformance/double.cjs": "a host double that native/tests/host-conformance/run.py drives over JSON lines on stdout; its errors are protocol replies",
 }
 
 NAME = re.compile(r"testDone")
