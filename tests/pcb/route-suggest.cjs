@@ -37,6 +37,26 @@ const legal = (d, defs, alt, net) => {
   return H.clearanceViolations(test, defs, ids).length + H.outsideOutline(test, ids).length === 0 && E.validate(d, defs, {...alt, net}, {net}).ok;
 };
 
+test("a via-only keep-out keeps suggested vias out, and the grid never offers the vias the exact audit rejects", () => {
+  // Top pads either side of a Top wall: the route changes layer, and a via-only keep-out (tracks allowed) covers
+  // the band where the vias would go.
+  const ko = {id: "ko", kind: "graphic", layer: "Keepout", keepout: true, keepoutRestrictions: A.keepoutBits.via, width: 6, points: [[10, 15], [30, 15]]};
+  const {d, defs} = board({layer: "Top", wall: true, items: [ko]});
+  const r = E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", budgetMs: 1e6, alternatives: true}, {});
+  assert.ok(r.ok, r.reason);
+  const viaAlts = r.alternatives.filter(a => a.viaCount > 0);
+  assert.ok(viaAlts.length > 0, "a layer change is still suggested");
+  for (const a of r.alternatives) {
+    assert.ok(legal(d, defs, a, "SIG"), a.kind);
+    for (const v of E.toPlan(a, {net: "SIG"}).add.filter(i => i.kind === "via")) {
+      const t = Math.max(0, Math.min(1, (v.x - 10) / 20)), off = Math.hypot(v.x - (10 + 20 * t), v.y - 15);
+      assert.ok(off >= 3 + v.diameter / 2, a.kind + " via at " + v.x + ", " + v.y + " is inside the keep-out");
+    }
+  }
+  const rejected = r.notes.filter(n => /via placement/.test(n));
+  assert.deepEqual(rejected, [], "searches whose vias the exact audit rejected");
+});
+
 test("suggestions on the PiDP-11 fixture are legal (every alternative, independent checker)", () => {
   const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const p = globalThis.WaffleBenchBoards.importFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => [n, new Uint8Array(fs.readFileSync(path.join(dir, n)))]), "PiDP-11");
@@ -62,6 +82,29 @@ test("walls: the ghost changes layer around Top copper and the alternatives diff
   for (const a of r.alternatives) if (!a.modify.length) assert.ok(legal(d, defs, a, "SIG"), a.kind);
   assert.ok(r.alternatives.some(a => a.layers.includes("Bottom")));
   const kinds = new Set(r.alternatives.map(a => a.kind)); assert.ok(kinds.size === r.alternatives.length, "no duplicates");
+});
+
+// Runs fn with a clock that jumps `ms` at every read: a machine so slow or loaded that any time budget runs out at once.
+function withSlowClock(ms, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  let t = 0;
+  Object.defineProperty(globalThis, "performance", {configurable:true, value:{now:() => t += ms}});
+  try { return fn(); } finally { Object.defineProperty(globalThis, "performance", saved); }
+}
+
+test("suggestion budgets count work, not time: the alternatives are the same on a slow clock", () => {
+  const {d, defs} = board({wall: true});
+  const run = () => JSON.stringify(E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top"}).alternatives.map(a => [a.kind, a.legs, a.vias]));
+  const fast = run();
+  assert.ok(JSON.parse(fast).length > 1);
+  assert.equal(withSlowClock(50, run), fast);
+});
+
+test("a suggestion that runs out of work keeps the first alternative only", () => {
+  const {d, defs} = board({wall: true});
+  const count = budgetMs => E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", budgetMs}).alternatives.length;
+  assert.ok(count(undefined) > 1);
+  assert.equal(count(0), 1);
 });
 
 test("router: unplated holes and board edges block Bottom too", () => {
@@ -383,6 +426,28 @@ test("length targets: a short connection is tuned into the band; over the band i
   assert.ok(legal(d, defs, a, "SIG"));
   const over = E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", layers: ["Top"], length: {min: 10, max: 20, offset: 0}});
   assert.equal(over.ok, false); assert.match(over.reason, /over the length target/);
+});
+
+// A track-only keep-out on a routing layer lets through vias cross it (Waffle.keepoutBlocks); the DRC
+// (WafflePCBDraw.keepoutViolations) finds none of the suggested copper in a keep-out.
+test("a track-only keep-out on an inner layer lets through vias cross it", () => {
+  for (const f of ["spatial", "pcb-appearance", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const suggest = (ko, layers) => {
+    // SMD ends and a Top wall across the whole board: every route changes layer twice.
+    const {d, defs} = board({layer: "Top", items: [{id: "wall", kind: "track", layer: "Top", width: 0.3, net: "GND", points: [[20, -1], [20, 31]]},
+      {id: "ko", kind: "graphic", width: 0, closed: true, fill: true, ...ko}]});
+    if (layers) d.stackup = {version: 1, layers: globalThis.WaffleStackup.preset("4").layers, drillPairs: []};
+    const r = E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", ...(layers ? {layers} : {})});
+    assert.ok(r.ok, r.reason);
+    for (const a of r.alternatives) {
+      const plan = E.toPlan(a, {net: "SIG"}), ids = new Set(plan.add.map(i => i.id));
+      assert.deepEqual(WafflePCBDraw.keepoutViolations({...d, items: [...d.items, ...plan.add]}, defs, {limit: Infinity}).filter(v => ids.has(v.id)), [], a.kind);
+    }
+    return r.alternatives;
+  };
+  const inner = suggest({layer: "Inner 1", keepout: true, points: rect(0, 0, 40, 30), keepoutRestrictions: A.keepoutBits.track}, ["Top", "Inner 1", "Bottom"]);
+  assert.ok(inner[0].vias.length >= 2, "through vias cross an Inner 1 track-only keep-out");
 });
 
 test("differential pairs: a coupled single-layer ghost with both tracks legal", () => {

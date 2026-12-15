@@ -55,8 +55,10 @@ globalThis.WaffleNetlist = (() => {
       if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);
+        // A part inside a compile mask is not compiled, so it is left out, as from the BOM.
+        const masked = WaffleSchObjects.maskedIds(sheet, defs);
         for (const i of sheet.items) {
-          if (i.kind !== "part") continue;
+          if (i.kind !== "part" || masked.has(i.id)) continue;
           if (!annotated(i.ref)) { issues.push(sheet.name + " / " + (i.ref || "(no designator)") + " is not annotated and is left out."); continue; }
           const d = defs.get(i.def);
           if (!d?.symbol) continue;

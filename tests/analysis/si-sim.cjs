@@ -158,6 +158,14 @@ function ideal(rs, rl, o = {}) {
 // ------------------------------------------------------------------ helpers
 {
   assert.equal(CH.value("33R"), 33); assert.equal(CH.value("4k7"), 4700); assert.equal(CH.value("22Ω"), 22); assert.equal(CH.value("10nF"), 1e-8); assert.equal(CH.value("0R"), 0);
+  // Component values as written on a schematic: p, n and u in either case (and both micro signs), M mega, m milli.
+  const values = {"100n": 1e-7, "100N": 1e-7, "100nF": 1e-7, "100NF": 1e-7, "10u": 1e-5, "10U": 1e-5, "10\u00b5": 1e-5, "10\u03bc": 1e-5, "100p": 1e-10, "100P": 1e-10,
+    "4u7": 4.7e-6, "4U7": 4.7e-6, "4\u00b57": 4.7e-6, "4\u03bc7": 4.7e-6, "1M": 1e6, "1m": 1e-3, "1k": 1e3, "1K": 1e3, "2n2": 2.2e-9, "2N2": 2.2e-9, "3p3": 3.3e-12, "3P3": 3.3e-12,
+    // IEC 60062 RKM with a leading letter, G and T, and a trailing unit; 1F is one farad, 1f one femto.
+    "R47": .47, "p68": 6.8e-13, "n33": 3.3e-10, "u1": 1e-7, "2G2": 2.2e9, "1T5": 1.5e12, "4n7F": 4.7e-9, "1F": 1, "1f": 1e-15, "1fF": 1e-15, "1MEG": 1e6, "1G": 1e9, "1T": 1e12};
+  for (const [text, want] of Object.entries(values)) near("value " + JSON.stringify(text), CH.value(text), want, 1e-12);
+  // A letter that is no prefix is no value (not ×1).
+  for (const text of ["1g", "1t", "1x", "2g2", "10L", "4u7u"]) ok(Number.isNaN(CH.value(text)), "value " + JSON.stringify(text) + " is NaN, got " + CH.value(text));
   assert.equal(CH.railVoltage("GND"), 0); assert.equal(CH.railVoltage("+3V3"), 3.3); assert.equal(CH.railVoltage("VCC_1V8"), 1.8); assert.equal(CH.railVoltage("5V"), 5); assert.equal(CH.railVoltage("VDD"), null);
   ok(CH.isRail("VTT") && CH.isRail("+5V") && !CH.isRail("DQ0") && !CH.isRail("CLK"));
   near("via barrel L (1.6 mm, 0.3 mm drill)", CH.viaL(1.6, 0.3), 0.2e-9 * 1.6 * (Math.log(4 * 1.6 / 0.3) + 1), 1e-12);
@@ -182,11 +190,12 @@ const BOARD = require("../fixtures/si/board.cjs");
 
 // A straight 100 mm line from U1 to a 50 Ω shunt at U2 with an ideal source: no reflection.
 function synthetic(o = {}) {
+  const load = o.ref ?? "R9";
   const rec = {net: "S", stackup: {thickness: 1.6, er: 4.2, layers: [{key: "Top", z: 0, t: 0.035, geometry: {structure: "microstrip", h: 0.2, er: 4.2, t: 0.035}}]},
     tracks: [{id: "t", layer: "Top", width: 0.3, points: [[0, 0], [60, 0], [100, 0]]}], vias: [], neighbours: [],
-    pads: [{part: "U1", ref: "U1", pin: "1", x: 0, y: 0, w: 0.5, h: 0.5, layer: "Top"}, {part: "U2", ref: "U2", pin: "1", x: 100, y: 0, w: 0.5, h: 0.5, layer: "Top"}, {part: "R9", ref: "R9", pin: "1", x: 100, y: 0, w: 0.5, h: 0.5, layer: "Top"}],
+    pads: [{part: "U1", ref: "U1", pin: "1", x: 0, y: 0, w: 0.5, h: 0.5, layer: "Top"}, {part: "U2", ref: "U2", pin: "1", x: 100, y: 0, w: 0.5, h: 0.5, layer: "Top"}, {part: load, ref: load, pin: "1", x: 100, y: 0, w: 0.5, h: 0.5, layer: "Top"}],
     parts: [{id: "U1", ref: "U1", value: "", pins: [{pin: "1", net: "S", x: 0, y: 0, layer: "Top"}]}, {id: "U2", ref: "U2", value: "", pins: [{pin: "1", net: "S", x: 100, y: 0, layer: "Top"}]},
-      ...(o.load === false ? [] : [{id: "R9", ref: "R9", value: String(o.load ?? 50), pins: [{pin: "1", net: "S", x: 100, y: 0}, {pin: "2", net: "GND", x: 101, y: 0}]}])]};
+      ...(o.load === false ? [] : [{id: load, ref: load, value: String(o.load ?? 50), pins: [{pin: "1", net: "S", x: 100, y: 0}, {pin: "2", net: "GND", x: 101, y: 0}]}])]};
   if (o.load === false) rec.pads.pop();
   const p = EN.plan({nets: [rec], ideal: {rs: o.rs ?? 50, v0: 0, v1: 1, rise: 50e-12}, generic: {ccomp: 1e-18}, driver: "U1.1"});
   const solved = new Map([[CH.xsKey("Top", 0.3), {ok: true, z0: 50, delay: 6, alpha_c: o.alpha ?? 0, alpha_d: 0}]]);
@@ -201,6 +210,12 @@ function synthetic(o = {}) {
   near("engine: matched line delay = 100 mm × 6 ps/mm", rx.delay, 600e-12, 0.01);
   assert.equal(r.channel.lines.length, 1, "collinear segments merge into one line");
   const open = synthetic({load: false}).r.metrics.find(m => m.role === "receiver");
+  const shunt = synthetic({ref: "C9", load: "100N"}).p.shunts[0];
+  assert.equal(shunt.kind, "C"); near("engine: a 100N shunt capacitor is stamped as 100 nF", shunt.value, 1e-7, 1e-12);
+  // A shunt whose value does not parse is left out of the circuit, with the warning a series part gets.
+  assert.deepEqual(synthetic().p.warnings, [], "a 50 Ω shunt parses");
+  for (const value of ["8.06k±1%", "49R9 1%", "1g"])
+    assert.deepEqual(synthetic({load: value}).p.warnings, ["R9 (" + value + ") has no usable value; it is left out."], "the unparsed shunt " + value + " is reported");
   near("engine: open line doubles", open.max, 1.0, 5e-3);
   // Lossy: 10 Ω of series R over the line (α = R/2Z0): first arrival ≈ 0.5·e^(−R/2Z0), DC 50/110.
   const Rtot = 10, alpha = Rtot / 100 / (2 * 50) * 8.685889638;
