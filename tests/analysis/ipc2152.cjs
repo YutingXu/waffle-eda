@@ -248,7 +248,23 @@ const rules = (props, extra = {}) => {
     const L = layers.get(r.layer), o = {width: r.width, thickness: L.t, internal: L.internal, board: thick, plane: L.plane, k: .2, method: r.method};
     assert.ok(Object.is(r.allowed, C.conductor({...o, rise: r.maxRise}).current) && Object.is(r.rise, C.conductor({...o, current: r.current}).rise), r.id + " is bit-identical to a direct solve");
   }
-  log("Conductor memo: " + ck.rows.length + " rows bit-identical to direct solves");
+  // Four layers, Bottom copper twice as thick, two maximum rises: the same width on Top and Inner 1 differs
+  // only in being internal, on Top and Bottom only in thickness, on nets A and B only in the rise.
+  const four = board(.25, ["A", "B"].flatMap((net, n) => ["Top", "Inner 1", "Bottom"].map((layer, k) => ({id: net + k, kind: "track", net, layer, width: .5, points: [[10, 5 + 3 * k + 10 * n], [50, 5 + 3 * k + 10 * n]]}))));
+  four.stackup = {version: 1, layers: S.build(["Signal", "Signal", "Signal", "Signal"]).layers.map(l => S.isCopper(l) ? {...l, thickness: l.key === "Bottom" ? .07 : .035} : l)};
+  // IPC-2221 derates internal layers (the IPC-2152 chart does not), so both methods are checked.
+  const L4 = C.layersOf(four, defs);
+  let checked = 0;
+  for (const method of ["ipc2152", "ipc2221"]) {
+    const rows = C.evaluate(four, defs, {ruleFor: o => ({maxRise: o.net === "A" ? 10 : 20, current: 2, method, source: "rule"}), set: null}).rows.filter(r => /^[AB]\d$/.test(r.id));
+    assert.deepEqual(rows.map(r => [r.id, r.internal, r.thickness, r.maxRise]).sort(), [["A0", false, .035, 10], ["A1", true, .035, 10], ["A2", false, .07, 10], ["B0", false, .035, 20], ["B1", true, .035, 20], ["B2", false, .07, 20]]);
+    for (const r of rows) {
+      const L = L4.layers.get(r.layer), o = {width: r.width, thickness: L.t, internal: L.internal, board: L4.board, plane: L.plane, k: .2, method: r.method};
+      assert.ok(Object.is(r.allowed, C.conductor({...o, rise: r.maxRise}).current) && Object.is(r.rise, C.conductor({...o, current: r.current}).rise), method + " " + r.id + " is bit-identical to a direct solve");
+    }
+    checked += rows.length;
+  }
+  log("Conductor memo: " + (ck.rows.length + checked) + " rows bit-identical to direct solves");
 }
 // Equal physical cross-sections, one in mil² and one in mm², plus the internal/external ratio.
 {
