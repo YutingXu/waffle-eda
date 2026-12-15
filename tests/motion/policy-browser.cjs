@@ -146,7 +146,9 @@ async function checkColdFlags(browser) {
     await page.waitForFunction(()=>document.querySelector(".ui-toast").hidden);
     await page.waitForFunction(()=>!WaffleMotion.active());
     assert.ok(await page.evaluate(x=>WaffleNavHost.view().camera().scale>x,frozen.cx));
+    // WaffleMotion follows the system setting through its change event, which arrives after emulateMedia resolves.
     await page.emulateMedia({reducedMotion:"reduce"});
+    await page.waitForFunction(()=>WaffleMotion.describePolicy().osReduced===true);
     const reduced=await page.evaluate(()=>{
       WaffleTheme.set({motion:"system"});
       const h=WaffleNavHost,scale=h.view().camera().scale;h.act("zoom-in");
@@ -160,6 +162,7 @@ async function checkColdFlags(browser) {
     assert.equal(await page.evaluate(()=>motionClockFrames),idle.frames,"no decorative ticks during a second of idle efficiency mode");
 
     await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.waitForFunction(()=>WaffleMotion.describePolicy().osReduced===false);
     const board = await page.evaluate(async()=>{
       const h=WaffleNavHost, project=WaffleParts.example();
       const sheet=project.documents.find(d=>d.kind==="schematic"),board=project.documents.find(d=>d.kind==="pcb");

@@ -460,7 +460,7 @@ void main(){
 
   // ---------------------------------------------------------------- build cache
   // One entry per board document, dropped a minute after its last view closes.
-  const cache = new WeakMap(), dropTimers = new Map();
+  const cache = new WeakMap(), dropTimers = new WeakMap();
   const BODY_MODULES = ["WaffleSTEP", "WaffleBoardShape", "WaffleStackup", "WaffleRigidFlex", "WaffleGeometryMaterial"];
   const FIT_MODULES = ["WaffleVariants", "WaffleBOM"];
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
@@ -823,6 +823,19 @@ void main(){
 
   // ---------------------------------------------------------------- viewer
   const viewers = new Map();
+  // A closed view's board keeps its build a minute, for a 3D view opened on it again (retain), else loses it
+  // now. The timer holds the board weakly, so a board closed with its project goes at once, with its build.
+  // (Made here, not inside a view: a view's own closures would hold its board through the view's scope.)
+  function dropLater(d, retain) {
+    clearTimeout(dropTimers.get(d));
+    const board = new WeakRef(d), drop = () => {
+      const b = board.deref();
+      if (!b) return;
+      if (![...viewers.values()].some(x => x.doc?.() === b)) { cache.get(b)?.layerJob?.cancel(); cache.delete(b); }
+      dropTimers.delete(b);
+    };
+    if (retain) dropTimers.set(d, setTimeout(drop, 60000)); else drop();
+  }
   // The last 3D camera of each board: for this session by document, and for a folder project in the
   // folder's local workspace state (session.setView, cameras3d by document id) beside the 2D cameras,
   // so it survives a reopen. UI state only: the design files are never written.
@@ -2072,14 +2085,7 @@ void main(){
         if (coveredAria == null) coveredCanvas.removeAttribute("aria-hidden"); else coveredCanvas.setAttribute("aria-hidden", coveredAria);
       }
       root.remove(); viewers.delete(stage);
-      if (built.doc) {
-        const d = built.doc, drop = () => {
-          if (![...viewers.values()].some(x => x.doc?.() === d)) { cache.get(d)?.layerJob?.cancel(); cache.delete(d); }
-          dropTimers.delete(d);
-        };
-        clearTimeout(dropTimers.get(d));
-        if (retain) dropTimers.set(d, setTimeout(drop, 60000)); else drop();
-      }
+      if (built.doc) dropLater(built.doc, retain);
       if (wasFocused) coveredCanvas?.focus({preventScroll: true});
     }
     function stats() {
