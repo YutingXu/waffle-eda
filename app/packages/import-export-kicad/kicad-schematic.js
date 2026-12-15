@@ -189,7 +189,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     for(const board of project.documents.filter(d=>d.kind==="pcb"))
       for(const i of board.items.filter(i=>i.kind==="part"&&i.link)){
         const bd=defs.get(i.def);
-        linked.set(i.link,linked.has(i.link)?null:(A.resolveFootprint(bd,i)?.name||i.footprintName||bd?.footprint?.name));
+        linked.set(i.link,linked.has(i.link)?null:(A.placedFootprint(defs,i,board)?.name||i.footprintName));
       }
     const refs=new Set();
     // KiCad has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it,

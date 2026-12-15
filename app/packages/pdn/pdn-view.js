@@ -381,12 +381,12 @@ globalThis.WafflePDNView = (() => {
     const loadRefs = new Set((N?.loads || []).map(l => l.ref));
     for (const it of doc.items || []) {
       if (it.kind !== "part") continue;
-      const def = defs?.get?.(it.def), fp = def?.footprint;
+      const fp = Waffle.placedFootprint(defs, it, doc);
       const rot = (it.rot || 0) * Math.PI / 180, co = Math.cos(rot), si = Math.sin(rot);
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const pad of fp?.pads || []) {
         const wx = it.x + pad.x * co - pad.y * si, wy = it.y + pad.x * si + pad.y * co;
-        const rw = (pad.w || pad.size || 0.8) / 2, rh = (pad.h || pad.size || 0.8) / 2;
+        const rw = +(pad.w || pad.size || 0.8) / 2, rh = +(pad.h || pad.size || 0.8) / 2;
         if (wx - rw < x0) x0 = wx - rw; if (wy - rh < y0) y0 = wy - rh;
         if (wx + rw > x1) x1 = wx + rw; if (wy + rh > y1) y1 = wy + rh;
       }

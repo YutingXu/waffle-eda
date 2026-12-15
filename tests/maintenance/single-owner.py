@@ -302,7 +302,7 @@ ADAPTERS.update({
     },
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/packages/drc/drc-markers.js"),
-    "UI02": adapter_sites("WaffleShell.openDialog(", r'\bd\.showModal\s*\(',
+    "UI02": adapter_sites(("WaffleShell.openDialog(", "WaffleShell.dialog("), r'\bd\.showModal\s*\(',
         """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
            app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
@@ -861,11 +861,13 @@ def finds(row, path, raw):
                 continue
             end = at + len(body)
             code = code[:at] + blank(code[at:end]) + code[end:]
-        if owner not in code:
-            yield 0, f"missing delegation to {owner}"
+        # A tuple names owners that are one: the shared dialog adopted (openDialog) or built (dialog).
+        owners = (owner,) if isinstance(owner, str) else owner
+        if not any(o in code for o in owners):
+            yield 0, f"missing delegation to {' or '.join(owners)}"
         duplicate = retired.search(code)
         if duplicate:
-            yield duplicate.start(), f"restored local implementation of {owner}"
+            yield duplicate.start(), f"restored local implementation of {' or '.join(owners)}"
         return
     source = IGNORED.sub(lambda m: blank(m[0]), raw)
     names = ROWS[row][path].split()
@@ -903,6 +905,83 @@ def finds(row, path, raw):
         yield from ui_findings(row, path, source, uncommented)
     if row == "G03":
         yield from curve_findings(path, source)
+
+
+# The footprint a placed part uses is its chosen alternate (part.footprintName) or the default, with a
+# legacy mirror's artwork corrected: Waffle.placedFootprint(defs, part, doc), the one owner. Reading
+# def.footprint for a placed part draws, exports or checks the default under a part that names another
+# footprint; Waffle.resolveFootprint on the stored definition skips the legacy-mirror correction.
+PLACED_ROOTS = ("app", "mcp")
+# A stored definition looked up by a placed part: get(x.def), defOf(defs, x.def), libDef(env, x.def), defs[x.def].
+PLACED_LOOKUP = r"(?:(?:\w|\.|\?\.)*\s*\(\s*(?:[\w.]+\s*,\s*)?\w+\.def\s*\)|[\w.]+\s*(?:\?\.)?\[\s*\w+\.def\s*\])"
+PLACED_INLINE = re.compile(r"(?:\(\s*(?:[\w.]+\s*,\s*)?[\w.]+\.def\s*\)|\[\s*\w+\.def\s*\])\s*\??\.\s*footprint\b(?!s|Name)|"
+                           r"\bresolveFootprint\s*(?:\?\.)?\(\s*" + PLACED_LOOKUP)
+PLACED_ASSIGN = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*=\s*" + PLACED_LOOKUP + r"|"
+                           r"\b(\w+)\s*=\s*[\w.]*?(?:defs|D|defMap|lib|library|index)\w*\s*(?:\?\.)?\.get\s*(?:\?\.)?\(\s*\w+\.def\s*\)")
+# A second owner: a helper outside the kernel that returns resolveFootprint of its own parameters.
+PLACED_WRAPPER = re.compile(r"\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*=>[^;\n]*?\bresolveFootprint\s*\(\s*\1\s*,\s*\2\s*\)|"
+                            r"\bfunction\s+\w+\s*\(\s*(\w+)\s*,\s*(\w+)[^)]*\)\s*\{\s*return\b[^;\n]*?\bresolveFootprint\s*\(\s*\3\s*,\s*\4\s*\)")
+PLACED_WINDOW = 30
+# A line that asks the owner may fall back to the default where the owner is not loaded.
+PLACED_OWNER = re.compile(r"\bplacedFootprint\s*\(")
+# Definition editors: they read or rewrite the definition itself, not one placed part's footprint.
+PLACED_DEFINITION_READS = {
+    "app/packages/pcb-stackup/stackup.js": ("if (def?.footprint && !seen.has(def))",),  # layer remap rewrites the library definitions
+    "app/packages/library/component-swap.js": ("isDefault=itemDef?.footprint",),  # is the target the definition's own default?
+    "app/packages/pcb-placement/layout-transplant.js": (
+        "collectBlobs(origDef.footprint)",  # copies the definition into the block
+        "if (curDef?.footprint) {",  # looks up the definition's mirrored counterpart
+    ),
+    "app/packages/import-export-kicad/kicad-export.js": ("resolved===def?.footprint",),  # is the placed footprint the definition's default?
+    "app/packages/import-export-altium/altium-export.js": (  # does the part select the definition's default?
+        "Atr.resolveFootprint(def, i) === def?.footprint", "Atr.resolveFootprint(def, item) === def.footprint"),
+    "app/packages/import-export-kicad/library-import-kicad.js": ("chosen?.def?.footprint?.name",),  # a library match, not a placed part
+    "app/packages/translator-worker/source-copy.js": ("observed?.footprint", "!baseDef?.footprint||!afterDef?.footprint"),  # definition round trip
+}
+
+
+def placed_footprint_findings(path, source):
+    """Line indexes of placed-part reads of def.footprint outside the owner."""
+    allowed = PLACED_DEFINITION_READS.get(path, ())
+    lines = source.split("\n")
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line) + 1)
+    hits = set()
+    for n, line in enumerate(lines):
+        if PLACED_INLINE.search(line):
+            hits.add(n)
+        for match in PLACED_ASSIGN.finditer(line):
+            name = match.group(1) or match.group(2)
+            read = re.compile(r"\b" + re.escape(name) + r"\s*(?:\?\.|\.)\s*footprint\b(?!s|Name)|"
+                              r"\bresolveFootprint\s*(?:\?\.)?\(\s*" + re.escape(name) + r"\s*,")
+            for k in range(n, min(len(lines), n + PLACED_WINDOW)):
+                if k > n and re.search(r"\b(?:const|let|var)\s+" + re.escape(name) + r"\b", lines[k]):
+                    break
+                if read.search(lines[k][match.end():] if k == n else lines[k]):
+                    hits.add(k)
+                    break
+    if path != "app/kernel/model/model.js":
+        for n, line in enumerate(lines):
+            if PLACED_WRAPPER.search(line):
+                hits.add(n)
+    for n in sorted(hits):
+        if not PLACED_OWNER.search(lines[n]) and not any(snippet in lines[n] for snippet in allowed):
+            yield offsets[n], "placed part reads def.footprint; ask Waffle.placedFootprint(defs, part, doc)"
+
+
+def placed_footprint_scan(root):
+    failed = False
+    for base in PLACED_ROOTS:
+        for file in sorted((root / base).rglob("*.js")):
+            rel = file.relative_to(root).as_posix()
+            if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
+                continue
+            source = file.read_text(encoding="utf-8", errors="replace")
+            for index, reason in placed_footprint_findings(rel, source):
+                print(f"{rel}:{source.count(chr(10), 0, index) + 1}: placed footprint: {reason}")
+                failed = True
+    return failed
 
 
 def controls():
@@ -1061,6 +1140,22 @@ def controls():
     restored = save.replace("const ref", "const old = Store().inflate(project, def); const ref")
     if list(finds("LA03", path, save)) or not list(finds("LA03", path, restored)):
         raise SystemExit("single-owner LA03 folder projection control failed")
+    placed = "app/packages/pcb-routing/route-suggest.js"
+    owned = ("const fp = Waffle.placedFootprint(defs, it, doc);\n"
+             "const def = A.readDefinition(defs, i.def, doc, i); if (!def?.footprint) continue;\n"
+             "const fp = A.resolveFootprint(def, i); const names = def.footprintName;")
+    for leak in ("const fp = defs.get(it.def)?.footprint;", "for (const p of defOf(defs, i.def)?.footprint?.pads || []) add(p);",
+                 "const def = defs.get(i.def), fp = def?.footprint;", "const d = defs?.get?.(p.def);\nif (!d) continue;\nconst pads = d.footprint.pads;",
+                 "const fp = Waffle.resolveFootprint(defs.get(i.def), i);", "const d = defs.get(p.def);\nconst fp = A.resolveFootprint(d, p);",
+                 "const d = defOf(it.def);\nconst pads = d.footprint.pads;", "const pads = defs[it.def]?.footprint?.pads;",
+                 "const pads = A.resolveFootprint(libDef(env, i.def), i)?.pads;",
+                 "const partFp = (def, item) => Waffle.resolveFootprint(def, item);",
+                 "function fpOf(def, part) { return A().resolveFootprint(def, part) || def.footprint; }"):
+        if list(placed_footprint_findings(placed, owned)) or not list(placed_footprint_findings(placed, owned + "\n" + leak)):
+            raise SystemExit("single-owner placed footprint control failed: " + leak)
+    stackup = "app/packages/pcb-stackup/stackup.js"
+    if list(placed_footprint_findings(stackup, "const def = defs?.get?.(p.def);\nif (def?.footprint && !seen.has(def)) {seen.add(def); out.push(def);}")):
+        raise SystemExit("single-owner placed footprint control failed: definition editor")
     kit = {
         "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
         "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),
@@ -1116,6 +1211,8 @@ def main():
             for index, reason in finds(row, path, source):
                 print(f"{path}:{source.count(chr(10), 0, index) + 1}: {row}: {reason}")
                 failed = True
+    if not args.row and not args.path:
+        failed = placed_footprint_scan(args.root) or failed
     if not args.row:
         for finding in kit_findings(args.root):
             print(finding)

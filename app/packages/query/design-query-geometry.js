@@ -187,15 +187,18 @@ globalThis.WaffleDesignQueryGeometry = (() => {
 
     function partExtent(item) {
       const D = globalThis.WaffleDFA;
-      const def = currentDefs()?.get(item.def);
-      if (!D || !def?.footprint) return null;
-      // DFA caches its outline by definition identity. Use a fresh identity when
-      // the definition journal advances, including an in-place library edit.
-      if (!definitions.has(def)) definitions.set(def, new Map([[item.def, {...def}]]));
-      const map = definitions.get(def), evidence = D.outlineEvidence(map.get(item.def));
+      const defs = currentDefs(), def = defs?.get(item.def), fp = Waffle.placedFootprint(defs, item, doc);
+      if (!D || !fp) return null;
+      // DFA caches its outline by definition identity. Use a fresh identity per placed footprint, and when
+      // the definition journal advances, including an in-place library edit. The copy carries only the
+      // part's placed footprint, so DFA's reads (with or without the item) see that footprint.
+      let map = definitions.get(fp);
+      if (!map) definitions.set(fp, map = new Map());
+      if (!map.has(item.def)) map.set(item.def, {...def, footprint: fp, footprints: [fp]});
+      const evidence = D.outlineEvidence(map.get(item.def));
       const hasCourt = evidence.courtyardSource === "courtyard" || evidence.courtyardSource === "courtyard-shapes";
       if (!hasCourt && evidence.bodySource !== "body") {
-        const box = padBounds(def);
+        const box = padBounds(map.get(item.def));
         if (box) {
           const a = (item.angle || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), m = item.mirror ? -1 : 1;
           const poly = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(

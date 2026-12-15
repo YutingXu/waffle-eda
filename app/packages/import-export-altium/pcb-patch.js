@@ -1554,7 +1554,7 @@ globalThis.WafflePCBPatch = (() => {
       if(owner===undefined)continue;
       const padList=ownerPads.get(owner)||[];
       const def=context.afterDefs?.get(after.def);
-      const pads=(def?.footprint?.pads||[]).filter(p=>p.kind!=="via");
+      const pads=(Waffle.placedFootprint(context.afterDefs,after,context.afterDoc)?.pads||[]).filter(p=>p.kind!=="via");
       pads.forEach((p,k)=>{
         const streamIdx=padList[k];
         if(streamIdx===undefined||byPadIndex.has(streamIdx))return;
@@ -1946,7 +1946,7 @@ globalThis.WafflePCBPatch = (() => {
       if(item.unionId)fail(label,"Adding a footprint directly into a union requires editing in Altium.");
       if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(label,"Locking a source object requires editing in Altium.");
       const def=context.afterDefs?.get(item.def);
-      const fp=Waffle.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
+      const fp=Waffle.placedFootprint(context.afterDefs,item,context.afterDoc);
       if(!fp)fail(label,"Added footprint has no library geometry.");
       const compIdx=nextCompIdx++;
       const owner=allExplicit?++maxOwner:compIdx;
@@ -2063,7 +2063,7 @@ globalThis.WafflePCBPatch = (() => {
         if(!layerByte)fail(label,"Unsupported footprint shape layer: "+rawLayer);
         const netIdx=s.net?resolveNet(s.net,label,true):NONE;
         const keepOpts={keepout:keep,keepoutRestrictions:s.keepoutRestrictions};
-        if(s.kind==="text"||s.kind==="label"){
+        if(s.kind==="text"||/** @type {string} */(s.kind)==="label"){
           if(!s.text&&s.kind==="text")continue;
           const q=place([s.x,s.y]);
           const wsIdx=pushPrim("widestrings6",buildWideStringEntry(bucket("widestrings6").count,s.text||""));

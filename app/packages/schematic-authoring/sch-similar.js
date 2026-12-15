@@ -39,7 +39,7 @@ globalThis.WaffleSchSimilar = (() => {
       case "part":
         add("libRef", "Library reference", def?.name || ""); add("value", "Comment", String(item.value ?? ""));
         add("paramValue", "Value", parameter(item, def, "value"));
-        add("footprint", "Footprint", def?.footprint?.name || ""); add("prefix", "Designator prefix", String(item.ref || "").replace(/\d.*$/, ""));
+        add("footprint", "Footprint", Waffle.resolveFootprint(def, item)?.name || ""); add("prefix", "Designator prefix", String(item.ref || "").replace(/\d.*$/, ""));
         break;
       case "wire": case "bus": case "netlabel": case "offsheet": add("net", "Net", netOf(item, doc, defs, nets)); break;
       case "power": add("net", "Net", netOf(item, doc, defs, nets)); add("style", "Style", item.style || "bar"); break;
