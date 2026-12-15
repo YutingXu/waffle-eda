@@ -390,21 +390,45 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert.equal(copper.length,1);
   const [x0,y0,x1,y1]=copper[0].bounds;
   assert(x0>-1e-6&&y0>-25.4-1e-6&&x1<38.1+1e-6&&y1<1e-6,"repoured copper stays inside the pour: "+copper[0].bounds);
-  // An unreadable vertex is left out of the pour, as before, and the import report says so.
-  const counts=new Map(),report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+  // An unreadable vertex or arc centre is left out of the pour, as before, and counted.
+  let lost=0;
+  const unreadable=n=>{lost=n;},top=()=>"Top";
   for(const bad of [{VX3:"wide"},{VY3:""},{VX3:"1e999"}]){
-    counts.clear();
-    const q=WafflePCB.polygon({...rec(),...bad},{toLayer:()=>"Top",report});
+    lost=0;
+    const q=WafflePCB.polygon({...rec(),...bad},{toLayer:top,unreadable});
     assert.deepEqual(q.points,WafflePCB.outline({...rec(),VX3:undefined,VY3:undefined,KIND3:undefined},false,true).points,"left out: "+JSON.stringify(bad));
-    assert.deepEqual([...counts],[["Unreadable polygon vertices left out of their pour",1]]);
+    assert.equal(lost,1);
   }
   // A vertex left out before an arc keeps the arc on the vertex that owns it.
-  const before=WafflePCB.polygon({...rec(),VY0:"tall"},{toLayer:()=>"Top",report});
+  const before=WafflePCB.polygon({...rec(),VY0:"tall"},{toLayer:top});
   assert.deepEqual(before.regionShape.contour.filter(g=>g.kind==="arc").map(g=>[g.c,g.r]),[[[25.4,-12.7],12.7]]);
-  // An unreadable arc centre leaves the straight edge to the next vertex.
-  const chord=WafflePCB.polygon({...rec(),CX1:"far"},{toLayer:()=>"Top"});
-  assert.deepEqual([chord.points.length,chord.regionShape],[4,undefined]);
+  // An unreadable arc centre leaves the straight edge to the next vertex, and counts too.
+  lost=0;
+  const chord=WafflePCB.polygon({...rec(),CX1:"far"},{toLayer:top,unreadable});
+  assert.deepEqual([chord.points.length,chord.regionShape,lost],[4,undefined,1]);
+  lost=0;
+  WafflePCB.polygon({...rec(),CX1:"far",VX3:"wide",VX4:"oops",VY4:"0mil"},{toLayer:top,unreadable});
+  assert.equal(lost,3,"two vertices and an arc centre");
+  // The board outline is strict: it refuses an unreadable vertex and keeps what mm() reads (the import
+  // scrub drops a non-finite outline later).
   assert.throws(()=>WafflePCB.outline({...rec(),VX3:"wide"}),/Unrecognised PCB dimension/,"the board outline still refuses it");
+  assert(WafflePCB.outline({...rec(),VX3:"1e999"},false,true).points.some(q=>q[0]===Infinity),"the board outline leaves nothing out");
+  // A pour's exact shape carries the signature of its points.
+  const signed=WafflePCB.polygon(rec(),{toLayer:top});
+  assert.equal(signed.regionShape.sig,B.signature(signed.points));
+  // Imported, that pour is "approximated" with a reason, not "kept", and the import report counts what was left out.
+  const pourRows=[],fidelity={add:()=>{},track:(kind,status,source,target,reason)=>{if(kind==="Polygon pour")pourRows.push([status,reason]);}};
+  const pour="|VX0=0mil|VY0=0mil|VX1=1000mil|VY1=0mil|VX2=1000mil|VY2=1000mil|VX3=0mil|VY3=1000mil|LAYER=TOP|HATCHSTYLE=Solid|POLYGONTYPE=Polygon|NET=0";
+  const imported=WafflePCB.read("Pours.PcbDoc",new Map([["board6/data",props(boardFields)],["nets6/data",props("NAME=GND")],
+    ["polygons6/data",Buffer.concat([props(pour),props(pour+"|VX4=oops|VY4=0mil|KIND1=1|CX1=far|CY1=500mil|SA1=270|EA1=90")])]]),null,{fidelity});
+  assert.deepEqual(pourRows.map(r=>r[0]),["kept","approximated"]);
+  assert.match(pourRows[1][1],/^2 unreadable vertex or arc centre/);
+  assert(imported.notes.some(n=>/Unreadable polygon vertices or arc centres left out of their pour/.test(n)&&/\b2\b/.test(n)),imported.notes.join(" | "));
+  // The same from an ASCII PcbDoc.
+  pourRows.length=0;
+  const asciiDoc=["|RECORD=Board"+boardFields.replace(/^/,"|"),"|RECORD=Net|NAME=GND","|RECORD=Polygon"+pour,"|RECORD=Polygon"+pour+"|VX4=oops|VY4=0mil"].join("\n");
+  WafflePCB.read("Pours.PcbDoc",null,asciiDoc,{fidelity});
+  assert.deepEqual(pourRows,[["kept",undefined],["approximated","1 unreadable vertex or arc centre value(s) left out; an arc without its centre is a straight edge."]]);
   // Lengths are read tick-exact (3 mil is 0.0762 mm, not 3 × 0.0254) and in any unit Altium writes.
   const units=WafflePCB.polygon({...rec(),VX1:"25400um",VX2:"25.4mm",VY2:"1in",VX3:"3mil",MINPRIMLENGTH:"3mil",TRACKWIDTH:"7mil",GRIDSIZE:"1270µm",HATCHSTYLE:"45Degree"},{toLayer:()=>"Top"});
   assert.deepEqual([units.points[0],units.points.at(-1),units.points.at(-2)],[[0,-0],[.0762,-25.4],[25.4,-25.4]]);
