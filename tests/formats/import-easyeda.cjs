@@ -144,6 +144,21 @@ const pinAt = (doc, defs, ref, n, kind) => {
   assert.deepEqual(tracks[0].points, [[0, 5.08], [7.62, 10.16]]);
   assert.ok(result.notes.some(note => /malformed required values/.test(note)));
 }
+// A Pro arc is sampled to the 0.005 mm chord tolerance in millimetres, not in its file's mil: a
+// semicircle of r 100 mm takes the 158 segments it needs (it took 986 when the tolerance was read in mil).
+{
+  const {pointSeg} = require("../support/segment-distance.cjs");
+  const end = 200 / .0254, rows = [["DOCTYPE", "PCB", "1.1"], ["ARC", "a1", 0, "", 3, 0, 0, end, 0, 180, 5]];
+  const [r] = I.readSet([{name: "arc.epcb", bytes: enc.encode(rows.map(x => JSON.stringify(x)).join("\n"))}]);
+  const arc = r.documents[0].items.find(i => i.points?.length > 2);
+  let worst = 0;
+  for (let i = 0; i <= 2048; i++) {
+    const t = Math.PI * i / 2048, at = [100 - 100 * Math.cos(t), 100 * Math.sin(t)].map((v, k) => k ? v * Math.sign(arc.points[arc.points.length >> 1][1]) : v);
+    worst = Math.max(worst, Math.min(...arc.points.slice(1).map((q, j) => pointSeg(at, arc.points[j], q))));
+  }
+  assert.ok(arc.points.length - 1 >= 158 && arc.points.length - 1 <= 160, (arc.points.length - 1) + " segments");
+  assert.ok(worst <= .005 + 1e-4, "chord error " + worst + " (points are rounded to 0.0001 mm)");
+}
 // Pro pad nets name their component by id, so a PADNET row may come before the COMPONENT row.
 {
   const pro = (name, rows) => I.readSet([{name, bytes: enc.encode(rows.map(r => JSON.stringify(r)).join("\n"))}])[0];
