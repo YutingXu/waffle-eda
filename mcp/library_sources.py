@@ -45,7 +45,7 @@ def tools(edit, page):
         ("library_import", "Import components from library files into the project library as drafts: KiCad .kicad_sym (and .kicad_symdir files),"
          " .kicad_mod and .pretty folders, Altium .SchLib and .PcbLib. Symbols are paired with the footprint they name inside the given files only;"
          " the result reports paired, symbol-only and footprint-only components, pin/pad mismatches and unmatched footprints. components limits the"
-         " import to these names. Paths are inside the project folder or a library folder from ATRIUM_LIBRARY_FOLDERS. Finishes as a proposal unless"
+         " import to these names: the counts and notes then describe the imported components only, and scanned has the totals for everything read from the files. Paths are inside the project folder or a library folder from ATRIUM_LIBRARY_FOLDERS. Finishes as a proposal unless"
          " mode is write." + UNTRUSTED,
          dict(paths={"type": "array", "items": S(1024), "minItems": 1, "maxItems": 2000},
               components={"type": "array", "items": S(256), "maxItems": 5000}, **edit), ["paths"], "edit"),
