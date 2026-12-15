@@ -5,6 +5,7 @@
 // (WaffleWorkerPool), under Node, and under the JavaScriptCore shim.
 //
 // All geometry is in millimetres, Y up, in each file's own coordinate system.
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 (function () {
   function buildGerberEngine() {
     const MM_PER_IN = 25.4;
@@ -16,8 +17,13 @@
       const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
       return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
     }
+    // Chords needed to follow an arc of radius R through `sweep` radians within `chord` of it.
+    function arcSteps(R, sweep, chord) {
+      const step = 2 * Math.acos(Math.max(-1, 1 - Math.min(chord, R) / R));
+      return Math.max(1, Math.ceil(sweep / Math.max(step, 1e-4)));
+    }
     function circlePoly(cx, cy, r, chord) {
-      const n = Math.max(16, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - Math.min(chord, r) / r))));
+      const n = Math.max(16, arcSteps(r, 2 * Math.PI, chord));
       const out = [];
       for (let k = 0; k < n; k++) { const a = 2 * Math.PI * k / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
       return out;
@@ -39,14 +45,59 @@
       while (sweep < 0) sweep += 2 * Math.PI;
       while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
       if (full && sweep < 1e-12) sweep = 2 * Math.PI;
-      const R = Math.max(r, r2, 1e-9), step = 2 * Math.acos(Math.max(-1, 1 - Math.min(chord, R) / R));
-      const n = Math.max(1, Math.ceil(sweep / Math.max(step, 1e-4)));
+      const n = arcSteps(Math.max(r, r2, 1e-9), sweep, chord);
       const out = [];
       for (let k = 1; k <= n; k++) {
         const t = k / n, ang = a0 + (cw ? -1 : 1) * sweep * t, rr = r + (r2 - r) * t;
         out.push(k === n ? [b[0], b[1]] : [c[0] + rr * Math.cos(ang), c[1] + rr * Math.sin(ang)]);
       }
-      return {points: out, radius: r, radiusMismatch: Math.abs(r - r2)};
+      return {points: out, radius: r, radiusMismatch: Math.abs(r - r2), a0, da: cw ? -sweep : sweep};
+    }
+
+    // An arc stroke {k: "arc", x1, y1, x2, y2, cx, cy, R, a0, da, r}: ends p1 and p2, centre c,
+    // radius R, start angle a0 and signed sweep da (positive counter-clockwise), half width r.
+    // It covers the annular sector R ± r over the sweep plus a disc of radius r at each end.
+    function arcFrame(s) {
+      const w = Math.abs(s.da), a = s.da < 0 ? s.a0 + s.da : s.a0;
+      return {full: w >= 2 * Math.PI - 1e-12, none: w === 0, wide: w > Math.PI, sx: Math.cos(a), sy: Math.sin(a), ex: Math.cos(a + w), ey: Math.sin(a + w)};
+    }
+    // Whether the direction (vx, vy) from the centre lies within the sweep: inside both bounding
+    // half-planes for a sweep up to a half turn, inside either one for a wider sweep. A zero sweep
+    // holds no direction (both half-planes would admit the opposite one too).
+    function inSweep(f, vx, vy) {
+      if (f.full) return true;
+      if (f.none) return false;
+      const s = f.sx * vy - f.sy * vx >= 0, e = vx * f.ey - vy * f.ex >= 0;
+      return f.wide ? s || e : s && e;
+    }
+    function arcDist(p, s) {
+      const vx = p[0] - s.cx, vy = p[1] - s.cy;
+      if (inSweep(arcFrame(s), vx, vy)) return Math.abs(Math.hypot(vx, vy) - s.R);
+      return Math.min(Math.hypot(p[0] - s.x1, p[1] - s.y1), Math.hypot(p[0] - s.x2, p[1] - s.y2));
+    }
+    const CHORD = 0.0005;
+    // The arc as the capsule chain the parser emitted before arcs were kept whole, for renderers
+    // that only draw capsules (the GPU CAM canvas). Same flattener and chord as parseGerber.
+    function arcChords(s, chord = CHORD) {
+      const out = [];
+      let p0 = [s.x1, s.y1];
+      for (const q of arcPoints(p0, [s.x2, s.y2], [s.cx, s.cy], s.da < 0, Math.abs(s.da) > Math.PI, chord).points) {
+        const sh = {k: "capsule", x1: p0[0], y1: p0[1], x2: q[0], y2: q[1], r: s.r, dark: s.dark, apCode: s.apCode};
+        if (s.attrs) sh.attrs = s.attrs;
+        out.push(sh);
+        p0 = q;
+      }
+      return out;
+    }
+    const flatMemo = new WeakMap();
+    function flatShapes(shapes) {
+      if (!shapes) return shapes;
+      let flat = flatMemo.get(shapes);
+      if (!flat) {
+        flat = shapes.some(s => s.k === "arc") ? shapes.flatMap(s => s.k === "arc" ? arcChords(s) : [s]) : shapes;
+        flatMemo.set(shapes, flat);
+      }
+      return flat;
     }
 
     // -----------------------------------------------------------------------
@@ -75,7 +126,16 @@
       let b;
       if (s.k === "circle") b = [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r];
       else if (s.k === "capsule") b = [Math.min(s.x1, s.x2) - s.r, Math.min(s.y1, s.y2) - s.r, Math.max(s.x1, s.x2) + s.r, Math.max(s.y1, s.y2) + s.r];
-      else {
+      else if (s.k === "arc") {
+        // The ends, and each axis extreme of the circle that falls within the sweep.
+        const f = arcFrame(s);
+        b = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
+        if (inSweep(f, 1, 0)) b[2] = Math.max(b[2], s.cx + s.R);
+        if (inSweep(f, 0, 1)) b[3] = Math.max(b[3], s.cy + s.R);
+        if (inSweep(f, -1, 0)) b[0] = Math.min(b[0], s.cx - s.R);
+        if (inSweep(f, 0, -1)) b[1] = Math.min(b[1], s.cy - s.R);
+        b = [b[0] - s.r, b[1] - s.r, b[2] + s.r, b[3] + s.r];
+      } else {
         b = [Infinity, Infinity, -Infinity, -Infinity];
         for (const r of s.rings) for (const p of r) {
           if (p[0] < b[0]) b[0] = p[0];
@@ -115,11 +175,18 @@
         const a = T([s.x1, s.y1]), b = T([s.x2, s.y2]);
         return {k: "capsule", x1: a[0], y1: a[1], x2: b[0], y2: b[1], r: s.r * ls, dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
       }
+      if (s.k === "arc") {
+        // A single-axis mirror reverses the direction of travel.
+        const a = T([s.x1, s.y1]), b = T([s.x2, s.y2]), c = T([s.cx, s.cy]), da = lm === "X" || lm === "Y" ? -s.da : s.da;
+        return {k: "arc", x1: a[0], y1: a[1], x2: b[0], y2: b[1], cx: c[0], cy: c[1], R: s.R * ls, a0: Math.atan2(a[1] - c[1], a[0] - c[0]), da, r: s.r * ls, dark,
+          ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
+      }
       return {k: "poly", rings: s.rings.map(r => r.map(T)), dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
     }
     function moveShape(s, dx, dy) {
       if (s.k === "circle") return {...s, x: s.x + dx, y: s.y + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       if (s.k === "capsule") return {...s, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
+      if (s.k === "arc") return {...s, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, cx: s.cx + dx, cy: s.cy + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       return {...s, rings: s.rings.map(r => r.map(p => [p[0] + dx, p[1] + dy])), box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
     }
 
@@ -243,7 +310,7 @@
                   pushShape({k: "circle", x: c[0], y: c[1], r: ro * toMM * ls, dark: exp});
                   break;
                 }
-                const steps = Math.max(24, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - Math.min(chord, ro * toMM) / Math.max(ro * toMM, 1e-6)))));
+                const steps = Math.max(24, arcSteps(ro * toMM, 2 * Math.PI, chord));
                 const outer = [], inner = [];
                 for (let j = 0; j < steps; j++) { const ang = 2 * Math.PI * j / steps; outer.push(T([cx + ro * Math.cos(ang), cy + ro * Math.sin(ang)], r)); }
                 for (let j = steps - 1; j >= 0; j--) { const ang = 2 * Math.PI * j / steps; inner.push(T([cx + ri * Math.cos(ang), cy + ri * Math.sin(ang)], r)); }
@@ -255,12 +322,13 @@
                 pushShape({k: "poly", rings: [[T([cx - hh, cy - hw], r), T([cx + hh, cy - hw], r), T([cx + hh, cy + hw], r), T([cx - hh, cy + hw], r)]], dark: exp});
               }
             } else if (code === 7) {
-              const [cx, cy, od, id, gap, r] = v.slice(0), steps = 180, ro = od / 2, ri = id / 2, g = gap / 2;
+              const [cx, cy, od, id, gap, r] = v, ro = od / 2, ri = id / 2, g = gap / 2;
+              const ao = Math.asin(Math.min(1, g / ro)), ai = Math.asin(Math.min(1, g / Math.max(ri, 1e-9)));
+              const no = arcSteps(ro * toMM * ls, Math.PI / 2 - 2 * ao, chord), ni = arcSteps(Math.max(ri, 1e-9) * toMM * ls, Math.PI / 2 - 2 * ai, chord);
               for (let q = 0; q < 4; q++) {
                 const ring = [], a0 = q * Math.PI / 2, a1 = a0 + Math.PI / 2;
-                const ao = Math.asin(Math.min(1, g / ro)), ai = Math.asin(Math.min(1, g / Math.max(ri, 1e-9)));
-                for (let k = 0; k <= steps; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / steps; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
-                for (let k = steps; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / steps; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
+                for (let k = 0; k <= no; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / no; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
+                for (let k = ni; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / ni; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
                 pushShape({k: "poly", rings: [ring], dark: exp});
               }
             } else warnings.push("macro primitive " + code + " is not supported");
@@ -275,7 +343,16 @@
         return out;
       }
 
+      // The swept outline depends only on the aperture and the object transformation.
+      const sweeps = new WeakMap();
       function sweepOf(a, c) {
+        const key = c.lm + " " + c.lr + " " + c.ls;
+        let byXf = sweeps.get(a);
+        if (!byXf) sweeps.set(a, byXf = new Map());
+        if (!byXf.has(key)) byXf.set(key, sweepShape(a, c));
+        return byXf.get(key);
+      }
+      function sweepShape(a, c) {
         const p = a.params.map(v => v * toMM);
         const hasXf = c.lm !== "N" || c.lr !== 0 || c.ls !== 1;
         const T = q => hasXf ? transformPt(q, 0, 0, c.lm, c.lr, c.ls) : q;
@@ -321,7 +398,7 @@
           if (!arc.radius || !arc.points.length || arc.radiusMismatch > 2 * tick + 1e-9)
             warnings.push("invalid circular interpolation");
         }
-        return arc;
+        return {...arc, centre: center};
       }
       function closeRegion(c) {
         if (c.contour && c.contour.length >= 3) c.contours.push(c.contour);
@@ -503,9 +580,17 @@
               c.draws.push({points: [c.cur.slice(), to.slice()], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, ...(attrs ? {attrs} : {})});
             } else {
               c.arcDrawCount++;
-              const pts = arcTo(to, ij, c).points;
-              let p0 = c.cur;
-              for (const q of pts) { segment(p0, q, c); p0 = q; }
+              const arc = arcTo(to, ij, c), pts = arc.points;
+              const s = c.ap && sweepOf(c.ap, c);
+              // A round pen on a true circle stays one arc shape; anything else is swept chord by chord.
+              if (s?.r != null && arc.radiusMismatch <= chord) {
+                const sh = {k: "arc", x1: c.cur[0], y1: c.cur[1], x2: to[0], y2: to[1], cx: arc.centre[0], cy: arc.centre[1], R: arc.radius, a0: arc.a0, da: arc.da, r: s.r, dark: c.dark, apCode: c.ap.code};
+                if (attrs) sh.attrs = attrs;
+                c.shapes.push(sh);
+              } else {
+                let p0 = c.cur;
+                for (const q of pts) { segment(p0, q, c); p0 = q; }
+              }
               c.draws.push({points: [c.cur.slice(), ...pts], ap: c.ap, width: c.ap ? sweepWidth(c.ap, c) : 0, dark: c.dark, arc: true, ...(attrs ? {attrs} : {})});
             }
           }
@@ -667,11 +752,37 @@
       };
       const rowsOf = (ylo, yhi) => [Math.max(0, Math.ceil((ylo - y0) / s - .5)), Math.min(h - 1, Math.floor((yhi - y0) / s - .5))];
       const cy = j => y0 + (j + .5) * s;
+      const disk = (x, y, r, v) => {
+        const [j0, j1] = rowsOf(y - r, y + r);
+        for (let j = j0; j <= j1; j++) { const dy = cy(j) - y, q = r * r - dy * dy; if (q >= 0) { const dx = Math.sqrt(q); span(j, x - dx, x + dx, v); } }
+      };
+      // The x range of one row where a direction from the centre is on the inner side of a
+      // sweep boundary (u = boundary direction, sign +1 for the start side, -1 for the end side).
+      const side = (ux, uy, dy, sign, out) => {
+        const t = uy ? ux * dy / uy : 0;
+        if (!uy) { out[0] = sign * ux * dy >= 0 ? -Infinity : Infinity; out[1] = Infinity; }
+        else if (sign * uy > 0) { out[0] = -Infinity; out[1] = t; }
+        else { out[0] = t; out[1] = Infinity; }
+      };
+      const hs = [0, 0], he = [0, 0];
       for (const sh of shapes) {
         const v = sh.dark ? 1 : 0;
-        if (sh.k === "circle") {
-          const [j0, j1] = rowsOf(sh.y - sh.r, sh.y + sh.r);
-          for (let j = j0; j <= j1; j++) { const dy = cy(j) - sh.y, q = sh.r * sh.r - dy * dy; if (q >= 0) { const dx = Math.sqrt(q); span(j, sh.x - dx, sh.x + dx, v); } }
+        if (sh.k === "circle") disk(sh.x, sh.y, sh.r, v);
+        else if (sh.k === "arc") {
+          // Exact coverage: per row, the annulus R ± r clipped to the sweep, then the round ends.
+          const f = arcFrame(sh), ro = sh.R + sh.r, ri = Math.max(0, sh.R - sh.r), box = shapeBox(sh), [j0, j1] = rowsOf(box[1], box[3]);
+          if (!f.none) for (let j = j0; j <= j1; j++) {
+            const dy = cy(j) - sh.cy, qo = ro * ro - dy * dy;
+            if (qo < 0) continue;
+            const xo = Math.sqrt(qo), qi = ri * ri - dy * dy, xi = qi > 0 ? Math.sqrt(qi) : 0;
+            const rings = qi > 0 ? [[-xo, -xi], [xi, xo]] : [[-xo, xo]];
+            side(f.sx, f.sy, dy, 1, hs);
+            side(f.ex, f.ey, dy, -1, he);
+            const sweep = f.full ? [[-Infinity, Infinity]] : f.wide ? [hs, he] : [[Math.max(hs[0], he[0]), Math.min(hs[1], he[1])]];
+            for (const [a, b] of rings) for (const [lo, hi] of sweep) span(j, sh.cx + Math.max(a, lo), sh.cx + Math.min(b, hi), v);
+          }
+          disk(sh.x1, sh.y1, sh.r, v);
+          disk(sh.x2, sh.y2, sh.r, v);
         } else if (sh.k === "capsule") {
           const {x1, y1, x2, y2, r} = sh, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy);
           const [j0, j1] = rowsOf(Math.min(y1, y2) - r, Math.max(y1, y2) + r);
@@ -866,8 +977,9 @@
         missing: m.missing.map(h => ({at: [h.x, h.y], d: h.d})), extra: m.extra.map(h => ({at: [h.x, h.y], d: h.d})), wrong, maxPosDev: pos, maxDiaDev: dia,
         slots: {ref: ref.slots.length, out: out.slots.length}};
     }
+    const strokes = parsed => flatShapes(parsed.shapes).filter(s => s.k === "capsule");
     function outlineSegments(parsed) {
-      return parsed.shapes.filter(s => s.k === "capsule" && s.dark).map(s => [[s.x1, s.y1], [s.x2, s.y2]]);
+      return strokes(parsed).filter(s => s.dark).map(s => [[s.x1, s.y1], [s.x2, s.y2]]);
     }
     function segDist(p, a, b) {
       const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -891,7 +1003,7 @@
       const box = segs => segs.length ? segs.flat().reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]) : null;
       const len = segs => segs.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
       return {refBox: box(A), outBox: box(B), refLength: len(A), outLength: len(B), maxDev: Math.max(one(A, B), one(B, A)),
-        refWidth: ref.shapes.find(s => s.k === "capsule")?.r * 2 || 0, outWidth: out.shapes.find(s => s.k === "capsule")?.r * 2 || 0};
+        refWidth: strokes(ref)[0]?.r * 2 || 0, outWidth: strokes(out)[0]?.r * 2 || 0};
     }
     function holeShapes(drills) {
       const out = [];
@@ -1116,6 +1228,7 @@
       if (pt[0] < b[0] - tol || pt[0] > b[2] + tol || pt[1] < b[1] - tol || pt[1] > b[3] + tol) return false;
       if (sh.k === "circle") return Math.hypot(pt[0] - sh.x, pt[1] - sh.y) <= sh.r + tol;
       if (sh.k === "capsule") return segDist(pt, [sh.x1, sh.y1], [sh.x2, sh.y2]) <= sh.r + tol;
+      if (sh.k === "arc") return arcDist(pt, sh) <= sh.r + tol;
       let w = 0;
       for (const ring of sh.rings) {
         if (pointInRing(pt, ring)) w++;
@@ -1135,78 +1248,93 @@
       if (ap.type === "B") return `D${ap.code} Block (${ap.name})`;
       return `D${ap.code} Macro ${ap.name}${p.length ? " (" + p.join("×") + ")" : ""}`;
     }
+    const segBox = (a, b, r) => [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r];
+    function drawBox(d) {
+      const r = (d.width || 0) / 2, b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of d.points) {
+        if (p[0] < b[0]) b[0] = p[0];
+        if (p[1] < b[1]) b[1] = p[1];
+        if (p[0] > b[2]) b[2] = p[0];
+        if (p[1] > b[3]) b[3] = p[1];
+      }
+      return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];
+    }
+    // Box indexes for hover, built once per parsed layer on first use (WaffleSpatial, main thread).
+    const hoverIndexes = new WeakMap();
+    function hoverIndex(entry, parsed) {
+      let ix = hoverIndexes.get(parsed);
+      if (!ix) {
+        const index = (list, box) => globalThis.WaffleSpatial.create(list, box, 1);
+        ix = Array.isArray(parsed.hits)
+          ? {hits: index(parsed.hits, h => [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2]), slots: index(parsed.slots, sl => segBox(sl.a, sl.b, sl.d / 2))}
+          : {flashes: index(parsed.flashes, f => bboxOf(f.shapes, false)), draws: index(parsed.draws, drawBox), shapes: index(entry.shapes || parsed.shapes, shapeBox)};
+        hoverIndexes.set(parsed, ix);
+      }
+      return ix;
+    }
+    // The topmost item of an index within tol of pt, in reverse paint order.
+    function topHit(index, pt, tol, hit) {
+      const near = index.query([pt[0] - tol, pt[1] - tol, pt[0] + tol, pt[1] + tol]);
+      for (let i = near.length - 1; i >= 0; i--) if (hit(near[i])) return near[i];
+      return null;
+    }
     function hitInspect(entry, pt, tol = .05) {
       if (!entry) return null;
-      const parsed = entry.parsed || entry;
-      if (entry.kind === "excellon" || Array.isArray(parsed.hits)) {
-        for (let i = (parsed.hits?.length || 0) - 1; i >= 0; i--) {
-          const h = parsed.hits[i];
-          if (Math.hypot(pt[0] - h.x, pt[1] - h.y) <= h.d / 2 + tol) {
-            return {kind: "Drill hit", layer: entry.name || entry.layer, x: h.x, y: h.y, diameter: h.d,
-              tool: `T${String(h.tool).padStart(2, "0")} Ø${h.d.toFixed(3)} mm`, plated: h.plated,
-              box: [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2]};
-          }
+      const parsed = entry.parsed || entry, ix = hoverIndex(entry, parsed), layer = entry.name || entry.layer;
+      if (ix.hits) {
+        const h = topHit(ix.hits, pt, tol, h => Math.hypot(pt[0] - h.x, pt[1] - h.y) <= h.d / 2 + tol);
+        if (h) {
+          return {kind: "Drill hit", layer, x: h.x, y: h.y, diameter: h.d,
+            tool: `T${String(h.tool).padStart(2, "0")} Ø${h.d.toFixed(3)} mm`, plated: h.plated,
+            box: [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2]};
         }
-        for (let i = (parsed.slots?.length || 0) - 1; i >= 0; i--) {
-          const sl = parsed.slots[i];
-          if (segDist(pt, sl.a, sl.b) <= sl.d / 2 + tol) {
-            const len = Math.hypot(sl.b[0] - sl.a[0], sl.b[1] - sl.a[1]) + sl.d;
-            return {kind: "Drill slot", layer: entry.name || entry.layer, x: (sl.a[0] + sl.b[0]) / 2, y: (sl.a[1] + sl.b[1]) / 2,
-              diameter: sl.d, length: len, tool: `T${String(sl.tool).padStart(2, "0")} Ø${sl.d.toFixed(3)} mm`, plated: sl.plated,
-              box: [Math.min(sl.a[0], sl.b[0]) - sl.d / 2, Math.min(sl.a[1], sl.b[1]) - sl.d / 2, Math.max(sl.a[0], sl.b[0]) + sl.d / 2, Math.max(sl.a[1], sl.b[1]) + sl.d / 2]};
-          }
-        }
-        return null;
+        const sl = topHit(ix.slots, pt, tol, sl => segDist(pt, sl.a, sl.b) <= sl.d / 2 + tol);
+        if (!sl) return null;
+        return {kind: "Drill slot", layer, x: (sl.a[0] + sl.b[0]) / 2, y: (sl.a[1] + sl.b[1]) / 2,
+          diameter: sl.d, length: Math.hypot(sl.b[0] - sl.a[0], sl.b[1] - sl.a[1]) + sl.d, tool: `T${String(sl.tool).padStart(2, "0")} Ø${sl.d.toFixed(3)} mm`, plated: sl.plated,
+          box: segBox(sl.a, sl.b, sl.d / 2)};
       }
       // Prefer flashes first, then draws, then shapes (regions) in reverse paint order.
-      for (let i = (parsed.flashes?.length || 0) - 1; i >= 0; i--) {
-        const f = parsed.flashes[i];
-        if (!f.shapes?.some(s => hitShape(s, pt, tol))) continue;
+      const f = topHit(ix.flashes, pt, tol, f => f.shapes.some(s => hitShape(s, pt, tol)));
+      if (f) {
         const attrs = f.attrs || {};
         return {
-          kind: "Flash", layer: entry.name || entry.layer, x: f.x, y: f.y,
+          kind: "Flash", layer, x: f.x, y: f.y,
           polarity: f.dark ? "Dark (LPD)" : "Clear (LPC)",
           aperture: formatAperture(f.ap), aperFunction: f.fn || f.ap?.fn || null,
           net: attrs[".N"] || null, component: attrs[".C"] || null, pin: attrs[".P"] || null,
-          attrs, box: bboxOf(f.shapes, false) || [f.x - .1, f.y - .1, f.x + .1, f.y + .1],
-          shapes: f.shapes
+          attrs, box: bboxOf(f.shapes, false), shapes: f.shapes
         };
       }
-      for (let i = (parsed.draws?.length || 0) - 1; i >= 0; i--) {
-        const d = parsed.draws[i], r = (d.width || 0) / 2;
-        let hit = false;
-        for (let k = 1; k < d.points.length; k++) if (segDist(pt, d.points[k - 1], d.points[k]) <= r + tol) { hit = true; break; }
-        if (!hit) continue;
-        const attrs = d.attrs || {};
-        const p0 = d.points[0], p1 = d.points.at(-1);
+      const d = topHit(ix.draws, pt, tol, d => {
+        for (let k = 1; k < d.points.length; k++) if (segDist(pt, d.points[k - 1], d.points[k]) <= (d.width || 0) / 2 + tol) return true;
+        return false;
+      });
+      if (d) {
+        const attrs = d.attrs || {}, p0 = d.points[0], p1 = d.points.at(-1);
         let len = 0;
         for (let k = 1; k < d.points.length; k++) len += Math.hypot(d.points[k][0] - d.points[k - 1][0], d.points[k][1] - d.points[k - 1][1]);
-        const xs = d.points.map(p => p[0]), ys = d.points.map(p => p[1]);
         return {
-          kind: d.arc ? "Arc draw" : "Draw", layer: entry.name || entry.layer,
+          kind: d.arc ? "Arc draw" : "Draw", layer,
           x: (p0[0] + p1[0]) / 2, y: (p0[1] + p1[1]) / 2, width: d.width, length: len,
           polarity: d.dark === false ? "Clear (LPC)" : "Dark (LPD)",
           aperture: formatAperture(d.ap), aperFunction: d.ap?.fn || null,
           net: attrs[".N"] || null, component: attrs[".C"] || null, pin: attrs[".P"] || null,
-          attrs, box: [Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + r, Math.max(...ys) + r]
+          attrs, box: drawBox(d)
         };
       }
-      const shapes = entry.shapes || parsed.shapes || [];
-      for (let i = shapes.length - 1; i >= 0; i--) {
-        const s = shapes[i];
-        if (!hitShape(s, pt, tol)) continue;
-        const attrs = s.attrs || {}, b = shapeBox(s);
-        const ap = s.apCode ? parsed.apertures?.get?.(s.apCode) : null;
-        return {
-          kind: s.k === "poly" ? "Region" : s.k === "circle" ? "Circle" : "Segment",
-          layer: entry.name || entry.layer, x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2,
-          polarity: s.dark ? "Dark (LPD)" : "Clear (LPC)",
-          aperture: formatAperture(ap), aperFunction: ap?.fn || null,
-          net: attrs[".N"] || null, component: attrs[".C"] || null, pin: attrs[".P"] || null,
-          attrs, box: b, shapes: [s]
-        };
-      }
-      return null;
+      const s = topHit(ix.shapes, pt, tol, s => hitShape(s, pt, tol));
+      if (!s) return null;
+      const attrs = s.attrs || {}, b = shapeBox(s);
+      const ap = s.apCode ? parsed.apertures?.get?.(s.apCode) : null;
+      return {
+        kind: s.k === "poly" ? "Region" : s.k === "circle" ? "Circle" : "Segment",
+        layer, x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2,
+        polarity: s.dark ? "Dark (LPD)" : "Clear (LPC)",
+        aperture: formatAperture(ap), aperFunction: ap?.fn || null,
+        net: attrs[".N"] || null, component: attrs[".C"] || null, pin: attrs[".P"] || null,
+        attrs, box: b, shapes: [s]
+      };
     }
 
     function isGerberText(text) {
@@ -1356,6 +1484,11 @@
           offCtx.moveTo(sh.x1, sh.y1);
           offCtx.lineTo(sh.x2, sh.y2);
           offCtx.stroke();
+        } else if (sh.k === "arc") {
+          offCtx.lineWidth = Math.max(2 * sh.r, 2 * minR);
+          offCtx.beginPath();
+          offCtx.arc(sh.cx, sh.cy, sh.R, sh.a0, sh.a0 + sh.da, sh.da < 0);
+          offCtx.stroke();
         } else if (sh.rings?.length) {
           offCtx.beginPath();
           for (const ring of sh.rings) {
@@ -1463,7 +1596,7 @@
       rasterize, gridFor, compareImages, compareLayer, compareFlashes, compareDrills, compareOutlines,
       holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isExcellonText, isGerberText,
       CAM_ACCEPT, CAM_EXT_RE, CAM_DOC_IGNORE_RE,
-      paintLayerBuffer, createCamView, camViewportFor,
+      paintLayerBuffer, flatShapes, createCamView, camViewportFor,
       count, evalExpr, bboxOf, shapeBox, MM_PER_IN, _runWorkerTask: runWorkerTask
     });
   }
