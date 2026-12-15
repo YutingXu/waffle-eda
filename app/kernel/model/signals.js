@@ -458,7 +458,7 @@ globalThis.WaffleSignals = (() => {
         owner.set(n, L); L.nets.push(n); L.depth.set(n, 0); queue.push([n, L, 0]);
       }
     });
-    const reported = new Set(), defOf = id => { const d = I.parts.get(id)?.def; return d == null ? null : defs?.get ? defs.get(d) : defs?.[d]; };
+    const reported = new Set(), defOf = id => { const part = I.parts.get(id); return part?.def == null ? null : globalThis.Waffle.placedDefinition(defs, part); };
     for (let q = 0; q < queue.length; q++) {
       const [net, L, d] = queue[q], s = L.sig;
       if (s.decl.span === false || d >= MAX_DEPTH || supply(net)) continue;

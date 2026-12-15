@@ -910,7 +910,7 @@ globalThis.WafflePDN = (() => {
         let pairs = [];
         const sigDisabled = sigStore?.series && Object.prototype.hasOwnProperty.call(sigStore.series, i.id) && sigStore.series[i.id] === false;
         if (globalThis.WaffleSignals?.series) {
-          try { pairs = globalThis.WaffleSignals.series(i, def, sigStore) || []; } catch { pairs = []; }
+          try { pairs = globalThis.WaffleSignals.series(i, Waffle.placedDefinition({[i.def]: def}, i), sigStore) || []; } catch { pairs = []; }
         }
         if (!pairs.length && !sigDisabled && (!globalThis.WaffleSignals?.series || ex || kind === "F")) {
           const pinEntries = Object.entries(i.pinNets).filter(([, n]) => !!n);

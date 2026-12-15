@@ -3997,7 +3997,7 @@ globalThis.WaffleRouter = (() => {
         for (const [id, pts] of trackFrom) { const it = byId.get(id); if (it) put(it, "points", pts.map(p => [p[0], p[1]])); }
         for (const c of conns) {
           const part = c.pad && byId.get(c.pad.part);
-          const def = part && defs2.get(part.def), fp = def && (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def.footprint);
+          const fp = part && Waffle.placedFootprint(defs2, part);
           const pad = fp?.pads?.find(p => String(p.number) === String(c.pad.number));
           if (!pad) continue;
           const layer = globalThis.WafflePCBAppearance?.padLayer ? WafflePCBAppearance.padLayer(part, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"));

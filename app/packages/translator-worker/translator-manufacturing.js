@@ -57,7 +57,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (member) {
         let suffix = members.get(member);
         if (!suffix) {
-          const footprint = Waffle.placedFootprint(defs, owner);
+          const footprint = Waffle.placedFootprint(defs, owner, doc);
           for (const [name, list] of [["pad", footprint?.pads], ["graphic", footprint?.shapes]])
             (list || []).forEach((m, i) => members.set(m, name + "/" + (i + 1)));
           suffix = members.get(member);

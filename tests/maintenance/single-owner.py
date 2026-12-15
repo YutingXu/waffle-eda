@@ -825,10 +825,15 @@ def finds(row, path, raw):
 # def.footprint for a placed part draws, exports or checks the default under a part that names another
 # footprint; Waffle.resolveFootprint on the stored definition skips the legacy-mirror correction.
 PLACED_ROOTS = ("app", "mcp")
-PLACED_INLINE = re.compile(r"\(\s*(?:[\w.]+\s*,\s*)?[\w.]+\.def\s*\)\s*\??\.\s*footprint\b(?!s|Name)|"
-                           r"\bresolveFootprint\s*(?:\?\.)?\(\s*[\w.?]*get\s*(?:\?\.)?\(\s*\w+\.def\s*\)")
-PLACED_ASSIGN = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*=\s*[\w.]*?(?:\?\.)?get\s*(?:\?\.)?\(\s*\w+\.def\s*\)|"
+# A stored definition looked up by a placed part: get(x.def), defOf(defs, x.def), libDef(env, x.def), defs[x.def].
+PLACED_LOOKUP = r"(?:(?:\w|\.|\?\.)*\s*\(\s*(?:[\w.]+\s*,\s*)?\w+\.def\s*\)|[\w.]+\s*(?:\?\.)?\[\s*\w+\.def\s*\])"
+PLACED_INLINE = re.compile(r"(?:\(\s*(?:[\w.]+\s*,\s*)?[\w.]+\.def\s*\)|\[\s*\w+\.def\s*\])\s*\??\.\s*footprint\b(?!s|Name)|"
+                           r"\bresolveFootprint\s*(?:\?\.)?\(\s*" + PLACED_LOOKUP)
+PLACED_ASSIGN = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*=\s*" + PLACED_LOOKUP + r"|"
                            r"\b(\w+)\s*=\s*[\w.]*?(?:defs|D|defMap|lib|library|index)\w*\s*(?:\?\.)?\.get\s*(?:\?\.)?\(\s*\w+\.def\s*\)")
+# A second owner: a helper outside the kernel that returns resolveFootprint of its own parameters.
+PLACED_WRAPPER = re.compile(r"\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*=>[^;\n]*?\bresolveFootprint\s*\(\s*\1\s*,\s*\2\s*\)|"
+                            r"\bfunction\s+\w+\s*\(\s*(\w+)\s*,\s*(\w+)[^)]*\)\s*\{\s*return\b[^;\n]*?\bresolveFootprint\s*\(\s*\3\s*,\s*\4\s*\)")
 PLACED_WINDOW = 30
 # A line that asks the owner may fall back to the default where the owner is not loaded.
 PLACED_OWNER = re.compile(r"\bplacedFootprint\s*\(")
@@ -843,6 +848,7 @@ PLACED_DEFINITION_READS = {
     "app/packages/import-export-kicad/kicad-export.js": ("resolved===def?.footprint",),  # is the placed footprint the definition's default?
     "app/packages/import-export-altium/altium-export.js": (  # does the part select the definition's default?
         "Atr.resolveFootprint(def, i) === def?.footprint", "Atr.resolveFootprint(def, item) === def.footprint"),
+    "app/packages/import-export-kicad/library-import-kicad.js": ("chosen?.def?.footprint?.name",),  # a library match, not a placed part
     "app/packages/translator-worker/source-copy.js": ("observed?.footprint", "!baseDef?.footprint||!afterDef?.footprint"),  # definition round trip
 }
 
@@ -868,6 +874,10 @@ def placed_footprint_findings(path, source):
                 if read.search(lines[k][match.end():] if k == n else lines[k]):
                     hits.add(k)
                     break
+    if path != "app/kernel/model/model.js":
+        for n, line in enumerate(lines):
+            if PLACED_WRAPPER.search(line):
+                hits.add(n)
     for n in sorted(hits):
         if not PLACED_OWNER.search(lines[n]) and not any(snippet in lines[n] for snippet in allowed):
             yield offsets[n], "placed part reads def.footprint; ask Waffle.placedFootprint(defs, part, doc)"
@@ -1049,7 +1059,11 @@ def controls():
              "const fp = A.resolveFootprint(def, i); const names = def.footprintName;")
     for leak in ("const fp = defs.get(it.def)?.footprint;", "for (const p of defOf(defs, i.def)?.footprint?.pads || []) add(p);",
                  "const def = defs.get(i.def), fp = def?.footprint;", "const d = defs?.get?.(p.def);\nif (!d) continue;\nconst pads = d.footprint.pads;",
-                 "const fp = Waffle.resolveFootprint(defs.get(i.def), i);", "const d = defs.get(p.def);\nconst fp = A.resolveFootprint(d, p);"):
+                 "const fp = Waffle.resolveFootprint(defs.get(i.def), i);", "const d = defs.get(p.def);\nconst fp = A.resolveFootprint(d, p);",
+                 "const d = defOf(it.def);\nconst pads = d.footprint.pads;", "const pads = defs[it.def]?.footprint?.pads;",
+                 "const pads = A.resolveFootprint(libDef(env, i.def), i)?.pads;",
+                 "const partFp = (def, item) => Waffle.resolveFootprint(def, item);",
+                 "function fpOf(def, part) { return A().resolveFootprint(def, part) || def.footprint; }"):
         if list(placed_footprint_findings(placed, owned)) or not list(placed_footprint_findings(placed, owned + "\n" + leak)):
             raise SystemExit("single-owner placed footprint control failed: " + leak)
     stackup = "app/packages/pcb-stackup/stackup.js"

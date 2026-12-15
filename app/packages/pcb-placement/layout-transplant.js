@@ -1304,8 +1304,8 @@ globalThis.WaffleLayoutTransplant = (() => {
   }
 
   function compareFootprints(srcDef, targetDef, srcPart = null, targetPart = null) {
-    const resolveFp = (def, part) => (A().resolveFootprint ? A().resolveFootprint(def, part) : def?.footprint) || def?.footprint;
-    const cleanPads = (def, part) => (resolveFp(def, part)?.pads || []).filter(p => !p.thermalVia);
+    // Either definition may come from a block outside the library: ask the owner with that one definition.
+    const cleanPads = (def, part) => (A().placedFootprint({[def?.id]: def}, {...part, def: def?.id})?.pads || []).filter(p => !p.thermalVia);
     const sp = cleanPads(srcDef, srcPart), tp = cleanPads(targetDef, targetPart);
     const sNums = new Set(sp.map(p => String(p.number ?? "")).filter(Boolean));
     const tNums = new Set(tp.map(p => String(p.number ?? "")).filter(Boolean));

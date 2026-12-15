@@ -289,6 +289,8 @@ interface WaffleModelAPI {
   resolveFootprint(def: Definition | undefined | null, item?: string | {footprintName?: unknown} | null): FootprintDef | null;
   /** The footprint a placed part uses (resolveFootprint), a legacy-saved mirror definition's pads read corrected. */
   placedFootprint(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): FootprintDef | null;
+  /** The definition with the placed footprint (placedFootprint) in it, for helpers that take a whole definition. */
+  placedDefinition(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): Definition | undefined;
   /** The definition a mirror definition was derived from, when its stored geometry is still that derivation. */
   retainedMirrorSource(def: Definition | undefined | null): string | null;
   /** The symbol, or on a board the footprint `item` resolves to (resolveFootprint). */

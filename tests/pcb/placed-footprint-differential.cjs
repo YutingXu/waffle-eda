@@ -15,7 +15,8 @@ for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board
   "zip", "vectorize", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "viastack",
   "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "variants", "zipjs-deflate", "odb-eda", "erc", "export-easyeda-pro",
   "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr",
-  "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad", "arrange"]) require(af(f + ".js"));
+  "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad", "arrange",
+  "router", "bus-route", "route-suggest", "dfa", "design-query-geometry", "diagnostics", "drc-pours"]) require(af(f + ".js"));
 
 const FIX = path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander");
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
@@ -102,6 +103,47 @@ const probes = {
     for (const i of parts) { i.x += 500; i.locked = false; }
     return round(WaffleArrange.plan(pcb, defs, {ids: parts.map(i => i.id), region: "board"}).moves);
   },
+  // A GND pour on both outer layers over the board: its copper clears the placed pads, and the pour check
+  // measures against them.
+  "pours": ({pcb, defs}) => {
+    const b = Waffle.bounds(pcb.outline?.length ? pcb.outline : pcb.items.filter(i => Number.isFinite(i.x)).map(i => [i.x, i.y]));
+    const ring = [[b[0] - 1, b[1] - 1], [b[2] + 1, b[1] - 1], [b[2] + 1, b[3] + 1], [b[0] - 1, b[3] + 1]];
+    pcb.items = pcb.items.filter(i => i.kind !== "polygon");
+    for (const layer of ["Top", "Bottom"]) pcb.items.push({...WafflePolygonPour.make(ring, {net: "GND", layer, pourIndex: 0, removeDeadCopper: false}), id: "probe-pour-" + layer});
+    const rules = {...WaffleRules.defaults(), defaults: {...WaffleRules.defaults().defaults, clearance: .2}};
+    pcb.rules = rules;
+    const r = WafflePolygonPour.repourAll(pcb, defs, {reuse: false});
+    pcb.pcbDrawing = {...(pcb.pcbDrawing || {}), pours: r.regions};
+    return {regions: round(r.regions), violations: WaffleDRCPours.verify(pcb, defs, rules).violations.map(v => [v.title, +(+v.actual).toFixed(4)])};
+  },
+  // Re-routing a bus starts from each member's pad as it is now, on the part's placed footprint.
+  "bus reroute": ({p, pcb, defs}) => {
+    const part = pcb.items.find(i => i.kind === "part" && i.ref === "D1") || pcb.items.find(i => i.kind === "part" && Object.values(i.pinNets || {}).filter(Boolean).length >= 2);
+    if (!part) return null;
+    const pins = Object.entries(part.pinNets).filter(([, n]) => n).slice(0, 2);
+    const rec = {members: pins.map(([pad, net]) => ({net, part: part.id, pad, at: [0, 0]})), ids: [], nets: pins.map(([, n]) => n), layer: part.layer || "Top",
+      clicks: [{kind: "click", at: [part.x, part.y - 4]}]};
+    const {ms, ...r} = WaffleBusRoute.reroutePlan(pcb, defs, rec, {project: p}).r;
+    return round({...r, plan: {...r.plan, add: r.plan.add.map(({id, ...i}) => i)}});
+  },
+  // Design query distances between parts measure their placed footprints. Without body or courtyard artwork
+  // (dropped here from the non-mirror definitions) a part's extent is its pad bounds.
+  "design query distances": ({pcb, defs}) => {
+    const bare = f => f && {...f, shapes: (f.shapes || []).filter(s => !s.style && !/^Mechanical 1[35]$/.test(s.layer || ""))};
+    const view = new Map([...defs].map(([id, d]) => [id, d.mirrorOf ? d : {...d, footprint: bare(d.footprint), ...(d.footprints ? {footprints: d.footprints.map(bare)} : {})}]));
+    const g = WaffleDesignQueryGeometry.create({doc: pcb, defs: view}), parts = pcb.items.filter(i => i.kind === "part");
+    return round(parts.slice(1, 12).map((q, n) => g.distanceMm({id: parts[n].id}, {id: q.id})));
+  },
+  // The route suggestion's board window takes each part by the reach of its placed footprint.
+  "route suggest window": ({p, pcb, defs}) => {
+    globalThis.WaffleNavHost = {doc: () => pcb, defs: () => defs, project: () => p};
+    try {
+      const b = Waffle.bounds(pcb.items.filter(i => i.kind === "part").map(i => [i.x, i.y])), out = [];
+      for (let x = b[0]; x <= b[2]; x += 3) for (let y = b[1]; y <= b[3]; y += 3)
+        out.push(WaffleRouteSuggest._build({from: [x, y], to: [x, y], net: "GND"}).items.filter(i => i.kind === "part").map(i => i.ref).sort().join(","));
+      return out;
+    } finally { delete globalThis.WaffleNavHost; }
+  },
 };
 
 const results = [];
@@ -133,6 +175,24 @@ function legacyVariant(kind) {
   const {pcb, defs} = legacyVariant("legacy"), part = pcb.items.find(i => i.kind === "part");
   assert.notDeepEqual(Waffle.placedFootprint(defs, part, pcb), defs.get(part.def).footprint, "the fixture's legacy mirror needs the correction");
 }
+// Without an undo store (as in a worker), the correction is read once per definition and inner-layer count:
+// the same inputs give the same object, with or without the board.
+{
+  assert.equal(globalThis.WaffleUndoStore, undefined, "this test runs without an undo store");
+  const {pcb, defs} = legacyVariant("legacy"), part = pcb.items.find(i => i.kind === "part");
+  const mirror = Waffle.pcbMirror, derive = mirror.footprint;
+  let derived = 0;
+  mirror.footprint = (...a) => (derived++, derive(...a));
+  try {
+    const first = Waffle.placedFootprint(defs, part, pcb), loose = Waffle.placedFootprint(defs, part);
+    for (let n = 0; n < 50; n++) {
+      assert.equal(Waffle.placedFootprint(defs, part, pcb), first, "one object for the part on its board");
+      assert.equal(Waffle.placedFootprint(defs, part), loose, "one object for the part without its board");
+      assert.equal(Waffle.placedDefinition(defs, part, pcb).footprint, first, "the placed definition carries the same footprint");
+    }
+    assert.ok(derived <= 2, "100 reads derive the mirror at most once per inner-layer count (" + derived + ")");
+  } finally { mirror.footprint = derive; }
+}
 const legacy = [];
 for (const [name, probe] of Object.entries(probes)) {
   let out;
@@ -141,9 +201,9 @@ for (const [name, probe] of Object.entries(probes)) {
   assert.equal(out.legacy, out.baked, name + ": a legacy mirror reads as its corrected footprint");
   legacy.push([name, out.stored !== out.baked]);
 }
-// The fixture's correction is a pad polygon: the outputs that write pad shapes see it. On main's code the KiCad
-// board, Altium board and both EasyEDA writers read the stored pads.
+// The fixture's correction is a pad polygon: the outputs that write pad shapes, and the pour that clears them,
+// see it. On main's code the KiCad board, Altium board, both EasyEDA writers and the pours read the stored pads.
 assert.deepEqual(legacy.filter(([, power]) => power !== true && power !== false), [], "every probe runs on the legacy mirror");
 assert.deepEqual(legacy.filter(([, power]) => power === true).map(([name]) => name),
-  ["fabrication outputs", "ODB++", "IPC-2581", "KiCad board", "Altium board", "EasyEDA Pro", "EasyEDA Standard"], "the outputs that write pad shapes see the correction");
+  ["fabrication outputs", "ODB++", "IPC-2581", "KiCad board", "Altium board", "EasyEDA Pro", "EasyEDA Standard", "pours"], "the outputs that write or clear pad shapes see the correction");
 console.log("legacy mirror: " + legacy.length + " outputs and tools read the corrected footprint");

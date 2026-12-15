@@ -54,12 +54,12 @@ globalThis.WaffleECO = (() => {
       onPad(number,bp?oldNets[0]:"",net);
     }
   }
-  function forEachBoardNet(items,defOf,onPad,onCopper){
+  function forEachBoardNet(items,defs,onPad,onCopper){
     for(const i of items){
       if(i.kind==="part"){
         const seen=new Set();
         for(const [k,v] of Object.entries(i.pinNets||{})){if(v)onPad(v,i,k);seen.add(k);}
-        for(const p of A.resolveFootprint(defOf(i.def),i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){onPad(p.net,i,k);seen.add(k);}}
+        for(const p of A.placedFootprint(defs,i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){onPad(p.net,i,k);seen.add(k);}}
       }else if(typeof i.net==="string"&&i.net)onCopper(i.net,i);
     }
   }
@@ -587,7 +587,7 @@ globalThis.WaffleECO = (() => {
     const clusters=opts.layout===false?[]:placeNew(cx,fresh);
     // Nets named on the board: which pads and how much copper carry each.
     const boardNets=new Map(),entry=n=>{let e=boardNets.get(n);if(!e)boardNets.set(n,e={pads:[],copper:0});return e;};
-    forEachBoardNet(board.items,id=>defs.get(id),(n,i,k)=>entry(n).pads.push(i.id+"/"+k),n=>{entry(n).copper++;});
+    forEachBoardNet(board.items,defs,(n,i,k)=>entry(n).pads.push(i.id+"/"+k),n=>{entry(n).copper++;});
     // Pads whose schematic pin was compared. Only nets whose every pad was compared may be
     // renamed or removed: anything else would change footprints the ECO never looked at.
     const compared=new Set(),byBefore=new Map(),pinCount=new Map();
@@ -986,14 +986,16 @@ globalThis.WaffleECO = (() => {
     return [...new Set(out)];
   }
   function libDef(env,id){return env.lib.get(id)||env.project.library.find(d=>d.id===id);}
+  // The ECO's definitions as the owner reads them (Waffle.placedFootprint).
+  function envDefs(env){return env.defs||={get:id=>libDef(env,id)};}
   function flush(env){if(env.removed.size){env.board.items=env.board.items.filter(i=>!env.removed.has(i.id));env.removed.clear();}}
-  const padNetOf=(env,part,pin)=>own(part.pinNets,pin)?part.pinNets[pin]:((A.resolveFootprint(libDef(env,part.def),part)?.pads||[]).find(p=>String(p.number)===pin)?.net||"");
+  const padNetOf=(env,part,pin)=>own(part.pinNets,pin)?part.pinNets[pin]:((A.placedFootprint(envDefs(env),part)?.pads||[]).find(p=>String(p.number)===pin)?.net||"");
   // net -> [{item}] for copper and [{item,pin}] for pads, built once; entries are re-checked on use.
   function netIndex(env){
     if(env.index)return env.index;
     flush(env);
     const idx=new Map(),put=(n,e)=>{let l=idx.get(n);if(!l)idx.set(n,l=[]);l.push(e);};
-    forEachBoardNet(env.board.items,id=>libDef(env,id),(n,i,k)=>put(n,{item:i,pin:k}),(n,i)=>put(n,{item:i}));
+    forEachBoardNet(env.board.items,envDefs(env),(n,i,k)=>put(n,{item:i,pin:k}),(n,i)=>put(n,{item:i}));
     return env.index=idx;
   }
   function moveNet(env,from,to,pads){
@@ -1052,7 +1054,7 @@ globalThis.WaffleECO = (() => {
       expect(bp.def===c.beforeDef);
       if(c.beforeFootprintName!==undefined)expect((bp.footprintName??null)===c.beforeFootprintName);
       expect(!bp.locked,"The footprint is locked.");
-      const targetFp=A.resolveFootprint(d,c.footprintName?{footprintName:c.footprintName}:null);
+      const targetFp=A.placedFootprint(envDefs(env),{def:c.def,footprintName:c.footprintName});
       expect(targetFp,"Footprint "+c.after+" is not in the library.");
       let note="";
       // A bottom-side part takes the mirrored definition of the new footprint (pcb-edit.js).
@@ -1063,7 +1065,7 @@ globalThis.WaffleECO = (() => {
       }
       bp.def=d.id;
       if(c.footprintName)bp.footprintName=c.footprintName;else delete bp.footprintName;
-      const resolved=A.resolveFootprint(d,bp);
+      const resolved=A.placedFootprint(envDefs(env),bp);
       const keep=new Set((resolved?.pads||[]).map(p=>String(p.number)));
       if(bp.pinNets)bp.pinNets=Object.fromEntries(Object.entries(bp.pinNets).filter(([k])=>keep.has(k)));
       return note;
@@ -1081,7 +1083,7 @@ globalThis.WaffleECO = (() => {
     },
     addComponent(env,c){
       expect(!env.parts.has(c.partId),"This component was already added.");
-      const d=libDef(env,c.def);expect(A.resolveFootprint(d,c.footprintName?{footprintName:c.footprintName}:null),"Footprint "+c.after+" is not in the library.");
+      const d=libDef(env,c.def);expect(A.placedFootprint(envDefs(env),{def:c.def,footprintName:c.footprintName}),"Footprint "+c.after+" is not in the library.");
       const gates=schParts(env,c.sourceIds),item=/** @type {Record<string, any>} */ ({id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:{},...(c.footprintName?{footprintName:c.footprintName}:{})});
       if(c.channel)item.channel=c.channel;
       if(c.channelGroup)item.channelGroup=c.channelGroup;
@@ -1102,7 +1104,7 @@ globalThis.WaffleECO = (() => {
       return n+" object"+(n===1?"":"s")+" renamed";
     },
     padNet(env,c){
-      const bp=boardPart(env,c.targetId),pads=(A.resolveFootprint(libDef(env,bp.def),bp)?.pads||[]).filter(p=>String(p.number)===c.pin);
+      const bp=boardPart(env,c.targetId),pads=(A.placedFootprint(envDefs(env),bp)?.pads||[]).filter(p=>String(p.number)===c.pin);
       expect(pads.length,"Pad "+c.pin+" is not on the footprint.");
       expect(padNetOf(env,bp,c.pin)===c.before);
       bp.pinNets={...bp.pinNets,[c.pin]:c.after};

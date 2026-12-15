@@ -87,7 +87,8 @@ globalThis.WaffleNetTies = (() => {
   const starter = () => make();
 
   // ---------------------------------------------------------------- board parts
-  const defOf = (defs, item) => defs?.get?.(item?.def);
+  // A board part's definition with the footprint it is placed with (Waffle.placedDefinition).
+  const defOf = (defs, item) => globalThis.Waffle.placedDefinition(defs, item);
   const isTiePart = (item, defs) => item?.kind === "part" && tieFootprint(defOf(defs, item));
   function partIds(doc, defs) {
     const out = new Set();

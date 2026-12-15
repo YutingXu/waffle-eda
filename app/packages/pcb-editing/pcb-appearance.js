@@ -425,18 +425,9 @@ globalThis.WafflePCBAppearance = (() => {
     if(parent && String(p.number??""))return true;
     return opts.netNames!==false && !!padNet(p,parent) && (!(g.drill>0) || !parent && p.kind==="via");
   }
-  // The definition a placed part draws: the same definition with Waffle.placedFootprint's footprint (its
-  // chosen alternate, or the default with a legacy mirror's correction). One object per footprint, so readers
-  // that key caches on the definition keep their entries.
-  const readDefs=new WeakMap();
+  // The definition a placed part draws (Waffle.placedDefinition).
   function readDefinition(defs,id,doc,item){
-    const def=defs?.get(id);
-    if(!def)return def;
-    const fp=Waffle.placedFootprint(defs,item?.def===id?item:{def:id,footprintName:item?.footprintName},doc);
-    if(!fp || fp===def.footprint)return def;
-    let hit=readDefs.get(fp);
-    if(hit?.def!==def)readDefs.set(fp,hit={def,value:{...def,footprint:fp}});
-    return hit.value;
+    return Waffle.placedDefinition(defs,item?.def===id?item:{def:id,footprintName:item?.footprintName},doc);
   }
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
