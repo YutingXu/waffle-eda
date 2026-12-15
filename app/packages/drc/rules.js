@@ -1994,7 +1994,8 @@ globalThis.WaffleRules = (() => {
     const size=Math.max(sample[Math.floor(sample.length*.75)]||0,reach,.05),OFF=1048576,SPAN=2097152;
     // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order. Two
     // sides or owners go to it only when it takes them (pairSides): an engine built before them
-    // would return every pair. Its pairs are checked against both before any is visited.
+    // would return every pair. Its pairs are checked against both before any is visited (linear in
+    // the pairs), which also guards a hand-edited or partly rebuilt engine whose flag and module disagree.
     const E=globalThis.WaffleEngine;
     if(n>=512&&E?.gridPairs&&(!two&&!owner||E.pairSides===true)){
       const boxes=new Float64Array(4*n);
