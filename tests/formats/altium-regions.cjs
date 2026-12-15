@@ -398,6 +398,9 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     assert.deepEqual(q.points,WafflePCB.outline({...rec(),VX3:undefined,VY3:undefined,KIND3:undefined},false,true).points,"left out: "+JSON.stringify(bad));
     assert.deepEqual([...counts],[["Unreadable polygon vertices left out of their pour",1]]);
   }
+  // A vertex left out before an arc keeps the arc on the vertex that owns it.
+  const before=WafflePCB.polygon({...rec(),VY0:"tall"},{toLayer:()=>"Top",report});
+  assert.deepEqual(before.regionShape.contour.filter(g=>g.kind==="arc").map(g=>[g.c,g.r]),[[[25.4,-12.7],12.7]]);
   // An unreadable arc centre leaves the straight edge to the next vertex.
   const chord=WafflePCB.polygon({...rec(),CX1:"far"},{toLayer:()=>"Top"});
   assert.deepEqual([chord.points.length,chord.regionShape],[4,undefined]);
