@@ -135,7 +135,7 @@ function run(extra, steps, seed, label) {
     check(name + " (step " + k + ")");
   }
   console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper, " + firsts + " kept first objects checked, " + damaged + " changes of objects no one resolved");
-  assert.ok(firsts > 10, label + ": the first objects of the layers of their own were kept and checked");
+  assert.ok(firsts > steps / 30, label + ": the first objects of the layers of their own were kept and checked (" + firsts + ")");
   assert.ok(damaged > steps / 4, label + ": the changes of objects no one had resolved were checked (" + damaged + ")");
   // What the rows keep: the live objects, read through copies; tracks read once keep only an extent.
   const kept = G.keptRows(project, doc);
