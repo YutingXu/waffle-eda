@@ -514,13 +514,9 @@ globalThis.WaffleIDX = (() => {
   const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 1024);
   // Points along the arc a -> m -> b (Y up), ending at b; a straight line when the three are collinear.
   function arcPoints(a, m, b) {
-    const cc = G.WaffleImportFormats.geom.circle3(a, m, b);
-    if (!cc) return [a, b];
-    const ang = p => Math.atan2(p[1] - cc.c[1], p[0] - cc.c[0]);
-    const a0 = ang(a), am = ang(m), a1 = ang(b), ccw = ((am - a0 + 4 * Math.PI) % (2 * Math.PI)) < ((a1 - a0 + 4 * Math.PI) % (2 * Math.PI));
-    let sw = ccw ? (a1 - a0 + 4 * Math.PI) % (2 * Math.PI) : -((a0 - a1 + 4 * Math.PI) % (2 * Math.PI));
-    if (Math.abs(sw) < 1e-9) sw = ccw ? 2 * Math.PI : -2 * Math.PI;
-    const degrees = 180 / Math.PI, out = M().projectArc(cc.c, cc.r, a0 * degrees, sw * degrees, 2, 1024);
+    const k = G.WaffleImportFormats.geom.through3(a, m, b);
+    if (!k) return [a, b];
+    const out = M().projectArc(k.c, k.r, k.start, k.sweep, 2, 1024);
     out[0] = a; out[out.length - 1] = b;
     return out;
   }
