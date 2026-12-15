@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
+  "wire-edit", "eco", "pcb-edit", "sch-author"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -23,6 +24,31 @@ const A = Waffle, H = WaffleCommandsHeadless;
   }
   assert.deepEqual(H.run(project, "add_items", {document_id: pcb.id, items: [first]}).added, ["added"]);
   assert.deepEqual(pcb.items.map(item => item.id), ["existing", "added"]);
+}
+
+// add_items builds schematic objects through WaffleSchObjects.make: the smallest item of every
+// schematic kind is accepted, a power port is the one add_power_port places, and a refused batch
+// names the item, its kind and the field, and adds nothing.
+{
+  const project = A.project("Schematic items"), sch = project.documents.find(doc => doc.kind === "schematic");
+  const smallest = [{kind: "power", x: 10, y: 10, text: "+3V3"}, {kind: "port", x: 0, y: 0, text: "SDA"}, {kind: "offsheet", x: 0, y: 5, text: "N"},
+    {kind: "sheetsymbol", x: 40, y: 40}, {kind: "bus", points: [[0, 0], [10, 0]]}, {kind: "busentry", x: 5, y: 0}, {kind: "noerc", x: 1, y: 1},
+    {kind: "directive", x: 3, y: 3, directiveKind: "netClass", netClass: "PWR"}, {kind: "compilemask", x: 0, y: 0, w: 10, h: 10},
+    {kind: "blanket", x: 0, y: 0, w: 10, h: 10}, {kind: "textframe", x: 0, y: 0, w: 10, h: 10, text: "Note"},
+    {kind: "signalharness", points: [[0, 0], [10, 0]]}, {kind: "harnessconnector", x: 0, y: 0, w: 10, h: 10}];
+  for (const item of smallest) assert.doesNotThrow(() => H.run(project, "add_items", {document_id: sch.id, items: [item]}), item.kind);
+  const fields = ({id, ...rest}) => rest, byId = id => sch.items.find(item => item.id === id);
+  for (const net of ["GND", "AGND", "EARTH", "+3V3", "-12V", "USB_DP"]) {
+    const placed = WaffleSchAuthor.addPowerPort(project, {sheet: sch.id, net, x: 25.4, y: 25.4});
+    const added = H.run(project, "add_items", {document_id: sch.id, items: [{kind: "power", x: 25.4, y: 25.4, text: net}]}).added[0];
+    assert.deepEqual(fields(byId(added)), fields(byId(placed.id)), net + ": add_items and add_power_port place the same port");
+  }
+  const before = sch.items.slice();
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{kind: "noerc", x: 0, y: 0}, {kind: "port", x: 0, y: 0, text: "A", io: "in"}]}),
+    {message: "item[1] (port): io \"in\" is not valid; it is one of unspecified, input, output, bidirectional. Nothing was added."});
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{kind: "power", x: 0, y: 0, text: "GND", style: "triangle"}]}),
+    {message: "item[0] (power): style \"triangle\" is not valid; it is one of circle, arrow, bar, wave, gnd, signal, earth. Nothing was added."});
+  assert.deepEqual(sch.items, before, "a refused batch adds nothing");
 }
 
 // add_items makes an internal plane pour with its pullback on a Plane-type inner layer, numbered for
@@ -82,6 +108,30 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(H.run(project, "hdi_setup", {...args, rules: false}).build_up, "2+2+2");
   assert.equal(H.run(project, "hdi_setup", {...args, build_up: "none"}).build_up, null);
   assert.equal(pcb.hdi, undefined);
+}
+
+// A junction read back from a sheet carries its automatic mark, and add_items takes it as read. An added
+// junction then follows the rule for a moved or pasted one: on a bare crossing it joins, as a manual junction
+// that later edits keep; where it joins nothing new it is removed. Any mark but true is refused, by name.
+{
+  const project = A.project("Junction round trip"), sch = project.documents.find(doc => doc.kind === "schematic");
+  const H1 = {id: "H", kind: "wire", points: [[20.32, 0], [30.48, 0]]}, V = {id: "V", kind: "wire", points: [[25.4, -5.08], [25.4, 5.08]]};
+  sch.items.push({id: "bar", kind: "wire", points: [[0, 0], [10.16, 0]]}, {id: "stem", kind: "wire", points: [[5.08, 0], [5.08, 5.08]]}, H1, V);
+  WaffleWireEdit.finish(sch, new Map(), sch.items.slice(0, 2), {});
+  const read = JSON.parse(JSON.stringify(sch.items.find(i => i.kind === "junction")));
+  assert.equal(read.auto, true);
+  const add = item => H.run(project, "add_items", {document_id: sch.id, items: [{...read, id: undefined, ...item}]}).added;
+  const joined = () => { const n = A.connectivity(sch, new Map()).wireGroup; return n.get("H") === n.get("V"); };
+  assert.deepEqual([add({x: 2.54}), sch.items.filter(i => i.kind === "junction").length], [[], 1], "on a wire's interior it joins nothing and goes");
+  assert.equal(joined(), false);
+  const [id] = add({x: 25.4}), dot = sch.items.find(i => i.id === id);
+  assert.deepEqual([dot.x, dot.y, dot.auto, joined()], [25.4, 0, undefined, true], "on a bare crossing it joins, as a manual junction");
+  const before = WaffleWireEdit.wireSnapshot(sch, new Map(), [V]);
+  V.points = [[25.4, -5.08], [25.4, 7.62]];
+  WaffleWireEdit.finish(sch, new Map(), [V], {beforePolys: before});
+  assert.ok(sch.items.includes(dot) && joined(), "and a later edit of a crossing wire keeps it");
+  for (const auto of [false, "true", 1, null, "yes"])
+    assert.throws(() => add({auto}), /junction item\[0\]: auto is true .* or absent/, JSON.stringify(auto));
 }
 
 async function sheetSyncRegression() {
@@ -157,7 +207,7 @@ async function sheetSyncRegression() {
   assert.throws(() => run({action: "arrange", room_id: "Room_2"}), /no components/);
 }
 
-sheetSyncRegression().then(() => console.log("headless edits: ok")).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
+require("../support/async-suite.cjs")(async () => {
+  await sheetSyncRegression();
+  console.log("headless edits: ok");
 });

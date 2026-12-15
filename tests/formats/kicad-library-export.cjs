@@ -697,6 +697,13 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   const radiusForm = LI.readSymbols(`(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
    (arc (start 2 0) (end 0 2) (radius (at 0 0) (length 2) (angles 0 90)) (stroke (width 0.254)) (fill (type none))))))`, {file: "r.kicad_sym"}).symbols[0].def;
   assert.ok(C.arc(radiusForm.symbol.shapes.find(s => s.kind === "path")), "a radius-form arc is exact");
+  for (const [a0, a1] of [[0, 330], [10, 355], [-90, 269], [45, 44]]) {
+    const def = LI.readSymbols(`(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
+   (arc (start 0 0) (end 0 0) (radius (at 1 2) (length 3) (angles ${a0} ${a1})) (stroke (width 0.254)) (fill (type none))))))`, {file: "r.kicad_sym"}).symbols[0].def;
+    const g = C.arc(def.symbol.shapes.find(s => s.kind === "path"));
+    assert.ok(g && g.x === 1 && g.y === -2 && g.r === 3, "a radius-form arc from " + a0 + " to " + a1 + " is exact");
+    assert.ok(Math.abs(g.end - g.start - (((a1 - a0) % 360 + 360) % 360)) < 1e-9, "and keeps its sweep");
+  }
   assert.ok(sameArc(records(S.parse(LE.exportSymLib([radiusForm], {name: "r"}).content), "arc")[0], ["arc", ["start", "2", "0"], ["mid", "1.4142", "1.4142"], ["end", "0", "2"]]));
 
   const modText = `(footprint "ARCY" (version 20221018) (generator test) (layer "F.Cu")

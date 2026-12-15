@@ -167,10 +167,17 @@ globalThis.WaffleEagleImport = (() => {
     F().spend(pts.length);
     return pts.map(mapping);
   }
-  // A drawn wire: a curved one keeps the circular arc through its sampled ends and middle (model.js pathArc).
-  function drawnPath(a, mapping) {
-    const pts = wirePoints(a, mapping), arc = pts.length > 2 && G().arcFrom3(pts[0], pts[pts.length >> 1], pts.at(-1));
-    return arc ? {points: G().arc3(pts[0], pts[pts.length >> 1], pts.at(-1)), arc} : {points: pts};
+  // A drawn wire: a curved one keeps the circular arc through its ends and exact middle (model.js pathArc),
+  // placed by `mapping` and sampled once.
+  function drawnPath(a, mapping = p => flip(p[0], p[1])) {
+    const coords = wireCoordinates(a);
+    if (!coords) throw Error("Invalid Eagle wire coordinates.");
+    const [x1, y1, x2, y2] = coords, curve = num(a.curve), k = curve && G().chordCircle([x1, y1], [x2, y2], curve);
+    if (!k) return {points: [[x1, y1], [x2, y2]].map(mapping)};
+    const mid = (k.start + curve / 2) * Math.PI / 180;
+    const [p, m, q] = [[x1, y1], [k.c[0] + k.r * Math.cos(mid), k.c[1] + k.r * Math.sin(mid)], [x2, y2]].map(mapping);
+    const arc = G().arcFrom3(p, m, q);
+    return arc ? {points: G().arc3(p, m, q), arc} : {points: [p, q]};
   }
   // A copper wire as a track: a curved one keeps its circular arc (model.js, the Board Shape
   // convention: degrees counter-clockwise on screen, which are Eagle's own), with the polyline
@@ -178,13 +185,8 @@ globalThis.WaffleEagleImport = (() => {
   function trackPath(a) {
     const coords = wireCoordinates(a);
     if (!coords) throw Error("Invalid Eagle wire coordinates.");
-    const [x1, y1, x2, y2] = coords, curve = num(a.curve), chord = Math.hypot(x2 - x1, y2 - y1);
-    if (!curve || !(chord > 0) || Math.abs(curve) >= 360) return {points: wirePoints(a)};
-    const r = chord / 2 / Math.sin(Math.abs(curve) * Math.PI / 360), h = Math.sqrt(Math.max(0, r * r - chord * chord / 4)) * Math.sign(curve) * (Math.abs(curve) > 180 ? -1 : 1);
-    const c = [(x1 + x2) / 2 - (y2 - y1) / chord * h, (y1 + y2) / 2 + (x2 - x1) / chord * h];
-    if (!(r < 1e8) || c.some(v => !(Math.abs(v) < 1e8))) return {points: wirePoints(a)};
-    const start = Math.atan2(y1 - c[1], x1 - c[0]) * 180 / Math.PI;
-    const arc = {kind: /** @type {"arc"} */ ("arc"), c: [c[0], -c[1]], r, start, end: start + curve, ccw: curve > 0};
+    const [x1, y1, x2, y2] = coords, arc = G().arcFromChord([x1, -y1], [x2, -y2], num(a.curve));
+    if (!arc) return {points: wirePoints(a)};
     const points = A.arcProjection(arc);
     F().spend(points.length);
     points[0] = [x1, -y1 + 0]; points[points.length - 1] = [x2, -y2 + 0];

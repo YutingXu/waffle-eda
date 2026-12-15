@@ -24,7 +24,7 @@ function host() {
 const stopped=request=>request.then(()=>null,error=>error.name);
 const run=(h,controller)=>WaffleDesignWorker.run(h,"find-search",{}, {signal:controller?.signal});
 
-globalThis.__testDone=(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const abandoned=host(), first=new AbortController();
   const pending=stopped(run(abandoned,first));
   assert.deepEqual(messages.map(m=>m.type),["begin"]);
@@ -171,4 +171,4 @@ globalThis.__testDone=(async()=>{
     assert.equal(runs[0].coalesce, true);
   }
   console.log("PASS design worker discards unused cold streams and shares its seed with a newer live requester");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

@@ -207,4 +207,7 @@ async function settlesWithoutAnEdit() {
   } finally { scheduler.reset(); U.reset(); }
 }
 
-settlesWithoutAnEdit().then(() => console.log(passed + " drc-repour tests passed"), e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(async () => {
+  await settlesWithoutAnEdit();
+  console.log(passed + " drc-repour tests passed");
+});

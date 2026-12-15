@@ -8,6 +8,51 @@ const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", 
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 
+// ------------------------------------------------------------------ one arc from a chord, one from three points
+// Every importer builds its arcs with WaffleImportFormats.geom: a chord and an included angle (Eagle,
+// EasyEDA, IDF) gives the native arc whose ends are the chord's, and the three-point constructor
+// through those ends and the arc's middle gives the same circle back.
+{
+  const g = I.geom;
+  let seed = 11;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 200; i++) {
+    const a = [rnd() * 20 - 10, rnd() * 20 - 10], b = [rnd() * 20 - 10, rnd() * 20 - 10], angle = (rnd() - .5) * 700;
+    const arc = g.arcFromChord(a, b, angle);
+    assert.ok(arc && A.pathArc({kind: "graphic", points: A.arcProjection(arc), arc}), "a valid native arc for " + angle);
+    assert.ok(nearP(A.arcPoint(arc, arc.start), a, 1e-9) && nearP(A.arcPoint(arc, arc.end), b, 1e-9), "its ends are the chord's");
+    assert.ok(near(A.arcSweep(arc), angle, 1e-9), "it turns the included angle");
+    const m = A.arcPoint(arc, arc.start + angle / 2), back = g.arcFrom3(a, m, b);
+    assert.ok(back && nearP(back.c, arc.c, 1e-5 * arc.r) && near(back.r, arc.r, 1e-6 * arc.r) && back.ccw === arc.ccw, "the three-point arc is the same arc " + JSON.stringify([arc, back]));
+    const flat = g.arcByAngle([a[0], -a[1]], [b[0], -b[1]], angle);
+    assert.ok(flat.every(p => near(Math.hypot(p[0] - arc.c[0], -p[1] - arc.c[1]), arc.r, 1e-5)), "the Y-up polyline lies on it");
+    // and spans it evenly from end to end: every chord is the same length.
+    const chords = flat.slice(1).map((p, k) => Math.hypot(p[0] - flat[k][0], p[1] - flat[k][1]));
+    assert.ok(chords.every(c => near(c, chords[0], 1e-5)), "evenly spaced from its start " + angle);
+  }
+  // Nearly straight input gives no arc: a radius or centre beyond 1e8 mm is a straight edge.
+  assert.equal(g.arcFrom3([0, 0], [1, 1e-9], [2, 0]), null, "three nearly collinear points");
+  assert.equal(g.chordCircle([0, 0], [1, 0], 1e-8), null, "a chord turning 1e-8 degrees");
+  assert.equal(g.arcFromChord([0, 0], [1, 0], 1e-8), null);
+  assert.equal(g.arcFromChord([0, 0], [1, 0], 0), null);
+  assert.equal(g.arcFromChord([0, 0], [0, 0], 90), null);
+  for (const turn of [360, -360, 800]) assert.equal(g.arcFromChord([0, 0], [1, 0], turn), null, "no arc turns a full circle or more");
+}
+
+// ------------------------------------------------------------------ arcs keep the 0.005 mm chord tolerance
+// KiCad, Eagle and EasyEDA arcs are sampled so that no chord strays more than 0.005 mm from the
+// true arc (sagitta r(1 - cos(step / 2))), at any radius up to 10 m.
+{
+  const g = I.geom, sag = (pts, c, r) => Math.max(...pts.slice(1).map((p, i) => r - Math.hypot((p[0] + pts[i][0]) / 2 - c[0], (p[1] + pts[i][1]) / 2 - c[1])));
+  for (const r of [1, 10, 32, 33, 100, 1000, 10000]) {
+    const quarter = g.arc3([r, 0], [r * Math.SQRT1_2, r * Math.SQRT1_2], [0, r]), circle = g.circlePoints([0, 0], r), turn = g.arcByAngle([r, 0], [-r, 0], 180);
+    for (const [name, pts] of [["arc3", quarter], ["circlePoints", circle], ["arcByAngle", turn]])
+      assert.ok(sag(pts, [0, 0], r) <= .005 + 2e-6, name + " r " + r + " chord error " + sag(pts, [0, 0], r));
+  }
+  assert.equal(g.circlePoints([0, 0], 5e4).length, 3601, "a 50 m circle stops at the 3600-segment budget");
+  assert.equal(g.arc3([100, 0], [100 * Math.SQRT1_2, 100 * Math.SQRT1_2], [0, 100]).length, 80, "a quarter arc of r 100 needs 79 segments at 0.005 mm, no more");
+}
+
 // ------------------------------------------------------------------ curved wires keep their arc
 // A curved package wire (also on a mirrored element) and a curved board drawing keep the exact arc
 // beside the sampled points, through the same ends and middle as Eagle's curve.
@@ -25,6 +70,15 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   // J1 is mirrored (MR0), so its package is drawn reflected in X.
   assert.ok(nearP(H.points[0], [0, -2]) && nearP(H.points.at(-1), [-2, 0]) && nearP(mid(H), [Math.SQRT2 - 2, Math.SQRT2 - 2]), "mirrored package arc " + JSON.stringify(mid(H)));
   assert.ok(nearP(plain.points[0], [20, -20]) && nearP(plain.points.at(-1), [30, -20]) && nearP(mid(plain), [25, -15]), "board arc " + JSON.stringify(mid(plain)));
+}
+// A curved drawn wire is sampled once, so it spends its points from the 2,000,000-point import budget
+// (sexpr.js BUDGET) once: wires worth 1.2 M points import.
+{
+  const board = wires => fixture("demo-eagle.brd").replace("<plain>", "<plain>" + wires);
+  const wire = '<wire x1="0" y1="0" x2="400" y2="0" width="0.2" layer="21" curve="350"/>';
+  const one = I.readSet([{name: "one.brd", bytes: enc.encode(board(wire))}])[0].documents[0].items.find(i => i.kind === "graphic" && i.arc).points.length;
+  const count = Math.ceil(1.2e6 / one), [r] = I.readSet([{name: "many.brd", bytes: enc.encode(board(wire.repeat(count)))}]);
+  assert.equal(r.documents[0].items.filter(i => i.kind === "graphic" && i.arc).length, count, count + " wires of " + one + " points");
 }
 
 // ------------------------------------------------------------------ XML reader

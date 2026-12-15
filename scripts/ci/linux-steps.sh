@@ -69,7 +69,7 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser palette-actions.browser collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-polygon-actions browser-board-cutouts browser-pour-cutout browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
+    SKIP="integration-browser palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-polygon-actions browser-board-cutouts browser-pour-cutout browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/node.log ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -96,6 +96,7 @@ case $step in
     fi
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
+    run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check
@@ -111,12 +112,15 @@ case $step in
     run "gen-extension-api --check" python3 scripts/gen-extension-api.py --check
     run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
     run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
+    run "host message interface" python3 -B native/tests/host-conformance/interface.py
+    run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet
     run "typecheck (tsc --noEmit, types/baseline.json)" sh scripts/typecheck.sh ;;
   native)
     run "python syntax" python3 -m compileall -q -x '/(target|node_modules)/' native mcp scripts tests
     run "waffle.py imports" python3 -c "import importlib.util as u; s=u.spec_from_file_location('waffle','native/linux/waffle.py'); m=u.module_from_spec(s); s.loader.exec_module(m); assert callable(m.main)"
     run "waffle.py --version" python3 native/linux/waffle.py --version
     run "standalone native member recovery" python3 native/tests/folder-transaction/linux-standalone.py
+    run "host conformance: Linux backend and browser double" python3 -B native/tests/host-conformance/run.py --only linux,double --require linux,double
     for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
@@ -204,6 +208,7 @@ case $step in
     run "Foreign import recovery in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-foreign-drafts.js
     run "Leave-project prompts, cancels and recovery copy in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-leave-project.js
     run "Clean opens stay saved; derived folder changes are saved, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-clean-open.js
+    run "First Save and Save As name an untitled project after its folder, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-first-save.cjs
     run "Multi-project window support in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-multi-project.js
     run "A closed project is released in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-close-releases-project.js
     run "Remembered foreign export targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-export-target.cjs

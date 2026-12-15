@@ -78,7 +78,7 @@ assert.equal(S.effective(p), p.signals);
 }
 // DOM smoke test (Node with LinkeDOM; skipped elsewhere): the panel opens, lists the signals and its Flip
 // button is one host edit.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   let parseHTML;
   try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP signals panel DOM: linkedom is not installed"); return; }
   const {document, window} = parseHTML('<html><body><aside id="properties"></aside></body></html>');
@@ -96,4 +96,4 @@ assert.equal(S.effective(p), p.signals);
   assert.equal(edits, 1); assert.match(info, /Polarity of PCIE_TX0 flipped/);
   assert.equal(R.diffPairs(b, {project: p})[0].positive, "TX_P");
   console.log("signals-panel ok");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

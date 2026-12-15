@@ -482,6 +482,11 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const project = {...A.project("Arcs"), library: read.library, documents: [board]};
   const out = parse(K.exportBoard(project, board).content), src = parse(source);
   const through = v => ["start", "mid", "end"].map(k => kids(v, k)[0].slice(1).map(Number));
+  // An arc-shaped outline that is closed or filled is a shape with its chord, not an arc.
+  const silk = board.items.find(i => i.kind === "graphic" && A.pathArc(i));
+  const shapes = {...board, items: [...board.items, {...silk, id: "closed", closed: true}, {...silk, id: "filled", fill: true}]};
+  const outShapes = parse(K.exportBoard({...project, documents: [shapes]}, shapes).content);
+  assert.deepEqual([kids(outShapes, "gr_arc").length, kids(outShapes, "gr_poly").length], [1, 2], "a closed or filled arc outline saves as a polygon");
   const footprintOf = t => kids(t, "footprint")[0];
   assert.deepEqual(kids(footprintOf(out), "fp_arc").map(through), kids(footprintOf(src), "fp_arc").map(through), "the footprint's arc");
   assert.equal(kids(footprintOf(out), "fp_line").length, 0);

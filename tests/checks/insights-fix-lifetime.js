@@ -74,7 +74,7 @@ function exerciseActions() {
   go(1); assert.equal(JSON.stringify(project.signals), grouped);
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.equal(typeof global.gc, "function", "run Node with --expose-gc");
   populate();
   for (let i = 0; i < 4; i++) { await new Promise(r => setImmediate(r)); global.gc(); }
@@ -85,4 +85,4 @@ function exerciseActions() {
   assert.ok(held(intentTables) <= 1, "discarded project intent tables are still live");
   exerciseActions();
   console.log(sheets.length + " generations collected down to the current tables. Cached rename, single and grouped declarations survive intervening edit, undo and redo");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

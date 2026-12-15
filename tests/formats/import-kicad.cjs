@@ -132,6 +132,14 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
     assert.ok(nearP(points[0], [5, 0]) && nearP(points.at(-1), [0, 5]), "the arc runs from (5, 0) to (0, 5)");
     assert.ok(points.every(p => near(Math.hypot(...p), 5) && p[1] >= -1e-9), "through the positive Y quadrant");
   }
+  // The exact arc comes from the file's centre and angle, not from rounded samples: it holds up to 359°.
+  const graphicOf = source => I.readSet([file("arc.kicad_pcb", '(kicad_pcb (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) ' + source + ")")])[0]
+    .documents[0].items.find(i => i.kind === "graphic");
+  for (const angle of [90, -90, 200, 330, 345, 359, -359]) {
+    const g = graphicOf("(version 20171130) (gr_arc (start 1.5 -2) (end 4.5 2) (angle " + angle + ") (layer F.SilkS) (width 0.1))");
+    assert.ok(A.pathArc(g), "a " + angle + " degree legacy arc is exact");
+    assert.deepEqual([g.arc.c, g.arc.r, Math.round(-A.arcSweep(g.arc) * 1e9) / 1e9], [[1.5, -2], 5, angle], "its centre, radius and angle");
+  }
 }
 function projectOf(results) {
   const p = A.project("Imported");
@@ -1001,7 +1009,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
     delete g.WaffleImport; new Function(clientSrc)();
     const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];
-    g.__testDone = (async () => {
+    require("../support/async-suite.cjs")(async () => {
       try {
         await assert.rejects(Imp.readSet(f1), /out of memory/); assert.equal(fallbackCalls, 0, "no editor-thread retry");
         behaviour = "hang";
@@ -1013,7 +1021,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
         await assert.rejects(pending, /cancelled/);
         console.log("PASS worker client: no UI-thread retry, watchdog, cancel, restart and progress");
       } finally { I.readSet = realReadSet; Object.assign(g, saved); }
-    })();
+    });
     status.push(9);
   }
   console.log("PASS KiCad import regressions for cases " + [...new Set(status)].sort((a, b) => a - b).join(", ") + " (2 is in tests/automation/mcp.py)");

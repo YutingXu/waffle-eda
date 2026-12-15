@@ -582,5 +582,4 @@ async function main() {
   }
   console.log("autosave: native folder isolation, in-flight adoption, window recovery, typed restore, retention and quota OK");
 }
-globalThis.__testDone = main();
-globalThis.__testDone.catch(e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });
+require("../support/async-suite.cjs")(main);

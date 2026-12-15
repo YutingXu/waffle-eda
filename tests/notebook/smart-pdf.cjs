@@ -134,5 +134,8 @@ async function snapshot() {
   const consistent=raw(await pending);
   assert.equal(snapshotName,"Unsaved changes");assert.ok(consistent.includes("/Title "+hex(snapshotName)));
 }
-snapshot().then(()=>console.log("smart-pdf: ok"),e=>{throw e;});
+require("../support/async-suite.cjs")(async()=>{
+  await snapshot();
+  console.log("smart-pdf: ok");
+});
 module.exports={fixture,options};

@@ -471,7 +471,7 @@ const commandTests = (async () => {
 }
 
 // 6. Permission gating & MAX_EXPORT_BYTES boundary (16 MB normal vs 128 MB files.export).
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   require(appFile("parts.js"));
   require(appFile("spatial.js"));
   require(appFile("altium-rules.js"));
@@ -632,4 +632,4 @@ const commandTests = (async () => {
   const python = pythonParsesParts();
   console.log("PASS pptx-export: sandboxed zip/ooxml/main, CRC-32, XML well-formedness (" + xmlParts.length + " parts; Python " + python +
     "), notes escaping, links, 4:3 letterboxing, table pagination and merges, failed-slide gaps, memory safety, transfer, export limits");
-})().catch(err => { console.error(err); process.exitCode = 1; });
+});

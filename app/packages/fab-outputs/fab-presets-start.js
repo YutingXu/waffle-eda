@@ -11,13 +11,10 @@
     thumbnail: {layers, profiles: layers > 2 ? 3 : 0}, needs: NEEDS,
     detail: "Design rules, layer stack, impedance profiles and the JLCPCB order files from the " + title + " fab preset. Check JLCPCB's current capabilities before ordering.",
     build(ctx) {
-      const A = globalThis.Waffle, F = globalThis.WaffleFabPresets;
-      const p = A.project(ctx.name || "Untitled", [...(globalThis.WaffleParts?.catalogue || []), ...(ctx.starter || [])]);
-      if (ctx.prefs?.["general.units"] === "mil") p.units = "mil";
-      const pcb = p.documents.find(d => d.kind === "pcb");
-      if (ctx.prefs?.["pcb.grid"] > 0) pcb.grid = ctx.prefs["pcb.grid"];
+      // The project, units and sheet preferences as for every other template (templates.js base).
+      const {project: p, pcb} = T.base(ctx);
       pcb.name = "Board " + w + "×" + h; pcb.outline = rect(w, h);
-      F.apply(p, pcb, preset, {defs: new Map(p.library.map(d => [d.id, d]))});
+      globalThis.WaffleFabPresets.apply(p, pcb, preset, {defs: new Map(p.library.map(d => [d.id, d]))});
       return p;
     }});
   board("jlcpcb-2l", "jlcpcb-2l", 5, "JLCPCB 2-layer (cheapest)", "1.6 mm FR-4, 1 oz, HASL, green: JLCPCB's lowest-cost options and order files.", 100, 80, 2);

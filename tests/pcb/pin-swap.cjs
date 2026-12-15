@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "altium-export"]) require(appFile(m + ".js"));
+for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "sch-appearance", "altium-export"]) require(appFile(m + ".js"));
 const A = Waffle, E = WaffleECO, W = WaffleSchAuthor, PS = WafflePinSwap;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -234,6 +234,112 @@ test("Altium SWAPIDPIN=0 imports without swapGroup and produces no swappable pee
   const p = A.project("ZeroExport"); p.documents = documents; p.library = library;
   const out = WaffleAltiumExport.exportSchematic(p, documents[0]);
   assert.ok(out.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")));
+});
+
+// A swap group of eight pads in two rows and a target pad per net. The LCG positions the targets.
+function octal(seed, others = 0) {
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648), pins = [], pads = [], pinNets = {}, items = [], targets = [];
+  for (let k = 0; k < 8; k++) {
+    pins.push({number: String(k + 1), name: "IO" + k, x: 0, y: k * 2.54, swapGroup: "IO"});
+    pads.push({number: String(k + 1), x: k % 8, y: 0, w: .6, h: .6, layer: "Top", shape: "rect"});
+    pinNets[String(k + 1)] = "N" + k; targets.push([20 + rnd() * 30, rnd() * 40]);
+    items.push({id: "p" + k, kind: "pad", x: targets[k][0], y: targets[k][1], w: 1, h: 1, layer: "Top", net: "N" + k});
+  }
+  for (let k = 0; k < others; k++) items.push({id: "q" + k, kind: "pad", x: 60 + k % 100, y: Math.floor(k / 100), w: 1, h: 1, layer: "Top", net: "N" + (k % 8)});
+  items.push({id: "J1", kind: "part", def: "io", x: 0, y: 0, angle: 0, layer: "Top", ref: "J1", pinNets});
+  return {board: {kind: "pcb", items}, defs: new Map([["io", {id: "io", name: "io", symbol: {pins}, footprint: {pads}}]]), at: pads.map(p => [p.x, p.y]), targets};
+}
+
+test("optimiser: above seven pins it starts from the shortest assignment and reaches the optimum", () => {
+  // Pairwise swaps from the current nets stopped at 304.42 (two crossings) on this board.
+  const {board, defs, at, targets} = octal(181 * 977 + 8), w = 2;
+  const cross = (a, b, c, d) => { const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); return o(c, d, a) * o(c, d, b) < 0 && o(a, b, c) * o(a, b, d) < 0; };
+  let best = Infinity;
+  const perm = (left, chosen) => {
+    if (!left.length) {
+      const lines = chosen.map((t, k) => [at[k], targets[t]]);
+      let score = lines.reduce((s, [a, b]) => s + Math.hypot(a[0] - b[0], a[1] - b[1]), 0);
+      for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) if (cross(...lines[i], ...lines[j])) score += w;
+      best = Math.min(best, score); return;
+    }
+    for (const t of left) perm(left.filter(x => x !== t), [...chosen, t]);
+  };
+  perm([0, 1, 2, 3, 4, 5, 6, 7], []);
+  const [plan] = PS.optimise(board, defs, {crossingWeight: w});
+  assert.ok(Math.abs(plan.after.score - best) < 1e-6, plan.after.score + " vs the optimum " + best);
+  assert.equal(plan.after.crossings, 0);
+});
+
+test("optimiser: each pad's airwire to each net is measured once", () => {
+  // Every candidate assignment rescanned the net's 500 other pads: 30,428 Math.hypot calls here.
+  const {board, defs} = octal(7, 500), hypot = Math.hypot;
+  let calls = 0; Math.hypot = (...a) => (calls++, hypot(...a));
+  try { assert.equal(PS.optimise(board, defs).length, 1); } finally { Math.hypot = hypot; }
+  // 8 pads x 8 nets, each reading its net's 63 other pads, plus the pads' own placement.
+  assert.ok(calls <= 8 * 8 * 64 + 200, calls + " Math.hypot calls");
+});
+
+test("optimiser: a routed pad is found by the copper touching it, not by flooding the net", () => {
+  // Pad 1 starts a 300-track chain on its net; pad 2 has a 300-track chain that misses it. Flooding the
+  // island of each pad to test that it is not empty measured 180,374 distances here.
+  const {board, defs} = octal(7), chain = (net, x0, y0) => { for (let k = 0; k < 300; k++) board.items.push({id: net + "t" + k, kind: "track", net, layer: "Top", width: .2, points: [[x0 + k * .1, y0], [x0 + (k + 1) * .1, y0]]}); };
+  chain("N0", 0, 0); chain("N1", 1, 5);
+  const hypot = Math.hypot;
+  let calls = 0; Math.hypot = (...a) => (calls++, hypot(...a));
+  let plan;
+  try { [plan] = PS.optimise(board, defs); } finally { Math.hypot = hypot; }
+  assert.ok(!plan.pairs.flat().includes("1"), "the routed pad keeps its net");
+  assert.ok(plan.pairs.flat().includes("2"), "the pad whose chain misses it is free");
+  // Each of the 8 pads reads its net's copper until one touches it (2 points a track), plus the airwires.
+  assert.ok(calls <= 8 * 64 + 2 * 300 * 2 + 300, calls + " Math.hypot calls");
+});
+
+test("a pad number used twice: copper on either pad is the pin's", () => {
+  // Pad 1 has a second copy 5 mm away; both carry pin 1's net. A swap once renetted only the first pad's copper,
+  // leaving the track on the second pad shorted to the pin's new net.
+  for (const y of [0, 5]) {
+    const {board, defs} = octal(7);
+    defs.get("io").footprint.pads.push({number: "1", x: 0, y: 5, w: .6, h: .6, layer: "Top", shape: "rect"});
+    board.items.push({id: "t", kind: "track", net: "N0", layer: "Top", width: .2, points: [[0, y], [0, y + (y ? 3 : -3)]]});
+    assert.equal(PS.optimise(board, defs)[0].pairs.flat().includes("1"), false, "copper on pad 1 at y " + y + " keeps the pin's net");
+    const shorts = () => WaffleConnectivity.inspect(board, defs).shorts.length;
+    assert.equal(shorts(), 0);
+    assert.deepEqual(PS.applyBoard(board, defs, PS.planPin(board, defs, "J1", "1", "2")), {unrouted: 0, renetted: 1});
+    assert.equal(board.items.find(i => i.id === "t").net, "N1", "the dead-end track follows pin 1 to its new net");
+    assert.equal(shorts(), 0, "no short after the swap (y " + y + ")");
+  }
+});
+
+test("the swap tool's overlay places pads and terminals once per board revision", () => {
+  const {p, pcb, part} = project(), defs = defsOf(p), J1 = part("J1"), pins = A.pins(J1, defs.get(J1.def), "pcb");
+  const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 100, height: 100})};
+  const listeners = {}, renderers = [], actions = {};
+  let revision = 1;
+  globalThis.window = {addEventListener: (type, fn) => { listeners[type] = fn; }};
+  let lib = defs;
+  const host = {doc: () => pcb, defs: () => lib, project: () => p, revision: () => revision, info() {}, redraw() {}, on() {}, selection: () => [],
+    panes: () => [{active: true, canvas, view: {screenToWorld: q => q, scale: () => 1}}], addRenderer: r => renderers.push(r), registerAction: (k, fn) => { actions[k] = fn; }};
+  const event = at => ({button: 0, target: canvas, clientX: at[0], clientY: at[1], preventDefault() {}, stopPropagation() {}});
+  const ctx = new Proxy({}, {get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => (o[k] = v, true)});
+  const place = A.pins;
+  let placed = 0;
+  try {
+    PS.attach(host); actions["pin-swap"]();
+    listeners.pointerdown(event(pins.find(q => q.number === "1").at));
+    listeners.pointermove(event(pins.find(q => q.number === "2").at));
+    A.pins = (...a) => (placed++, place(...a));
+    const frame = () => { placed = 0; for (const r of renderers) r(pcb)?.overlay?.(ctx, {scale: 1}); return placed; };
+    // J1's pads for the candidate rings, and every part's for the airwire preview of the hovered swap.
+    const parts = pcb.items.filter(i => i.kind === "part" && defs.get(i.def)?.footprint).length;
+    assert.equal(frame(), 1 + parts, "the first frame places the pads");
+    assert.equal(frame(), 0, "an unchanged board is not placed again");
+    revision++;
+    assert.equal(frame(), 1 + parts, "an edit places them again");
+    lib = new Map(defs);
+    assert.deepEqual([frame(), frame()], [1 + parts, 0], "another library places them again, once");
+    revision = undefined;
+    assert.deepEqual([frame(), frame()], [1 + parts, 1 + parts], "a host without a revision places them on every frame");
+  } finally { A.pins = place; delete globalThis.window; }
 });
 
 for (const c of cases) {

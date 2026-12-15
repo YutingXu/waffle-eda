@@ -112,17 +112,21 @@ function setup() {
   return ready = Promise.resolve(h);
 }
 
-// Run test functions in sequence on one harness; sets the promise the JSC shim waits for.
+// Run test functions in sequence on one harness, through Waffle's async-suite helper (which hands the JSC
+// shim the promise it waits for and fails the run when a test throws or never finishes).
 function run(tests, dir) {
   const list = Array.isArray(tests) ? tests : [[tests, dir]];
-  const done = (async () => {
-    const h = await setup();
-    for (const [fn, d, name] of list) { await fn(h, d); h.X.stopAll("test finished"); if (name) console.log("  ok " + name); }
-    h.X.shutdown();
-    console.log("extension tests passed");
-  })();
-  globalThis.__testDone = done.catch(e => { console.error(e && e.stack || e); globalThis.WaffleExtensions?.shutdown(); if (globalThis.process) process.exitCode = 1; throw e; });
-  return globalThis.__testDone;
+  return require("../../tests/support/async-suite.cjs")(async () => {
+    try {
+      const h = await setup();
+      for (const [fn, d, name] of list) { await fn(h, d); h.X.stopAll("test finished"); if (name) console.log("  ok " + name); }
+      h.X.shutdown();
+      console.log("extension tests passed");
+    } catch (e) {
+      globalThis.WaffleExtensions?.shutdown();
+      throw e;
+    }
+  });
 }
 
 module.exports = {setup, run};

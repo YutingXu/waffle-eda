@@ -179,7 +179,7 @@ globalThis.WaffleBars = (() => {
     const c = command(id);
     return !!c && (!c.whenTest || ever(c.whenTest, k));
   }
-  const groundNet = net => (G.WaffleSchPlace?.powerStyleFor?.(net) ?? (/^(GND|VSS|0V|AGND|DGND|PGND|EARTH)/i.test(net) ? "gnd" : "bar")) !== "bar";
+  const groundNet = net => (G.WaffleSchObjects.powerStyleFor(net) || "bar") !== "bar";
   // The name of an id in a flyout or a list: a built-in group's wording, the menu's, the command's.
   function name(id, k) {
     if (id.startsWith("power:")) return id.slice(6);
@@ -218,11 +218,12 @@ globalThis.WaffleBars = (() => {
       if (icon && D.getElementById("i-" + icon)) c.icon = icon;
     }
   }
-  // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks).
+  // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks);
+  // null once it has loaded.
   function loadIcons() {
-    const L = G.WaffleLazy;
-    return tableLoad ??= L.need("WafflePalette").then(P => P.actionIcons()).then(icons => { table = icons; }, () => { table = {}; })
-      .then(() => pairIcons());
+    if (table) return null;
+    return tableLoad ??= G.WaffleLazy.need("WafflePalette").then(P => P.actionIcons()).catch(() => ({}))
+      .then(icons => { table = icons; pairIcons(); });
   }
   function needIcons(ids) {
     if (table || !ids.some(id => !template(id) && !id.startsWith("power:") && command(id) && !command(id).icon)) return null;

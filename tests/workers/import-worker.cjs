@@ -31,6 +31,30 @@ if (!isMainThread) {
   globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 
+  {
+    // An export holds its model as one change-journal version, so Waffle.gate builds each view of a symbol once
+    // per export (without a journal, one per placed gate: 800 here); after the export the journal holds nothing.
+    const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, crypto:require("node:crypto").webcrypto, structuredClone}), out = [];
+    w.self = w; w.postMessage = message => out.push(message);
+    w.importScripts = (...files) => files.forEach(f => { const file = path.resolve(path.dirname(worker), f); vm.runInContext(fs.readFileSync(file, "utf8"), w, {filename:file}); });
+    vm.runInContext(fileText("import-worker.js"), w, {filename:"import-worker.js"});
+    const q = Waffle.project("Gates", []), sheet = q.documents.find(d => d.kind === "schematic");
+    const quad = {id:"quad", name:"QUAD", prefix:"U", symbol:{parts:4, pins:[], shapes:[]}};
+    for (let u = 1; u <= 4; u++) for (let k = 0; k < 3; k++) quad.symbol.pins.push({number:String(u * 3 + k), name:"P" + k, part:u, x:0, y:k * 2.54, len:2.54, dir:"left", electrical:1});
+    q.library.push(quad);
+    for (let i = 0; i < 50; i++) for (let u = 1; u <= 4; u++) sheet.items.push({...Waffle.instantiate(q, quad, [u * 20, i * 20]), unit:u, ref:"U" + i});
+    // The worker filters the symbol's 12 pins once for each gate view it builds.
+    let built = 0;
+    const arrays = vm.runInContext("Array.prototype", w), filter = arrays.filter;
+    arrays.filter = function (...a) { if (this.length === 12 && this[0]?.number === "3" && this[11]?.number === "14") built++; return filter.apply(this, a); };
+    for (const id of [1, 2]) {
+      built = 0;
+      w.onmessage({data:{id, operation:"translate-export", translator:"kicad", model:q, options:{}}});
+      assert.equal(out.at(-1).type, "result");
+      assert.equal(built, 4, "export " + id + " builds the four gate views once");
+    }
+    assert.equal(w.WaffleUndoStore.root(), null);
+  }
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {
     const stats={opened:[],probes:[],fallback:0,sourceFallback:0,exportMessages:[]};
@@ -482,5 +506,7 @@ if (!isMainThread) {
     assert.ok(callbacks>0);assert.equal(stats.sourceFallback,0);
     console.log("Real-worker verified source copy: "+durations.sort((a,b)=>a-b)[1].toFixed(1)+" ms median over three edited copies, "+callbacks+" foreground timer callbacks across copies and one reopen, largest observed callback gap "+largestGap.toFixed(1)+" ms.");
   }
-  main().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>Promise.all(workers.map(w=>w.terminate())));
+  require("../support/async-suite.cjs")(async()=>{
+    try{await main();}finally{await Promise.all(workers.map(w=>w.terminate()));}
+  });
 }

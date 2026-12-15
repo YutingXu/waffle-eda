@@ -71,7 +71,7 @@ async function drafts(idb, p) {
   return {Au, host, save: async () => { rev++; clock += 2 * 60000; const b = idb.bytes, m = await Au.save("auto", true); return {m, bytes: idb.bytes - b}; }};
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   if (arg("--dump")) {
     const {p} = board(), idb = fakeIDB(), {save} = await drafts(idb, p);
     const {m} = await save();
@@ -120,4 +120,4 @@ async function drafts(idb, p) {
   assert.equal((await t.Au.read(plainDraft.m.id)).text, ECO.serialize(plain));
   { const a = ECO.serialize(plain), b = ECO.serialize(p); let i = 0; while (i < a.length && a[i] === b[i]) i++; assert.equal(a, b, "the same copper as text or as runs is the same project text (first difference at " + i + ": " + JSON.stringify(a.slice(i - 80, i + 80)) + " / " + JSON.stringify(b.slice(i - 80, i + 80)) + ")"); }
   console.log(`PASS autosave-copper: first draft ${first.bytes} bytes, after one edit ${second.bytes} bytes (island ${island} characters); drafts read back exactly, runs swept with their drafts, text drafts unchanged`);
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

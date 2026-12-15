@@ -599,14 +599,14 @@ async function testGroupLibrary() {
   } finally { rooms.forEach(r => r.close()); connects.forEach(s => s.close()); }
 }
 
-// Each section has its own time limit, and the run ends with an explicit exit either way: a section
+// Each section has its own time limit, and the run ends the process either way ({exit: true}): a section
 // that fails leaves its transports open, and their beat and retry timers would keep the process
 // alive at no CPU with nothing printed (a failed timing assertion under load once sat 18 minutes).
 const SECTION_LIMIT = 60000;
 const sections = [["group library", testGroupLibrary], ["invitations", testInvitations], ["keys", testKeys], ["budgets", testBudgets],
   ["identity and paths", testIdentityAndPaths], ["stalled peer and forced relay", testStalledPeerAndForcedRelay], ["stall and retry", testStallAndRetry],
   ["channels outlive the relay", testChannelsOutliveRelay], ["pacing", testPacing]];
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const [name, test] of sections) {
     let timer;
     const limit = new Promise((_, reject) => { timer = realTimeout(() => reject(Error("did not finish within " + SECTION_LIMIT / 1000 + " s")), SECTION_LIMIT); });
@@ -614,6 +614,5 @@ globalThis.__testDone = (async () => {
     catch (e) { e.message = "collab-transport section \"" + name + "\": " + e.message; throw e; }
     finally { realClear(timer); }
   }
-})().then(
-  () => { console.log("collab-transport: ok (pacing, invitations, host invitations, per-session salt, sender keys, protocol, host tokens, attestations, budgets, verified identity, ordered path switch, fallback, stalled peer, forced relay, TURN, no WebRTC, stalled relay socket, queue across reconnect, online and on-screen retry, older relay, channels outlive the relay, channel moves, replayed proof)"); process.exit(0); },
-  e => { console.error(e); process.exit(1); });
+  console.log("collab-transport: ok (pacing, invitations, host invitations, per-session salt, sender keys, protocol, host tokens, attestations, budgets, verified identity, ordered path switch, fallback, stalled peer, forced relay, TURN, no WebRTC, stalled relay socket, queue across reconnect, online and on-screen retry, older relay, channels outlive the relay, channel moves, replayed proof)");
+}, {exit: true});
