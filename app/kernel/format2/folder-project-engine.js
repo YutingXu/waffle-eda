@@ -594,6 +594,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         case "resolveExternal": return resolveExternal(m);
         case "acceptExternal": return acceptExternal(m.id);
+        // Members the manifest no longer lists: their saved cursors go, so a save writes one back as new.
+        case "forget": for (const id of m.ids) { saved.delete(id); external.delete(id); } return true;
         case "asset": {
           const bytes = bytesOf(m.record);
           if (codec.sha256(bytes) !== m.asset.sha256 || bytes.length !== m.asset.byteLength) throw Error("The attachment has changed on disk.");

@@ -204,12 +204,39 @@ module.exports = async function uiKit(browser) {
     await opener.click();
     await details.waitFor();
     assert.ok(await focused(details.getByRole("button", {name:"Close"})));
+    // Only the topmost modal dims the window, in every theme; closing it gives the one under it its backdrop back.
+    const clear = "rgba(0, 0, 0, 0)";
+    const backdrops = () => page.evaluate(() => {
+      const root = document.documentElement, theme = root.dataset.theme;
+      try {
+        return ["dark", "light", "hc", "classic"].map(name => {
+          root.dataset.theme = name;
+          return [...document.querySelectorAll("dialog")].filter(d => d.matches(":modal")).map(d => getComputedStyle(d, "::backdrop").backgroundColor);
+        });
+      } finally { root.dataset.theme = theme; }
+    });
+    for (const [under, top] of await backdrops()) {
+      assert.equal(under, clear, "the covered modal paints no backdrop");
+      assert.notEqual(top, clear, "the top modal dims the window");
+    }
+    // A modal opened with a bare showModal() joins the same stack.
+    assert.deepEqual(await page.evaluate(async () => {
+      const bare = document.createElement("dialog");
+      const covered = () => [...document.querySelectorAll("dialog")].filter(d => d.matches(":modal")).map(d => d.hasAttribute("data-ui-covered"));
+      bare.className = "work-dialog"; bare.innerHTML = "<h2>Bare</h2>";
+      document.body.append(bare); bare.showModal();
+      await new Promise(resolve => bare.addEventListener("toggle", resolve, {once:true}));
+      const open = covered();
+      bare.close(); bare.remove();
+      return [open, covered()];
+    }), [[true, true, false], [true, false]]);
     await page.mouse.click(1,1);
     assert.equal(await page.evaluate(() => window.kit.open), true);
     await details.waitFor();
     await page.keyboard.press("Escape");
     await details.waitFor({state:"detached"});
     await page.waitForFunction(() => document.activeElement === window.detailOpener);
+    for (const [only] of await backdrops()) assert.notEqual(only, clear, "the modal left on top dims the window again");
 
     await opener.click();
     await details.waitFor();
