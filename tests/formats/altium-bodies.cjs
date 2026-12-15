@@ -307,4 +307,4 @@ async function run() {
   await checkBodyWorker();
   console.log("PASS Altium 3D bodies: binary and ASCII, native reopen, lazy edit/Undo, supplied assets, bottom-side geometry, holes, STEP assembly.");
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(run);

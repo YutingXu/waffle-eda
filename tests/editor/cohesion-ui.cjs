@@ -138,4 +138,4 @@ async function run() {
   console.log("PASS cohesion-ui: " + passed + " checks");
   process.exit(0);
 }
-run().catch(e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run);

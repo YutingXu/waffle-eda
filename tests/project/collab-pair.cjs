@@ -25,7 +25,7 @@ function channels() {
   return [a, b];
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- codes ----
   const offer = {v: 1, i: "0123abcd", sdp: "v=0\r\n" + "a=candidate:1 1 udp 2122260223 192.168.1.20 50000 typ host\r\n".repeat(8), k: "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456"};
   const code = await P.pack("atrium-offer.", offer);
@@ -95,4 +95,4 @@ function channels() {
   for (const t of [host, g1, g2, bad]) t.close?.();
   console.log("collab-pair: ok (codes compressed and whitespace-tolerant, damaged codes refused, hub joins, host and guest messages, large bodies in pieces, the keepalive answered to its sender, wrong key refused, leaving)");
   process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+});

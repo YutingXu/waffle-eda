@@ -34,7 +34,7 @@ function win(nameText, session, open = []) {
   return {m, state, events};
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- exclusive edit locks --------------------------------------------------------------------
   const A = win("Alice", "sa", ["board"]), B = win("Bob", "sb", ["board"]);
   await A.m.tick(); await B.m.tick();
@@ -214,4 +214,4 @@ function win(nameText, session, open = []) {
   assert.ok(!notice.some(message => /Could not lock/.test(message)));
 
   console.log("collab-lock: ok");
-})().catch(e => { console.log("SHIM-FAIL collab-lock.cjs: " + e.message); throw e; });
+});

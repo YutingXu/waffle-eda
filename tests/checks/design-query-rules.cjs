@@ -282,4 +282,4 @@ async function placedSubjectExpansion() {
   assert.equal(dropped.visited, 1);
   console.log("ok - placed subjects agree for hidden pins, duplicate pads and case-distinct nets");
 }
-placedSubjectExpansion().catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(placedSubjectExpansion);

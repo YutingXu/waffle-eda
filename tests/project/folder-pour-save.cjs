@@ -123,4 +123,4 @@ async function main() {
     console.log("Native pour Save retains a coherent revision, writes only selected boards, and keeps quiet saves byte-identical.");
   } finally {await session.close();}
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);
