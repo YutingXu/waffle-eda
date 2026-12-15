@@ -60,6 +60,8 @@ globalThis.WaffleSyncStatus = (() => {
     return c;
   }
   const syncPrint = board => hash(JSON.stringify(board.sync?.ignore || null) + JSON.stringify(board.sync?.base || null) + JSON.stringify(board.sync?.scope || null));
+  // What the board expects from the rest of the project: its sheets and the parts other boards share (Waffle.boardExpects).
+  const expectPrint = (project, board) => globalThis.Waffle.boardExpects(project, board).print;
   // The public diagnostic prints the component projection and its reconciliation settings.
   function boardPrint(board) { return partsPrint(board, null).print + ":" + syncPrint(board); }
   // A sheet's print is what the comparison reads from it: every item without its position (x, y,
@@ -152,7 +154,7 @@ globalThis.WaffleSyncStatus = (() => {
   }
   const itemState = (doc, version) => ({doc, version, items: doc.items, length: doc.items.length});
   function rememberInputs(project, board, version, sheets) {
-    checked = version ? {project, board: itemState(board, version), sheets: sheets.map(d => itemState(d, versions(d, project)))} : null;
+    checked = version ? {project, board: itemState(board, version), sheets: sheets.map(d => itemState(d, versions(d, project))), expect: expectPrint(project, board)} : null;
   }
   function stillChecked() {
     if (!checked || !state.checked || checked.project !== H.project()) return false;
@@ -165,7 +167,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (checked.sheets.length !== sheets.length || !sheets.every((d, index) => {
       const saved = checked.sheets[index], current = versions(d, project);
       return saved.doc === d && unchanged(d, saved, current) && saved.version.outer === current.outer;
-    }) || !sameBoardItems(board, prior, v)) return false;
+    }) || !sameBoardItems(board, prior, v) || checked.expect !== expectPrint(project, board)) return false;
     prior.version = v;
     return true;
   }
@@ -229,7 +231,7 @@ globalThis.WaffleSyncStatus = (() => {
         }
         positions = r.value.positions;
         // Footprint-only edits still affect the comparison even when the sheet graphs stay the same.
-        print = JSON.stringify([board.id, parts.print, parts.copper, syncPrint(board), r.value.print,
+        print = JSON.stringify([board.id, parts.print, parts.copper, syncPrint(board), expectPrint(project, board), r.value.print,
           version.floor, version.library, version.project, version.parameters, version.outer]);
       } else if (!board.items.some(i => i.kind === "part") && !sheets.some(s => s.items.some(i => i.kind === "part"))) return clear(board);
       if (!force && print !== null && last?.project === project && print === last.print && (!last.usesPositions || positions === last.positions)) {
@@ -257,7 +259,7 @@ globalThis.WaffleSyncStatus = (() => {
         if (!current()) { pending = true; return state; }
         // Fresh definitions are needed if the journal has not yet recorded the edit.
         const source = version ? project : {...project, library: project.library.map(freshSymbol)};
-        // No scope: the sheets the board implements (Waffle.boardScope).
+        // No scope: what the board expects (Waffle.boardExpects).
         const opts = {board:board.id, direction:"pcb", layout:false};
         const plan = E.planAsync ? await E.planAsync(source, opts, current) : E.plan(source, opts);
         if (!plan || !current()) { pending = true; return state; }

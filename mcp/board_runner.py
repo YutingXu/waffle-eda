@@ -804,6 +804,23 @@ class CliWorker:
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+# Windows variables a process needs to start, copied from this server's environment. Winsock fails to
+# initialise without SYSTEMROOT, and Node's libuv stops the process when it does; libuv's own spawn fills
+# these from the parent when they are missing (src/win/process.c, required_vars). All three are
+# machine-wide paths, not user data.
+_WINDOWS_START_ENV = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR")
+
+
+def sandbox_env(extra=()):
+    """The environment of a sandboxed child: none of this server's variables except what the platform
+    needs to start a process, plus `extra`. Windows variable names are case-insensitive."""
+    env = {}
+    if os.name == "nt":
+        upper = {key.upper(): value for key, value in os.environ.items()}
+        env.update((key, upper[key]) for key in _WINDOWS_START_ENV if key in upper)
+    env.update(extra)
+    return env
+
 
 def _safe_path_dirs(raw_path=None):
     raw = os.environ.get("PATH", "") if raw_path is None else raw_path

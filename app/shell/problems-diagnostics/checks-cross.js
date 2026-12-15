@@ -60,7 +60,7 @@ globalThis.WaffleChecksCross = (() => {
   // A board's comparison is reused while the sheets, library and board comparison inputs hold: the
   // synchronous checks keep the plan, the live client the worker's findings. Only the presence of
   // copper on a net affects whether a change is reported, so routing on existing nets compares nothing.
-  // No scope: each board is compared with the sheets it implements (Waffle.boardScope).
+  // No scope: each board is compared with what it expects (Waffle.boardExpects).
   const plans = new WeakMap(), PLAN = {direction: "pcb", layout: false};
   function stampOf(p, b) {
     const U = G.WaffleUndoStore, parts = [], copper = new Set();
@@ -77,7 +77,9 @@ globalThis.WaffleChecksCross = (() => {
       if (i.kind === "part") parts.push(i);
       else if (typeof i.net === "string" && i.net) copper.add(i.net);
     }
-    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]);
+    // Other boards' scopes and shared parts change what this board expects (Waffle.boardExpects).
+    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]) +
+      "|" + G.Waffle.boardExpects(p, b).print;
   }
   // The remembered comparison of board b, when its stamp still holds: {plan?, findings?}.
   function remembered(p, b, stamp) {
