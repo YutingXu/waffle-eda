@@ -6,22 +6,18 @@ globalThis.WaffleDesignReview = (() => {
     b.onclick=fn;
     return b;
   }
-  function modal(title){
-    const d=el("dialog",null,"work-dialog ui-dialog"), heading=el("h2",title);
-    const body=el("div",null,"ui-dialog-body"), actions=el("div",null,"work-actions ui-dialog-actions");
-    d.append(heading,body,actions);
-    return {d,heading,body,actions};
-  }
   const count=(n,one,many=one+"s")=>globalThis.WaffleI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
   function connectivity(ctx){
-    const {d,heading,body,actions}=modal("Board connectivity"), result=ctx.connections();
+    const body=el("div"), result=ctx.connections();let d=null;
     body.append(el("p",ctx.doc.name+" · "+count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection")));
     const search=el("input", null, "ui-field");search.type="search";search.placeholder="Find a net or terminal";search.setAttribute("aria-label","Find a net or terminal");
     const list=el("div",null,"work-list"), coverage=el("details");
     const coverageNotes=el("ul");for(const note of result.sourceNotes)coverageNotes.append(el("li",note));
     coverage.append(el("summary","Geometry checked"),el("p",count(result.excluded,"unsupported copper object")+" excluded. "+count(result.unassigned,"unassigned copper object")+" checked for physical contact."),coverageNotes);
-    const show=button("",()=>{ctx.toggleUnrouted();showText();});
-    function showText(){show.textContent=ctx.showUnrouted()?"Hide unrouted connections":"Show unrouted connections";show.setAttribute("aria-pressed",String(ctx.showUnrouted()));}
+    // The unrouted toggle stays open and relabels itself.
+    const showLabel=()=>ctx.showUnrouted()?"Hide unrouted connections":"Show unrouted connections";
+    const toggle={label:showLabel(),run:()=>{ctx.toggleUnrouted();showText();return false;}};
+    function showText(){toggle.button.textContent=showLabel();toggle.button.setAttribute("aria-pressed",String(ctx.showUnrouted()));}
     function locate(id,at){d.close();ctx.locate(id,at);}
     function pair(issue,label){
       // (a short through copper of no net names that copper alone)
@@ -44,10 +40,12 @@ globalThis.WaffleDesignReview = (() => {
       if(!found)list.append(el("p",q?"No matching connections.":"All named copper is connected within the checked geometry."));
       if(found>100)list.append(el("p","Showing 100 of "+found+" connections. Search to narrow the list."));
     }
-    body.append(WaffleUI.searchField(search),list,coverage);actions.append(show,button("Done",()=>d.close(),"primary"));
+    body.append(WaffleUI.searchField(search),list,coverage);
     const disposeQF=globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:()=>ctx.project||globalThis.WaffleNavHost?.project?.(),doc:()=>ctx.doc,onReady:paint,onAccept:paint});
-    search.oninput=paint;showText();paint();
-    globalThis.WaffleShell.openDialog(d,{title:heading,body,actions,initialFocus:search,onClose:()=>disposeQF?.()});
+    search.oninput=paint;paint();
+    d=globalThis.WaffleShell.dialog({title:"Board connectivity",body:[body],initialFocus:search,onClose:()=>disposeQF?.(),
+      actions:[toggle,{label:"Done",primary:true}]});
+    showText();
   }
   function exportDesign(ctx){
     const d=el("dialog",null,"ui-dialog ui-split-dialog exp-dialog");
