@@ -69,6 +69,21 @@ for (let k = 0; k < 400; k++) {
   }
 }
 
+// A point on an axis-parallel track, here or 4 m away, is at 0 exactly: a T-junction touches.
+for (let k = 0; k < 2000; k++) {
+  const o = [0, 4096.3, -3000.7][k % 3], x0 = o + random() * 50, y0 = o + random() * 50, run = 0.1 + random() * 30;
+  const flip = k % 2 === 1, along = x0 + random() * run;
+  const [A, B, Q1] = flip ? [[y0, x0], [y0, x0 + run], [y0, along]] : [[x0, y0], [x0 + run, y0], [along, y0]];
+  if (!(along > x0 && along < x0 + run)) continue;
+  const at = `on-axis case ${k}`, stub = flip ? [Q1[0] + 1, Q1[1]] : [Q1[0], Q1[1] + 1];
+  assert.equal(pointSegmentDistance(Q1, A, B), 0, at);
+  assert.equal(pointSegmentDistanceSquared(...Q1, ...A, ...B), 0, at);
+  assert.equal(segmentDistanceSquared(...Q1, ...stub, ...A, ...B), 0, at);
+  assert.equal(closestSegments(Q1, stub, A, B).d, 0, at);
+}
+// A NaN gap does not replace a measured one.
+assert.equal(closestSegments([0,5],[NaN,5],[0,0],[10,0]).d, 5);
+
 const P = [[1,0],[3,0]], Q = [[0,2],[4,2]];
 assert.deepEqual(WafflePCBDraw.featureGap({pts:P},{pts:Q}),{d:2,pa:[1,0],pb:[1,2]});
 const nearest = closestSegments(...P,...Q);

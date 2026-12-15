@@ -32,15 +32,20 @@ globalThis.WaffleGeometry = (() => {
     function strictCrossing(a, b, c, d) {
       return opposite(orient(c, d, a), orient(c, d, b)) && opposite(orient(a, b, c), orient(a, b, d));
     }
-    // Every point-to-segment distance below is the norm of one residual, (p - a) - t (b - a) with
-    // t clamped to [0, 1] (Ericson, Real-Time Collision Detection, 2005, 5.1.2). The residual stays in
-    // segment-local coordinates, so its rounding scales with the segment, not with the board origin.
+    // Every point-to-segment distance below is the norm of the residual x - t d, with x = p - a, d = b - a
+    // and t the projection clamped to [0, 1] (Ericson, Real-Time Collision Detection, 2005, 5.1.2). The
+    // residual is taken in segment-local coordinates rather than from the rebuilt point a + t d, so its
+    // rounding scales with the segment, not with the board origin (Shewchuk, Lecture Notes on Geometric
+    // Robustness, 2013: evaluate geometry relative to a nearby point). A point that lies on the segment's
+    // line inside it is at 0 exactly: its cross product x × d is exactly 0 there (always, on an
+    // axis-parallel track), while x - t d with a rounded t can miss 0 by an ulp.
     let rx = 0, ry = 0;
     function residual(px, py, ax, ay, bx, by) {
       const x = px - ax, y = py - ay, dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
       const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;
-      rx = x - t * dx;
-      ry = y - t * dy;
+      const onLine = t > 0 && t < 1 && x * dy === y * dx;
+      rx = onLine ? 0 : x - t * dx;
+      ry = onLine ? 0 : y - t * dy;
       return t;
     }
     function pointSegmentDistanceSquared(px, py, ax, ay, bx, by) {
@@ -80,7 +85,8 @@ globalThis.WaffleGeometry = (() => {
         const t = residual(point[0], point[1], a[0], a[1], b[0], b[1]);
         if (best && (Math.abs(rx) >= best.d || Math.abs(ry) >= best.d)) return;
         const d = Math.hypot(rx, ry);
-        if (best && d >= best.d) return;
+        // (a NaN gap never replaces a number)
+        if (best && !(d < best.d)) return;
         const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
         best = reverse ? {d, pa:at, pb:point} : {d, pa:point, pb:at};
       }
