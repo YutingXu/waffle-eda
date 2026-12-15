@@ -1406,10 +1406,6 @@
   }
   async function beginPaste(clip){
     if(!clip)return;
-    if(clip.items.some(i=>i.calculation)&&!globalThis.WaffleCalculations){
-      const owner=project,sheet=doc(),rev=revision;
-      globalThis.WaffleLazy.need("WaffleCalculations").then(()=>{if(owner===project&&sheet===doc()&&rev===revision)beginPaste(clip);},e=>info(e.message));return;
-    }
     try{
       const target=doc(), pending=WaffleEditSelection.demand(clip);
       if(pending){await pending;if(doc()!==target)return;}
