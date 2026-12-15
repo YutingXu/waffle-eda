@@ -115,6 +115,28 @@ test("Place Support Components keeps parts and vias out of the keep-outs that re
   delete globalThis.WafflePCBDraw;
   try { assert.throws(() => run(bits.via), /pcb-draw\.js/, "without the board drawing module it says so"); } finally { globalThis.WafflePCBDraw = D; }
 });
+// A keep-out drawn in the MCU's footprint (a band along its left side, every layer) applies where U1 is placed:
+// turned, and mirrored with it on the bottom side, where its support parts follow it.
+test("Place Support Components keeps parts out of the keep-outs drawn in a placed footprint", () => {
+  const band = (x0, y0, x1, y1) => ({kind: "path", layer: "Keepout", fill: true, closed: true, width: 0, points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]});
+  const run = ({angle = 0, bottom = false, crystal = false} = {}) => {
+    const q = structuredClone(p), b = boardOf(q), at = ref => b.items.find(i => i.kind === "part" && i.ref === ref);
+    // crystal: the keep-outs are Y1's instead (on three sides), so they move with it and hold off what is already
+    // placed (U1 beside it).
+    const owner = q.library.find(d => d.id === at(crystal ? "Y1" : "U1").def), c = A.bounds(A.symbolPoints(owner.footprint));
+    owner.footprint.courtyard ??= [c[0] - 0.25, c[1] - 0.25, c[2] + 0.25, c[3] + 0.25];   // the keep-outs reach past it
+    owner.footprint.shapes = [...owner.footprint.shapes || [], band(c[0] - 4, c[1], c[0] - 0.3, c[3]),
+      ...crystal ? [band(c[2] + 0.3, c[1], c[2] + 4, c[3]), band(c[0], c[1] - 4, c[2], c[1] - 0.3)] : []];
+    for (const [ref, x, a] of [["U1", 25, angle], ["J1", 4, 0], ["J2", 46, 0]]) A.transformPart(b, at(ref), defsOf(q).get(at(ref).def), {x, y: 20, angle: a});
+    if (bottom) WafflePCBEdit.flip(b, q, [at("U1").id]);
+    const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop), placed = new Set(r.touched.map(i => i.id));
+    assert.ok(r.moved >= 10, "support parts are placed: " + r.moved);
+    // The DRC's rows for a placed part's copper in a keep-out, or for copper in a placed part's keep-out.
+    return WafflePCBDraw.keepoutViolations(b, defsOf(q), {limit: Infinity}).filter(v => placed.has(v.id) || placed.has(v.otherId)).map(v => v.title);
+  };
+  const got = {placed: run(), turned: run({angle: 90}), bottom: run({bottom: true}), moving: run({crystal: true})};
+  assert.deepEqual(got, {placed: [], turned: [], bottom: [], moving: []}, "nothing placed in or under a footprint's keep-out");
+});
 test("Place Support Components puts every capacitor within the configured distance of its pin, DRC clean", () => {
   const defs = defsOf(p), move = (ref, x, y) => { const i = by(board, ref); A.transformPart(board, i, defs.get(i.def), {x, y, angle: 0}); };
   move("U1", 25, 20); move("J1", 4, 20); move("J2", 46, 20);

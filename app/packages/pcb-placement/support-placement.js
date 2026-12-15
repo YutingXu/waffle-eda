@@ -334,7 +334,8 @@ globalThis.WaffleSupportPlace = (() => {
     roles = roles.filter(r => moving.has(r.id));
     // Obstacles per side: every part that stays put, plus copper near the targets.
     const obstacles = {Top: [], Bottom: []};
-    for (const p of M.parts) if (!moving.has(p.id)) obstacles[p.side].push(p.box);
+    const staying = M.parts.filter(p => !moving.has(p.id));
+    for (const p of staying) obstacles[p.side].push(p.box);
     const near = roles.map(r => r.target && M.byId.get(r.target.id)?.box).filter(Boolean);
     if (near.length) {
       const zone = near.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]).map((v, i) => v + (i < 2 ? -15 : 15));
@@ -349,7 +350,10 @@ globalThis.WaffleSupportPlace = (() => {
         }
       }
     }
-    M.keepouts = keepoutsOf(board);
+    // Keep-outs that stay put: the board's and those in the footprints that do not move (WafflePCBDraw.boardKeepouts,
+    // the DRC's reader). A part that moves takes its own along (carried), and they hold off the parts in M.bodies.
+    M.keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item)).map(x => keepout(x.k, x.box, x.layers));
+    M.bodies = staying.map(p => ({part: p, side: p.side, box: p.box}));
     const moves = [], order = {crystal: 0, load: 1, decoupling: 2, bulk: 3, termination: 4, pullup: 5, pulldown: 5, connector: 6};
     // Per pin: smaller capacitors first, so the smallest value sits closest.
     roles.sort((a, b) => order[a.kind] - order[b.kind] || natural(a.target?.ref || "", b.target?.ref || "") || natural(a.target?.pin || "", b.target?.pin || "") ||
@@ -362,6 +366,7 @@ globalThis.WaffleSupportPlace = (() => {
       m.kind = r.kind; m.role = r; m.text = explain(r);
       m.far = m.distance != null && m.distance > P.maxDistance + 1e-6;
       moves.push(m); obstacles[m.to.layer].push(m.box); placed.set(r.id, m);
+      M.bodies.push({part, side: m.to.layer, box: m.box}); M.keepouts.push(...carried(M, part, m.to.layer, m.to));
     }
     const far = moves.filter(m => m.far);
     if (far.length) notes.push(far.length + " part" + (far.length === 1 ? " is" : "s are") + " farther than " + P.maxDistance + " mm from " + (far.length === 1 ? "its" : "their") + " pin: " + far.map(m => m.ref).join(", ") + ".");
@@ -439,7 +444,7 @@ globalThis.WaffleSupportPlace = (() => {
       if (side === t.side && hits(box, tb, gap - 1e-6)) continue;
       if (obs.some(o => hits(box, o, gap))) continue;
       if (inOutline && !boxInside(outline, box)) continue;
-      if (keptOut(M, part, side, box)) continue;
+      if (keptOut(M, part, side, box, c)) continue;
       const it = part.item, angle = side === part.side ? c.angle : c.angle;
       let via = r.kind === "decoupling" || r.kind === "bulk" ? viaFor(part, pads, nearPad, c, side === t.side ? dir : [-dir[0], -dir[1]], r.ground) : null;
       if (via && viaKeptOut(M, via)) via = null;
@@ -450,21 +455,27 @@ globalThis.WaffleSupportPlace = (() => {
   }
   // Keep-outs (WafflePCBDraw): one holds a part off when it restricts a kind the part's footprint holds on
   // the keep-out's layers (partKeepoutKinds, the DRC's enumeration), and a suggested via when it restricts vias.
-  function keepoutsOf(board) {
-    const D = Draw();
-    return board.items.filter(i => D.isKeepout(i) && Array.isArray(i.points) && i.points.length).map(i => {
-      const w = (+i.width || 0) / 2, b = A().bounds(i.points);
-      return {ko: i, box: [b[0] - w, b[1] - w, b[2] + w, b[3] + w], layers: D.keepoutLayers(i), kinds: new Map()};
-    });
-  }
-  function keptOut(M, part, side, box) {
-    for (const k of M.keepouts) {
-      if (!hits(box, k.box)) continue;
-      const key = part.id + "|" + side;
-      if (!k.kinds.has(key)) k.kinds.set(key, Draw().partKeepoutKinds(side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, k.layers));
-      for (const kind of k.kinds.get(key)) if (A().keepoutBlocks(k.ko, kind)) return true;
-    }
+  const keepout = (ko, box, layers) => ({ko, box, layers, kinds: new Map()});
+  function holds(M, k, part, side) {
+    const key = part.id + "|" + side;
+    if (!k.kinds.has(key)) k.kinds.set(key, Draw().partKeepoutKinds(side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, k.layers));
+    for (const kind of k.kinds.get(key)) if (A().keepoutBlocks(k.ko, kind)) return true;
     return false;
+  }
+  // A part at `to` on `side` (courtyard `box`) is kept out when a keep-out holds it off, or when one of its own
+  // holds off a part that stays put or moved before it.
+  function keptOut(M, part, side, box, to) {
+    if (M.keepouts.some(k => hits(box, k.box) && holds(M, k, part, side))) return true;
+    return carried(M, part, side, to).some(k => M.bodies.some(b => b.part !== part && hits(k.box, b.box) && holds(M, k, b.part, b.side)));
+  }
+  // A moving part's own keep-outs where `to` puts them: its footprint's (WafflePCBDraw.footprintKeepouts) in its own
+  // frame, mirrored with it to the other side (as applyFlip mirrors its footprint), then turned and moved.
+  function carried(M, part, side, to) {
+    const local = part.keeps ??= Draw().footprintKeepouts({...part.item, x: 0, y: 0, angle: 0}, M.defs, M.board);
+    if (!local.length) return local;
+    const flip = side !== part.side, inner = flip ? globalThis.WafflePCBEdit?.innerCount(M.board, M.defs) ?? 0 : 0;
+    return local.map(({k, box: b, layers}) => keepout(k, worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
+      flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers));
   }
   const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.ko, "via") &&
     hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box));
@@ -482,8 +493,9 @@ globalThis.WaffleSupportPlace = (() => {
     const dx = k === 0 ? ob[0] - b[0] : k === 1 ? ob[2] - b[2] : 0, dy = k === 2 ? ob[1] - b[1] : k === 3 ? ob[3] - b[3] : 0;
     if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
     const box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
-    if (obstacles[part.side].some(o => hits(box, o, P.gap)) || keptOut(M, part, part.side, box)) return null;
-    return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to: {x: snap(it.x + dx), y: snap(it.y + dy), angle: it.angle || 0, layer: part.side},
+    const to = {x: snap(it.x + dx), y: snap(it.y + dy), angle: it.angle || 0, layer: part.side};
+    if (obstacles[part.side].some(o => hits(box, o, P.gap)) || keptOut(M, part, part.side, box, to)) return null;
+    return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to,
       target: null, anchor: null, near: null, distance: null, box: box.map(r4), via: null};
   }
 
