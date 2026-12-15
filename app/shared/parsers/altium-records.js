@@ -440,9 +440,7 @@ globalThis.WaffleAltiumRecords = (() => {
   }
   // Rounded-rectangle corner as Altium's percentage of the short side's half.
   function padCornerPercent(pad, row) {
-    const ratio = Number.isFinite(row?.roundrectRadiusRatio) ? Math.max(0, Math.min(.5, row.roundrectRadiusRatio)) :
-      Number.isFinite(pad?.roundrectRadiusRatio) ? Math.max(0, Math.min(.5, pad.roundrectRadiusRatio)) :
-      (globalThis.Waffle?.padCornerRatio?.({...pad, ...row}) ?? 0.18);
+    const ratio = globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad);
     return Math.min(100, Math.max(0, Math.round(ratio * 200)));
   }
   const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
