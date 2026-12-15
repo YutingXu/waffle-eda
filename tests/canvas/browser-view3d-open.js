@@ -186,6 +186,27 @@ async function checkOpen(page, board) {
   const before = await page.evaluate(() => __open3d.meshes);
   await page.waitForTimeout(400); // Observe actual background work after cancellation.
   assert.equal(await page.evaluate(() => __open3d.meshes), before, "pressing 2 cancels the copper build");
+
+  // A 2D GPU scene still to prepare in an idle interval (canvas-gpu.js render) is not built under the 3D view: on
+  // GargantuRAM that build was one 100 ms task inside the 3D open, on the runs where the interval came after 3.
+  const gpu = await page.evaluate(async () => {
+    const G = globalThis.WaffleCanvasGPU, I = WaffleNavHost.view().internals();
+    if (!G?.enabled()) return null;
+    G.release(I); WaffleNavHost.redraw(true);
+    await new Promise(requestAnimationFrame); // the 2D frame queues the preparation
+    const queued = G.diagnosticState(I).warmupPending;
+    WaffleNavHost.act("view-3d"); // in the same task, so no idle interval comes first
+    return {queued, open: Waffle3D.isOpen()};
+  });
+  if (gpu) {
+    assert.deepEqual(gpu, {queued: true, open: true}, "the 2D GPU scene is still to prepare when 3D opens");
+    await page.waitForFunction(() => { const v = [...Waffle3D.viewers.values()][0]; return !v.pending(); }, null, {timeout: 60000});
+    await page.evaluate(() => new Promise(done => requestIdleCallback(() => requestIdleCallback(done))));
+    assert.equal(await page.evaluate(() => WaffleCanvasGPU.hasView(WaffleNavHost.view().internals())), false,
+      board.name + ": the 2D canvas under the 3D view does not prepare its GPU scene");
+    await page.keyboard.press("2");
+    await page.waitForFunction(() => WaffleCanvasGPU.hasView(WaffleNavHost.view().internals())); // 2D again: it prepares
+  }
 }
 
 async function checkDemand(page) {

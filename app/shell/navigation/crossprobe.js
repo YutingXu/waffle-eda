@@ -491,12 +491,15 @@ globalThis.WaffleCrossProbe = (() => {
     else pane.view.restoreCamera(target);
   }
   function otherLabel(kind) {return kind === "pcb" ? "schematic" : "board";}
-  function compiledHighlightScope(project, defs, net) {
-    if (!project || !net) return null;
-    const projectNets = compiledProjectNets(project, defs);
-    if (!projectNets?.instances || projectNets.instances.length <= 1) return null;
+  // The occurrences a highlighted net lights, from a compiled hierarchy: this thread's or the worker's (WaffleLiveSchematic).
+  function highlightScopeIn(projectNets, net) {
+    if (!net || !projectNets?.instances || projectNets.instances.length <= 1) return null;
     const compiled = projectNets.nets?.find(n => n.name === net);
     return compiled ? compiledNetMembers(compiled) : null;
+  }
+  function compiledHighlightScope(project, defs, net) {
+    if (!project || !net) return null;
+    return highlightScopeIn(compiledProjectNets(project, defs), net);
   }
   function compiledNetForHit(project, defs, hit, t) {
     if (!project || !hit?.doc || !hit.item) return null;
@@ -528,11 +531,12 @@ globalThis.WaffleCrossProbe = (() => {
     }, () => {});
   }
   // Carry out a resolved probe. Never steals focus from the active pane in split view.
-  function go(res, keyboard = keyboardProbe()) {
+  // `scope`, when the caller has it from the worker, is the net's highlight scope (null: none); else it is compiled here.
+  function go(res, keyboard = keyboardProbe(), scope) {
     if (!host || !res) return false;
     if (globalThis.WaffleProjectWindowClient?.routeProbe(res, keyboard)) return true;
     const panes = host.panes(), active = panes.find(p => p.active), other = panes.find(p => !p.active);
-    const scope = res.net ? compiledHighlightScope(host.project(), host.defs(), res.net) : null;
+    if (scope === undefined) scope = res.net ? compiledHighlightScope(host.project(), host.defs(), res.net) : null;
     const targetDoc = host.docById?.(res.docId);
     const activateTargetInstance = () => {
       if (targetDoc?.kind !== "schematic") return;
@@ -581,14 +585,17 @@ globalThis.WaffleCrossProbe = (() => {
       }
       return go(res,keyboard);
     };
+    // Board to sheet by net: the design worker finds the targets and compiles the nets that scope the highlight.
     if (probeTarget.kind === "net" && from?.kind === "pcb" && globalThis.document?.createElement) {
-      const preview = globalThis.WaffleConnectionPreview;
-      if (preview || globalThis.WaffleLazy) {
-        Promise.resolve(preview || globalThis.WaffleLazy.need("WaffleConnectionPreview")).then(async api => {
+      const preview = globalThis.WaffleConnectionPreview, live = globalThis.WaffleLiveSchematic, L = globalThis.WaffleLazy;
+      if (preview && live || L) {
+        const hierarchy = (api, retries = 0) => api.request(host).then(r => r.hierarchy, error =>
+          error?.name === "AbortError" && current() && retries < 3 ? hierarchy(api, retries + 1) : Promise.reject(error));
+        Promise.all([preview || L.need("WaffleConnectionPreview"), live || L.need("WaffleLiveSchematic")]).then(async ([api, liveApi]) => {
           if (!current()) return;
           const schematic = host.panes().find(pane => host.docById(pane.docId)?.kind === "schematic");
-          const targets = await api.connectionsFor(probeTarget.net, schematic?.docId);
-          if (targets && current() && !api.probe(targets,probeTarget.net,keyboard)) fallback();
+          const [targets, compiled] = await Promise.all([api.connectionsFor(probeTarget.net, schematic?.docId), hierarchy(liveApi)]);
+          if (targets && current() && !api.probe(targets, probeTarget.net, keyboard, highlightScopeIn(compiled, probeTarget.net))) fallback();
         }).catch(error => {if (current()) host.info(error.message || String(error));});
         return true;
       }

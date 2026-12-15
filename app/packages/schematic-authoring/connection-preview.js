@@ -135,16 +135,17 @@ globalThis.WaffleConnectionPreview = (() => {
       host.canvas().focus({preventScroll: true}); flashTarget(t);
     });
   }
-  function probe(targets, net, keyboard) {
+  // scope: the net's highlight scope, from the worker's compiled nets (WaffleCrossProbe.probe).
+  function probe(targets, net, keyboard, scope) {
     if (!targets.length) return false;
     const pane = host.panes().find(p => host.docById(p.docId)?.kind === "schematic");
     const t = targets.find(x => x.doc.id === pane?.docId) || targets[0];
     if (!pane || pane.active) {
       const ok = jump(t);
-      if (ok) host.setHighlight(net, G.WaffleCrossProbe?.compiledHighlightScope?.(host.project(), host.defs(), net) ?? null);
+      if (ok) host.setHighlight(net, scope);
       return ok;
     }
-    const ok = G.WaffleCrossProbe?.go({docId: t.doc.id, ids: [t.item.id], net, box: C.grow(T.bounds(t), 3), label: describe(t), kind: "net", ...(t.instance ? {instanceId: t.instance.id} : {})}, keyboard) ?? false;
+    const ok = G.WaffleCrossProbe?.go({docId: t.doc.id, ids: [t.item.id], net, box: C.grow(T.bounds(t), 3), label: describe(t), kind: "net", ...(t.instance ? {instanceId: t.instance.id} : {})}, keyboard, scope) ?? false;
     if (ok) { if (t.instance) activateInstance(t.doc.id, t.instance.id); pendingProbe = t; flashTarget(t); }
     return ok;
   }
