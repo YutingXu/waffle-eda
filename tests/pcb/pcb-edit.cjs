@@ -264,6 +264,31 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   // T junctions.
   d.items.push({id: "t3", kind: "track", points: [[8, 5], [8, 9]], width: .15, layer: "Top", net: "A"});
   assert.ok(T.plan(d, defs, {tjunctions: true}).add.some(i => i.teardropTrack === "t3"));
+  // Where two same-net tracks run under the end, the first in board order is the anchor (a narrower
+  // one does not count); a selection that names only the later one picks it.
+  {
+    const j = {...d, items: [...d.items, {id: "u0", kind: "track", points: [[22, 30], [38, 30]], width: .1, layer: "Top", net: "A"}, {id: "u1", kind: "track", points: [[20, 30], [40, 30]], width: .3, layer: "Top", net: "A"},
+      {id: "u2", kind: "track", points: [[25, 30], [35, 30]], width: .3, layer: "Top", net: "A"}, {id: "u3", kind: "track", points: [[30, 34], [30, 30]], width: .15, layer: "Top", net: "A"}]};
+    const at = o => T.plan(j, defs, {tjunctions: true, ...o}).add.find(i => i.teardropTrack === "u3")?.teardropAnchor;
+    assert.equal(at({}), "u1@30,30");
+    assert.equal(at({scope: "selection", selection: ["u2"]}), "u2@30,30");
+  }
+  // T-junction search on the dense board: each free track end reads only the segments in its grid cells
+  // (every same-net segment of the board before: 33,003,785 nearSegment calls at 4,883 tracks).
+  {
+    const {d: big, defs: bigDefs} = makeWaffleBenchmarkBoard(40), tracks = big.items.filter(i => i.kind === "track");
+    for (const t of tracks) t.net = "N" + (t.id.length % 3);
+    for (let k = 0; k < tracks.length; k += 7) {
+      const t = tracks[k], m = [(t.points[0][0] + t.points[1][0]) / 2, (t.points[0][1] + t.points[1][1]) / 2];
+      big.items.push({id: "stub" + k, kind: "track", layer: t.layer, net: t.net, width: Math.min(t.width, .15), points: [[m[0] + 1.5, m[1] + 1.5], m]});
+    }
+    let calls = 0; const near = A.nearSegment;
+    A.nearSegment = (...a) => (calls++, near(...a));
+    let p; try { p = T.plan(big, bigDefs, {tjunctions: true, clearance: false}); } finally { A.nearSegment = near; }
+    const junctions = p.add.filter(i => String(i.teardropAnchor).includes("@")).length;
+    assert.equal(junctions, Math.ceil(tracks.length / 7), "a teardrop at every stub");
+    assert.ok(calls <= 2 * junctions, calls + " nearSegment calls for " + junctions + " junctions");
+  }
   // Gerber: teardrops plot as conductor regions on the track's layer.
   const proj = A.project("td", []); proj.documents = [d]; T.apply(d, T.plan(d, defs, {}));
   const model = WaffleFabOutputs.analyse(proj, d.id);

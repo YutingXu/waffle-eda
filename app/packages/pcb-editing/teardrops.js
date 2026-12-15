@@ -97,6 +97,15 @@ globalThis.WaffleTeardrops = (() => {
     // Existing teardrops in scope are replaced; locked ones stay, and no copy is added next to them.
     const remove = pairs ? [] : doc.items.filter(i => isTeardrop(i) && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
+    // Track segments per layer and net in the spatial grid, for the T-junction search.
+    const lanes = new Map(), lane = t => t.layer + "\0" + (t.net || "");
+    if (o.tjunctions) {
+      for (const s of tracks) {
+        if (!lanes.has(lane(s))) lanes.set(lane(s), []);
+        for (let k = 1; k < s.points.length; k++) lanes.get(lane(s)).push({s, a: s.points[k - 1], b: s.points[k]});
+      }
+      for (const [key, list] of lanes) lanes.set(key, WaffleSpatial.create(list, e => [Math.min(e.a[0], e.b[0]), Math.min(e.a[1], e.b[1]), Math.max(e.a[0], e.b[0]), Math.max(e.a[1], e.b[1])]));
+    }
     const add = [], skipped = [];
     let world = null, rules = null;
     const R = globalThis.WaffleRouter;
@@ -162,16 +171,11 @@ globalThis.WaffleTeardrops = (() => {
           continue;
         }
         if (!o.tjunctions) continue;
-        // T junction: this end lies on the interior of another same-net track segment.
-        for (const s of tracks) {
-          if (s === t || s.layer !== t.layer || (s.net || "") !== (t.net || "") || s.width < t.width) continue;
-          let hit = false;
-          for (let k = 1; k < s.points.length && !hit; k++) {
-            const a = s.points[k - 1], b = s.points[k];
-            if (A().nearSegment(p, a, b) < 1e-4 && dist(p, a) > s.width && dist(p, b) > s.width) hit = true;
-          }
-          if (hit && inScope(t.id, s.id)) { emit(s.id + "@" + round(p).join(","), s.id, p, s.width / 2 * 1.4, t, end, u, len); break; }
-        }
+        // T junction: this end lies on the interior of another same-net track segment (the first such
+        // track in board order, as the grid returns segments in the order they were added).
+        const on = lanes.get(lane(t)).query([p[0] - 1e-4, p[1] - 1e-4, p[0] + 1e-4, p[1] + 1e-4]).find(({s, a, b}) =>
+          s !== t && s.width >= t.width && A().nearSegment(p, a, b) < 1e-4 && dist(p, a) > s.width && dist(p, b) > s.width && inScope(t.id, s.id));
+        if (on) emit(on.s.id + "@" + round(p).join(","), on.s.id, p, on.s.width / 2 * 1.4, t, end, u, len);
       }
     }
     return pairs ? {add, remove, skipped, keys, ms: Date.now() - t0} : {add, remove, skipped, ms: Date.now() - t0};
