@@ -877,6 +877,8 @@ globalThis.WaffleAutoplace = (() => {
   // feature(kind, project, docId, defs, o): edits the forked project (atrium-api change()),
   // returning a report; dryRun leaves it alone. kind: place | route | planes.
   const LABELS = {place: "Auto place (proposal)", route: "Route plan (proposal)", planes: "Power planes (proposal)"};
+  // What feature(kind) needs loaded first: the plane planner's calculators (WafflePlanePlanner.ready).
+  const ready = kind => (kind === "planes" ? globalThis.WafflePlanePlanner?.ready() : undefined);
   function feature(kind, project, docId, defs, o = {}) {
     const doc = project.documents.find(d => d.id === docId) || fail("No board " + docId + ".");
     const opts = options(o);
@@ -1065,12 +1067,11 @@ globalThis.WaffleAutoplace = (() => {
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
     const doc = boardOf(h), defs = h.defs();
-    try { if (!globalThis.WaffleCalc && globalThis.WaffleLazy?.modules?.().includes("WaffleCalc")) await WaffleLazy.need("WaffleCalc"); } catch { /* IPC-2221 fallback */ }
     const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
     const {dlg, body, msg, footer} = modal("Plan Power Planes");
     let planned;
-    try { planned = PL.plan(doc, defs, {project: h.project()}); } catch (e) { h.info?.(e.message); dlg.remove(); return null; }
+    try { await PL.ready(); planned = PL.plan(doc, defs, {project: h.project()}); } catch (e) { h.info?.(e.message); dlg.remove(); return null; }
     const layers = [...new Set(planned.assignments.map(a => a.layer))], color = l => LAYER_COLORS[Math.max(0, layers.indexOf(l)) % LAYER_COLORS.length];
     const view = el("div", null, "autoplace-view"), list = el("div", null, "work-list autoplace-rows"), checks = [];
     body.append(el("p", planned.summary, "side-note"), view, list);
@@ -1121,6 +1122,6 @@ globalThis.WaffleAutoplace = (() => {
     }
   }
 
-  return Object.freeze({STRATEGIES, LABELS, propose, applyMoves, stale, headless, feature, summary, diffSvg, preview, openPlacement, openPlanes,
+  return Object.freeze({STRATEGIES, LABELS, propose, applyMoves, stale, headless, ready, feature, summary, diffSvg, preview, openPlacement, openPlanes,
     isPower, isGround, _internal: {prepare, localBoxes, rotBox, mst, scoreOf}});
 })();
