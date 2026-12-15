@@ -74,11 +74,12 @@ globalThis.WaffleFabOutputs = (() => {
   // zero radius, and coincident ends only for at least a half turn (which is then split).
   const arcFits = (p, q, c, sweep) => !sameXY(p, c) && !sameXY(q, c) && (!sameXY(p, q) || Math.abs(sweep) >= 180);
   // One contour (Board Shape segments) on an output grid `map`, for the Gerber, ODB++ and IPC-2581
-  // writers: {first, ops: [{kind: "line", q} | {kind: "arc", p, q, c, ccw}]}. Every step starts at
-  // the previous plotted point, so a tiny source gap before an arc stays inside the arc; a partial
-  // turn whose ends coincide is split at its middle; an arc that does not fit becomes a line;
-  // `close` adds a line back to the first point.
-  function contourPlan(segments, map, close = false) {
+  // writers: {first, ops: [{kind: "line", q} | {kind: "arc", p, q, c, ccw}]}. An arc starts at the
+  // previous plotted point, so a source gap before it stays inside the arc, or with `heads` (the
+  // Gerber writer) at its own plotted head, joined by a line across the gap. A partial turn whose
+  // ends coincide is split at its middle; an arc that does not fit becomes a line; `close` adds a
+  // line back to the first point.
+  function contourPlan(segments, map, {close = false, heads = false} = {}) {
     if (!segments.length) return null;
     const S = WaffleBoardShape, first = map(S.head(segments[0])), ops = [];
     let prev = first;
@@ -87,9 +88,10 @@ globalThis.WaffleFabOutputs = (() => {
     for (const g of segments) {
       const q = map(S.tail(g));
       if (g.kind === "arc") {
-        const c = map(g.c), sweep = A.arcSweep(g);
-        if (arcFits(prev, q, c, sweep)) {
-          if (!sameXY(prev, q) || Math.abs(sweep) >= 360) { arc(g, q, c); continue; }
+        const p = heads ? map(S.head(g)) : prev, c = map(g.c), sweep = A.arcSweep(g);
+        if (arcFits(p, q, c, sweep)) {
+          line(p);
+          if (!sameXY(p, q) || Math.abs(sweep) >= 360) { arc(g, q, c); continue; }
           const mid = map(A.arcPoint(g, g.start + sweep / 2));
           if (!sameXY(mid, c)) { arc(g, mid, c); arc(g, q, c); continue; }
         }
@@ -1220,7 +1222,7 @@ globalThis.WaffleFabOutputs = (() => {
     const drawArc = g => drawContour([{...g, kind: "arc"}]);
     // One exact contour of a stroked profile or a filled region (G75 is set in the header).
     function drawContour(c) {
-      const plan = contourPlan(c, out);
+      const plan = contourPlan(c, out, {heads: true});
       if (!plan) return;
       let linear = true;
       lines.push(xy(plan.first) + "D02*");

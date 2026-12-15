@@ -219,7 +219,7 @@ globalThis.WaffleODB = (() => {
   }
   // A surface contour (WaffleFabOutputs.contourPlan, closed) as OB/OS/OC/OE records.
   function contour(segments,map,type="I") {
-    const plan=G.WaffleFabOutputs.contourPlan(segments,map,true);
+    const plan=G.WaffleFabOutputs.contourPlan(segments,map,{close:true});
     if (!plan?.ops.length) return [];
     return ["OB "+pos(plan.first)+" "+type,...plan.ops.map(op => op.kind==="arc" ? "OC "+pos(op.q)+" "+pos(op.c)+" "+direction(op) : "OS "+pos(op.q)),"OE"];
   }

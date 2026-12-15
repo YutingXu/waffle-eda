@@ -662,7 +662,7 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
 
 // ---- One contour plan for all three writers (WaffleFabOutputs.contourPlan) -----
 {
-  const grid = p => [Math.round(p[0] * 1e3), Math.round(p[1] * 1e3)], plan = (segs, close) => F.contourPlan(segs, grid, close);
+  const grid = p => [Math.round(p[0] * 1e3), Math.round(p[1] * 1e3)], plan = (segs, close) => F.contourPlan(segs, grid, {close});
   const kinds = r => r.ops.map(op => op.kind);
   // Ends that share a grid point: a partial turn under a half turn is no curve, from a half turn it is split.
   assert.deepEqual(kinds(plan([S.line([0, 0], [1, 0]), S.arc([1, 0.0002], .0002, 270, 100, true)])), ["line"]);
@@ -679,8 +679,19 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   assert.deepEqual(kinds(plan([S.arc([.0006, 0], .0004, 170, 190, false)])), [], "a split whose middle is on the centre is no curve");
   assert.deepEqual(kinds(plan([S.line([0, 0], [1, 0]), S.arc([1, 0], .002, 0, 90, true)])), ["line", "line"], "an arc that would start on its centre is a line");
   assert.deepEqual(kinds(plan([S.arc([0, 0], 2, 0, 0, false)])), ["arc"], "a full circle is one curve");
-  const gap = plan([S.line([0, 0], [1, 0]), S.arc([1, 1.01], 1, 270, 0, true)]);
-  assert.deepEqual([kinds(gap), gap.ops[1].p], [["line", "arc"], [1000, 0]], "an arc after a source gap starts at the previous plotted point");
+  const gapped = [S.line([0, 0], [1, 0]), S.arc([1, 1.01], 1, 90, 0, true)], gap = plan(gapped);
+  assert.deepEqual([kinds(gap), gap.ops[1].p], [["line", "arc"], [1000, 0]], "ODB++ and IPC-2581: an arc after a source gap starts at the previous plotted point");
+  const headed = F.contourPlan(gapped, grid, {heads: true});
+  assert.deepEqual([kinds(headed), headed.ops.at(-1).p], [["line", "line", "arc"], [1000, 10]], "Gerber: a line joins the gap to the arc's head");
+  const stitch = F.contourPlan([S.line([0, 0], [1, 0]), S.arc([1, 1.0004], 1, 90, 0, true)], grid, {heads: true});
+  assert.deepEqual([kinds(stitch), stitch.ops[1].p], [["line", "arc"], [1000, 0]], "a gap inside one grid step needs no line");
+  // The Gerber profile draws to the arc's head before its G03, so I/J give the true centre.
+  const gp = A.project("GapToArc", []), gpcb = gp.documents.find(d => d.kind === "pcb");
+  const gc = [S.line([3, 0], [20, 0]), S.line([20, 0], [20, -20]), S.line([20, -20], [0, -20]), S.line([0, -20], [0, -3]), S.arc([3.01, -3], 3, 180, 270, true)];
+  const gflat = S.flattenContour(gc);
+  Object.assign(gpcb, {outline: gflat, boardShape: {version: 1, contour: gc, cutouts: [], sig: S.signature(gflat)}});
+  const gm = F.analyse(gp, gpcb), gtext = F.gerber(gm, F.gerberLayers(gm).find(l => l.ext === "GM1"), F.settle({date, origin: "absolute"})).content;
+  assert.match(gtext, /\nX0Y3000000D01\*\nX10000Y3000000D01\*\nG03X3010000Y0I3000000J0D01\*\n/);
   assert.deepEqual(kinds(plan([S.line([0, 0], [1, 0]), S.line([1, 0], [1, 1])], true)), ["line", "line", "line"], "close returns to the start");
   // Pours with true arcs: IPC-2581 curves where Gerber writes G02/G03 and ODB++ OC.
   const p = WaffleParts.example(), pcb = p.documents.find(d => d.kind === "pcb"), b = F.analyse(p, pcb).extents;
