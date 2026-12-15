@@ -33,7 +33,8 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `set_grid` | edit | document_id, **grid** | Set a document's snap grid (mm). |
 | `set_units` | edit | **units** | Set the project's display units. |
 | `set_hop_overs` | edit | document_id, **on** | Turn hop-over wire crossings on or off for a schematic. |
-| `add_document` | edit | **kind**, **name** | Add a schematic sheet or PCB layout. |
+| `sheet_setup` | edit | document_id, size, orientation | Set a schematic sheet's paper size and orientation, as Properties › Document settings does; without size and orientation, read them. Returns the size, orientation, width and height (mm) and, after a change, the setup before it. A sheet that keeps the frame of its imported source document takes size source or none only. |
+| `add_document` | edit | **kind**, **name**, size, orientation | Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape). |
 | `rename_document` | edit | **document_id**, **name** | Rename a document. |
 | `delete_document` | edit | **document_id** | Delete a document from the project (refuses to delete the last remaining document). |
 | `rename_project` | edit | **name** | Rename the project. |
@@ -607,7 +608,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `sch-repeat-channels` | Repeat selection as channels… | packages/schematic-authoring/channels.js registerAction | interactive only: repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators. |
 | `sch-sheet-entry` | Sheet Entry | place | `run_command` `add_items` |
 | `sch-sheet-symbol` | Sheet Symbol… | place | `run_command` `add_items` |
-| `sch-sheet-template` | Sheet Template… | design | interactive only: chooses a schematic sheet template and edits its title block in a dialog. No headless tool applies a sheet template; render draws the sheet with its title block. |
+| `sch-sheet-template` | Sheet Template… | design | interactive only: applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block. |
 | `sch-signal-harness` | Harness » Signal Harness | place | `run_command` `add_items` |
 | `sch-smart-paste` | Smart Paste… | edit | interactive only: pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries. |
 | `sch-sync-entries` | Synchronize Sheet Entries and Ports… | tools | `run_command` `sync_sheet_entries` |

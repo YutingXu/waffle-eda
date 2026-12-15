@@ -10,7 +10,7 @@ def module(name, *requires):
 MODULES = {
     "butter-history-undo": module("kernel/transactions/undo-store"),
     "butter-history-edits": module("packages/history-diff-merge/history-edits"),
-    "butter-history-list": module("packages/history-diff-merge/history-panel", "butter-history-undo"),
+    "butter-history-list": module("packages/history-diff-merge/history-panel", "butter-history-undo", "sch-objects"),
     "butter-history-visual": module("packages/history-diff-merge/visual-history"),
     "butter-history-nav": module("shell/workbench/nav-common", "model"),
     "butter-history-session": module("packages/history-diff-merge/history-session", "butter-history-list", "butter-history-edits",

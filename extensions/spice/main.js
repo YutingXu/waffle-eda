@@ -473,7 +473,7 @@ exports.activate = function (api, context) {
     const addNet = n => { lib(); if (n && !X.GROUND.test(n) && !nets.includes(n)) nets.push(n); };
     for (const i of items) {
       if (i.kind === "wire") addNet(c.byWire?.[i.id]);
-      else if (["netlabel", "port", "power", "offsheet"].includes(i.kind)) addNet(i.text);
+      else if (c.byTag?.[i.id]) addNet(c.byTag[i.id]);
       else if (i.kind === "part") for (const [k, n] of Object.entries(c.byPin || {})) if (k.startsWith(i.id + "/")) addNet(n);
     }
     if (!nets.length) throw Error("The selection touches no nets. Select wires, net labels or parts.");

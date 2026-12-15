@@ -741,7 +741,7 @@ Connectivity of a document.
 - **Permission:** read:project
 - **Parameters:**
   - `options` (object): `{doc}`: document id (default: the active document).
-- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}}`. Boards: the editor's connectivity report as plain data.
+- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.
 
 ```js
 const c = await api.query.connectivity();
@@ -791,7 +791,7 @@ Collect edits and apply them as one guarded proposal and one undo step.
 - **Permission:** propose:edits or write:edits
 - **Parameters:**
   - `label` (string): Undo label (optional; `transaction(fn)` works).
-  - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline})`, `addDefinition(def) → id`, `select(ids)`. May be async.
+  - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline, sheet})` (`sheet` is a schematic's `{size, orientation}`, the choices of Properties › Document settings), `addDefinition(def) → id`, `select(ids)`. May be async.
 - **Returns:** `{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review. `result` is what `fn` returned.
 - **Limit:** Operations per transaction: 200,000.
 

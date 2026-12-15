@@ -87,6 +87,14 @@ FIELD_AT = ("(refAt and valueAt are [dx, dy] in mm from the part's origin in the
 ITEM_KINDS = ["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad", "polygon", "power", "port", "offsheet",
               "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
               "compilemask", "blanket"]  # model.js allowedItems
+# Schematic paper sizes: the names of WaffleSchAppearance.sheetSizes (app/packages/schematic-authoring/sch-appearance.js), which
+# owns them; tests/automation/headless-parity.py checks that the two agree.
+SHEET_SIZES = ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E", "Altium A4", "Altium A3", "Altium A2", "Altium A1",
+               "Altium A0", "Altium A", "Altium B", "Altium C", "Altium D", "Altium E", "Letter", "Legal", "Tabloid",
+               "OrCAD A", "OrCAD B", "OrCAD C", "OrCAD D", "OrCAD E"]
+SHEET = {"size": {"enum": SHEET_SIZES + ["none", "source"], "description": "Paper size: ISO A4 to A0, ANSI A to E, or the legacy Altium and OrCAD "
+                  "sheet sizes (Altium A4 is the default); none makes the sheet infinite, and source returns an imported sheet to its source document's frame."},
+         "orientation": {"enum": ["landscape", "portrait"], "description": "Orientation of a paper size."}}
 FENCE_SOURCE = {"type": "object", "additionalProperties": False, "maxProperties": 8, "properties": {
     "trackIds": IDS, "net": S(), "netClass": S(), "pair": S(), "nets": {"type": "array", "items": S(), "maxItems": 1000},
     "polygonId": S(), "regionId": S(), "poured": BOOL, "outline": BOOL, "cutouts": BOOL}}
@@ -205,7 +213,12 @@ COMMANDS = {
     "set_grid": cmd("Set a document's snap grid (mm).", "edit", (), dict(document_id=DOC, grid={"type": "number", "minimum": 0.001, "maximum": 100}), ["grid"]),
     "set_units": cmd("Set the project's display units.", "edit", (), dict(units={"enum": ["mm", "mil"]}), ["units"]),
     "set_hop_overs": cmd("Turn hop-over wire crossings on or off for a schematic.", "edit", (), dict(document_id=DOC, on=BOOL), ["on"]),
-    "add_document": cmd("Add a schematic sheet or PCB layout.", "edit", (), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1)), ["kind", "name"]),
+    "sheet_setup": cmd("Set a schematic sheet's paper size and orientation, as Properties › Document settings does; without size and orientation, "
+                       "read them. Returns the size, orientation, width and height (mm) and, after a change, the setup before it. A sheet that keeps "
+                       "the frame of its imported source document takes size source or none only.", "edit", ("sch-appearance",),
+                       dict(document_id=dict(DOC, description="Schematic sheet ID or name. Defaults to the first schematic."), **SHEET)),
+    "add_document": cmd("Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape).",
+                        "edit", ("sch-appearance",), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1), **SHEET), ["kind", "name"]),
     "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"]),
     "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", (), dict(document_id=DOC), ["document_id"]),
     "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"]),
@@ -634,7 +647,9 @@ COVERAGE.update({
     "sch-auto-wire": I("a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points."),
     "sch-smart-paste": I("pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries."),
     "sch-parameter-manager": I("a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters."),
-    "sch-sheet-template": I("chooses a schematic sheet template and edits its title block in a dialog. No headless tool applies a sheet template; render draws the sheet with its title block."),
+    "sch-sheet-template": I("applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one "
+                            "and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies "
+                            "a template or sets the title block, border or zones, and render draws the sheet with its title block."),
     "pcb-annotate": I("renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; "
                       "edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints."),
     "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
@@ -744,8 +759,10 @@ def tools(edit):
          {"command": {"enum": names}, "args": {"type": "object", "maxProperties": 64}, "mode": mode, "source_sha256": edit["source_sha256"]},
          ["command"], "edit"),
         ("list_commands", "List the headless editor commands: without command, each command's name, kind, one-line description and argument "
-         "names (a * marks a required one); with command, that command's strict argument schema and the menu actions it covers.",
-         {"command": {"enum": names}, "detail": {"enum": ["names", "full"], "description": "Without command: names (default) or every full schema."}},
+         "names (a * marks a required one); with command, that command's strict argument schema and the menu actions it covers; with action, "
+         "the editor's menu and key actions matching it, each with its headless command or tool or, when it has none, the reason.",
+         {"command": {"enum": names}, "detail": {"enum": ["names", "full"], "description": "Without command: names (default) or every full schema."},
+          "action": S(80, minLength=1, description="An editor action ID or part of one, such as sheet-template or annotate (spaces read as hyphens).")},
          [], "read"),
     ]
 
@@ -767,7 +784,18 @@ def _brief(description, properties, required):
             "args": ", ".join(k + "*" if k in required else k for k in properties)}
 
 
+ACTIONS_SHOWN = 50
+
+
 def list_commands(automation, a):
+    if "action" in a:
+        # The recorded headless path of each editor action whose ID contains the text (or one a PATTERNS rule covers).
+        if {"command", "detail"} & set(a):
+            raise ValueError("action lists editor actions and takes neither command nor detail; pass action alone, or command and detail without it.")
+        text = "-".join(a["action"].lower().replace("…", "").split())
+        hits = sorted(n for n in COVERAGE if text in n.lower()) or ([text] if coverage(text)["status"] != "missing" else [])
+        return dict({"actions": [dict(action=n, **coverage(n)) for n in hits[:ACTIONS_SHOWN]], "total": len(hits)},
+                    **({"truncated": True} if len(hits) > ACTIONS_SHOWN else {}))
     butter = automation.butter_catalog()
     names = [a["command"]] if "command" in a else sorted(COMMANDS) + sorted(ALIASES) + sorted(butter)
     if "command" not in a and a.get("detail", "names") == "names":
@@ -783,7 +811,8 @@ def list_commands(automation, a):
             else:
                 c = COMMANDS[n]
                 out.append(dict({"command": n, "kind": c["kind"]}, **_brief(c["description"], c["props"], c["required"])))
-        return {"commands": out, "total": len(out), "note": "Pass command for one command's argument schema; * marks a required argument."}
+        return {"commands": out, "total": len(out), "note": "Pass command for one command's argument schema, or action for an editor action's headless path or why it has none; "
+                "* marks a required argument."}
     actions = {}
     for action, v in COVERAGE.items():
         if v[0] != "interactive":

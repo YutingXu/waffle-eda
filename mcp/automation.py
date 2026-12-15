@@ -175,8 +175,28 @@ def _bounds(low, high, unit=""):
     return "at least " + text(low) if low is not None else "at most " + text(high)
 
 
+def _received(value):
+    """What a refusal quotes of the value it refuses: short text whole, long text, lists and objects by size."""
+    if type(value) is float and not math.isfinite(value):
+        return "a non-finite number"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False) if len(value) <= 40 else "a string of %d characters" % len(value)
+    if isinstance(value, list):
+        return "a list of %d entries" % len(value)
+    return "an object" if isinstance(value, dict) else json.dumps(value)
+
+
+def _takes(schema):
+    """What an argument accepts, for a refusal that names a missing one."""
+    if "enum" in schema:
+        return "one of " + ", ".join(map(str, schema["enum"]))
+    kinds = schema.get("type")
+    return " or ".join(kinds) if isinstance(kinds, list) else kinds or "any value"
+
+
 def validate(schema, value, where="arguments", *, butter=False):
-    """Check `value` against the JSON Schema subset used by these tools."""
+    """Check `value` against the JSON Schema subset used by these tools. A refusal names the argument,
+    quotes what it received (_received) and states what it accepts."""
     kinds = schema.get("type")
     if butter and type(value) is float and (value != value or abs(value) == float("inf")):
         raise ToolError(where + " must contain finite numbers.", "invalid_arguments")
@@ -188,32 +208,32 @@ def validate(schema, value, where="arguments", *, butter=False):
                  "boolean": lambda v: type(v) is bool, "object": lambda v: isinstance(v, dict),
                  "array": lambda v: isinstance(v, list), "null": lambda v: v is None}
         if not any(tests[k](value) for k in kinds):
-            raise ToolError(where + " must be " + " or ".join(kinds) + ".", "invalid_arguments")
+            raise ToolError(where + " must be " + " or ".join(kinds) + ", not " + _received(value) + ".", "invalid_arguments")
     if "const" in schema:
         c = schema["const"]
         if not (value == c and type(value) is type(c)):
-            raise ToolError(where + " must be " + json.dumps(c) + ".", "invalid_arguments")
+            raise ToolError(where + " must be " + json.dumps(c) + ", not " + _received(value) + ".", "invalid_arguments")
     if "enum" in schema:
         equivalent = _butter_value(value) in map(_butter_value, schema["enum"]) if butter else any(
             value == e and type(value) is type(e) for e in schema["enum"])
         if not equivalent:
-            raise ToolError(where + " must be one of " + ", ".join(map(str, schema["enum"])) + ".", "invalid_arguments")
+            raise ToolError(where + " must be one of " + ", ".join(map(str, schema["enum"])) + ", not " + _received(value) + ".", "invalid_arguments")
     if isinstance(value, str):
         if len(value) > schema.get("maxLength", 1 << 30) or len(value) < schema.get("minLength", 0):
-            raise ToolError(where + " has an invalid length (" + _bounds(schema.get("minLength"), schema.get("maxLength"), " characters") + ").",
+            raise ToolError(where + " must be " + _bounds(schema.get("minLength"), schema.get("maxLength")) + " characters long, not " + _received(value) + ".",
                             "invalid_arguments")
         pattern = schema.get("pattern")
         # ECMAScript's unflagged terminal anchor requires the absolute end of the string.
         if butter and pattern and pattern.endswith("$") and not pattern.endswith(r"\$"):
             pattern = pattern[:-1] + r"\Z"
         if pattern is not None and not re.search(pattern, value, re.ASCII if butter else 0):
-            raise ToolError(where + " is not in the expected format.", "invalid_arguments")
+            raise ToolError(where + " " + _received(value) + " is not in the expected format (" + schema["pattern"] + ").", "invalid_arguments")
     if type(value) in (int, float) and type(value) is not bool:
         if value < schema.get("minimum", float("-inf")) or value > schema.get("maximum", float("inf")):
-            raise ToolError(where + " is out of range (" + _bounds(schema.get("minimum"), schema.get("maximum")) + ").", "invalid_arguments")
+            raise ToolError(where + " is " + _received(value) + ", out of range (" + _bounds(schema.get("minimum"), schema.get("maximum")) + ").", "invalid_arguments")
     if isinstance(value, list):
         if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 1 << 30):
-            raise ToolError(where + " has the wrong number of entries (" + _bounds(schema.get("minItems"), schema.get("maxItems")) + ").",
+            raise ToolError(where + " has %d entries; it takes %s." % (len(value), _bounds(schema.get("minItems"), schema.get("maxItems"))),
                             "invalid_arguments")
         if schema.get("uniqueItems"):
             key = _butter_value if butter else lambda v: json.dumps(v, sort_keys=True)
@@ -229,7 +249,7 @@ def validate(schema, value, where="arguments", *, butter=False):
             raise ToolError(where + " has too few entries.", "invalid_arguments")
         for key in schema.get("required", []):
             if key not in value:
-                raise ToolError(where + " requires " + key + ".", "invalid_arguments")
+                raise ToolError(where + " requires " + key + " (" + _takes(props.get(key, {})) + ").", "invalid_arguments")
         extra = schema.get("additionalProperties", True)
         for key, item in value.items():
             if butter and key in ("constructor", "prototype", "__proto__"):
@@ -987,8 +1007,12 @@ class Automation:
              "direction schematic back-annotates designators, comments and footprints from the board. dry_run validates on a copy and changes nothing."
              " Nets are removed or renamed only when every pad on them was compared. Ambiguous component identities hold the entire ECO. "
              "dry_run returns component_review. Choose its source and target plus their stamps in match_decisions, "
-             "use target null for a new schematic component, and choose keep or remove for an unpaired footprint." + UNTRUSTED_NOTE,
-             dict(document_id=DOC, scope={"type": "string", "maxLength": 256, "description": "Schematic sheet ID, or * (default) for all."},
+             "use target null for a new schematic component, and choose keep or remove for an unpaired footprint. "
+             "A write stores its scope on the board as the sheets the board implements; * removes it, and a board with no stored scope implements "
+             "every sheet no other board's stored scope claims. run_erc, check and read_netlist use the same sheets." + UNTRUSTED_NOTE,
+             dict(document_id=DOC, scope={"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name, with the sheets below it, or * for "
+                                                                                              "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
+                                                                                              "The result's scope is * or the sheet IDs compared."},
                   direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},

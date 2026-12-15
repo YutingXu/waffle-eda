@@ -306,6 +306,20 @@ def _flatten_contour(contour, tol=0.005):
     return pts
 
 
+# Schematic objects whose text names the net at their point: Waffle.isNetTag and Waffle.netTagName
+# (app/kernel/model/model.js). A harness port or a bus name (WaffleSchObjects.isBus: D[0..7], USB{DP DM})
+# names no single net. tests/automation/mcp.py checks both against the app.
+NET_TAG_KINDS = frozenset(("netlabel", "power", "port", "offsheet"))
+_BUS_NAME = re.compile(r"(.*?)\[(\d+)\.\.(\d+)\]|[^{}]*\{[^{}]+\}")
+
+
+def net_tag_name(item):
+    text = item.get("text")
+    if item.get("kind") not in NET_TAG_KINDS or item.get("harnessType") or not isinstance(text, str) or not text:
+        return ""
+    return "" if _BUS_NAME.fullmatch(text.strip()) else text
+
+
 def _item_layer(item, doc_kind):
     layer = item.get("layer")
     if layer:
@@ -994,7 +1008,7 @@ class Server:
                     continue
                 if net is not None:
                     pin_nets = (i.get("pinNets") or {}).values()
-                    if i.get("net") != net and net not in pin_nets and not (i["kind"] == "netlabel" and i.get("text") == net):
+                    if i.get("net") != net and net not in pin_nets and not (net and net_tag_name(i) == net):
                         continue
                 rows.append(_format_item(i, include_pour))
             return {"document_id": d["id"], "untrusted_design_text": True, **self._provenance(member_id=d["id"], doc=d), **page(rows, a)}
@@ -1006,7 +1020,7 @@ class Server:
         for i in d["items"]:
             pairs = list((i.get("pinNets") or {}).items())
             if i.get("net"): pairs.append((None, i["net"]))
-            if i["kind"] == "netlabel": pairs.append((None, i["text"]))
+            if net_tag_name(i): pairs.append((None, net_tag_name(i)))
             for pin, net in pairs:
                 if not net: continue
                 row = nets.setdefault(net, {"name": net, "pad_assignments": 0, "objects": 0})

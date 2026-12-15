@@ -450,6 +450,11 @@ globalThis.WaffleAPI = (() => {
             if (k === "name") { if (typeof v !== "string" || !v.trim()) throw Error(label + "a document name cannot be empty."); d.name = v; }
             else if (k === "grid") { if (!(v >= A.units.MIN_GRID - 1e-9 && v < 1e4)) throw Error(label + "invalid grid."); d.grid = v; }
             else if (k === "outline") { if (!(Array.isArray(v) && (v.length === 0 || A.validOutline(v)))) throw Error(label + "the outline must enclose an area."); d.outline = JSON.parse(JSON.stringify(v)); }
+            else if (k === "sheet") {
+              // A schematic's size and orientation, through the Properties inspector's writer, which replaces d.sheet.
+              if (!plain(v) || Object.keys(v).some(f => f !== "size" && f !== "orientation")) throw Error(label + "sheet takes size and orientation.");
+              try { WaffleSchAppearance.setSheetSetup(d, v); } catch (e) { throw Error(label + e.message); }
+            }
             else throw Error(label + "document field " + k + " cannot be set from a script.");
           }
           break;
@@ -1376,7 +1381,8 @@ globalThis.WaffleAPI = (() => {
         const c = A.connectivity(d, defs()), ids = new Set();
         for (const [k, n] of c.byPin) if (n === name) ids.add(k.split("/")[0]);
         for (const [k, n] of c.byWire) if (n === name) ids.add(k);
-        return d.items.filter(i => ids.has(i.id) || (i.kind === "netlabel" && i.text === name)).map(i => pick(i, o.fields));
+        for (const [k, n] of c.byTag) if (n === name) ids.add(k);
+        return d.items.filter(i => ids.has(i.id)).map(i => pick(i, o.fields));
       }],
       "selection.get": [R, () => [...(host.selection?.() || [])]],
       "selection.items": [R, (o = {}) => { const ids = new Set(host.selection?.() || []); return docOf().items.filter(i => ids.has(i.id)).map(i => pick(i, o.fields)); }],
@@ -1397,7 +1403,7 @@ globalThis.WaffleAPI = (() => {
         const d = docOf(o.doc);
         if (d.kind === "pcb") return withFeature("connectivity", f => toPlain(f(d, defs())));
         const c = A.connectivity(d, defs());
-        return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire)};
+        return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire), byTag: Object.fromEntries(c.byTag)};
       }],
       "rules.query": [R, (type, o = {}) => withFeature("rules", f => toPlain(f(board(o.doc), type, o, {project: project()})))],
       "rules.get": [R, (o = {}) => { const d = docOf(o.doc); return globalThis.WaffleRules?.stored(d, project()) || globalThis.WaffleRules?.defaults() || null; }],

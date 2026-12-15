@@ -134,7 +134,9 @@ globalThis.WaffleDesignQueryParser = (() => {
       }
       let kind = word();
       if (!kinds.has(kind)) expected("Choose an object kind, such as part, net or track.");
+      // Schematic and board text are stored as label (Altium's IsText).
       if (kind === "component") kind = "part";
+      else if (kind === "text") kind = "label";
       at++;
       if (peek().kind === "end") return {ok:true,source,kind,ast:null};
       if (is("where")) at++;

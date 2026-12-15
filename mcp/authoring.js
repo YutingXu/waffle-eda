@@ -208,7 +208,8 @@ globalThis.WaffleAuthorV2 = (() => {
     ctx.touched();
     let eco = null;
     if (a.update_pcb !== false) {
-      const e = ctx.author.update_pcb({document_id: r.board_id, scope: r.sheet_id, limit: 1});
+      // Compares the imported sheet alone; the board keeps the sheets it implements (Waffle.boardScope).
+      const e = ctx.author.update_pcb({document_id: r.board_id, scope: r.sheet_id, keep_scope: true, limit: 1});
       eco = {applied: e.applied, failed: e.failed, groups: e.groups, valid: e.valid, untrusted_design_text: {issues: (e.untrusted_design_text?.issues || []).slice(0, 50)}};
     }
     const {issues, sheet_name, ...rest} = r;

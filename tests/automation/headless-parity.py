@@ -46,17 +46,18 @@ def worker_contract():
     script = """
         (() => {
             const worker = globalThis.WaffleCommandsHeadless;
-            // These arguments select the edit path of both conditional commands.
-            const editArgs = {replacement:"", action:"remove"};
+            // These arguments select the edit path of the conditional commands.
+            const editArgs = {replacement:"", action:"remove", size:"A4"};
             return JSON.stringify({
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
-                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"})],
-                revision: globalThis.WaffleLegacyCommandContract.allowsLockedRevision
+                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {})],
+                revision: globalThis.WaffleLegacyCommandContract.allowsLockedRevision,
+                sheetSizes: globalThis.WaffleSchAppearance.sheetSizes.map(size => size.name)
             });
         })()
     """
-    modules = ("commands-headless",)
+    modules = ("commands-headless", "sch-appearance")
     lib = load_jsc()
     if lib:
         js = JavaScriptCore(lib, modules)
@@ -207,10 +208,12 @@ class Inventory(unittest.TestCase):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
         self.assertEqual(worker["unknown"], [None, None])
-        self.assertEqual(worker["inspections"], ["read", "read"])
+        self.assertEqual(worker["inspections"], ["read", "read", "read"])
         exceptions = {"new_revision", "release_revision", "set_revision_status", "set_variant"}
         self.assertEqual(set(worker["revision"]), exceptions)
         self.assertEqual({name for name in C.COMMANDS if C.allows_locked_revision(name)}, exceptions)
+        # The paper sizes sheet_setup and add_document offer are the ones the sheet appearance owns.
+        self.assertEqual(C.SHEET_SIZES, worker["sheetSizes"])
 
     def test_editor_session_actions_are_interactive(self):
         for action in ("collab-live", "show-problems", "components-panel", "input-diagnostics", "frame-monitor"):
@@ -304,6 +307,8 @@ class Smoke(unittest.TestCase):
             ("set_units", {"units": "mil"}, "plan", True),
             ("set_hop_overs", {"document_id": S, "on": True}, "plan", True),
             ("add_document", {"kind": "schematic", "name": "Power"}, "plan", True),
+            ("sheet_setup", {"document_id": S}, None, True),
+            ("sheet_setup", {"document_id": S, "size": "A3", "orientation": "portrait"}, "plan", True),
             ("rename_document", {"document_id": P, "name": "Main board"}, "plan", True),
             ("delete_document", {"document_id": "smoke-extra"}, "plan", True),
             ("rename_project", {"name": "Renamed Smoke"}, "plan", True),

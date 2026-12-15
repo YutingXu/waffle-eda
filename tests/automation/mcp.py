@@ -147,6 +147,31 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(self.request("unknown", {})["error"]["code"], -32601)
         self.assertEqual(authored_files(self.path.parent), self.original)
 
+    def test_net_tags_name_nets_as_the_app_does(self):
+        # list_items(net=) and list_nets read power ports, ports and off-sheet connectors as net labels;
+        # server.net_tag_name must agree with Waffle.isNetTag and Waffle.netTagName (app/kernel/model/model.js).
+        sys.path.insert(0, str(SERVER.parent))
+        import server
+        texts = [("GND", {}), (" D[0..7] ", {}), ("USB{DP DM}", {}), ("H1", {"harnessType": "USB"}), ("", {}), (7, {})]
+        kinds = sorted(server.NET_TAG_KINDS | {"wire", "part", "label", "textframe", "bus", "busentry", "sheetsymbol", "junction", "harnessconnector"})
+        samples = [{"kind": k, "text": t, **extra} for k in kinds for t, extra in texts]
+        setup = "".join("require(" + json.dumps(str(path)) + ");\n" for _, path in resolve(("sch-objects",)))
+        script = "console.log(JSON.stringify(" + json.dumps(samples) + ".map(i => [Waffle.isNetTag(i), Waffle.netTagName(i)])))"
+        app = json.loads(subprocess.run(["node", "-"], input=setup + script, text=True, capture_output=True, check=True).stdout)
+        self.assertEqual([[i["kind"] in server.NET_TAG_KINDS, server.net_tag_name(i)] for i in samples], app)
+        items = [{"kind": "wire", "id": "w", "points": [[0, 0], [40, 0]]},
+                 {"kind": "netlabel", "id": "nl", "x": 0, "y": 0, "text": "GND"},
+                 {"kind": "power", "id": "pw", "x": 10, "y": 0, "text": "GND", "style": "ground"},
+                 {"kind": "port", "id": "pt", "x": 20, "y": 0, "text": "GND", "io": "unspecified"},
+                 {"kind": "offsheet", "id": "os", "x": 30, "y": 0, "text": "GND"},
+                 {"kind": "power", "id": "vcc", "x": 50, "y": 0, "text": "VCC"}]
+        self.design["documents"].append({"id": "sheet", "kind": "schematic", "name": "Sheet", "items": items})
+        write_design(self.path, self.design)
+        self.open_project(self.path)
+        self.initialize()
+        self.assertEqual(sorted(i["id"] for i in self.tool("list_items", {"document_id": "sheet", "net": "GND"})["items"]), ["nl", "os", "pt", "pw"])
+        self.assertEqual([(n["name"], n["objects"]) for n in self.tool("list_nets", {"document_id": "sheet"})["items"]], [("GND", 4), ("VCC", 1)])
+
     def test_headless_performance_session_uses_the_shared_snapshot(self):
         self.open_project(make_sample(Path(self.temp.name) / "performance", "Sensor.waffle"),
                           "--read-only", "--enable-butter", "motion")
@@ -517,7 +542,7 @@ class HeadlessToolTests(HeadlessFixture):
         sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
         self.start("--allow-write")
         # B4: a value out of range states the bounds tools/list publishes.
-        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is out of range (0 to 500).")
+        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is 501, out of range (0 to 500).")
         # B6: components by designator; a designator on the sheet and the board is ambiguous; a miss says what lists them.
         self.assertEqual(self.tool("inspect_component", {"component_id": "j1", "document_id": sheet["name"]})["component"]["ref"], "J1")
         both = self.tool("inspect_component", {"component_id": "J1"}, error=True)
@@ -1977,6 +2002,43 @@ class HeadlessToolTests(HeadlessFixture):
         board = next(d for d in saved["documents"] if d["kind"] == "pcb")
         self.assertEqual([(p["id"], p["ref"], p["x"]) for p in board["items"]], [("first", "R1", 3), ("second", "R12", 5)])
 
+    def test_second_board_implements_its_own_sheet(self):
+        """Closed beta 0.8.5 (second report), item 3: a second board updated from its own sheet stores that scope, and
+        ERC, check and read_netlist compare it with that sheet only (Waffle.boardScope)."""
+        self.start("--allow-write")
+        sheet = next(d["id"] for d in self.design["documents"] if d["kind"] == "schematic")
+        add = lambda kind, name: self.tool("run_command", {"command": "add_document", "mode": "write", "args": {"kind": kind, "name": name}})["document_id"]
+        cart, board2 = add("schematic", "Cartridge"), add("pcb", "Cartridge board")
+        for k, part in enumerate(["std-r", "std-c", "std-tp"]):
+            self.tool("place_part", {"sheet": cart, "def": part, "x": 30.48 + 15.24 * k, "y": 30.48, "mode": "write"})
+        self.tool("annotate", {"mode": "write"}, timeout=30)
+        self.assertEqual(self.tool("update_pcb", {"document_id": board2, "scope": cart, "dry_run": True}, timeout=30)["scope"], [cart])
+        self.assertNotIn("scope", next(d for d in read_design(self.path)["documents"] if d["id"] == board2).get("sync") or {}, "a dry run stores nothing")
+        done = self.tool("update_pcb", {"document_id": board2, "scope": "Cartridge", "mode": "write"}, timeout=30)
+        self.assertEqual(done["scope"], [cart])
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == board2)["sync"]["scope"], [cart], "the write stored its scope")
+        erc = self.tool("run_erc", {"limit": 500}, timeout=60)
+        mismatches = [m for group in erc["classes"].values() for m in group["items"] if m["check"] == "boardMismatch"]
+        self.assertEqual((mismatches, erc["by_check"].get("boardMismatch", 0)), ([], 0), "each board is compared with the sheets it implements")
+        checked = self.tool("check", {"checks": ["schematic.boardMismatch"], "limit": 500}, timeout=60)
+        self.assertEqual(checked["total"], 0)
+        netlist = self.tool("read_netlist", {"document_id": board2}, timeout=30)
+        self.assertEqual((netlist["scope"], netlist["counts"]["parts"]), ([cart], 3))
+        self.assertEqual(netlist["sheets"], [cart])
+        # The main board has no stored scope: it implements every sheet no other board's stored scope claims.
+        main = self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)
+        self.assertEqual((main["scope"], main["sheets"], main["counts"]["parts"]), ("*", [sheet], 7), "a board without a stored scope leaves out claimed sheets")
+        unscoped = self.tool("update_pcb", {"document_id": self.pcb, "dry_run": True}, timeout=30)
+        self.assertEqual((unscoped["scope"], unscoped["changes"]), ("*", 0), "the main board does not ask for the Cartridge parts")
+        self.assertEqual(self.tool("check", {"checks": ["cross.sync"], "limit": 500}, timeout=60)["total"], 0)
+        self.assertEqual(self.tool("update_pcb", {"document_id": board2, "dry_run": True}, timeout=30)["scope"], [cart], "the default is the stored scope")
+        # A sheet stores the scope; * on a write removes it again, and the board goes back to the unclaimed sheets.
+        self.tool("update_pcb", {"document_id": self.pcb, "scope": sheet, "mode": "write"}, timeout=30)
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["sync"]["scope"], [sheet])
+        self.tool("update_pcb", {"document_id": self.pcb, "scope": "*", "only": [], "mode": "write"}, timeout=30)
+        self.assertNotIn("scope", next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb).get("sync") or {})
+        self.assertEqual(self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)["counts"]["parts"], 7)
+
     def test_design_authoring_tools(self):
         self.start()
         board = self.pcb
@@ -3019,6 +3081,54 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             self.tool("run_command", {"command": "delete_document", "mode": "write", "args": {"document_id": doc_id}})
         self.assertIn("last remaining", self.tool("run_command", {"command": "delete_document", "mode": "write",
                                                                   "args": {"document_id": remaining[-1]}}, error=True))
+
+    def test_schematic_sheet_size_and_orientation(self):
+        # A sheet's paper: sheet_setup changes an existing sheet's, add_document sets a new one's, through the Properties
+        # inspector's writer. Both survive the Format 2.0 folder and a fresh server, and the PDF pages follow them.
+        self.start_server("--allow-write")
+        self.initialize()
+        docs = self.tool("list_documents")["documents"]
+        sch, pcb = next(d for d in docs if d["kind"] == "schematic"), next(d for d in docs if d["kind"] == "pcb")
+        command = lambda name, args, mode="write", **kw: self.tool("run_command", dict({"command": name, "args": args}, **({"mode": mode} if mode else {})),  # noqa: E731
+                                                                   timeout=60, **kw)
+        added = command("add_document", {"kind": "schematic", "name": "Power", "size": "A3"})
+        self.assertEqual(added["untrusted_design_text"]["sheet"], {"size": "A3", "orientation": "landscape", "width": 420, "height": 297})
+        changed = command("sheet_setup", {"document_id": sch["id"], "size": "ANSI B", "orientation": "portrait"})
+        self.assertEqual((changed["document_id"], changed["width"], changed["height"]), (sch["id"], 279.4, 431.8))
+        self.assertEqual(changed["untrusted_design_text"]["before"], {"size": "Altium A4", "orientation": "landscape", "width": 292.1, "height": 193.04})
+        self.assertEqual(changed["untrusted_design_text"]["orientation"], "portrait")
+        # Each refusal names the argument and what it takes, and changes nothing.
+        refusals = [
+            ("sheet_setup", {"document_id": sch["id"], "size": "B5"}, ["args.size", "A4", "ANSI B", "none"]),
+            ("sheet_setup", {"document_id": sch["id"], "orientation": "upright"}, ["args.orientation", "landscape", "portrait"]),
+            ("sheet_setup", {"document_id": pcb["id"], "size": "A3"}, ["document_id", "is a PCB layout", "schematic sheet"]),
+            ("sheet_setup", {"document_id": "Nowhere", "size": "A3"}, ["no document Nowhere"]),
+            ("add_document", {"kind": "pcb", "name": "Board 2", "size": "A3"}, ["size sets up a schematic sheet", 'kind is "pcb"']),
+        ]
+        for name, args, words in refusals:
+            message = command(name, args, error=True)
+            for word in words:
+                self.assertIn(word, message, (name, args))
+        command("sheet_setup", {"document_id": added["document_id"], "size": "none"})
+        message = command("sheet_setup", {"document_id": added["document_id"], "orientation": "portrait"}, error=True)
+        self.assertIn('orientation "portrait" needs a paper size, and this sheet is infinite; give size too, one of A4, A3', message)
+        command("sheet_setup", {"document_id": added["document_id"], "size": "A3"})
+        self.assertEqual([d["name"] for d in self.tool("list_documents")["documents"]].count("Board 2"), 0)
+        # A fresh server reads the saved folder; without size and orientation sheet_setup reads the setup, and the KiCad export takes the sheets' paper.
+        self.start_server()
+        self.initialize()
+        read = lambda doc: command("sheet_setup", {"document_id": doc}, mode=None)  # noqa: E731
+        self.assertEqual(read(sch["id"])["untrusted_design_text"], {"size": "ANSI B", "orientation": "portrait"})
+        self.assertEqual((read("Power")["width"], read("Power")["height"]), (420, 297))
+        for doc, paper in ((sch["id"], '(paper "B" portrait)'), (added["document_id"], '(paper "A3")')):
+            exported = self.tool("export_kicad", {"document_id": doc, "output_dir": "kicad-" + doc}, timeout=60)
+            sheet, = [Path(f["path"]) for f in exported["files"] if f["path"].endswith(".kicad_sch")]
+            self.assertIn(paper, sheet.read_text(encoding="utf-8"))
+        # list_commands gives an editor action without a headless path its recorded reason.
+        found = self.tool("list_commands", {"action": "Sheet Template"})
+        self.assertEqual([(a["action"], a["status"]) for a in found["actions"]], [("sch-sheet-template", "interactive")])
+        self.assertIn("Headless sheet_setup sets a sheet's size and orientation", found["actions"][0]["reason"])
+        self.assertEqual(self.tool("list_commands", {"action": "sch-sheet-symbol"})["actions"], [{"action": "sch-sheet-symbol", "status": "command", "target": "add_items"}])
 
     def test_board_cutouts_arc_tracks_symbol_rules_and_pipeline(self):
         self.start_server("--allow-write")

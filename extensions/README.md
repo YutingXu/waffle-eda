@@ -170,7 +170,7 @@ const r = await api.transaction("Add vias", tx => {
   tx.move(partId, 1, 0);                // schematic wires follow moved parts
   tx.transform(partId, {angle: 90});
   tx.remove([a, b]);
-  tx.setDocument(doc, {name, grid, outline});
+  tx.setDocument(doc, {name, grid, outline, sheet: {size: "A3", orientation: "landscape"}});  // sheet: a schematic's paper
   tx.select([id]);
 });
 // r = {applied, added: [ids], removed}. With propose:edits the user may pick a subset: {declined: true} if discarded.

@@ -4,7 +4,9 @@
 // format-2 model. The window title follows the rename. A sheet changed on disk while the user edits it
 // during the read of its new definition is a conflict, not an overwrite. A one-sheet PDF reads what it draws
 // (the schematic sheets and their definitions), so a broken board cannot fail it, and it equals the PDF made
-// with everything loaded; a whole-project PDF refuses, naming the broken file.
+// with everything loaded; a whole-project PDF refuses, naming the broken file. Open sheets deleted outside
+// (file and manifest row) leave the project with one notice and no prompt; open sheets whose files alone went
+// missing get one prompt between them, whose Restore Saved Copies writes each back.
 // Real app controls and workers, with native folder grants backed by an in-memory fixture.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
@@ -34,6 +36,117 @@ function files(stage) {
   }));
 }
 const before=files(0), after=files(1), later=files(2);
+// Six open sheets, deleted outside Waffle as MCP delete_document deletes them (file and manifest row, one
+// transaction) or with their rows kept and only the files gone (a git checkout, an Explorer delete). Each case
+// asks at most once, however many watcher events repeat it: no notice per sheet, no stack of modal dialogs.
+const sheets=["S1 Power","S2 MCU","S3 Headers","S4 ADC","S5 Sensors","S6 Display"];
+function benchFiles(listed) {
+  const p=Waffle.project("Bench supply",[]), [root,board]=p.documents;
+  p.id="bench";root.id="root";root.name="Supply";board.id="board";
+  sheets.forEach((name,i)=>{const s=Waffle.sheet("schematic",name);s.id="s"+(i+1);if(listed(s.id))p.documents.push(s);});
+  const {files}=WaffleFormat2Model.fromEditor(p,{entryDocument:root.id});
+  return files.map(({path,file})=>{
+    const bytes=WaffleFormat2.serialize(file), key=path.endsWith(".waffle") ? "Bench supply.waffle" : path;
+    return {path:key,base64:Buffer.from(bytes).toString("base64"),sha256:WaffleFormat2.sha256(bytes)};
+  });
+}
+async function removedOutside(browser) {
+  const all=benchFiles(()=>true), fewer=benchFiles(id=>!["s1","s2","s3"].includes(id)).find(f=>f.path==="Bench supply.waffle");
+  const context=await browser.newContext({viewport:{width:1400,height:900}}), page=await context.newPage(), errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  try {
+    await context.addInitScript(all=>{
+      const files=new Map(all.map(f=>[f.path,f]));
+      let seq=0;
+      globalThis.outside=(paths,manifest)=>{
+        if(manifest) files.set(manifest.path,manifest);
+        for(const path of paths) if(path!==manifest?.path) files.delete(path);
+        dispatchEvent(new CustomEvent("folderChanged",{detail:{grant:"root-grant",seq:++seq,paths}}));
+      };
+      globalThis.again=(paths,overflow=false)=>dispatchEvent(new CustomEvent("folderChanged",{detail:{grant:"root-grant",seq:++seq,paths,overflow}}));
+      globalThis.onDisk=path=>files.has(path);
+      const hex=buffer=>[...new Uint8Array(buffer)].map(b=>b.toString(16).padStart(2,"0")).join("");
+      globalThis.WaffleHost={
+        platform:"mac",async open(){return [{name:"Bench supply.waffle",folderProject:{grant:"root-grant",manifest:"Bench supply.waffle",name:"Bench supply"}}];},
+        async folderReadLease(){return {lease:"read-lease"};}, async folderRelease(){}, async folderAdopt(){return true;},
+        async folderClose(){}, async folderLocalState(){return {};}, finishedOpening(){}, markOpened(){}, clearProjectPath(){}, setDirty(){},
+        async folderCommit({plan}){
+          const hashes={};
+          for(const row of plan){
+            const sha256=hex(await crypto.subtle.digest("SHA-256",Uint8Array.from(atob(row.data),x=>x.charCodeAt(0))));
+            files.set(row.path,{path:row.path,base64:row.data,sha256});hashes[row.path]=sha256;
+          }
+          return {saved:true,hashes};
+        },
+        async folderRead({paths}){
+          return {files:paths.map(path=>{const f=files.get(path);if(!f)throw Error("Missing "+path);
+            const bytes=Uint8Array.from(atob(f.base64),x=>x.charCodeAt(0));return {path,bytes,length:bytes.length,sha256:f.sha256};})};
+        }
+      };
+    },all);
+    await page.goto(pathToFileURL(path.join(app,"index.html")).href);
+    await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
+    await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
+    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
+    // Every sheet open in a tab, S3 shown.
+    for(const id of ["s1","s2","s3","s4","s5","s6","s3"]) {
+      await page.evaluate(id=>WaffleNavHost.selectDocument(id),id);
+      await page.waitForFunction(id=>WaffleNavHost.doc().id===id,id);
+    }
+    // Waits for every reload the watcher events started; returns what the window shows.
+    const settled=()=>page.evaluate(async()=>{
+      const f=WaffleNavHost.folderProject();
+      await f.synchronize([]);
+      const modals=[...document.querySelectorAll("dialog")].filter(d=>d.matches(":modal"));
+      return {modals:modals.map(d=>({title:d.querySelector("h2")?.textContent,text:d.textContent,
+          backdrop:getComputedStyle(d,"::backdrop").backgroundColor})),
+        documents:WaffleNavHost.project().documents.map(d=>d.id),shown:WaffleNavHost.doc().id,
+        tabs:[...document.querySelectorAll("#document-tabs [data-tab]")].map(t=>t.dataset.tab),
+        openTabs:f.localState.openTabs,status:document.getElementById("status")?.textContent,conflicts:[...f.conflicts.keys()]};
+    });
+    const removed=["S1 Power.wsch","S2 MCU.wsch","S3 Headers.wsch"];
+    await page.evaluate(([paths,manifest])=>outside(paths,manifest),[[fewer.path,...removed],fewer]);
+    const gone=await settled();
+    assert.deepEqual(gone.modals,[],"no prompt for documents deliberately removed from the project");
+    assert.equal(gone.status,"3 documents were removed from the project outside Waffle: S1 Power, S2 MCU, S3 Headers.");
+    for(const id of ["s1","s2","s3"]) {
+      assert.ok(!gone.documents.includes(id) && !gone.tabs.includes(id) && !gone.openTabs.includes(id),id+" left the project and its tab closed: "+JSON.stringify(gone));
+    }
+    assert.notEqual(gone.shown,"s3","the shown sheet left; another document shows");
+    assert.ok(gone.tabs.includes(gone.shown));
+    await page.evaluate(paths=>again(paths),removed);
+    assert.deepEqual((await settled()).modals,[],"a repeated event asks nothing");
+    await page.evaluate(()=>again([],true));
+    const overflow=await settled();
+    assert.deepEqual(overflow.modals,[],"an overflow event asks nothing");
+    assert.deepEqual(overflow.documents,gone.documents);
+    console.log("PASS three open sheets removed from the project outside Waffle leave it with one notice and no prompt, however often the watcher repeats");
+    const missing=["S4 ADC.wsch","S5 Sensors.wsch","S6 Display.wsch"];
+    await page.evaluate(paths=>outside(paths),missing);
+    const asked=await settled();
+    assert.equal(asked.modals.length,1,"one prompt for three missing files: "+JSON.stringify(asked.modals));
+    assert.equal(asked.modals[0].title,"Documents missing");
+    assert.match(asked.modals[0].text,/S4 ADC, S5 Sensors and S6 Display are missing on disk/);
+    assert.deepEqual(asked.conflicts.sort(),["s4","s5","s6"]);
+    await page.evaluate(paths=>again(paths),missing);
+    assert.equal((await settled()).modals.length,1,"a repeated event opens no second prompt");
+    await page.evaluate(()=>again([],true));
+    assert.equal((await settled()).modals.length,1,"an overflow event opens no second prompt");
+    const prompt=page.locator("dialog[open]").filter({hasText:"are missing on disk"});
+    assert.deepEqual(await prompt.locator(".ui-dialog-actions button").allTextContents(),["Cancel","Restore Saved Copies"]);
+    await prompt.getByRole("button",{name:"Restore Saved Copies",exact:true}).click();
+    await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
+      .catch(()=>assert.fail("Restore Saved Copies restores every listed document"));
+    const restored=await settled();
+    assert.deepEqual(restored.modals,[]);
+    assert.equal(restored.status,"3 documents restored.");
+    assert.deepEqual(await page.evaluate(paths=>paths.map(onDisk),missing),[true,true,true]);
+    assert.deepEqual(await page.evaluate(()=>["s4","s5","s6"].map(id=>WaffleNavHost.folderProject().getDocumentRef(id).missing)),[undefined,undefined,undefined]);
+    console.log("PASS three open sheets whose files went missing are asked about once, and Restore Saved Copies writes each back");
+    assert.deepEqual(errors,[]);
+  } finally { await context.close(); }
+}
 const pick=(stage,keys)=>keys.map(key=>({...stage.get(key),path:key}));
 const changed=pick(after,["Bench supply.waffle","Supply.wsch","libraries/Test point.wlib"]);
 const changedLater=pick(later,["Bench supply.waffle","Supply.wsch","libraries/Capacitor.wlib"]);
@@ -132,6 +245,7 @@ for(const [key,file] of before) file.path=key;
     "the edit made during the read stays; the disk version waits for review");
   console.log("PASS an edit made while an outside change's definition is read is kept, and the change becomes a conflict");
   assert.deepEqual(errors,[]);
+  await removedOutside(browser);
  } catch(error) {
   const state=await page.evaluate(()=>({status:document.querySelector("#status")?.textContent,
     library:globalThis.WaffleNavHost?.project().library.map(d=>d.id)})).catch(()=>null);

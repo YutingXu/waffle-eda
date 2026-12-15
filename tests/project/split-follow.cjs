@@ -4,7 +4,7 @@
 // against a fake two-pane editor host. The active pane never moves and never takes focus.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
-require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/shell/workbench/editor-motion.js");require("../../app/shell/navigation/split-follow.js");
+require("../../app/kernel/model/hierarchy.js");require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/shell/workbench/editor-motion.js");require("../../app/shell/navigation/split-follow.js");
 const A=Waffle,C=WaffleNavCommon,X=WaffleCrossProbe,F=WaffleSplitFollow,M=WaffleMotion;
 const clone=o=>JSON.parse(JSON.stringify(o));
 const project=WaffleParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
@@ -30,6 +30,12 @@ assert.equal(F.counterpartFor({documents:[sch]},defs,sch.id,[]),null,"no board: 
   assert.equal(F.counterpartFor(p,d2,b.id,[vin.id]),s1.id,"a selected track picks a sheet that carries its net");
   assert.equal(F.counterpartFor(p,d2,s1.id,[]),b.id,"a sheet picks the board holding most of its parts, not the empty one");
   assert.equal(F.counterpartFor(p,d2,"sheet-2",[r1.id]),b.id,"a part's board");
+  // A board implements the sheets of its stored scope (board.sync.scope): that board, not the guess.
+  require("../../app/kernel/model/hierarchy.js");
+  p.documents.find(d=>d.id==="board-2").sync={scope:["sheet-2"]};
+  assert.equal(F.counterpartFor(p,d2,"sheet-2",[]),"board-2","a sheet picks the board that implements it");
+  assert.equal(F.counterpartFor(p,d2,"board-2",[]),"sheet-2","a board picks a sheet it implements");
+  assert.equal(F.counterpartFor(p,d2,s1.id,[]),b.id,"other sheets keep the guess");
 }
 
 // ---------------------------------------------------------------- follow target

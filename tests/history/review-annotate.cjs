@@ -6,7 +6,7 @@
 // and no listeners or renderer while the mode is off.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-for (const m of ["model", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "sch-objects", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleReviewComments, N = WaffleReviewAnnotate;
 
 function project() {
@@ -33,6 +33,9 @@ assert.equal(N.prettyValue("U1", "LM358"), "LM358", "other parts keep their valu
 assert.equal(N.prettyValue("R1", "10k 1%"), "10k 1%", "anything unusual is shown as written");
 assert.equal(N.describe({kind: "track", width: .25}, "GND", "mm"), "Track · 0.25 mm · GND");
 assert.equal(N.describe({kind: "via", diameter: .6}, "GND", "mm"), "Via · 0.6 mm · GND");
+// Every net tag (Waffle.isNetTag) reads with its name; schematic text and text frames by their kind word.
+assert.deepEqual([{kind: "offsheet", text: "CLK"}, {kind: "power", text: "GND"}, {kind: "label", text: "Rev A"}, {kind: "textframe", text: "Notes"}].map(i => N.describe(i, "", "mm")),
+  ["Off sheet connector CLK", "Power port GND", "Text", "Text frame"]);
 
 // ---- the hierarchy: pad/pin → part → net → room
 const p = project(), board = p.documents[0], defs = new Map(p.library.map(d => [d.id, d]));

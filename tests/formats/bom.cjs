@@ -128,6 +128,22 @@ p2.documents[1].items.find(i=>i.ref==="J1").def="fp-alt";
 p2.documents[1].items.push({...A.clone(p2.documents[1].items.find(i=>i.ref==="C1")),id:"b-C9",ref:"C9",link:"link-C9"});
 assert.deepEqual(B.collect(p2).mismatches.map(m=>[m.ref,m.kind,m.schematic,m.board]),
   [["C9","board-only","","10 nF"],["J1","footprint","PinHeader_1×03_2.54mm","Conn_Alt"],["R2","comment","220 Ω","100 Ω"]]);
+// A second board implementing its own sheet: each board is compared with the sheets it implements
+// (board.sync.scope, Waffle.boardSheets), so neither lists the other's parts as schematic-only.
+{
+  require("../../app/kernel/model/hierarchy.js");
+  const q=WaffleParts.example(),[main,board]=q.documents,cart=A.sheet("schematic","Cartridge"),board2=A.sheet("pcb","Cartridge board");
+  q.documents.push(cart,board2);
+  const part={...A.clone(main.items.find(i=>i.ref==="C1")),id:"s-C7",ref:"C7",link:"link-C7"};
+  cart.items.push(part);board2.items.push({...A.clone(board.items.find(i=>i.ref==="C1")),id:"b-C7",ref:"C7",link:"link-C7"});
+  const differences=b=>B.collect(q,{board:b.id}).mismatches.map(m=>[m.ref,m.kind]);
+  assert.deepEqual(differences(board),[["C7","schematic-only"]],"without a scope a board is compared with every sheet");
+  board.sync={scope:[main.id]};board2.sync={scope:[cart.id]};
+  assert.deepEqual(differences(board),[],"each board is compared with its own sheet");
+  assert.deepEqual(differences(board2),[]);
+  delete board.sync;
+  assert.deepEqual(differences(board),[],"an unscoped board leaves out the sheet the other board claims");
+}
 p2.library.find(d=>d.id==="std-r").description="Chip resistor";
 c=B.collect(p2,{source:"pcb"});rows=B.build(c);
 assert.equal(c.source,"pcb");

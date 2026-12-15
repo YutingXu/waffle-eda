@@ -139,7 +139,7 @@ assert.throws(()=>E.restore({project:()=>branched,edit(){throw Error("live edit 
 assert.deepEqual(branched,newTip);
 
 {
-  for (const file of ["source-file","table-data","history-panel","visual-history"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
+  for (const file of ["source-file","table-data","sch-objects","history-panel","visual-history"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
   const T=WaffleTableData, q=Waffle.project("Reviewed table"), doc=q.documents[0], past=[], future=[];
   let id=0;
   const seed=T.create(2,2,()=>String(++id)), [r0,r1]=seed.rows, [c0,c1]=seed.columns;

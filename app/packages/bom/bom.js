@@ -267,12 +267,12 @@ globalThis.WaffleBOM = (() => {
     }
     const unannotated = included.filter(e => !e.ref || e.ref.includes("?")).length;
     if (unannotated) notes.push(unannotated + " component" + (unannotated === 1 ? " is" : "s are") + " not annotated.");
-    // Differences between the schematic and the board, matched by designator.
+    // Differences between the board and the sheets it implements (Waffle.boardSheets), matched by designator.
     let mismatches = [];
     if (board && sheets.length) {
       const physical = e => !["Not in BOM", "Power or virtual symbol", "No footprint"].includes(classify(e));
-      const left = new Map(), right = new Map();
-      for (const e of sheetUnique) if (e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
+      const left = new Map(), right = new Map(), own = Waffle.boardSheets(project, board);
+      for (const e of sheetUnique) if (own.has(e.docId) && e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
       for (const e of boardUnique) if (e.ref && !e.ref.includes("?")) right.set(upper(e.ref), e);
       const add = (kind, s, b) => mismatches.push({ref: (s || b).ref, kind,
         schematic: s ? (kind === "footprint" ? s.footprint : s.comment) : "", board: b ? (kind === "footprint" ? b.footprint : b.comment) : "",

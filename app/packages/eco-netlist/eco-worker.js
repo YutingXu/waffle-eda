@@ -13,7 +13,7 @@ globalThis.WaffleECOWorker = (() => {
     if (!job || !job.done && !active(job)) {
       const E = G.WaffleECO, started = job = {users:new Set([signal])};
       const forget = () => { if (boards.get(boardId) === started) boards.delete(boardId); };
-      started.result = E.planAsync(project, {board:boardId, scope:"*", direction:"pcb", layout:false}, () => active(started)).then(plan => {
+      started.result = E.planAsync(project, {board:boardId, direction:"pcb", layout:false}, () => active(started)).then(plan => {
         if (!plan) { forget(); return null; }
         started.done = true;
         return {findings:G.WaffleECOFindings.forBoard(project, board, plan, store.itemPositions), status:E.comparisonSummary(plan)};

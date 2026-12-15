@@ -23,15 +23,16 @@ globalThis.WaffleNetlistText = (() => {
       if (!origins.has(physical)) origins.set(physical, []);
       origins.get(physical).push({doc, part});
     };
+    // A board's netlist lists the sheets it implements (n.sheets, Waffle.boardSheets; n.scope its stored scope).
     const n = board || schematic ? G.WaffleNetlist.extract(project,{source:schematic ? "schematic" : "pcb", board:board?.id, defs, hierarchy:hier, onPart}) :
-      {components:[], nets:[], source:"schematic", issues:[]};
+      {components:[], nets:[], source:"schematic", scope:"*", issues:[]};
     const groups = [["netlist 1"]], components = n.components.slice().sort((a,b) => compare(a.ref,b.ref));
     groups.push(components.map(c => "part " + atom(c.ref) + " device " + atom(c.part || "") + " value " + atom(c.value || "") + " footprint " + atom(c.footprint || "") +
       " pins " + list(c.pins.slice().sort((a,b) => compare(a.number,b.number)).map(p => atom(p.number) + ":" + p.type))));
     const nets = new Map(n.nets.map(net => [net.name,net.nodes]));
     // Include named wire-only or copper-only nets even when they have no part pins.
     const declare = name => { if (name && !nets.has(name)) nets.set(name,[]); };
-    if (hier) for (const net of hier.nets) declare(net.name);
+    if (hier) { for (const net of hier.nets) if (!n.sheets || net.local.some(g => n.sheets.includes(g.inst.doc.id))) declare(net.name); }
     else if (board) for (const i of board.items) { declare(i.net); for (const net of Object.values(i.pinNets || {})) declare(net); }
     groups.push(names(nets.keys()).map(name => {
       const pins = nets.get(name).slice().sort((a,b) => compare(a.ref,b.ref) || compare(a.pin,b.pin));
@@ -61,7 +62,7 @@ globalThis.WaffleNetlistText = (() => {
     groups.push([...tags.values()].sort((a,b) => compare(a.name,b.name)).map(t =>
       "tag " + atom(t.name) + " nets " + nameList(t.nets) + " signals " + nameList(t.signals)));
     const text = groups.filter(g => g.length).map(g => g.join("\n")).join("\n\n") + "\n";
-    return {text, source:n.source, board:board?.id ?? null, counts:{parts:components.length, nets:nets.size, signals:M.signals.length, tags:tags.size},
+    return {text, source:n.source, board:board?.id ?? null, scope:n.scope, sheets:n.sheets ?? null, counts:{parts:components.length, nets:nets.size, signals:M.signals.length, tags:tags.size},
       issues:n.issues, ...(options.navigation ? {origins, hierarchy:hier, signals:M} : {})};
   }
 

@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
 const {load,defsOf}=require("./support/helpers.cjs");
-load(["model","parts","sch-objects","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author","eco-findings"]);
+load(["model","parts","sch-objects","hierarchy","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author","eco-findings"]);
 const A=Waffle,E=WaffleECO;
 const dualDef=(extraPins=[],padCount=4,fpName="D")=>{
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
@@ -215,7 +215,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const tp=parts(pcb).find(i=>i.ref===t.ref);assert.equal(tp.pinNets["1"],"SPI_CLK");
   const scoped=E.plan(p,{board:pcb.id,scope:sch.id});
   assert.equal(byAction(scoped,"removeNet").length,0,"nets of other sheets are not removed");
-  assert.equal(E.plan(p,{board:pcb.id,scope:"Second"}).scope,second.id,"scope by sheet name");
+  assert.deepEqual(E.plan(p,{board:pcb.id,scope:"Second"}).scope,[second.id],"scope by sheet name");
   assert.throws(()=>E.plan(p,{board:pcb.id,scope:"Nope"}),/No schematic sheet/);
   E.execute(p,scoped);assert.equal(tp.pinNets["1"],"SPI_CLK");
   // A conflicting label skips C1-2: GND stays on every pad.
@@ -484,3 +484,57 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   console.log("PASS ECO findings skip added parts by partId and follow room members; "+reads+" board reads");
 }
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");
+
+// ---------------------------------------------------------------- board scope
+// The sheets a board implements: board.sync.scope (Waffle.boardScope), a sheet with the sheets below it. A
+// write stores the scope it compared, a dry run does not, All schematics removes it, and it is part of the
+// ECO's undo step. A plan without a scope compares the stored one. Format 2 keeps it with the board.
+{
+  for(const m of ["shared/encoding-crypto/uuid-v7","undo-store","source-file","pour-marker","format-2-codec","format-2-units","format-2-values","format-2-model"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const {declared}=require("../support/declared-edit.cjs");
+  const p=A.project("Two boards",WaffleParts.catalogue),[sch,pcb]=p.documents;
+  const cart=A.sheet("schematic","Cartridge"),power=A.sheet("schematic","Cartridge power"),pcb2=A.sheet("pcb","Cartridge board");
+  p.documents.push(cart,power,pcb2);
+  cart.items.push({id:A.id(),kind:"sheetsymbol",name:"Power",sheet:power.id,x:100,y:0,w:20,h:20,entries:[]});
+  for(const [sheet,n] of [[sch,3],[cart,2],[power,1]])for(let k=0;k<n;k++)W.placePart(p,{sheet:sheet.id,def:"std-r",x:15.24*k,y:0});
+  const refs=b=>parts(b).map(i=>i.ref).sort(),sheetRefs=d=>parts(d).map(i=>i.ref).sort();
+  E.update(p,{board:pcb.id,scope:sch.id});
+  assert.deepEqual(pcb.sync.scope,[sch.id],"a write stores its scope");
+  assert.deepEqual(refs(pcb),sheetRefs(sch));
+  E.update(p,{board:pcb2.id,scope:"Cartridge",dryRun:true});
+  assert.equal(pcb2.sync?.scope,undefined,"a dry run stores nothing");
+  const r=E.update(p,{board:pcb2.id,scope:"Cartridge"}).report;
+  assert.ok(r.scopeChanged);assert.deepEqual(pcb2.sync.scope,[cart.id]);
+  assert.deepEqual(refs(pcb2),[...sheetRefs(cart),...sheetRefs(power)].sort(),"a sheet's scope holds the sheets below it");
+  assert.deepEqual(A.boardScope(p,pcb2),[cart.id]);assert.deepEqual([...A.boardSheets(p,pcb2)].sort(),[cart.id,power.id].sort());
+  const stored=E.plan(p,{board:pcb2.id});
+  assert.deepEqual(stored.scope,[cart.id],"a plan without a scope compares the stored one");assert.equal(stored.changes.length,0);
+  // No stored scope ("*") is every sheet no other board's stored scope claims, so the boards never ask for each other's parts.
+  assert.equal(byAction(E.plan(p,{board:pcb2.id,scope:"*"}),"addComponent").length,0,"* leaves out the sheets Board layout claims");
+  delete pcb.sync.scope;
+  assert.deepEqual([...A.boardSheets(p,pcb)],[sch.id]);
+  const unscoped=E.plan(p,{board:pcb.id});
+  assert.equal(unscoped.scope,"*");assert.equal(unscoped.changes.filter(c=>c.selected).length,0,"an unscoped board leaves out the sheets Cartridge board claims");
+  pcb2.sync.scope=[cart.id,sch.id];
+  assert.equal(A.boardSheets(p,pcb).size,0);assert.equal(byAction(E.plan(p,{board:pcb.id}),"addComponent").length,0,"a board left with no sheet plans nothing to add");
+  pcb2.sync.scope=[cart.id];pcb.sync.scope=[sch.id];
+  // Executing stores a new scope even with nothing to change: how a board already in sync gets one.
+  delete pcb2.sync.scope;
+  const again=E.execute(p,E.plan(p,{board:pcb2.id,scope:cart.id}));
+  assert.equal(again.applied,0);assert.ok(again.scopeChanged);assert.deepEqual(pcb2.sync.scope,[cart.id]);
+  assert.ok(!E.execute(p,E.plan(p,{board:pcb2.id})).scopeChanged,"the same scope is not written again");
+  assert.ok(!E.execute(p,E.plan(p,{board:pcb2.id,scope:"*"}),[],{keepScope:true}).scopeChanged,"keepScope (import_netlist) leaves the scope");assert.deepEqual(pcb2.sync.scope,[cart.id]);
+  // All schematics removes the scope, in the ECO's one undo step (the editor declares every document whole).
+  const every=E.plan(p,{board:pcb2.id,scope:"*"});
+  const cleared=declared(p,t=>{t.push(...p.documents.map(doc=>({doc,items:doc.items,fields:true})),{library:true},{fields:true});return E.execute(p,every,[]);},{label:"All schematics, nothing ticked"});
+  assert.ok(cleared.scopeChanged);assert.equal(pcb2.sync?.scope,undefined,"All schematics removes the scope");
+  E.execute(p,stored);
+  // A deleted sheet leaves the scope; with none left the board implements every sheet again.
+  assert.deepEqual(A.boardScope({...p,documents:p.documents.filter(d=>d!==cart)},pcb2),"*");
+  // Format 2 keeps the scope in the board's settings.
+  const M=WaffleFormat2Model,F2=WaffleFormat2;
+  const file=M.fromEditor(p).files.map(f=>M.parse(F2.serialize(f.file))).find(f=>f.header.id===pcb2.id);
+  assert.deepEqual(M.document(file).sync.scope,[cart.id],"Format 2 round trip");
+  console.log("PASS board scope: stored on write, not on a dry run, subtrees, default plan, cleared by All schematics in one undo step, deleted sheets, Format 2");
+}
