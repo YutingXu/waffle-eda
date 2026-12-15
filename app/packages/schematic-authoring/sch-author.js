@@ -111,8 +111,8 @@ globalThis.WaffleSchAuthor = (() => {
     return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
   }
   const wireEdit = () => globalThis.WaffleWireEdit;
-  function junctions(doc, wire) {
-    return wireEdit()?.autoJunctions?.(doc, wire, {force: true}).map(j => j.id) || [];
+  function junctions(p, doc, wire) {
+    return wireEdit()?.autoJunctions?.(doc, wire, {force: true, defs: defsOf(p)}).map(j => j.id) || [];
   }
   function connectionPoints(p, doc) {
     const defs = defsOf(p), out = [];
@@ -180,7 +180,7 @@ globalThis.WaffleSchAuthor = (() => {
     const net = typeof a.net === "string" ? a.net.trim() : "";
     if (net) wire.net = net;
     doc.items.push(wire);
-    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
+    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(p, doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
   }
   const placeAt = (p, doc, a) => a.at ? pinAt(p, doc, a.at.designator, a.at.pin).at : num(a.x) && num(a.y) ? snapPt(doc, a.x, a.y, a.snap) : fail("Give the position as x and y in mm, or at: {designator, pin}.");
   function addNetLabel(p, a) {

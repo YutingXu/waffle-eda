@@ -89,7 +89,7 @@ assert.equal(I.catalogue("en")["menu.file"], "File");
 assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
 
 // ---- switching (headless: no document, the catalogue is already added) ----------------------------
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   I.add("en-XA", {"test.rows": "[{count, plural, one {# ŕöŵ} other {# ŕöŵš}}]"});
   const seen = [];
   const off = I.onChange((id, was) => seen.push(was + ">" + id));
@@ -134,4 +134,4 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   assert.ok(km.includes('["new","' + en["cmd.new"] + '"'), "cmd.new is the keymap title");
   assert.equal(en["cmd.route.pcb"], "Route track");
   console.log("i18n ok:", keys.length, "keys");
-})().catch(e => { console.error(e); process.exitCode = 1; throw e; });
+});

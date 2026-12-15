@@ -194,7 +194,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   assert.equal(g.resolveRef({family:"anchor",name:"U3",binding:{target:{itemId:right.id,docId:flat.id}}}).target.id,right.id);
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const definition = {id:"part", footprint:{pads:[basePad], courtyard:[1,-.5,2,.5]}};
   const anchor = part("anchor","U3",definition.id,0,0), firstPad = pad("first",1.5,0);
   const items = [anchor,firstPad,...Array.from({length:256},(_,i)=>pad("p"+i,i+10,0))];
@@ -295,4 +295,4 @@ globalThis.__testDone = (async () => {
   assert.ok(cg.spatial([59,-6,71,6]).includes("g-cut"));
 
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");
-})();
+});

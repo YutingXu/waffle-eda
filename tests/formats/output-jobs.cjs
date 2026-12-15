@@ -246,7 +246,7 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
 }
 
 // ---- Asynchronous runner with progress and an asynchronous PDF -----------------
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const p = project(), events = [];
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});
@@ -352,4 +352,4 @@ globalThis.__testDone = (async () => {
     if (prevPref === undefined) delete globalThis.WafflePref; else globalThis.WafflePref = prevPref;
   }
   console.log("PASS output-jobs: format, presets (JLCPCB, PCBWay, Full release, Review pack), manifest, thresholds, zip, paths, async + PDF; dense job " + ms + " ms");
-})();
+});

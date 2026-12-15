@@ -375,7 +375,7 @@ console.log("PASS imported board rules: PiDP-11 fixture " + before.total + " vio
   out.converted + " of " + out.total + " Altium rules");
 
 // A failed compiler load leaves the imported rule offer and source artwork available for retry.
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const raw = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
   const project = A.project("Compiler retry");
   project.documents = raw.documents;
@@ -430,4 +430,4 @@ globalThis.__testDone = (async () => {
     globalThis.WaffleLazy = oldLazy;
     globalThis.WafflePrefs = oldPrefs;
   }
-})().catch(error => {console.error(error); process.exitCode = 1;});
+});

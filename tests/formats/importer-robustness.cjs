@@ -77,6 +77,6 @@ async function regressions() {
   assert.equal(local.S.cached(null), null);
   console.log("IPC references, Excellon tools and STEP worker and cache regressions passed.");
 }
-globalThis.__testDone = regressions().then(() => {
+require("../support/async-suite.cjs")(() => regressions().then(() => {
   if (process.versions.node) require("../importer-robustness/run.cjs").run(process.argv.slice(2));
-});
+}));

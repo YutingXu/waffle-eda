@@ -561,7 +561,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
 // Rooms: Place Rectangular / Polygonal Room (each binding), room vertex editing, and the room picks of
 // Delete / Move Room and Edit Room Vertices, driven through the canvas listeners of fresh module instances.
 // The host's pickPoint behaves as the editor's: a tool change resolves it with null.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {appFile} = require("../support/app-source-paths.cjs");
   const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
   const listeners = {}, msgs = [], undo = [];
@@ -921,4 +921,4 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     assert.ok(D.TOOLS["pcb-pour-cutout"] && D.ACTIONS.includes("pcb-pour-cutout"));
   }
   console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
-})().catch(e => { console.error(e); process.exit(1); });
+});

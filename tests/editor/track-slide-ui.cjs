@@ -81,4 +81,4 @@ async function run(){
   assert.deepEqual(WaffleRules.staleTeardrops(after,defs),[],"and are current");
   console.log("PASS track slide: live preview, Esc, one undo step, redo, Alt keeps the rigid move, teardrops rebuilt.");
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

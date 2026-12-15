@@ -20,11 +20,11 @@ WaffleCanvasFast.observe(I);
 WaffleCanvasFast.observe(I);
 assert.equal(created, 1, "one observer per view");
 assert.equal(observed.length, 0, "nothing is observed during the caller's pass");
-globalThis.__testDone = new Promise(resolve => setTimeout(resolve, 5)).then(() => {
+require("../support/async-suite.cjs")(() => new Promise(resolve => setTimeout(resolve, 5)).then(() => {
   assert.deepEqual(observed, [canvas], "the canvas is observed once, after the pass");
   verifyClosedPane();
   console.log("PASS canvas-fast observe: deferred observation, shrink-first resize and pane teardown");
-});
+}));
 
 function verifyClosedPane() {
   const {appFile} = require("../support/app-source-paths.cjs");

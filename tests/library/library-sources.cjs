@@ -385,4 +385,4 @@ const run = async () => {
     console.log("PASS readers have no eval; the KiCad download sends no credentials, referrer or custom headers");
   }
 };
-globalThis.__testDone = run().catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(run);

@@ -51,5 +51,4 @@ async function test() {
   }
   console.log("engine loading: one local payload, suspended visibility, forced modes and fallbacks OK");
 }
-globalThis.__testDone = test();
-globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(test);

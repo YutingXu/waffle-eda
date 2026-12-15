@@ -13,7 +13,7 @@ const {setup} = require("../integration/integration.cjs");
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 const until = async (test, what) => { for (let i = 0; i < 200 && !test(); i++) await tick(10); assert.ok(test(), what); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   await setup();
   const H = globalThis.WaffleNavHost;
   await globalThis.WaffleLazy.need(["WaffleCollabCRDT", "WaffleCollabTransport", "WaffleCollabCursors", "WaffleCollabObjectMotion"]);
@@ -59,5 +59,4 @@ const until = async (test, what) => { for (let i = 0; i < 200 && !test(); i++) a
 
   Live.leave(true);
   console.log("Passed Add Existing to Project in a live session: no replace, session kept, views, hidden layers and messages kept.");
-  process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}, {exit: true});

@@ -118,4 +118,4 @@ async function run(){
   await markupRoundTrip();
   console.log("PASS two independent editors exchange validated PCB selections through native, MIME and typed-text clipboards. Local cut restores IDs, foreign paste regenerates IDs, read denial, stale requests and native text editing preserve selection.");
 }
-globalThis.__testDone=run().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);
