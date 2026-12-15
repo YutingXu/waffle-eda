@@ -124,7 +124,7 @@ globalThis.WafflePanelUI = (() => {
   function checkOf(project, doc) {
     const rev = H?.revision?.();
     if (rev == null) return PN().check(project, doc);
-    const sig = JSON.stringify(doc.panel) + "|" + rev + "|" + doc.id + "|" + JSON.stringify(globalThis.WaffleFabProfiles?.userProfiles?.() ?? null);
+    const sig = JSON.stringify(doc.panel) + "|" + rev + "|" + doc.id + "|" + (globalThis.WaffleFabProfiles?.storedText?.() ?? "");
     if (state.check?.project !== project || state.check.sig !== sig) state.check = {project, sig, result: PN().check(project, doc)};
     return state.check.result;
   }

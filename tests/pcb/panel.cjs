@@ -401,6 +401,20 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
     assert.ok(dist<=50,dist+" segmentDistance calls for "+vc.vlines+" V-score lines");
   }finally{globalThis.WaffleFabOutputs=real;A.nearSegment=near;WaffleGeometry.segmentDistance=segment;}
 }
+// ---- the copper grid holds each track by its capsule, not its centreline ----
+{
+  // One 1.2 mm track beside a single bite, left of it, above the top bite of a run and below the bottom one:
+  // the centreline is outside the bite's query box, the copper edge inside it.
+  for (const [name, by, pts] of [["left", 7.333333, [[35.35, 7.283333], [35.35, 7.383333]]], ["above", 8.283333, [[35.9, 8.933333], [36, 8.933333]]],
+    ["below", 6.383333, [[35.9, 5.733333], [36, 5.733333]]]]) {
+    const {p, b, d} = withPanel({rows: 1, cols: 2, separation: "mousebite", spacing: 2}); rectangular(b);
+    const G = P.layout(p, d), bite = G.bites.find(x => x.at[0] === 36 && Math.abs(x.at[1] - G.instances[0].box[1] - by) < 1e-6);
+    assert.ok(bite, name + ": the bite");
+    b.items.push({id: "t", kind: "track", layer: "Top", net: "GND", width: 1.2, points: pts});
+    const found = P.check(p, d, {date}).items.find(i => i.code === "bite-copper");
+    assert.deepEqual(found?.at, bite.at.map(v => Math.round(v * 1e4) / 1e4), name + ": the track's edge is nearer the bite than the clearance");
+  }
+}
 // ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
 {
   const node=()=>({children:[],append(...c){this.children.push(...c);},replaceChildren(){this.children=[];},dataset:{},classList:{add(){}}});
@@ -418,6 +432,10 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
     d.panel={...d.panel,rows:3};assert.notEqual(inspect(),undefined);assert.equal(checks,3,"a panel edit checks again");
     WaffleFabProfiles.saveUser({name:"Shop",track:.1,space:.1,viaDrill:.2,viaDiameter:.4,annularRing:.1});inspect();
     assert.equal(checks,4,"a fab profile edit checks again");
+    revision=undefined;inspect();inspect();assert.equal(checks,6,"a host without a revision keeps nothing");
+    // A profile stored without a valid id is given a new one on every read; the key is the stored text.
+    revision=5;localStorage.setItem("atrium.fabProfiles.v1",JSON.stringify([{name:"No id",track:.1,space:.1,viaDrill:.2,viaDiameter:.4,annularRing:.1}]));
+    inspect();inspect();assert.equal(checks,7,"a stored profile without an id still keeps the check");
     assert.ok(first.startsWith("Check: "));
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
 }
