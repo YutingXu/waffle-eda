@@ -1053,6 +1053,10 @@ globalThis.WafflePrint = (() => {
     let lease, assets;
     try {
       checkCancel();
+      // A folder project loads its members and definitions on demand: every PDF waits for all of them,
+      // so no sheet or part is left out. The print dialog's action waits the same way before it lists them.
+      if (folder && !folder.completeFor("print")) await folder.requireClosure({purpose:"print",signal:o.signal});
+      checkCancel();
       if (o.includeProject) {
         if (!providers.acquireSavedExportSnapshot) throw Error("A saved portable project snapshot is required to attach the project ZIP.");
         lease=await providers.acquireSavedExportSnapshot({project,signal:o.signal});

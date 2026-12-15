@@ -9,7 +9,9 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.saved_snapshot": "Saved a project snapshot. Newer changes remain open.",
     "import_save.folder.saved": "Saved Waffle project {name}"
   });
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
+  // Workflows that read the whole project: each waits for every member and definition before it opens.
+  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs",
+    "print", "export-pdf"];
   const clone = value => JSON.parse(JSON.stringify(value));
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();

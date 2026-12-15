@@ -5,11 +5,19 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 globalThis.WaffleFolderProject = (() => {
   const docs = new Set(["schematic", "pcb", "drawing", "panel"]);
   const sheetPurposes = new Set(["compile", "erc", "bom", "annotate-reset", "schematic-connections", "schematic-export", "sch-convert-frame"]);
+  // Reads that still show a member when one of its definitions cannot be read (with a diagnostic).
+  const tolerant = new Set(["visible", "navigation", "idle", "view", "disk"]);
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
   const check = signal => { if (signal?.aborted) throw stopped(); };
   const unexpectedModelProof = "A saved body read returned an unexpected model proof.";
   const sha = /^[0-9a-f]{64}$/;
   const stamp = () => globalThis.performance?.now?.() ?? Date.now();
+  // The folder worker reports a cell edit made against an older saved table with the model's message.
+  // A session that has not needed the model yet loads it only to read that message.
+  async function staleTableEdit(error) {
+    if (!globalThis.WaffleFormat2Model) await globalThis.WaffleLazy.need("WaffleFormat2Closure");
+    return error?.message === globalThis.WaffleFormat2Model.tableEditStale;
+  }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
   function workerIO(copperSource = "") {
@@ -307,10 +315,30 @@ globalThis.WaffleFolderProject = (() => {
         catch { check(signal); check(readAbort.signal); }
       }
     }
+    // Everything a member read from disk needs before it is installed: its library definitions, a
+    // drawing's or panel's documents, its fonts and the host's preparation. The first open, a change
+    // made outside Waffle and a conflict choice all go through here, so a placed part never paints,
+    // checks or prints without its definition.
+    async function prepareRead(reader, value, purpose, signal, seen) {
+      try { await loadDefinitions(reader, value.deps.definitions, "definition", signal); }
+      catch (error) {
+        check(signal);
+        if (!tolerant.has(purpose)) throw error;
+        notify("diagnostic",{id:value.id,path:value.path,message:error.message});
+      }
+      if (value.kind === "drawing" || value.kind === "panel")
+        for (const dependency of value.deps.documents) await hydrateWithin(reader, dependency, "view", signal, seen);
+      for (const asset of value.deps.assets) if (/^font\//.test(asset.mediaType)) {
+        try { await readAssetWith(reader,value.id,asset,signal,"font"); }
+        catch (e) { check(signal); notify("diagnostic", {id:value.id, path: "assets/" + asset.sha256, message: e.message}); }
+      }
+      await o.prepareOwner?.(value.owner);
+      check(signal); check(readAbort.signal);
+    }
     async function hydrateWithin(reader, id, purpose, signal, seen = new Set()) {
       check(signal); check(readAbort.signal);
       if (owners.has(id)) {
-        if (!["visible","navigation","idle","view"].includes(purpose)) {
+        if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
           if (member(id)?.missing) throw Error(member(id).path + " is missing from the project folder.");
           await loadDefinitions(reader,loaded?.deps.definitions || [],"definition",signal);
@@ -324,20 +352,7 @@ globalThis.WaffleFolderProject = (() => {
       const [record] = await reader.read([ref.path], {signal, purpose});
       const value = await worker.run("owner", {record, ref});
       check(signal); check(readAbort.signal);
-      try { await loadDefinitions(reader, value.deps.definitions, "definition", signal); }
-      catch (error) {
-        check(signal);
-        if (!["visible","navigation","idle","view"].includes(purpose)) throw error;
-        notify("diagnostic",{id,path:ref.path,message:error.message});
-      }
-      if (ref.kind === "drawing" || ref.kind === "panel")
-        for (const dependency of value.deps.documents) await hydrateWithin(reader, dependency, "view", signal, seen);
-      for (const asset of value.deps.assets) if (/^font\//.test(asset.mediaType)) {
-        try { await readAssetWith(reader,id,asset,signal,"font"); }
-        catch (e) { check(signal); notify("diagnostic", {id, path: "assets/" + asset.sha256, message: e.message}); }
-      }
-      await o.prepareOwner?.(value.owner);
-      check(signal); check(readAbort.signal);
+      await prepareRead(reader, value, purpose, signal, seen);
       const owner = install(value);
       delete ref.missing;
       const at = stamp();
@@ -602,8 +617,8 @@ globalThis.WaffleFolderProject = (() => {
           dirty.delete(change.id);
         else dirty.set(change.id, next);
         if (restored && !pendingSave && baseline && docs.has(change.kind) && dirty.get(change.id)===next) {
-          worker.run("matchesSaved",{change:captureChange(next,true)}).catch(error=>{
-            if(error.message!==globalThis.WaffleFormat2Model?.tableEditStale)throw error;
+          worker.run("matchesSaved",{change:captureChange(next,true)}).catch(async error=>{
+            if(!await staleTableEdit(error))throw error;
             return worker.run("matchesSaved",{change:captureChange(next)});
           }).then(equal => {
             if (!equal || closed || pendingSave || dirty.get(change.id) !== next || saved.get(change.id) !== baseline) return;
@@ -1053,7 +1068,7 @@ globalThis.WaffleFolderProject = (() => {
         let pending;
         try { pending=await preparing; }
         catch(error){
-          if(error.message!==globalThis.WaffleFormat2Model?.tableEditStale || !changes.some(change=>change.tableCells?.length))throw error;
+          if(!changes.some(change=>change.tableCells?.length) || !await staleTableEdit(error))throw error;
           slice=stamp();
           const fallback=worker.run("plan",{...message,changes:capture(false)});
           editorMs+=stamp()-slice;
@@ -1200,15 +1215,9 @@ globalThis.WaffleFolderProject = (() => {
             formatDiagnostic = next.formatDiagnostic;
             if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});
             const {documents,library,...settings} = next.project; void documents; void library;
-            if (o.installManifest) o.installManifest({project,settings});
-            else {
-              // Empty optional native collections have no manifest rows.
-              for (const key of Object.keys(project)) {
-                if (!Object.hasOwn(settings, key) && (key === "releaseDescriptors" || globalThis.WaffleFormat2Model.optionalProjectField(key)))
-                  delete project[key];
-              }
-              Object.assign(project,settings);
-            }
+            // Empty optional native collections have no manifest rows.
+            for (const key of next.absent) delete project[key];
+            Object.assign(project,settings);
             notify("loaded",{kind:"project",purpose:"disk"});
           }
         }
@@ -1229,7 +1238,7 @@ globalThis.WaffleFolderProject = (() => {
           if (parked) { changedPaths.add(ref.path); continue; }
           if (dirty.has(ref.id)) conflictAt(ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
           else {
-            await o.prepareOwner?.(disk.owner);
+            await prepareRead(reader, disk, "disk");
             if (parked) { changedPaths.add(ref.path); continue; }
             install(disk, true);
             await worker.run("acceptExternal",{id:ref.id});
@@ -1294,7 +1303,7 @@ globalThis.WaffleFolderProject = (() => {
       const row = dirty.get(id), change = row ? captureChange(row) : null;
       const result = await worker.run("resolveExternal",{id,choice,change});
       if (result.conflicts) throw Error("Both versions changed the same records. Choose which version to keep after reviewing "+result.conflicts.join(", ")+".");
-      await o.prepareOwner?.(result.owner);
+      await withLease({purpose:"disk"}, reader => prepareRead(reader, result, "disk"));
       if (dirty.get(id) !== row || conflicts.get(id) !== conflict) throw Error("This document changed during review. Open the comparison again.");
       if (choice === "disk") dirty.delete(id);
       install(result,true); conflicts.delete(id); delete member(id)?.missing;

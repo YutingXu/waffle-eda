@@ -127,7 +127,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
         for (const ref of indexed) members.set(ref.id,ref);
         project = projection.project; manifest = item;
       }
-      return {project:projection.project,members:indexed,entry:projection.entryDocument,
+      // absent: the optional project fields this manifest does not carry, for a reader that already holds a project.
+      const absent = [...(model.optionalProjectFields || []), "releaseDescriptors"].filter(key => !Object.hasOwn(projection.project, key));
+      return {project:projection.project,members:indexed,entry:projection.entryDocument,absent,
         newer: !!item.file.newer, readOnly: !!(item.file.readOnly || projection.readOnly),
         unsupportedFeatures:item.file.unsupportedFeatures ?? [], formatDiagnostic:codec.unsupportedMessage?.(item.file),
         manifestPath: item.path, sha256: item.sha256};

@@ -1021,7 +1021,8 @@ globalThis.WaffleFormat2Model = (() => {
   const PROJECT_LISTS = [["variants", "variant"], ["outputJobs", "outputJob"], ["bomViews", "bomView"],
     ["savedQueries", "savedQuery"], ["savedViews", "savedView"], ["slides", "slide"],
     ["datasheets", "datasheetRef"], ["datasheetAnnotations", "datasheetAnnotation"]];
-  const optionalProjectField = name => [...PROJECT_LISTS,...LINK_MAPS].some(([key,kind]) => key === name && F.isOptionalManifestKind(kind));
+  // Project lists the manifest leaves out when they are empty: a re-read manifest without them clears them.
+  const optionalProjectFields = Object.freeze([...PROJECT_LISTS,...LINK_MAPS].filter(([,kind]) => F.isOptionalManifestKind(kind)).map(([key]) => key));
   function queryRecords() {
     if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../../kernel/records/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
@@ -1498,7 +1499,7 @@ globalThis.WaffleFormat2Model = (() => {
     return F.edit(project, {remove: ids});
   }
 
-  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField,
+  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectFields,
     parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, tableEditStale, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});

@@ -91,6 +91,27 @@ function mock({formatVersion="2.0"} = {}) {
 }
 globalThis.__testDone = (async () => {
   {
+    // A change made outside Waffle (an MCP write, a git pull) adds a library member, places a part
+    // that uses it and renames the project: one reload installs all three. This suite runs the worker
+    // in its own realm, so it loads the worker's model; the editor has none until something needs it.
+    const outside = mock(), p = await C.open(outside.open,{host:outside.host,workerFactory});
+    const model = globalThis.WaffleFormat2Model;
+    delete globalThis.WaffleFormat2Model;
+    try {
+      const led = {id:"led",kind:"library",path:"libraries/led.wlib"};
+      const root = codec.parse(outside.paths.get(outside.manifest));
+      outside.paths.set(outside.manifest,codec.serialize(codec.create({...root.header,name:"Renamed fixture"},[...root.records(),led])));
+      outside.paths.set(led.path,codec.serialize(make({kind:"library",id:led.id,name:"LED"},[])));
+      const board = codec.parse(outside.paths.get(outside.doc(1)));
+      outside.paths.set(outside.doc(1),codec.serialize(codec.edit(board,{put:[{kind:"part",id:"d1",def:led.id,x:4,y:0}]})));
+      await p.synchronize([outside.manifest,led.path,outside.doc(1)]);
+      assert.equal(p.project.name,"Renamed fixture");
+      assert.ok(p.project.documents[0].items.some(item => item.def === led.id));
+      assert.ok(p.project.library.some(def => def.id === led.id),"the part's new definition is installed with it");
+      assert.equal(p.ownerReady("doc-1"),true);
+    } finally { globalThis.WaffleFormat2Model = model; await p.close(); }
+  }
+  {
     const view = mock(), panel = {kind:"document",docKind:"panel",id:"panel",name:"Assembly",path:"Assembly.wpanel"};
     const original = codec.parse(view.paths.get(view.manifest));
     view.paths.set(view.manifest,codec.serialize(codec.create(original.header,[...original.records(),panel])));
