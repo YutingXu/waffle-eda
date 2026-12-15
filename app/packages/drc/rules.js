@@ -832,31 +832,38 @@ globalThis.WaffleRules = (() => {
     // kind, raw and layerRange): the kind the scopes see, the net, the pair, the layer and span, the
     // designator, the xSignal and the fanout package. A pad or via without a span is asked each time
     // (its layers come from its hole or its layer pair).
+    // Each question (first, either, pair) keeps its own answers: either() tries both scopes both ways
+    // round and pair() the scopes in order, so one pair key can have a different answer for each.
     const answers=new Map();
-    function keyed(type){
+    function keyed(type,question){
       let m=answers.get(type);
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
         const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
-        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?new Map():null);
+        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
       }
-      return m;
+      return m&&m[question];
     }
+    // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
+    // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
+    // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
+    // held as it is, never one in place of another. Subjects with one key are one subject to them all.
     function subjectKey(o){
       const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
       if(!span&&(k==="pad"||k==="via"))return null;
-      const net=o.net&&typeof o.net==="object"?"\u0003"+o.net.name:o.net??item.net,ref=o.component&&typeof o.component==="object"?o.component.ref:o.component;
-      return [queryContext?queryContext.kindOf(o):k,k,o.name,net,o.pair,o.layer??item.layer,span?.[0],span?.[1],ref,(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package].join("\u0001");
+      const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
+      return [queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
+        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package].join("\u0001");
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
-    function remember(type,key,ask){
-      const m=key!=null&&keyed(type);
+    function remember(type,question,key,ask){
+      const m=key!=null&&keyed(type,question);
       if(!m)return ask();
       let r=m.get(key);
       if(r===undefined)m.set(key,r=ask());
       return r;
     }
-    function first(type,o){return remember(type,keyed(type)&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
+    function first(type,o){return remember(type,"first",keyed(type,"first")&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
     // Preferences, land limits and hole limits each take the first matching
     // rule that supplies them. Keep the limit's own rule for DRC attribution.
     function viaStyle(o){
@@ -872,7 +879,7 @@ globalThis.WaffleRules = (() => {
       return {first,land,hole,diameter,drill};
     }
     // Both scopes of a rule are tried both ways round, so a pair's answer is that of its two keys in either order.
-    function either(type,a,b){return remember(type,keyed(type)&&pairKey(a,b),()=>eitherRule(type,a,b));}
+    function either(type,a,b){return remember(type,"either",keyed(type,"either")&&pairKey(a,b),()=>eitherRule(type,a,b));}
     function eitherRule(type,a,b){
       for(const r of byType[type]){
         if(!r.measured){if(r.m1(a)||r.m1(b))return r;continue;}
@@ -894,7 +901,7 @@ globalThis.WaffleRules = (() => {
       return false;
     }
     function pair(type,a,b){
-      const r=remember(type,keyed(type)&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      const r=remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
       return r;
     }

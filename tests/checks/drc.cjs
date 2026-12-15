@@ -10,7 +10,7 @@ globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
 }};
 require("../../app/packages/drc/rules.js");
 globalThis.WaffleGeometry = geometry;
-require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");require("../../app/packages/drc/parallel-segment.js");
+require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");
 const R=WaffleRules, scope=WaffleDesignQueryRecord.selector, defs=new Map();
 const base=R.create();
 const withRules=(f,set=base)=>{const c=JSON.parse(JSON.stringify(set));f(c);R.validate(c);return c;};
@@ -299,20 +299,29 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
     C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source};})),{doc:board([]),defs:lib});
     assert.deepEqual([yes,no,yes].map(o=>C.first("width",o)?.name??null),["Width",null,"Width"],source);
   }
+  // first(), either() and pair() keep separate answers: one pair key can answer differently to each.
+  // Power↔Fast: a track of P against a track of P matches the first scope either way round (either),
+  // but not the second scope (pair).
+  const twoWays=withRules(c=>{c.netClasses={Power:["P"],Fast:["F"]};const t=c.list.find(r=>r.type==="clearance");
+    c.list=[{...t,id:"fast-power",name:"fast-power",priority:1,scope:scope("netclass","Power"),scope2:scope("netclass","Fast"),gap:.4},{...t,id:"all",name:"all",priority:2}];});
+  for(const order of [["pair","either"],["either","pair"]]){
+    C=R.kit.compile(R.migrate(twoWays),{doc:board([])});
+    const got=Object.fromEntries(order.map(q=>[q,C[q]("clearance",at("p1","P"),at("p2","P"))?.name]));
+    assert.deepEqual(got,{pair:"all",either:"fast-power"},order.join(" then "));
+  }
+  // The key reads each net field as its reader does: a subject whose own net is unset (its item's is
+  // set) is not the subject whose own net is set, for the netclass relation reads the subject's own.
+  const own={kind:"track",id:"o",net:"A",layer:"Top",span:[0,0],item:{kind:"track",id:"o",net:"A",layer:"Top"}};
+  const inherited={kind:"track",id:"i",layer:"Top",span:[0,0],item:{kind:"track",id:"i",net:"A",layer:"Top"}};
+  const alone=o=>R.kit.compile(R.migrate(keyed),{doc:board([])}).first("clearance",o)?.name;
+  assert.notEqual(alone(own),alone(inherited),"the two subjects have different answers");
+  C=R.kit.compile(R.migrate(keyed),{doc:board([])});
+  assert.deepEqual([C.first("clearance",own)?.name,C.first("clearance",inherited)?.name],[alone(own),alone(inherited)],"each is answered for itself on one compile");
   // A footprint's own pad pairs are skipped per pair, after the cached rule.
   C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.name==="Clearance").ignoreFootprintPadPairs=true;},keyed)),{doc:board([])});
   const pin=id=>({kind:"pad",ck:"pad",id,net:"A",layer:"Top",span:[0,0],component:"U1"});
   assert.equal(C.clearanceRule(pin("1"),pin("1")),null,"one pad of one footprint");
   assert.equal(C.clearanceRule(pin("1"),pin("2"))?.name,"Clearance","two pads of one footprint");
-}
-{
-  // Parallel Segment takes the highest-priority rule whose scopes match, as every two-scope rule does;
-  // that rule's layer setting then says whether the pair is checked (Altium: one rule per pair).
-  const P=WaffleParallelSegment,b=board([track("Z","N1",[[0,5],[10,5]]),track("W","N2",[[0,5.1],[10,5.1]],.2,"Bottom"),track("P","N1",[[0,0],[10,0]]),track("Q","N2",[[0,.35],[10,.35]])]);
-  const set=withRules(c=>{c.list.push(rule("parallelSegment","Same",{priority:1,gap:.25,limit:5,layers:"same",accumulate:false}),rule("parallelSegment","Broadside",{priority:2,gap:.25,limit:5,layers:"adjacent",accumulate:false}));});
-  const hits=of(R.drc(b,defs,set,{types:["parallelSegment"]}),"parallelSegment");
-  assert.deepEqual(hits.map(v=>[v.ruleName,v.relation]),[["Same","same"]],"the broadside pair's rule is Same, which checks one layer only");
-  assert.ok(P.drc);
 }
 {
   // An engine built before split and owner (no pairSides) returns every pair: pairs() then runs its

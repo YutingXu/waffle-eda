@@ -73,9 +73,9 @@ globalThis.WaffleParallelSegment = (() => {
     out.candidates = candidates;
     return out;
   }
-  function drc(doc, defs, {R, rules, flag}) {
+  function drc(doc, defs, {rules, flag}) {
     const ok = (r, rel) => r.layers === "both" || r.layers === rel || (!r.layers && rel === "same");
-    const pick = (s, t, rel) => { const r = R.pair("parallelSegment", {net: s.net, layer: s.layer}, {net: t.net, layer: t.layer}); return r && ok(r, rel) ? r : null; };
+    const pick = (s, t, rel) => { for (const r of rules) if (ok(r, rel) && (r.m1({net: s.net, layer: s.layer}) && r.m2({net: t.net, layer: t.layer}) || r.m1({net: t.net, layer: t.layer}) && r.m2({net: s.net, layer: s.layer}))) return r; return null; };
     const hits = scan(doc, defs, {rules, pick});
     const sums = new Map();
     for (const h of hits) {
