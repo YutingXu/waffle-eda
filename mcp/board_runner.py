@@ -114,7 +114,7 @@ MODULES = ModuleTable({
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
-    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.

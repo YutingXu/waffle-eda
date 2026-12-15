@@ -198,10 +198,10 @@ class Inventory(unittest.TestCase):
                     need = (app / file).parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
                     if need not in files and need not in worker.OMIT:
                         missing.add((file, need))
-        # Known gaps, each to be fixed in its own change: drop a row when its bundles gain the file.
-        known = {("packages/pcb-editing/pcb-appearance.js", "kernel/geometry/resolved-geometry-curves.js"),
-                 ("packages/pcb-editing/pcb-draw.js", "packages/pcb-editing/pcb-text.js")}
-        self.assertEqual(missing - known, set())
+        # pcb-draw.js needs WafflePCBText only for a dimension's text strokes, which only resolved-geometry.js,
+        # fab-outputs.js and kicad-export.js ask for; no bundle without pcb-text.js holds them, and pcb-text.js
+        # would add four files (about 113 KB) to the pour worker and seven other bundles.
+        self.assertEqual(missing - {("packages/pcb-editing/pcb-draw.js", "packages/pcb-editing/pcb-text.js")}, set())
 
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()
