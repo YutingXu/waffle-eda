@@ -156,4 +156,24 @@ assert(F.install());
   // pdf-fonts flattens each component before placing it; math-font places the points.
   assert.deepEqual(T.outline(bytes, 0, offsets, 2, {simple: c => c.map(l => l.length), place: (ls, ...m) => ls.map(n => [n, ...m])}), [[4, 0.5, 0, 0, 0.5, 6, -10], [4, 1, 0, 0, 1, 56, 40]]);
 }
+
+// ---- every translator worker bundle that holds the reader can decode an embedded font ----
+// A worker runs its bundle's files in order with no require, so the bundle must hold truetype.js
+// itself (an Altium text's embedded TrueType font otherwise imports as a substitute font).
+{
+  const fs = require("node:fs"), vm = require("node:vm"), {appFile} = require("../support/app-source-paths.cjs");
+  const table = {};
+  vm.runInNewContext(fs.readFileSync(appFile("translator-worker-modules.js"), "utf8"), {globalThis: table});
+  const bundles = Object.entries(table.WaffleTranslatorWorkerModules).filter(([, files]) => files.includes("shared/pdf-fonts/pdf-fonts.js"));
+  assert(bundles.length > 1, "the Altium readers and PDF outputs carry pdf-fonts.js");
+  const bytes = font.subset([font.gid(65)]);
+  for (const [bundle, files] of bundles) {
+    const w = vm.createContext({console, TextDecoder, TextEncoder});
+    w.globalThis = w.self = w;
+    for (const file of files) vm.runInContext(fs.readFileSync(appFile(file), "utf8"), w, {filename: file});
+    w.bytes = bytes;
+    const rings = vm.runInContext("(() => { const f = WafflePDFFonts.parse(bytes); return f.contours(f.gid(65)).length; })()", w);
+    assert(rings > 0, bundle + " decodes a glyph from an embedded font");
+  }
+}
 console.log("pdf-fonts ok");

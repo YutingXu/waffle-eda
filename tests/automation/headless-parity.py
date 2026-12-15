@@ -9,6 +9,7 @@ Run: python3 tests/automation/headless-parity.py
 """
 import importlib.util
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -175,6 +176,32 @@ class Inventory(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "registered twice"):
             MODULES["model"] = MODULES["model"]
         self.assertIn("ipc2152", MODULES["calculators"][1], "track width and via current calculators need IPC-2152")
+
+    def test_worker_bundles_hold_what_each_file_requires(self):
+        # A file registered under two names loads twice in one run, and a second name can drop the first one's
+        # dependencies. A worker runs its bundle with no require, so every file a bundle member requires under
+        # Node must be in the same bundle (pdf-fonts.js without truetype.js decoded no Altium TrueType text).
+        names = {}
+        for name, (path, _, _) in MODULES.items():
+            if path is not None:
+                names.setdefault(Path(path).resolve(), []).append(name)
+        self.assertEqual({str(p): n for p, n in names.items() if len(n) > 1}, {})
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            worker = load("bundle_worker_script", ROOT / "scripts" / "bundle-worker.py")
+        app = ROOT / "app"
+        table = json.loads((app / "translator-worker-modules.js").read_text(encoding="utf-8").split(" = ", 1)[1].rstrip(";\n"))
+        guarded = re.compile(r'^if \(!globalThis\.\w+ && typeof require === "function"\) require\("([^"]+)"\);', re.M)
+        missing = set()
+        for bundle, files in table.items():
+            for file in files:
+                for target in guarded.findall((app / file).read_text(encoding="utf-8")):
+                    need = (app / file).parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
+                    if need not in files and need not in worker.OMIT:
+                        missing.add((file, need))
+        # Known gaps, each to be fixed in its own change: drop a row when its bundles gain the file.
+        known = {("packages/pcb-editing/pcb-appearance.js", "kernel/geometry/resolved-geometry-curves.js"),
+                 ("packages/pcb-editing/pcb-draw.js", "packages/pcb-editing/pcb-text.js")}
+        self.assertEqual(missing - known, set())
 
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()
