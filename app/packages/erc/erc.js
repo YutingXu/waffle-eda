@@ -585,30 +585,28 @@ globalThis.WaffleERC = (() => {
         report("obsoletePart", p.doc, "Component " + p.i.ref + " (" + (d?.name || p.i.def) + ") uses an obsolete library definition", p.i);
     }
     // A board expects the parts of the sheets it implements (Waffle.boardSheets): a board with a stored scope
-    // expects each of them; boards without one share the sheets no stored scope claims, so such a part is
-    // expected on one of them. A part on a sheet no board implements is not on any board. An empty board has
-    // not been populated yet and expects nothing.
-    const keysOf = list => ({links:new Set(list.map(p => p.i.link).filter(Boolean)), refs:new Set(list.map(p => upper(p.i.ref)))});
-    const has = (keys, p) => (p.i.link && keys.links.has(p.i.link)) || keys.refs.has(upper(p.i.ref));
-    const populated = new Map(), sheetsOf = new Map(boards.map(b => [b, A.boardSheets(project, b)]));
+    // expects each of them; populated boards without one share the sheets no stored scope claims, so such a
+    // part is expected on one of them (Waffle.sharedBoards). A part on a sheet no board implements is not on
+    // any board. An empty board has not been populated yet and expects nothing.
+    const populated = new Map(), sheetsOf = new Map(boards.map(b => [b, A.boardSheets(project, b)])), shared = new Set(A.sharedBoards(project));
     for (const board of boards) {
-      const placed = boardParts.filter(p => p.doc === board);
-      if (placed.length) populated.set(board, keysOf(placed));
+      const placed = boardParts.filter(p => p.doc === board).map(p => p.i);
+      if (placed.length) populated.set(board, A.partKeys(placed));
     }
     const stored = new Set(boards.filter(b => A.boardScope(project, b) !== "*"));
     if (populated.size) for (const p of parts) {
       if (unannotated(p.i.ref)) continue;
-      const expecting = boards.filter(b => sheetsOf.get(b).has(p.doc.id)), shared = expecting.filter(b => !stored.has(b) && populated.has(b));
-      for (const board of expecting) if (stored.has(board) && populated.has(board) && !has(populated.get(board), p))
+      const expecting = boards.filter(b => sheetsOf.get(b).has(p.doc.id)), sharing = expecting.filter(b => shared.has(b));
+      for (const board of expecting) if (stored.has(board) && populated.has(board) && !A.holdsPart(populated.get(board), p.i))
         report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + board.name, p.i, undefined, {sig:"board:" + board.id});
-      if (!expecting.length || shared.length && !shared.some(b => has(populated.get(b), p))) {
-        const only = shared.length === 1 ? shared[0] : null;
+      if (!expecting.length || sharing.length && !sharing.some(b => A.holdsPart(populated.get(b), p.i))) {
+        const only = sharing.length === 1 ? sharing[0] : null;
         report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + (only ? only.name : "any board"), p.i, undefined, {sig:"board:" + (only ? only.id : "any")});
       }
     }
     for (const board of populated.keys()) {
-      const sheets = sheetsOf.get(board), own = keysOf(parts.filter(p => sheets.has(p.doc.id)));
-      for (const p of boardParts) if (p.doc === board && !has(own, p))
+      const sheets = sheetsOf.get(board), own = A.partKeys(parts.filter(p => sheets.has(p.doc.id)).map(p => p.i));
+      for (const p of boardParts) if (p.doc === board && !A.holdsPart(own, p.i))
         report("boardMismatch", p.doc, "Board component " + p.i.ref + " has no schematic component", p.i, undefined, {sig:"orphan"});
     }
 
