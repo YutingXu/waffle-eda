@@ -97,8 +97,7 @@ case $step in
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
     run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
-    run "module closure (every global read is loaded on its path)" node tests/core/module-closure.cjs
-    run "silent fallbacks (no hidden failure of a loaded module, no silent catch)" node tests/core/silent-fallbacks.cjs
+    run "module closure and silent fallbacks (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check

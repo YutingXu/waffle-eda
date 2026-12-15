@@ -29,7 +29,7 @@
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
 #   static   CSS tokens, UI library lint, module closure and silent fallbacks (tests/core/module-closure.cjs and
-#            silent-fallbacks.cjs, with the pinned Node),
+#            silent-fallbacks.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
 #            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
 #            (scripts/typecheck.sh: tsc over types/baseline.json; installs the pinned Node and
@@ -88,8 +88,13 @@ pinned_node() {
   fi
   print -r -- $node
 }
-module_closure() { local node; node=$(pinned_node) || return 1; $node tests/core/module-closure.cjs; }
-silent_fallbacks() { local node; node=$(pinned_node) || return 1; $node tests/core/silent-fallbacks.cjs; }
+# Module closure and silent fallbacks in one process (one parse of app/). In a Git checkout their
+# baselines may not have grown since origin/main; without a merge base (a shallow clone) that fails.
+app_script_checks() {
+  local node since=(); node=$(pinned_node) || return 1
+  [[ -e .git ]] && since=(--since-main) || print "SKIP baseline growth since origin/main: source archive"
+  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
+}
 e2e_full() {
   local node rc=0
   node=$(pinned_node) || return 1
@@ -200,8 +205,7 @@ for step in $steps; do
              run "UI library lint" python3 -B tests/maintenance/ui-library-lint.py
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
              run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
-             run "module closure (every global read is loaded on its path)" module_closure
-             run "silent fallbacks (no hidden failure of a loaded module, no silent catch)" silent_fallbacks
+             run "module closure and silent fallbacks (tests/support/ratchet.cjs)" app_script_checks
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
              run "release version mirrors" python3 -B scripts/release-version.py --check

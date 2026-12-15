@@ -359,8 +359,9 @@ const ASSIGN = new Set(["=", "??=", "||=", "&&="]);
 
 // The reads of Waffle* globals in one script, for tests/core/module-closure.cjs and
 // tests/core/silent-fallbacks.cjs. loads(names).has(global): whether loading those module names
-// provides the global. readsOf() also returns the tokens and structure, with each read's token
-// index k (the global) and start (its receiver, or k).
+// provides the global. readsOf() also returns the tokens, the structure and test(start, end) (whether
+// the expression from token start to end is only tested), with each read's token index k (the
+// global) and start (its receiver, or k).
 function readsOf(src, file, loads) {
   const tok = scan(src), S = structure(tok), {P, I, match} = S;
   const receivers = new Set(["globalThis", "window", "self"]);
@@ -401,7 +402,8 @@ function readsOf(src, file, loads) {
     out.push({name: tok[k].v, k, start, line: tok[k].line});
   }
   // How each read is used.
-  const deref = j => P(j + 1, ".") || P(j + 1, "(") || P(j + 1, "[");
+  // const {WaffleX: {f}} = G destructures the global itself, which throws when it is missing.
+  const deref = j => P(j + 1, ".") || P(j + 1, "(") || P(j + 1, "[") || destructured.has(j) && P(j + 1, ":") && (P(j + 2, "{") || P(j + 2, "["));
   const test = (start, end) => P(end + 1, "?.") || !deref(end) && (I(start - 1, "typeof") || P(start - 1, "!") ||
     P(start - 1, "&&") || P(start - 1, "||") || tok[end + 1]?.t === "p" && ["&&", "||", "??", "?"].includes(tok[end + 1].v) ||
     P(end + 1, ")") && match[end + 1] === start - 1 && I(start - 2) && ["if", "while"].includes(tok[start - 2].v));
@@ -412,10 +414,30 @@ function readsOf(src, file, loads) {
   const within = (j, x, flow) => {
     for (let y = S.owner[j]; ; y = S.fns[y].parent) { if (y === x) return true; if (y < 0 || flow && apart(y)) return false; }
   };
+  // Whether a loader call earlier on the path to token k loads the global: in the same or an enclosing
+  // function, or in every caller of the local function around k (function rows() { G.WaffleX.f(); } and
+  // async function run() { await need("WaffleX"); rows(); }), followed two helpers deep.
+  const loaders = name => calls.filter(c => loads(c.names).has(name));
+  const loadedAt = (k, list, depth) => list.some(c => c.k < k && within(k, S.owner[c.k], true)) || depth < 2 && calledAfter(k, list, depth + 1);
+  const calledAfter = (k, list, depth) => {
+    let x = S.owner[k];
+    while (x >= 0 && S.fns[x].kind !== "named") { if (S.fns[x].kind === "later") return false; x = S.fns[x].parent; }
+    const f = S.fns[x];
+    if (!f || f.cls || !f.names.length || f.names.some(n => n[0] === ".")) return false;
+    const sites = [];
+    for (let j = 0; j < tok.length; j++) {
+      if (!I(j) || !f.names.includes(tok[j].v) || P(j - 1, ".") || P(j - 1, "?.") || j >= f.s && j <= f.e) continue;
+      if (I(j - 1) && DECLARE.has(tok[j - 1].v) && P(j + 1, "=")) continue; // const rows = …
+      if (!P(j + 1, "(")) return false; // passed on or stored: it can run at any time
+      sites.push(j);
+    }
+    return sites.length > 0 && sites.every(j => loadedAt(j, list, depth));
+  };
   const tests = new Map();
   for (const r of out) if (test(r.start, r.k)) tests.set(r.name, [...tests.get(r.name) || [], r.k]);
   for (const r of out) {
-    r.loaded = calls.some(c => c.k < r.k && within(r.k, S.owner[c.k], true) && loads(c.names).has(r.name));
+    const list = loaders(r.name);
+    r.loaded = list.length > 0 && loadedAt(r.k, list, 0);
     const guarded = test(r.start, r.k) || (tests.get(r.name) || []).some(j => j < r.k && within(r.k, S.owner[j], true));
     r.use = guarded ? "guarded" : deref(r.k) ? "deref" : "other";
     // const A = G.X; … A.f(): the read throws where the local is first dereferenced without a test.
@@ -428,17 +450,55 @@ function readsOf(src, file, loads) {
       }
     }
   }
-  return {tok, S, list: out};
+  return {tok, S, test, list: out};
 }
 const reads = (src, file, loads) => readsOf(src, file, loads).list.map(({name, line, use, loaded}) => ({name, line, use, loaded}));
 
 
 // What each script can count on: the eager page scripts' globals (EAGER), the modules whose closure
-// lists a lazy file (modulesOf), what loading module names provides (loads), and every defined global.
+// lists a lazy file (modulesOf), what loading module names provides (loads), and every defined global;
+// and each app file's reads, parsed once for both checks (readsIn).
 let closureModel;
 function closure() {
   if (closureModel) return closureModel;
-  const {L, page, registered, files, definedBy, memo} = appScripts();
+  const {L, page, registered, files, source, definedBy, memo} = appScripts();
+  // App scripts register more modules when they run (made here, not in appScripts(), whose registry is the
+  // page's own for tests/core/lazy-need-names.cjs): L.register("WafflePaletteView", {scripts: […], deps: […]}).
+  // Each literal registration outside a comment is made here too; one whose object is not a literal is left out.
+  const later = new Map(), specs = new Map(); // module -> the files that register it, and its registration
+  for (const f of files) for (const m of source(f).matchAll(REGISTERS)) {
+    const text = source(f), open = m.index + m[0].lastIndexOf("{");
+    if (/\/\/|^\s*\*/.test(text.slice(text.lastIndexOf("\n", m.index) + 1, m.index))) continue;
+    if (later.has(m[1])) { later.get(m[1]).push(f); continue; }
+    if (registered(m[1])) continue;
+    let end = open;
+    for (let depth = 0, quote = null; end < text.length; end++) {
+      const c = text[end];
+      if (quote) { if (c === "\\") end++; else if (c === quote) quote = null; }
+      else if (c === "\"" || c === "'" || c === "`") quote = c;
+      else if (c === "{" || c === "[") depth++;
+      else if ((c === "}" || c === "]") && --depth === 0) break;
+    }
+    let spec = null;
+    try { spec = Function("return (" + text.slice(open, end + 1) + ")")(); } catch { /* silent: probe */ }
+    if (Array.isArray(spec?.scripts) && spec.scripts.every(s => typeof s === "string")) { L.register(m[1], spec); later.set(m[1], [f]); specs.set(m[1], spec); }
+  }
+  // Such a module loads after the file that registers it has run. When one lazy file in one module
+  // registers it, that module joins its deps.
+  const eagerFile = new Set(page.filter(e => e.body == null).map(e => e.file));
+  for (const [name, by] of later) {
+    if (by.length !== 1 || eagerFile.has(by[0])) continue;
+    const home = L.modules().filter(m => !later.has(m) && L.files([m]).includes(by[0]));
+    if (home.length === 1) L.register(name, {...specs.get(name), deps: [...specs.get(name).deps || [], home[0]]});
+  }
+  // editor-command-host.js (WaffleButterEditor) registers each Butter feature's editor handler from the
+  // generated catalogue and loads it after the feature's editor modules.
+  const HOST = "shell/commands-keymap/editor-command-host.js", catalogue = source("shell/commands-keymap/command-catalog.js");
+  for (const [feature, d] of Object.entries(JSON.parse(catalogue.slice(catalogue.indexOf("{"), catalogue.lastIndexOf("}") + 1)))) {
+    if (!d.editorHandler) continue;
+    L.register("WaffleButterFeature_" + feature, {scripts: [d.editorHandler], deps: ["WaffleButterEditor", ...(d.modules?.editor || []).filter(registered)]});
+    later.set("WaffleButterFeature_" + feature, [HOST]);
+  }
   const eager = page.filter(e => e.body == null).map(e => e.file);
   const EAGER = new Set([...eager.flatMap(f => [...definedBy(f)]), ...page.filter(e => e.body != null).flatMap(e => [...defines(e.body)])]);
   // Lazy file -> the modules whose closure lists it.
@@ -455,9 +515,37 @@ function closure() {
   });
   const loads = names => loading(names.filter(registered).join(","));
   const defined = new Set(files.flatMap(f => [...definedBy(f)]));
-  closureModel = {eager, EAGER, modulesOf, loads, defined};
+  const readsIn = memo(f => readsOf(source(f), f, loads));
+  closureModel = {eager, EAGER, modulesOf, loads, defined, readsIn, later};
   return closureModel;
 }
 
-module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, appScripts, reads, readsOf, closure, GLOBAL};
+// App scripts that also run outside the page, where no closure in app/lazy.js holds: the headless module
+// table (mcp/board_runner.py, which mcp/commands.py and the other mcp/*.py tables extend) and the worker
+// lists (worker entry scripts, *-worker.js; what a script importScripts() by literal path; the ordered
+// lists in *-worker-modules.js; the bundles of scripts/bundle-worker.py). File -> where it is listed.
+// Under Node only: the JavaScriptCore shim cannot list mcp/.
+let offPageModel;
+function offPage() {
+  if (offPageModel) return offPageModel;
+  const {files, source} = appScripts(), known = new Set(files), out = new Map(), repo = path.join(app, "..");
+  const add = (f, where) => { if (known.has(f) && !out.has(f)) out.set(f, where); };
+  const text = f => String(fs.readFileSync(path.join(repo, f), "utf8"));
+  for (const name of fs.readdirSync(path.join(repo, "mcp")).filter(n => n.endsWith(".py")).sort()) {
+    const py = text("mcp/" + name);
+    for (const m of py.matchAll(/\b_(?:app|mod)\(\s*"([\w./-]+)"/g)) add(m[1] + ".js", "mcp/" + name);
+    for (const m of py.matchAll(/\bAPP\s*\/\s*"([\w./-]+\.js)"/g)) add(m[1], "mcp/" + name);
+  }
+  for (const m of text("scripts/bundle-worker.py").matchAll(/"([\w./-]+\.js)"/g)) add(m[1], "scripts/bundle-worker.py");
+  for (const f of files) {
+    if (/-worker\.js$/.test(f)) add(f, "a worker entry script");
+    const src = source(f), dir = path.posix.dirname(f);
+    const listed = /-worker-modules\.js$/.test(f) ? [...src.matchAll(/["'](\.\.?\/[\w./-]+\.js)["']/g)].map(m => m[1])
+      : [...src.matchAll(/\bimportScripts\(([^)]*)\)/g)].flatMap(m => [...m[1].matchAll(/["']([\w./-]+\.js)["']/g)].map(x => x[1]));
+    for (const rel of listed) add(path.posix.normalize(dir + "/" + rel), f);
+  }
+  return offPageModel = out;
+}
+
+module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, appScripts, reads, readsOf, closure, offPage, GLOBAL};
 
