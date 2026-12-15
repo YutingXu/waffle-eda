@@ -173,11 +173,13 @@ def controls():
         ("main().catch(e => { console.error(e); process.exit(1); });", False, True),
         ("run().finally(cleanup);", False, True),
         ("async function main() {}\nmain();", False, True),
+        ("async function main() {}\nif (require.main === module) main();", False, True),
         ("if (require.main === module) main().catch(e => { process.exitCode = 1; });", False, True),
         ("if (require.main === module) {\n  run().then(() => console.log(\"ok\"));\n}", False, True),
         ("if (fixture) {\n  write();\n} else main().catch(e => { process.exitCode = 1; });", False, True),
         ("(async () => {\n  await walk(browser);\n})().catch(e => { console.error(e); process.exitCode = 1; });", True, False),
         ("run().catch(e => { console.error(e); process.exit(1); });", True, False),
+        ("(async () => {\n  const page = `\n<p>column 0</p>`;\n  await walk(page);\n})().catch(e => { process.exitCode = 1; });", True, False),
         ("run().catch(console.error);", True, True),
         ("(async () => {\n  await walk(browser);\n})();", True, True),
     )
