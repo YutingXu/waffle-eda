@@ -12,7 +12,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, X = WaffleAltiumExport, R = WaffleRules;
 const near = (a, b, tol = 2e-4) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 2e-4) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
@@ -272,6 +272,50 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(near(clr.gap, R.effective(board, project).list.find(r => r.type === "clearance").gap, 3e-6), "clearance gap");
   console.log("PASS Altium ASCII example: sheet " + s.parts + " parts, " + s.pins + " pins, " + s.nets + " nets; board " + b.parts + " parts, " + b.pads + " pads, " +
     b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours; " + converted.length + " of " + b2.sourceRules.length + " rules convert back");
+}
+
+// Sheet grids (#379): the snap grid, its on/off switch and the visible grid travel in the sheet
+// record, including a metric grid, which Altium writes with _FRAC.
+{
+  const sheetRecord = out => parseRawSchRecord(out.content.split(/\r?\n/).find(l => /\|RECORD=31\|/.test(l)));
+  const roundTrip = edit => {
+    const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
+    edit(sheet);
+    const out = X.exportSchematic(project, sheet), back = WaffleIO.read(out.name, out.bytes).documents[0];
+    return {rec: sheetRecord(out), back};
+  };
+  let {rec, back} = roundTrip(d => { d.grid = 1.27; d.snapGridOn = false; d.visibleGrid = 5.08; });
+  assert.deepEqual([rec.SNAPGRIDON, rec.SNAPGRIDSIZE, rec.VISIBLEGRIDON, rec.VISIBLEGRIDSIZE], [undefined, "5", "T", "20"], "snap off (left out, as Altium writes it) on 50 mil, visible 200 mil");
+  assert.deepEqual([back.grid, back.snapGridOn, WaffleSchAppearance.visibleGrid(back)], [1.27, false, 5.08], "the snap state and both grids come back");
+  ({rec, back} = roundTrip(d => { d.grid = 1; d.visibleGrid = 2; }));
+  assert.deepEqual([rec.SNAPGRIDON, rec.SNAPGRIDSIZE, rec.SNAPGRIDSIZE_FRAC], ["T", "3", "93701"], "a 1 mm snap grid in DXP units and fraction, as Altium writes it");
+  // Altium keeps lengths to one tick (2.54 nm), so 1 mm comes back as 3.93701 DXP units.
+  assert.ok(near(back.grid, 1, 3e-6) && back.snapGridOn === undefined && near(WaffleSchAppearance.visibleGrid(back), 2, 3e-6), "metric grids come back, snap on");
+  ({rec, back} = roundTrip(d => { d.schDrawing = {width: 297, height: 210, grid: 2.54, showGrid: false, frame: []}; }));
+  assert.equal(rec.VISIBLEGRIDON, undefined, "a hidden imported grid stays hidden");
+  assert.equal(back.schDrawing.showGrid, false);
+  // The electrical (hotspot) grid: its range and on/off state, metric with _FRAC; unset, Altium's default 4.
+  ({rec, back} = roundTrip(d => { d.electricalGrid = 2; d.electricalGridOn = false; }));
+  assert.deepEqual([rec.HOTSPOTGRIDON, rec.HOTSPOTGRIDSIZE, rec.HOTSPOTGRIDSIZE_FRAC], [undefined, "7", "87402"], "a 2 mm electrical grid, off");
+  assert.ok(near(back.electricalGrid, 2, 3e-6) && back.electricalGridOn === false, "the electrical grid and its state come back");
+  ({rec, back} = roundTrip(() => {}));
+  assert.deepEqual([rec.HOTSPOTGRIDON, rec.HOTSPOTGRIDSIZE, back.electricalGrid, back.electricalGridOn], ["T", "4", 1.016, undefined], "an unset electrical grid is Altium's default");
+  // Altium leaves a false flag out of the sheet record, so a missing ON flag is off, the same as =F.
+  const out = X.exportSchematic(WaffleParts.example(), WaffleParts.example().documents.find(d => d.kind === "schematic"));
+  const reread = edit => {
+    const content = out.content.replace(/^.*\|RECORD=31\|.*$/m, edit);
+    return WaffleIO.read(out.name, WaffleAltiumRecords.encodeCp1252(content, true)).documents[0];
+  };
+  for (const [flag, value] of [["absent", ""], ["=F", "=F"]]) {
+    const d = reread(line => line.replace(/\|(SNAPGRIDON|VISIBLEGRIDON|HOTSPOTGRIDON)=T/g, value ? "|$1" + value : ""));
+    assert.deepEqual([d.snapGridOn, d.schDrawing.showGrid, d.electricalGridOn], [false, false, false], "grid flags " + flag + " are off");
+  }
+  const on = reread(line => line);
+  assert.deepEqual([on.snapGridOn, on.schDrawing.showGrid, on.electricalGridOn], [undefined, true, undefined], "grid flags =T are on");
+  // Without a sheet record there are no flags to read, and the defaults (on) hold.
+  const none = reread(() => "");
+  assert.deepEqual([none.snapGridOn, none.schDrawing.showGrid, none.electricalGridOn], [undefined, true, undefined], "no sheet record: the grids are on");
+  console.log("PASS Altium sheet grids: snap, visible and electrical grids, on/off (absent is off), metric fraction");
 }
 
 // ------------------------------------------------------------------ 2. the real Altium fixture

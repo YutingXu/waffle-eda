@@ -167,19 +167,26 @@ globalThis.WaffleEagleImport = (() => {
     F().spend(pts.length);
     return pts.map(mapping);
   }
+  // A drawn wire: a curved one keeps the circular arc through its ends and exact middle (model.js pathArc),
+  // placed by `mapping` and sampled once.
+  function drawnPath(a, mapping = p => flip(p[0], p[1])) {
+    const coords = wireCoordinates(a);
+    if (!coords) throw Error("Invalid Eagle wire coordinates.");
+    const [x1, y1, x2, y2] = coords, curve = num(a.curve), k = curve && G().chordCircle([x1, y1], [x2, y2], curve);
+    if (!k) return {points: [[x1, y1], [x2, y2]].map(mapping)};
+    const mid = (k.start + curve / 2) * Math.PI / 180;
+    const [p, m, q] = [[x1, y1], [k.c[0] + k.r * Math.cos(mid), k.c[1] + k.r * Math.sin(mid)], [x2, y2]].map(mapping);
+    const arc = G().arcFrom3(p, m, q);
+    return arc ? {points: G().arc3(p, m, q), arc} : {points: [p, q]};
+  }
   // A copper wire as a track: a curved one keeps its circular arc (model.js, the Board Shape
   // convention: degrees counter-clockwise on screen, which are Eagle's own), with the polyline
   // projection that polygon-only tools read. Eagle's curve turns counter-clockwise from x1, y1.
   function trackPath(a) {
     const coords = wireCoordinates(a);
     if (!coords) throw Error("Invalid Eagle wire coordinates.");
-    const [x1, y1, x2, y2] = coords, curve = num(a.curve), chord = Math.hypot(x2 - x1, y2 - y1);
-    if (!curve || !(chord > 0) || Math.abs(curve) >= 360) return {points: wirePoints(a)};
-    const r = chord / 2 / Math.sin(Math.abs(curve) * Math.PI / 360), h = Math.sqrt(Math.max(0, r * r - chord * chord / 4)) * Math.sign(curve) * (Math.abs(curve) > 180 ? -1 : 1);
-    const c = [(x1 + x2) / 2 - (y2 - y1) / chord * h, (y1 + y2) / 2 + (x2 - x1) / chord * h];
-    if (!(r < 1e8) || c.some(v => !(Math.abs(v) < 1e8))) return {points: wirePoints(a)};
-    const start = Math.atan2(y1 - c[1], x1 - c[0]) * 180 / Math.PI;
-    const arc = {kind: /** @type {"arc"} */ ("arc"), c: [c[0], -c[1]], r, start, end: start + curve, ccw: curve > 0};
+    const [x1, y1, x2, y2] = coords, arc = G().arcFromChord([x1, -y1], [x2, -y2], num(a.curve));
+    if (!arc) return {points: wirePoints(a)};
     const points = A.arcProjection(arc);
     F().spend(points.length);
     points[0] = [x1, -y1 + 0]; points[points.length - 1] = [x2, -y2 + 0];
@@ -717,7 +724,7 @@ globalThis.WaffleEagleImport = (() => {
         const keep = KEEPOUT[mirror && Object.hasOwn(SWAP, ln) ? SWAP[ln] : ln];
         const style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer = keep ? {...keep} : style === "package" ? {} : {layer: l};
         if (e.name === "wire") F().guard(notes, () =>
-          shapes.push({kind: "path", points: wirePoints(p, map), style, width: dimension(p.width, .127), ...layer, closed: false, fill: false}));
+          shapes.push({kind: "path", ...drawnPath(p, map), style, width: dimension(p.width, .127), ...layer, closed: false, fill: false}));
         else if (e.name === "circle") { const c = map([num(p.x), num(p.y)]); shapes.push({kind: "circle", x: c[0], y: c[1], ...circleSize(p, .127), style, ...layer}); }
         else if (e.name === "rectangle") {
           const x1 = num(p.x1), y1 = num(p.y1), x2 = num(p.x2), y2 = num(p.y2);
@@ -737,7 +744,7 @@ globalThis.WaffleEagleImport = (() => {
       if (evidence) {
         const target = pads[padStart] || shapes[shapeStart];
         if (target) {
-          const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : graphicApprox(e),
+          const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : graphicApprox(target.arc ? {...e, attrs: {...e.attrs, curve: undefined}} : e),
             (e.name === "smd" || e.name === "pad") && p.thermals === "no" ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
           evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
           if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
@@ -907,7 +914,7 @@ globalThis.WaffleEagleImport = (() => {
         return;
       }
       if (!l) { if (["wire", "circle", "rectangle", "polygon"].includes(e.name)) notes.add("Board graphics on unsupported Eagle layer " + ln + " omitted"); else if (e.name === "dimension") notes.add("Dimensions omitted"); return; }
-      if (e.name === "wire") doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", ...isCopper(l) ? trackPath(p) : {points: wirePoints(p)}, layer: l, width: dimension(p.width, .254), ...(isCopper(l) ? {net: ""} : {})});
+      if (e.name === "wire") doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", ...isCopper(l) ? trackPath(p) : drawnPath(p), layer: l, width: dimension(p.width, .254), ...(isCopper(l) ? {net: ""} : {})});
       else if (e.name === "circle") doc.items.push({id: A.id(), kind: "graphic", points: G().circlePoints([num(p.x), -num(p.y)], num(p.radius, 1)), layer: l, width: num(p.width, .254), closed: true, ...num(p.width, .254) === 0 ? {fill: true} : {}});
       else if (e.name === "rectangle") {
         const x1 = num(p.x1), y1 = num(p.y1), x2 = num(p.x2), y2 = num(p.y2);

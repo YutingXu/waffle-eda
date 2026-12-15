@@ -37,6 +37,26 @@ const legal = (d, defs, alt, net) => {
   return H.clearanceViolations(test, defs, ids).length + H.outsideOutline(test, ids).length === 0 && E.validate(d, defs, {...alt, net}, {net}).ok;
 };
 
+test("a via-only keep-out keeps suggested vias out, and the grid never offers the vias the exact audit rejects", () => {
+  // Top pads either side of a Top wall: the route changes layer, and a via-only keep-out (tracks allowed) covers
+  // the band where the vias would go.
+  const ko = {id: "ko", kind: "graphic", layer: "Keepout", keepout: true, keepoutRestrictions: A.keepoutBits.via, width: 6, points: [[10, 15], [30, 15]]};
+  const {d, defs} = board({layer: "Top", wall: true, items: [ko]});
+  const r = E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", budgetMs: 1e6, alternatives: true}, {});
+  assert.ok(r.ok, r.reason);
+  const viaAlts = r.alternatives.filter(a => a.viaCount > 0);
+  assert.ok(viaAlts.length > 0, "a layer change is still suggested");
+  for (const a of r.alternatives) {
+    assert.ok(legal(d, defs, a, "SIG"), a.kind);
+    for (const v of E.toPlan(a, {net: "SIG"}).add.filter(i => i.kind === "via")) {
+      const t = Math.max(0, Math.min(1, (v.x - 10) / 20)), off = Math.hypot(v.x - (10 + 20 * t), v.y - 15);
+      assert.ok(off >= 3 + v.diameter / 2, a.kind + " via at " + v.x + ", " + v.y + " is inside the keep-out");
+    }
+  }
+  const rejected = r.notes.filter(n => /via placement/.test(n));
+  assert.deepEqual(rejected, [], "searches whose vias the exact audit rejected");
+});
+
 test("suggestions on the PiDP-11 fixture are legal (every alternative, independent checker)", () => {
   const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const p = globalThis.WaffleBenchBoards.importFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => [n, new Uint8Array(fs.readFileSync(path.join(dir, n)))]), "PiDP-11");
