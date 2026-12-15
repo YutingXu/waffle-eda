@@ -264,6 +264,117 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   assert.deepEqual(of(out,"clearance").filter(v=>v.what==="Hole clearance").map(v=>v.otherId),["w"]);
 }
 {
+  // A rule type whose scopes read only what a subject key holds (net, class, kind, layer, component
+  // class) answers once per pair of keys; a scope that reads anything else is asked every time.
+  const counted=compiled=>{let calls=0;for(const r of Object.values(compiled.byType).flat())for(const k of ["m1","m2"])if(r[k]){const f=r[k];r[k]=o=>(calls++,f(o));}return ()=>calls;};
+  const keyed=withRules(c=>{c.netClasses={HV:["A","B"]};c.list.find(r=>r.type==="clearance").priority=2;c.list.push(rule("clearance","HV",{gap:.5,scope:scope("netclass","HV"),scope2:{languageVersion:1,source:"track on layer 'Top'"}}));});
+  let C=R.kit.compile(R.migrate(keyed),{doc:board([])}),calls=counted(C);
+  const at=(id,net,layer="Top",width=.2)=>({kind:"track",id,net,layer,span:layer==="Top"?[0,0]:[127,127],width,item:{kind:"track",id,net,layer,width}});
+  for(let i=0;i<50;i++){
+    assert.equal(C.clearanceRule(at("a"+i,"A"),at("c"+i,"C")).name,"HV");
+    assert.equal(C.clearanceRule(at("c"+i,"C"),at("a"+i,"B")).name,"HV","either way round");
+    assert.equal(C.clearanceRule(at("a"+i,"A"),at("c"+i,"C","Bottom")).name,"Clearance","the layer is in the key");
+    assert.equal(C.first("clearance",at("d"+i,"D")).name,"Clearance");
+  }
+  assert.ok(calls()<=24,"the keyed scopes ran "+calls()+" times for 200 answers");
+  const measured=withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source:"track where width < 0.3 mm"};});
+  C=R.kit.compile(R.migrate(measured),{doc:board([])});calls=counted(C);
+  for(let i=0;i<20;i++){
+    assert.equal(C.first("width",at("t"+i,"A","Top",.2))?.name,"Width","a thin track");
+    assert.equal(C.first("width",at("u"+i,"A","Top",.4)),null,"a wide track of the same net and layer");
+  }
+  assert.equal(calls(),40,"a scope that reads a track's width is asked for each track");
+  // Scopes that read nothing (All) are not keyed: a key would cost more than the matcher it saves.
+  C=R.kit.compile(R.migrate(base),{doc:board([])});calls=counted(C);
+  for(let i=0;i<50;i++){assert.equal(C.first("width",at("t"+i,"A")).name,"Width");assert.equal(C.clearanceRule(at("a"+i,"A"),at("b"+i,"B")).name,"Clearance");}
+  assert.equal(calls(),150,"All scopes are asked each time, as without the cache");
+  // Subjects that share a key but differ in what an uncached scope reads: each is answered for itself.
+  const lib=new Map([["res",{id:"res",kind:"part",name:"R",generic:{family:"resistor"},footprint:{pads:[]}}],["ic",{id:"ic",kind:"part",name:"IC",footprint:{pads:[]}}]]);
+  for(const [source,yes,no] of [
+    ["net where length > 50 mm",{kind:"net",name:"A",net:"A",length:60},{kind:"net",name:"A",net:"A",length:10}],
+    ["pad on layer 'Bottom'",{kind:"pad",id:"p",net:"A",layer:"Top",drill:.3},{kind:"pad",id:"q",net:"A",layer:"Top",drill:0}],
+    ["object on layer 'Silk'",{kind:"track",net:"A",layer:"Silk",span:[0,0]},{kind:"track",net:"A",layer:"Top",span:[0,0]}],
+    ["via on layer 'Bottom'",{kind:"via",net:"A",layer:"Multi",span:[0,127]},{kind:"via",net:"A",layer:"Multi",span:[0,0]}],
+    ["resistor",{kind:"part",def:"res",layer:"Top",span:[0,0]},{kind:"part",def:"ic",layer:"Top",span:[0,0]}]]){
+    C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source};})),{doc:board([]),defs:lib});
+    assert.deepEqual([yes,no,yes].map(o=>C.first("width",o)?.name??null),["Width",null,"Width"],source);
+  }
+  // first(), either() and pair() keep separate answers: one pair key can answer differently to each.
+  // Power↔Fast: a track of P against a track of P matches the first scope either way round (either),
+  // but not the second scope (pair).
+  const twoWays=withRules(c=>{c.netClasses={Power:["P"],Fast:["F"]};const t=c.list.find(r=>r.type==="clearance");
+    c.list=[{...t,id:"fast-power",name:"fast-power",priority:1,scope:scope("netclass","Power"),scope2:scope("netclass","Fast"),gap:.4},{...t,id:"all",name:"all",priority:2}];});
+  for(const order of [["pair","either"],["either","pair"]]){
+    C=R.kit.compile(R.migrate(twoWays),{doc:board([])});
+    const got=Object.fromEntries(order.map(q=>[q,C[q]("clearance",at("p1","P"),at("p2","P"))?.name]));
+    assert.deepEqual(got,{pair:"all",either:"fast-power"},order.join(" then "));
+  }
+  // The key reads each net field as its reader does: a subject whose own net is unset (its item's is
+  // set) is not the subject whose own net is set, for the netclass relation reads the subject's own.
+  const own={kind:"track",id:"o",net:"A",layer:"Top",span:[0,0],item:{kind:"track",id:"o",net:"A",layer:"Top"}};
+  const inherited={kind:"track",id:"i",layer:"Top",span:[0,0],item:{kind:"track",id:"i",net:"A",layer:"Top"}};
+  const alone=o=>R.kit.compile(R.migrate(keyed),{doc:board([])}).first("clearance",o)?.name;
+  assert.notEqual(alone(own),alone(inherited),"the two subjects have different answers");
+  C=R.kit.compile(R.migrate(keyed),{doc:board([])});
+  assert.deepEqual([C.first("clearance",own)?.name,C.first("clearance",inherited)?.name],[alone(own),alone(inherited)],"each is answered for itself on one compile");
+  // An empty net is not an absent one: `net.name != "GND"` holds for "" and the query context reads an
+  // absent net from the item. Each is answered for itself, whichever is asked first.
+  const notGnd=withRules(c=>{const t=c.list.find(r=>r.type==="clearance");c.list=[{...t,id:"not-gnd",name:"not-gnd",priority:1,scope:{languageVersion:1,source:'object where net.name != "GND"'},scope2:{languageVersion:1,source:"object"},gap:.5},{...t,id:"all",name:"all",priority:2}];});
+  const blank={net:"",layer:"Top",span:[0,0]},none={net:undefined,layer:"Top",span:[0,0]},ruleOf=o=>R.kit.compile(R.migrate(notGnd),{doc:board([])}).clearanceRule(o,o)?.name;
+  assert.notEqual(ruleOf(blank),ruleOf(none),"an empty net and an absent one have different answers");
+  for(const order of [[blank,none],[none,blank]]){
+    C=R.kit.compile(R.migrate(notGnd),{doc:board([])});
+    assert.deepEqual(order.map(o=>C.clearanceRule(o,o)?.name),order.map(ruleOf),"an empty and an absent net on one compile");
+  }
+  // A hasNet scope (the planner's field:hasNet) is cached: 50 answers ask its matcher once.
+  C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source:"track where hasNet"};})),{doc:board([])});calls=counted(C);
+  for(let i=0;i<50;i++)assert.equal(C.first("width",at("h"+i,"A")).name,"Width");
+  assert.equal(calls(),1,"hasNet is a keyed read");
+  // A footprint's own pad pairs are skipped per pair, after the cached rule.
+  C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.name==="Clearance").ignoreFootprintPadPairs=true;},keyed)),{doc:board([])});
+  const pin=id=>({kind:"pad",ck:"pad",id,net:"A",layer:"Top",span:[0,0],component:"U1"});
+  assert.equal(C.clearanceRule(pin("1"),pin("1")),null,"one pad of one footprint");
+  assert.equal(C.clearanceRule(pin("1"),pin("2"))?.name,"Clearance","two pads of one footprint");
+}
+{
+  // Every rule type declares what it reads (RULE_READS): object kinds ("*": any) and the features
+  // beyond copper. Overlay features are extracted only when an active type or scope coverage reads them.
+  for(const t of Object.keys(R.types))assert.ok(Array.isArray(R.types[t].reads)&&R.types[t].reads.length&&R.RULE_READS[t]===R.RULE_READS[t]&&R.RULE_READS[t].length,t+" declares its reads");
+  assert.deepEqual(Object.keys(R.RULE_READS).sort(),Object.keys(R.types).sort());
+  assert.deepEqual(Object.keys(R.types).filter(t=>R.RULE_READS[t].includes("silk")).sort(),["silkToMask","silkToSilk"]);
+  const ink=(id,y)=>({kind:"graphic",id,layer:"Silk",width:.1,points:[[0,y],[3,y]]});
+  const items=[ink("s1",5),track("t","A",[[0,0],[3,0]]),{kind:"graphic",id:"s2",layer:"Silk",width:.1,fill:true,points:[[5,5],[7,5],[7,7],[5,7]]},track("u","B",[[0,.5],[3,.5]]),via("v","A",5,0)];
+  const full=R.kit.extract(board(items),defs),bare=R.kit.extract(board(items),defs,{silk:false});
+  assert.equal(bare.silk.length,0);assert.ok(full.silk.length>0);
+  assert.deepEqual(bare.copper.map(f=>[f.id,f.obj]),full.copper.map(f=>[f.id,f.obj]),"skipped overlay keeps every object number");
+  assert.equal(bare.objects,full.objects);
+  assert.equal(run(items,base,{types:["clearance"]}).stats.silk,0,"no active type reads overlay");
+  assert.ok(run(items,base,{types:["silkToSilk"]}).stats.silk>0,"Silk To Silk reads it");
+  const noSilkRules=withRules(c=>{for(const r of c.list)if(r.type==="silkToMask"||r.type==="silkToSilk")r.enabled=false;});
+  assert.ok(run(items,noSilkRules).stats.silk>0,"a full run's scope coverage reads it");
+  // Scope coverage: a rule whose scope matches only overlay matches something on a full run.
+  const overlayOnly=withRules(c=>{c.list.push(rule("clearance","OverlayOnly",{priority:1,gap:.2,scope:{languageVersion:1,source:"object on layer 'Silk'"}}));},noSilkRules);
+  const notes=run(items,overlayOnly).notes.filter(n=>/OverlayOnly/.test(n));
+  assert.deepEqual(notes,[],"an overlay-only scope matches the overlay");
+}
+{
+  // The local pass runs a type when the edited objects produce (now or before the edit) a feature it
+  // reads: featuresOf names the overlay ink, legend ink and pad mask openings those objects produce.
+  const F=items=>[...R.featuresOf(board(items),defs,items)].sort();
+  const ink={kind:"graphic",id:"s",layer:"Silk",width:.1,points:[[0,0],[3,0]]};
+  assert.deepEqual(F([track("t","A",[[0,0],[3,0]])]),[],"a track produces no overlay, legend or opening");
+  assert.deepEqual(F([{...via("v","A",0,0),tent:{top:false,bottom:false}}]),[],"no check measures a via's mask opening");
+  assert.deepEqual(F([ink]),["legend","silk"]);
+  assert.deepEqual(F([{...ink,layer:"Mechanical 1"}]),[],"the same graphic on a mechanical layer");
+  assert.deepEqual(F([pad("p","A",0,0)]),["openings"]);
+  assert.deepEqual(F([{kind:"label",id:"l",x:0,y:0,text:"R1",size:1}]),["legend"],"a label is on the top overlay unless it names a layer");
+  const types=["silkToMask","silkToSilk","clearance","acuteAngle"];
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["track"]),new Set()),["clearance","acuteAngle"],"a track edit runs neither overlay type");
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["via"]),new Set(["openings"])),["silkToMask","clearance"]);
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["graphic"]),new Set(["silk"])),["silkToMask","silkToSilk","clearance"]);
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["graphic"]),null),["silkToMask","silkToSilk","clearance"],"unknown features: every overlay type");
+}
+{
   // An engine built before split and owner (no pairSides) returns every pair: pairs() then runs its
   // own loop for a two-sided or owned broad phase, and it checks an engine's pairs before visiting any.
   const F=Array.from({length:600},(_,k)=>({k,box:[k%30*.3,Math.floor(k/30)*.3,k%30*.3+.4,Math.floor(k/30)*.3+.4]}));
