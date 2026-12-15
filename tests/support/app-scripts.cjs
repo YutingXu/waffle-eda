@@ -352,4 +352,112 @@ function appScripts() {
   return model;
 }
 
-module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, appScripts};
+// ---- Waffle* globals an app script reads ------------------------------------------------------
+const GLOBAL = /^(?:Waffle[A-Z0-9][\w$]*|CFB)$/;
+const DECLARE = new Set(["const", "let", "var", "function", "class"]);
+const ASSIGN = new Set(["=", "??=", "||=", "&&="]);
+
+// The reads of Waffle* globals in one script, for tests/core/module-closure.cjs and
+// tests/core/silent-fallbacks.cjs. loads(names).has(global): whether loading those module names
+// provides the global. readsOf() also returns the tokens and structure, with each read's token
+// index k (the global) and start (its receiver, or k).
+function readsOf(src, file, loads) {
+  const tok = scan(src), S = structure(tok), {P, I, match} = S;
+  const receivers = new Set(["globalThis", "window", "self"]);
+  for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:globalThis|window|self)\s*[,;\n]/g)) receivers.add(m[1]);
+  const root = /^\s*(?:"use strict";\s*)?(?:\/\/[^\n]*\n\s*)*\(function\s*\(([A-Za-z_$][\w$]*)\)/.exec(src);
+  if (root && /\}\)\((?:globalThis|this)\);?\s*$/.test(src)) receivers.add(root[1]);
+  // Names the file declares, and destructuring from a receiver: const {WaffleA, WaffleB: b} = G.
+  const local = new Set(), destructured = new Set();
+  for (let k = 1; k < tok.length; k++) if (I(k) && GLOBAL.test(tok[k].v) && I(k - 1) && DECLARE.has(tok[k - 1].v)) local.add(tok[k].v);
+  for (let k = 0; k < tok.length; k++) {
+    const e = match[k];
+    if (!P(k, "{") || !(e > k) || !P(e + 1, "=") || !I(e + 2) || !receivers.has(tok[e + 2].v) || P(e + 3, ".") || P(e + 3, "?.")) continue;
+    for (let j = k + 1; j < e; j++) if (I(j) && GLOBAL.test(tok[j].v) && (P(j - 1, "{") || P(j - 1, ","))) {
+      destructured.add(j);
+      if (!P(j + 1, ":")) local.add(tok[j].v);
+    }
+  }
+  // Loader calls that wait for their modules: need() and appendOnLoad(), not prefetch().
+  const bound = loaderBindings(tok, S, file), calls = [];
+  for (let k = 0; k < tok.length; k++) {
+    if (!I(k)) continue;
+    const method = P(k - 1, ".") || P(k - 1, "?.") ? METHODS.has(tok[k].v) && tok[k].v : !I(k - 1, "function") && bound.get(tok[k].v);
+    const p = P(k + 1, "?.") ? k + 2 : k + 1;
+    if (method && method !== "prefetch" && P(p, "(")) calls.push({k, names: literalNames(tok, S, p)});
+  }
+  const out = [];
+  for (let k = 0; k < tok.length; k++) {
+    if (!I(k) || !GLOBAL.test(tok[k].v)) continue;
+    let start = k;
+    if (P(k - 1, ".") || P(k - 1, "?.")) {
+      if (!I(k - 2) || !receivers.has(tok[k - 2].v) || P(k - 3, ".") || P(k - 3, "?.")) continue;
+      start = k - 2;
+      if (tok[k + 1]?.t === "p" && ASSIGN.has(tok[k + 1].v) || I(start - 1, "delete")) continue; // a definition
+    } else if (!destructured.has(k)) {
+      if (local.has(tok[k].v) || I(k - 1) && DECLARE.has(tok[k - 1].v) || P(k + 1, "=")) continue;
+      if (P(k + 1, ":") && (P(k - 1, "{") || P(k - 1, ","))) continue; // an object key
+    }
+    out.push({name: tok[k].v, k, start, line: tok[k].line});
+  }
+  // How each read is used.
+  const deref = j => P(j + 1, ".") || P(j + 1, "(") || P(j + 1, "[");
+  const test = (start, end) => P(end + 1, "?.") || !deref(end) && (I(start - 1, "typeof") || P(start - 1, "!") ||
+    P(start - 1, "&&") || P(start - 1, "||") || tok[end + 1]?.t === "p" && ["&&", "||", "??", "?"].includes(tok[end + 1].v) ||
+    P(end + 1, ")") && match[end + 1] === start - 1 && I(start - 2) && ["if", "while"].includes(tok[start - 2].v));
+  // Whether token j runs inside function x (-1: the file); flow: without entering a function declaration,
+  // expression or method, which can run at another time. A test or a load before a callback or a
+  // local arrow function (const run = () => …) covers it; one before a declaration does not.
+  const apart = y => S.fns[y].kind === "named" && (I(S.fns[y].s, "function") || I(S.fns[y].s, "async") || S.fns[y].cls || S.fns[y].names.some(n => n[0] === "."));
+  const within = (j, x, flow) => {
+    for (let y = S.owner[j]; ; y = S.fns[y].parent) { if (y === x) return true; if (y < 0 || flow && apart(y)) return false; }
+  };
+  const tests = new Map();
+  for (const r of out) if (test(r.start, r.k)) tests.set(r.name, [...tests.get(r.name) || [], r.k]);
+  for (const r of out) {
+    r.loaded = calls.some(c => c.k < r.k && within(r.k, S.owner[c.k], true) && loads(c.names).has(r.name));
+    const guarded = test(r.start, r.k) || (tests.get(r.name) || []).some(j => j < r.k && within(r.k, S.owner[j], true));
+    r.use = guarded ? "guarded" : deref(r.k) ? "deref" : "other";
+    // const A = G.X; … A.f(): the read throws where the local is first dereferenced without a test.
+    if (r.use === "other" && P(r.start - 1, "=") && I(r.start - 2) && (P(r.k + 1, ",") || P(r.k + 1, ";") || tok[r.k + 1]?.line > r.line)) {
+      const v = tok[r.start - 2].v, end = S.owner[r.k] >= 0 ? S.fns[S.owner[r.k]].e : tok.length - 1;
+      for (let j = r.k + 1; j <= end; j++) {
+        if (!I(j, v) || P(j - 1, ".") || P(j - 1, "?.")) continue;
+        if (test(j, j)) break;
+        if (deref(j)) { r.use = "deref"; break; }
+      }
+    }
+  }
+  return {tok, S, list: out};
+}
+const reads = (src, file, loads) => readsOf(src, file, loads).list.map(({name, line, use, loaded}) => ({name, line, use, loaded}));
+
+
+// What each script can count on: the eager page scripts' globals (EAGER), the modules whose closure
+// lists a lazy file (modulesOf), what loading module names provides (loads), and every defined global.
+let closureModel;
+function closure() {
+  if (closureModel) return closureModel;
+  const {L, page, registered, files, definedBy, memo} = appScripts();
+  const eager = page.filter(e => e.body == null).map(e => e.file);
+  const EAGER = new Set([...eager.flatMap(f => [...definedBy(f)]), ...page.filter(e => e.body != null).flatMap(e => [...defines(e.body)])]);
+  // Lazy file -> the modules whose closure lists it.
+  const modulesOf = new Map();
+  for (const n of L.modules()) for (const f of L.files([n])) modulesOf.set(f, [...modulesOf.get(f) || [], n]);
+  // What loading module names provides: the globals its files define, and every registered name (or
+  // alias) whose own files are all among them.
+  const loading = memo(key => {
+    const fileSet = new Set(key ? L.files(key.split(",")) : []), seen = new Map();
+    return {has(name) {
+      if (!seen.has(name)) seen.set(name, [...fileSet].some(f => definedBy(f).has(name)) || registered(name) && L.files([name]).every(f => fileSet.has(f)));
+      return seen.get(name);
+    }};
+  });
+  const loads = names => loading(names.filter(registered).join(","));
+  const defined = new Set(files.flatMap(f => [...definedBy(f)]));
+  closureModel = {eager, EAGER, modulesOf, loads, defined};
+  return closureModel;
+}
+
+module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, appScripts, reads, readsOf, closure, GLOBAL};
+

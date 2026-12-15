@@ -77,6 +77,31 @@ declare the module in `app/lazy.js` if every use needs it, or await it on the ra
 dependency is loaded with the whole module, so prefer the await for a large module needed rarely). When a fix removes
 reads, `node tests/core/module-closure.cjs --update` lowers the counts; it never raises one.
 
+### Silent fallbacks
+
+`tests/core/silent-fallbacks.cjs` (static step, and under JavaScriptCore) finds failures that app scripts hide from
+the user and from the tests. It checks two shapes:
+
+- **A test of a module the file's closure always loads.** Examples: `G.WaffleX?.f(x) || k`,
+  `WaffleX.f ? WaffleX.f(x) : k`, `WaffleX.f?.(x) ?? k`, `if (G.WaffleX)`. Because the module is always there, the
+  test can only hide a renamed or removed function behind another value. The check uses module-closure's reads and
+  closures (`tests/support/app-scripts.cjs`). An integration that is optional by design goes in `ALLOW` with the
+  reason. `if (!G.WaffleX && typeof require === "function") require(…)`, which loads a module under Node, is not a
+  fallback.
+- **A catch that hides the error.** This is a `catch` block, or a `.catch(e => …)` handler, that does all of these:
+  - neither rethrows nor rejects;
+  - does not report through the status or notice owner (`info`, `notify`, `report`, `toast`…);
+  - has no comment saying why.
+
+  Generated bundles and vendored files are skipped.
+
+The cases on `main` when it landed are counted per file and rule in `tests/core/silent-fallbacks-baseline.json`, which
+may only shrink. A new case fails with its file and line. In a file that already has cases, the failure lists the
+rule's lines in that file. It also gives the fix: call the loaded module directly, rethrow or report the error, or
+say in the block why the fallback is the right result. `--update` lowers counts and never raises one. A failed
+reload of a folder changed outside Waffle must reach the user as well. `tests/project/browser-live-equals-cold-open.cjs`
+checks that in the browser, because a lint cannot follow the report through the watcher's promise chain.
+
 ## What runs where
 
 **macOS** (`[self-hosted, macOS, ARM64, atrium]`, `scripts/ci-local.sh`):
@@ -98,7 +123,7 @@ Two things are called the fast tier of the import-to-output pipeline. `tests/int
 `run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count), or when a listed check passes (FIXED: remove the entry). `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
 
 - Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On Linux the `rust` step runs `cargo test` and the same `--check` in the pinned `rust` image with no network.
-- Static checks: `css-tokens.py`, `tests/core/module-closure.cjs` (see [Module closure](#module-closure)), `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
+- Static checks: `css-tokens.py`, `tests/core/module-closure.cjs` (see [Module closure](#module-closure)), `tests/core/silent-fallbacks.cjs` (see [Silent fallbacks](#silent-fallbacks)), `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
 - A Swift typecheck of `native/macos`, a full universal ad hoc signed build (`scripts/build-mac.sh` into a scratch folder), and `native/tests/*.py`.
 - The Windows host cross-built on every push: its shared-core tests (`dotnet run --project native/windows/tests`), then `scripts/build-windows.sh`, which produces the portable zip. The .NET 8 SDK is pinned, checked with SHA-512 and installed in user space by `scripts/ci/install-dotnet.sh`.
 - The macOS harness (`native/tests/macos-harness/run.sh`), which needs a logged-in GUI session.
