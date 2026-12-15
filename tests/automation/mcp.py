@@ -1092,6 +1092,8 @@ class HeadlessToolTests(HeadlessFixture):
         so16 = self.tool("footprint_wizard", {"action": "generate", "family": "sop", "preset": "SOIC-16"})
         self.assertEqual((so16["ipc_name"], so16["Z"], so16["G"], so16["X"], so16["pad_count"]), ("SOIC127P600X175-16N", 6.9, 3, 0.6, 16))
         self.assertEqual([i for i in so16["issues"] if i["level"] == "error"], [])
+        spga = self.tool("footprint_wizard", {"action": "generate", "family": "pga", "preset": "SPGA-145 15×15 staggered"})
+        self.assertEqual((spga["hole"], spga["ring_land"], spga["issues"]), (0.75, 1.25, []), "staggered lands from the real gap, round pads measured exactly")
         hdr = self.tool("footprint_wizard", {"action": "generate", "family": "connector", "preset": "IDC box header 2×5 2.54"})
         self.assertEqual(hdr["pad_count"], 10)
         self.assertIn("pull-back", self.tool("footprint_wizard", {"action": "describe", "family": "qfn"})["title"].lower())
