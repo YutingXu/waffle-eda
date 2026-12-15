@@ -292,6 +292,11 @@ globalThis.WaffleECO = (() => {
         c.gates.push({p,sheet,graph:(p.mcInstance&&hier?.byInstance.get(p.mcInstance.id))||g.graph,bad:g.bad,stored:g.stored});
       }
     }
+    // A component another populated board without a stored scope holds is that board's share (Waffle.boardExpects).
+    const expected=scope==="*"?A.boardExpects(project,board,scope):null;
+    if(expected?.away)for(const c of comps.values())if(c.inScope&&!expected.expects({links:c.gates.map(g=>g.p.link).filter(Boolean),ref:c.ref}))c.inScope=false;
+    // The background match cache holds while the board's sheets and the parts other boards share hold.
+    const scopeKey=expected?expected.print:JSON.stringify([...inScope].sort());
     for(const c of comps.values()){
       c.sd=defs.get(c.def);c.fd=footprintDef(project,c.sd,c.footprintName);
       c.fp=c.fd?A.resolveFootprint(c.fd,c.footprintName?{footprintName:c.footprintName}:null):null;
@@ -331,13 +336,13 @@ globalThis.WaffleECO = (() => {
       right.push(C.describe(p,d,{unit:1,sheet:loc.sheet,channel:loc.channel,room:loc.room,plane:loc.source?.sheet||"",
         x:loc.source?.x,y:loc.source?.y,boardAt:[p.x,p.y],pins:()=>C.boardPins(p,d)}));
     }
-    const version=opts.background&&matchingVersion(project,board,all,[...inScope].sort()),previous=version&&assignmentCache.get(board);
+    const version=opts.background&&matchingVersion(project,board,all,scopeKey),previous=version&&assignmentCache.get(board);
     let result;
     if(previous&&previous.version===version&&previous.hierarchy===globalThis.WaffleHierarchy&&previous.channels===globalThis.WaffleMultichannel&&previous.objects===globalThis.WaffleSchObjects)result=previous.result;
     else{
       result=yield* C.steps(left,right,{strictSheet:true,background:!!opts.background});
       // A different task may have edited the project while the worker was scoring candidates.
-      if(version&&version===matchingVersion(project,board,all,[...inScope].sort()))assignmentCache.set(board,{version,result,
+      if(version&&version===matchingVersion(project,board,all,scopeKey))assignmentCache.set(board,{version,result,
         hierarchy:globalThis.WaffleHierarchy,channels:globalThis.WaffleMultichannel,objects:globalThis.WaffleSchObjects});
     }
     const matched=new Map(),taken=new Set(),reserved=new Set(result.reviewTargets);

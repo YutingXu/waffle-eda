@@ -292,12 +292,23 @@ require("../support/async-suite.cjs")(async () => {
   }
   mainBoard.sync = {scope: [main.id]}; cartBoard.sync = {scope: [cart.id]};
   activeProject = two; activeBoard = cartBoard; activeDefs = twoDefs; revision++;
+  // Recorded edits, so a refresh may reuse its comparison while nothing it reads has changed.
+  U.reset(); U.mark(two, {current: cartBoard.id}); U.record(two);
+  const record = fn => { const before = U.mark(two, {current: cartBoard.id}); fn(); U.checkpoint([], [], before); U.record(two); revision++; };
   const scoped = await S.refresh(true);
   assert.equal(scoped.count, 0, "the board's stored scope is compared");
   assertStatus(two, cartBoard, scoped);
   delete cartBoard.sync; revision++;
   assert.equal((await S.refresh(true)).count, 0, "an unscoped board leaves out the sheets another board's stored scope claims");
   delete mainBoard.sync; revision++;
-  assert.ok((await S.refresh(true)).count > 0, "with no stored scope anywhere the board is compared with every sheet");
+  // Without stored scopes the populated boards share the sheets (Waffle.boardExpects): neither expects the other's part.
+  assert.equal((await S.refresh(true)).count, 0, "boards without a stored scope share the sheets");
+  assertStatus(two, cartBoard, S.state());
+  // A part neither board holds is expected on each; once the main board holds it, the Cartridge board no longer asks for it.
+  const u3 = {...A.instantiate(two, twoDefs.get("other"), [20, 0]), ref: "U3"};
+  record(() => cart.items.push(u3));
+  assert.ok((await S.refresh()).count > 0, "a part no board holds is expected");
+  record(() => mainBoard.items.push({...A.instantiate(two, twoDefs.get("other"), [20, 10], 0, u3), id: "board-U3"}));
+  assert.equal((await S.refresh()).count, 0, "another board taking the part changes this board's status");
   console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes, and each board's stored scope");
 });

@@ -530,6 +530,13 @@ console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse u
   const cleared=declared(p,t=>{t.push(...p.documents.map(doc=>({doc,items:doc.items,fields:true})),{library:true},{fields:true});return E.execute(p,every,[]);},{label:"All schematics, nothing ticked"});
   assert.ok(cleared.scopeChanged);assert.equal(pcb2.sync?.scope,undefined,"All schematics removes the scope");
   E.execute(p,stored);
+  // Boards without a stored scope share the sheets (Waffle.boardExpects): a populated one leaves out the parts the
+  // other holds; an empty one shares nothing and takes every part.
+  delete pcb.sync.scope;delete pcb2.sync.scope;
+  assert.deepEqual([byAction(E.plan(p,{board:pcb.id}),"addComponent").length,byAction(E.plan(p,{board:pcb2.id}),"addComponent").length],[0,0],"neither board asks for the other's parts");
+  const spare=A.sheet("pcb","Spare board");p.documents.push(spare);
+  assert.equal(byAction(E.plan(p,{board:spare.id}),"addComponent").length,6,"an empty board takes every part");
+  p.documents.pop();pcb.sync.scope=[sch.id];pcb2.sync.scope=[cart.id];
   // A deleted sheet leaves the scope; with none left the board implements every sheet again.
   assert.deepEqual(A.boardScope({...p,documents:p.documents.filter(d=>d!==cart)},pcb2),"*");
   // Format 2 keeps the scope in the board's settings.

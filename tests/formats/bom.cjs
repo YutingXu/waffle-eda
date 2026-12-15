@@ -137,7 +137,10 @@ assert.deepEqual(B.collect(p2).mismatches.map(m=>[m.ref,m.kind,m.schematic,m.boa
   const part={...A.clone(main.items.find(i=>i.ref==="C1")),id:"s-C7",ref:"C7",link:"link-C7"};
   cart.items.push(part);board2.items.push({...A.clone(board.items.find(i=>i.ref==="C1")),id:"b-C7",ref:"C7",link:"link-C7"});
   const differences=b=>B.collect(q,{board:b.id}).mismatches.map(m=>[m.ref,m.kind]);
-  assert.deepEqual(differences(board),[["C7","schematic-only"]],"without a scope a board is compared with every sheet");
+  assert.deepEqual(differences(board),[],"boards without a stored scope share the sheets (Waffle.boardExpects)");
+  cart.items.push({...A.clone(part),id:"s-C8",ref:"C8",link:"link-C8"});
+  assert.deepEqual([differences(board),differences(board2)],[[["C8","schematic-only"]],[["C8","schematic-only"]]],"a part neither board holds is listed on both");
+  cart.items.pop();
   board.sync={scope:[main.id]};board2.sync={scope:[cart.id]};
   assert.deepEqual(differences(board),[],"each board is compared with its own sheet");
   assert.deepEqual(differences(board2),[]);
