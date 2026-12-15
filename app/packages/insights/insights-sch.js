@@ -74,8 +74,7 @@ globalThis.WaffleInsightsSch = (() => {
         let list = [];
         try { list = A().pins(i, def, "schematic"); } catch { list = []; }
         for (const p of list) if (!p.hidden) pins.push({part: i, pin: p, at: p.at, net: conn.byPin.get(i.id + "/" + p.number) || null});
-      } else if (i.kind === "netlabel" && i.text && !S?.isBus?.(i.text)) labels.push({item: i, name: i.text, at: [i.x, i.y]});
-      else if ((i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && i.text && !S?.isBus?.(i.text)) labels.push({item: i, name: i.text, at: [i.x, i.y]});
+      } else if (A().netTagName(i)) labels.push({item: i, name: A().netTagName(i), at: [i.x, i.y]});
       else if (i.kind === "wire" && i.net) labels.push({item: i, name: i.net, at: i.points[0]});
     }
     const info = {sheet, conn, pins, labels};
@@ -148,7 +147,7 @@ globalThis.WaffleInsightsSch = (() => {
       for (const sheet of project?.documents || [doc]) {
         const items = [];
         for (const item of sheet.items) {
-          if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && item.text === from) {
+          if (A().netTagName(item) === from) {
             item.text = to; items.push(item);
           } else if (item.kind === "wire" && item.net === from) {
             item.net = to; items.push(item);

@@ -143,7 +143,7 @@ NOTES = {
         params=[("bounds", "[x0, y0, x1, y1]", "mm."), ("options", "object", "`{doc, kind, kinds, fields, limit}`.")], returns="`[object]`", limits=["MAX_ITEMS"],
         example='const near = await api.query.spatial([x - 1, y - 1, x + 1, y + 1], {kinds: ["track", "via"], fields: ["id", "net"]});'),
     "query.connectivity": dict(summary="Connectivity of a document.", params=[OPTS_DOC],
-        returns="Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {\"partId/pin\": net}, byWire: {wireId: net}}`. Boards: the editor's connectivity report as plain data.",
+        returns="Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {\"partId/pin\": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.",
         example='const c = await api.query.connectivity();\nconst net = c.byPin[part.id + "/" + pin.number];'),
     "rules.query": dict(summary="The design rule that applies to a net or pair of nets.",
         params=[("type", "string", 'Rule type, e.g. `"width"`, `"clearance"`, `"viaStyle"`.'), ("options", "object", "`{doc, net, layer, net2}`.")],

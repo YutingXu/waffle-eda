@@ -41,9 +41,9 @@ globalThis.WaffleSplitFollow = (() => {
 
   // ---------------------------------------------------------------- counterpart (pure)
   function partKeys(doc, ids, channels) {
-    const XP = X(), want = ids ? new Set(ids) : null, links = new Set(), refs = new Set();
+    const H = G.WaffleHierarchy, want = ids ? new Set(ids) : null, links = new Set(), refs = new Set();
     const isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
-    const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && (!channels.known || channels.suffixes.length > 0);
+    const canStripPcb = doc.kind === "pcb" && !!channels?.roomFallback;
     for (const i of doc.items) {
       if (i.kind !== "part" || (want && !want.has(i.id))) continue;
       const lk = partLink(i);
@@ -51,10 +51,10 @@ globalThis.WaffleSplitFollow = (() => {
       if (i.ref && !/[?*]/.test(i.ref)) {
         const r = upper(i.ref);
         refs.add(r);
-        if (isSchChannel && XP?.channelRefsFor) {
-          for (const cr of XP.channelRefsFor(channels, doc, i)) refs.add(cr);
-        } else if (canStripPcb && XP?.stripChannelSuffix) {
-          const stripped = XP.stripChannelSuffix(r, channels.suffixes);
+        if (isSchChannel) {
+          for (const cr of H.channelRefsFor(channels, doc, i)) refs.add(cr);
+        } else if (canStripPcb) {
+          const stripped = H.stripChannelSuffix(r, channels.suffixes);
           if (stripped !== r) refs.add(stripped);
         }
       }
@@ -62,8 +62,8 @@ globalThis.WaffleSplitFollow = (() => {
     return {links, refs};
   }
   function score(doc, keys, channels) {
-    const XP = X(), isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
-    const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && (!channels.known || channels.suffixes.length > 0);
+    const H = G.WaffleHierarchy, isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
+    const canStripPcb = doc.kind === "pcb" && !!channels?.roomFallback;
     let n = 0;
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
@@ -71,12 +71,12 @@ globalThis.WaffleSplitFollow = (() => {
       if (lk && keys.links.has(lk)) {n += 3; continue;}
       if (!i.ref || !keys.refs.size) continue;
       const r = upper(i.ref);
-      if (isSchChannel && XP?.channelRefsFor) {
-        if (XP.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n += 2; continue;}
+      if (isSchChannel) {
+        if (H.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n += 2; continue;}
         if (keys.refs.has(r)) {n += 1; continue;}
       } else if (keys.refs.has(r)) {n += 2; continue;}
-      if (canStripPcb && XP?.stripChannelSuffix) {
-        const stripped = XP.stripChannelSuffix(r, channels.suffixes);
+      if (canStripPcb) {
+        const stripped = H.stripChannelSuffix(r, channels.suffixes);
         if (stripped !== r && keys.refs.has(stripped)) n += 2;
       }
     }
@@ -88,7 +88,7 @@ globalThis.WaffleSplitFollow = (() => {
     const kind = otherKind(from.kind), docs = project.documents.filter(d => d.kind === kind);
     if (!docs.length) return null;
     if (docs.length === 1) return docs[0].id;
-    const XP = X(), channels = XP?.projectChannels?.(project) || null;
+    const XP = X(), channels = G.WaffleHierarchy.projectChannels(project);
     // 1. The document holding the selected parts (most matches wins).
     const sel = ids?.length ? partKeys(from, ids, channels) : null;
     if (sel && (sel.links.size || sel.refs.size)) {

@@ -87,15 +87,12 @@ globalThis.WaffleQueryFilter = (() => {
   function collectItemNets(project, doc, item, nets, schNetsCache) {
     if (!item) return;
     if (item.net) nets.add(lower(item.net));
-    if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && (item.text || item.name)) {
-      nets.add(lower(item.text || item.name));
-    }
     if (item.pinNets && typeof item.pinNets === "object") {
       for (const n of Object.values(item.pinNets)) if (n) nets.add(lower(n));
     }
-    if (doc?.kind === "schematic" && item.kind === "wire") {
-      const wn = getSheetNets(project, doc, schNetsCache)?.byWire?.get?.(item.id);
-      if (wn) nets.add(lower(wn));
+    if (doc?.kind === "schematic") {
+      const n = G.Waffle.itemNet(doc, item, () => getSheetNets(project, doc, schNetsCache));
+      if (n) nets.add(lower(n));
     }
   }
 
@@ -330,7 +327,7 @@ globalThis.WaffleQueryFilter = (() => {
         if (!item) return false;
         if (ids.has(item.id)) return true;
         if (sawNetQuery) {
-          const n = item.net || ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") ? (item.text || item.name) : "");
+          const n = item.net || G.Waffle.netTagName(item);
           if (n && nets.has(lower(n))) return true;
           if (item.pinNets && typeof item.pinNets === "object") {
             for (const pn of Object.values(item.pinNets)) if (pn && nets.has(lower(pn))) return true;

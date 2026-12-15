@@ -12,8 +12,10 @@
 // earlier store. diff(), summarize() and label() need no DOM (tests).
 globalThis.WaffleHistoryPanel = (() => {
   const G = globalThis, U = () => G.WaffleUndoStore;
-  const KIND = {part: "component", track: "track", arc: "arc", via: "via", pad: "pad", wire: "wire", polygon: "pour", netlabel: "net label", label: "text",
-    text: "text", junction: "junction", region: "region", fill: "fill", port: "port", power: "power port", bus: "bus", noconnect: "no-connect", keepout: "keepout"};
+  const KIND = {part: "component", track: "track", arc: "arc", via: "via", pad: "pad", wire: "wire", polygon: "pour", label: "text",
+    text: "text", junction: "junction", region: "region", fill: "fill", bus: "bus", noconnect: "no-connect", keepout: "keepout"};
+  // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
+  const kindOf = k => KIND[k] || G.WaffleSchObjects.kindLabel(k, "lower");
   const MOVE = new Set(["x", "y", "points", "at", "center", "start", "end", "origin", "outline", "cx", "cy"]);
   const SETTINGS = {outline: "Change board outline", rules: "Edit design rules", grid: "Change grid", layerSets: "Edit layer sets",
     stackup: "Edit layer stack", variants: "Edit variants", classes: "Edit classes", rooms: "Edit rooms"};
@@ -79,10 +81,12 @@ globalThis.WaffleHistoryPanel = (() => {
   }
 
   // ------------------------------------------------------------------ labels (pure)
-  const nameOf = i => i?.kind === "part" && i.ref ? i.ref : i?.kind === "netlabel" && i.text ? i.text : i?.name || KIND[i?.kind] || i?.kind || "object";
+  // A net label reads as its net; another net tag (Waffle.isNetTag) as its kind and net: power port GND.
+  const nameOf = i => i?.kind === "part" && i.ref ? i.ref : i?.kind === "netlabel" && i.text ? i.text
+    : G.Waffle.isNetTag(i) && i.text ? kindOf(i.kind) + " " + i.text : i?.name || kindOf(i?.kind) || i?.kind || "object";
   function names(list, word = "object") {
     const refs = [], kinds = new Map();
-    for (const i of list) if (i?.kind === "part" && i.ref) refs.push(i.ref); else kinds.set(KIND[i?.kind] || word, (kinds.get(KIND[i?.kind] || word) || 0) + 1);
+    for (const i of list) if (i?.kind === "part" && i.ref) refs.push(i.ref); else kinds.set(kindOf(i?.kind) || word, (kinds.get(kindOf(i?.kind) || word) || 0) + 1);
     const parts = refs.length > 3 ? [refs.slice(0, 2).join(", ") + " +" + (refs.length - 2)] : refs.length ? [refs.join(", ")] : [];
     if (kinds.size > 2) parts.push(plural([...kinds.values()].reduce((x, y) => x + y, 0), word));
     else for (const [w, n] of kinds) parts.push(n === 1 && !refs.length ? w : plural(n, w));
@@ -140,7 +144,7 @@ globalThis.WaffleHistoryPanel = (() => {
       const copper = removed.every(i => ["track", "via", "arc"].includes(i.kind)), nets = netsOf(removed);
       if (copper && nets.length && removed.some(i => i.kind !== "via")) return r("Unroute " + netText(nets) + " (" + plural(removed.length, new Set(removed.map(i => i.kind)).size === 1 ? KIND[removed[0].kind] : "object") + ")");
       const kinds = new Set(removed.map(i => i.kind));
-      return r("Delete " + plural(removed.length, kinds.size === 1 ? KIND[removed[0].kind] || "object" : "object"));
+      return r("Delete " + plural(removed.length, kinds.size === 1 ? kindOf(removed[0].kind) || "object" : "object"));
     }
     if (modified.length && !added.length && !removed.length) {
       const keys = new Set(), items = modified.map(m => m[1]);

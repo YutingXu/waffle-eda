@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 require("../../app/shell/commands-keymap/command-broker.js");
-for (const name of ["uuid-v7","model","proposal","undo-store","history-panel","history-edits",
+for (const name of ["uuid-v7","model","proposal","undo-store","sch-objects","history-panel","history-edits",
     "visual-history","nav-common","history-session","selection-clipboard","paste-plan","edit-selection",
     "clip-history","butter-visualHistory"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const descriptor = require("../../app/shell/commands-keymap/descriptors/visual-history.json");

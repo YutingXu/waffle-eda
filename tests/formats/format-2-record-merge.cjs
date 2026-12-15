@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+require("../../app/kernel/model/model.js"); // merge3 reads net tags from Waffle.isNetTag
 require("../../app/kernel/format2/source-file.js");
 require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/format2/format-2-units.js");

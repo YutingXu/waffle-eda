@@ -336,6 +336,14 @@ interface WaffleModelAPI {
   instantiate(proj: Project, def: Definition, p: Point, angle?: number, other?: {ref?: string; value?: string; link?: string} | null): Built<PartItem, "kind">;
   /** A wire's connecting vertices: its ends and bends, without collinear pass-through points (app/model.js). */
   wireVertices<T extends readonly number[]>(points: readonly T[]): T[];
+  /** The kinds isNetTag accepts. */
+  readonly NET_TAG_KINDS: readonly string[];
+  /** Net label, power port, port or off-sheet connector: an object whose text names the net at its point. */
+  isNetTag(item: unknown): boolean;
+  /** The net name a net tag gives its point; "" for a bus name, a harness port or any other object. */
+  netTagName(item: unknown): string;
+  /** The net one object is on; on a sheet nets() gives the connectivity a wire, net tag or junction is read from. */
+  itemNet(doc: {kind?: string; items?: Item[]} | null | undefined, item: Item | null | undefined, nets?: () => Partial<SheetConnectivity> | null | undefined): string;
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
