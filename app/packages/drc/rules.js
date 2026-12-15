@@ -907,6 +907,13 @@ globalThis.WaffleRules = (() => {
       return r;
     }
     const clearanceRule=(a,b)=>pair("clearance",a,b);
+    // A directional rule holds one object against a set of references on the board (Return Path Vias:
+    // a via against the reference nets; Relative Delay: a signal against its reference signals). The
+    // object answers to the highest-priority rule whose scopes both match: the first the object, the
+    // second something on the board, which the caller's referenced(rule) says. As Altium resolves every
+    // rule: "The system goes through the rules from highest to lowest priority and picks the first one
+    // whose scope expression(s) match" (Defining, Scoping & Managing PCB Design Rules: Rule Priority).
+    function directed(type,o,referenced){for(const r of byType[type])if(referenced(r)&&extra(r,o)&&r.m1(o))return r;return null;}
     // What an incremental re-check must know about the rules' scopes: the objects they name (anchors,
     // names), whether part edits can change membership (usesParts) or a measured length (length), and
     // their dependencies. recheckFor(types) reads only the rules of those types: online DRC checks
@@ -1102,7 +1109,7 @@ globalThis.WaffleRules = (() => {
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
     }
 
-    return {set,byType,first,viaStyle,either,pair,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
   }
 
   // ---------------------------------------------------------------- query API
@@ -2594,14 +2601,13 @@ globalThis.WaffleRules = (() => {
       const F=globalThis.WaffleViaFence;
       if(!F)notes.push("Return path via checks need the via fencing module.");
       else{const fullDoc=options.scopeDoc||doc,nets=F.boardNets(fullDoc,defs);
-        // A via answers to the highest-priority rule whose scopes both match: the via, and a reference
-        // net on the board (R.byType is in priority order, as R.first and R.pair read it).
-        const live=R.byType.returnPathVia.map(r=>({r,refs:nets.filter(n=>allScope(r.scope2)?F.isGround(n):r.m2(netSubject(n)))})).filter(x=>x.refs.length);
+        // A rule's references: the board's nets in its second scope (All: the ground nets).
+        const refs=new Map(R.byType.returnPathVia.map(r=>[r,nets.filter(n=>allScope(r.scope2)?F.isGround(n):r.m2(netSubject(n)))]));
         const ruleOf=new Map(),governs=(r,via)=>{
-          if(!ruleOf.has(via.id)){const s=copperSubject(via,null,"via",[via.x,via.y]);ruleOf.set(via.id,live.find(x=>x.r.m1(s))?.r);}
+          if(!ruleOf.has(via.id))ruleOf.set(via.id,R.directed("returnPathVia",copperSubject(via,null,"via",[via.x,via.y]),x=>refs.get(x).length>0));
           return ruleOf.get(via.id)===r;};
-        for(const {r,refs} of live)
-          for(const v of F.returnPathCheck(doc,defs,{signal:(_net,via)=>governs(r,via),referenceNets:refs,distance:r.distance,boardNetsDoc:fullDoc}))flag(r,v);
+        for(const [r,referenceNets] of refs)if(referenceNets.length)
+          for(const v of F.returnPathCheck(doc,defs,{signal:(_net,via)=>governs(r,via),referenceNets,distance:r.distance,boardNetsDoc:fullDoc}))flag(r,v);
       }
     }
     if(active("layerPairs")||active("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
