@@ -67,7 +67,7 @@ globalThis.WafflePCBLayerBar = (() => {
     const other = layer => layer && WafflePCBAppearance.index(layer) < 0;
     if (other(item.layer)) add(item.layer);
     if (item.kind !== "part") return;
-    const footprint = defs.get(item.def)?.footprint;
+    const footprint = globalThis.WafflePCBAppearance.placedFootprint(defs, item);
     if (!footprint) return;
     let names = memo.get(footprint);
     if (!names) {

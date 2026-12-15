@@ -287,17 +287,17 @@ globalThis.WaffleSwap = (() => {
   }
   function planVariant(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
-    const from=defs.get(part.def);if(!from?.footprint)return fail(part.ref+" has no footprint.");
+    const from=defs.get(part.def),placed=Waffle.resolveFootprint(from,part);if(!placed)return fail(part.ref+" has no footprint.");
     const {def:target,added}=resolveDef(doc,defs,id,defId);
     if(!target?.footprint)return fail("Footprint "+defId+" is not available.");
-    if(target.footprint.pads.length!==from.footprint.pads.length)return fail(fpName(target)+" has a different pad count.");
+    if(target.footprint.pads.length!==placed.pads.length)return fail(fpName(target)+" has a different pad count.");
     if(target.id===from.id)return fail(part.ref+" already uses "+fpName(target)+".");
     const all=new Map(defs);if(added)all.set(added.id,added);
     const {docs,items}=targets(doc,part,opts),edit=retarget(docs,all,items,target,false);
     if(edit.error)return fail(edit.error);
     const refs=[...new Set(items.map(i=>i.ref))];
     return {ok:true,action:"variant",ops:edit.ops,wires:edit.wires,addDefs:added?[added]:[],def:target.id,
-      message:refs.join(", ")+": "+fpName(from)+" → "+fpName(target)+"."};
+      message:refs.join(", ")+": "+(placed.name||fpName(from))+" → "+fpName(target)+"."};
   }
 
   // ------------------------------------------------------------ library replacement

@@ -71,7 +71,7 @@ globalThis.WaffleRoutePlanner = (() => {
     const out = [];
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
-      const def = defs.get(i.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
       if (!def?.footprint) continue;
       const pads = F.partPads(i, def), c = F.classify(pads);
       const linked = want.has(i.id) || pads.some(p => want.has(i.id + "/" + p.number));

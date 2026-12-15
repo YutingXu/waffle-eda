@@ -623,7 +623,7 @@ globalThis.WaffleLayoutTransplant = (() => {
 
       if (copy.kind === "part") {
         const origDef = defs.get(src.def);
-        if (!origDef?.footprint) fail("Component " + src.ref + " has no footprint definition.");
+        if (!globalThis.WafflePCBAppearance.placedFootprint(defs, src, doc)) fail("Component " + src.ref + " has no footprint definition.");
         if (!defMap.has(origDef.id)) {
           const defCopy = cleanDef(origDef);
           defCopy.id = "blk-def-" + (libOut.length + 1);
@@ -677,12 +677,12 @@ globalThis.WaffleLayoutTransplant = (() => {
     const schematic = o.include_schematic ? extractSchematicSubcircuit(project, pickedParts, defs) : null;
 
     const componentsSummary = itemsOut.filter(i => i.kind === "part").map(p => {
-      const d = libOut.find(x => x.id === p.def);
+      const d = libOut.find(x => x.id === p.def), fp = Waffle.resolveFootprint(d, p);
       return {
         ref: p.ref,
         value: p.value || "",
-        footprint: d?.footprint?.name || d?.name || "",
-        pads: (d?.footprint?.pads || []).filter(pad => !pad.thermalVia).length,
+        footprint: fp?.name || d?.name || "",
+        pads: (fp?.pads || []).filter(pad => !pad.thermalVia).length,
         at: [round(p.x, 3), round(p.y, 3)],
         angle: normAngle(p.angle || 0),
         side: p.layer === "Bottom" ? "Bottom" : "Top",
@@ -1210,10 +1210,10 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (i.kind === "part") {
         counts.parts++;
         layers.add(i.layer === "Bottom" ? "Bottom" : "Top");
-        const d = defs.get(i.def);
+        const d = defs.get(i.def), fp = Waffle.resolveFootprint(d, i);
         components.push({
-          ref: i.ref, value: i.value || "", footprint: d?.footprint?.name || d?.name || "",
-          pads: (d?.footprint?.pads || []).filter(p => !p.thermalVia).length,
+          ref: i.ref, value: i.value || "", footprint: fp?.name || d?.name || "",
+          pads: (fp?.pads || []).filter(p => !p.thermalVia).length,
           at: [round(i.x, 3), round(i.y, 3)], angle: normAngle(i.angle || 0), side: i.layer === "Bottom" ? "Bottom" : "Top",
         });
       } else if (i.kind === "track") { counts.tracks++; if (i.arc) counts.arcs++; }

@@ -110,9 +110,9 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return row("TRACK",n(i.width || .15),l,clean(i.net),points(ps),id(),0);
     }
     function footprint(i,def) {
-      if(!def?.footprint)return null;
+      const chosen=Waffle.resolveFootprint(def,i);if(!chosen)return null;
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
-      const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,def.footprint);
+      const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const abs=p=>Waffle.world(p,i),local=p=>Waffle.world(p,frame),angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
       const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-angle,"",id(),0,"",0),
         boardText("P",abs(i.refAt || [-2,-2]),i.ref,angle,silk,1,i.showRef!==false),boardText("N",abs(i.valueAt || [-2,2]),i.value ?? def.value ?? "",angle,silk,1,i.showValue!==false)];

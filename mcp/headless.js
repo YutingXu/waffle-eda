@@ -812,7 +812,7 @@ globalThis.WaffleHeadless = (() => {
     if (!end) fail("Give the connection's " + name + " point.");
     if (end.component != null) {
       const part = doc.items.find(i => i.kind === "part" && (i.id === end.component || i.ref === end.component)) || fail("No component " + end.component + " is on this board.");
-      const pads = defs.get(part.def)?.footprint?.pads || [];
+      const pads = Waffle.resolveFootprint(defs?.get?.(part.def), part)?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
       const layer = globalThis.WafflePCBAppearance?.padLayer?.(part, pad);

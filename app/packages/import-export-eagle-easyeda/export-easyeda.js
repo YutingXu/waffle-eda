@@ -161,7 +161,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       };
       for(const i of d.items){
         body(i.bodies3d,i);
-        const fp=i.kind==="part" && defs.get(i.def)?.footprint;
+        const fp=i.kind==="part" && globalThis.WafflePCBAppearance.placedFootprint(defs, i);
         if(fp && !footprintDefs.has(fp)){footprintDefs.add(fp);body(fp.bodies3d,i);for(const pad of fp.pads || [])padFeatures(pad,i);}
         if(i.kind==="pad" || i.kind==="via")padFeatures(i,i);
         if(i.kind==="via" && (i.fromLayer && i.fromLayer!=="Top" || i.toLayer && i.toLayer!=="Bottom"))add("Blind or buried via span","approximated",d,i,"The exported via uses the destination through-hole span.");

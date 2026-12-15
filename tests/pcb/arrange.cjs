@@ -146,6 +146,7 @@ const eco = read("eco.js");
 if (eco.includes("Arrange new components inside the board")) assert.ok(eco.includes("AR.arrange(bd,null,{project:proj(),ids,region:\"board\"})"));
 else console.log("eco.js arrange option not integrated yet");
 {
+  require("../../app/packages/pcb-editing/pcb-appearance.js");
   require("../../app/packages/pcb-editing/pcb-edit.js");
   const original = {id:"asymmetric",name:"Asymmetric",footprint:{pads:[{number:"1",x:4,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}};
   const project = Waffle.project("Bottom arrange",[original]);

@@ -735,7 +735,7 @@ globalThis.WaffleViaStack = (() => {
     };
     for (const it of doc?.items || []) {
       if (it.kind === "pad") push(it, null);
-      else if (it.kind === "part") for (const p of defs?.get?.(it.def)?.footprint?.pads || []) push(p, it);
+      else if (it.kind === "part") for (const p of Waffle.resolveFootprint(defs?.get?.(it.def), it)?.pads || []) push(p, it);
     }
     return out;
   }

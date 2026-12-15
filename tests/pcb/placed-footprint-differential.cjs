@@ -1,0 +1,94 @@
+"use strict";
+// A placed part on an alternate footprint (part.footprintName) must give every output and tool the same answer as
+// the same footprint baked in as the definition's default. One real board (pidp11 I/O expander), three variants:
+//   alternate: def.footprint is the original, def.footprints adds a shifted ALT copy, and each part names ALT;
+//   baked:     the ALT copy is the default;
+//   control:   ALT is listed but no part names it, so a probe that ignores the choice must differ from baked.
+// Every probe must give alternate === baked, and baked !== control (the probe can see the footprint at all).
+// Run with Node 18+ (node tests/pcb/placed-footprint-differential.cjs).
+const assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+const ROOT = path.resolve(__dirname, "../..");
+globalThis.CFB = require(path.join(ROOT, "app/shared/encoding-crypto/vendor/cfb.min.js"));
+const af = require("../support/app-source-paths.cjs").appFile;
+for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance",
+  "zip", "vectorize", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "viastack",
+  "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "variants", "zipjs-deflate", "odb-eda", "erc", "export-easyeda-pro",
+  "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "export-eagle", "export-easyeda", "sexpr",
+  "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad"]) require(af(f + ".js"));
+
+const FIX = path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander");
+const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
+const sources = FILES.map(name => [name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))]);
+function importProject() {
+  const p = Waffle.project("PiDP"); p.documents = []; p.library = [];
+  for (const [name, bytes] of sources) { const r = WaffleIO.read(name, bytes); p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
+  WaffleImportLink.reconcile(p, p.documents);
+  return p;
+}
+// A copy of the footprint that no output can mistake for the original: moved pads, larger drills and pads,
+// moved artwork and one extra keep-out.
+function shifted(fp) {
+  const alt = structuredClone(fp); alt.name = "ALT_" + (fp.name || "fp");
+  for (const pd of alt.pads || []) { pd.x = (pd.x || 0) + .37; pd.y = (pd.y || 0) - .23; if (pd.drill > 0) pd.drill = +(pd.drill * 1.25).toFixed(4); pd.w = (pd.w || 1) * 1.1; }
+  for (const s of alt.shapes || []) { if (Array.isArray(s.points)) s.points = s.points.map(([x, y]) => [x + .37, y - .23]); if (Number.isFinite(s.x)) { s.x += .37; s.y -= .23; } }
+  (alt.shapes ||= []).push({kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]]});
+  return alt;
+}
+function variant(kind) {
+  const p = importProject(), pcb = p.documents.find(d => d.kind === "pcb");
+  const used = new Set(pcb.items.filter(i => i.kind === "part").map(i => i.def));
+  for (const def of p.library) if (used.has(def.id) && def.footprint) {
+    const alt = shifted(def.footprint);
+    if (kind === "baked") { def.footprint = alt; def.footprints = [alt]; } else def.footprints = [def.footprint, alt];
+  }
+  if (kind === "alternate") for (const i of pcb.items) if (i.kind === "part") {
+    const def = p.library.find(d => d.id === i.def);
+    if (def?.footprints) i.footprintName = def.footprints[1].name;
+  }
+  return {p, pcb, defs: new Map(p.library.map(d => [d.id, d]))};
+}
+
+const DATE = new Date(Date.UTC(2026, 5, 15, 12));
+const text = x => typeof x === "string" ? x : x instanceof Uint8Array ? Buffer.from(x).toString("base64")
+  : JSON.stringify(x, (k, v) => v instanceof Map ? [...v] : v instanceof Set ? [...v] : ArrayBuffer.isView(v) ? Array.from(v) : v);
+// Generated ids differ from run to run.
+const scrub = s => s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "U");
+const round = v => JSON.parse(JSON.stringify(v, (k, x) => typeof x === "number" ? +x.toFixed(4) : x));
+const firstPart = pcb => pcb.items.filter(i => i.kind === "part").sort((a, b) => String(a.ref).localeCompare(String(b.ref)))[0];
+
+const probes = {
+  "fabrication outputs": ({p, pcb}) => Object.fromEntries(WaffleFabOutputs.build(p, pcb.id, {date: DATE}).files.map(f => [f.name, text(f.content)])),
+  "ODB++": ({p, pcb}) => {
+    const data = WaffleODBData; let files;
+    globalThis.WaffleODBData = {...data, electrical(...a) { const w = data.electrical(...a); return {...w, write(out, root) { const st = w.write(out, root); files = out; return st; }}; }};
+    try { WaffleODB.build(p, pcb.id, {origin: "absolute"}); } finally { globalThis.WaffleODBData = data; }
+    return Object.fromEntries([...files].map(([k, v]) => [k, text(v)]));
+  },
+  "IPC-2581": ({p, pcb}) => { const r = WaffleIPC2581.build(p, pcb.id, {date: DATE}); return text(r?.content ?? r); },
+  "KiCad board": ({p, pcb}) => WaffleKiCad.exportBoard(p, pcb).content,
+  "EAGLE": ({p}) => text(WaffleEagleExport.export(p, {}, {add() {}, note() {}})),
+  "EasyEDA Standard": ({p, pcb}) => text(WaffleEasyEDAExport.export(p, {edition: "standard", scope: "document", documentId: pcb.id}, {add() {}}).files),
+  "DXF": ({pcb, defs}) => text(WaffleDXF.exportBoard(pcb, defs, {layers: ["Top", "Bottom", "Silk", "Bottom silk"]})),
+  "MCAD snapshot": ({p, pcb}) => { const s = WaffleMCAD.snapshot(p, pcb); delete s.time; delete s.created; return round(s); },
+  "netlist": ({p, pcb}) => WaffleNetlist.kicad(WaffleNetlist.extract(p, {source: "pcb", board: pcb.id})),
+  "connectivity": ({p, pcb, defs}) => { const r = WaffleConnectivity.inspect(pcb, defs, {project: p}); return {nets: r.nets?.length, unrouted: r.unrouted?.length ?? r.ratsnest?.length, shorts: r.shorts, opens: r.opens}; },
+  "DRC": ({p, pcb, defs}) => WaffleRules.drc(pcb, defs, WaffleRules.effective ? WaffleRules.effective(pcb, p) : WaffleRules.defaults(), {project: p, limit: 100000})
+    .violations.map(v => [v.type, v.title, v.at?.map(n => +n.toFixed(3))]).sort(),
+  "keep-out check": ({pcb, defs}) => WafflePCBDraw.keepoutViolations(pcb, defs, {limit: Infinity}).map(v => v.id + v.title).sort(),
+  "net lengths": ({pcb, defs}) => round([...WaffleLength.netLengths(pcb, defs)]),
+  "teardrops": ({pcb, defs}) => round(WaffleTeardrops.plan(pcb, defs, {}).add ?? WaffleTeardrops.plan(pcb, defs, {})),
+  "fanout": ({pcb, defs}) => round(WaffleFanout.plan(pcb, defs, {parts: [firstPart(pcb).id]})),
+  "designator placement": ({pcb, defs}) => round(WaffleDesignatorPlan.run(pcb, defs, {}).moves),
+};
+
+const results = [];
+for (const [name, probe] of Object.entries(probes)) {
+  const run = kind => scrub(text(probe(variant(kind))));
+  const alternate = run("alternate"), baked = run("baked"), control = run("control");
+  assert.equal(alternate, baked, name + ": a part on an alternate footprint gives the same result as that footprint as the default");
+  results.push([name, control !== baked]);
+}
+const blind = results.filter(([, power]) => !power).map(([name]) => name);
+assert.deepEqual(blind, [], "every probe sees the footprint (the control, which ignores the alternate, differs)");
+console.log("placed-footprint-differential: " + results.length + " outputs and tools agree for alternate and default footprints");

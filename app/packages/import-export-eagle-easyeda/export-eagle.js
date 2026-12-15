@@ -230,7 +230,7 @@ globalThis.WaffleEagleExport = (() => {
     const rule = list(get(get(source?.drawing,"board"),"designrules"),"param").find(row=>row.attrs.name === "psElongationLong");
     const own = rule ? Math.round((1+parseFloat(rule.attrs.value)/100)*1e4)/1e4 : 2;
     const count = new Map();
-    for (const item of doc.items) if (item.kind === "part") for (const pad of defs.get(item.def)?.footprint?.pads || [])
+    for (const item of doc.items) if (item.kind === "part") for (const pad of globalThis.WafflePCBAppearance.placedFootprint(defs, item, doc)?.pads || [])
       if (pad.drill > 0 && pad.plated !== false && pad.shape === "oval" && pad.w > pad.h && pad.h > 0) {
         const ratio = Math.round(pad.w/pad.h*1e4)/1e4;
         if (ratio > 1 && ratio <= 5) count.set(ratio,(count.get(ratio) || 0)+1);
@@ -241,10 +241,10 @@ globalThis.WaffleEagleExport = (() => {
     const reserve = names(), reserveRef = names(), packages = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
-      const def = defs.get(item.def), footprint = def?.footprint;
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item), footprint = def?.footprint;
       if (!footprint) { say(sink,doc,item,"dropped","The component has no footprint geometry."); continue; }
       const bottom = item.layer === "Bottom", mirror = !!item.mirror;
-      const key = JSON.stringify([def.id,bottom,mirror]);
+      const key = JSON.stringify([def.id,footprint.name,bottom,mirror]);
       let entry = packages.get(key);
       if (!entry) {
         const name = reserve(footprint.name || def.name,"Package");
@@ -342,7 +342,7 @@ globalThis.WaffleEagleExport = (() => {
         const stack = item.stackMode === "tmb" && item.padStack, outer = stack?.Top?.diameter ?? item.diameter, mid = stack?.Mid?.diameter ?? outer;
         vias.push({drill:item.drill,lands:{ViaOuter:outer,ViaInner:mid},item});
       }
-      for (const pad of item.kind === "part" ? defs.get(item.def)?.footprint?.pads || [] : item.kind === "pad" ? [item] : []) {
+      for (const pad of item.kind === "part" ? globalThis.WafflePCBAppearance.placedFootprint(defs, item, doc)?.pads || [] : item.kind === "pad" ? [item] : []) {
         if (!(pad.drill > 0) || pad.plated === false) continue;
         const stack = pad.stackMode === "tmb" && pad.padStack;
         pads.push({drill:pad.drill,lands:{PadTop:size(pad,stack?.Top),PadInner:size(pad,stack?.Mid),PadBottom:size(pad,stack?.Bottom)},pad});

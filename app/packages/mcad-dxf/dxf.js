@@ -559,7 +559,7 @@ globalThis.WaffleDXF = (() => {
     const counts = new Map(), add = l => counts.set(l, (counts.get(l) || 0) + 1);
     for (const i of doc.items) {
       if (Array.isArray(i.points) && i.points.length >= 2) add(i.layer || "Top");
-      else if (i.kind === "part") { const fp = defs?.get?.(i.def)?.footprint; for (const s of fp?.shapes || []) if (s.kind === "path" || s.kind === "circle") add(shapeLayerOf(i, s)); }
+      else if (i.kind === "part") { const fp = Waffle.resolveFootprint(defs?.get?.(i.def), i); for (const s of fp?.shapes || []) if (s.kind === "path" || s.kind === "circle") add(shapeLayerOf(i, s)); }
     }
     return [...counts].map(([name, count]) => ({name, count})).sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -577,7 +577,7 @@ globalThis.WaffleDXF = (() => {
         entities.push({layer: i.layer || "Top", segs: arc ? [arc] : S.polySegments(i.points, !!i.closed, {fitArcs: true}), closed: !!i.closed});
         opt.sourceEntity?.(i.kind, i.id, i.fill || i.width > 0 ? "approximated" : "kept");
       } else if (i.kind === "part" && chosen.size) {
-        const fp = defs?.get?.(i.def)?.footprint;
+        const fp = Waffle.resolveFootprint(defs?.get?.(i.def), i);
         let member = 0;
         for (const s of fp?.shapes || []) {
           member++;
@@ -606,7 +606,7 @@ globalThis.WaffleDXF = (() => {
       };
       for (const i of doc.items) {
         if ((i.kind === "pad" || i.kind === "via") && i.drill > 0) hole([i.x, i.y], i);
-        else if (i.kind === "part") for (const p of defs?.get?.(i.def)?.footprint?.pads || []) if (p.drill > 0) hole(A.world([p.x, p.y], i), p, i);
+        else if (i.kind === "part") for (const p of Waffle.resolveFootprint(defs?.get?.(i.def), i)?.pads || []) if (p.drill > 0) hole(A.world([p.x, p.y], i), p, i);
       }
     }
     let origin = [0, 0];

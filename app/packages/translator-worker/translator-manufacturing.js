@@ -57,7 +57,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (member) {
         let suffix = members.get(member);
         if (!suffix) {
-          const footprint = defs.get(owner.def)?.footprint;
+          const footprint = Waffle.resolveFootprint(defs?.get?.(owner.def), owner);
           for (const [name, list] of [["pad", footprint?.pads], ["graphic", footprint?.shapes]])
             (list || []).forEach((m, i) => members.set(m, name + "/" + (i + 1)));
           suffix = members.get(member);
@@ -183,7 +183,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     const {plottedFeature, layers, fileStem:stem, ...settled} = plan.options;
     const layerInfo = catalogue.map(l => ({ext:l.ext, title:l.title, objects:l.count}));
     for (const i of doc.items) {
-      if (i.kind === "part" && !fm.defs.get(i.def)?.footprint) sink.add("Footprint", "dropped", ref(doc.name, i.id), "The placed component has no footprint.");
+      if (i.kind === "part" && !Waffle.resolveFootprint(fm.defs?.get?.(i.def), i)) sink.add("Footprint", "dropped", ref(doc.name, i.id), "The placed component has no footprint.");
       else if (i.kind === "track" && !(i.width > 0) && selected.some(f => f.layer?.key === i.layer))
         sink.add("Track", "dropped", ref(doc.name, i.id), "A zero-width copper track produces no Gerber draw.");
     }

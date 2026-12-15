@@ -319,7 +319,7 @@ globalThis.WaffleIPC2152 = (() => {
         maxRise: r.maxRise, method: v.method, at: [it.x, it.y], rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)});
     }
     // Pads: the narrowest copper cross-section of the pad (a neck where a track enters it).
-    const fpOf = part => defs?.get?.(part.def)?.footprint;
+    const fpOf = part => globalThis.WafflePCBAppearance.placedFootprint(defs, part, doc);
     for (const it of doc.items || []) {
       const list = it.kind === "part" ? (fpOf(it)?.pads || []).map(p => ({p, parent: it, net: it.pinNets && own(it.pinNets, p.number) ? it.pinNets[p.number] : ""}))
         : it.kind === "pad" ? [{p: it, parent: null, net: it.net || ""}] : [];

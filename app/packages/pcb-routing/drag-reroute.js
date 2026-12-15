@@ -799,7 +799,7 @@ globalThis.WaffleDragReroute = (() => {
         for (const [id, at] of origin) { const it = byId.get(id); if (it && at) { put(it, "x", at[0]); put(it, "y", at[1]); } }
         for (const [id, pts] of trackFrom) { const it = byId.get(id); if (it) put(it, "points", pts.map(p => [p[0], p[1]])); }
         for (const c of conns) {
-          const part = c.pad && byId.get(c.pad.part), pad = part && defs2.get(part.def)?.footprint?.pads?.find(p => String(p.number) === String(c.pad.number));
+          const part = c.pad && byId.get(c.pad.part), pad = part && globalThis.WafflePCBAppearance.placedFootprint(defs2, part)?.pads?.find(p => String(p.number) === String(c.pad.number));
           if (!pad) continue;
           const layer = WafflePCBAppearance.padLayer(part, pad);
           if (layer !== "Multi" && layer !== c.layer) continue;

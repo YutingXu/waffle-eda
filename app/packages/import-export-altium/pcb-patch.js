@@ -1615,7 +1615,7 @@ globalThis.WafflePCBPatch = (() => {
       if(owner===undefined)continue;
       const padList=ownerPads.get(owner)||[];
       const def=context.afterDefs?.get(after.def);
-      const pads=(def?.footprint?.pads||[]).filter(p=>p.kind!=="via");
+      const pads=(Waffle.resolveFootprint(def,after)?.pads||[]).filter(p=>p.kind!=="via");
       pads.forEach((p,k)=>{
         const streamIdx=padList[k];
         if(streamIdx===undefined||byPadIndex.has(streamIdx))return;

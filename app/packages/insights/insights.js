@@ -221,7 +221,7 @@ globalThis.WaffleInsights = (() => {
   function pcbPads(doc, defs, i) {
     if (i.kind === "pad") return [i];
     if (i.kind !== "part") return [];
-    return WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint?.pads || [];
+    return globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc)?.pads || [];
   }
   // What one object draws, measured as the navigation views do, with the lands of its shaped pads:
   // a check whose verdict reads an object's own outline uses it (a silk label's box against a pad).

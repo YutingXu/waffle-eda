@@ -254,7 +254,7 @@ globalThis.WaffleDiff = (() => {
     for (const d of p.library || []) if (d && typeof d.id === "string") defs.set(d.id, d);
     return {p, docs, defs, items, byDoc, notes, cache: new Map(), signatures:new WeakMap(), frames:new Map(), prepared:{signatures:0,footprints:0}};
   }
-  const geom = (ix, item, kind) => { const def = ix.defs.get(item.def); return kind === "pcb" ? def?.footprint : def?.symbol; };
+  const geom = (ix, item, kind) => kind === "pcb" ? Waffle.resolveFootprint(ix.defs.get(item.def), item) : ix.defs.get(item.def)?.symbol;
   const defName = (ix, id) => { const d = ix.defs.get(id); return d ? d.name || d.footprint?.name || id : id; };
   const fpName = (ix, id) => { const d = ix.defs.get(id); return d?.footprint?.name || d?.name || id; };
 
@@ -819,7 +819,7 @@ globalThis.WaffleDiff = (() => {
     for (const i of doc.items) {
       if (i.kind === "part") {
         nl.parts.add(canon(i.id));
-        const fp = ix.defs.get(i.def)?.footprint, pins = plain(i.pinNets) ? i.pinNets : {};
+        const fp = Waffle.resolveFootprint(ix.defs.get(i.def), i), pins = plain(i.pinNets) ? i.pinNets : {};
         const seen = new Set();
         for (const pad of fp?.pads || []) {
           const n = String(pad.number ?? ""); if (!n || seen.has(n)) continue; seen.add(n);
@@ -1528,7 +1528,7 @@ globalThis.WaffleDiff = (() => {
     function describe(ix, i, d) {
       const t = TYPE_NAMES[typeOf(i)] || i.kind;
       if (i.kind === "part") {
-        const def = ix.defs.get(i.def), name = d.kind === "pcb" ? def?.footprint?.name || def?.name : def?.name;
+        const def = ix.defs.get(i.def), name = d.kind === "pcb" ? Waffle.resolveFootprint(def, i)?.name || def?.name : def?.name;
         return (i.ref || "Component") + " (" + [i.value, name].filter(Boolean).map(v => short(v, 40)).join(", ") + ")";
       }
       if (NAMING.has(i.kind) || i.kind === "label" || i.kind === "textframe") return t + " " + short(i.text ?? i.name ?? "", 40);
