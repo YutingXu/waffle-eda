@@ -128,19 +128,18 @@ const DATE = "2026-11-19T12:00:00Z";
   const cRead = F.read(crescentEmn, w2.emp.text);
   assert.equal((cRead.board.slotCutouts || []).length, 0, "crescent cutout is not treated as a slotted hole");
 }
-// Another MCAD tool writes a round cutout as one full-circle record (a centre, then a point with 360):
-// unchanged, it proposes nothing from r 1 to 100 mm.
+// Waffle writes a round cutout as one full-circle record (a centre, then a point with 360). Read back
+// unchanged, it proposes nothing from r 1 to 500 mm (r 500 needs about 700 of the 1024 segments).
 {
   const BS = WaffleBoardShape;
-  for (const r of [1, 2, 5, 8, 10, 20, 33, 50, 100]) {
-    const p = mcadBoard(), d = p.documents[0];
+  for (const r of [1, 2, 5, 8, 10, 20, 33, 50, 100, 500]) {
+    const p = mcadBoard(), d = p.documents[0], s = 1200;
     d.items = d.items.filter(i => !["part", "graphic", "pad"].includes(i.kind));
-    BS.apply(d, {contour: [BS.line([0, 0], [300, 0]), BS.line([300, 0], [300, 300]), BS.line([300, 300], [0, 300]), BS.line([0, 300], [0, 0])],
-      cutouts: [[BS.arc([150, 150], r, 0, 180, true), BS.arc([150, 150], r, 180, 360, true)]]}, "test");
+    BS.apply(d, {contour: [BS.line([0, 0], [s, 0]), BS.line([s, 0], [s, s]), BS.line([s, s], [0, s]), BS.line([0, s], [0, 0])],
+      cutouts: [[BS.arc([600, 600], r, 0, 360, true)]]}, "test");
     const w = F.write(p, d, {date: DATE});
-    const emn = w.emn.text.replace(/(?:^1 .*\n)+/m, "1 150 -150 0\n1 " + (150 + r) + " -150 360\n");
-    assert.match(emn, /\n1 150 -150 0\n1 [\d.]+ -150 360\n/);
-    assert.deepEqual(MC.compare(p, d, F.read(emn, w.emp.text)).map(x => x.label), [], "full-circle record r " + r);
+    assert.match(w.emn.text, /\n1 600(?:\.0+)? -600(?:\.0+)? 0\n1 [\d.]+ -600(?:\.0+)? 360\n/, "one full-circle record");
+    assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), [], "full-circle record r " + r);
   }
 }
 console.log("SHIM-OK");
