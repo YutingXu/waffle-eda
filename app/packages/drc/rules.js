@@ -711,7 +711,7 @@ globalThis.WaffleRules = (() => {
   // class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
   // value, an xSignal, a room, a pad, a polygon, a sheet, any other field, a part type) reads more.
   const NET_READS = new Set(["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"]);
-  const KEY_READS = new Set([...NET_READS,"field:hasnet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
+  const KEY_READS = new Set([...NET_READS,"field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
     "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref"]);
   const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
   const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
@@ -852,8 +852,9 @@ globalThis.WaffleRules = (() => {
       const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
       if(!span&&(k==="pad"||k==="via"))return null;
       const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
-      return [queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
-        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package].join("\u0001");
+      // JSON keeps "" apart from an absent field (null and undefined are one: every reader takes both as absent).
+      return JSON.stringify([queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
+        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package]);
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
     function remember(type,question,key,ask){
