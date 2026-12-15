@@ -105,6 +105,9 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, extraViaLayers, extraViaGrid, ctxs, exact, netId, layers, widths};
   }
 
+  // The grid search's arrays, kept between suggestions: the suggestion grid is capped (maxCells), so they stay small.
+  const scratch = {S: 0};
+
   // ------------------------------------------------------------------ geometry helpers
   function bends(pts) {
     let n = 0;
@@ -379,7 +382,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       if (t.singleLayer != null) { P.viaOK = null; }
       const st = t.singleLayer != null ? {cell: sCell, layers: [t.singleLayer]} : startCell;
       const gl = t.singleLayer != null ? {cell: gCell, layers: [t.singleLayer]} : goals;
-      const res = C.gridSearch(G, P, st, gl, Math.max(deadline, now() + 20));
+      const res = C.gridSearch(G, P, st, gl, Math.max(deadline, now() + 20), scratch);
       if (!res.states) { notes.push(t.label + ": no path on the grid"); return null; }
       const alt = finish(res, t.kind, t.label);
       if (!alt) notes.push(t.label + ": failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
@@ -523,7 +526,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     G.blocked[l * G.N + sc] = 0; G.blocked[l * G.N + gc] = 0;
     const P = {layerMul: new Float64Array(G.L).fill(1), dirPref: new Int8Array(G.L), dir: 0, near: 0, turn: [0, WEIGHTS.turn45, WEIGHTS.turn90 * 2, Infinity, Infinity],
       ortho: false, epsilon: WEIGHTS.epsilon, viaOK: null, viaCost: () => Infinity};
-    const res = C.gridSearch(G, P, {cell: sc, layers: [l]}, {cell: gc, layers: [l]}, deadline + 20);
+    const res = C.gridSearch(G, P, {cell: sc, layers: [l]}, {cell: gc, layers: [l]}, deadline + 20, scratch);
     if (!res.states) return {reason: "No room for the coupled pair on " + layers[l] + "."};
     let centre = res.states.map(st => { const cell = st % G.N; return [G.x0 + (cell % G.nx) * G.pitch, G.y0 + Math.floor(cell / G.nx) * G.pitch]; });
     centre[0] = s; centre[centre.length - 1] = e;

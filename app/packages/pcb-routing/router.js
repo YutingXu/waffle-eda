@@ -3355,12 +3355,13 @@ globalThis.WaffleRouter = (() => {
   // turn[t] (cost of a turn of t x 45 degrees; Infinity forbids it), ortho, epsilon, exitAxis/exit and
   // fanCentre/fan (start preferences), viaOK(l, k, cell) and viaCost(l, k) (null viaOK: no layer changes).
   const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];
-  let bufS = 0, gBuf = null, parBuf = null, closedBuf = null, dirBuf = null;
-  function gridSearch(G, P, starts, goals, deadline) {
-    const {nx, ny, N, L, pitch, blocked, near} = G, S = N * L;
-    if (S > bufS) { bufS = S; gBuf = new Float64Array(S); parBuf = new Int32Array(S); closedBuf = new Uint8Array(S); dirBuf = new Int8Array(S); }
-    gBuf.fill(Infinity, 0, S); parBuf.fill(-1, 0, S); closedBuf.fill(0, 0, S); dirBuf.fill(-1, 0, S);
-    const g = gBuf, parent = parBuf, closed = closedBuf, inDir = dirBuf;
+  // scratch {S}: the caller's search arrays (14 bytes a state), grown to fit and reused across calls. Only a caller with
+  // a bounded grid should keep one (Route Suggestions); without it the arrays are the call's own and go when it returns.
+  function gridSearch(G, P, starts, goals, deadline, scratch = {S:0}) {
+    const {nx, ny, N, L, pitch, blocked, near} = G, S = N * L, B = scratch;
+    if (S > B.S) { B.S = S; B.g = new Float64Array(S); B.parent = new Int32Array(S); B.closed = new Uint8Array(S); B.inDir = new Int8Array(S); }
+    B.g.fill(Infinity, 0, S); B.parent.fill(-1, 0, S); B.closed.fill(0, 0, S); B.inDir.fill(-1, 0, S);
+    const g = B.g, parent = B.parent, closed = B.closed, inDir = B.inDir;
     const goalCell = goals.cell, goalLayer = new Uint8Array(L); for (const l of goals.layers) goalLayer[l] = 1;
     const gx = goalCell % nx, gy = (goalCell - gx) / nx, ortho = P.ortho, eps = P.epsilon;
     const h = c => { const x = c % nx, y = (c - x) / nx, dx = Math.abs(x - gx), dy = Math.abs(y - gy); return pitch * (ortho ? dx + dy : Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)) * eps; };

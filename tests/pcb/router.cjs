@@ -1478,6 +1478,47 @@ test("gridSearch: one A* for the grid router and Route Suggestions, costs from P
   assert.equal(hop.cost, 2.5 + 3);
 });
 
+test("grid routes on the dense board keep the router's cost model (an unweighted heuristic, epsilon 1)", () => {
+  // A weighted heuristic (epsilon 1.15) makes three of these four longer: 25.337, 25.736 and 18.184 mm.
+  const {d, defs} = makeWaffleBenchmarkBoard(10), W = R.world(d, defs), got = [];
+  for (const [from, to] of [[[1, .9], [20, 14]], [[.5, 12], [21, 2]], [[2, 6], [16, 7]], [[11, .4], [12, 15]]]) {
+    const r = R.route(d, defs, {net:"SIG", from, to, layers:["Top", "Bottom"], width:.2, method:"grid", budgetMs:1e6, world:W});
+    got.push([+r.length.toFixed(3), r.legs.map(l => l.layer + " " + l.points.length).join(", ")]);
+  }
+  assert.deepEqual(got, [[24.719, "Top 3, Bottom 6"], [24.999, "Top 9"], [14.58, "Top 4, Bottom 4"], [18.043, "Top 4, Bottom 5"]]);
+});
+
+test("the grid raster finds a feature that lies beyond the window's clearance reach but within reach of an edge cell", () => {
+  // A cell is blocked when a feature comes within its clearance plus the slack of half a cell diagonal; the
+  // candidate window must reach that far past the grid's edge cells, not only the clearance.
+  const board = {kind:"pcb", items:[]}, W = R.world(board, new Map()), rules = R.core.rulesFor(board);
+  const ctx = R.core.makeContext(W, rules, {layer:"Top", hw:.1, net:1e9, netName:"SIG"});
+  const pitch = .5, slack = pitch * Math.SQRT1_2, grid = {x0:0, y0:0, x1:10, y1:10, pitch, nx:21, ny:21}, hw = .05;
+  const x = 10 + ctx.reach + slack / 2;   // the edge cells at x = 10 are ctx.reach + slack / 2 - hw from its copper
+  W.scene.addLine([[x, 4], [x, 6]], hw, 0, 0, R.core.NONET);
+  const mask = new Uint8Array(grid.nx * grid.ny);
+  R.core.stampCells(W, ctx, 0, "track", grid, 0, mask, 1);
+  assert.equal(mask[10 * grid.nx + 20], 1, "the edge cell beside the feature is blocked");
+  assert.equal(mask[10 * grid.nx + 19], 0, "the next cell in is clear");
+});
+
+test("a grid route keeps no search arrays once it returns", () => {
+  const gc = (() => {
+    if (typeof globalThis.gc === "function") return globalThis.gc;
+    try { require("v8").setFlagsFromString("--expose-gc"); return require("vm").runInNewContext("gc"); } catch { return null; }
+  })();
+  if (!gc || typeof process?.memoryUsage !== "function") return;
+  const board = {kind:"pcb", outline:[[0, 0], [120, 0], [120, 80], [0, 80]], items:[{id:"v", kind:"via", x:60, y:40, diameter:1, drill:.5, layer:"Multi", net:"B"}]};
+  const W = R.world(board, new Map(), {revision:1}), held = () => { gc(); gc(); return process.memoryUsage().arrayBuffers; };
+  const before = held();
+  const r = R.route(board, new Map(), {net:"S", from:[5, 40], to:[115, 40], layers:["Top", "Bottom"], method:"grid", budgetMs:1e6, world:W, width:.2, rules:{clearance:.2}});
+  assert.equal(r.ok, true);
+  // The search needs 14 bytes for each of about 910,000 (cell, layer) states: 12.7 MB that a module-level buffer kept.
+  // Up to 1.3 MB (the rasters) can stay held for a moment by an optimising compile that is still running.
+  const kept = held() - before;
+  assert.ok(kept < 3e6, "bytes held after the route: " + kept);
+});
+
 test("addVia checks Bottom layer clearance (span 0..127)", () => {
   const board = {kind:"pcb", items:[
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
