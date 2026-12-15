@@ -213,7 +213,7 @@ globalThis.WafflePalette = (() => {
         if (i.kind === "part" && i.ref) {
           out.push({key:"obj:" + d.id + ":" + i.id, kind:"object", label:i.ref, detail:(i.value ? i.value + " · " : "") + kind + " · " + d.name, boost:here ? 30 : 0,
             target:{type:"part", docId:d.id, id:i.id}});
-          if (wantPads && d.kind === "pcb") for (const p of defs.get(i.def)?.footprint?.pads || []) if (p.number != null)
+          if (wantPads && d.kind === "pcb") for (const p of Waffle.placedFootprint(defs, i)?.pads || []) if (p.number != null)
             out.push({key:"pad:" + d.id + ":" + i.id + ":" + p.number, kind:"object", label:i.ref + "-" + p.number, detail:"Pad · " + ((i.pinNets?.[p.number] ?? p.net) || "no net") + " · " + d.name, boost:here ? 25 : 0,
               target:{type:"pad", docId:d.id, id:i.id, pad:String(p.number)}});
           if (i.pinNets) for (const n of Object.values(i.pinNets)) if (n) nets.add(n);

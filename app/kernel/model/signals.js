@@ -26,6 +26,7 @@
 //   WaffleSignals.xsView(board, project?)                a board's {xSignals, xSignalClasses} (shared: read only)
 //   WaffleSignals.projectOf(board), attach(project)
 // DOM-free. Lazy (app/lazy.js "WaffleSignals").
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleSignals = (() => {
   const G = globalThis, VERSION = 1;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
@@ -45,12 +46,13 @@ globalThis.WaffleSignals = (() => {
   const supply = net => { const I = G.WaffleNetIntent; if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
 
   // ------------------------------------------------------------------ hashing
-  // FNV-1a over the canonical JSON (two lanes): ids and memo keys.
+  // The canonical JSON in two lanes, FNV-1a and a length-seeded multiplicative lane: ids and memo keys.
+  // Signal ids keep the first twelve hex digits, so both lanes are persisted and must not change.
   function hash(v) {
     const s = typeof v === "string" ? v : JSON.stringify(v ?? null);
-    let a = 0x811c9dc5, b = 0x01000193 ^ s.length;
-    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 13); }
-    return "h1:" + (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+    let b = 0x01000193 ^ s.length;
+    for (let i = 0; i < s.length; i++) b = Math.imul(b ^ s.charCodeAt(i), 0x5bd1e995) ^ (b >>> 13);
+    return "h1:" + G.WaffleGeometry.fnv1a(s).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
   }
 
   // ------------------------------------------------------------------ schema
@@ -458,7 +460,7 @@ globalThis.WaffleSignals = (() => {
         owner.set(n, L); L.nets.push(n); L.depth.set(n, 0); queue.push([n, L, 0]);
       }
     });
-    const reported = new Set(), defOf = id => { const d = I.parts.get(id)?.def; return d == null ? null : defs?.get ? defs.get(d) : defs?.[d]; };
+    const reported = new Set(), defOf = id => { const part = I.parts.get(id); return part?.def == null ? null : globalThis.Waffle.placedDefinition(defs, part); };
     for (let q = 0; q < queue.length; q++) {
       const [net, L, d] = queue[q], s = L.sig;
       if (s.decl.span === false || d >= MAX_DEPTH || supply(net)) continue;
