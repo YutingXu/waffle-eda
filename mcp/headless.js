@@ -160,6 +160,10 @@
 
 globalThis.WaffleHeadless = (() => {
   const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), fab: null};
+  // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
+  // live-pour workers install theirs: the project commands read, and the session version as the library
+  // version, which every edit moves through touched(). An editor journal loaded first is left in place.
+  if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => S.work || S.base, libraryVersion: () => S.version, unrecorded: () => false});
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fail = m => { throw Error(m); };
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;

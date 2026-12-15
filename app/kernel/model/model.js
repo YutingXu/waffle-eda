@@ -483,6 +483,9 @@ globalThis.Waffle = (() => {
     if (Number.isInteger(item?.displayMode) && item.displayMode >= 0) return item.displayMode;
     return item?.alt ? 1 : 0;
   }
+  // Gate views per symbol, kept while the change journal holds a project and nothing is unrecorded:
+  // every definition edit then moves libraryVersion, which clears them. Hosts without the editor's
+  // journal install one (the design and live-pour workers, MCP's headless.js); with none nothing is kept.
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item, count) {
     const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
@@ -490,7 +493,7 @@ globalThis.Waffle = (() => {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
     const part = unitOf(item) || 1, mode = partDisplayMode(item), key = parts + ":" + part + ":" + mode;
-    let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
+    let views = store?.root?.() && !store.unrecorded?.() ? gateViews.get(g) : new Map();
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
