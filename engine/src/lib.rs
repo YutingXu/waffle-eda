@@ -58,9 +58,10 @@ mod abi {
         if n == 0 { 4 as *mut T } else { buffer.as_mut_ptr() } // non-null for empty inputs
     }
 
-    // The ABI revision engine/bridge.js accepts (exact match). 4 added `pour_component`.
+    // The ABI revision engine/bridge.js accepts (exact match). 4 added `pour_component`, 6 the
+    // two sides and owners of `pairs_grid`.
     #[no_mangle]
-    extern "C" fn engine_version() -> u32 { 5 }
+    extern "C" fn engine_version() -> u32 { 6 }
 
     #[no_mangle]
     extern "C" fn in_f64(slot: u32, n: u32) -> *mut f64 { input(&mut state().f64_in, slot, n) }
@@ -115,7 +116,8 @@ mod abi {
     }
 
     // ---- DRC broad phase (pairs.rs). pairs_grid: f64_in[0] boxes [x0, y0, x1, y1] per feature,
-    // f64_in[1] [size, reach]. Output: u32_out[0] the visited pairs (a, b), in visit order.
+    // f64_in[1] [size, reach] or [size, reach, split], u32_in[0] an owner per feature (or none).
+    // Output: u32_out[0] the visited pairs (a, b), in visit order.
     // Returns the pair count, -1 for invalid input, -2 when the JS loop must run. ----
 
     fn pairs_out(result: Result<Vec<u32>, pairs::Error>) -> i32 {
@@ -128,9 +130,14 @@ mod abi {
     #[no_mangle]
     extern "C" fn pairs_grid() -> i32 {
         let s = state();
-        let (boxes, p) = (&s.f64_in[0], &s.f64_in[1]);
-        if p.len() != 2 || !(p[0] > 0.0) || !p[0].is_finite() || p[1].is_nan() { return pairs_out(Err(pairs::Error::Invalid)); }
-        let r = pairs::grid(boxes, p[0], p[1]);
+        let (boxes, p, owner) = (&s.f64_in[0], &s.f64_in[1], &s.u32_in[0]);
+        if !(p.len() == 2 || p.len() == 3) || !(p[0] > 0.0) || !p[0].is_finite() || p[1].is_nan() { return pairs_out(Err(pairs::Error::Invalid)); }
+        let split = match p.get(2) {
+            None => None,
+            Some(&v) if v >= 0.0 && v.fract() == 0.0 && v <= (boxes.len() / 4) as f64 => Some(v as usize),
+            Some(_) => return pairs_out(Err(pairs::Error::Invalid)),
+        };
+        let r = pairs::grid(boxes, p[0], p[1], split, owner);
         pairs_out(r)
     }
 

@@ -231,6 +231,56 @@ const KICAD = [
   console.log("PASS densities A/C, quad side counts, exposed pads, BGA stagger/map, DPAK tabs, PLCC numbering, mounting, fiducial, net tie, connectors");
 }
 
+// ------------------------------------------------------------ 4b. through-hole lands on staggered and circular pin layouts
+// The land is sized from the real edge gap to the nearest land: a staggered SPGA row sits 1.796 mm from
+// its neighbours, not 1.27 mm, so the 0.51 mm pin gets the IPC-7251 nominal hole (lead + 0.20, up to
+// 0.05) and a 0.25 mm ring, like the aligned PGA. The neighbour search goes through the spatial grid.
+{
+  const gapOf = (p, q) => {
+    const dx = Math.abs(p.x - q.x), dy = Math.abs(p.y - q.y), round = s => s === "round" || s === "circle";
+    if (round(p.shape) && round(q.shape)) return Math.hypot(dx, dy) - (p.w + q.w) / 2;
+    const [c, s] = round(p.shape) ? [p, q] : [q, p];
+    if (!round(c.shape)) return Math.hypot(Math.max(dx - (p.w + q.w) / 2, 0), Math.max(dy - (p.h + q.h) / 2, 0));
+    return Math.hypot(Math.max(dx - s.w / 2, 0), Math.max(dy - s.h / 2, 0)) - c.w / 2;
+  };
+  // At density A the square pin 1 bounds the land: its corner faces the staggered neighbour.
+  for (const [f, p, hole, land, density = "N"] of [["pga", "SPGA-145 15×15 staggered", .75, 1.25], ["pga", "SPGA-145 15×15 staggered", .8, 1.25, "A"], ["pga", "PGA-68 11×11 2.54 (2 rows)", .75, 1.25],
+    ["tocan", "TO-18 (3 leads)", .75, 1.25], ["tocan", "TO-5 (10 leads)", .75, 1.25]]) {
+    const fp = W.generate({family: f, preset: p, density, symbol: false}).footprint, pads = fp.pads.filter(q => q.drill > 0);
+    assert.equal(fp.ipc.hole, hole, p + " " + density + " hole");
+    assert.equal(fp.ipc.land, land, p + " " + density + " land");
+    assert.ok(!fp.ipc.flagged.some(x => /allowance reduced/.test(x)), p + ": no reduced hole allowance");
+    let min = Infinity;
+    for (let i = 0; i < pads.length; i++) for (let j = i + 1; j < pads.length; j++) min = Math.min(min, gapOf(pads[i], pads[j]));
+    assert.ok(min >= .25 - 1e-9, p + ": lands keep 0.25 mm apart, got " + min);
+    assert.deepEqual(L.checkFootprint(fp).filter(x => x.level !== "info").map(x => x.message), [], p + " checks clean");
+  }
+  // A square pin 1 diagonal to a round pin is measured to its corner, not by its box.
+  const sq = [{number: "1", x: 0, y: 0, w: 1.25, h: 1.25, drill: .75, shape: "rect"}, {number: "2", x: 1.27, y: 1.27, w: 1.25, h: 1.25, drill: .75, shape: "round"}];
+  assert.deepEqual(L.checkFootprint({pads: sq, shapes: []}).filter(x => x.code === "short" || x.code === "clearance"), [], "diagonal square and round pads 0.29 mm apart");
+  sq[1].x = sq[1].y = 1.1;
+  assert.deepEqual(L.checkFootprint({pads: sq, shapes: []}).filter(x => x.code === "clearance").map(x => x.message), ["Copper gap between pads 1 and 2 is 0.047 mm, under 0.1 mm."]);
+  sq[0].shape = "rect"; sq[1].shape = "rect"; sq[1].x = sq[1].y = 1.3;
+  assert.deepEqual(L.checkFootprint({pads: sq, shapes: []}).filter(x => x.code === "clearance").map(x => x.message), ["Copper gap between pads 1 and 2 is 0.071 mm, under 0.1 mm."], "square pads apart on both axes");
+  // Jittered pin grids against every pair: the grid search finds the pair that bounds the land.
+  let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, g = W.goal("tht", "N");
+  for (let n = 0; n < 60; n++) {
+    const pins = [];
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 6; c++) pins.push((pins.length + 1) + " " + (c * 2.54 + (rnd() - .5) * 1.4).toFixed(3) + " " + (r * 2.54 + (rnd() - .5) * 1.4).toFixed(3));
+    const fp = W.generate({family: "pingrid", preset: "Relay SPDT, 5 pins (cube)", pins: pins.join("; "), lead: {min: .4, max: .5}, symbol: false}).footprint, pads = fp.pads;
+    const want = W.thtLand(.5, 0, g, {gap: L => Math.min(...pads.flatMap((p, i) => pads.slice(i + 1).map(q => gapOf({...p, w: L, h: L}, {...q, w: L, h: L}))))});
+    assert.deepEqual([fp.ipc.hole, fp.ipc.land], [want.hole, want.land], "jittered grid " + n);
+  }
+  // 2,500 pins: the grid visits a few neighbours per pin, not every pair (3,123,750).
+  const create = WaffleSpatial.create;
+  let visits = 0;
+  WaffleSpatial.create = (...a) => { const s = create(...a), query = s.query; s.query = (...b) => { const hits = query(...b); visits += hits.length; return hits; }; return s; };
+  try { W.generate({family: "pga", preset: "PGA-68 11×11 2.54 (2 rows)", rows: 50, cols: 50, depop: "", symbol: false}); } finally { WaffleSpatial.create = create; }
+  assert.ok(visits > 0 && visits <= 20 * 2500, "neighbour search visits " + visits);
+  console.log("PASS through-hole lands from the nearest real edge gap (staggered PGA, metal cans), exact round-pad gaps in the checker, grid neighbour search");
+}
+
 // ------------------------------------------------------------ 5. batch and headless
 {
   const rows = W.parseBatch("family;preset;density;L;EP.D\nsop;SOIC-16;C;5.8..6.2;\nqfn;QFN-20 4×4 0.5;B;;2.6±0.1\n# comment\nchip;0603;A;;\n");

@@ -11,7 +11,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "altium-ids", "sch-import",
-  "altium-rules", "pcb-pours", "pcb-import", "io", "import-worker-client", "altium-export", "sch-object-inspector"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "altium-rules", "pcb-pours", "pcb-import", "io", "import-worker-client", "sch-appearance", "altium-export", "sch-object-inspector"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 const A = Waffle, enc = new TextEncoder(), clone = v => JSON.parse(JSON.stringify(v));
 const {linksOf, webURL} = WaffleSchObjectInspector;

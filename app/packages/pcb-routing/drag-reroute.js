@@ -592,10 +592,10 @@ globalThis.WaffleDragReroute = (() => {
       if (locked.length) parts.push(locked.length + " locked");
       if (shoves.size) parts.push(shoves.size + " shoved");
       if (bad) parts.push(bad + " with violations");
-      if (stopped) parts.push(stopped + " stopped: this machine is too slow for them (time limit)");
+      if (stopped) parts.push(stopped + " " + C.STOPPED + ": this machine is too slow for them");
       if (uncoupled) parts.push(uncoupled + " pair nets uncoupled");
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
-        statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped (time limit)" : "Violation",
+        statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped at the time limit" : "Violation",
         statusText:conns.length || rigidChains.length ? "Drag re-route · " + parts.join(" · ") : "",
         routed, rubber, stale, rigid:rigidChains.length, locked:locked.slice(), connections:conns.length, live:conns.filter(c => c.live).length,
         pending:pending(), shoved:shoves.size, gen, ms:last?.ms || 0, setupMs, enabled:on, delta:[dx, dy], box:box()};
@@ -749,7 +749,7 @@ globalThis.WaffleDragReroute = (() => {
       const pairs = units.filter(u => u.kind === "pair");
       return {add, remove:[...new Set(remove)], modify, routed, rubber, rigid:rigidChains.length, shoved:shoves.size, status:bad ? "violation" : unrouted ? "partial" : "ok", violations:bad, unrouted,
         rigidIds:rigidChains.flatMap(ch => ch.items.map(x => x.item.id)), coupled:pairs.filter(u => u.coupled).length, pairs:pairs.length, buses:buses.length, labels, ms, glossed:on, ids:conns.map(c => c.id), statusText:out.statusText,
-        message:on ? "Re-routed " + routed + " connection" + (routed === 1 ? "" : "s") + (unrouted ? " · " + unrouted + " left as connection lines (no clear route)" : "") + (shoves.size ? " · " + shoves.size + " shoved" : "") + (bad ? " · " + bad + " with violations" : "") : "Moved; tracks stretched (re-route off)"};
+        message:on ? "Re-routed " + routed + " connection" + (routed === 1 ? "" : "s") + (unrouted ? " · " + unrouted + " left as connection lines (" + (C.capped() ? C.STOPPED : "no clear route") + ")" : "") + (shoves.size ? " · " + shoves.size + " shoved" : "") + (bad ? " · " + bad + " with violations" : "") : "Moved; tracks stretched (re-route off)"};
     }
     function finish() {
       if (!alive) return;
@@ -780,7 +780,7 @@ globalThis.WaffleDragReroute = (() => {
     const api = {
       get state() { return {enabled:enabledNow(), mode:cfg.mode, maxConnections:cap, cap, depth:cfg.depth, frameMs:cfg.frameMs, routeMode, connections:conns.length, live:conns.filter(c => c.live).length,
         rigid:rigidChains.length, locked:locked.length, pairs:units.filter(u => u.kind === "pair").length, buses:bus.records.length, busTracks:bus.conns.size, pending:alive && pending(), stats:{...stats}, setupMs}; },
-      move:delta => C.realtime(() => move(delta)), flush:() => C.realtime(flush), commit:delta => C.realtime(() => commit(delta)), setShift,
+      move:delta => C.realtime(() => move(delta)), flush:() => C.realtime(flush), commit:delta => C.realtime(() => commit(delta), {action:true}), setShift,
       preview:() => preview(),
       setEnabled(v) { cfg.mode = v ? (cfg.mode === "off" ? "on" : cfg.mode) : "off"; last = null; lastPreview = null; return enabledNow(); },
       setMaxConnections(n) { if (finite(n) && n >= 0) { cap = n | 0; assignLive(); last = null; lastPreview = null; } return cap; },

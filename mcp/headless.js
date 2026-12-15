@@ -169,12 +169,18 @@ globalThis.WaffleHeadless = (() => {
 
   const project = () => S.work || S.base || fail("Load the saved project first.");
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+  // A document by ID or name (the rule of the server's _pick_doc and run_command's document_id), else the
+  // first of the kind. A document of another kind is refused, never read as "no findings".
   function documentFor(p, id, kind) {
-    const d = id != null ? p.documents.find(x => x.id === id) : p.documents.find(x => x.kind === kind) || p.documents[0];
-    if (!d) fail(id != null ? "The project has no document " + id + "." : "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
-    if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document ID." : "Choose a schematic document ID.");
+    const named = id != null && (p.documents.find(x => x.id === id) || p.documents.find(x => x.name === id) ||
+      p.documents.find(x => String(x.name).toLowerCase() === String(id).toLowerCase()));
+    const d = id != null ? named : p.documents.find(x => x.kind === kind) || p.documents[0];
+    if (!d) fail(id != null ? "The project has no document " + id + ". list_documents lists the documents with their IDs." :
+      "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
+    if (kind && d.kind !== kind) fail("Document " + d.name + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
     return d;
   }
+  const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
   const board = (p, id) => documentFor(p, id, "pcb");
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
@@ -231,8 +237,8 @@ globalThis.WaffleHeadless = (() => {
 
   // ---------------------------------------------------------------- ERC
   function erc(a) {
-    const p = project(), documentId = a.document_id;
-    if (documentId != null) documentFor(p,documentId);
+    // document_id narrows the findings to one schematic sheet; the whole project is still compiled.
+    const p = project(), documentId = a.document_id != null ? documentFor(p, a.document_id, "schematic").id : null;
     const r = need("WaffleERC", "packages/erc/erc.js").run(p);
     const want = new Set(a.classes || ["Fatal", "Error", "Warning", "Info"]), limit = a.limit ?? 50, checks = a.checks ? new Set(a.checks) : null;
     const classes = {}, byCheck = {};
@@ -811,7 +817,7 @@ globalThis.WaffleHeadless = (() => {
   function endpoint(doc, defs, end, name) {
     if (!end) fail("Give the connection's " + name + " point.");
     if (end.component != null) {
-      const part = doc.items.find(i => i.kind === "part" && (i.id === end.component || i.ref === end.component)) || fail("No component " + end.component + " is on this board.");
+      const part = Waffle.findPart(doc, end.component);
       const pads = defs.get(part.def)?.footprint?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
@@ -833,9 +839,10 @@ globalThis.WaffleHeadless = (() => {
   }
   // time_limit_ms is an effort budget: milliseconds of routing work on a reference machine (WaffleRouter.core.clock), so a
   // result repeats on any machine. Only at this boundary does real time also stop a call, at ten times the budget; the call
-  // then fails with the router's "timeout" text rather than returning what a spent budget would.
-  function effort(R, a, fallbackMs, fn) {
-    const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * (a.time_limit_ms ?? fallbackMs)});
+  // then fails with the router's time-limit text rather than returning what a spent budget would. times: how many
+  // times the call spends the budget (multi_route: once for each member).
+  function effort(R, a, fallbackMs, fn, times = 1) {
+    const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * times * (a.time_limit_ms ?? fallbackMs)});
     if (r?.timeout) fail(r.statusText + ".");
     return r;
   }
@@ -864,7 +871,7 @@ globalThis.WaffleHeadless = (() => {
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
-    if (a.components) scope.components = a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
+    if (a.components) scope.components = a.components.map(c => Waffle.findPart(doc, c).id);
     /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
     const plan = engine === "v2"
       ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
@@ -881,7 +888,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function fanout(a) {
     const F = need("WaffleFanout", "packages/pcb-autorouter/fanout.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
-    const components = a.components && a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
+    const components = a.components && a.components.map(c => Waffle.findPart(doc, c).id);
     const fn = (a.engine === "v2" && F.planV2) /* fanout-v2 */ || F.plan || F.headless || F.run || fail("WaffleFanout has no headless entry point.");
     const options = {project: p, components, auto: !components};
     if (a.style) options.style = a.style;
@@ -1724,7 +1731,8 @@ globalThis.WaffleHeadless = (() => {
 
   function listNotebook(a) {
     const p = project();
-    const out = WaffleNotebook.read(p, {docId: a.document_id, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
+    const docId = a.document_id != null ? documentFor(p, a.document_id).id : undefined;
+    const out = WaffleNotebook.read(p, {docId, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
     const docs = new Map((p.documents || []).map(d => [d.id, d]));
     const extItems = [];
     for (const row of out.rows || []) {
