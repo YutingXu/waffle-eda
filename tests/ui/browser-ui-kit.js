@@ -264,6 +264,8 @@ async function ownerDialog(browser) {
       return [...window.kit.querySelector(".work-actions").children].map(n => n.className.includes("ui-dialog-status") ? ["status", n.getAttribute("role")] : [n.textContent, n.disabled]);
     });
     const take = () => page.evaluate(() => { const settle = window.settle; window.settle = null; return settle; });
+    // What reaches the shell's status line (WaffleNavHost.info), the app's place for results outside a dialog.
+    await page.evaluate(() => { window.notices = []; window.realInfo = WaffleNavHost.info; WaffleNavHost.info = text => { window.notices.push(text); }; });
     assert.deepEqual(await open(), [["status", "status"], ["Cancel", false], ["Check", true], ["Rename", false]], "the status line is announced");
     const dlg = page.getByRole("dialog", {name:"Rename net"});
     const name = dlg.getByRole("textbox", {name:"Name"});
@@ -301,8 +303,16 @@ async function ownerDialog(browser) {
     for (let t = 0; t < 40 && !errors.includes("rename refused"); t++) await page.waitForTimeout(25);
     assert.ok(errors.includes("rename refused"), "the rejection is reported");
     errors.splice(errors.indexOf("rename refused"), 1);
+    // An uncaught rejection goes to the app's error handler as on main, not to a notice of the dialog's own.
+    assert.ok(!(await page.evaluate(() => window.notices)).includes("rename refused"), "a rejection while open is not a dialog notice");
+    // A run that shows its failure in the open dialog (its status, then false) raises no notice.
     await name.press("Enter");
     await page.waitForFunction(() => window.runs === 4 && window.settle);
+    await page.evaluate(() => { window.notices = []; window.kit.querySelector(".ui-dialog-status").textContent = "Name is taken"; window.settle(false); });
+    await page.waitForFunction(() => !window.kit.querySelector(".work-actions").hasAttribute("aria-busy"));
+    assert.deepEqual(await page.evaluate(() => [window.kit.open, window.notices]), [true, []], "a failure the open dialog shows is not also a notice");
+    await name.press("Enter");
+    await page.waitForFunction(() => window.runs === 5 && window.settle);
     await page.evaluate(() => window.settle());
     assert.deepEqual(await page.evaluate(() => window.kit.done), {name:"renamed"}, "done resolves the action's value");
     await page.waitForFunction(() => document.activeElement?.id === "rename-opener");
@@ -321,6 +331,29 @@ async function ownerDialog(browser) {
       await page.waitForTimeout(50);
       assert.deepEqual(await page.evaluate(() => [window.result, window.closes, window.kit.isConnected]), [want, 1, false], "done resolves once");
     }
+    assert.deepEqual(await page.evaluate(() => window.notices), [], "a run that succeeds after its dialog closed reports nothing");
+    // A run that settles after its dialog closed is not lost: its failure, or the status it left when it would have
+    // kept the dialog open, is a notice, once; a run that stops on the abort reports nothing.
+    const afterClose = [
+      ["fails", () => window.fail(Error("restore failed")), ["restore failed"]],
+      ["leaves a status", () => { window.kit.querySelector(".ui-dialog-status").textContent = "Name is taken"; window.settle(false); }, ["Name is taken"]],
+      ["resolves false", () => window.settle(false), []],
+      ["stops on the abort", () => window.fail(window.signal.reason), []],
+    ];
+    for (const [what, finish, want] of afterClose) {
+      await open();
+      await page.evaluate(() => { window.kit.querySelector(".ui-dialog-status").textContent = "Used on 3 sheets"; });
+      await name.press("Enter");
+      await page.waitForFunction(() => window.settle);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.evaluate(() => window.kit.done), null);
+      await page.evaluate(() => { window.notices = []; });
+      await page.evaluate(finish);
+      await page.waitForTimeout(50);
+      assert.deepEqual(await page.evaluate(() => window.notices), want, "a run that " + what + " after its dialog closed");
+    }
+    assert.ok(!errors.some(e => /restore failed|abort/i.test(e)), "a reported failure is not also an uncaught error");
+    await page.evaluate(() => { WaffleNavHost.info = window.realInfo; });
     await open();
     await dlg.getByRole("button", {name:"Cancel"}).click();
     assert.equal(await page.evaluate(() => window.kit.done), "cancelled");
