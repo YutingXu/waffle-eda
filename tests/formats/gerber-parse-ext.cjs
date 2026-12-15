@@ -296,6 +296,14 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.deepEqual(rep.warnings, []);
   const tz = P.parseExcellon("M48\nINCH,LZ\nT1C0.010\n%\nT1\nX01Y01\nR2X0005\nM30\n");
   assert.deepEqual(tz.hits.map(h => +(h.x / 25.4).toFixed(4)), [1, 1.05, 1.1], "repeat steps use the coordinate format");
+  // Tool lines carry B, H and Z too (T#C#F#S#B#H#Z#), and any line may end in a ; comment.
+  const params = P.parseExcellon("M48\nMETRIC,LZ\nT1C0.800H500\nT2C1.000B0Z0\n%\nT1\nX1.0Y1.0\nT2 ; next tool\nX2.0Y2.0 ;hole\nM30");
+  assert.deepEqual([params.hits.map(h => h.d), params.warnings], [[.8, 1], []], "B, H, Z and comments leave the tools defined");
+  const noted = P.parseExcellon("M48\nMETRIC\nT1C1.0 ;comment\n%\nT1\nX0Y0\nM30");
+  assert.deepEqual([noted.hits.length, noted.warnings], [1, []]);
+  // An arc is a routing move: with no route started (M15) it moves the point and drills nothing.
+  const unrouted = drill("X0Y0\nG02X2.0Y0A1.5\nG00X5.0Y0\nM15\nG01X6.0Y0\nM16");
+  assert.deepEqual([unrouted.hits.map(h => h.x), unrouted.slots.map(sl => [sl.a, sl.b]), unrouted.warnings.length], [[0], [[[5, 0], [6, 0]]], 1], "an arc outside a route is reported, not drilled");
 }
 
 // 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)

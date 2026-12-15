@@ -674,9 +674,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // -----------------------------------------------------------------------
     // Excellon parser. Returns {units, tools: {T: {d, plated}}, hits: [{x, y, d, tool, plated}],
     // slots: [{a, b, d, tool, plated, arc?: {cx, cy, R, a0, da}}], warnings}.
-    // Body lines are read as words (a letter and its number). Routed arcs follow Ucamco's XNC Format
-    // Specification 2021.11, 3.13-3.14 (G02/G03 X Y A, arc up to a half turn, radius modal), with
-    // I/J as the centre offset from the start; R#X#Y# repeats the last hole # times by that step.
+    // Body lines are read as words (a letter and its number) up to any ; comment. Routed arcs follow
+    // Ucamco's XNC Format Specification 2021.11, 3.13-3.14 (G02/G03 X Y A, arc up to a half turn,
+    // radius modal), with I/J as the centre offset from the start; R#X#Y# repeats the last hole #
+    // times by that step.
     function parseExcellon(text) {
       const warnings = [], tools = {}, hits = [], slots = [], missingTools = new Set();
       let units = null, zeros = "LZ", fmt = null, header = false, tool = null, cur = [0, 0], plated = null, route = false, routeStart = null, incremental = false;
@@ -726,14 +727,15 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       const WORDS = /^(?:[A-Z][+-]?[\d.]*)+$/;
       for (const raw of text.split(/\r?\n/)) {
-        const l = raw.trim();
-        if (!l) continue;
-        if (l.startsWith(";")) {
-          const ff = /FILE_FORMAT=(\d):(\d)/.exec(l); if (ff) fmt = [+ff[1], +ff[2]];
-          const ty = /TYPE=(PLATED|NON_PLATED)/.exec(l); if (ty) plated = ty[1] === "PLATED";
-          const x2 = /TF\.FileFunction,(Plated|NonPlated)/.exec(l); if (x2) plated = x2[1] === "Plated";
+        const t = raw.trim();
+        if (!t) continue;
+        if (t.startsWith(";")) {
+          const ff = /FILE_FORMAT=(\d):(\d)/.exec(t); if (ff) fmt = [+ff[1], +ff[2]];
+          const ty = /TYPE=(PLATED|NON_PLATED)/.exec(t); if (ty) plated = ty[1] === "PLATED";
+          const x2 = /TF\.FileFunction,(Plated|NonPlated)/.exec(t); if (x2) plated = x2[1] === "Plated";
           continue;
         }
+        const l = t.replace(/\s*;.*$/, "");
         if (l === "%") { header = false; continue; }
         const u = /^(INCH|METRIC)(?:,(LZ|TZ))?(?:,(0*)\.(0*))?/.exec(l);
         if (u) { units = u[1] === "INCH" ? "in" : "mm"; if (u[2]) zeros = u[2]; if (u[3] != null && u[4] != null && (u[3].length || u[4].length)) fmt = [u[3].length, u[4].length]; continue; }
@@ -747,7 +749,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         for (const [, c, v] of l.matchAll(/([A-Z])([+-]?[\d.]*)/g)) {
           if (c === "G" && +v === 85) { start = w; w = {}; }
           else if (c === "G" || c === "M") codes.push(c + String(+v).padStart(2, "0"));
-          else if ("XYIJARCFST".includes(c)) w[c] = v;
+          else if ("XYIJARCFST".includes(c) || (w.T != null && "BHZ".includes(c))) w[c] = v; // tool line T#C#F#S#B#H#Z#
           else known = false;
         }
         for (const code of codes) {
@@ -801,6 +803,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           cur = p; continue;
         }
         cur = p;
+        // An arc is a routing move: outside a route (no M15) it only moves the point.
+        if (motion > 1) { warnings.push("routed arc outside a route (no M15) is not drilled"); continue; }
         if (route) { route = false; continue; }
         const cutter = selectedTool();
         if (cutter) hits.push({x: p[0], y: p[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
