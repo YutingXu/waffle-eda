@@ -594,9 +594,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     if (land === "rect") shape = "rect";
     else if (land === "roundrect") {
       shape = "roundrect";
-      const rawRatio = Atr?.padCornerRatio ? Atr.padCornerRatio(o) : finOr(o.roundrectRadiusRatio, 0.25);
-      const ratio = Math.min(0.5, Math.max(0, finOr(rawRatio, 0.25)));
-      extra = " (roundrect_rratio " + n(ratio) + ")";
+      extra = " (roundrect_rratio " + n(Atr.padCornerRatio(o)) + ")";
     } else if (land === "circle") shape = "circle";
     else if (land === "obround" && !turn) shape = "oval";
     else if (native) ({shape, size, extra} = native);
