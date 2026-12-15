@@ -677,10 +677,24 @@ def create_selected(path):
         os.close(fd)
 
 
+def open_selected(path):
+    """The project chosen in the Open dialog, with any committed save finished first, as macOS and Windows
+    do. A save that cannot finish stays in its journal and reaches the page as the selection's status, so
+    the page can offer conflict review before it reads."""
+    root = RootFolder.selected(path)
+    try:
+        root.recover()
+    except (OSError, ValueError):
+        if root._active() is None:
+            root.close()
+            raise
+    return root
+
+
 def chosen(path, creating):
     """The project folder the user chose in chooseProjectFolder's dialog. Creating makes that folder and names the
     manifest after it: the page's suggested name only fills the dialog, so it is not a parameter."""
-    return create_selected(path) if creating else RootFolder.selected(path)
+    return create_selected(path) if creating else open_selected(path)
 
 
 def read_stream(fd, limit, collect=False):

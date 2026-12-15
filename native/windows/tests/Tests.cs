@@ -828,7 +828,7 @@ namespace Waffle.Windows.Tests
             {
                 ui.Saves.Enqueue(refused);
                 host.Receive(page, Msg("id", 8, "action", "chooseProjectFolder", "mode", "create"));
-                Check((string)ui.Last["error"] == "Invalid folder project path.", "a drive root or an unportable folder name cannot name a project: " + refused);
+                Check(((string)ui.Last["error"]).StartsWith("Invalid folder project path: ", StringComparison.Ordinal), "a drive root or an unportable folder name cannot name a project: " + refused);
             }
             host.Closing();
             Check(GitQuery.FolderOps.Contains("lfsStatus") && GitQuery.Arguments("lfsStatus", null) == "{}" && GitQuery.Arguments("lfsLock", new Dictionary<string, object> { { "confirm", true } }) != null &&
