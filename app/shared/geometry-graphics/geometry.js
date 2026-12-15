@@ -1,15 +1,23 @@
 "use strict";
 
 globalThis.WaffleGeometry = (() => {
-  // The autorouter embeds this factory in its Blob Worker.
+  // Blob workers embed this factory whole (the autorouter), so it closes over nothing outside itself.
   function create() {
-    // Even-odd crossings use a strict half-open edge test. Callers choose their
-    // own boundary tolerance and how to combine an outline with holes.
+    // Named length tolerances in millimetres, with the values their owners already use. Where two meet
+    // (a curve flattened at one and joined at another), the caller decides; the table only names them.
+    const tolerance = Object.freeze({
+      chord: 1e-3, // land contour vertices touching (land-contours.js)
+      curveChain: 1e-2, // consecutive curve edges joined into one path (board-shape-core.js CHAIN_TOL)
+    });
+    // The even-odd test of one edge: does the ray from (x, y) towards +x cross (ax, ay)-(bx, by)? The
+    // half-open test in y counts a vertex on the ray once (Haines, Point in Polygon Strategies, Graphics
+    // Gems IV, 1994). Callers choose their own boundary tolerance and how to combine outlines and holes.
+    const crosses = (x, y, ax, ay, bx, by) => (ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax;
     function inRingAt(x, y, ring) {
       let inside = false;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const a = ring[i], b = ring[j];
-        if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+        if (crosses(x, y, a[0], a[1], b[0], b[1])) inside = !inside;
       }
       return inside;
     }
@@ -20,8 +28,7 @@ globalThis.WaffleGeometry = (() => {
     function inFlatRing(x, y, ring) {
       let inside = false;
       for (let i = 0, n = ring.length >> 1, j = n - 1; i < n; j = i++) {
-        const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
-        if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+        if (crosses(x, y, ring[2 * i], ring[2 * i + 1], ring[2 * j], ring[2 * j + 1])) inside = !inside;
       }
       return inside;
     }
@@ -296,8 +303,81 @@ globalThis.WaffleGeometry = (() => {
       }
       return count;
     }
-    return {inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared, pointSegmentDistance,
-      projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, boxGrid, boxPairs};
+    // Disjoint sets over 0..n-1, grown by add(): union by size, the larger (or the first) root stays the
+    // root, and path halving (Tarjan and van Leeuwen, Worst-case analysis of set union algorithms, 1984).
+    function unionFind(n = 0) {
+      let parent = new Int32Array(Math.max(16, n)), size = new Int32Array(parent.length), count = 0;
+      function add() {
+        parent = grow(parent, count + 1);
+        size = grow(size, count + 1);
+        parent[count] = count;
+        size[count] = 1;
+        return count++;
+      }
+      while (count < n) add();
+      function find(i) {
+        while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+        return i;
+      }
+      function union(a, b) {
+        a = find(a);
+        b = find(b);
+        if (a === b) return false;
+        if (size[a] < size[b]) [a, b] = [b, a];
+        parent[b] = a;
+        size[a] += size[b];
+        return true;
+      }
+      return {add, find, union, get size() { return count; }};
+    }
+    // The same sets over arbitrary keys. root() of a key never joined is the key itself.
+    function keyedUnionFind() {
+      const index = new Map(), keys = [], sets = unionFind();
+      const id = key => {
+        let i = index.get(key);
+        if (i === undefined) {
+          index.set(key, i = sets.add());
+          keys.push(key);
+        }
+        return i;
+      };
+      return {
+        root: key => index.has(key) ? keys[sets.find(index.get(key))] : key,
+        join: (a, b) => sets.union(id(a), id(b)),
+      };
+    }
+    // FNV-1a over the UTF-16 units of a string, or over an array of 32-bit integers (Fowler, Noll and Vo;
+    // IETF draft-eastlake-fnv). Pass a result back as h to continue it.
+    function fnv1a(v, h = 0x811c9dc5) {
+      if (typeof v === "string") for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v.charCodeAt(i), 16777619);
+      else for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v[i], 16777619);
+      return h >>> 0;
+    }
+    // FNV-1a and djb2 (h * 33 ^ c, Bernstein) over the UTF-16 units: the two lanes as unsigned 32-bit
+    // integers. Waiver signatures and Altium export ids are made from them, so they must not change.
+    function fnvDjb2(s) {
+      let a = 0x811c9dc5, b = 5381;
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619);
+        b = Math.imul(b, 33) ^ c;
+      }
+      return [a >>> 0, b >>> 0];
+    }
+    // A 64-bit text key in base 36: FNV-1a and a multiplicative lane, "a.b". Callers that key a cache by
+    // the text's digest add the length. It is not persisted.
+    function textDigest(s) {
+      let a = 0x811c9dc5, b = 0x9747b28c;
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619);
+        b = Math.imul(b ^ c, 0x5bd1e995);
+      }
+      return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
+    }
+    return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, boxGrid, boxPairs,
+      unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.
   function createAffine3D() {

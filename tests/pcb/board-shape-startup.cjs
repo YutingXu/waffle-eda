@@ -12,7 +12,7 @@ const eager = [...read("index.html").matchAll(/<script src="((?:kernel\/geometry
 const modules = ["uuid-v7.js", "model.js", "pcb-appearance.js", "geometry.js", "spatial.js", "connectivity.js", "canvas.js"];
 const makeContext = shapeFiles => {
   const context = vm.createContext({console, performance: {now: () => 0}, setTimeout, clearTimeout, __waffleUUIDSeed: "dafedcafba0123456789"});
-  load(context, ["lazy.js", ...shapeFiles, ...modules]);
+  load(context, ["lazy.js", "geometry.js", ...shapeFiles, ...modules]);
   return context;
 };
 
