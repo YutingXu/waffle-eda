@@ -78,4 +78,4 @@ async function main() {
   assert.ok(cut.getAttribute("d").includes("2,3"));
   console.log("PASS selected geometry overlays: copper widths, wire vertices, drill, rotated pads and symbols, library footprints, added and removed objects, zero span and unchanged geometry");
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

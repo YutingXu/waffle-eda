@@ -11,7 +11,7 @@ function board() {
   const p = A.project("Eagle"); p.documents = [r.documents[0]]; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   return {project: p, doc: p.documents[0], defs: new Map(p.library.map(d => [d.id, d]))};
 }
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const sync = board(), copy = WaffleSignals.attach(A.clone(sync.project));
   const slow = {doc: copy.documents[0], defs: new Map(copy.library.map(d => [d.id, d]))};
   assert.equal(sync.doc.pcbDrawing.sourceFill, "pour", "the Eagle importer asks for a first pour");
@@ -35,4 +35,4 @@ function board() {
   assert.equal(JSON.stringify(abandoned.doc), before, "cancel leaves the unopened import untouched");
   assert.equal(cancel, null, "no abort listener remains");
   console.log("pour-adopt-async: Eagle first pour in steps matches adopt() (" + slow.doc.pcbDrawing.pours.length + " regions) OK");
-})().catch(e => { console.error(e); process.exitCode = 1; throw e; });
+});

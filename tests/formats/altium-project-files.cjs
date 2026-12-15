@@ -26,4 +26,4 @@ async function test() {
   await assert.rejects(WaffleImport.projectFiles([top, seen]), /one Altium project/);
   console.log("PASS Altium browser folder resolution, nested names, ignored files, cancellation, native and explicit selections");
 }
-test().catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(test);

@@ -450,4 +450,4 @@ const __dec = (k, v) => v && typeof v === "object" && Array.isArray(v.$ab) ? (b 
   X.shutdown();
   console.log("PASS AI assistant: Anthropic and OpenAI streams with tool turns, retries, limits, cancel; extension panel, consent, DRC tool card, reviewed proposals");
 })();
-globalThis.__testDone = done.catch(e => { console.error(e); X.shutdown(); if (globalThis.process) process.exitCode = 1; throw e; });
+require("../support/async-suite.cjs")(() => done.catch(e => { X.shutdown(); throw e; }));

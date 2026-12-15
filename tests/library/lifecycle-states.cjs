@@ -598,4 +598,4 @@ async function run() {
   console.log("SHIM-OK lifecycle-states");
 }
 
-globalThis.__testDone = run().then(() => { if (typeof process?.versions?.node === "string") process.exit(0); }).catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(run);

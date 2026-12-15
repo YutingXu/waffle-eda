@@ -77,7 +77,7 @@ async function fill(label) {
   assert.ok(largest <= MAX, label + ": no message over " + MAX + " bytes (largest " + largest + ")");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
   host.edit(() => { board.items.find(i => i.id === "v1").x += .01; });
   await fill("first fill");
@@ -104,5 +104,4 @@ async function fill(label) {
   assert.ok(parts > 0, "a run larger than a message went in parts");
   P.live.reset();
   console.log("PASS live-pour-messages: worker replies stay within 128 KB a message, copper exact");
-  process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}, {exit: true});

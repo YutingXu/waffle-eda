@@ -148,9 +148,9 @@ async function cancelled() {
   assert.equal(budget.truncated,true);
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const cases = {matching,schematicNets,terminals,netNavigation,cancelled};
   if (process.argv[2]) await cases[process.argv[2]]();
   else for (const test of Object.values(cases)) await test();
   console.log("PASS shared search projection, exact and fuzzy matching, physical terminals, net navigation and bounded execution");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

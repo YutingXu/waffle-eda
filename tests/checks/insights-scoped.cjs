@@ -457,8 +457,9 @@ async function fixesKeepNoPass() {
   passed++; console.log("ok - a listed finding's fix keeps nothing of the pass that found it");
 }
 
-fixesKeepNoPass().then(() => {
+require("../support/async-suite.cjs")(async () => {
+  await fixesKeepNoPass();
   console.log("how each kind of edit reached the engine (incremental / none / full):");
   for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(24) + " incremental " + String(h.incremental).padStart(3) + "  none " + String(h.none).padStart(2) + "  full " + String(h.full).padStart(2));
   console.log(passed + " scoped insight tests passed");
-}, e => { console.error(e); process.exitCode = 1; });
+});

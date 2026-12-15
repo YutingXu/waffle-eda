@@ -107,4 +107,4 @@ async function main() {
   assert.equal(core.parseBoundValue("10 mV",{unit:"Ω"}).display,"10 mV");
   console.log("PASS shared query, native field and Quick Maths quantities, exact snapshot counts, cancellation, authority and no design writes");
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

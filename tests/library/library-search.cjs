@@ -154,4 +154,4 @@ async function run() {
     assert.ok(timings[0][1] <= 16, "every measured query runs within the frame budget at p95");
   }
 }
-globalThis.__testDone = run().catch(e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run);

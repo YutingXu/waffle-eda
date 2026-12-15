@@ -882,7 +882,7 @@ if (failed) throw Error(failed + " bus routing test(s) failed");
 
 // The editor wrapper: pin swaps back-annotate the schematic through derive(), inside the route's undo step (it used to
 // be a second host.edit, so the first undo left the board swapped and the schematic not).
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const {board, defs, BYTE} = makeAtriumDDRBoard();
   const sheet = {id: "sch", kind: "schematic", name: "Sheet", items: []}, project = {documents: [board, sheet], library: [...defs.values()]};
   // In a project the board's rules are the project rule book's (its classes and pairs the signal model's).
@@ -909,4 +909,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(calls, ["derive"], "no second undo step");
   }
   console.log("ok - pin swaps back-annotate in the route's undo step");
-})();
+});

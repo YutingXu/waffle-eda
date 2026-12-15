@@ -110,7 +110,7 @@ globalThis.WaffleDiffModel = (() => {
   const FIELD = {ref: "Designator", value: "Value", comment: "Comment", def: "Library part", x: "X", y: "Y", angle: "Rotation", layer: "Layer", mirror: "Mirrored",
     mirrored: "Mirrored", net: "Net", width: "Width", diameter: "Diameter", drill: "Drill", text: "Text", points: "Shape", number: "Pad number", shape: "Pad shape",
     w: "Width", h: "Height", dnp: "Do not populate", locked: "Locked", parameters: "Parameters", name: "Name", fromLayer: "Start layer", toLayer: "End layer",
-    size: "Text height", own: "Own-net copper", foreign: "Other nets touching"};
+    size: "Text height", own: "Own-net copper", foreign: "Other nets touching", auto: "Automatic"};
   const INTERNAL = new Set(["id", "kind", "link", "refAt", "valueAt", "schPaint", "showRef", "showValue", "font", "family", "ink", "unit", "gate", "at", "align",
     "sourceId", "sourceName", "altiumSourceId", "kicadSourceId", "uid", "uuid", "style", "hidden", "order", "z"]);
   const label = k => FIELD[k] || String(k).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, ch => ch.toUpperCase());
