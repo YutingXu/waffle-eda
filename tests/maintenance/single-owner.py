@@ -469,7 +469,7 @@ KIT_FAMILIES = {
         "packages/fab-outputs/fab-outputs.js": 1, "packages/fab-outputs/gerber-parse.js": 2, "packages/insights/insights-pcb.js": 1,
         "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
         "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2, "packages/pcb-editing/pcb-appearance.js": 1,
-        "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 1, "packages/pcb-placement/arrange.js": 1,
+        "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
         "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 7,
         "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
         "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
