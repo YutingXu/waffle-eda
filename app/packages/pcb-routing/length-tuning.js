@@ -1009,7 +1009,7 @@ globalThis.WaffleLength = (() => {
       } else if (i.kind === "pad") {
         const rec = padRecord(i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);
       } else if (i.kind === "part") {
-        const fp = defOf(defs, i.def)?.footprint;
+        const fp = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, board, i)?.footprint;
         for (const sh of fp?.shapes||[])keepout(sh,i);
         for (const p of fp?.pads || []) { const rec = padRecord(p, i, i.pinNets?.[p.number] ?? p.net ?? "", 0, copper); if (rec) addPad(rec,p,i); }
       }
