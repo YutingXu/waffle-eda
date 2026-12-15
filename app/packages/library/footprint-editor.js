@@ -2077,7 +2077,7 @@ globalThis.WaffleFootprintEditor = (() => {
       }), {values: [["", "—"], ...PAD_SHAPE_OPTIONS]});
       if (pads.every(p => p.shape === "roundrect")) {
         const curRatio = same("roundrectRadiusRatio");
-        field(parent, "Corner radius %", curRatio != null ? r6(curRatio * 200) : r6((A.padCornerRatio ? A.padCornerRatio(pads[0]) : .25) * 200),
+        field(parent, "Corner radius %", curRatio != null ? r6(curRatio * 200) : r6(A.padCornerRatio(pads[0]) * 200),
           v => apply(p => { const r = r6(clamp(v / 200, 0, .5)); p.roundrectRadiusRatio = r; if (p.padStack?.Top) p.padStack.Top.roundrectRadiusRatio = r; }),
           {number: true, min: 0, unit: "%", title: "Corner radius as a percentage of half the shorter side (0–100%)."});
       }
