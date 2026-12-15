@@ -3153,7 +3153,7 @@
         .then(handled=>{if(!handled)fallback();}).catch(error=>info(error.message));
     }else fallback();
   });
-  const flushParkedProjects=(reason="exit")=>workspace.flushParked(reason,dirty);
+  const flushParkedProjects=(reason="exit")=>workspace.flushParked(reason,dirty,info);
   window.addEventListener("pagehide",()=>{if(dirty)persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});

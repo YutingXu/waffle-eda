@@ -104,16 +104,19 @@ globalThis.WaffleWorkspace = (() => {
       }));
     }
 
-    function flushParked(reason = "exit", activeDirty) {
+    // info: the editor's status line, which reports a failed write of a parked project by its name, as a failed
+    // write of the project in front is reported.
+    function flushParked(reason = "exit", activeDirty, info) {
       for (const e of list) {
         if (e === active) continue;
-        if (e.fileSession?.folder && entryDirty(e, activeDirty)) e.fileSession.folder.flushDrafts?.()?.catch?.(() => {});
+        const failed = error => info(e.name + ": " + (error?.message || error));
+        if (e.fileSession?.folder && entryDirty(e, activeDirty)) e.fileSession.folder.flushDrafts?.()?.catch?.(failed);
         else if (e.fileSession?.imported) {
           const entries = G.WaffleImportReports?.retainedForSession?.(e.fileSession)
             || (e.fileSession.imported.entry ? [e.fileSession.imported.entry] : []);
-          G.WaffleForeignDrafts?.flushParked?.(e.fileSession.imported, e.project, e.revision, entries, entryDirty(e, activeDirty))?.catch?.(() => {});
+          G.WaffleForeignDrafts?.flushParked?.(e.fileSession.imported, e.project, e.revision, entries, entryDirty(e, activeDirty))?.catch?.(failed);
         } else if (e.autosave?.hadPending && entryDirty(e, activeDirty) && !e.starter) {
-          G.WaffleAutosave?.flushSession?.(e.project, e.autosave, {dirty: true, revision: e.revision, reason})?.catch?.(() => {});
+          G.WaffleAutosave?.flushSession?.(e.project, e.autosave, {dirty: true, revision: e.revision, reason})?.catch?.(failed);
         }
       }
     }
