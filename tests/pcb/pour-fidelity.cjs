@@ -291,4 +291,44 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   assert.ok(!ink(b.pcbDrawing.pours,14.57,10)&&ink(b.pcbDrawing.pours,14.53,10),"0.3 mm from the 0.15 mm barrel, past the land's 0.127 mm");
   assert.deepEqual(D.verify(b,lib,null,o).violations,[]);
 }
+{
+  // A land of another net is cut out of the pour, with the clearance round it, whichever way its
+  // outline winds and however it is placed. A custom outline drawn clockwise, or any land a mirrored
+  // part turns over (a rounded rectangle and an octagon too), was cut at its corners only: the pour
+  // covered its middle and DRC found a pour clearance of 0. A same-net land keeps its relief air gap.
+  const L=WaffleResolvedLand,gap=.2,at=[15,15];
+  const outlines={triangle:[[-1,-1],[1,-1],[0,1]],quadrilateral:[[-1,-1],[1,-.8],[.8,1],[-1,.6]],"concave quadrilateral":[[-1,-1],[1,-1],[0,0],[-1,1]],
+    pentagon:[[0,-1.2],[1.1,-.3],[.7,1],[-.7,1],[-1.1,-.3]],"concave pentagon":[[-1,-1],[1,-1],[1,1],[0,.2],[-1,1]]};
+  const lands=[["round rectangle",{shape:"roundrect",w:2,h:1.2}],["octagon",{shape:"octagon",w:2,h:1.2}]];
+  for(const [name,poly] of Object.entries(outlines))lands.push([name,{shape:"custom",w:2.4,h:2.4,poly}],[name+" drawn clockwise",{shape:"custom",w:2.4,h:2.4,poly:[...poly].reverse()}]);
+  const placements=[["free",{}],["turned",{angle:37}],["drilled",{drill:.3}],["on a part",{part:{angle:30}}],
+    ["on a mirrored part",{part:{angle:30,mirror:true}}],["drilled on a mirrored part",{drill:.3,part:{angle:30,mirror:true}}]];
+  // The pour on a board with one land, the land's geometry and placement; net: the land's net.
+  function landBoard(land,{angle=0,drill=0,part},net,zone={}){
+    const layer=part?.mirror?"Bottom":"Top",pad={kind:"pad",number:"1",x:0,y:0,angle,drill,...land,...drill?{layer:"Multi"}:{}};
+    const items=[plane("pour",box(2,2,28,28),{layer,...zone})];
+    items.push(part?{id:"u1",kind:"part",def:"fp",x:at[0],y:at[1],layer,...part,pinNets:{1:net}}:{id:"pad",...pad,x:at[0],y:at[1],layer:pad.layer||layer,net});
+    const {p,b,o}=example(items);
+    if(part)p.library.push({id:"fp",footprint:{pads:[pad],shapes:[]}});
+    WaffleProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=gap;delete c.objects;});
+    const lib=defs(p),g=L.geometry(part?pad:items[1],layer),placed=L.place(g,part?items[1]:null);
+    P.apply(b,lib,o);
+    return {b,o,lib,layer,zone:items[0],distance:q=>L.distance(g,q,placed.at,placed.angle,placed.mirror)};
+  }
+  const near=function*(){for(let x=-1.6;x<=1.6;x+=.05)for(let y=-1.6;y<=1.6;y+=.05)yield [at[0]+x,at[1]+y];};
+  for(const [shape,land] of lands)for(const [where,placement] of placements){
+    const {b,o,lib,layer,distance}=landBoard(land,placement,"SIG"),copper=b.pcbDrawing.pours.filter(r=>r.layer===layer);
+    let poured=0;for(const q of near())if(distance(q)<gap-.005&&ink(copper,...q))poured++;
+    assert.equal(poured,0,shape+" "+where+": pour copper within the clearance of the land");
+    assert.ok(ink(copper,at[0],at[1]+2.5),shape+" "+where+": the pour is there");
+    assert.deepEqual(D.verify(b,lib,null,o).violations,[],shape+" "+where);
+  }
+  for(const [shape,land] of lands.filter(([name])=>/^(triangle|round rectangle)/.test(name)))for(const placement of [{},{part:{angle:0,mirror:true}}]){
+    const {b,layer,zone,distance}=landBoard(land,placement,"GND",{connectStyle:"relief"}),copper=b.pcbDrawing.pours.filter(r=>r.layer===layer);
+    const spoke=zone.reliefConductorWidth/2+.05,inGap=q=>distance(q)>.03&&distance(q)<zone.reliefAirGap-.03&&Math.abs(q[0]-at[0])>spoke&&Math.abs(q[1]-at[1])>spoke;
+    let poured=0;for(const q of near())if(inGap(q)&&ink(copper,...q))poured++;
+    assert.equal(poured,0,shape+(placement.part?" on a mirrored part":"")+": pour copper in the relief air gap");
+    assert.ok(copper.some(r=>r.links?.length),shape+": the relief connects the land");
+  }
+}
 console.log("PASS authored hatch and negative split plane copper, slots and thermals");
