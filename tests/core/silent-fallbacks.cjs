@@ -21,13 +21,13 @@
 // tests/project/browser-live-equals-cold-open.cjs checks that (synchronize() reports it, which a lint
 // cannot see through the watcher's .catch(() => {})).
 // Known cases are counted per file and rule in silent-fallbacks-baseline.json, which may only shrink
-// (tests/support/ratchet.cjs; node tests/core/silent-fallbacks.cjs --update lowers counts, never raises
+// (tests/support/ratchet.cjs; node tests/support/ratchet.cjs --update … lowers counts, never raises
 // one). A new case fails with its file, line and the fix.
 // Runs under Node and in ci-local.sh static (the JavaScriptCore shim cannot list mcp/).
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {scan, structure, readsOf, closure, offPage, appScripts} = require("../support/app-scripts.cjs");
-const {settle} = require("../support/ratchet.cjs");
+const {settle, lower} = require("../support/ratchet.cjs");
 
 // Calls that put an error in front of the user, or pass it on. warn() is not one: no owner reports it.
 const REPORT = /^(?:info|notify|notice|report|reportError|toast|showError|showWarning|setStatus|status|diagnostic|fail|reject|alert|announce|message)$/;
@@ -114,13 +114,13 @@ function catches(src, parsed) {
 // [{name, line, shape}]. available(name): whether every path to the file loads the global.
 function dependencyTests({tok, S, test, list}, available) {
   const {P, I} = S, out = [];
-  // if (!G.WaffleX && typeof require === "function") require("./x.js"): loading for Node, not a fallback.
-  const forNode = r => { for (let j = r.start; j < tok.length && tok[j].line === r.line; j++) if (I(j, "require")) return true; return false; };
+  // Each test counts once, where it is: a read an earlier test covers is not a test itself. A test that
+  // loads the file for Node (r.forNode, see readsOf) is not a fallback.
   for (const r of list) {
-    if (!(r.loaded || available(r.name)) || forNode(r)) continue;
+    if (!(r.loaded || available(r.name)) || r.forNode) continue;
     const k = r.k, member = P(k + 1, ".") && I(k + 2);
     let shape = null;
-    if (r.use === "guarded") shape = "tests " + r.name;
+    if (r.test) shape = "tests " + r.name;
     else if (member && P(k + 3, "?.") && P(k + 4, "(")) shape = r.name + "." + tok[k + 2].v + "?.()";
     else if (member && test(r.start, k + 2)) shape = (I(r.start - 1, "typeof") ? "typeof " : "tests ") + r.name + "." + tok[k + 2].v;
     if (shape) out.push({name: r.name, line: r.line, shape});
@@ -131,9 +131,12 @@ function dependencyTests({tok, S, test, list}, available) {
   const all = () => true;
   const got = src => dependencyTests(readsOf("const G = globalThis;\n" + src, "x.js", () => ({has: () => false})), all).map(r => r.shape);
   assert.deepEqual(got('G.WaffleA?.f(x) || k; WaffleB.f ? WaffleB.f(x) : k; WaffleC.f?.(x) ?? k; if (G.WaffleD) G.WaffleD.f(); typeof WaffleE.f === "function"; WaffleF.f(x)'),
-    ["tests WaffleA", "tests WaffleB.f", "WaffleC.f?.()", "tests WaffleD", "tests WaffleD", "typeof WaffleE.f"]);
+    ["tests WaffleA", "tests WaffleB.f", "WaffleC.f?.()", "tests WaffleD", "typeof WaffleE.f"]);
   assert.deepEqual(got('if (G.WaffleA.f) G.WaffleA.f(); if (!WaffleB.g) return;'), ["tests WaffleA.f", "tests WaffleB.g"]);
   assert.deepEqual(got('if (!G.WaffleA && typeof require === "function") require("./a.js");'), []);
+  // save-cache.js after #452: a Node load, then a direct call in a local arrow function; and a read after a test.
+  assert.deepEqual(got('if (!G.WaffleA && typeof require === "function") require("./a.js");\nconst hash = s => WaffleA.f(s);'), []);
+  assert.deepEqual(got('if (!G.WaffleB) return;\nG.WaffleB.f();'), ["tests WaffleB"]);
 }
 
 // ---- The app ---------------------------------------------------------------------------------
@@ -178,7 +181,7 @@ const problems = over.map(({key, n, known}) => {
     : list.map(c => "app/" + f + ":" + c.line + ": " + FIX[rule](c)).join("\n");
 });
 assert.deepEqual(problems, [], "\n" + problems.join("\n"));
-assert.deepEqual(fallen, [], "\nFewer than the baseline: lower it (node tests/core/silent-fallbacks.cjs --update).\n" + fallen.join("\n"));
+if (fallen.length) assert.fail(lower(fallen));
 const totals = {};
 for (const [key, n] of found) { const rule = key.split("|")[1]; totals[rule] = (totals[rule] || 0) + n; }
 console.log("silent fallbacks: " + parsed + " app files parsed; " + Object.entries(totals).map(([rule, n]) => n + " " + rule).join(", ") + " (baseline)");

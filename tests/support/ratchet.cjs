@@ -2,10 +2,10 @@
 // Ratchet baselines for the static checks over app/ (tests/core/module-closure.cjs and
 // tests/core/silent-fallbacks.cjs): known cases counted per key in a JSON file {comment, counts}, which
 // may only shrink.
-//   node tests/support/ratchet.cjs [--since-main] tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
+//   node tests/support/ratchet.cjs [--since-main] [--update] tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
 // runs the checks in one process, so app/ is parsed once, and reports every failure. With --since-main
 // (scripts/ci-local.sh static) it first compares each check's baseline with the one where this branch
-// left origin/main.
+// left origin/main. --update lowers the counts that fell; it never raises one, and a new case still fails.
 const fs = require("node:fs");
 const path = require("node:path");
 const repo = path.join(__dirname, "../..");
@@ -37,12 +37,16 @@ function grown(file) {
   return Object.entries(now).filter(([key, n]) => n > (then[key] || 0)).map(([key, n]) => key + " " + (then[key] || 0) + " -> " + n);
 }
 
-module.exports = {settle, grown};
+// The failure for counts that fell: one line with the command that writes the smaller baseline, then the keys.
+const lower = fallen => fallen.length + " count(s) fell below the baseline (cases were fixed): run node tests/support/ratchet.cjs --update " +
+  "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
+
+module.exports = {settle, grown, lower};
 
 if (require.main === module) {
   const args = process.argv.slice(2), since = args.includes("--since-main");
   let failed = false;
-  for (const check of args.filter(a => a !== "--since-main").map(a => path.resolve(a))) {
+  for (const check of args.filter(a => !a.startsWith("--")).map(a => path.resolve(a))) {
     try {
       const baseline = check.replace(/\.cjs$/, "-baseline.json"), up = since ? grown(baseline) : [];
       if (up.length) throw Error(path.relative(repo, baseline) + " grew since origin/main; it may only shrink. Fix the new cases instead:\n" + up.join("\n"));

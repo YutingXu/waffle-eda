@@ -20,7 +20,7 @@
 // global that no app script defines counts too: a typo, or a module renamed at its definition only.
 // Known dereferences are counted per file and global in module-closure-baseline.json, which may only
 // shrink (tests/support/ratchet.cjs): a new pair, or one more dereference of a listed pair, fails, and so
-// does a count that has fallen until the file is lowered (node tests/core/module-closure.cjs --update lowers
+// does a count that has fallen until the file is lowered (node tests/support/ratchet.cjs --update … lowers
 // counts and never raises one).
 // Every app script must also run somewhere the check can see: in a page context, in a worker list or the
 // headless module table (offPage in tests/support/app-scripts.cjs), under extensions/, or in ELSEWHERE.
@@ -29,7 +29,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {reads, closure, offPage, appScripts} = require("../support/app-scripts.cjs");
-const {settle} = require("../support/ratchet.cjs");
+const {settle, lower} = require("../support/ratchet.cjs");
 
 // ---- Self-test -------------------------------------------------------------------------------
 {
@@ -47,6 +47,8 @@ const {settle} = require("../support/ratchet.cjs");
     ['G.WaffleA?.f(); if (globalThis.WaffleB) globalThis.WaffleB.f(); typeof WaffleC; !WaffleD; const e = globalThis.WaffleE && globalThis.WaffleE.f(); function g() { globalThis.WaffleB.f(); }',
       ["WaffleA:guarded", "WaffleB:guarded", "WaffleB:guarded", "WaffleC:guarded", "WaffleD:guarded", "WaffleE:guarded", "WaffleE:guarded", "WaffleB:deref"]],
     ['x || globalThis.WaffleA.f(k); a && globalThis.WaffleB.g', ["WaffleA:deref", "WaffleB:deref"]],
+    // A test that loads the file for Node guards nothing after it: in a page the global can still be missing.
+    ['if (!globalThis.WaffleA && typeof require === "function") require("./a.js");\nconst hash = s => WaffleA.f(s);', ["WaffleA:guarded", "WaffleA:deref"]],
     ['if (G.WaffleA?.check) { const run = d => WaffleA.check(d); } const o = {m() { G.WaffleA.f(); }}', ["WaffleA:guarded", "WaffleA:guarded", "WaffleA:deref"]],
     // A local assigned from the global: dereferenced untested it throws; tested first, it falls back.
     ['function f() { const A = globalThis.WaffleA, B = globalThis.WaffleB; if (!B) return; A.f(); B.g(); }', ["WaffleA:deref", "WaffleB:other"]],
@@ -119,7 +121,7 @@ const problems = over.map(({key, n, known}) => {
     (known ? " (" + n + ", baseline " + known + ")" : "") + "; the file is " + where + ". " + fix;
 });
 assert.deepEqual(problems, [], "\n" + problems.join("\n"));
-assert.deepEqual(fallen, [], "\nFewer than the baseline: lower it (node tests/core/module-closure.cjs --update).\n" + fallen.join("\n"));
+if (fallen.length) assert.fail(lower(fallen));
 
 // ---- App scripts the check cannot see run ------------------------------------------------------
 const unseen = noContext.filter(f => !off.has(f) && !f.startsWith("extensions/") && !ELSEWHERE[f]).map(f => "app/" + f +

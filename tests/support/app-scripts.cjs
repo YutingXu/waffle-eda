@@ -433,12 +433,18 @@ function readsOf(src, file, loads) {
     }
     return sites.length > 0 && sites.every(j => loadedAt(j, list, depth));
   };
+  // if (!G.WaffleX && typeof require === "function") require("./x.js") loads the file for Node: in a page
+  // the global can still be missing after it, so it guards no later read.
+  const forNode = r => { for (let j = r.start; j < tok.length && tok[j].line === r.line; j++) if (I(j, "require")) return true; return false; };
   const tests = new Map();
-  for (const r of out) if (test(r.start, r.k)) tests.set(r.name, [...tests.get(r.name) || [], r.k]);
+  for (const r of out) {
+    r.test = test(r.start, r.k); r.forNode = r.test && forNode(r);
+    if (r.test && !r.forNode) tests.set(r.name, [...tests.get(r.name) || [], r.k]);
+  }
   for (const r of out) {
     const list = loaders(r.name);
     r.loaded = list.length > 0 && loadedAt(r.k, list, 0);
-    const guarded = test(r.start, r.k) || (tests.get(r.name) || []).some(j => j < r.k && within(r.k, S.owner[j], true));
+    const guarded = r.test || (tests.get(r.name) || []).some(j => j < r.k && within(r.k, S.owner[j], true));
     r.use = guarded ? "guarded" : deref(r.k) ? "deref" : "other";
     // const A = G.X; … A.f(): the read throws where the local is first dereferenced without a test.
     if (r.use === "other" && P(r.start - 1, "=") && I(r.start - 2) && (P(r.k + 1, ",") || P(r.k + 1, ";") || tok[r.k + 1]?.line > r.line)) {

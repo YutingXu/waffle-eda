@@ -79,7 +79,7 @@ The dereferences on `main` are counted per file and global in `tests/core/module
 shrink. A new one fails with its file and lines, the modules that load the file and the fix: declare the module in
 `app/lazy.js` if every use needs it, or await it on the rare path that does (each declared dependency is loaded with
 the whole module, so prefer the await for a large module needed rarely). When a fix removes dereferences,
-`node tests/core/module-closure.cjs --update` lowers the counts; it never raises one.
+`node tests/support/ratchet.cjs --update tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs` lowers the counts; it never raises one, and a new case still fails.
 
 ### Silent fallbacks
 
