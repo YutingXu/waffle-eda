@@ -60,10 +60,16 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const bytes = bytesOf(record);
     // A custom projection can derive references that have no corresponding on-disk property.
     const nativeDocument = isDoc(options.kind) && codec === globalThis.WaffleFormat2 && model === globalThis.WaffleFormat2Model;
-    let ownerLinks = true;
-    const file = model.parse(bytes, nativeDocument ? {...options, onDecoded(header, body) {
-      ownerLinks = ownerReferenceKey.test(header) || ownerReferenceKey.test(body);
-    }} : options);
+    let ownerLinks = true, file;
+    try {
+      file = model.parse(bytes, nativeDocument ? {...options, onDecoded(header, body) {
+        ownerLinks = ownerReferenceKey.test(header) || ownerReferenceKey.test(body);
+      }} : options);
+    } catch (error) {
+      // The member's path travels with the error, so whoever reports it names the file.
+      if (error && typeof error === "object" && !error.path) error.path = record.path;
+      throw error;
+    }
     // Retained syntax may escape a key that the canonical reference scan would see.
     const noOwnerLinks = !ownerLinks && !file.newer && !file.readOnly && !file.retainsSyntax;
     return {file, noOwnerLinks, path: record.path, sha256: record.sha256, length: bytes.length};
@@ -193,7 +199,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
       const doc = change.settings || {id: change.id, kind: change.kind};
-      if(change.tableCells?.length && change.tableBase!==base.sha256)throw Error(model.tableEditStale);
+      if(change.tableCells?.length && change.tableBase!==base.sha256)throw model.staleTable();
       return model.documentEdits(base.file, doc, {put,remove:change.remove,tableCells:change.tableCells,settings:!!change.settings,
         copperBases:change.copperBases,state});
     }
@@ -292,7 +298,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
             ...(isDoc(kind) ? {docKind: kind} : {}), name, path, order:old?.order || (tail = appendOrder(tail))});
         }
         let result = null, file, schematicEdits;
-        if(change.tableCells?.length && (!base || base.upgrade || renamed || kind!=="schematic"))throw Error(model.tableEditStale);
+        if(change.tableCells?.length && (!base || base.upgrade || renamed || kind!=="schematic"))throw model.staleTable();
         const put = !base && change.nativeCopy ? [] : (change.put || []).map(editItem);
         if (!base) file = change.nativeCopy ? parseNativeCopy({...change,bytes:change.nativeCopy}) : convertOwner(change,encoded,put);
         else {

@@ -680,7 +680,9 @@ globalThis.WaffleFormat2Model = (() => {
     return {rows:rows.filter(row => !sameNativeValue(base.get(row.id),row)),
       removed: [...earlier.keys()].filter(key => !claimed.has(key))};
   }
-  const tableEditStale="The saved table changed before the cell edit could be applied.";
+  // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
+  // does not load this model (the folder session retries with whole records).
+  const staleTable=()=>new F.FormatError("table-edit-stale","The saved table changed before the cell edit could be applied.");
   function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state} = {}) {
     if (doc && doc.id !== base.header.id || settingsBefore && settingsBefore.id !== base.header.id)
       fail("The edit belongs to a different document.");
@@ -707,7 +709,7 @@ globalThis.WaffleFormat2Model = (() => {
     const editedTables=new Set();
     for(const edit of tableCells){
       const change=!removed.has(edit.id) && !editedTables.has(edit.id) && tableFormat().editCell(base,edit);
-      if(!change)fail(tableEditStale);
+      if(!change)throw staleTable();
       editedTables.add(edit.id);
       if(change.put)rows.push(change.put);else removed.add(change.remove);
     }
@@ -716,7 +718,7 @@ globalThis.WaffleFormat2Model = (() => {
       updateCount(-1);
     }
     for (let item of put) {
-      if(editedTables.has(item.id))fail(tableEditStale);
+      if(editedTables.has(item.id))throw staleTable();
       const prior = base.get(item.id), table = tableItem(item), previousTable = prior?.kind === "notebookTable";
       const order = validOrder(item.order) ? item.order : prior ? prior.order : (tail = between(tail));
       if (table || previousTable) {
@@ -1504,6 +1506,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
     parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, tableEditStale, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

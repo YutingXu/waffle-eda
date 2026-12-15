@@ -12,12 +12,14 @@ globalThis.WaffleFolderProject = (() => {
   const unexpectedModelProof = "A saved body read returned an unexpected model proof.";
   const sha = /^[0-9a-f]{64}$/;
   const stamp = () => globalThis.performance?.now?.() ?? Date.now();
-  // The folder worker reports a cell edit made against an older saved table with the model's message.
-  // A session that has not needed the model yet loads it only to read that message.
-  async function staleTableEdit(error) {
-    if (!globalThis.WaffleFormat2Model) await globalThis.WaffleLazy.need("WaffleFormat2Closure");
-    return error?.message === globalThis.WaffleFormat2Model.tableEditStale;
-  }
+  // A cell edit made against a table that is no longer the saved one (the format-2 model's code).
+  const staleTableEdit = error => error?.code === "table-edit-stale";
+  // A read failure as the user sees it: the member file it is about first. The error carries that file's path
+  // from where it was thrown (a parse, a read); path is the member being read when it does not.
+  const located = (error, path) => {
+    const file = error?.path || path, message = error?.message || String(error);
+    return file && !message.startsWith(file) ? file + ": " + message : message;
+  };
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
   function workerIO(copperSource = "") {
@@ -48,7 +50,7 @@ globalThis.WaffleFolderProject = (() => {
       if (m.ok) {
         if (job.items.length) m.result.owner.items = job.items;
         job.resolve(m.result);
-      } else job.reject(Error(m.error));
+      } else job.reject(Object.assign(Error(m.error),m.code && {code:m.code},m.path && {path:m.path}));
     };
     return {
       run(op, value = {}, read, readBatch) {
@@ -167,7 +169,7 @@ globalThis.WaffleFolderProject = (() => {
           if (found.has(manifestPath)) manifestPinned = true;
           for (const path of requested) {
             if (!found.has(path)) {
-              if (!options.optional) throw Error(path + " is missing from the project folder.");
+              if (!options.optional) throw Object.assign(Error(path + " is missing from the project folder."), {path});
               continue;
             }
             const f = found.get(path);
@@ -290,14 +292,20 @@ globalThis.WaffleFolderProject = (() => {
       assetLoads.set(key, job);
       try { return await job; } finally { if (assetLoads.get(key) === job) assetLoads.delete(key); }
     }
+    // Installs the definitions that exist, then refuses with the ones that do not (not listed, or listed with
+    // no file): {code:"missing-definition", ids}.
     async function loadDefinitions(reader, ids, purpose, signal) {
-      const refs = [...new Set(ids)].filter(id => !owners.has(id)).map(id => {
+      const refs = [], missing = [];
+      for (const id of new Set(ids)) {
+        if (owners.has(id)) continue;
         const ref = member(id);
-        if (ref?.kind !== "library") throw Error("The project has no library member with ID " + id + ".");
-        return ref;
-      });
+        if (ref?.kind === "library") refs.push(ref); else missing.push(id);
+      }
       for (let offset = 0; offset < refs.length; offset += 16) {
-        const group = refs.slice(offset,offset+16), records = await reader.read(group.map(r => r.path),{purpose,signal});
+        const listed = refs.slice(offset,offset+16), files = await reader.read(listed.map(r => r.path),{purpose,signal,optional:true});
+        const group = [], records = [];
+        listed.forEach((ref,i) => { if (files[i]) { group.push(ref); records.push(files[i]); } else missing.push(ref.id); });
+        if (!group.length) continue;
         const results = await worker.run("owners",{records,refs:group});
         check(signal); check(readAbort.signal);
         const apply = () => {for (const result of results) if (!owners.has(result.id)) install(result,false,true);};
@@ -308,29 +316,48 @@ globalThis.WaffleFolderProject = (() => {
       // that saved dependency, before first paint, so the reader can verify
       // the derivation. The saved mirror remains usable without its source.
       const sourceId=globalThis.WafflePCBAppearance?.retainedMirrorSource;
-      if(purpose==="mirror-source" || !sourceId)return;
-      const needed=new Set(ids.map(id=>sourceId(owners.get(id))).filter(id=>id && !owners.has(id) && member(id)?.kind==="library"));
-      for(const id of needed){
-        try { await loadDefinitions(reader,[id],"mirror-source",signal); }
-        catch { check(signal); check(readAbort.signal); }
+      if(purpose!=="mirror-source" && sourceId){
+        const needed=new Set(ids.map(id=>sourceId(owners.get(id))).filter(id=>id && !owners.has(id) && member(id)?.kind==="library"));
+        for(const id of needed){
+          try { await loadDefinitions(reader,[id],"mirror-source",signal); }
+          catch { check(signal); check(readAbort.signal); }
+        }
       }
+      if (missing.length) throw Object.assign(Error(missing.map(id => member(id)?.kind === "library" ?
+        member(id).path + " is missing from the project folder" : "No library definition " + id + " is listed in the project").join("; ") + "."),
+        {code:"missing-definition", ids:missing});
+    }
+    // A member's definitions: those that exist are installed; a missing one is refused by the parts that use it.
+    async function loadMemberDefinitions(reader, value, signal) {
+      try { await loadDefinitions(reader, value.deps.definitions, "definition", signal); }
+      catch (error) {
+        if (error.code !== "missing-definition") throw error;
+        throw Object.assign(Error(missingParts(value, error.ids)), {code:error.code, path:value.path});
+      }
+    }
+    // A member's parts whose definitions are missing, by part: "R1, R2 use std-r".
+    function missingParts(value, ids) {
+      const users = new Map(ids.map(id => [id, []]));
+      for (const item of value.owner?.items || []) users.get(item.def)?.push(item.ref || item.id);
+      return [...users].map(([id, refs]) => (refs.length ? refs.join(", ") + (refs.length > 1 ? " use " : " uses ") : "") +
+        "library definition " + id + ", which is missing from the project folder").join("; ") + ".";
     }
     // Everything a member read from disk needs before it is installed: its library definitions, a
     // drawing's or panel's documents, its fonts and the host's preparation. The first open, a change
     // made outside Waffle and a conflict choice all go through here, so a placed part never paints,
     // checks or prints without its definition.
     async function prepareRead(reader, value, purpose, signal, seen) {
-      try { await loadDefinitions(reader, value.deps.definitions, "definition", signal); }
+      try { await loadMemberDefinitions(reader, value, signal); }
       catch (error) {
         check(signal);
         if (!tolerant.has(purpose)) throw error;
-        notify("diagnostic",{id:value.id,path:value.path,message:error.message});
+        notify("diagnostic",{id:value.id,path:error.path || value.path,message:located(error,value.path)});
       }
       if (value.kind === "drawing" || value.kind === "panel")
         for (const dependency of value.deps.documents) await hydrateWithin(reader, dependency, "view", signal, seen);
       for (const asset of value.deps.assets) if (/^font\//.test(asset.mediaType)) {
         try { await readAssetWith(reader,value.id,asset,signal,"font"); }
-        catch (e) { check(signal); notify("diagnostic", {id:value.id, path: "assets/" + asset.sha256, message: e.message}); }
+        catch (e) { check(signal); notify("diagnostic", {id:value.id, path: "assets/" + asset.sha256, message: located(e, "assets/" + asset.sha256)}); }
       }
       await o.prepareOwner?.(value.owner);
       check(signal); check(readAbort.signal);
@@ -340,8 +367,8 @@ globalThis.WaffleFolderProject = (() => {
       if (owners.has(id)) {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
-          if (member(id)?.missing) throw Error(member(id).path + " is missing from the project folder.");
-          await loadDefinitions(reader,loaded?.deps.definitions || [],"definition",signal);
+          if (member(id)?.missing) throw Object.assign(Error(member(id).path + " is missing from the project folder."), {path:member(id).path});
+          if (loaded) await loadMemberDefinitions(reader,loaded,signal);
         }
         return owners.get(id);
       }
@@ -406,10 +433,10 @@ globalThis.WaffleFolderProject = (() => {
             if (ref.kind === "library") {libraries.push(ref.id);continue;}
             check(signal);
             try {await hydrateWithin(reader,ref.id,purpose,signal);}
-            catch (error) {check(signal);failures.push(ref.path + ": " + error.message);}
+            catch (error) {check(signal);failures.push(located(error,ref.path));}
           }
           try {await loadDefinitions(reader,libraries,"definition",signal);}
-          catch (error) {check(signal);failures.push(error.message);}
+          catch (error) {check(signal);failures.push(located(error));}
         });
         if (failures.length) throw Error("The project is incomplete. " + failures.join("; "));
         notify("loaded",{kind:"project",purpose:"closure"});
@@ -523,7 +550,7 @@ globalThis.WaffleFolderProject = (() => {
         if (closed || paused()) return;
         const op = background = new AbortController();
         ensureDocument(next.id, {purpose: "idle", signal: op.signal}).catch(e => {
-          if (e.name !== "AbortError") { next.missing = true; notify("diagnostic", {id: next.id, path: next.path, message: e.message}); }
+          if (e.name !== "AbortError") { next.missing = true; notify("diagnostic", {id: next.id, path: e.path || next.path, message: located(e, next.path)}); }
         }).finally(() => { if (background === op) background = null; schedule(); });
       };
       idle = globalThis.WaffleIdle?.idle ? WaffleIdle.idle(run) : setTimeout(run, 32);
@@ -619,8 +646,8 @@ globalThis.WaffleFolderProject = (() => {
           dirty.delete(change.id);
         else dirty.set(change.id, next);
         if (restored && !pendingSave && baseline && docs.has(change.kind) && dirty.get(change.id)===next) {
-          worker.run("matchesSaved",{change:captureChange(next,true)}).catch(async error=>{
-            if(!await staleTableEdit(error))throw error;
+          worker.run("matchesSaved",{change:captureChange(next,true)}).catch(error=>{
+            if(!staleTableEdit(error))throw error;
             return worker.run("matchesSaved",{change:captureChange(next)});
           }).then(equal => {
             if (!equal || closed || pendingSave || dirty.get(change.id) !== next || saved.get(change.id) !== baseline) return;
@@ -1070,7 +1097,7 @@ globalThis.WaffleFolderProject = (() => {
         let pending;
         try { pending=await preparing; }
         catch(error){
-          if(!changes.some(change=>change.tableCells?.length) || !await staleTableEdit(error))throw error;
+          if(!changes.some(change=>change.tableCells?.length) || !staleTableEdit(error))throw error;
           slice=stamp();
           const fallback=worker.run("plan",{...message,changes:capture(false)});
           editorMs+=stamp()-slice;
@@ -1271,7 +1298,7 @@ globalThis.WaffleFolderProject = (() => {
         timing?.end(error?.name === "AbortError" ? "cancelled" : "failed");
         throw error;
       });
-      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{message:e.message}); });
+      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); });
       return work;
     }
     function watched(event) {

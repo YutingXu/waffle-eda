@@ -95,6 +95,37 @@ function mock({formatVersion="2.0"} = {}) {
 }
 globalThis.__testDone = (async () => {
   {
+    // A library member deleted outside Waffle (its file gone, still listed): the open loads every definition
+    // that exists and reports the missing one by the parts that use it and the member they are on.
+    const gone = mock(), other = {id:"other-library",kind:"library",path:"libraries/other.wlib"};
+    const root = codec.parse(gone.paths.get(gone.manifest));
+    gone.paths.set(gone.manifest,codec.serialize(codec.create(root.header,[...root.records(),other])));
+    gone.paths.set(other.path,codec.serialize(make({kind:"library",id:other.id,name:"Other part"},[])));
+    const board = codec.parse(gone.paths.get(gone.doc(1)));
+    gone.paths.set(gone.doc(1),codec.serialize(codec.edit(board,{put:[{kind:"part",id:"d1",ref:"D1",def:other.id,x:4,y:0}]})));
+    gone.paths.delete("libraries/part.wlib");
+    const p = await C.open(gone.open,{host:gone.host,workerFactory});
+    try {
+      assert.deepEqual(p.project.library.map(def => def.id),[other.id],"the definition that exists is loaded");
+      assert.equal(p.initialDiagnostic,"Board 1.wpcb: part-doc-1 uses library definition layout-library, which is missing from the project folder.");
+      await assert.rejects(p.requireClosure({purpose:"compare"}),/Board 1\.wpcb: part-doc-1 uses library definition layout-library/);
+    } finally { await p.close(); }
+  }
+  {
+    // A truncated library file: the diagnostic and a refused closure name the library file, not the sheet.
+    const cut = mock(), bytes = cut.paths.get("libraries/part.wlib");
+    cut.paths.set("libraries/part.wlib",bytes.subarray(0,bytes.length-1));
+    const p = await C.open(cut.open,{host:cut.host,workerFactory});
+    try {
+      assert.match(p.initialDiagnostic,/^libraries\/part\.wlib: A native file needs [^:;]*final LF\.$/);
+      await assert.rejects(p.requireClosure({purpose:"compare"}),error => {
+        assert.match(error.message,/; libraries\/part\.wlib: A native file needs [^:;]*final LF\./);
+        assert.doesNotMatch(error.message,/wpcb: A native file/);
+        return true;
+      });
+    } finally { await p.close(); }
+  }
+  {
     // Two reads of the same unopened document (a closure and a navigation) overlap: the first install stays,
     // so an edit made to it is never replaced by the second read's copy.
     const twice = mock(), p = await C.open(twice.open,{host:twice.host,workerFactory});
