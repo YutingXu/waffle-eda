@@ -178,7 +178,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const net = q.net || "";
     if (!q.from || !q.to) return {ok: false, reason: "No connection to complete.", alternatives: [], ms: 0};
     const span = dist(q.from, q.to);
-    const deadline = t0 + (finite(q.budgetMs) ? q.budgetMs : 120);
+    const deadline = C.clock() + (finite(q.budgetMs) ? q.budgetMs : 120);
     const layers = q.layers?.length ? q.layers.filter(l => rules.allowsLayer?.(net, l, q.from) !== false) :
       routingLayers(board, defs, rules, net, q.from);
     if (!layers.length) return {ok: false, reason: "No routing layers for this net.", alternatives: [], ms: now() - t0};
@@ -349,7 +349,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
           continue;
         }
         const ctx = G.ctxs[leg.l];
-        ctx.deadline = Math.min(deadline, now() + 12);
+        ctx.until = Math.min(deadline, C.clock() + 12);
         // The audit sees the geometry exactly as it will be stored (rounded to 1 nm).
         // Terminals are given (pad centres, a live route's anchor) and stay exact; interior points round.
         const first = leg === firstMain, last = leg === lastMain;
@@ -377,12 +377,12 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     // 1. Best: the weighted cost model with the learned bias.
     tries.push({kind: "best", label: "Suggested", w: weights});
     const run = (t) => {
-      if (now() > deadline && alts.length) return null;
+      if (C.clock() > deadline && alts.length) return null;
       const P = baseParams(t.w, t.extra || {});
       if (t.singleLayer != null) { P.viaOK = null; }
       const st = t.singleLayer != null ? {cell: sCell, layers: [t.singleLayer]} : startCell;
       const gl = t.singleLayer != null ? {cell: gCell, layers: [t.singleLayer]} : goals;
-      const res = C.gridSearch(G, P, st, gl, Math.max(deadline, now() + 20), scratch);
+      const res = C.gridSearch(G, P, st, gl, scratch);
       if (!res.states) { notes.push(t.label + ": no path on the grid"); return null; }
       const alt = finish(res, t.kind, t.label);
       if (!alt) notes.push(t.label + ": failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
@@ -397,7 +397,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       try { o.onFirst({ok: true, partial: true, alternatives: [best], ms: tFirst, stats: {gridMs: +tGrid.toFixed(2), firstMs: +tFirst.toFixed(2), cells: G.N * G.L, pitch: +pitch.toFixed(4), layers}}); } catch { /* caller */ }
     }
     if (q.pair) {
-      const pr = pairSuggest(W, rules, G, q, layers, widths, corner, startLs, goalLs, deadline, C);
+      const pr = pairSuggest(W, rules, G, q, layers, widths, corner, startLs, goalLs, C);
       if (pr.alt) alts.push(describe(pr.alt)); else notes.push(pr.reason);
     }
     if (!q.pair && q.alternatives !== false) {
@@ -411,7 +411,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
         if (avoid.size && avoid.size < layers.length) more.push({kind: "layer", label: "Other layer", w: {...weights, via: weights.via * 0.7}, extra: {avoid}});
       }
       for (const t of more) {
-        if (now() > deadline) break;
+        if (C.clock() > deadline) break;
         const a = run(t);
         if (a) alts.push(a);
       }
@@ -423,7 +423,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     }
     // Push-and-shove proposal on the start layer when the best is a long detour or missing.
     const direct = span;
-    if (!q.pair && q.shove !== false && startLs.some(l => goalLs.includes(l)) && (!alts.length || alts[0].length > 1.35 * direct + 1) && now() < deadline + 40) {
+    if (!q.pair && q.shove !== false && startLs.some(l => goalLs.includes(l)) && (!alts.length || alts[0].length > 1.35 * direct + 1) && C.clock() < deadline + 40) {
       const a = shoveSuggest(board, defs, W, q, layers[startLs.find(l => goalLs.includes(l))], widths[startLs.find(l => goalLs.includes(l))], corner, rules, o);
       if (a) alts.push(describe(a));
     }
@@ -439,7 +439,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
           const legI = a.legs.reduce((bi, l, i) => !l.bridge && layers.indexOf(l.layer) >= 0 && (bi < 0 || pathLength(l.points) > pathLength(a.legs[bi].points)) ? i : bi, -1);
           if (legI >= 0) {
             const leg = a.legs[legI], ctx = G.ctxs[layers.indexOf(leg.layer)];
-            ctx.deadline = now() + 10;
+            ctx.until = C.clock() + 10;
             const t = tune(ctx, W, G, leg.points, min - total + Math.min(0.3, (max - min) / 2), leg.width / 2, ortho);
             if (t) { leg.points = t; describe(a); a.tuned = true; total = a.length + off; }
           }
@@ -516,7 +516,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
 
   // Differential pairs: route the pair's centreline (pair width + gap) on one layer, offset it to
   // the two tracks, join the pads, then audit each track exactly (the partner is its own net).
-  function pairSuggest(W, rules, G, q, layers, widths, corner, startLs, goalLs, deadline, C) {
+  function pairSuggest(W, rules, G, q, layers, widths, corner, startLs, goalLs, C) {
     const p = q.pair, common = startLs.filter(l => goalLs.includes(l));
     if (!common.length) return {reason: "This pair changes layer; use the pair router (U I)."};
     const l = common[0], mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -526,7 +526,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     G.blocked[l * G.N + sc] = 0; G.blocked[l * G.N + gc] = 0;
     const P = {layerMul: new Float64Array(G.L).fill(1), dirPref: new Int8Array(G.L), dir: 0, near: 0, turn: [0, WEIGHTS.turn45, WEIGHTS.turn90 * 2, Infinity, Infinity],
       ortho: false, epsilon: WEIGHTS.epsilon, viaOK: null, viaCost: () => Infinity};
-    const res = C.gridSearch(G, P, {cell: sc, layers: [l]}, {cell: gc, layers: [l]}, deadline + 20, scratch);
+    const res = C.gridSearch(G, P, {cell: sc, layers: [l]}, {cell: gc, layers: [l]}, scratch);
     if (!res.states) return {reason: "No room for the coupled pair on " + layers[l] + "."};
     let centre = res.states.map(st => { const cell = st % G.N; return [G.x0 + (cell % G.nx) * G.pitch, G.y0 + Math.floor(cell / G.nx) * G.pitch]; });
     centre[0] = s; centre[centre.length - 1] = e;

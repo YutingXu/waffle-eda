@@ -156,7 +156,7 @@ function compare(label, inc, full) {
   if (process.env.DBG) console.log(label.split("\n")[0], "inc.complete", inc.complete, "full.complete", full.complete, "inc.pours", inc.pours?.length, "full.pours", full.pours?.length, "ref", ref.length, "viol", a.length);
   if (pb.join("\n") !== ref.join("\n")) throw Error(label + ": fresh pour findings differ from main-thread verify " + JSON.stringify(diff(pb, ref)));
 }
-(async () => {
+require("../../support/async-suite.cjs")(async () => {
   try {
     {const first = await run(persistent); const fresh0 = WaffleLivePourClient.create(port); let f0; try {f0 = await run(fresh0);} finally {fresh0.close();} compare("initial", first, f0);
      if (process.env.DBG) console.log("initial", first.mode, list(first.violations).length);}
@@ -278,4 +278,4 @@ function compare(label, inc, full) {
     persistent.close();
     for (const w of workers) w.terminate();
   }
-})();
+});

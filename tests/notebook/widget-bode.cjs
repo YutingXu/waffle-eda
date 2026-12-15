@@ -18,4 +18,4 @@ const run=async()=>{
   assert.equal(solves,2);assert(next.plot.points[1][1]<-6);const old=await R.prepare(p,d,item,ctx);assert.equal(old.plot,undefined);
   real.shutdown();console.log("widget-bode: actual SPICE worker produced the RC magnitude and phase, concurrent widgets shared one run, a design edit recomputed it");
 };
-globalThis.__testDone=run().catch(e=>{console.error(e.stack || e);globalThis.WaffleExtensions?.shutdown();if(globalThis.process)process.exitCode=1;throw e;});
+require("../support/async-suite.cjs")(()=>run().catch(e=>{globalThis.WaffleExtensions?.shutdown();throw e;}));

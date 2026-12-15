@@ -86,4 +86,4 @@ async function main() {
   available.length = 0; assert.deepEqual(rows(),[]); assert.equal(one("calculation",context()),undefined);
   console.log("PASS notebook palette source/permission gates, cold discovery, frozen placement, stale cancellation and calculation composer");
 }
-main().catch(error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(main);

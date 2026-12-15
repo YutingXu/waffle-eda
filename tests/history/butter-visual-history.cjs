@@ -172,4 +172,4 @@ async function crossDocumentPaste() {
   WaffleClipHistory.clear(true);
   console.log("PASS session dependencies and reused journal offsets, explicit clipboard destination permissions and original-byte staging");
 }
-globalThis.__testDone=crossDocumentPaste().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(crossDocumentPaste);

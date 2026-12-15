@@ -27,7 +27,7 @@ globalThis.WafflePrint = {
   }
 };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const host = WaffleAPI.headless(project, {extension: {id: "test.slides", permissions: {"read:project": true}}});
   const {api} = host;
 
@@ -94,4 +94,4 @@ globalThis.WafflePrint = {
   assert.throws(() => denied.api.slides.render(frameSlide.id), /read:project/);
 
   console.log("PASS pptx-slides-api: slides.list order, notes and links; slides.render options allow-list, compact PNG, no dead links");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

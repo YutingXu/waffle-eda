@@ -286,7 +286,7 @@ globalThis.WaffleLazy = (() => {
     WaffleComponentMatch: {scripts: ["packages/library/component-match.js"], deps: ["WaffleWorkerPool"]},
     WaffleECO: {scripts: ["packages/eco-netlist/eco.js"], css: ["packages/eco-netlist/eco.css"], deps: ["WaffleNetIntent", "WaffleMultichannel", "WaffleComponentMatch"]},
     WaffleSyncStatus: {scripts: ["shell/navigation/sync-status.js"], css: ["shell/navigation/sync.css"]},
-    WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], css: ["packages/pcb-placement/support-placement.css"], deps: ["WaffleNetIntent"]},
+    WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], css: ["packages/pcb-placement/support-placement.css"], deps: ["WaffleNetIntent", "WafflePCBDraw"]},
     WaffleArrange: {scripts: ["packages/pcb-placement/arrange.js"], deps: ["WaffleGeometry"]},
     WaffleAnnotate: {scripts: ["packages/annotate/annotate.js"], css: ["packages/annotate/annotate.css"], deps: ["WaffleECO"]},
     WaffleAutorouter: {scripts: ["packages/pcb-autorouter/autorouter.js", "packages/pcb-autorouter/fanout.js"], css: ["packages/pcb-autorouter/autorouter.css"], deps: ["WaffleRules", "WaffleConnectivity"]},

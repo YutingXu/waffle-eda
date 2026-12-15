@@ -94,7 +94,7 @@ function mock({formatVersion="2.0"} = {}) {
     // holdRead(path): reads of path wait until the returned release() is called.
     holdRead(path) { let release; readGate = {path,done:new Promise(resolve => release = resolve)}; return () => { readGate = null; release(); }; }};
 }
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   {
     // A library member deleted outside Waffle (its file gone, still listed): the open loads every definition
     // that exists and reports the missing one by the parts that use it and the member they are on.
@@ -445,4 +445,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(WaffleDiagnostics.performanceSnapshot(),stopped,"a Save after recording stops adds no diagnostic sample");
   } finally { await temporary.close(); recording.stop(); }
   console.log("PASS visible-only folder open, six boards, coherent leases, document scope, Undo, concurrent Save, atomic asset and Save All");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

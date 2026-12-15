@@ -207,4 +207,4 @@ async function main() {
   assert.deepEqual(opaque.doc.pcbDrawing.wafflePourUnverified,oldFallback);
   console.log("old optional drawing metadata survives ordinary saves, actual failure and recovery");
 }
-main().catch(error => {console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

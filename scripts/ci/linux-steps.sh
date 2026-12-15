@@ -96,6 +96,7 @@ case $step in
     fi
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
+    run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check

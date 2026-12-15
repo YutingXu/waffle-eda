@@ -126,9 +126,9 @@ function checkParameterBinding() {
   assert.deepEqual(selected(),["thin"],"the renamed .20 mm parameter retains the .12 mm track by stable ID");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   await checkHistoricalRoots();
   await checkAuthoredRecord();
   checkParameterBinding();
   console.log("Apricot native rule scope freeze passed across 100 rules, 108 scope sides, six physical closures and a one-line edit.");
-})().catch(error => {console.error(error);process.exitCode=1;});
+});

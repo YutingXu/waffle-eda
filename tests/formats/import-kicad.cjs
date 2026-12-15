@@ -1009,7 +1009,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
     delete g.WaffleImport; new Function(clientSrc)();
     const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];
-    g.__testDone = (async () => {
+    require("../support/async-suite.cjs")(async () => {
       try {
         await assert.rejects(Imp.readSet(f1), /out of memory/); assert.equal(fallbackCalls, 0, "no editor-thread retry");
         behaviour = "hang";
@@ -1021,7 +1021,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
         await assert.rejects(pending, /cancelled/);
         console.log("PASS worker client: no UI-thread retry, watchdog, cancel, restart and progress");
       } finally { I.readSet = realReadSet; Object.assign(g, saved); }
-    })();
+    });
     status.push(9);
   }
   console.log("PASS KiCad import regressions for cases " + [...new Set(status)].sort((a, b) => a - b).join(", ") + " (2 is in tests/automation/mcp.py)");

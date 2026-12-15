@@ -9,7 +9,7 @@ const fs = require("node:fs"), path = require("node:path"), os = require("node:o
 const hash = b => createHash("sha256").update(b).digest("hex");
 const td = new TextDecoder(), te = new TextEncoder();
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js"]});
   await WaffleLazy.need(["WaffleFormat2Closure","WaffleAI"]);
   const C = WaffleFormat2, M = WaffleFormat2Model, H = WaffleNavHost;
@@ -615,4 +615,4 @@ print(json.dumps(str(installed)))
   } finally {fs.rmSync(scratch,{recursive:true,force:true});}
   console.log("PASS folder editor Open, 1,000 dormant documents, invalid manifest isolation, Save, Undo, reload, additive 2.1 and explicit first Save of an imported design");
   void window;
-})().then(()=>process.exit(0),e=>{console.error(e);process.exit(1);});
+}, {exit: true});

@@ -1830,8 +1830,7 @@ async function frameCounterBurst() {
   assert.equal(driverReads, legacyReads, "taking GPU work snapshots never queries the driver");
   console.log("GPU burst counts survive legacy timing resets without driver reads");
 }
-const done = globalThis.__testDone = frameCounterBurst();
-done.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(frameCounterBurst);
 
 {
   // A cold board owner need not decode unrelated copper to report the

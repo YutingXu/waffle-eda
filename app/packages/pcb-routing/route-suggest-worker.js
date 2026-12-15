@@ -10,7 +10,7 @@
 // The board's fields beside its items come only when the board's revision changed (board: null
 // otherwise), and each definition once per revision (defs lists only those not sent yet); both are
 // kept on arrival, since a waiting message can be dropped.
-// In:  {type:"suggest", id, board, items, defs:[...], defIds, query, options}   Out: {type:"result", id, result, partial?} | {type:"error", id, message}
+// In:  {type:"suggest", id, board, items, defs:[...], defIds, query, options}   Out: {type:"result", id, result, partial?, capped?} | {type:"error", id, message}
 globalThis.WaffleRouteSuggestWorker = (() => {
   let loaded = false;
   function load() {
@@ -30,9 +30,10 @@ globalThis.WaffleRouteSuggestWorker = (() => {
     try {
       load();
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
-      const E = globalThis.WaffleRouteSuggestEngine, q = msg.query;
-      const result = E.suggest({...board, items: msg.items}, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})});
-      self.postMessage({type: "result", id: msg.id, result});
+      const E = globalThis.WaffleRouteSuggestEngine, q = msg.query, C = globalThis.WaffleRouter.core;
+      // A live query: under the router's real-time backstop, which marks a result it stopped timeout:true.
+      const result = C.realtime(() => E.suggest({...board, items: msg.items}, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})}));
+      self.postMessage({type: "result", id: msg.id, result, capped: !!result?.timeout});
       busy = false; run();
     } catch (e) {
       self.postMessage({type: "error", id: msg.id, message: String(e?.message || e)});

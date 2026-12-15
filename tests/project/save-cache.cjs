@@ -292,9 +292,8 @@ async function autosave() {
   }
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   await folderSaves();
   await autosave();
   console.log("save-cache: byte-identical serialisation, patches, chunks, scoped native save and chunked private drafts OK");
-})();
-globalThis.__testDone.catch(e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });
+});

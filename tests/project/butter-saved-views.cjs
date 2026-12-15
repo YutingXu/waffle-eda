@@ -145,4 +145,4 @@ async function main() {
   console.log("PASS saved-view typed records, identity, native filter/layers/camera, guarded writes and state sequence");
 }
 
-main().catch(error => {console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

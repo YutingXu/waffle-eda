@@ -183,7 +183,8 @@ const start=[0,0],finish=[12,0],tap=[4,0];
     assert.equal(W.splitForPart(d,rDefs,r,{force:true}).changed,false,"real corner segment-on-vertex crossing still blocks splitForPart");
   }
 
-  // pruneJunctions cleans orphaned auto-placed junctions on touched paths while keeping manual, imported, off-path, terminal-anchored, and 3+ ray auto dots.
+  // Finishing an edit prunes the auto junctions on touched paths that the rule no longer holds for, and keeps
+  // manual, imported and off-path dots and the auto dots the rule still holds for (3+ directions).
   {
     const bus2=wire("b2",[0,0],[10,0]),leg=wire("l2",[6,0],[6,4]),legKeep=wire("l3",[4,0],[4,4]);
     const jImported={id:"ji",kind:"junction",x:8,y:0,schSource:{record:9}};
@@ -196,15 +197,17 @@ const start=[0,0],finish=[12,0],tap=[4,0];
     assert.equal(manualPlan.changed,true);
     const [jManual]=manualPlan.apply();
     // Move leg away from [6,0], orphaning jOrphan while keeping jAutoKeep (still 3 rays at [4,0]), jManual, jImported, and jOffPath.
+    const before=W.wireSnapshot(d,rDefs,[leg]);
     leg.points=[[9,0],[9,4]];
     const oldPref=globalThis.WafflePref;
     globalThis.WafflePref={get:(k,fb)=>k==="schematic.autoJunctions"?false:fb};
     try {
-      assert.deepEqual(W.pruneJunctions(d,rDefs,[leg],[[[0,0],[10,0]],[[6,0],[6,4]]]),[],"pruneJunctions respects schematic.autoJunctions === false");
+      assert.deepEqual(W.finish(d,rDefs,[leg],{beforePolys:before}),[],"finish places and prunes nothing with schematic.autoJunctions off");
     } finally { globalThis.WafflePref=oldPref; }
-    const pruned=W.pruneJunctions(d,rDefs,[leg],[[[0,0],[10,0]],[[6,0],[6,4]]],{force:true,query:b=>d.items.filter(i=>i.kind==="junction"?i.x>=b[0]&&i.x<=b[2]&&i.y>=b[1]&&i.y<=b[3]:true),extraItems:[leg]});
-    assert.deepEqual(pruned.map(j=>j.id),[jOrphan.id],"only orphaned auto-placed <3-ray junctions on touched paths are pruned");
-    assert.deepEqual(d.items.filter(i=>i.kind==="junction").map(j=>j.id),["ji","joff",jAutoKeep.id,jManual.id],"manual, imported, off-path, and 3-ray auto junctions survive");
+    const out=W.finish(d,rDefs,[leg],{beforePolys:before,query:b=>d.items.filter(i=>i.kind==="junction"?i.x>=b[0]&&i.x<=b[2]&&i.y>=b[1]&&i.y<=b[3]:true)});
+    const jNew=d.items.find(i=>i.kind==="junction"&&i.x===9);
+    assert.deepEqual(out.map(j=>j.id),[jNew?.id,jOrphan.id],"the moved leg's new T gets a dot; only the orphaned auto dot on its old path goes");
+    assert.deepEqual(d.items.filter(i=>i.kind==="junction").map(j=>j.id),["ji","joff",jAutoKeep.id,jManual.id,jNew.id],"manual, imported, off-path, and 3-ray auto junctions survive");
   }
 }
 const flag=process.argv.indexOf("--fixtures");

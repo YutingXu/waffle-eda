@@ -420,4 +420,4 @@ async function run(){
   console.log("PASS virtual navigator: 20,000 components, "+initial.length+" initial mounted rows; initial DOM model "+firstPaint.toFixed(2)+" ms; 5,000 selection updates "+selectionTime.toFixed(2)+" ms; preserved node identity, keyboard navigation and per-document scroll.");
   await panelEdits(parseHTML);
 }
-globalThis.__testDone=run().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

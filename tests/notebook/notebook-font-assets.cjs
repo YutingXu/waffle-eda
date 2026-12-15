@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto");
 for(const m of ["packages/notebook-authoring/notebook-fonts/faces","pdf-fonts","notebook-fonts"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const bytes=Buffer.from(WaffleNotebookFontData.serif.bytes,"base64"),sha256=crypto.createHash("sha256").update(bytes).digest("hex");
   const assetRef={sha256,mediaType:"font/ttf",byteLength:bytes.length},font={source:"asset",assetRef,license:"OFL-1.1"};
   let requests=0;const read=async args=>{requests++;assert.deepEqual(args,{ownerId:"note",assetRef,purpose:"font"});return {assetRef,bytes};};
@@ -25,4 +25,4 @@ for(const m of ["packages/notebook-authoring/notebook-fonts/faces","pdf-fonts","
   await WaffleNotebookFonts.prepareAssets(project,["A"],scoped);assert.equal(sheetReads,1);
   assert.equal(WaffleNotebookFonts.fontFor(two),"sans");
   console.log("PASS licensed font demand, owner-bound requests, digest, media/length checks, exact metrics, and cache reuse");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});
