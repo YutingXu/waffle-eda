@@ -26,7 +26,14 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
     assert.ok(back && nearP(back.c, arc.c, 1e-5 * arc.r) && near(back.r, arc.r, 1e-6 * arc.r) && back.ccw === arc.ccw, "the three-point arc is the same arc " + JSON.stringify([arc, back]));
     const flat = g.arcByAngle([a[0], -a[1]], [b[0], -b[1]], angle);
     assert.ok(flat.every(p => near(Math.hypot(p[0] - arc.c[0], -p[1] - arc.c[1]), arc.r, 1e-5)), "the Y-up polyline lies on it");
+    // and spans it evenly from end to end: every chord is the same length.
+    const chords = flat.slice(1).map((p, k) => Math.hypot(p[0] - flat[k][0], p[1] - flat[k][1]));
+    assert.ok(chords.every(c => near(c, chords[0], 1e-5)), "evenly spaced from its start " + angle);
   }
+  // Nearly straight input gives no arc: a radius or centre beyond 1e8 mm is a straight edge.
+  assert.equal(g.arcFrom3([0, 0], [1, 1e-9], [2, 0]), null, "three nearly collinear points");
+  assert.equal(g.chordCircle([0, 0], [1, 0], 1e-8), null, "a chord turning 1e-8 degrees");
+  assert.equal(g.arcFromChord([0, 0], [1, 0], 1e-8), null);
   assert.equal(g.arcFromChord([0, 0], [1, 0], 0), null);
   assert.equal(g.arcFromChord([0, 0], [0, 0], 90), null);
   for (const turn of [360, -360, 800]) assert.equal(g.arcFromChord([0, 0], [1, 0], turn), null, "no arc turns a full circle or more");
