@@ -686,7 +686,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       } else {
         // Direct document geometry builder fallback (works standalone without ResolvedGeometry).
         const VS = globalThis.WaffleViaStack;
-        const PCB = globalThis.WafflePCBAppearance;
+        const PCB = globalThis.WafflePCBAppearance, LAND = globalThis.WaffleResolvedLand; // pcb-appearance.js defines both
         const keys = elevations.ordered.map(e => e.key);
         const layerPours = (doc?.pcbDrawing?.pours || []).filter(p => p.layer === entry.key);
         const inViaSpan = via => {
@@ -766,7 +766,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
           } else if (item.kind === "pad" && opts.includePads !== false) {
             const onLayer = item.layer === entry.key || (item.layer === "Multi" && item.drill > 0);
             if (onLayer) {
-              const eff = PCB?.effectivePad ? PCB.effectivePad(item, entry.key, keys) : item;
+              const eff = LAND?.effective ? LAND.effective(item, entry.key, keys) : item;
               const outer = padUpRing(item.x, -item.y, eff, eff.angle || 0);
               const hole = item.drill > 0 ? (() => {
                 const core = padDrillCore2D(item, null, [item.x, item.y]);
@@ -785,7 +785,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               const layer = padEffectiveLayer(pad, item);
               if (layer !== entry.key && !(layer === "Multi" && pad.drill > 0 && padIsPlated(pad, item))) continue;
               const at = padCenter2D(pad, item);
-              const eff = PCB?.effectivePad ? PCB.effectivePad(pad, entry.key, keys) : pad;
+              const eff = LAND?.effective ? LAND.effective(pad, entry.key, keys) : pad;
               const ang = padTurnDeg(eff, item);
               const outer = padUpRing(at[0], -at[1], eff, ang);
               const hole = pad.drill > 0 ? (() => {
