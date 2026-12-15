@@ -296,6 +296,8 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
       const row = object => out.rows.find(r => ["part", "sheetsymbol"].includes(r.kind) && r.source?.object?.split("/").pop() === object);
       if (project === H.project) assert.match(row("S1")?.reason || "", {kicad: /without its entries.*child sheet is still compiled/, altium: /^$/}[id] || /as drawing/, label + " reports S1");
       if (project !== H.project && id !== "altium") assert.match(row("u1b")?.reason || "", /without pins or connections/, label + " reports the masked unit");
+      // U1 has a live unit on the other sheet, so it is on the BOM and board.
+      if (project === split && id !== "altium") assert.doesNotMatch(row("u1b")?.reason || "", /BOM/, label + ": U1 is still on the BOM");
       if (project === gone && id !== "altium") for (const unit of ["u1a", "u1b"])
         assert.match(row(unit)?.reason || "", id === "kicad" ? /KiCad leaves it off the BOM, board and simulation/ : /stays on the BOM/, label + ": what is true of " + unit);
       if (project === gone && id === "kicad") for (const f of out.files.filter(f => /\.kicad_sch$/.test(f.name)))

@@ -20,7 +20,7 @@ function maskedSheet() {
     return A().pins(i, res, "schematic").map(q => q.at);
   };
   const r1 = place("R1", 0), r2 = place("R2", 20), r4 = place("R4", 0, 30), r3 = place("R3", 60, 0, {link: "link-R3"});
-  project.documents.find(d => d.kind === "pcb").items.push({id: "b-R3", kind: "part", def: res.id, ref: "R3", value: "1k", link: "link-R3", x: 10, y: 10, angle: 0, pinNets: {}});
+  project.documents.find(d => d.kind === "pcb").items.push({id: "b-R3", kind: "part", def: res.id, ref: "R3", value: "1k", link: "link-R3", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
   // q: where the wire from R2.2 ends, just past R3.1; the stub runs from q.
   const b = r3[0], q = [b[0] + 2.54, b[1]], stub = [q[0], q[1] + 10];
   const mask = {id: "m", kind: "compilemask", x: b[0] - 8, y: b[1] - 15, w: r3[1][0] - b[0] + 16, h: 32, text: "Not fitted"};
@@ -95,7 +95,7 @@ function maskedUnits({split = false, shared = false, all = false} = {}) {
     project.documents.push(other);
     for (const id of ["u1b", "r2", "wb", "m"]) other.items.push(...doc.items.splice(doc.items.findIndex(i => i.id === id), 1));
   }
-  project.documents.find(d => d.kind === "pcb").items.push({id: "b-U1", kind: "part", def: dual.id, ref: "U1", value: "v", link: "link-U1", x: 10, y: 10, angle: 0, pinNets: {}});
+  project.documents.find(d => d.kind === "pcb").items.push({id: "b-U1", kind: "part", def: dual.id, ref: "U1", value: "v", link: "link-U1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
   return {project, doc, defs, dual};
 }
 
