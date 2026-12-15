@@ -179,7 +179,7 @@ globalThis.WaffleBars = (() => {
     const c = command(id);
     return !!c && (!c.whenTest || ever(c.whenTest, k));
   }
-  const groundNet = net => (G.WaffleSchPlace?.powerStyleFor?.(net) ?? (/^(GND|VSS|0V|AGND|DGND|PGND|EARTH)/i.test(net) ? "gnd" : "bar")) !== "bar";
+  const groundNet = net => (G.WaffleSchObjects.powerStyleFor(net) || "bar") !== "bar";
   // The name of an id in a flyout or a list: a built-in group's wording, the menu's, the command's.
   function name(id, k) {
     if (id.startsWith("power:")) return id.slice(6);

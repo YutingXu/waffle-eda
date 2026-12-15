@@ -404,6 +404,7 @@ globalThis.WaffleFabPresets = (() => {
     if (op === "fab_presets_list") {
       const rows = list().filter(p => !a.vendor || p.vendor === a.vendor).filter(p => !a.layers || p.layers === a.layers);
       const doc = env.project ? (env.project().documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id)) : null;
+      if (env.project && a.document_id && !doc) fail("No board layout " + a.document_id + ". list_documents lists the documents with their IDs and kinds.");
       const up = doc ? update(env.project(), doc) : null;
       return {presets: rows.map(p => presetRow(p, a.detail === true || a.id === p.id)).filter(r => !a.id || r.id === a.id), board_preset: doc?.fabPreset || null,
         update_available: !!up?.outdated, notice: [...data.values()][0]?.notice || ""};

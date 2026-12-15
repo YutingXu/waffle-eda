@@ -348,6 +348,7 @@ globalThis.WaffleSupportPlace = (() => {
         }
       }
     }
+    M.keepouts = keepoutsOf(board);
     const moves = [], order = {crystal: 0, load: 1, decoupling: 2, bulk: 3, termination: 4, pullup: 5, pulldown: 5, connector: 6};
     // Per pin: smaller capacitors first, so the smallest value sits closest.
     roles.sort((a, b) => order[a.kind] - order[b.kind] || natural(a.target?.ref || "", b.target?.ref || "") || natural(a.target?.pin || "", b.target?.pin || "") ||
@@ -355,7 +356,7 @@ globalThis.WaffleSupportPlace = (() => {
     const placed = new Map();
     for (const r of roles) {
       const part = M.byId.get(r.id);
-      const m = r.kind === "connector" ? edgeMove(part, outline, obstacles, P) : place(M, part, r, obstacles, P, placed, outline);
+      const m = r.kind === "connector" ? edgeMove(M, part, outline, obstacles, P) : place(M, part, r, obstacles, P, placed, outline);
       if (!m) { skipped.push({id: r.id, ref: r.ref, reason: "no room"}); continue; }
       m.kind = r.kind; m.role = r; m.text = explain(r);
       m.far = m.distance != null && m.distance > P.maxDistance + 1e-6;
@@ -437,13 +438,36 @@ globalThis.WaffleSupportPlace = (() => {
       if (side === t.side && hits(box, tb, gap - 1e-6)) continue;
       if (obs.some(o => hits(box, o, gap))) continue;
       if (inOutline && !boxInside(outline, box)) continue;
+      if (keptOut(M, part, side, box)) continue;
       const it = part.item, angle = side === part.side ? c.angle : c.angle;
-      const via = r.kind === "decoupling" || r.kind === "bulk" ? viaFor(part, pads, nearPad, c, side === t.side ? dir : [-dir[0], -dir[1]], r.ground) : null;
+      let via = r.kind === "decoupling" || r.kind === "bulk" ? viaFor(part, pads, nearPad, c, side === t.side ? dir : [-dir[0], -dir[1]], r.ground) : null;
+      if (via && viaKeptOut(M, via)) via = null;
       return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to: {x: c.x, y: c.y, angle, layer: side},
         target: r.target, anchor: anchor.map(r4), near: c.near.map(r4), distance: r4(Math.hypot(c.near[0] - anchor[0], c.near[1] - anchor[1])), box: box.map(r4), via};
     }
     return null;
   }
+  // Keep-outs (WafflePCBDraw): one holds a part off when it restricts a kind the part's footprint holds on
+  // the keep-out's layers (partKeepoutKinds, the DRC's enumeration), and a suggested via when it restricts vias.
+  function keepoutsOf(board) {
+    const D = globalThis.WafflePCBDraw;
+    if (!D?.partKeepoutKinds) return [];
+    return board.items.filter(i => D.isKeepout(i) && Array.isArray(i.points) && i.points.length).map(i => {
+      const w = (+i.width || 0) / 2, b = A().bounds(i.points);
+      return {ko: i, box: [b[0] - w, b[1] - w, b[2] + w, b[3] + w], layers: D.keepoutLayers(i), kinds: new Map()};
+    });
+  }
+  function keptOut(M, part, side, box) {
+    for (const k of M.keepouts) {
+      if (!hits(box, k.box)) continue;
+      const key = part.id + "|" + side;
+      if (!k.kinds.has(key)) k.kinds.set(key, globalThis.WafflePCBDraw.partKeepoutKinds(side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, k.layers));
+      for (const kind of k.kinds.get(key)) if (A().keepoutBlocks(k.ko, kind)) return true;
+    }
+    return false;
+  }
+  const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.ko, "via") &&
+    hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box));
   // A suggested ground via just beyond the ground pad, along the outward direction.
   function viaFor(part, pads, nearPad, c, dir, ground) {
     const g = pads.find(p => p !== nearPad && p.net === ground);
@@ -451,14 +475,14 @@ globalThis.WaffleSupportPlace = (() => {
     const q = A().rotate(g.local, c.angle), reach = Math.max(g.w, g.h) / 2 + 0.55;
     return {at: [snap(c.x + q[0] + dir[0] * reach), snap(c.y + q[1] + dir[1] * reach)], net: ground, diameter: 0.6, drill: 0.3};
   }
-  function edgeMove(part, outline, obstacles, P) {
+  function edgeMove(M, part, outline, obstacles, P) {
     if (!outline) return null;
     const ob = A().bounds(outline), b = part.box, c = center(b), it = part.item;
     const d = [c[0] - ob[0], ob[2] - c[0], c[1] - ob[1], ob[3] - c[1]], k = d.indexOf(Math.min(...d));
     const dx = k === 0 ? ob[0] - b[0] : k === 1 ? ob[2] - b[2] : 0, dy = k === 2 ? ob[1] - b[1] : k === 3 ? ob[3] - b[3] : 0;
     if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
     const box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
-    if (obstacles[part.side].some(o => hits(box, o, P.gap))) return null;
+    if (obstacles[part.side].some(o => hits(box, o, P.gap)) || keptOut(M, part, part.side, box)) return null;
     return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to: {x: snap(it.x + dx), y: snap(it.y + dy), angle: it.angle || 0, layer: part.side},
       target: null, anchor: null, near: null, distance: null, box: box.map(r4), via: null};
   }

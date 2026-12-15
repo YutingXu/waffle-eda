@@ -469,6 +469,75 @@ class HeadlessToolTests(HeadlessFixture):
     def proposals(self):
         return sorted(self.dir.glob("*.waffle-ai"))
 
+    def test_add_items_accepts_the_items_it_describes(self):
+        """Closed beta 0.8.5, B3: the smallest item of every kind, as add_items' own description gives it, is accepted."""
+        import commands
+        text = commands.COMMANDS["add_items"]["description"]
+        sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
+        part = next(i for i in sheet["items"] if i["kind"] == "part")
+        sample = {"x": 1.27, "y": 2.54, "text": "N1", "points": [[0, 0], [5.08, 0], [5.08, 5.08]], "layer": "Top", "width": 0.25,
+                  "diameter": 0.6, "drill": 0.3, "w": 2.54, "h": 2.54, "def": part["def"], "ref": "J90", "value": "1k",
+                  "src": "data:image/png;base64,iVBORw0KGgo="}
+
+        def split(body):
+            out, depth, start = [], 0, 0
+            for k, ch in enumerate(body):
+                depth += ch in "([{" and 1 or ch in ")]}" and -1 or 0
+                if ch == "," and depth == 0:
+                    out.append(body[start:k].strip()); start = k + 1
+            return out + [body[start:].strip()]
+
+        shapes, pos = {}, 0
+        while m := re.compile(r"([a-z]+(?: and [a-z]+)?) \{kind").search(text, pos):
+            depth, end = 0, m.end() - 5
+            for end in range(m.end() - 5, len(text)):
+                depth += {"{": 1, "}": -1}.get(text[end], 0)
+                if depth == 0:
+                    break
+            fields, pos = split(text[m.end() - 4:end]), end
+            kinds = [re.match(r"kind:'(\w+)'", fields[0]).group(1)] if fields[0] != "kind" else m.group(1).split(" and ")
+            item = {}
+            for field in fields[1:]:
+                name, optional, spec = re.match(r"(\w+)(\??)(.*)$", field, re.S).groups()
+                if not optional:
+                    choice = re.search(r"'(\w+)'", spec)
+                    self.assertTrue(name in sample or choice, "no sample value for " + name)
+                    item[name] = sample[name] if name in sample else choice.group(1)
+            for kind in kinds:
+                shapes[kind] = {"kind": kind, **item}
+        self.assertEqual(set(shapes), set(commands.ITEM_KINDS), "every kind add_items takes is described")
+        self.start("--allow-write")
+        for kind, item in shapes.items():
+            doc = self.pcb if kind in ("track", "via", "pad", "label", "graphic", "polygon") else sheet["id"]
+            result = self.tool("run_command", {"command": "add_items", "mode": "plan", "args": {"document_id": doc, "items": [item]}}, timeout=60)
+            self.assertEqual((result["mode"], len(result["untrusted_design_text"]["added"])), ("plan", 1), kind)
+
+    def test_errors_say_what_to_fix(self):
+        """Closed beta 0.8.5, B4, B6 and B8a: a refused call says what was wrong, where it looked and what lists the choices."""
+        sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
+        self.start("--allow-write")
+        # B4: a value out of range states the bounds tools/list publishes.
+        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is out of range (0 to 500).")
+        # B6: components by designator; a designator on the sheet and the board is ambiguous; a miss says what lists them.
+        self.assertEqual(self.tool("inspect_component", {"component_id": "j1", "document_id": sheet["name"]})["component"]["ref"], "J1")
+        both = self.tool("inspect_component", {"component_id": "J1"}, error=True)
+        self.assertRegex(both, r"^Several components are called J1 in the project: J1 on .+ \(ID .+\), J1 on .+ \(ID .+\)\. Pass one ID, or a document_id\.$")
+        self.assertEqual(self.tool("inspect_component", {"component_id": "R999"}, error=True),
+                         "No component R999 is in the project (by ID or designator). list_components lists the components with their IDs and designators.")
+        self.assertIn("J1 is a component designator: use inspect_component", self.tool("inspect_item", {"item_id": "J1", "document_id": sheet["id"]}, error=True))
+        self.assertIn("No component R999 is in the project", self.tool(
+            "propose_component_edits", {"changes": [{"component_id": "R999", "field": "value", "value": "1k"}]}, error=True))
+        self.assertEqual(self.tool("list_components", {"document_id": "Nowhere"}, error=True),
+                         "The project has no document Nowhere. list_documents lists the documents with their IDs.")
+        # B8a: run_erc narrows to a sheet by ID or name; a board or an unknown document is refused, never a pass.
+        self.assertTrue(self.tool("run_erc", {"document_id": sheet["name"], "limit": 0}, timeout=60)["summary"].startswith("Selected document:"))
+        self.assertIn("is a PCB layout; this tool needs a schematic sheet", self.tool("run_erc", {"document_id": self.pcb}, error=True, timeout=60))
+        self.assertIn("The project has no document Nowhere.", self.tool("run_erc", {"document_id": "Nowhere"}, error=True, timeout=60))
+        self.assertIn("No schematic sheet or PCB layout is called Nowhere.", self.tool("check", {"documents": ["Nowhere"]}, error=True, timeout=60))
+        self.assertIn("No board layout " + sheet["id"], self.tool("list_fab_presets", {"document_id": sheet["id"]}, error=True))
+        self.assertIn("The project has no document Nowhere.", self.tool("list_notebook", {"document_id": "Nowhere"}, error=True, timeout=60))
+        self.assertIn("The project has no document Nowhere.", self.tool("round_trip_report", {"document_id": "Nowhere", "target_format": "kicad"}, error=True, timeout=60))
+
     def test_tool_schemas_are_tight_and_writing_is_opt_in(self):
         self.start()
         tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
@@ -565,6 +634,14 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(len(self.proposals()), 1)
         self.assertEqual(revision(self.path), self.digest)
         self.assertIn("inside the project folder", self.tool("library_import", {"paths": ["/etc/hosts"]}, error=True))
+        # Closed beta 0.8.5, B7: with components, the totals and notes describe the imported components; scanned has the files.
+        r = self.tool("library_import", {"paths": ["lib/Lab_Amp.kicad_sym", "lib/Lab_Package.pretty"], "components": ["R_Test"]}, timeout=60)
+        self.assertEqual({k: r[k] for k in ("added", "paired", "symbol_only", "footprint_only", "pin_pad_mismatches", "unmatched_footprints")},
+                         {"added": 1, "paired": 1, "symbol_only": 0, "footprint_only": 0, "pin_pad_mismatches": 0, "unmatched_footprints": 0})
+        self.assertEqual({k: r["scanned"][k] for k in ("components", "paired", "pin_pad_mismatches", "unmatched_footprints")},
+                         {"components": 5, "paired": 3, "pin_pad_mismatches": 1, "unmatched_footprints": 1})
+        self.assertNotIn("OPA_DUAL_DFN", json.dumps(r["untrusted_design_text"]["notes"]), "the warnings name only selected parts")
+        self.assertIn("OPA_DUAL_DFN", json.dumps(r["untrusted_design_text"]["scanned_notes"]))
 
     def test_calculate(self):
         self.start()
@@ -1092,6 +1169,8 @@ class HeadlessToolTests(HeadlessFixture):
         so16 = self.tool("footprint_wizard", {"action": "generate", "family": "sop", "preset": "SOIC-16"})
         self.assertEqual((so16["ipc_name"], so16["Z"], so16["G"], so16["X"], so16["pad_count"]), ("SOIC127P600X175-16N", 6.9, 3, 0.6, 16))
         self.assertEqual([i for i in so16["issues"] if i["level"] == "error"], [])
+        spga = self.tool("footprint_wizard", {"action": "generate", "family": "pga", "preset": "SPGA-145 15×15 staggered"})
+        self.assertEqual((spga["hole"], spga["ring_land"], spga["issues"]), (0.75, 1.25, []), "staggered lands from the real gap, round pads measured exactly")
         hdr = self.tool("footprint_wizard", {"action": "generate", "family": "connector", "preset": "IDC box header 2×5 2.54"})
         self.assertEqual(hdr["pad_count"], 10)
         self.assertIn("pull-back", self.tool("footprint_wizard", {"action": "describe", "family": "qfn"})["title"].lower())
@@ -2556,8 +2635,8 @@ class ProposalPublishTests(unittest.TestCase):
             folder = Folder()
             if label == "v1":
                 stub = SimpleNamespace(
-                    path=project, folder=folder, project={"name": "Board"}, digest="a" * 64, documents={"doc-1"},
-                    parts={"R1": ({"id": "doc-1"}, {"id": "item-1", "ref": "R1", "value": "10k"})})
+                    path=project, folder=folder, digest="a" * 64, documents={"doc-1"}, _find_part=server.Server._find_part,
+                    project={"name": "Board", "documents": [{"id": "doc-1", "items": [{"kind": "part", "id": "item-1", "ref": "R1", "value": "10k"}]}]})
                 return server.Server.propose(stub, [{"component_id": "R1", "field": "value", "value": "4.7k"}])
             body = json.dumps(v2_body, ensure_ascii=False)
 

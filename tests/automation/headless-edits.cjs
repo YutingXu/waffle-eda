@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
+  "wire-edit", "eco", "pcb-edit", "sch-author"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -23,6 +24,31 @@ const A = Waffle, H = WaffleCommandsHeadless;
   }
   assert.deepEqual(H.run(project, "add_items", {document_id: pcb.id, items: [first]}).added, ["added"]);
   assert.deepEqual(pcb.items.map(item => item.id), ["existing", "added"]);
+}
+
+// add_items builds schematic objects through WaffleSchObjects.make: the smallest item of every
+// schematic kind is accepted, a power port is the one add_power_port places, and a refused batch
+// names the item, its kind and the field, and adds nothing.
+{
+  const project = A.project("Schematic items"), sch = project.documents.find(doc => doc.kind === "schematic");
+  const smallest = [{kind: "power", x: 10, y: 10, text: "+3V3"}, {kind: "port", x: 0, y: 0, text: "SDA"}, {kind: "offsheet", x: 0, y: 5, text: "N"},
+    {kind: "sheetsymbol", x: 40, y: 40}, {kind: "bus", points: [[0, 0], [10, 0]]}, {kind: "busentry", x: 5, y: 0}, {kind: "noerc", x: 1, y: 1},
+    {kind: "directive", x: 3, y: 3, directiveKind: "netClass", netClass: "PWR"}, {kind: "compilemask", x: 0, y: 0, w: 10, h: 10},
+    {kind: "blanket", x: 0, y: 0, w: 10, h: 10}, {kind: "textframe", x: 0, y: 0, w: 10, h: 10, text: "Note"},
+    {kind: "signalharness", points: [[0, 0], [10, 0]]}, {kind: "harnessconnector", x: 0, y: 0, w: 10, h: 10}];
+  for (const item of smallest) assert.doesNotThrow(() => H.run(project, "add_items", {document_id: sch.id, items: [item]}), item.kind);
+  const fields = ({id, ...rest}) => rest, byId = id => sch.items.find(item => item.id === id);
+  for (const net of ["GND", "AGND", "EARTH", "+3V3", "-12V", "USB_DP"]) {
+    const placed = WaffleSchAuthor.addPowerPort(project, {sheet: sch.id, net, x: 25.4, y: 25.4});
+    const added = H.run(project, "add_items", {document_id: sch.id, items: [{kind: "power", x: 25.4, y: 25.4, text: net}]}).added[0];
+    assert.deepEqual(fields(byId(added)), fields(byId(placed.id)), net + ": add_items and add_power_port place the same port");
+  }
+  const before = sch.items.slice();
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{kind: "noerc", x: 0, y: 0}, {kind: "port", x: 0, y: 0, text: "A", io: "in"}]}),
+    {message: "item[1] (port): io \"in\" is not valid; it is one of unspecified, input, output, bidirectional. Nothing was added."});
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{kind: "power", x: 0, y: 0, text: "GND", style: "triangle"}]}),
+    {message: "item[0] (power): style \"triangle\" is not valid; it is one of circle, arrow, bar, wave, gnd, signal, earth. Nothing was added."});
+  assert.deepEqual(sch.items, before, "a refused batch adds nothing");
 }
 
 // add_items makes an internal plane pour with its pullback on a Plane-type inner layer, numbered for

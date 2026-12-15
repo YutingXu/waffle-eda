@@ -240,7 +240,7 @@ globalThis.WafflePaletteActions = (() => {
         const at = anchor(c, true), text = nonempty(values?.name, name), direction = S.IO.includes(values?.io) ? values.io : "unspecified";
         return add(c, "Place " + title, () => kind === "netlabel"
           ? {id:model().id(), kind, x:at[0], y:at[1], text}
-          : S.make(kind, at, {text, io:direction, ...(kind === "power" ? {style:G.WaffleSchPlace?.powerStyleFor(text) || (/^(?:GND|VSS)$/i.test(text) ? "gnd" : "bar")} : {})}));
+          : S.make(kind, at, {text, io:direction}));
       }, {boost:endpoint, options:opts}));
     }
     const sheets = ctx.host.project().documents.filter(d => d.kind === "schematic" && d.id !== ctx.docId);
