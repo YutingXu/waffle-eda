@@ -1404,6 +1404,28 @@ test("segmentHit hits a crossing long track before a closer-endpoint via behind 
   assert.equal(W.owners[W.own[hit]]?.item?.id, "long");
 });
 
+test("walkaround runs a fixed-turn walk only when it would differ from one already run", () => {
+  const walkaround = items => {
+    const board = {kind:"pcb", items};
+    const W = R.core.buildWorld(board, new Map(), false), rules = R.core.rulesFor(board, {clearance:.2});
+    const ctx = R.core.makeContext(W, rules, {layer:"Top", hw:.125, net:W.nid("SIG"), netName:"SIG"});
+    const r = R.core.walkaround(ctx, [0, 0], [10, 0], false, {tryAlt:true});
+    return {path:r.path.map(p => p.map(v => +v.toFixed(4))), checks:ctx.checks};
+  };
+  // A clear straight line: no hull is met, so every policy repeats the first walk in each direction.
+  const clear = walkaround([]);
+  assert.deepEqual(clear.path, [[0, 0], [10, 0]]);
+  assert.equal(clear.checks, 2, "one forward and one reverse walk, one segment test each (7 when every walk runs)");
+  // One via just above the line: the walk turns one way only; the result is unchanged.
+  const via = walkaround([{id:"v", kind:"via", x:5, y:.2, diameter:.6, drill:.3, layer:"Multi", net:"B"}]);
+  assert.deepEqual(via.path, [[0, 0], [.4252, -.4252], [9.5748, -.4252], [10, 0]]);
+  assert.equal(via.checks, 54, "the fixed-turn repeats are skipped (78 segment tests when every walk runs)");
+  // A cluster where turning the shorter way at the first hull is wrong: a fixed-turn walk that
+  // differs from it still runs and gives the shortest path.
+  const cluster = walkaround([[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"})));
+  assert.deepEqual(cluster.path, [[0, 0], [5.5683, 0], [6.709, -1.1407], [8.8593, -1.1407], [10, 0]]);
+});
+
 test("addVia checks Bottom layer clearance (span 0..127)", () => {
   const board = {kind:"pcb", items:[
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
