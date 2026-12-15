@@ -136,7 +136,7 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   const graphicOf = source => I.readSet([file("arc.kicad_pcb", '(kicad_pcb (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) ' + source + ")")])[0]
     .documents[0].items.find(i => i.kind === "graphic");
   for (const angle of [90, -90, 200, 330, 345, 359, -359]) {
-    const g = graphicOf("(version 20171130) (gr_arc (start 1.5 -2) (end 6.5 -2) (angle " + angle + ") (layer F.SilkS) (width 0.1))");
+    const g = graphicOf("(version 20171130) (gr_arc (start 1.5 -2) (end 4.5 2) (angle " + angle + ") (layer F.SilkS) (width 0.1))");
     assert.ok(A.pathArc(g), "a " + angle + " degree legacy arc is exact");
     assert.deepEqual([g.arc.c, g.arc.r, Math.round(-A.arcSweep(g.arc) * 1e9) / 1e9], [[1.5, -2], 5, angle], "its centre, radius and angle");
   }
