@@ -238,16 +238,14 @@ namespace Waffle.Windows
         {
             if (!(ui is IFolderUi dialogs) || !(fs is IFolderPlatform native)) throw new HostError("Folder projects are unavailable here.");
             string mode = Str(request, "mode"); if (mode != "open" && mode != "create") throw FolderFormat.Invalid("chooser mode");
-            string hint = Str(request, "name");
-            if (hint != null) FolderFormat.PathName(hint);
             int generation = pageGeneration;
             dialogs.PickFolder(mode == "create", root =>
             {
                 if (generation != pageGeneration) return;
                 if (root == null) { Reply(id, false); return; }
-                string suggested = hint ?? new DirectoryInfo(root).Name;
-                if (!suggested.EndsWith(".waffle", StringComparison.OrdinalIgnoreCase)) suggested += ".waffle";
-                OfferFolder(root, id, false, mode == "create" ? suggested : null);
+                // A new project's manifest is named after the folder the user chose, as on macOS and Linux;
+                // the page names an untitled project after it.
+                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null);
             });
         }
         void FolderAction(int id, string action, Map r)

@@ -11,6 +11,8 @@ globalThis.WaffleFolderProjectUI = (() => {
   });
   const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
+  // The name a new project starts with (the starter, New Project, a template) until the user names it.
+  const untitled = name => !String(name ?? "").trim() || String(name).trim() === "Untitled";
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
   const conflicts = new Map();
@@ -609,6 +611,10 @@ globalThis.WaffleFolderProjectUI = (() => {
       globalThis.WaffleDiagnostics?.performance?.begin("save","save")?.end("cancelled");
       return false;
     }
+    // An untitled project takes the name of the project file it is saved to, which every host names after
+    // the chosen folder (Altium names a project after its project file). A named project keeps its name.
+    const chosen = String(target.manifest).split(/[\\/]/).pop().replace(/\.waffle$/i,"");
+    const renamed = untitled(current.name) && chosen && !untitled(chosen) ? chosen : null;
     let timing = globalThis.WaffleDiagnostics?.performance?.begin("save","save"), outcome = "cancelled";
     const H = target.host || native;
     let worker;
@@ -618,7 +624,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       signal?.throwIfAborted();
       ctx.info(t("import_save.folder.prepare"));
       let prepared;
-      if (prior && !source) prepared = await prior.copyTo(target.manifest,signal);
+      if (prior && !source) prepared = await prior.copyTo(target.manifest,signal,renamed);
       else {
         const project = current;
         worker = await globalThis.WaffleFolderProject.conversionWorker(project);
@@ -626,7 +632,8 @@ globalThis.WaffleFolderProjectUI = (() => {
         for (;;) {
           checkAuthored();
           const projection = host.revision();
-          const converted = await worker.run("convert",{project,manifest:target.manifest,entryDocument,provenance:entry?.provenance});
+          const converted = await worker.run("convert",{project:renamed ? {...project,name:renamed} : project,
+            manifest:target.manifest,entryDocument,provenance:entry?.provenance});
           checkAuthored();
           if (firstSave && host.revision() !== projection) continue;
           const retained = entries?.map(row => row.scopeId === entry?.scopeId ? {...row,

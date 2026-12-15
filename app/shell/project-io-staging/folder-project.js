@@ -758,9 +758,11 @@ globalThis.WaffleFolderProject = (() => {
       }
       return captured;
     }
-    async function copyTo(manifest,signal) {
+    // name: the copy's project name when it differs from this project's (an untitled project saved to a named folder).
+    async function copyTo(manifest,signal,name) {
       const changes = [...dirty.values()].map(row=>captureChange(row)), attachments = [...staged.values()];
-      const settings = sharedEdit?.value, copySidecars = !!sidecarsDirty;
+      const {documents,library,blobs,...current} = project; void documents; void library; void blobs;
+      const settings = name ? {...(sharedEdit?.value ?? JSON.parse(JSON.stringify(current))),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;
       return withLease({signal,purpose:"save as"},async reader => {
         const original = await savedClosure({signal,purpose:"save as",lease:reader,localSources:true});
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
