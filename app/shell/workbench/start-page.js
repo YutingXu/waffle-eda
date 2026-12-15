@@ -286,7 +286,7 @@ globalThis.WaffleStartPage = (() => {
     if (openingRecent) return;
     const T = globalThis.WaffleTemplates, h = host();
     if (!T || !h) { status("The editor isn't ready yet.", true); return; }
-    const name = ui.name.value.trim() || "Untitled";
+    const name = ui.name.value.trim() || globalThis.WaffleProjectSession.untitledName();
     status("Creating " + name + "…");
     try {
       const project = await T.build(id, {name, prefs: P()?.changed?.() || {}, starter: P() ? P().get("library.starterInNewProjects") : true});
@@ -494,7 +494,7 @@ globalThis.WaffleStartPage = (() => {
       if (expanded) ui.grid.querySelector(".sp-card")?.focus();
     }, "sp-link sp-all", "quiet");
     const label = el("label", "sp-name ui-field-row"), name = el("input", "ui-field");
-    name.value = "Untitled"; name.spellcheck = false;
+    name.value = globalThis.WaffleProjectSession.untitledName(); name.spellcheck = false;
     label.append(el("span", null, "Project name"), name);
     templateHead.append(el("h2", null, "Start from a template"), all);
     const grid = el("div", "sp-templates"); grid.setAttribute("role", "list");
@@ -753,7 +753,7 @@ globalThis.WaffleStartPage = (() => {
     firstRun = !state?.seen && !o.focus;
     expanded = o.focus === "templates";
     dialog.classList.toggle("sp-first-run", firstRun);
-    if (!dialog.open) {ui.filter.value = ""; ui.name.value = "Untitled";}
+    if (!dialog.open) {ui.filter.value = ""; ui.name.value = globalThis.WaffleProjectSession.untitledName();}
     const keys = globalThis.WaffleKeymap?.preset?.() || "altium";
     const choice = state?.from || ({altium:"altium", kicad:"kicad", allegro:"allegro", modern:"eagle"})[keys];
     for (const input of ui.coming.querySelectorAll("input")) input.checked = input.value === choice;
