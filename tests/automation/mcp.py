@@ -538,12 +538,15 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual((result["mode"], len(result["untrusted_design_text"]["added"])), ("plan", 1), kind)
 
     def test_schemas_name_what_a_tool_needs_and_checks_what_they_examined(self):
-        """A tool's schema declares the arguments it needs one of (automation.needs), and its refusal names them and what it
-        received. Every check result states what it examined, in one shape (Waffle.examined)."""
+        """A tool declares the arguments it needs one of (automation.needs): tools/list states them in its description (the API
+        refuses a top-level anyOf or oneOf), and a refusal names them and what it received. Every check result states
+        what it examined, in one shape (Waffle.examined)."""
         self.start()
-        tools = {t["name"]: t["inputSchema"] for t in self.request("tools/list", {})["result"]["tools"]}
-        self.assertEqual(tools["add_net_label"]["anyOf"], [{"required": ["x", "y"]}, {"required": ["at"]}])
-        self.assertEqual(tools["run_command"]["required"], ["command"])
+        tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
+        self.assertEqual([t for t in tools.values() if {"anyOf", "oneOf", "allOf"} & set(t["inputSchema"])], [])
+        self.assertTrue(tools["add_net_label"]["description"].endswith(" Needs x and y, or at."))
+        self.assertTrue(tools["calculate"]["description"].endswith(" Needs exactly one of calculator, expression or block_id."))
+        self.assertEqual(tools["add_net_label"]["inputSchema"]["required"], ["text"])
         self.assertEqual(self.tool("add_net_label", {"text": "N1", "x": 1}, error=True), "arguments needs x and y, or at; it received text, x.")
         self.assertEqual(self.tool("calculate", {"calculator": "ohm", "expression": "1"}, error=True),
                          "arguments takes only one of calculator, expression or block_id; it received calculator \"ohm\", expression \"1\".")

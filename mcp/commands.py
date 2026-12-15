@@ -19,7 +19,7 @@ scripts/headless-inventory.py and docs/headless-parity.md.
 """
 import re
 
-from automation import needs, object_schema
+from automation import needs, object_schema, published
 from board_runner import MODULES, APP
 
 # ---------------------------------------------------------------- engine modules
@@ -829,10 +829,13 @@ def list_commands(automation, a):
             out.append({"command": n, "kind": spec["kind"], "description": spec["title"],
                         "feature": feature["feature"], "schema": spec["contract"]["schema"], "actions": [n]})
         elif n in ALIASES:
-            out.append({"command": n, "kind": "alias", "tool": ALIASES[n], "tool_kind": automation.tools[ALIASES[n]][3], "schema": schema(n, automation), "actions": sorted(actions.get(ALIASES[n], []))})
+            need, args = published("", schema(n, automation))  # the tool's own description is in tools/list
+            out.append(dict({"command": n, "kind": "alias", "tool": ALIASES[n], "tool_kind": automation.tools[ALIASES[n]][3]}, **({"description": need} if need else {}),
+                            schema=args, actions=sorted(actions.get(ALIASES[n], []))))
         else:
             s = COMMANDS[n]
-            out.append({"command": n, "kind": s["kind"], "description": s["description"], "schema": schema(n, automation), "actions": sorted(actions.get(n, []))})
+            description, args = published(s["description"], schema(n, automation))
+            out.append({"command": n, "kind": s["kind"], "description": description, "schema": args, "actions": sorted(actions.get(n, []))})
     return {"commands": out, "total": len(out)}
 
 

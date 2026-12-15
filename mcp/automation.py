@@ -221,6 +221,20 @@ def object_schema(props, required=()):
     return schema
 
 
+COMBINATORS = ("anyOf", "oneOf", "allOf")
+
+
+def published(description, schema):
+    """A tool's description and schema as tools/list and list_commands publish them: the API refuses a tool whose
+    input_schema has anyOf, oneOf or allOf at the top level, so the alternatives a schema needs (needs()) are stated
+    in the description instead ("Needs x and y, or at."). validate() keeps enforcing them from the full schema."""
+    need = needed(schema)
+    if need is None and not any(key in schema for key in COMBINATORS):
+        return description, schema
+    sentence = "Needs " + need + "." if need else ""
+    return (description.rstrip() + " " + sentence).strip(), {k: v for k, v in schema.items() if k not in COMBINATORS}
+
+
 def _form(branch):
     """One alternative of an anyOf or oneOf as words: x and y, action "add" and points, a type or a value."""
     if "required" in branch:
@@ -1457,6 +1471,7 @@ class Automation:
                     "First-class Design Query Language tool (read-only): search, count, plan, lint, inspect rule_applicability, "
                     "and read saved queries (list_saved / get_saved) across the design." + UNTRUSTED_NOTE
                 )
+            description, schema = published(description, schema)
             out.append({"name": name, "description": description, "inputSchema": schema,
                         "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write and not readonly,
                                         "idempotentHint": kind != "edit" and name != "import_design" or readonly, "openWorldHint": False}})

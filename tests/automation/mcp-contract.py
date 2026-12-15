@@ -2,8 +2,9 @@
 """MCP contract suite: every tool's declaration checked against its behaviour, generated at run time.
 
 Nothing here lists tools. The suite reads what an agent reads, tools/list and list_commands
-(detail full, for each run_command command and alias), and derives every call from those
-declarations and from one fixture, a copy of mcp/examples/sensor-interface committed to a
+(detail full, for each run_command command and alias), with the alternatives a tool needs from
+its registry (they are published in words, not as a top-level anyOf or oneOf), and derives
+every call from those declarations and from one fixture, a copy of mcp/examples/sensor-interface committed to a
 fresh Git repository. A tool added tomorrow is covered by the same rules the day it is added.
 One server, bound without write access, answers every call through server.tool_result, the
 function behind tools/call; the project files must be byte-identical at the end.
@@ -96,7 +97,9 @@ sys.path.insert(0, str(ROOT / "tests/support"))
 sys.path.insert(0, str(ROOT / "mcp"))
 sys.dont_write_bytecode = True
 from native_sample import authored_files, make_sample  # noqa: E402
-from server import Server, tool_result  # noqa: E402
+from automation import needed, object_schema  # noqa: E402
+import commands  # noqa: E402
+from server import TOOLS as SERVER_TOOLS, Server, tool_result  # noqa: E402
 
 BASELINE = ROOT / "tests/automation/mcp-contract-baseline.txt"
 MODEL_ITEM = json.loads((ROOT / "integrations/vscode/schema/waffle.schema.json").read_text(encoding="utf-8"))["definitions"]["item"]
@@ -224,6 +227,20 @@ def first_branch(schema):
     return out
 
 
+def declared(server, name, published):
+    """The schema a tool is validated against, with the alternatives it needs (needs()) that tools/list and
+    list_commands state in words rather than as a top-level anyOf or oneOf."""
+    command = name.partition("run_command:")[2]
+    if command.startswith("butter."):
+        return published  # a Butter contract declares no alternatives
+    if command:
+        return commands.schema(command, server.automation)
+    if name in server.automation.tools:
+        return server.automation.schema(name)
+    spec = next(t for t in SERVER_TOOLS if t[0] == name)
+    return object_schema(spec[2], spec[3])
+
+
 def walk(schema, path=()):
     """(path, schema) for every named property reachable through objects and the first array element."""
     for key, sub in (schema.get("properties") or {}).items():
@@ -300,10 +317,12 @@ class Outcome:
 
 
 class Decl:
-    """One declared tool, or one run_command command as list_commands declares it."""
-    def __init__(self, name, description, schema, command=None, alias_of=None):
-        self.name, self.description, self.schema, self.command, self.alias_of = name, description, schema, command, alias_of
-        self.props = schema.get("properties") or {}
+    """One declared tool, or one run_command command as list_commands declares it: what it publishes, and the
+    schema it is validated against (declared)."""
+    def __init__(self, server, name, description, published, command=None, alias_of=None):
+        self.name, self.description, self.published, self.command, self.alias_of = name, description, published, command, alias_of
+        self.schema = declared(server, name, published) if server is not None else published
+        self.props = self.schema.get("properties") or {}
 
     def request(self, args):
         return (self.name, args) if self.command is None else ("run_command", {"command": self.command, "args": args})
@@ -648,9 +667,9 @@ class Contract:
         self.base = {}  # tool -> (args, outcome) of a working call
         self.checks = {}  # tool -> the unscoped check result
         self.paging = {}  # tool -> the pagination fields its result uses
-        self.decls = [Decl(t["name"], t["description"], t["inputSchema"]) for t in fx.server.tool_list()]
+        self.decls = [Decl(fx.server, t["name"], t["description"], t["inputSchema"]) for t in fx.server.tool_list()]
         for c in fx.ok("list_commands", {"detail": "full"})["commands"]:
-            self.decls.append(Decl("run_command:" + c["command"], c.get("description", ""), c["schema"], c["command"], c.get("tool")))
+            self.decls.append(Decl(fx.server, "run_command:" + c["command"], c.get("description", ""), c["schema"], c["command"], c.get("tool")))
         self.by_name = {d.name: d for d in self.decls}
         self.full_probe = False  # a crash only the --full probes reach is a C6.crash-full line
         self.decls = [d for d in self.decls if not ONLY or d.name in ONLY]
@@ -1082,7 +1101,7 @@ class Contract:
         finally:
             fresh.close()
         if self.state(self.fx.server) != cold:
-            self.flag(Decl("session", "", {}), "C3.session", "-", "after every call the session differs from a fresh one: %s" % diff(cold, self.state(self.fx.server)))
+            self.flag(Decl(None, "session", "", {}), "C3.session", "-", "after every call the session differs from a fresh one: %s" % diff(cold, self.state(self.fx.server)))
 
     def state(self, server):
         """What a session reads of the project: the summary and each document's item total."""
@@ -1150,7 +1169,7 @@ class ContractTests(unittest.TestCase):
         cls.fx = Fixture()
         contract = Contract(cls.fx)
         contract.everything()
-        cls.found = dict(contract.found)
+        cls.found, cls.decls = dict(contract.found), contract.decls
         cls.baseline = read_baseline(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
         print("mcp-contract: %d declarations, %d checks, %d calls (%s tier), %d tool-and-rule violations" % (
             len(contract.decls), len(contract.checks), cls.fx.calls, "full" if FULL else "default", len(cls.found)), file=sys.stderr)
@@ -1182,6 +1201,18 @@ class ContractTests(unittest.TestCase):
                 gone = arguments - {r[0] for r in self.found.get((tool, rule), ())}
                 problems += ["%s — %s — %s no longer occurs: remove it from %s" % (tool, " ".join(sorted(gone)), rule, BASELINE.name)] if gone else []
         self.assertEqual(problems, [], "\n" + "\n".join(problems[:60]) + ("\n… and %d more" % (len(problems) - 60) if len(problems) > 60 else ""))
+
+    def test_published_schemas_state_alternatives_in_words(self):
+        """The API refuses a tool whose input_schema has anyOf, oneOf or allOf at the top level (one such tool fails a
+        whole session): no published schema has them, and a tool that needs one of several arguments says which in
+        its published description, the sentence published() adds."""
+        problems = []
+        for d in self.decls:
+            problems += ["%s publishes %s at the top level of its schema" % (d.name, k) for k in ("anyOf", "oneOf", "allOf") if k in d.published]
+            need = needed(d.schema)
+            if need and "Needs " + need + "." not in d.description:
+                problems.append("%s needs %s, and its published description does not say so" % (d.name, need))
+        self.assertEqual(problems, [], "\n".join(problems))
 
     def test_c5_twins_agree(self):
         self.judge_class("C5")

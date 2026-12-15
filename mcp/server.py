@@ -23,7 +23,7 @@ from foreign_design import (
     list_workspace_projects,
     resolve_workspace_path,
 )
-from automation import Automation, ToolError, object_schema, publish_proposal
+from automation import Automation, ToolError, object_schema, publish_proposal, published
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native"))
@@ -800,10 +800,8 @@ class Server:
 
     def tool_list(self):
         visible = [
-            {"name": name, "description": desc,
-             "inputSchema": object_schema(props, required),
-             "annotations": {"readOnlyHint": name not in ("propose_component_edits", "git_commit"),
-                             "destructiveHint": False, "openWorldHint": False}}
+            dict(zip(("description", "inputSchema"), published(desc, object_schema(props, required))), name=name,
+                 annotations={"readOnlyHint": name not in ("propose_component_edits", "git_commit"), "destructiveHint": False, "openWorldHint": False})
             for name, desc, props, required in TOOLS
             if self._server_tool_allowed(name, TOOL_SCOPE[name])
         ]
