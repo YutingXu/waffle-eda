@@ -252,6 +252,11 @@ globalThis.WaffleResolvedGeometry = (() => {
   // so a record that sets or clears it is a copper change: the first Repour All of an imported
   // board resolves the board row again, not every object.
   const outside = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  // Whether geometry derived from a document's items is derived again whole between two of its
+  // versions: a new floor (Open, a gap), its own fields, the project or its parameters. This module
+  // owns it, not the Undo store: it runs in workers whose journal is a mirror, or that have none.
+  const geometryRebuilds = (old, next) => !old || old.floor !== next.floor || outside(old) !== outside(next) ||
+    old.project !== next.project || old.parameters !== next.parameters;
   // Both counts only grow, so their sum changes when either does. A version without the flag's
   // count (a worker's mirror) compares its pours as before.
   const copperVersion = v => v && (v.sourceFill ? v.pours + v.sourceFill : v.pours);
@@ -265,6 +270,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     const key = versions.flatMap(versionKey);
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
   }
+  // Whether a drag is moving the project's live objects outside the journal (it records them when it
+  // ends). The navigation host is the page's: in a worker there is none, and nothing is dragged.
   function liveDrag(project) {
     const host = G.WaffleNavHost;
     return host?.project?.() === project && !!host.drag?.()?.before;
@@ -488,8 +495,9 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!linked) group.byDefinition.set(item.def, linked = new Set());
     linked.add(item.id);
   }
+  // A panel places a board by its outline, or by its items' extent when it has none.
   function changedPlacement(doc, old, next) {
-    return !old || !next || old.floor !== next.floor || outside(old) !== outside(next) || old.project !== next.project ||
+    return !next || geometryRebuilds(old, next) ||
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {
@@ -623,10 +631,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       cold(binding, plan);
       return null;
     }
-    const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => {
-      const old = previous.versions.get(doc);
-      return !old || outside(old) !== outside(v) || old.project !== v.project || old.parameters !== v.parameters;
-    });
+    const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => geometryRebuilds(previous.versions.get(doc), v));
     if (broadChange) {
       const old = binding.groups;
       cold(binding, plan);
@@ -1141,6 +1146,16 @@ globalThis.WaffleResolvedGeometry = (() => {
     return {row, ambiguous, detached:state.binding.detached};
   }
 
+  // The same resolver for a reader that keeps what each owner makes (WafflePackedStore): its bounds,
+  // features and bores (each {bore, bounds}), as the owner's frozen values. Null while the board cannot be read.
+  function boardItemGeometry(project, doc, defs) {
+    if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
+    const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
+    return item => {
+      const {bounds, value, bores} = resolved(rowFor(geometry,item));
+      return {bounds, features: value.features, bores};
+    };
+  }
   G.WaffleGeometryReceipts = Object.freeze({
     requiresRuleQuery,
     outputSnapshot(project, root, defaults, regions) {
@@ -1163,10 +1178,12 @@ globalThis.WaffleResolvedGeometry = (() => {
     // A synchronous PCB scan can consume each owner's physical bounds immediately. Use the same
     // resolver as a revisioned view, releasing each owner's artwork after its bounds are read.
     boardItemBounds(project, doc, defs) {
-      if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
-      const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
-      return item => resolved(rowFor(geometry,item)).bounds;
+      const resolve = boardItemGeometry(project, doc, defs);
+      return resolve && (item => resolve(item).bounds);
     },
+    boardItemGeometry,
+    geometryRebuilds,
+    liveDrag,
     ownerBounds(view, owner) {
       const state = views.get(view);
       if (!state) throw TypeError("Unknown resolved geometry view");
