@@ -66,7 +66,7 @@ globalThis.WaffleDRCFixes = (() => {
     for (const i of items) {
       if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .5, h: i.h || i.diameter || .5, angle: i.angle || 0, net: i.net || "", layer: i.layer || "Top", drill: i.drill || 0, item: i});
       else if (i.kind === "part") {
-        const fp = A().placedFootprint(defs, i, doc); if (!fp) continue;
+        const d = A().placedDefinition(defs, i, doc); if (!d?.footprint) continue;
         for (const p of A().pins(i, d, "pcb")) out.push({at: p.at, w: p.w || p.diameter || .5, h: p.h || p.diameter || .5, angle: (p.angle || 0) + (i.angle || 0), net: i.pinNets?.[p.number] ?? p.net ?? "",
           layer: p.drill > 0 ? "Multi" : p.layer || i.layer || "Top", drill: p.drill || 0, part: i, number: String(p.number)});
       }

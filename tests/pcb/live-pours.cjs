@@ -47,6 +47,7 @@ function editor(project, definitions = catalogue, {emitChanges = true} = {}) {
       listeners.get(type).add(listener);
       return () => listeners.get(type).delete(listener);
     },
+    onEdit(f, o) { return this.on("change", f, o); },
     selection: () => selection, drag: () => drag,
     setDrag(value, ids = []) { drag = value; selection = ids; },
     edit(fn) { const before = snapshot(); fn(); history.push(before); future.length = 0; changed(); },

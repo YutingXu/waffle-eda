@@ -2,7 +2,7 @@
  "comment": "Silent fallbacks per app file and rule (dependency, catch, .catch). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs): call a loaded module directly, rethrow or report the error, or give a // silent: reason, then lower the counts (node tests/core/silent-fallbacks.cjs --update).",
  "counts": {
   "index.html|.catch": 4,
-  "index.html|catch": 3,
+  "index.html|catch": 2,
   "index.html|dependency": 1,
   "kernel/collab/collab-crdt.js|catch": 6,
   "kernel/format2/folder-project-worker.js|catch": 1,

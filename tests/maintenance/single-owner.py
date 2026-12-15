@@ -433,12 +433,32 @@ ADAPTERS["ES04"] = {
 }
 
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
+# Project switches (#378). The editor's announceChange is the one place a "change" leaves: an edit's (applyChange),
+# and one for every project shown (a workspace tab, an open, a window's refresh) or put back as it was. A switch
+# that emits only "replace" leaves the modules that refresh on "change" on the old project.
+# ED05: one announceChange, and no "change" or "documentChanged" emitted anywhere else in the editor.
+# ED06: each path that changes or shows the project calls it.
+# ED07: a module that works only after edits subscribes with the host's onEdit, which leaves out the changes that
+# show a project. A raw "change" listener that tells them apart itself (reads shown or SHOWN, also when it is
+# subscribed in a loop over event names or destructures its detail) copies that filter. An edit-only listener that filters nothing still passes: a review question, not one for a text check.
+# These are text checks: they keep the owner and its calls in place, not that a call is reached.
+EDITOR = "app/shell/workbench/editor.js"
+ANNOUNCED = ("applyChange", "restoreProjectEntry", "showProject", "undo")
+RAW_CHANGE = re.compile(r"""\bnavEmit\s*\(\s*["'`]change["'`]|\bnotify\s*(?:\?\.\s*)?\(\s*["'`]documentChanged["'`]""")
+CHANGE_LISTENER = re.compile(r"""\.\s*on\s*(?:\?\.\s*)?(?P<call>\()\s*["'`]change["'`]\s*,\s*"""
+                             r"""|for\s*\(\s*(?:const|let|var)\s+(?P<v>[A-Za-z_$][\w$]*)\s+of\s*\[[^\]]*["'`]change["'`][^\]]*\]\s*\)"""
+                             r"""[^;{]*?\.\s*on\s*(?:\?\.\s*)?(?P<loop>\()\s*(?P=v)\s*,\s*""")
+EDIT_FILTER = re.compile(r"\.\s*shown\b|\bSHOWN\b|\{[^{}]*\bshown\b[^{}]*\}\s*\)\s*=>")
+ROWS["ED05"] = ROWS["ED06"] = {EDITOR: ""}
+SCRIPTS = (path.relative_to(ROOT).as_posix() for path in (ROOT / "app").rglob("*.js") if not path.name.endswith("-source.js"))
+ROWS["ED07"] = dict.fromkeys(sorted(path for path in SCRIPTS if path != EDITOR and not path.startswith("app/extensions/packages/")), "")
 # Codex enables each row or exact path in the integration commit that retires its copies.
 # Review settings here only. The migration worktree cannot grant itself an exception.
 ENFORCED = {row: tuple(ROWS[row]) for row in (
     "T01", "T02", "T03", "T04", "G01", "G02", "G05", "G08", "G09", "G17", "SUI03", "SUI01", "SUI02", "D04", "SUI05", "F03", "M3"
 )}
 ENFORCED.update({row: tuple(sites) for row, sites in ADAPTERS.items()})
+ENFORCED.update({row: tuple(ROWS[row]) for row in ("ED05", "ED06", "ED07")})
 ENFORCED["SUI04"] = tuple(ROWS["SUI04"])
 ENFORCED["SUI07"] = tuple(ROWS["SUI07"])
 ENFORCED["G03"] = (
@@ -905,6 +925,44 @@ def finds(row, path, raw):
         yield from ui_findings(row, path, source, uncommented)
     if row == "G03":
         yield from curve_findings(path, source)
+    if row in ("ED05", "ED06", "ED07"):
+        yield from change_findings(row, path, source, IGNORED.sub(lambda m: blank(m[0]) if m[0].startswith(("//", "/*")) else m[0], raw))
+
+
+def change_findings(row, path, source, uncommented):
+    if row == "ED07":
+        for hit in CHANGE_LISTENER.finditer(uncommented):
+            start, call = hit.end(), hit.start("call") if hit["call"] else hit.start("loop")
+            name = re.match(r"[A-Za-z_$][\w$]*(?=\s*[,)])", source[start:])
+            try:
+                at, body = function_scope(source, (name[0],)) if name else (start, source[start:end_of(source, call, ")")])
+            except ValueError:
+                continue  # a listener defined some other way
+            if filtered := EDIT_FILTER.search(body):
+                yield at + filtered.start(), "an edit-only \"change\" listener subscribes with onEdit"
+        return
+    try:
+        at, body = function_scope(source, ("announceChange",))
+    except ValueError as error:
+        yield 0, str(error)
+        return
+    if row == "ED05":
+        rest = uncommented[:at] + blank(uncommented[at:at + len(body)]) + uncommented[at + len(body):]
+        for hit in RAW_CHANGE.finditer(rest):
+            yield hit.start(), "the editor emits \"change\" from announceChange only"
+        return
+    for name in ANNOUNCED:
+        try:
+            at, body = function_scope(source, (name,))
+        except ValueError as error:
+            yield 0, str(error)
+            continue
+        if not re.search(r"\bannounceChange\s*\(", body):
+            yield at, f"{name} must announce its change (announceChange)"
+
+
+ANNOUNCER = 'function announceChange(d){G.WaffleExtensions?.notify("documentChanged");navEmit("change",d);} function applyChange(o){announceChange(o);}'
+LISTENERS = "h.onEdit(d => index()); h.on?.('change', refresh); function refresh(d) { paint(d?.source); }"
 
 
 # The footprint a placed part uses is its chosen alternate (part.footprintName) or the default, with a
@@ -1094,6 +1152,12 @@ def controls():
          'command(view, "Fit Document", "0", "fit")'),
         ("ED04", "app/shell/workbench/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
          "for (const v of owned) { if (v.points) v.item.points = v.points.map(move); else v.item.x = v.x + dx; }"),
+        *((("ED05", EDITOR, ANNOUNCER, raw) for raw in ('function restoreProjectEntry(e){G.WaffleExtensions?.notify("documentChanged");}',
+                                                          "function showProject(p){navEmit('change',{});}", "function undo(){notify ?. ( `documentChanged` );}"))),
+        *((("ED07", "app/shell/palette-search/palette.js", LISTENERS, raw) for raw in ("h.on('change', d => { if (d?.shown) return; index(); });",
+                                                                                      "h.on?.(`change`, note); function note(d) { if (!d.shown) index(); }",
+                                                                                      'for (const t of ["change", "document"]) h.on?.(t, d => { if (d?.shown) return; index(); });',
+                                                                                      "h.on('change', ({shown}) => { if (!shown) index(); });"))),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
@@ -1130,6 +1194,13 @@ def controls():
     for row, path, delegate, restored in behavior:
         if list(finds(row, path, delegate)) or not list(finds(row, path, delegate + "\n" + restored)):
             raise SystemExit(f"single-owner {row} behavior control failed: {path}")
+    paths = ANNOUNCER + ' function restoreProjectEntry(e){navEmit("replace");announceChange(SHOWN);} function undo(){if(!saved)announceChange(SHOWN);}'
+    shown = ' function showProject(p){navEmit("replace");if(clean)announceChange(SHOWN);else change();}'
+    unannounced = shown.replace("announceChange(SHOWN)", "refresh()")
+    if list(finds("ED06", EDITOR, paths + shown)) or not all(list(finds(row, EDITOR, text)) for row, text in (
+            ("ED06", paths + unannounced), ("ED06", paths + unannounced.replace("refresh()", "UNDO.unchanged()")),
+            ("ED05", "function applyChange(o){navEmit('change',o);}"), ("ED05", ANNOUNCER + ANNOUNCER))):
+        raise SystemExit("single-owner ED05/ED06 project switch control failed")
     preview = "function generate() { return captureRun(p, o, settings, s => s.run(set)); }"
     package = "function release() { return captureRun(p, o, settings, s => s.run(set)); }"
     restored = preview.replace("return", "J().settle?.(p, set, o); return")
