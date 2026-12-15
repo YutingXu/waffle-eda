@@ -1150,4 +1150,25 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   }
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }
+// The flip ghost of a part on an alternate footprint previews that footprint mirrored, the same pads the flip
+// then stores; flipping back previews the original alternate.
+{
+  const pad = (number, x, y) => ({number, x, y, w: .8, h: .5, shape: "rect", layer: "Top"});
+  const base = {name: "BASE", pads: [pad("1", -1, 0), pad("2", 1, 0)], shapes: []};
+  const alt = {name: "ALT", pads: [pad("1", -2.5, .4), pad("2", 2.5, .4)], shapes: []};
+  const proj = A.project("ghost");
+  proj.library = [{id: "two", name: "Two", prefix: "U", footprint: base, footprints: [base, alt]}];
+  const doc = {id: "b", kind: "pcb", name: "Board", items: [{id: "u1", kind: "part", def: "two", ref: "U1", x: 10, y: 5, angle: 0, layer: "Top", footprintName: "ALT"}]};
+  proj.documents = [doc];
+  const defs = () => new Map(proj.library.map(d => [d.id, d]));
+  const pads = (fp, part) => fp.pads.map(q => [q.number, ...A.world([q.x, q.y], part).map(n => +n.toFixed(6)), q.layer]);
+  const preview = E.previewDef(defs().get("two")), ghost = {...doc.items[0], def: preview.id, layer: "Bottom"};
+  const previewed = pads(A.placedFootprint(new Map([[preview.id, preview]]), ghost), ghost);
+  assert.deepEqual(previewed.map(r => r[1]), [12.5, 7.5], "the ghost shows the alternate's pads, mirrored");
+  E.flip(doc, proj, ["u1"]);
+  const part = doc.items[0], flipped = pads(A.placedFootprint(defs(), part, doc), part);
+  assert.deepEqual(flipped, previewed, "the flip stores the footprint its ghost previewed");
+  const back = {...part, def: defs().get(part.def).mirrorOf, layer: "Top"};
+  assert.deepEqual(A.placedFootprint(defs(), back, doc).name, "ALT", "flipping back previews the original alternate");
+}
 console.log("PASS pcb-edit");
