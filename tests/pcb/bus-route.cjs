@@ -145,17 +145,17 @@ test("a ribbon move that runs out of work stops short of the cursor", () => {
 function withCap(fn) {
   const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now};
   let t = 0;
-  cap.browser = true; cap.now = () => t += R.core.LIVE_CAP_MS;
+  cap.browser = true; cap.now = () => t += R.core.CAPS.move;
   try { return fn(); } finally { Object.assign(cap, saved); }
 }
 
-test("the real-time backstop stops an interactive ribbon move with status timeout; a headless one ignores it", () => {
+test("the real-time backstop stops an interactive ribbon move and says so; a headless one ignores it", () => {
   const trips = R.core.cap.trips;
-  for (const [o, status] of [[{interactive: true}, "timeout"], [{}, "ok"]]) {
+  for (const [o, status] of [[{interactive: true}, "timeout: Stopped at the time limit (200 ms)"], [{}, "ok"]]) {
     const {board, defs, BYTE} = makeAtriumDDRBoard();
     const s = B.begin(board, defs, {nets: BYTE, near: [18, 25], layer: "Top", mode: "walkaround", ...o});
     s.move([22, 24.6]); s.click();
-    assert.equal(withCap(() => s.move([39, 24.6]).status), status, JSON.stringify(o));
+    assert.equal(withCap(() => { const r = s.move([39, 24.6]); return r.timeout ? "timeout: " + r.statusText.split(":")[0] : r.status; }), status, JSON.stringify(o));
   }
   assert.equal(R.core.cap.trips, trips + 1);
 });

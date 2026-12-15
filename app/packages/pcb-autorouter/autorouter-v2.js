@@ -100,7 +100,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     const G = AR().core.geometry, job = prep.job;
     const b = job.bounds, idx = G.bucketIndex(b[0] - 5, b[1] - 5, b[2] + 5, b[3] + 5, 1);
     const netId = new Map(prep.netNames.map((n, i) => [n, i])), layerBit = new Map(prep.layers.map((l, i) => [l, 1 << i])), all = (1 << prep.layers.length) - 1;
-    for (const o of job.obstacles) idx.add({k: o.k, c: o.c, r: o.r, lm: o.lm, net: o.net, clr: o.clr, fixed: true});
+    for (const o of job.obstacles) idx.add({k: o.k, c: o.c, r: o.r, lm: o.lm, net: o.net, clr: o.clr, fixed: true, blockTrack: o.blockTrack, blockVia: o.blockVia});
     const edges = [];
     const ol = job.outline;
     if (ol) for (let i = 0, n = ol.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [ol[2 * i], ol[2 * i + 1], ol[2 * j], ol[2 * j + 1]], r: 0}); }
@@ -129,7 +129,8 @@ globalThis.WaffleAutorouterV2 = (() => {
         for (let i = 0; i < S.c.length; i += 2) if (!inside(S.c[i], S.c[i + 1])) return false;
         for (const e of edges) if (G.shapeDist(S, e) < job.edgeClearance - 1e-7) return false;
         const bad = idx.query(S.bb, reach, o => {
-          if (!(o.lm & S.lm) || o.id === it.id) return false;
+          // A restricted keep-out stops only the kinds it restricts (autorouter.js blockTrack/blockVia).
+          if (!(o.lm & S.lm) || o.id === it.id || (S.k === 0 ? o.blockVia === false : o.blockTrack === false)) return false;
           if (o.net > 0 && o.net === S.net) return false;
           const need = Math.max(clrOf(S.net), o.fixed ? (o.net > 0 ? clrOf(o.net) : Math.max(o.clr || 0, clrOf(S.net))) : clrOf(o.net));
           return G.shapeDist(S, o) < need - 1e-7;

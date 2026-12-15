@@ -951,7 +951,7 @@ globalThis.WaffleBusRoute = (() => {
         return {pitch: r6(pitch), gap: r6(pitch - (cfg.widths[a] + cfg.widths[b]) / 2)};
       })();
       const out = {preview, vias: C.previewVias(st.vias),
-        pushed: pushedItems, hidden, status: r ? r.status : "ok", reached: st.done, end, length: longest, headLength: r ? plen(r.spine || []) : 0,
+        pushed: pushedItems, hidden, status: r ? r.status : "ok", ...r?.timeout ? {timeout: true, statusText: r.statusText} : {}, reached: st.done, end, length: longest, headLength: r ? plen(r.spine || []) : 0,
         mode: st.mode, modeName: C.MODE_NAMES[st.mode], corner: st.corner, cornerName: C.CORNER_NAMES[st.corner], layer: L.layer, width: Math.max(...(cfg.widths || [0.2]).filter(finite)), via: {...st.via}, ms: r ? r.ms : 0,
         halo: r?.spine && r.spine.length > 1 ? {points: r.spine, width: 2 * cfg.half + 2 * clr, layer: L.layer} : null, boundaries: [],
         bus: {nets: nets.slice(), order: (cfg.order || []).map(k => nets[k]), members: rows, target: grp.target, tolerance: grp.tolerance, group: grp.name, neck: !!cfg.neck,

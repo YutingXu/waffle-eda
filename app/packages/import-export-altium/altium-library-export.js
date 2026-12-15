@@ -772,7 +772,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const setRoundRect = (layerIdx, row) => {
       if (overrideSize != null) return;
       if (padShapeByte(row.shape) === 9) {
-        const pct = Math.min(100, Math.max(0, Math.round((Atr.padCornerRatio ? Atr.padCornerRatio({...o, ...row}) : (row.roundrectRadiusRatio ?? o.roundrectRadiusRatio ?? 0.25)) * 200)));
+        const pct = Math.min(100, Math.max(0, Math.round(Atr.padCornerRatio({...o, ...row}) * 200)));
         details[532 + layerIdx] = 9;
         details[564 + layerIdx] = pct;
       }

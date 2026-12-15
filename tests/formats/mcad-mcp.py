@@ -10,6 +10,7 @@
 Usage: python3 tests/formats/mcad-mcp.py [-v]
 """
 import importlib.util
+import os
 from pathlib import Path
 import re
 import shutil
@@ -28,6 +29,7 @@ _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 Server = _mod.Server
 FIX = ROOT / "tests" / "fixtures" / "mcad"
+DATE = "2026-11-19T12:00:00Z"
 
 
 class MCADTools(unittest.TestCase):
@@ -37,10 +39,16 @@ class MCADTools(unittest.TestCase):
         shutil.copytree(FIX / "native", self.dir, dirs_exist_ok=True)
         self.path = self.dir / "Board.waffle"
         shutil.copy(FIX / "tray.step", self.dir / "tray.step")
+        # A zone away from UTC all year (no daylight saving): exchange files must not depend on the machine's zone.
+        os.environ["TZ"], self.zone = "Asia/Kolkata", os.environ.get("TZ")
         self.server = Server(self, self.path, True)
 
     def tearDown(self):
         self.server.stop()
+        if self.zone is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = self.zone
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def call(self, name, args):
@@ -59,14 +67,14 @@ class MCADTools(unittest.TestCase):
         self.assertFalse(list(self.dir.glob("*.waffle-ai")))
 
     def test_export_import_round_trip(self):
-        out = self.call("export_idx", {"kind": "baseline", "date": "2026-11-19T12:00:00"})
+        out = self.call("export_idx", {"kind": "baseline", "date": DATE})
         idx = Path(out["files"][0]["path"])
         self.assertEqual(idx.parent, self.dir / "Board-outputs" / "mcad")
         self.assertEqual(out["problems"], [])
         self.assertEqual(idx.read_text(), (FIX / "baseline.idx").read_text(), "the same baseline as the golden")
         self.assertTrue(out["proposal_file"].endswith(".waffle-ai"), out)
         # Write the baseline into the project, then simulate an MCAD move of R1.
-        out = self.call("export_idx", {"kind": "baseline", "date": "2026-11-19T12:00:00", "mode": "write"})
+        out = self.call("export_idx", {"kind": "baseline", "date": DATE, "mode": "write"})
         self.assertEqual(read_design(self.path)["documents"][0]["mcad"]["baseline"]["seq"], 1)
         text = idx.read_text()
         m = re.search(r'<foundation:Item id="IT_\d+" geometryType="COMPONENT">\s*<foundation:Name>R1</foundation:Name>[\s\S]*?</foundation:Item>', text)
@@ -82,11 +90,13 @@ class MCADTools(unittest.TestCase):
         saved = read_design(self.path)
         self.assertEqual(next(i for i in saved["documents"][0]["items"] if i["id"] == "pR1")["x"], 13)
         self.assertEqual(self.call("mcad_status", {})["inbox"]["accepted"], 1)
-        resp = self.call("export_idx", {"kind": "response", "date": "2026-11-19T12:00:00"})
+        resp = self.call("export_idx", {"kind": "response", "date": DATE})
         self.assertEqual((resp["stats"]["accepted"], resp["stats"]["rejected"]), (1, 0))
         self.assertNotIn("proposal_file", resp, "a response records nothing in the project")
-        idf = self.call("export_idx", {"kind": "idf", "date": "2026-11-19T12:00:00"})
+        idf = self.call("export_idx", {"kind": "idf", "date": DATE})
         self.assertEqual(sorted(Path(f["path"]).suffix for f in idf["files"]), [".emn", ".emp"])
+        for f in idf["files"]:
+            self.assertIn(' 2026/11/19.12:00:00 1\n', Path(f["path"]).read_text(), "the IDF header date is the UTC time given")
 
     def test_refusals(self):
         (self.dir / "bad.idx").write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')

@@ -1498,23 +1498,24 @@ function withCap(ms, fn) {
   try { return fn(); } finally { Object.assign(cap, saved); }
 }
 
-test("the real-time backstop stops an interactive move with status timeout; headless calls ignore it", () => {
+test("the real-time backstop stops an interactive move and says so; headless calls ignore it", () => {
   assert.equal(R.core.cap.browser, false, "Node and JSC (tests, CLI) never arm the backstop by default");
   const cluster = [[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"}));
   const board = {kind:"pcb", items:cluster, outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
   const move = o => {
     const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[0, 0], mode:"walkaround", width:.2, rules:{clearance:.2}, ...o});
-    try { const r = s.move([10, 0]); return {status:r.status, key:JSON.stringify([r.status, r.preview.map(x => x.points)])}; } finally { s.cancel(); }
+    try { const r = s.move([10, 0]); return {status:r.status, timeout:r.timeout, text:r.statusText, key:JSON.stringify([r.status, r.preview.map(x => x.points)])}; } finally { s.cancel(); }
   };
   const route = () => R.route(board, new Map(), {net:"S", from:[0, 0], to:[10, 0], layers:["Top"], width:.2, rules:{clearance:.2}});
   const full = move({interactive:true}), headless = move({}), routed = JSON.stringify(route().legs);
   assert.equal(full.status, "ok");
-  const ends = [], saved = globalThis.WaffleDiagnostics, trips = R.core.cap.trips, LIVE = R.core.LIVE_CAP_MS;
+  const ends = [], saved = globalThis.WaffleDiagnostics, trips = R.core.cap.trips, LIVE = R.core.CAPS.move;
   globalThis.WaffleDiagnostics = {performance:{begin:() => ({start() {}, end:o => { ends.push(o); }, run(fn, ...a) { const r = fn(...a); ends.push("completed"); return r; }})}};
   try {
     // Every backstop read lands a whole cap later: the first budget check after the move starts trips it.
     const capped = withCap(LIVE, () => move({interactive:true}));
-    assert.equal(capped.status, "timeout", "a stopped move says so; it never looks like a budget result");
+    assert.equal(capped.timeout, true, "a stopped move says so; it never looks like a budget result");
+    assert.match(capped.text, /^Stopped at the time limit \(200 ms\): /);
     assert.equal(R.core.cap.trips, trips + 1);
     assert.deepEqual(ends, ["cancelled"], "the trip ends the move's performance span cancelled");
     ends.length = 0;
@@ -1525,13 +1526,57 @@ test("the real-time backstop stops an interactive move with status timeout; head
     assert.ok(ends.length >= 2 && ends.every(o => o === "completed"), ends.join());
     // The MCP boundary arms it explicitly, in any host.
     const t = withCap(1, () => { R.core.cap.browser = false; return R.core.realtime(route, {ms:1}); });
-    assert.equal(t.status, "timeout");
     assert.equal(t.timeout, true);
     assert.equal(R.core.cap.trips, trips + 2);
   } finally { globalThis.WaffleDiagnostics = saved; }
 });
 
-test("MCP routing tools arm the backstop at ten times time_limit_ms and fail with the timeout text; direct calls stay unarmed", () => {
+test("a stopped head keeps its legality: a violating head the backstop stopped is never anchored", () => {
+  // The start lies inside another net's via clearance, so the head's first segment is a violation. Tripping the
+  // backstop at each of the first reads of a move must leave that status, and the click guard, as they are.
+  const board = {kind:"pcb", items:[{id:"v", kind:"via", x:.5, y:.1, diameter:.4, drill:.2, layer:"Multi", net:"B"}], outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now}, seen = [];
+  cap.browser = true;
+  try {
+    for (const mode of ["walkaround", "hug"]) for (let k = 1; k <= 12; k++) {
+      let reads = 0; cap.now = () => (++reads > k ? 1e12 : 0);
+      const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[0, 0], mode, width:.2, rules:{clearance:.2}, interactive:true});
+      try { const r = s.move([10, 0]); cap.now = () => 0; seen.push({mode, k, status:r.status, timeout:!!r.timeout, anchored:s.click().anchored}); } finally { s.cancel(); }
+    }
+  } finally { Object.assign(cap, saved); }
+  assert.ok(seen.some(x => x.timeout && x.status === "violation"), "some stopped heads are violations: " + JSON.stringify(seen));
+  assert.deepEqual(seen.filter(x => x.status === "violation" && x.anchored), [], "a violating head is never anchored");
+});
+
+test("a tripped backstop stops the work itself, and a nested call never re-arms it", () => {
+  const cluster = [[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"}));
+  const board = {kind:"pcb", items:cluster, outline:[[-5, -8], [35, -8], [35, 8], [-5, 8]]};
+  const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now};
+  const work = trip => {
+    let t = 0; cap.browser = true; cap.now = () => trip ? t += 1e6 : 0;
+    const s = R.begin(board, new Map(), {net:"S", layer:"Top", start:[0, 0], mode:"walkaround", width:.2, rules:{clearance:.2}, interactive:true});
+    try { const w0 = R.core.work(); s.move([10, 0]); return R.core.work() - w0; } finally { s.cancel(); Object.assign(cap, saved); }
+  };
+  const full = work(false), tripped = work(true);
+  // Measured: 32 units of work stopped, 108 not.
+  assert.ok(tripped < full / 2, "a stopped move does " + tripped + " queries of work, an unstopped one " + full);
+  let t = 0; cap.now = () => t;
+  try {
+    const trips = cap.trips;
+    const r = R.core.realtime(() => {
+      t = 50;
+      const inner = R.core.realtime(() => { t = 70; R.core.clock(); return {capped:R.core.capped()}; }, {ms:10});
+      assert.equal(inner.capped, false, "the inner call runs under the outer 100 ms cap, not its own 10 ms");
+      assert.equal(inner.timeout, undefined);
+      t = 150; R.core.clock();
+      return {capped:R.core.capped()};
+    }, {ms:100});
+    assert.deepEqual([r.capped, r.timeout, cap.trips - trips], [true, true, 1]);
+    assert.equal(R.core.capped(), false, "the cap resets when the outer call returns");
+  } finally { Object.assign(cap, saved); }
+});
+
+test("MCP routing tools arm the backstop at ten times time_limit_ms (for each multi_route member) and fail with the time-limit text; direct calls stay unarmed", () => {
   for (const m of ["route-suggest-engine", "multi-route", "bus-route"]) require("../../app/packages/pcb-routing/" + m + ".js");
   require("../../mcp/headless.js"); require("../../mcp/authoring.js");
   const call = (op, args = {}, body) => { try { return JSON.parse(globalThis.WaffleHeadless(JSON.stringify({op, args}), body).split("\n")[0]); } catch (e) { return {error:e.message}; } };
@@ -1544,10 +1589,10 @@ test("MCP routing tools arm the backstop at ten times time_limit_ms and fail wit
   assert.equal(call("route", route).method, "walkaround");
   assert.equal(call("multi_route", multi).routed, 2);
   let t = 0, step = 600;
-  cap.now = () => t += step;   // every read of the clock is 600 ms later: past 10 x 100 ms on the second read
+  cap.now = () => t += step;   // every read of the clock is 600 ms later: past 10 x 100 ms (2 x that for two members) within a few reads
   try {
     for (const [op, args] of [["route", route], ["suggest_route", route], ["multi_route", multi]])
-      assert.match(call(op, args).error || "", /^Stopped after 1000 ms: /, op);
+      assert.match(call(op, args).error || "", op === "multi_route" ? /^Stopped at the time limit \(2000 ms\): / : /^Stopped at the time limit \(1000 ms\): /, op);
     assert.equal(cap.trips, trips + 3);
     assert.equal(R.route(d, new Map(), {from:[2, 10], to:[30, 10], net:"S"}).ok, true, "R.route itself is not armed");
     step = 0;   // the backstop resets after each call, and a clock that does not pass 10 x 100 ms never trips it

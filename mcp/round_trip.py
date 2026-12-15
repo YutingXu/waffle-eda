@@ -149,6 +149,9 @@ def round_trip_report(automation, a):
     project_json = json.loads(snapshot)
     body = snapshot.encode("utf-8")
     del snapshot
+    # A document the project lacks is refused, never assessed as "nothing is lost".
+    if a.get("document_id") and not any(d.get("id") == a["document_id"] for d in project_json.get("documents", [])):
+        raise ValueError("The project has no document " + str(a["document_id"])[:200] + ". list_documents lists the documents with their IDs.")
 
     import_report = None
     import_summary = None

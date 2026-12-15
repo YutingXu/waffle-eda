@@ -931,7 +931,7 @@ globalThis.WaffleDiffPair = (() => {
         uncoupled:Math.max(t.unP, t.unN), uncoupledOk:Math.max(t.unP, t.unN) <= st.maxUncoupled + 1e-9, coupledLength:t.coupled,
         gap:st.gap, width:st.width, pitch:st.gap + st.width, layer:leg().layer, mode:st.mode, corner:st.corner,
         modeName:C.MODE_NAMES[st.mode], cornerName:C.CORNER_NAMES[st.corner], transition:st.transition, transitionName:TRANSITION_NAMES[st.transition],
-        shrink, entry:t.entry, crossed:r && r.twisted ? {...(r.swap || r.endBreak?.swap || {})} : null, necks:t.necks, pairGap:t.pairGap, pairOk:!t.pairBad, notes, statusName:STATUS_NAMES[status] || status,
+        shrink, entry:t.entry, crossed:r && r.twisted ? {...(r.swap || r.endBreak?.swap || {})} : null, necks:t.necks, pairGap:t.pairGap, pairOk:!t.pairBad, notes, statusName:STATUS_NAMES[status] || status, ...r?.timeout ? {timeout:true, statusText:r.statusText} : {},
         ms:r ? r.ms : 0, pair:{...pair}};
     }
     const pushUndo = l => st.undo.push({legs:st.legs.length, centre:l.centre ? l.centre.slice() : null, br:l.br, side:l.side, dir:l.dir, base:new Map(st.base), vias:st.vias.length,
