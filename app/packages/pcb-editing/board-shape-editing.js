@@ -2,9 +2,9 @@
 // Board Shape dialogs and the explicit outline-edit tool share these operations.
 globalThis.WaffleBoardShapeEditing = (() => {
   const geometry = globalThis.WaffleBoardShape;
-  const {TOL, CORNERS, roundPoint: P, roundScalar: r6, pointAt: at, contourBounds, head,
+  const {CORNERS, roundPoint: P, roundScalar: r6, pointAt: at, contourBounds, head,
     sweep, rect, circle:circleShape, contourLength, signedArea, bounds, scale, translate, arc, line, ends, tail,
-    fromBulge, bulgeOf, angleOf, within, splitArc, arcThrough, orient, dedupe, polyArea, flattenContour, cornerCut, segLength, crossingProblem, misplacedCutouts} = geometry;
+    fromBulge, bulgeOf, angleOf, within, splitArc, arcThrough, orient, cornerCut, segLength, crossingProblem, misplacedCutouts} = geometry;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const D2R = Math.PI / 180;
 
@@ -358,50 +358,6 @@ globalThis.WaffleBoardShapeEditing = (() => {
     return null;
   }
 
-  // Offset a polygon by d (positive grows it): round joins on the outer side,
-  // mitred joins inside. Self-intersections from large inward offsets are not
-  // removed. Returns a new polygon.
-  function offset(points, d, tol = TOL) {
-    const q = dedupe(points, true);
-    if (q.length < 3 || !d) return q.map(P);
-    const n = q.length, sgn = polyArea(q) > 0 ? 1 : -1, r = Math.abs(d), out = [];
-    const nrm = (a, b) => { const l = dist(a, b) || 1, ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l; return [sgn * uy, -sgn * ux]; };
-    const N = q.map((p, i) => nrm(p, q[(i + 1) % n]));
-    const {project, arcEdge} = WaffleGeometryCurves, limits = {legacyRadians: true, maxStep: tol < r ? 180 : 90};
-    for (let i = 0; i < n; i++) {
-      const p = q[i], n0 = N[(i - 1 + n) % n], n1 = N[i];
-      const turn = n0[0] * n1[1] - n0[1] * n1[0];
-      const a0 = [p[0] + n0[0] * d, p[1] + n0[1] * d], a1 = [p[0] + n1[0] * d, p[1] + n1[1] * d];
-      const outward = (sgn * turn > 0) === (d > 0);
-      if (dist(a0, a1) < 1e-9) { out.push(P(a1)); continue; }
-      if (outward) {
-        // Round join around p from a0 to a1.
-        const start = Math.atan2(a0[1] - p[1], a0[0] - p[0]);
-        let turn = Math.atan2(a1[1] - p[1], a1[0] - p[0]) - start;
-        if (turn > Math.PI) turn -= 2 * Math.PI; else if (turn < -Math.PI) turn += 2 * Math.PI;
-        out.push(...project([arcEdge({c: p, r, start: -start}, -turn)], tol, limits).map(P));
-      } else {
-        // Mitre: intersect the two offset edges.
-        const pPrev = q[(i - 1 + n) % n], pNext = q[(i + 1) % n];
-        const b0 = [pPrev[0] + n0[0] * d, pPrev[1] + n0[1] * d], b1 = [pNext[0] + n1[0] * d, pNext[1] + n1[1] * d];
-        const x = intersect(b0, a0, a1, b1);
-        out.push(P(x || a1));
-      }
-    }
-    return dedupe(out, true);
-  }
-  function intersect(p1, p2, p3, p4) {
-    const d = (p1[0] - p2[0]) * (p3[1] - p4[1]) - (p1[1] - p2[1]) * (p3[0] - p4[0]);
-    if (Math.abs(d) < 1e-12) return null;
-    const t = ((p1[0] - p3[0]) * (p3[1] - p4[1]) - (p1[1] - p3[1]) * (p3[0] - p4[0])) / d;
-    return [p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])];
-  }
-  // Keep-out ring inside the board edge: [outer polygon, inner polygon].
-  function keepoutRing(shape, width) {
-    const o = flattenContour(shape.contour);
-    return [o, offset(o, -Math.abs(width))];
-  }
-
   return Object.assign(geometry, { PRESETS, analyze, analyzeCircle, resize, wizard, holeItems, vertices, moveVertex, roundCorner, roundCorners, roundCornersEach,
-    insertVertex, deleteVertex, convertToArc, convertToLine, addCutout, replaceCutout, removeCutout, cutoutProblem, offset, keepoutRing});
+    insertVertex, deleteVertex, convertToArc, convertToLine, addCutout, replaceCutout, removeCutout, cutoutProblem});
 })();

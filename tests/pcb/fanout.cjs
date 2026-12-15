@@ -90,6 +90,35 @@ test("direction Disable and power nets are honoured", () => {
   const power = F.plan(d, defs, {powerNets: true});
   assert.ok(power.add.some(i => i.net === "GND" || i.net === "VCC"));
 });
+// Keep-out restrictions (Waffle.keepoutBlocks): a keep-out stops only the kinds it restricts, and the
+// DRC (WafflePCBDraw.keepoutViolations) finds none of the fanned copper in one.
+test("fanout honours keep-out restrictions", () => {
+  for (const m of ["spatial", "pcb-appearance", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = (planner, restrictions, half) => {
+    const {d, defs} = H.routingBoard({seed: 3, ics: 6, passives: 30});
+    const b = A.bounds(d.outline), y = half ? (b[1] + b[3]) / 2 : b[3];
+    if (restrictions !== undefined) d.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true,
+      points: [[b[0], b[1]], [b[2], b[1]], [b[2], y], [b[0], y]], ...(restrictions === null ? {} : {keepoutRestrictions: restrictions})});
+    const plan = F[planner](d, defs, {}), before = new Set(d.items.map(i => i.id));
+    AR.apply(d, plan);
+    return {vias: plan.report.vias, rows: WafflePCBDraw.keepoutViolations(d, defs, {limit: Infinity}).filter(v => !before.has(v.id))};
+  };
+  const bits = A.keepoutBits;
+  for (const planner of ["plan", "planV2"]) {
+    const free = run(planner).vias;
+    // A keep-out of copper regions only lets vias and tracks through: the fanout is the same as without it.
+    const copper = run(planner, bits.copper, false);
+    assert.equal(copper.vias, free, planner + ": a copper-only keep-out stops no via");
+    assert.deepEqual(copper.rows, [], planner);
+    // Via-only and track-only keep-outs over half the board: the kind they restrict stays out.
+    const all = run(planner, null, true);
+    assert.deepEqual(all.rows, [], planner);
+    const vias = run(planner, bits.via, true), tracks = run(planner, bits.track, true);
+    assert.deepEqual(vias.rows, [], planner + ": no fanout via in a via keep-out");
+    assert.deepEqual(tracks.rows, [], planner + ": no fanout track in a track keep-out");
+    assert.ok(vias.vias > all.vias, planner + ": escape tracks cross a via-only keep-out (" + vias.vias + " vs " + all.vias + ")");
+  }
+});
 test("fanout then autoroute on a BGA board completes cleanly", () => {
   const {d, defs} = H.routingBoard({seed: 9, bga: true, ics: 8, passives: 60});
   const t = now();

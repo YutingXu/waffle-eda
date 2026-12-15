@@ -3,7 +3,7 @@ const assert=require("node:assert/strict"), fs=require("node:fs"), path=require(
 globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","board-shape","board-shape-sources","stackup","query","altium-rules","net-intent","signals","rules","project-rules","pcb-pours","pcb-import","io","import-rules","translator-provenance","import-reports"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const name="PiDP11IOExpander.PcbDoc",dir=path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
   const parsed=WaffleIO.read(name,fs.readFileSync(path.join(dir,name))),raw=parsed.documents[0];
   const source=raw.sourceRules,expected=WaffleRules.sourceReport(source,raw);
@@ -52,4 +52,4 @@ for(const m of ["model","board-shape","board-shape-sources","stackup","query","a
   assert.equal(I.pending(projectC).length,0,"the default converts the board's rules without asking");
   assert.ok(messages.at(-1).actions.some(x=>x.label==="Review…"));
   console.log("PASS file-scoped source rule reports, stale offers, native adoption and detached original text, default use");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

@@ -952,9 +952,9 @@ async function testMirrorLifecycleAndThrowResilience() {
   }
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   await testPourWorkerRescope();
   await testDRCWorkerMirror();
   await testMirrorLifecycleAndThrowResilience();
   console.log("worker-rule-compile: PASS");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

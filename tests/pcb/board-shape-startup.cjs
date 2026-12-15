@@ -127,5 +127,4 @@ async function shapeBeforeItsStyle() {
   assert.equal(shape.open({}), "dialog", "a settled UI still opens synchronously");
   console.log("PASS direct Board Shape dialog and inspector wait for their shared startup stylesheet");
 }
-globalThis.__testDone = shapeBeforeItsStyle();
-globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(shapeBeforeItsStyle);

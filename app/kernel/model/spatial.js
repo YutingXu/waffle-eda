@@ -14,11 +14,13 @@ globalThis.WaffleSpatial = (() => {
       return [Math.floor(box[0]/size),Math.floor(box[1]/size),Math.floor(box[2]/size),Math.floor(box[3]/size)];
     }
     const count=r=>(r[2]-r[0]+1)*(r[3]-r[1]+1);
+    // A cell walk steps by one, which stalls past 2^53 (and on an infinite or NaN bound).
+    const walkable=r=>r.every(Number.isSafeInteger);
     function store(item,order,entry){
       const box=getBox(item);
       if(!box || !box.every(Number.isFinite))return;
       let size=pitch, range=cells(box,size);
-      while(count(range)>24){size*=4;range=cells(box,size);}
+      while(count(range)>24||!walkable(range)){size*=4;range=cells(box,size);}
       if(!levels.has(size))levels.set(size,new Map());
       const grid=levels.get(size),keys=[];
       if(entry){entry.box=box;entry.size=size;entry.keys=keys;}
@@ -89,7 +91,7 @@ globalThis.WaffleSpatial = (() => {
         : bucket=>{if(bucket)for(const e of bucket.entries)if(overlaps(e.box,box))found.add(e);};
       for(const [size,grid] of levels){
         const r=cells(box,size);
-        if(count(r)>grid.size*3){
+        if(!walkable(r)||count(r)>grid.size*3){
           // At overview zoom the viewport may cover millions of empty cells.
           for(const bucket of grid.values())if(bucket.x>=r[0]&&bucket.x<=r[2]&&bucket.y>=r[1]&&bucket.y<=r[3])add(bucket);
         }else{

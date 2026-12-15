@@ -314,5 +314,4 @@ async function inspectorControl() {
     console.log("PASS the Properties history control is a library button shown only for a project in Git.");
   } finally { G.WaffleHost = saved.host; G.WaffleNavCommon = saved.common; G.WaffleUI = saved.ui; }
 }
-globalThis.__testDone = Promise.resolve().then(run).then(liveKiCadHistory).then(inspectorControl);
-globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(() => Promise.resolve().then(run).then(liveKiCadHistory).then(inspectorControl));

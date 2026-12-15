@@ -112,6 +112,7 @@
           if (!(val > 0) && !(kind === "R" && val === 0)) { warnings.push(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is treated as a short."); }
           series.push({part: p, kind, value: val, a: padNode.get(p.id + "/" + pins[0].pin), b: padNode.get(p.id + "/" + pins[1].pin)});
         } else if (other && CH.isRail(other.net)) {
+          if (!(val > 0)) warnings.push(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is left out.");
           shunts.push({part: p, kind, value: val, node: padNode.get(p.id + "/" + pins[0].pin), rail: other.net, v: CH.railVoltage(other.net)});
         } else warnings.push(p.ref + " connects " + pins[0].net + " to " + (other?.net || "nothing") + ", which is not simulated; it is left out.");
         continue;

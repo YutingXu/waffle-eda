@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT / "mcp"))
 sys.dont_write_bytecode = True
 from board_runner import BoardRunner, ToolLimit, jsc_cli_path, load_jsc, resolve
-from server import Server
+from server import Server, error_result
 import sys as _test_sys
 from pathlib import Path as _TestPath
 _test_sys.path.insert(0, str((_TestPath(__file__).resolve().parent / "../support").resolve()))
@@ -86,6 +86,34 @@ class BoardRunnerTests(unittest.TestCase):
                     finally:
                         server.close()
             self.assertEqual(authored_files(temp), before)
+
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_propose_planes_fails_without_its_track_width_modules(self):
+        # plane-planner.js sizes plane necks with IPC-2152 through WaffleCalc. Without either module the tool fails
+        # with the reason; it no longer returns wider IPC-2221 widths that hid the missing module (#239).
+        import board_runner
+        full = board_runner.resolve
+        with tempfile.TemporaryDirectory() as temp:
+            path = make_sample(temp)
+            for missing, message in (("calculators", "Track widths need the calculators module"),
+                                     ("ipc2152", "The IPC-2152 module (ipc2152.js) is not loaded.")):
+                with self.subTest(missing=missing):
+                    server = Server(path)
+                    server.board_runner = BoardRunner("jsc")
+                    self.addCleanup(server.board_runner.close)
+                    without = lambda names: [entry for entry in full(names) if entry[0] != missing]  # noqa: E731
+                    with patch.object(board_runner, "resolve", side_effect=without):
+                        with self.assertRaises(ValueError) as failed:
+                            server.call("propose_planes", {"mode": "plan"})
+                    result = error_result(failed.exception)
+                    self.assertTrue(result["isError"])
+                    self.assertEqual(result["structuredContent"]["error"]["code"], "tool_failed")
+                    self.assertIn(message, result["content"][0]["text"])
+            server = Server(path)
+            server.board_runner = BoardRunner("jsc")
+            self.addCleanup(server.board_runner.close)
+            nets = server.call("propose_planes", {"mode": "plan"})["nets"]
+            self.assertTrue(nets and all(n["method"].startswith("IPC-2152") for n in nets), nets)
 
     @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
     def test_in_process_performance_ignores_wall_clock_changes(self):

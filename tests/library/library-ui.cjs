@@ -121,4 +121,4 @@ async function run() {
   }
   console.log("PASS library dialogs in the editor: Place Placeholder, Resolve, the visual update review, Check and Import Altium DbLib");
 }
-run().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run, {exit: true});

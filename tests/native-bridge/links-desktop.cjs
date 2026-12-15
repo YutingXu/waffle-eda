@@ -66,7 +66,7 @@ globalThis.WaffleNavHost = {
 };
 Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard:{writeText:async value => {copy = value;}}}});
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   enabled = false;
   assert.equal(await D.receive(uri),false);
   assert.equal(picked,0);
@@ -107,7 +107,7 @@ Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard
   await datasheetPages();
   await disabledSubFeatures();
   console.log("Desktop links passed: picker consent, recents, clipboard, partial hydration, duplicate identity, part zoom, disk conflict, Git refresh, missing slide source and datasheet pages.");
-})().catch(error => {console.error(error); process.exitCode = 1;});
+});
 
 async function lazyFolderLinks() {
   const F = WaffleFormat2, C = WaffleFolderProject;

@@ -27,6 +27,7 @@ const model = {
     return {owner:{...file.header,name,items}, dependencies:{libraries:items.filter(r=>r.kind==="part").map(r=>r.def),assets:[]}};
   },
   library(file) { return file.header; },
+  manifestEdits(file, project) { return project.name === file.header.name ? {} : {header:{...file.header,name:project.name}}; },
   documentEdits(_, __, {put,remove}) {return {put,remove};},
   createDocument(d) {return make({id:d.id,kind:d.kind},d.items.slice());},
 };
@@ -89,7 +90,7 @@ function mock({formatVersion="2.0"} = {}) {
   return {host,paths,reads,writes,manifest,doc,staged,open: {grant:"root", manifest, name:"Fixture"},
     hold(p) { gate=p; }};
 }
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   {
     const view = mock(), panel = {kind:"document",docKind:"panel",id:"panel",name:"Assembly",path:"Assembly.wpanel"};
     const original = codec.parse(view.paths.get(view.manifest));
@@ -264,6 +265,11 @@ globalThis.__testDone = (async () => {
   const copied = F.bytesOf(copy.plan.find(row => row.path === disk.doc(2)));
   assert.equal(codec.parse(copied).get("part-doc-2").x,32);
   assert.equal(disk.paths.get(disk.doc(2)),earlier,"Save As keeps the original owner untouched");
+  assert.equal(codec.parse(F.bytesOf(copy.plan.find(row => row.path === "Different.waffle"))).header.name,"Fixture");
+  const named = await p.copyTo("Bench copy.waffle",undefined,"Bench copy");
+  assert.equal(codec.parse(F.bytesOf(named.plan.find(row => row.path === "Bench copy.waffle"))).header.name,"Bench copy",
+    "Save As can name the copy after its new folder");
+  assert.equal(p.project.name,"Fixture","naming the copy leaves this project's name alone");
   assert.equal(p.modified(b.id),true);
   const missing = disk.doc(3), preserved = disk.paths.get(missing);
   disk.paths.delete(missing);
@@ -315,4 +321,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(WaffleDiagnostics.performanceSnapshot(),stopped,"a Save after recording stops adds no diagnostic sample");
   } finally { await temporary.close(); recording.stop(); }
   console.log("PASS visible-only folder open, six boards, coherent leases, document scope, Undo, concurrent Save, atomic asset and Save All");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

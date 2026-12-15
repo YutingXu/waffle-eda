@@ -178,4 +178,6 @@ async function main() {
   assert.equal(await S.sha(input("src",sch).bytes),a.provenance.files[0].sha256);
   console.log("Exact foreign precision passed for scoped native fields, grids, rotation, edit, Undo and discard.");
 }
-main().finally(()=>{C.cancel();cleanup();}).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(async()=>{
+  try{await main();}finally{C.cancel();cleanup();}
+});

@@ -23,7 +23,7 @@ const store = {documentIndex: id => id === "pcb" ? 0 : undefined, itemPositions:
 const context = (cache, signal, generation = 1) => ({project, generation, signal, store, cache});
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // Two users of one generation share a plan.
   {
     const cache = {}, a = new AbortController(), b = new AbortController();
@@ -66,4 +66,4 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   }
   assert.deepEqual(await W.run("eco-compare", {boardId:"gone"}, context({}, new AbortController().signal)), {error:"The board is no longer loaded."});
   console.log("eco-worker: shared, cancelled-then-joined and per-generation plans");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

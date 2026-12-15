@@ -177,7 +177,7 @@ const pool = {size: 3, available: true, run(task) {
   return new Promise((ok, no) => setTimeout(() => { try { ok(PP._internal.core.solve(task)); } catch (e) { no(e); } }, (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 3));
 }, stats: () => ({workerMs: 0})};
 const json = regions => JSON.stringify(regions);
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const cases = +(env("ATRIUM_POUR_FUZZ_BOARDS") || 0) || 40, seed0 = +(env("ATRIUM_POUR_FUZZ_SEED") || 0) || 0xb0a2d;
   const failed = [], times = [];
   let regions = 0, maxScale = 0, minScale = Infinity, shapedPours = 0;
@@ -213,5 +213,4 @@ globalThis.__testDone = (async () => {
   console.log("pour-fuzz-board: " + cases + " boards from seed " + seed0.toString(16) + ", " + regions + " regions, scale " + minScale.toFixed(0) + ".." + maxScale.toFixed(0) +
     " units/mm, per board median " + times[times.length >> 1].toFixed(1) + " ms (serial pour); " + shapedPours + " pours with necks removed or outlines only; " + failed.length + " failures");
   assert.equal(failed.length, 0, "failing boards: " + failed.map(s => s.toString(16)).join(", "));
-})();
-globalThis.__testDone.catch(e => { console.error(e); if (globalThis.process) process.exitCode = 1; });
+});
