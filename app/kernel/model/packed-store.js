@@ -26,7 +26,7 @@
 // query box within ±(LIMIT - 1) nm meets the clamped box exactly when it meets the true one (a box wholly
 // beyond clamps onto the limit, which no such query reaches). A row whose points, width or drill do not
 // fit has flags.beyond and no points, width or drill: a consumer that needs them asks the owner. Strings
-// are interned per store in append-only tables whose entry 0 is "". A poured polygon has no extent of
+// are interned per store in tables whose entry 0 is "" (see intern). A poured polygon has no extent of
 // its own (its copper belongs to the board, whose pour state online DRC reads it from), so its row has
 // no box flag. counts is the work done (rebuilds, rows derived, pool values moved), which tests measure
 // cost by.
@@ -35,7 +35,9 @@
 // its features, then its bores), one feature row each, the rows of an item together:
 //   role, layer, net, member  indices into tables of the same names (member: the feature's key member, as JSON)
 //   meta     Uint32    index into tables.meta: JSON of what the ink does not hold (a text's placement; a
-//                      bore's to, z, operation, plating, treatment and primary), "" for none
+//                      bore's to, z, operation, plating, treatment and primary), "" for none. Its numbers
+//                      are each a 0, the values at the head of the feature's ink: a move changes the ink,
+//                      not the string. A key whose value is undefined is kept (as HOLE).
 //   flags    Uint8     flags.clear: the feature clears (polarity "clear")
 //   shape    Uint8     stroke, region or flash ink; a round or slot bore cutter
 //   box      Int32 ×4  the feature's bounds rounded outwards and clamped, in nanometres
@@ -45,7 +47,8 @@
 // formats print resolved geometry, and it is off the nanometre grid. Of the ink lengths on three imported
 // boards, 1.5 % (BW1097), 2.2 % (iMX8M) and 4.8 % (ODrive v3) are a whole number of nanometres, and of
 // stroke and cutter widths 69 %, 4 % and 40 % (imported units, rotated lands, text strokes); boxes, which
-// queries read, are nanometres. A path is its edge count and its edges: a line
+// queries read, are nanometres. A feature's ink is its meta's numbers, then its own. A path is its edge
+// count and its edges: a line
 // (op, a, b), a line from where the last one ended (op, b), an arc (op, center, radius, start, sweep and
 // the end angle WaffleGeometryCurves.arcEndAngle gives), an elliptical arc (op, center, both axes, start,
 // sweep). An area is its island count, and per island the hole count, the outer path and each hole's. A
@@ -60,9 +63,10 @@
 // geometry reads rebuilds, as for resolved geometry (WaffleUndoStore.geometryRebuilds: a new journal
 // floor, a board field, the project or its parameters); a drag reads nothing (WaffleUndoStore.liveDrag). A
 // rebuild derives every item again but keeps each id's slot and logs only the rows that came out
-// different, so a follower's delta still holds across it. An item's features are derived with its row. A
-// read derives every row it will write before it writes any, so when an owner throws the store is as it
-// was; when a write throws (an allocation failing) the store is dropped, and the next read returns a new one.
+// different, so a follower's delta still holds across it, unless it starts the tables afresh (see intern).
+// An item's features are derived with its row. A read derives every row it will write before it writes
+// any, so when an owner throws the store is as it was; when a write throws (an allocation failing) the
+// store is dropped, and the next read returns a new one.
 //
 // Revisions. A read that changes a row is one revision. Revisions are counted across all stores, so a
 // revision one store handed out is never another's: delta(r) answers null for a revision this store did
@@ -76,6 +80,12 @@
 // garbage is at least half of what it holds, the live runs are copied into a fresh pool; otherwise it
 // grows by half. A copy moves no more values than the changes since the last one discarded, so a change
 // costs amortised O(its size) (the dynamic-table argument, CLRS §17.4).
+//
+// Reading. The store's arrays are never handed out: a read reallocates a column or pool that grows and
+// rewrites rows in place, so a held array would go stale without a sign. A reader in this thread asks for
+// a row at a time (row, made, kind, generation, current), each answer a copy of the row as it is now; any
+// other reader takes a message, whose buffer is its own. row() and made() decode a message's rows too.
+// A handle (slot, generation) is good for the store that gave it; read() answers the store to use.
 //
 // Messages. snapshot() and delta() send one buffer and the lists of its columns ([name, type, byte offset,
 // length], widest elements first so each is aligned): columns for the items (and a delta's added, changed
@@ -106,7 +116,7 @@ globalThis.WafflePackedStore = (() => {
   const INTERNED = ["kind", "layer", "net", "role", "member", "meta", "aperture"];
   const BOUND = Object.fromEntries([...COLUMNS, ...FEATURES, ["aperture", Uint32Array]].filter(([name]) => INTERNED.includes(name))
     .map(([name, T]) => [name, 2 ** (8 * T.BYTES_PER_ELEMENT)]));
-  const NONE = new Int32Array(0), stores = new WeakMap();
+  const NONE = new Int32Array(0), RESTART = 64, stores = new WeakMap();
   let clock = 0;
   const fits = n => n >= -LIMIT && n <= LIMIT;
   const clamp = n => n < -LIMIT ? -LIMIT : n > LIMIT ? LIMIT : n;
@@ -123,6 +133,7 @@ globalThis.WafflePackedStore = (() => {
       cols: {}, fcols: {}, used: {}, garbage: {}, tables: {}, revision: 0, next: 0, floor: 0, log: new Uint32Array(2048), logged: 0,
       counts: {rebuilds: 0, derived: 0, moved: 0}};
     for (const name of INTERNED) s.tables[name] = {list: [name === "aperture" ? new Float64Array(0) : ""], index: new Map([["", 0]]), at: [0]};
+    s.lists = Object.fromEntries(INTERNED.map(name => [name, s.tables[name].list]));
     for (const P of POOLS) {
       s.used[P.name] = s.garbage[P.name] = 0;
       for (const [name, T, width] of P.columns) s[P.into][name] = new T(256 * width);
@@ -133,18 +144,16 @@ globalThis.WafflePackedStore = (() => {
       // Slots below rows hold a row or are free (kind 0); live rows: count.
       get rows() { return s.rows; },
       get count() { return s.count; },
-      // Reread after each read(): a column that grew is a new array.
-      get columns() { return s.cols; },
-      get features() { return s.fcols; },
       // The bytes its typed arrays hold (columns, pools and log).
       get bytes() { return [...Object.values(s.cols), ...Object.values(s.fcols)].reduce((sum, column) => sum + column.byteLength, s.log.byteLength); },
-      tables: Object.freeze(Object.fromEntries(INTERNED.map(name => [name, s.tables[name].list]))),
-      counts: s.counts,
+      get counts() { return {...s.counts}; },
       slot: id => s.slots.get(id) ?? -1,
       id: slot => s.ids[slot],
       // Kind numbers are this store's own (the kernel has no one kind table yet): ask by name.
-      kind: slot => s.tables.kind.list[s.cols.kind[slot]],
-      made: slot => made(s.cols, s.fcols, s.api.tables, slot),
+      kind: slot => s.lists.kind[s.cols.kind[slot]],
+      row: slot => row(s.cols, s.lists, slot),
+      made: slot => made(s.cols, s.fcols, s.lists, slot),
+      generation: slot => s.cols.generation[slot],
       current: (slot, generation) => s.ids[slot] !== undefined && s.cols.generation[slot] === generation,
       snapshot: () => snapshot(s),
       delta: r => delta(s, r)
@@ -159,9 +168,11 @@ globalThis.WafflePackedStore = (() => {
     }
     s.cols = cols;
   }
-  // Tables only grow: a receiver holds them by position and a delta sends only their new tail, so
-  // dropping a string would renumber rows a receiver already holds. A store is rebuilt from nothing
-  // only with its document; until then a table holds every distinct value the board has had.
+  // Between rebuilds tables only grow: a receiver holds them by position and a delta sends only their
+  // new tail, so dropping a string would renumber rows it holds. A rebuild starts them afresh once one
+  // holds more than twice the values the board uses, plus RESTART (text since edited, nets since renamed,
+  // apertures of rules since changed): it writes every row again and is a new floor, so followers take a
+  // snapshot. A table holds at most that, plus the values new since the last rebuild.
   function intern(s, name, value, key = value) {
     const t = s.tables[name];
     let k = t.index.get(key);
@@ -214,6 +225,17 @@ globalThis.WafflePackedStore = (() => {
     }
     return islands;
   }
+  // A feature's meta, as JSON with each number a 0 and its value pushed to the ink, exact; and back,
+  // taking the numbers from reader r. JSON drops a key whose value is undefined: HOLE keeps it.
+  const HOLE = "\u0000";
+  const held = (value, ink) => JSON.stringify(value, (key, v) => typeof v === "number" ? (ink.push(v), 0) : v === undefined ? {[HOLE]: true} : v);
+  function fill(v, r) {
+    if (typeof v === "number") return r.ink[r.k++];
+    if (v === null || typeof v !== "object") return v;
+    if (Object.hasOwn(v, HOLE)) return undefined;
+    for (const key in v) v[key] = fill(v[key], r);
+    return v;
+  }
   // An aperture's key: its bits, so that -0 and 0 stay apart.
   function bits(values) {
     const words = new Uint16Array(values.buffer);
@@ -228,13 +250,14 @@ globalThis.WafflePackedStore = (() => {
     const strings = Object.fromEntries(FEATURE_STRINGS.map(name => [name, []]));
     const row = (k, key, layer, net, meta, flags, shape, bounds, width) => {
       strings.role.push(key.role ?? "bore"); strings.layer.push(layer); strings.net.push(net ?? "");
-      strings.member.push(JSON.stringify(key.member)); strings.meta.push(meta);
+      strings.member.push(JSON.stringify(key.member));
       values.flags[k] = flags; values.shape[k] = SHAPES.indexOf(shape);
       values.box.set(outward(bounds), 4 * k); values.width[k] = width; values.at[k] = ink.length;
+      strings.meta.push(meta ? held(meta, ink) : "");
     };
     features.forEach((f, k) => {
       const {ink: i} = f;
-      row(k, f.key, f.key.layer, f.net, f.text ? JSON.stringify(f.text) : "", f.polarity === "clear" ? CLEAR : 0, i.kind, f.bounds,
+      row(k, f.key, f.key.layer, f.net, f.text, f.polarity === "clear" ? CLEAR : 0, i.kind, f.bounds,
         i.kind === "stroke" ? i.width : 0);
       if (i.kind === "stroke") path(i.centerline, ink);
       else if (i.kind === "region") area(i.islands, ink);
@@ -249,13 +272,19 @@ globalThis.WafflePackedStore = (() => {
     });
     bores.forEach(({bore: b, bounds}, j) => {
       const k = features.length + j, {cutter} = b;
-      row(k, b.key, b.from, null, JSON.stringify({to: b.to, z: b.z, operation: b.operation, plated: b.plated,
-        treatment: b.treatment, primary: b.primary?.member}), 0, cutter.kind, bounds, cutter.diameter);
+      row(k, b.key, b.from, null, {to: b.to, z: b.z, operation: b.operation, plated: b.plated, treatment: b.treatment,
+        ...(b.primary ? {primary: b.primary.member} : null)}, 0, cutter.kind, bounds, cutter.diameter);
       if (cutter.kind === "round") ink.push(cutter.at[0], cutter.at[1]);
       else path(cutter.centerline, ink);
       values.size[k] = ink.length - values.at[k];
     });
     return {features: {length: n, values, strings}, ink: {length: ink.length, values: {ink: Float64Array.from(ink)}, apertures}};
+  }
+  // Row slot of item columns C (a store's, or a message's) with string tables T, decoded.
+  function row(C, T, slot) {
+    return {kind: T.kind[C.kind[slot]], layer: T.layer[C.layer[slot]], net: T.net[C.net[slot]], flags: C.flags[slot],
+      box: Array.from(C.box.subarray(4 * slot, 4 * slot + 4)), xy: Array.from(C.coords.subarray(C.start[slot], C.start[slot] + C.length[slot])),
+      width: C.width[slot], drill: C.drill[slot]};
   }
   // The features and bores of row slot of item columns C and feature columns F (a store's, or a
   // message's) with string tables T, decoded: what resolved geometry gave, but for the owner of each key
@@ -265,11 +294,12 @@ globalThis.WafflePackedStore = (() => {
     for (let k = C.fstart[slot], last = k + C.fcount[slot]; k < last; k++) {
       const r = {ink: F.ink, k: C.istart[slot] + F.at[k]}, shape = SHAPES[F.shape[k]], meta = T.meta[F.meta[k]];
       const member = JSON.parse(T.member[F.member[k]]), layer = T.layer[F.layer[k]], box = Array.from(F.box.subarray(4 * k, 4 * k + 4));
+      const extra = meta ? fill(JSON.parse(meta), r) : null;
       if (shape === "round" || shape === "slot") {
-        const {to, primary, ...rest} = JSON.parse(meta);
+        const {to, ...rest} = extra;
         const cutter = shape === "round" ? {kind: shape, at: [F.ink[r.k], F.ink[r.k + 1]], diameter: F.width[k]} :
           {kind: shape, centerline: readPath(r), diameter: F.width[k]};
-        out.bores.push({member, from: layer, to, ...rest, ...(primary ? {primary} : null), cutter, box});
+        out.bores.push({member, from: layer, to, ...rest, cutter, box});
         continue;
       }
       const ink = shape === "stroke" ? {kind: shape, centerline: readPath(r), width: F.width[k]} :
@@ -277,7 +307,7 @@ globalThis.WafflePackedStore = (() => {
           {kind: shape, at: [r.ink[r.k++], r.ink[r.k++]], clockwiseDegrees: r.ink[r.k++], mirrorLocalX: r.ink[r.k++] === 1,
             aperture: readArea({ink: T.aperture[r.ink[r.k]], k: 0})};
       out.features.push({member, role: T.role[F.role[k]], layer, net: T.net[F.net[k]] || null,
-        polarity: F.flags[k] & CLEAR ? "clear" : "add", ink, box, ...(meta ? {text: JSON.parse(meta)} : null)});
+        polarity: F.flags[k] & CLEAR ? "clear" : "add", ink, box, ...(extra ? {text: extra} : null)});
     }
     return out;
   }
@@ -300,15 +330,14 @@ globalThis.WafflePackedStore = (() => {
       box: extent ? outward(extent) : [0, 0, 0, 0], width, drill,
       runs: {coords: {length: xy.length, values: {coords: xy}}, ...features(resolved)}};
   }
-  // The table entries a derived row would add: {name: Set of keys}.
-  function fresh(s, rows) {
-    const out = Object.fromEntries(INTERNED.map(name => [name, new Set()])), T = s.tables;
-    const add = (name, key) => { if (!T[name].index.has(key)) out[name].add(key); };
+  // The distinct table keys of derived rows: {name: Set of keys}.
+  function keys(rows) {
+    const out = Object.fromEntries(INTERNED.map(name => [name, new Set()]));
     for (const row of rows) {
       if (!row) continue;
-      for (const name of ROW_STRINGS) add(name, row[name]);
-      for (const name of FEATURE_STRINGS) for (const value of row.runs.features.strings[name]) add(name, value);
-      for (const {key} of row.runs.ink.apertures) add("aperture", key);
+      for (const name of ROW_STRINGS) out[name].add(row[name]);
+      for (const name of FEATURE_STRINGS) for (const value of row.runs.features.strings[name]) out[name].add(value);
+      for (const {key} of row.runs.ink.apertures) out.aperture.add(key);
     }
     return out;
   }
@@ -447,24 +476,30 @@ globalThis.WafflePackedStore = (() => {
     if (s?.project !== project) stores.set(doc, s = create(project, doc));
     const was = s.v, p = plan(s, U, was, v);
     if (!p) return null;
-    const rows = p.ops.map(([item]) => item && derive(p.resolve, item)), added = fresh(s, rows);
-    for (const name of INTERNED) if (s.tables[name].list.length + added[name].size > BOUND[name])
-      throw RangeError("Too many distinct values of " + name + " for the packed store");
+    const rows = p.ops.map(([item]) => item && derive(p.resolve, item)), T = s.tables, used = keys(rows);
+    const restart = p.rebuild && !!was && INTERNED.some(name => T[name].list.length > 2 * used[name].size + RESTART);
+    for (const name of INTERNED) {
+      let size = restart ? 1 : T[name].list.length;
+      for (const key of used[name]) if (restart || !T[name].index.has(key)) size++;
+      if (size > BOUND[name]) throw RangeError("Too many distinct values of " + name + " for the packed store");
+    }
     // Every row derived: now write. A throw here (an allocation failing) leaves rows half written, so the
     // store is dropped: the next read builds a new one, whose floor no follower holds (they take a snapshot).
     s.next = clock + 1;
     const logged = s.logged;
     try {
       if (p.rebuild) { s.counts.rebuilds++; if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length); }
+      if (restart) for (const t of Object.values(T)) { t.list.length = t.at.length = 1; t.index = new Map([["", 0]]); }
       p.ops.forEach(([item, slot], k) => { if (item) { s.counts.derived++; write(s, item, rows[k]); } else remove(s, slot); });
     } catch (error) {
       stores.delete(doc);
       throw error;
     }
     s.resolve = p.resolve; s.v = v;
-    if (s.logged !== logged || !was) clock = s.revision = s.next;
-    // The first build is where followers start: it has no changes to report.
-    if (!was) { s.logged = 0; s.floor = s.revision; }
+    // The first build, and tables started afresh, are where followers start: no changes to report.
+    const start = !was || restart;
+    if (s.logged !== logged || start) clock = s.revision = s.next;
+    if (start) { s.logged = 0; s.floor = s.revision; }
     trim(s);
     return s.api;
   }
@@ -538,7 +573,7 @@ globalThis.WafflePackedStore = (() => {
       transfer: [packed.buffer]};
   }
 
-  return Object.freeze({read, views, made,
+  return Object.freeze({read, views, row, made,
     flags: Object.freeze({box: BOX, keepout: KEEPOUT, cutout: CUTOUT, beyond: BEYOND, path: PATH, clear: CLEAR})});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedStore;
