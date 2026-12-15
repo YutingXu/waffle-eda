@@ -296,28 +296,51 @@ globalThis.WaffleImportFormats = (() => {
     spend(points.length);
     return points.map(P);
   }
+  // The circle through a, m and b, with the angles of a and b about it and the signed sweep from
+  // a to b that passes m (degrees, counter-clockwise in the points' own axes); null when collinear.
+  function through3(a, m, b) {
+    const k = circle3(a, m, b);
+    if (!k) return null;
+    const ang = p => Math.atan2(p[1] - k.c[1], p[0] - k.c[0]) * 180 / Math.PI, n = x => ((x % 360) + 360) % 360;
+    const s = ang(a), e = ang(b), ccw = n(ang(m) - s) < n(e - s);
+    return {c: k.c, r: k.r, start: s, end: e, sweep: ccw ? n(e - s) || 360 : -(n(s - e) || 360)};
+  }
   // Arc from a through m to b -> polyline (straight line when collinear).
   function arc3(a, m, b, tol) {
-    const k = circle3(a, m, b);
+    const k = through3(a, m, b);
     if (!k) return [P(a), P(b)];
-    const ang = p => Math.atan2(p[1] - k.c[1], p[0] - k.c[0]) / D;
-    const s = ang(a), e = ang(b), mm = ang(m);
-    const n = x => ((x % 360) + 360) % 360;
-    const ccw = n(mm - s) < n(e - s);
-    const sweep = ccw ? n(e - s) || 360 : -(n(s - e) || 360);
-    const pts = projectArc(k.c, k.r, s, sweep, tol);
+    const pts = projectArc(k.c, k.r, k.start, k.sweep, tol);
     pts[0] = P(a); pts[pts.length - 1] = P(b);
     return pts;
+  }
+  const inRange = (c, r) => r > 0 && r < 1e8 && c.every(v => Math.abs(v) < 1e8);
+  // The native circular arc from a through m to b (model.js pathArc; the Board Shape convention:
+  // degrees counter-clockwise on screen), or null when the points are collinear or out of range.
+  function arcFrom3(a, m, b) {
+    const k = through3(a, m, b);
+    if (!k || !inRange(k.c, k.r)) return null;
+    return {kind: /** @type {"arc"} */ ("arc"), c: P(k.c), r: k.r, start: -k.start, end: -k.end, ccw: k.sweep < 0};
+  }
+  // The circle of a chord from a to b that turns `angle` degrees counter-clockwise in the points'
+  // own axes (Eagle and EasyEDA curves, IDF included angles), with the angle of a about it.
+  function chordCircle(a, b, angle) {
+    const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!angle || !(chord > 0) || !(Math.abs(angle) < 360)) return null;
+    const r = chord / 2 / Math.sin(Math.abs(angle) * Math.PI / 360), h = Math.sqrt(Math.max(0, r * r - chord * chord / 4)) * Math.sign(angle) * (Math.abs(angle) > 180 ? -1 : 1);
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) / chord * h, (a[1] + b[1]) / 2 + (b[0] - a[0]) / chord * h];
+    return inRange(c, r) ? {c, r, start: Math.atan2(a[1] - c[1], a[0] - c[0]) * 180 / Math.PI} : null;
+  }
+  // The native arc (as arcFrom3) of a chord from a to b, on screen, turning `angle` degrees counter-clockwise as seen.
+  function arcFromChord(a, b, angle) {
+    const k = chordCircle([a[0], -a[1]], [b[0], -b[1]], angle);
+    return k && {kind: /** @type {"arc"} */ ("arc"), c: [k.c[0], -k.c[1]], r: k.r, start: k.start, end: k.start + angle, ccw: angle > 0};
   }
   // Arc from a to b turning `angle` degrees counter-clockwise in Y-up axes
   // (Eagle "curve"), returned in the same axes.
   function arcByAngle(a, b, angle, tol) {
-    if (!angle) return [a, b];
-    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (d < 1e-12) return [a, b];
-    const t = angle * D, m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], nrm = [-(b[1] - a[1]) / d, (b[0] - a[0]) / d];
-    const h = d / 2 / Math.tan(t / 2), c = [m[0] + nrm[0] * h, m[1] + nrm[1] * h], r = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    const pts = projectArc(c, r, Math.atan2(a[1] - c[1], a[0] - c[0]) / D, angle, tol);
+    const k = chordCircle(a, b, angle);
+    if (!k) return [a, b];
+    const pts = projectArc(k.c, k.r, k.start, angle, tol);
     pts[0] = a; pts[pts.length - 1] = b;
     return pts;
   }
@@ -669,5 +692,5 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, arcPoints: projectArc, arc3, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
+    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
 })();
