@@ -6,8 +6,8 @@
     <foundation:CreatorCompany></foundation:CreatorCompany>
     <foundation:CreatorSystem>Waffle</foundation:CreatorSystem>
     <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
-    <foundation:CreationDateTime>2026-11-19T12:00:00</foundation:CreationDateTime>
-    <foundation:ModifiedDateTime>2026-11-19T12:00:00</foundation:ModifiedDateTime>
+    <foundation:CreationDateTime>2026-11-19T12:00:00Z</foundation:CreationDateTime>
+    <foundation:ModifiedDateTime>2026-11-19T12:00:00Z</foundation:ModifiedDateTime>
   </foundation:Header>
   <foundation:Body xsi:type="foundation:EDMDDataSetBody">
     <foundation:CartesianPoint id="CP_1" xsi:type="d2:EDMDCartesianPoint">

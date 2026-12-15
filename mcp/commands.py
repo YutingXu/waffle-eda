@@ -27,25 +27,20 @@ def _mod(name, *deps, optional=True):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
 
-for _name, _spec in {
+MODULES.update({
     "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
     "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
-    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance", "wire-edit"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
-    "designator-place": _mod("packages/pcb-placement/designator-place", "model", "rules"),
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place"),
     "component-swap": _mod("packages/library/component-swap", "model"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
-    "impedance": _mod("packages/impedance/impedance"),
-    "calculators": _mod("packages/calculators/calculators", "preferred-values", "stackup", "impedance", "ipc2152", "generic-parts"),
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model"),
     "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
     "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router"),
     "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
-    "query": _mod("packages/query/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
@@ -60,11 +55,9 @@ for _name, _spec in {
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
     "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
-    "diff": _mod("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
-}.items():
-    MODULES.setdefault(_name, _spec)
+})
 
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731

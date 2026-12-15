@@ -706,10 +706,14 @@ globalThis.WaffleEagleExport = (() => {
     // comparing the net name with the pin name as they are written, less the pin's @... suffix, which EAGLE
     // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
+    // EAGLE has no compile mask: every gate of a part with masked gates is written from one device
+    // without their pins (WaffleSchObjects.maskedExport: one plan for the export).
+    const maskPlan = WaffleSchObjects.maskedExport(docs,defs), masks = new Map(docs.map(doc=>[doc,maskPlan.of(doc)]));
+    const defOf = (item,doc) => masks.get(doc).partDef(item,defs.get(item.def));
     const matches = new Map(), partSlots = new Map(), slotOf = new Map();
     for (const doc of docs) for (const item of doc.items) {
       if (item.kind !== "part") continue;
-      const def = defs.get(item.def);
+      const def = defOf(item,doc);
       if (!def?.symbol) continue;
       const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
       matches.set(item,match);
@@ -738,9 +742,10 @@ globalThis.WaffleEagleExport = (() => {
       return out;
     };
     for (const doc of docs) for (const item of doc.items) {
-      if (item.kind === "power") {addSupply(item,doc);continue;}
+      const masked = masks.get(doc).plan(item);
+      if (item.kind === "power" && !masked) {addSupply(item,doc);continue;}
       if (item.kind !== "part") continue;
-      const def = defs.get(item.def);
+      const def = defOf(item,doc);
       if (!def?.symbol) {say(sink,doc,item,"dropped","The component has no schematic symbol geometry.");continue;}
       const match = matches.get(item), unit = item.unit || item.part || 1;
       if (!slotOf.has(item)) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
@@ -762,10 +767,12 @@ globalThis.WaffleEagleExport = (() => {
       const instance = el("instance",{part:part.name,gate,...pos(item.x,item.y),rot:rotation(item.mirror ? angle : -angle,!!item.mirror),
         smashed:attributes.length ? "yes" : undefined},attributes);
       placements.set(item.id,{name:part.name,gate,pins,instance,...(chosen.power ? {power:chosen.power,item,doc} : {})});
-      const approximation = Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
+      const written = Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
         part.name !== item.ref ? "The reference was assigned a unique EAGLE name." :
         item.alt ? "The placed alternate symbol was written as a separate EAGLE device." :
         passive.size ? POWER_PIN_REASON : undefined;
+      const offBoard = masked && masks.get(doc).offBoard(item) ? "It stays on the BOM and board: this writer has no way to leave it out." : "";
+      const approximation = [masked?.reason,offBoard,written].filter(Boolean).join(" ") || undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
     }
     const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),
@@ -776,7 +783,7 @@ globalThis.WaffleEagleExport = (() => {
       for (const gate of list(get(set,"gates"),"gate")) if (parseFloat(gate.attrs.x) || parseFloat(gate.attrs.y))
         say(sink,docs[0],{id:"source/"+gate.sourceOffset},"approximated","The gate's offset from its device origin (where EAGLE places it when the device is added) is written as 0, 0.","Original EAGLE gate offset");
     powerGates(placements,graphs);
-    const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source,graphs.get(doc)));
+    const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source,graphs.get(doc),masks.get(doc)));
     return el("schematic",retained.crossReferences,[
       ...retained.descriptions,container("libraries",[library]),container("parts",parts),container("sheets",sheetNodes)]);
   }
@@ -802,7 +809,7 @@ globalThis.WaffleEagleExport = (() => {
       for (const place of group) place.host = host;
     }
   }
-  function sheet(doc,defs,sink,placements,source,graph = WaffleERC.graph(doc,defs)) {
+  function sheet(doc,defs,sink,placements,source,graph,masks) {
     const nets = new Map(), logical = new Set(graph.nets), sharedNet = new Map();
     const instances = [], plain = [], busses = [], busName = names();
     const add = (net,key,kind,node) => {
@@ -845,7 +852,13 @@ globalThis.WaffleEagleExport = (() => {
       add(net.name,graph.physicalOf(key),"pinref",el("pinref",{part:place.name,gate,pin:name}));
     }
     for (const item of doc.items) {
-      const placed = placements.get(item.id);
+      const placed = placements.get(item.id), masked = masks.plan(item);
+      if (masked && masked.as !== "pinless") {
+        if (masked.as === "drawn") plain.push(...masked.items.flatMap(g=>art(g,g.kind === "label" ? 97 : 94)
+          .map(node=>g.dash ? {...node,attrs:{...node.attrs,style:"shortdash"}} : node)));
+        say(sink,doc,item,masked.as === "dropped" ? "dropped" : "approximated",masked.reason);
+        continue;
+      }
       if (item.kind === "part" || item.kind === "power") {
         if (placed) {
           instances.push(placed.instance);

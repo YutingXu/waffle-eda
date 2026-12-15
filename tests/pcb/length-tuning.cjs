@@ -1014,6 +1014,22 @@ test("stripMeanderOnShadow validates partner segment before mutating primary tra
   assert.deepEqual(b.items.find(i => i.id === primary.id).points, primaryPts);
 });
 
+test("a keep-out in a part's chosen alternate footprint stops the meanders the DRC would flag", () => {
+  const ko = (y0, y1) => ({kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[-3, y0], [33, y0], [33, y1], [-3, y1]]});
+  const plain = {name: "Plain", pads: [], shapes: []}, fenced = {name: "Fenced", pads: [], shapes: [ko(.2, 8), ko(-8, -.2)]};
+  const def = {id: id(), name: "F", footprint: plain, footprints: [plain, fenced]};
+  defs.set(def.id, def);
+  const b = board([part("U1", "pad1", 0, 0, {"1": "S"}), part("U2", "pad1", 30, 0, {"1": "S"}), track("S", "Top", [[0, 0], [30, 0]]),
+    part("U3", "pad1", 0, 20, {"1": "REF"}), part("U4", "pad1", 36, 20, {"1": "REF"}), track("REF", "Top", [[0, 20], [36, 20]]),
+    part("F1", def.id, 0, 0, {}, {footprintName: "Fenced"})]);
+  b.lengthTuning = {version: 1, groups: [{name: "G", members: ["S", "REF"], tolerance: .1}], targets: {}};
+  const r = L.autoTune(b, defs, {style: "mitered", amplitude: 1.5, maxAmplitude: 3, gap: .3});
+  L.applyPlan(b, r.plan);
+  const s = L.evaluate(b, defs)[0].members.find(m => m.name === "S");
+  assert.notEqual(s.status, "pass", "the tuner keeps out of the drawn footprint's keep-out " + JSON.stringify([s.length, s.status]));
+  assert.ok(Math.abs(s.length - 30) < 1e-6, "S keeps its straight route");
+});
+
 test("a plan applied with the caller's index equals one applied by reading the list", () => {
   // Seeded random plans (changes, removals, additions) on boards of 40 and 900 objects; a plan whose
   // removals the index does not hold falls back to the pass over the list.

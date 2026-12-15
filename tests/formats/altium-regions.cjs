@@ -364,4 +364,50 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert(fp.shapes.some(s=>s.cutout));fp.shapes=fp.shapes.filter(s=>!s.cutout);
   assert(JSON.stringify(withGuide)===JSON.stringify(pdf()),"adding an editor cutout leaves printed assembly strokes identical");
 }
+// A polygon pour reads its vertices and arcs as the board outline does: the same points and exact
+// shape, and an arc whose ends miss its vertices is the straight edge the outline reads.
+{
+  const rec=(cx=1000)=>({POLYGONTYPE:"Polygon",LAYER:"TOP",NET:"0",VX0:"0mil",VY0:"0mil",KIND0:"0",
+    VX1:"1000mil",VY1:"0mil",KIND1:"1",CX1:cx+"mil",CY1:"500mil",SA1:"270",EA1:"90",R1:"500mil",VX2:"1000mil",VY2:"1000mil",KIND2:"0",VX3:"0mil",VY3:"1000mil",KIND3:"0"});
+  for(const [cx,arcs] of [[1000,1],[1002,0]]){
+    const q=WafflePCB.polygon(rec(cx),{toLayer:l=>l==="TOP"?"Top":l}),edge=WafflePCB.outline(rec(cx),false,true);
+    assert.deepEqual(q.points,edge.points,"the pour's points are the outline's (centre at "+cx+" mil)");
+    assert.equal((q.regionShape?.contour||[]).filter(g=>g.kind==="arc").length,arcs);
+    assert.equal(q.minPrimLength,undefined,"an absent length sets nothing");
+  }
+  // Altium ends a pour with a copy of its first vertex, sometimes flagged as an arc about an unrelated
+  // centre (antmicro-usp PCB.PcbDoc, AntmicroLogo). It is the same closed pour, with no loop out to that centre.
+  const open=WafflePCB.polygon(rec(),{toLayer:()=>"Top"});
+  for(const end of [{KIND4:"0"},{KIND4:"1",CX4:"200mil",CY4:"100mil",SA4:"63",EA4:"0",R4:"500mil"}]){
+    const closed=WafflePCB.polygon({...rec(),VX4:"0mil",VY4:"0mil",...end},{toLayer:()=>"Top"});
+    assert.deepEqual([closed.points,closed.regionShape.contour],[open.points,open.regionShape.contour],"closing vertex "+JSON.stringify(end));
+  }
+  // Repoured, that pour is one region inside its own outline, as Altium stored it (on main it reached
+  // out to x -0.6 mm and y +3.1 mm).
+  const arcEnd={...rec(),VX4:"0mil",VY4:"0mil",KIND4:"1",CX4:"200mil",CY4:"100mil",SA4:"63",EA4:"0",R4:"500mil"};
+  const zone={id:"z",kind:"zone",...WafflePCB.polygon(arcEnd,{toLayer:()=>"Top",netName:()=>"GND"}),removeDeadCopper:false,clearance:0};
+  const copper=WafflePolygonPour.pour({kind:"pcb",outline:rect(-60,-60,120,120),items:[zone]},new Map(),zone);
+  assert.equal(copper.length,1);
+  const [x0,y0,x1,y1]=copper[0].bounds;
+  assert(x0>-1e-6&&y0>-25.4-1e-6&&x1<38.1+1e-6&&y1<1e-6,"repoured copper stays inside the pour: "+copper[0].bounds);
+  // An unreadable vertex is left out of the pour, as before, and the import report says so.
+  const counts=new Map(),report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+  for(const bad of [{VX3:"wide"},{VY3:""},{VX3:"1e999"}]){
+    counts.clear();
+    const q=WafflePCB.polygon({...rec(),...bad},{toLayer:()=>"Top",report});
+    assert.deepEqual(q.points,WafflePCB.outline({...rec(),VX3:undefined,VY3:undefined,KIND3:undefined},false,true).points,"left out: "+JSON.stringify(bad));
+    assert.deepEqual([...counts],[["Unreadable polygon vertices left out of their pour",1]]);
+  }
+  // A vertex left out before an arc keeps the arc on the vertex that owns it.
+  const before=WafflePCB.polygon({...rec(),VY0:"tall"},{toLayer:()=>"Top",report});
+  assert.deepEqual(before.regionShape.contour.filter(g=>g.kind==="arc").map(g=>[g.c,g.r]),[[[25.4,-12.7],12.7]]);
+  // An unreadable arc centre leaves the straight edge to the next vertex.
+  const chord=WafflePCB.polygon({...rec(),CX1:"far"},{toLayer:()=>"Top"});
+  assert.deepEqual([chord.points.length,chord.regionShape],[4,undefined]);
+  assert.throws(()=>WafflePCB.outline({...rec(),VX3:"wide"}),/Unrecognised PCB dimension/,"the board outline still refuses it");
+  // Lengths are read tick-exact (3 mil is 0.0762 mm, not 3 × 0.0254) and in any unit Altium writes.
+  const units=WafflePCB.polygon({...rec(),VX1:"25400um",VX2:"25.4mm",VY2:"1in",VX3:"3mil",MINPRIMLENGTH:"3mil",TRACKWIDTH:"7mil",GRIDSIZE:"1270µm",HATCHSTYLE:"45Degree"},{toLayer:()=>"Top"});
+  assert.deepEqual([units.points[0],units.points.at(-1),units.points.at(-2)],[[0,-0],[.0762,-25.4],[25.4,-25.4]]);
+  assert.deepEqual([units.minPrimLength,units.hatchWidth,units.hatchPitch],[.0762,.1778,1.27]);
+}
 console.log("PASS binary and ASCII regions, source twins, curved manufacturing artwork, scoped keepouts and footprint polygon cutouts.");

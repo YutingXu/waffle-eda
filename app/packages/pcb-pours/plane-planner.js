@@ -10,8 +10,8 @@
 //   current   per net: currents{} argument, else the rules' netCurrents/classCurrents, else an
 //             estimate (0.25 A per supply pin, 0.5–3 A; ground carries the supplies' sum)
 //   width     IPC-2152 track width for that current (WaffleCalc track_width, Brooks & Adam fit,
-//             10 °C rise) when the calculators module is loaded, else IPC-2221. A supply whose
-//             track would be wider than 1 mm, carries 2 A or more, or reaches 8 pins gets copper.
+//             10 °C rise). A supply whose track would be wider than 1 mm, carries 2 A or more, or
+//             reaches 8 pins gets copper.
 // Layer rules (overridable per layer with stackup: {LAYER: NET | "signal"}):
 //   2 layers   Bottom: ground over the whole board; Top: ground flood (outerGround, default on)
 //              and local supply pours around each supply that needs copper.
@@ -75,18 +75,13 @@ globalThis.WafflePlanePlanner = (() => {
     if (isGround(net)) return {value: Math.min(10, Math.max(1, supplies)), source: "estimate"};
     return {value: Math.min(3, Math.max(0.5, 0.25 * pins)), source: "estimate"};
   }
-  // IPC-2152 width through WaffleCalc (Brooks & Adam), else IPC-2221 (k 0.048 external, 0.024 internal).
+  // IPC-2152 width through WaffleCalc (Brooks & Adam). A missing calculator or IPC-2152 module is an error: an
+  // IPC-2221 fallback once hid that MCP never loaded IPC-2152 and returned wider tracks (#239).
+  const MISSING = "Track widths need the calculators module (calculators.js), which is not loaded.";
   function trackWidth(current, rise, copperMm, internal) {
-    const C = globalThis.WaffleCalc;
-    if (C?.calculate) {
-      try {
-        const r = C.calculate("track_width", {current, rise, copper: Math.max(0.25, Math.min(6, copperMm / OZ)), layer: internal ? "internal" : "external"});
-        return {width: r.values.width, method: "IPC-2152 (Brooks & Adam, WaffleCalc)"};
-      } catch { /* fall through */ }
-    }
-    const k = internal ? 0.024 : 0.048, area = Math.pow(current / (k * Math.pow(rise, 0.44)), 1 / 0.725); // mil²
-    const thMil = copperMm / 0.0254;
-    return {width: area / thMil * 0.0254, method: "IPC-2221 (WaffleCalc not loaded)"};
+    const C = globalThis.WaffleCalc || fail(MISSING);
+    const r = C.calculate("track_width", {current, rise, copper: Math.max(0.25, Math.min(6, copperMm / OZ)), layer: internal ? "internal" : "external"});
+    return {width: r.values.width, method: "IPC-2152 (Brooks & Adam, WaffleCalc)"};
   }
   const rect = b => [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
   function localRegion(points, outlineBox, grow = 2) {
@@ -211,7 +206,6 @@ globalThis.WafflePlanePlanner = (() => {
       if (o.outerGround === true && g) for (const k of ["Top", "Bottom"]) if (free.includes(k)) add(k, g, "board", "ground flood on the outer layer", null, 20);
       if (!inner.length) notes.push("The stack has no free inner layers; nothing was assigned automatically.");
     }
-    if (!globalThis.WaffleCalc) notes.push("Track widths use IPC-2221; open Tools › Calculators once (or load WaffleCalc) for IPC-2152.");
     if (out.some(a => a.exists)) notes.push("Layers that already have a pour of that net are listed but left alone.");
     const created = out.filter(a => !a.exists).length;
     const summary = created ? "Proposed " + created + " pour" + (created === 1 ? "" : "s") + " on " + new Set(out.filter(a => !a.exists).map(a => a.layer)).size + " of " + keys.length + " copper layers." : "No new planes or pours to propose.";
@@ -274,5 +268,12 @@ globalThis.WafflePlanePlanner = (() => {
     if (!planOnly) { made = apply(doc, defs, planned, {select: a.assignments}); if (made.polygons.length || made.cutouts?.length) h.touched(); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(planned, made)};
   }
-  return Object.freeze({plan, apply, summary, headless, trackWidth, isGround, isSupply});
+  // The editor loads the calculators (and IPC-2152 with them) here, before the first plan, rather than with the
+  // placement bundle that holds this file. Headless hosts load them as this module's dependencies (mcp/commands.py).
+  async function ready() {
+    if (globalThis.WaffleCalc && globalThis.WaffleIPC2152) return;
+    if (!globalThis.WaffleLazy?.need) fail(MISSING);
+    try { await globalThis.WaffleLazy.need("WaffleCalc"); } catch (e) { fail("Track widths need the calculators module (calculators.js), which could not be loaded: " + (e?.message || e)); }
+  }
+  return Object.freeze({ready, plan, apply, summary, headless, trackWidth, isGround, isSupply});
 })();
