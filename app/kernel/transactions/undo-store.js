@@ -2180,7 +2180,8 @@ globalThis.WaffleUndoStore = (() => {
   }
   function nextBelow(moved, s, target) { const i = moved.indexOf(s); return moved[i + 1]?.pos ?? target.pos; }
   function done(history) { trimLater(history); settled = true; emit(); }
-  // Switch to an alternate branch's state as a new step (the current redo states become a branch).
+  // Switch to an alternate branch's state as a new step (the current redo states become a branch). The step is
+  // made in the live file session, with its imports (here's), as the states jump() returns carry theirs.
   function adopt(history, future, here, tip, label) {
     H = history; F = future;
     if (!branches.some(branch => branch.trees.includes(tip))) return null;
@@ -2193,7 +2194,7 @@ globalThis.WaffleUndoStore = (() => {
     append(path.back.map(invert).concat(path.forward));
     motionEnd = jend();
     settleStrays(); done(history);
-    return {current: tip.current, selected: tip.selected, ids: tip.ids, act: liveAct};
+    return {current: tip.current, selected: tip.selected, ids: tip.ids, fileSession: here.fileSession, imports: here.imports, act: liveAct};
   }
   // Back to a mark, discarding everything since (a failed edit, a cancelled drag, a read-only revert).
   // The live project is compared with the shadow whether or not touch() ran: what is rolled back

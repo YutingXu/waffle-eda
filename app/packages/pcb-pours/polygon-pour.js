@@ -10444,7 +10444,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
     });
     live.offMoveEnd=typeof offMoveEnd==="function"?offMoveEnd:null;
-    host.on?.("change",detail=>{
+    // After an edit (a project shown has its "replace", and keeps its pours and their tiles as it left them).
+    host.onEdit?.(detail=>{
       if(detail?.source==="pours")return;
       bindProject();
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
