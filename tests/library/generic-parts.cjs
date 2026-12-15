@@ -15,7 +15,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "pcb-appearance", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io",
-  "library-panel", "wire-edit", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "altium-export",
+  "library-panel", "wire-edit", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "sch-appearance", "altium-export",
   "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, GP = WaffleGenericParts, CG = WaffleConnectorGen, DS = WaffleDynamicSymbol, B = WaffleBOM, F = WaffleFabOutputs;
 {

@@ -251,7 +251,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         port: new Set(["x", "y", "angle", "text", "io", "width", "height", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
         offsheet: new Set(["x", "y", "angle", "text", "io", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
         sheetsymbol: new Set(["x", "y", "w", "h", "name", "sheet", "file", "entries", "repeat", "schPaint"]),
-        junction: new Set(["x", "y", "schPaint"]),
+        junction: new Set(["x", "y", "auto", "schPaint"]),
         busentry: new Set(["x", "y", "angle", "size", "schPaint"]),
         noerc: new Set(["x", "y", "angle", "schPaint"]),
         textframe: new Set(["x", "y", "w", "h", "angle", "text", "size", "role", "note", "border", "fill", "math", "richText",
