@@ -545,7 +545,7 @@ globalThis.WaffleAltiumExport = (() => {
     const pairsOf = part => {
       const pn = part?.pinNets;
       if (!pn) return [];
-      if (S?.seriesPairs) return S.seriesPairs(part, Atr.placedDefinition(defs, part), project?.signals, {through: true});
+      if (S?.seriesPairs) return S.seriesPairs(part, A().placedDefinition(defs, part), project?.signals, {through: true});
       const ps = Object.keys(pn).filter(p => pn[p]);
       return ps.length === 2 ? [ps] : [];
     };
