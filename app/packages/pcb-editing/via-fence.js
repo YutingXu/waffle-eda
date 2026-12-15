@@ -1538,20 +1538,11 @@ globalThis.WaffleViaFence = (() => {
           // Footprints (pads & ref labels)
           for (const it of items) {
             if (it.kind !== "part") continue;
-            const def = defs?.get?.(it.def), fp = def?.footprint;
-            const rot = (it.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
-            let pminX = Infinity, pminY = Infinity, pmaxX = -Infinity, pmaxY = -Infinity;
-            for (const pad of fp?.pads || []) {
-              const pxw = it.x + pad.x * c - pad.y * s, pyw = it.y + pad.x * s + pad.y * c;
-              const rw = Math.max((pad.w || pad.size || 0.8) / 2, 1.5 * px), rh = Math.max((pad.h || pad.size || 0.8) / 2, 1.5 * px);
-              if (pxw - rw < pminX) pminX = pxw - rw; if (pyw - rh < pminY) pminY = pyw - rh;
-              if (pxw + rw > pmaxX) pmaxX = pxw + rw; if (pyw + rh > pmaxY) pmaxY = pyw + rh;
-              g.fillStyle = "rgba(192,132,77,0.72)";
-              g.fillRect(pxw - rw, pyw - rh, rw * 2, rh * 2);
-            }
-            if (Number.isFinite(pminX)) {
+            g.fillStyle = "rgba(192,132,77,0.72)";
+            const box = WafflePCBAppearance.paintPads(g, it, WafflePCBAppearance.readDefinition(defs, it.def, doc, it));
+            if (box) {
               g.strokeStyle = "rgba(148,163,184,0.45)"; g.lineWidth = 0.8 * px;
-              g.strokeRect(pminX - 0.4, pminY - 0.4, (pmaxX - pminX) + 0.8, (pmaxY - pminY) + 0.8);
+              g.strokeRect(box[0] - 0.4, box[1] - 0.4, box[2] - box[0] + 0.8, box[3] - box[1] + 0.8);
             }
             if (it.ref) {
               g.fillStyle = "rgba(226,232,240,0.72)";
