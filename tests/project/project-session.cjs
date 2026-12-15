@@ -14,6 +14,7 @@ require("../support/async-suite.cjs")(async () => {
   const ctx = vm.createContext({
     console: {...console, error: (...args) => loggedErrors.push(args)},
     AbortController,
+    crypto: globalThis.crypto, __waffleUUIDSeed: globalThis.__waffleUUIDSeed, // JavaScriptCore has only the seed
     setTimeout,
     clearTimeout,
     Promise,
@@ -22,6 +23,7 @@ require("../support/async-suite.cjs")(async () => {
     WeakMap
   });
   ctx.globalThis = ctx;
+  loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
   loadScript(ctx, "app/shell/workbench/project-session.js");
   loadScript(ctx, "app/shell/project-io-staging/leave-project.js");
   loadScript(ctx, "app/kernel/transactions/undo-store.js");
@@ -95,6 +97,10 @@ require("../support/async-suite.cjs")(async () => {
       autosave: {dispose() { autosaveDisposed = true; }}
     });
     s.scope.add(() => { scopeDisposed = true; });
+    // A new session's id is a UUIDv7 (WaffleUUID); a session made with an id keeps it.
+    assert.ok(ctx.WaffleUUID.isV7(s.id), "a new session's id is a UUIDv7, not " + s.id);
+    assert.notEqual(PS.create(p, "sch1").id, s.id);
+    assert.equal(PS.create(p, "sch1", {id: "proj-3"}).id, "proj-3");
     const info = s.info(true);
     assert.equal(info.name, "Amp");
     assert.equal(info.dirty, true);
