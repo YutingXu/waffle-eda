@@ -184,6 +184,13 @@ namespace Waffle.Windows
                 try
                 {
                     if (newManifest == null) CheckProjectSelection(selection);
+                    else
+                    {
+                        // The chosen folder names the project: a drive root or a name that is not portable is refused, as on Linux.
+                        string folderName = newManifest.Substring(0, newManifest.Length - ".waffle".Length);
+                        if (folderName.StartsWith(".", StringComparison.Ordinal) || FolderFormat.PathName(folderName).Contains("/")) throw FolderFormat.Invalid("path");
+                        FolderFormat.PathName(newManifest);
+                    }
                     bool directory = Directory.Exists(selection);
                     string root = directory ? selection : Path.GetDirectoryName(selection);
                     string name = newManifest ?? (directory ? FolderProject.SelectedManifest(native, root) : Path.GetFileName(selection));

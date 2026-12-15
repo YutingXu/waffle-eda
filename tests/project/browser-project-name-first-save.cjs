@@ -1,7 +1,8 @@
 "use strict";
 // An untitled project takes the name of the folder it is first saved to (every host names the project
 // file after that folder); a named project keeps its name; Save As names a still-untitled copy after its
-// new folder. The tree header, window title and saved manifest agree at once.
+// new folder. The tree header and window title change in the same task, and agree with the saved manifest.
+// The default name is the app language's; a blank name is untitled too.
 // Real app controls and workers, with native folder grants backed by a temporary directory.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
@@ -49,9 +50,38 @@ const app=path.resolve(__dirname,"../../app"), sha=bytes=>createHash("sha256").u
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
     const shown=()=>page.evaluate(()=>({name:WaffleNavHost.project().name,header:document.getElementById("project-name").textContent,
       title:document.title.replace(/^• /,"")}));
+    // Saves, then waits for the reopened folder and the header showing the project's name. The window title is
+    // read whenever the header changes (a mutation observer runs before the next frame), so a title left for a
+    // later frame fails here.
     const saved=async(act,manifest)=>{
+      await page.evaluate(()=>{
+        let last=document.getElementById("project-name")?.textContent;
+        const seen=globalThis.headerChanges=[];
+        globalThis.headerWatch?.disconnect();
+        globalThis.headerWatch=new MutationObserver(()=>{
+          const header=document.getElementById("project-name")?.textContent;
+          if(header!==last){last=header;seen.push({header,title:document.title.replace(/^• /,"")});}
+        });
+        globalThis.headerWatch.observe(document.body,{subtree:true,childList:true,characterData:true});
+      });
       await page.evaluate(act=>act==="save-as" ? WaffleNavHost.act("save-as") : WaffleNavHost.saveAll({download:false}),act);
+      await page.waitForFunction(manifest=>WaffleNavHost.folderProject()?.manifestPath===manifest &&
+        document.getElementById("project-name").textContent===WaffleNavHost.project().name,manifest);
+      const {name,changes}=await page.evaluate(()=>({name:WaffleNavHost.project().name,changes:globalThis.headerChanges}));
+      if(changes.length)assert.deepEqual(changes.at(-1),{header:name,title:name+" — Waffle"},"the window title changes with the header");
+    };
+    const opened=async(file,manifest)=>{
+      picked=file; await page.evaluate(()=>WaffleNavHost.act("open"));
       await page.waitForFunction(manifest=>WaffleNavHost.folderProject()?.manifestPath===manifest,manifest);
+    };
+    // A copy of a saved project whose manifest says this name.
+    const legacyCopy=(folder,name)=>{
+      const dir=path.join(tmp,folder);
+      fs.cpSync(path.join(tmp,"Bench copy"),dir,{recursive:true});
+      fs.renameSync(path.join(dir,"Bench copy.waffle"),path.join(dir,"Untitled.waffle"));
+      const text=fs.readFileSync(path.join(dir,"Untitled.waffle"),"utf8");
+      fs.writeFileSync(path.join(dir,"Untitled.waffle"),text.replace('"name":"USB Bridge"','"name":'+JSON.stringify(name)));
+      return path.join(dir,"Untitled.waffle");
     };
     assert.equal((await shown()).name,"Untitled");
     folders=["USB Bridge"];
@@ -65,13 +95,7 @@ const app=path.resolve(__dirname,"../../app"), sha=bytes=>createHash("sha256").u
     console.log("PASS the first Save names an untitled project after its folder; Save As keeps a named project's name");
     // A project saved as "Untitled" before this fix: its next Save As to a new folder names the copy after that folder.
     const legacy=path.join(tmp,"Legacy");
-    fs.cpSync(path.join(tmp,"Bench copy"),legacy,{recursive:true});
-    fs.renameSync(path.join(legacy,"Bench copy.waffle"),path.join(legacy,"Untitled.waffle"));
-    const text=fs.readFileSync(path.join(legacy,"Untitled.waffle"),"utf8");
-    fs.writeFileSync(path.join(legacy,"Untitled.waffle"),text.replace('"name":"USB Bridge"','"name":"Untitled"'));
-    picked=path.join(legacy,"Untitled.waffle");
-    await page.evaluate(()=>WaffleNavHost.act("open"));
-    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.manifestPath==="Untitled.waffle");
+    await opened(legacyCopy("Legacy","Untitled"),"Untitled.waffle");
     assert.equal((await shown()).name,"Untitled");
     folders=["Renamed"];
     await saved("save-as","Renamed.waffle");
@@ -79,6 +103,24 @@ const app=path.resolve(__dirname,"../../app"), sha=bytes=>createHash("sha256").u
     assert.deepEqual(manifestName(path.join(tmp,"Renamed")),{file:"Renamed.waffle",name:"Renamed"});
     assert.equal(manifestName(legacy).name,"Untitled","the original project is not renamed");
     console.log("PASS Save As names a still-untitled copy after its new folder and leaves the original alone");
+    // A blank or whitespace-only name is untitled too.
+    await opened(legacyCopy("Blank","   "),"Untitled.waffle");
+    folders=["Named from blank"];
+    await saved("save-as","Named from blank.waffle");
+    assert.equal((await shown()).name,"Named from blank","Save As names a blank-named copy after its folder");
+    // In another app language, New Project starts with that language's default name, which counts as untitled.
+    const pseudo=await page.evaluate(async()=>{await WaffleI18n.setLocale("en-XA");return WaffleProjectSession.untitledName();});
+    assert.notEqual(pseudo,"Untitled");
+    await page.evaluate(()=>WaffleNavHost.act("new"));
+    const field=page.getByRole("textbox",{name:"New project",exact:true});
+    assert.equal(await field.inputValue(),pseudo,"New Project offers the app language's default name");
+    await field.press("Enter");
+    await page.waitForFunction(pseudo=>WaffleNavHost.project().name===pseudo && !WaffleNavHost.folderProject(),pseudo);
+    folders=["Localized"];
+    await saved("save","Localized.waffle");
+    assert.equal((await shown()).name,"Localized","the first Save names a project with the localized default name");
+    assert.equal(manifestName(path.join(tmp,"Localized")).name,"Localized");
+    console.log("PASS blank and localized default names count as untitled");
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); server.close(); fs.rmSync(tmp,{recursive:true,force:true}); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

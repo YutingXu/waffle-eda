@@ -11,8 +11,6 @@ globalThis.WaffleFolderProjectUI = (() => {
   });
   const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
-  // The name a new project starts with (the starter, New Project, a template) until the user names it.
-  const untitled = name => !String(name ?? "").trim() || String(name).trim() === "Untitled";
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
   const conflicts = new Map();
@@ -80,8 +78,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           for (const [, def, text] of inserted) if (def?.id) Object.assign(get(def.id, "library"), {owner: JSON.parse(text), deleted: false});
         }
       } else if (!(n.path === "" && r.t === "k" && ["blobs", "documents", "library"].includes(r.key))) {
-        const {documents, library, blobs, ...rest} = project; void documents; void library; void blobs;
-        get(project.id, "project").settings = clone(rest);
+        get(project.id, "project").settings = globalThis.WaffleFolderProject.projectSettings(project);
       }
     }
     if (dir > 0) for (const row of records) step(row);
@@ -614,7 +611,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     // An untitled project takes the name of the project file it is saved to, which every host names after
     // the chosen folder (Altium names a project after its project file). A named project keeps its name.
     const chosen = String(target.manifest).split(/[\\/]/).pop().replace(/\.waffle$/i,"");
-    const renamed = untitled(current.name) && chosen && !untitled(chosen) ? chosen : null;
+    const renamed = globalThis.WaffleProjectSession.untitled(current.name) ? chosen : null;
     let timing = globalThis.WaffleDiagnostics?.performance?.begin("save","save"), outcome = "cancelled";
     const H = target.host || native;
     let worker;
