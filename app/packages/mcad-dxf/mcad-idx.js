@@ -510,16 +510,13 @@ globalThis.WaffleIDX = (() => {
   }
   function area(P) { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; }
   function bounds(P) { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const p of P) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); } return b; }
-  const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 128).slice(0, -1);
+  // A full circle ends on its start point, like a closed PolyLine: shapesOf drops that one repeat.
+  const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 1024);
   // Points along the arc a -> m -> b (Y up), ending at b; a straight line when the three are collinear.
   function arcPoints(a, m, b) {
-    const cc = G.WaffleImportFormats.geom.circle3(a, m, b);
-    if (!cc) return [a, b];
-    const ang = p => Math.atan2(p[1] - cc.c[1], p[0] - cc.c[0]);
-    const a0 = ang(a), am = ang(m), a1 = ang(b), ccw = ((am - a0 + 4 * Math.PI) % (2 * Math.PI)) < ((a1 - a0 + 4 * Math.PI) % (2 * Math.PI));
-    let sw = ccw ? (a1 - a0 + 4 * Math.PI) % (2 * Math.PI) : -((a0 - a1 + 4 * Math.PI) % (2 * Math.PI));
-    if (Math.abs(sw) < 1e-9) sw = ccw ? 2 * Math.PI : -2 * Math.PI;
-    const degrees = 180 / Math.PI, out = M().projectArc(cc.c, cc.r, a0 * degrees, sw * degrees, 2, 1024);
+    const k = G.WaffleImportFormats.geom.through3(a, m, b);
+    if (!k) return [a, b];
+    const out = M().projectArc(k.c, k.r, k.start, k.sweep, 2, 1024);
     out[0] = a; out[out.length - 1] = b;
     return out;
   }

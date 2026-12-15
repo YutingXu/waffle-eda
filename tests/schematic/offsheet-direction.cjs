@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "sch-object-inspector", "undo-store", "hierarchy", "erc",
-  "sch-import", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "zip", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m));
+  "sch-import", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "zip", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const p = A.project("Connector directions"), [a] = p.documents, b = A.sheet("schematic", "Child");
 p.documents = [a, b];

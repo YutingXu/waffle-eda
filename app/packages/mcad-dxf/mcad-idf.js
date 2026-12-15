@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleImportFormats && typeof require === "function") require("../../shared/parsers/sexpr.js");
 // IDF 3.0 (Intermediate Data Format) board (.emn) and library (.emp) files: the fallback for MCAD
 // tools without IDX. DOM-free; needs WaffleMCAD (and WaffleIDX for component body outlines).
 //
@@ -140,7 +141,7 @@ globalThis.WaffleIDF = (() => {
     for (const [label, recs] of by) {
       if (recs.length === 2 && Math.abs(Math.abs(recs[1].ang) - 360) < 1e-6) {
         const c = recs[0].p, end = recs[1].p, r = Math.hypot(end[0] - c[0], end[1] - c[1]);
-        const pts = r ? [[c[0] + r, c[1]], ...project(c, r, 0, 360, 64, 64)] : [c];
+        const pts = r ? [[c[0] + r, c[1]], ...project(c, r, 0, 360, 16, 1024)] : [c];
         out.push({label, pts, circle: {c, d: 2 * r}}); continue;
       }
       let slot = null;
@@ -170,14 +171,8 @@ globalThis.WaffleIDF = (() => {
       const pts = [recs[0].p];
       for (let i = 1; i < recs.length; i++) {
         const a = recs[i - 1].p, b = recs[i].p, th = recs[i].ang;
-        const ch = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        if (Math.abs(th) > 1e-9 && ch) {
-          const t = th * Math.PI / 180, r = ch / (2 * Math.sin(Math.abs(t) / 2));
-          const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, h = Math.sqrt(Math.max(0, r * r - ch * ch / 4)) * (Math.abs(t) > Math.PI ? -1 : 1) * Math.sign(t);
-          const ux = -(b[1] - a[1]) / ch, uy = (b[0] - a[0]) / ch, c = [mx + ux * h, my + uy * h];
-          const start = Math.atan2(a[1] - c[1], a[0] - c[0]) * 180 / Math.PI;
-          if (Number.isFinite(r)) pts.push(...project(c, Math.abs(r), start + (r < 0 ? 180 : 0), th, 2, 1024));
-        }
+        const k = Math.abs(th) > 1e-9 && G.WaffleImportFormats.geom.chordCircle(a, b, th);
+        if (k) pts.push(...project(k.c, k.r, k.start, th, 2, 1024));
         pts.push(b);
       }
       if (pts.length > 2 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1e-6) pts.pop();

@@ -1,7 +1,7 @@
 "use strict";
 // The project scope uses one rule across ERC, compilation, the panel and the source translator.
 const assert = require("node:assert/strict");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "rules", "project-rules", "erc", "undo-store", "project-tree", "import-link", "altium-export"])
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "rules", "project-rules", "erc", "undo-store", "project-tree", "import-link", "sch-appearance", "altium-export"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, H = WaffleHierarchy, P = WaffleProjectRules, U = WaffleUndoStore, T = WaffleProjectTree, S = WaffleSchObjects;
 const project = A.project("Project tree"), [top, board] = project.documents;

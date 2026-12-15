@@ -296,19 +296,20 @@ globalThis.WaffleKiCad = (() => {
         boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+stamp(key+"/segment/"+i)+")");counts.segments++;
       }
     }
-    // A track that still follows its arc (model.js pathArc) is one KiCad arc through its start,
+    // A path that still follows its arc (model.js pathArc) is one KiCad arc through its start,
     // middle and end. A full circle has no such record and keeps its chords. So does a sliver whose
     // three points, at the file's precision, no longer give its radius to 0.02 %: its sagitta is then
     // under 8 um and its chords lie within 2 um of it.
-    function track(o,layer){
+    function arcThrough(o){
       const g=A.pathArc(o);
-      if(g&&isCu(layer)&&o.width>0){
-        const [a,m,b]=[o.points[0],A.arcPoint(g,g.start+A.arcSweep(g)/2),o.points.at(-1)].map(p=>[+n(p[0]),+n(p[1])]);
-        const twice=Math.abs((m[0]-a[0])*(b[1]-a[1])-(m[1]-a[1])*(b[0]-a[0])),side=(p,q)=>Math.hypot(q[0]-p[0],q[1]-p[1]);
-        if(twice>0&&Math.abs(side(a,m)*side(m,b)*side(a,b)/(2*twice)-g.r)<=g.r*2e-4){
-          boardObjects.push("(arc"+lock(o)+" (start "+point(a)+") (mid "+point(m)+") (end "+point(b)+") (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+stamp(o.id+"/arc")+")");counts.arcs++;return;
-        }
-      }
+      if(!g)return null;
+      const [a,m,b]=[o.points[0],A.arcPoint(g,g.start+A.arcSweep(g)/2),o.points.at(-1)].map(p=>[+n(p[0]),+n(p[1])]);
+      const twice=Math.abs((m[0]-a[0])*(b[1]-a[1])-(m[1]-a[1])*(b[0]-a[0])),side=(p,q)=>Math.hypot(q[0]-p[0],q[1]-p[1]);
+      return twice>0&&Math.abs(side(a,m)*side(m,b)*side(a,b)/(2*twice)-g.r)<=g.r*2e-4?"(start "+point(a)+") (mid "+point(m)+") (end "+point(b)+")":null;
+    }
+    function track(o,layer){
+      const through=isCu(layer)&&o.width>0&&arcThrough(o);
+      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+stamp(o.id+"/arc")+")");counts.arcs++;return;}
       segments(o.points,o.width,layer,o.net,o.id,lock(o));
     }
     function via(o,p,key){
@@ -510,6 +511,8 @@ globalThis.WaffleKiCad = (() => {
       if(o.kind==="circle"){
         counts.graphics++;return ["("+stem+"circle"+locked+" (center "+point([o.x,o.y])+") (end "+point([o.x+o.r,o.y])+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
       }
+      const through=!o.closed&&!o.fill&&arcThrough(o);
+      if(through){counts.graphics++;return ["("+stem+"arc"+locked+" "+through+" "+common+" "+stamp(key)+")"];}
       let ps=o.points||[];
       const loop=ps.length>2&&point(ps[0])===point(ps.at(-1));
       if(loop)ps=ps.slice(0,-1);
