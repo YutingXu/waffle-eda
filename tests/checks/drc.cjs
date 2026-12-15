@@ -337,6 +337,27 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   assert.equal(C.clearanceRule(pin("1"),pin("2"))?.name,"Clearance","two pads of one footprint");
 }
 {
+  // Every rule type declares what it reads (RULE_READS): object kinds ("*": any) and the features
+  // beyond copper. Overlay features are extracted only when an active type or scope coverage reads them.
+  for(const t of Object.keys(R.types))assert.ok(Array.isArray(R.types[t].reads)&&R.types[t].reads.length&&R.RULE_READS[t]===R.RULE_READS[t]&&R.RULE_READS[t].length,t+" declares its reads");
+  assert.deepEqual(Object.keys(R.RULE_READS).sort(),Object.keys(R.types).sort());
+  assert.deepEqual(Object.keys(R.types).filter(t=>R.RULE_READS[t].includes("silk")).sort(),["silkToMask","silkToSilk"]);
+  const ink=(id,y)=>({kind:"graphic",id,layer:"Silk",width:.1,points:[[0,y],[3,y]]});
+  const items=[ink("s1",5),track("t","A",[[0,0],[3,0]]),{kind:"graphic",id:"s2",layer:"Silk",width:.1,fill:true,points:[[5,5],[7,5],[7,7],[5,7]]},track("u","B",[[0,.5],[3,.5]]),via("v","A",5,0)];
+  const full=R.kit.extract(board(items),defs),bare=R.kit.extract(board(items),defs,{silk:false});
+  assert.equal(bare.silk.length,0);assert.ok(full.silk.length>0);
+  assert.deepEqual(bare.copper.map(f=>[f.id,f.obj]),full.copper.map(f=>[f.id,f.obj]),"skipped overlay keeps every object number");
+  assert.equal(bare.objects,full.objects);
+  assert.equal(run(items,base,{types:["clearance"]}).stats.silk,0,"no active type reads overlay");
+  assert.ok(run(items,base,{types:["silkToSilk"]}).stats.silk>0,"Silk To Silk reads it");
+  const noSilkRules=withRules(c=>{for(const r of c.list)if(r.type==="silkToMask"||r.type==="silkToSilk")r.enabled=false;});
+  assert.ok(run(items,noSilkRules).stats.silk>0,"a full run's scope coverage reads it");
+  // Scope coverage: a rule whose scope matches only overlay matches something on a full run.
+  const overlayOnly=withRules(c=>{c.list.push(rule("clearance","OverlayOnly",{priority:1,gap:.2,scope:{languageVersion:1,source:"object on layer 'Silk'"}}));},noSilkRules);
+  const notes=run(items,overlayOnly).notes.filter(n=>/OverlayOnly/.test(n));
+  assert.deepEqual(notes,[],"an overlay-only scope matches the overlay");
+}
+{
   // An engine built before split and owner (no pairSides) returns every pair: pairs() then runs its
   // own loop for a two-sided or owned broad phase, and it checks an engine's pairs before visiting any.
   const F=Array.from({length:600},(_,k)=>({k,box:[k%30*.3,Math.floor(k/30)*.3,k%30*.3+.4,Math.floor(k/30)*.3+.4]}));
