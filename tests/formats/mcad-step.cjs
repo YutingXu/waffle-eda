@@ -150,5 +150,7 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   assert.deepEqual(holesOf([[-0.0211, 5]], [[0.028900000000000006, 5]], .05), ["hole-change:h0:moved"], "a hole at the tolerance edge");
   const t = .03, q = 10 + t * 0.9;
   assert.deepEqual(holesOf([[10, 10]], [[q, q]], t).sort(), ["hole-add:null", "hole-remove:h0"], "a diagonal hole between the tolerance and its square");
+  // Of two holes in reach, the first in board order matches, not the nearer one, as the linear scan did.
+  assert.deepEqual(holesOf([[10.02, 5], [10.01, 5]], [[10, 5]], t), ["hole-change:h0:moved", "hole-remove:h1"], "the first hole in reach");
 }
 console.log("SHIM-OK");
