@@ -14,8 +14,9 @@
 // stored shape is stale and the renderer falls back to the polygon.
 // Shape construction and editing extend this API on demand (board-shape.js).
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleBoardShape = (() => {
-  const D2R = Math.PI / 180, TOL = 0.005, CHAIN_TOL = 0.01;
+  const D2R = Math.PI / 180, TOL = 0.005, CHAIN_TOL = WaffleGeometry.tolerance.curveChain;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const P = p => [r6(p[0]), r6(p[1])];
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -160,11 +161,10 @@ globalThis.WaffleBoardShape = (() => {
   // Ray casting toward +X; arcs are split into pieces monotone in Y.
   function crossings(contour, p) {
     let odd = false;
-    const [px, py] = p;
+    const [px, py] = p, {crosses} = WaffleGeometry;
     for (const g of contour) {
       if (g.kind !== "arc") {
-        const a = g.a, b = g.b;
-        if ((a[1] > py) !== (b[1] > py) && px < (b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]) + a[0]) odd = !odd;
+        if (crosses(px, py, g.a[0], g.a[1], g.b[0], g.b[1])) odd = !odd;
         continue;
       }
       for (const q of splitArc(g, [90, 270])) {
@@ -177,14 +177,7 @@ globalThis.WaffleBoardShape = (() => {
     }
     return odd;
   }
-  function polyContains(points, p) {
-    let odd = false;
-    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-      const a = points[i], b = points[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) odd = !odd;
-    }
-    return odd;
-  }
+  const polyContains = (points, p) => WaffleGeometry.inRing(p, points);
   const area = shape => Math.abs(signedArea(shape.contour)) - (shape.cutouts || []).reduce((s, c) => s + Math.abs(signedArea(c)), 0);
   const perimeter = (shape, withCutouts = false) => withCutouts
     ? profileContours(shape).reduce((sum, contour) => sum + contourLength(contour), 0) : contourLength(shape.contour);
@@ -270,9 +263,7 @@ globalThis.WaffleBoardShape = (() => {
     return shape;
   }
   function signature(points) {
-    let h = 0x811c9dc5;
-    for (const p of points || []) for (const v of p) { h ^= Math.round(v * 1e4) | 0; h = Math.imul(h, 16777619); }
-    return (points?.length || 0) + ":" + (h >>> 0).toString(16);
+    return (points?.length || 0) + ":" + WaffleGeometry.fnv1a((points || []).flatMap(p => p.map(v => Math.round(v * 1e4) | 0))).toString(16);
   }
   const sigCache = new WeakMap();
   function sigOf(points) { let s = sigCache.get(points); if (s == null) { s = signature(points); sigCache.set(points, s); } return s; }

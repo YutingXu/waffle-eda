@@ -320,7 +320,7 @@ globalThis.WaffleFolderProject = (() => {
       // An old derived footprint can have an unplaced original. Open only
       // that saved dependency, before first paint, so the reader can verify
       // the derivation. The saved mirror remains usable without its source.
-      const sourceId=globalThis.WafflePCBAppearance?.retainedMirrorSource;
+      const sourceId=globalThis.Waffle?.retainedMirrorSource;
       if(purpose!=="mirror-source" && sourceId){
         const needed=new Set(ids.map(id=>sourceId(owners.get(id))).filter(id=>id && !owners.has(id) && member(id)?.kind==="library"));
         for(const id of needed){

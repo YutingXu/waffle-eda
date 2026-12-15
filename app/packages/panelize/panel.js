@@ -1232,7 +1232,7 @@ globalThis.WafflePanel = (() => {
     for (const i of board.items) {
       if (i.kind === "pad" && fin(i.x) && fin(i.y)) { padAt(i, null, i.number ? "pad " + i.number : "pad"); continue; }
       if (i.kind !== "part") continue;
-      const def = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(def, i) : def?.footprint;
+      const def = defs.get(i.def), fp = A().placedFootprint(defs, i, board);
       if (!fp) continue;
       const court = Array.isArray(fp.courtyard) ? fp.courtyard.filter(q => Array.isArray(q)) : [];
       let local = court.length >= 3 ? court : null;

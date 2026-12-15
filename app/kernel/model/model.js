@@ -467,6 +467,83 @@ globalThis.Waffle = (() => {
     return null;
   }
   const geometries = (def, kind, item) => kind === "pcb" ? resolveFootprint(def, item) : def?.symbol;
+  // The footprint a placed part uses: its chosen alternate (part.footprintName) or the definition's default.
+  // Every reader of a placed part's footprint asks this. defs: a Map or an id-keyed object. doc: the board,
+  // optional; it gives the inner layer count and the version that keys the legacy-mirror cache.
+  // A mirror definition derived by an older release (a legacy mirrorSig) kept its pad stacks and polygons
+  // unmirrored and its slot angles unturned. While it is still exactly that derivation of its source, its
+  // default footprint is read with those pads corrected; a source edit or local override stays as stored.
+  const LEGACY_MIRROR = /^(p2:)?[0-9a-f]{8}(?:\/i(\d+))?$/;
+  const mirrorReads = new WeakMap();
+  const padArtwork = p => p.poly || p.padStack;
+  const definitionOf = (defs, id) => typeof defs?.get === "function" ? defs.get(id) : defs?.[id];
+  function placedFootprint(defs, part, doc) {
+    const def = definitionOf(defs, part?.def), fp = resolveFootprint(def, part);
+    return fp && fp === def.footprint && def.mirrorOf ? mirrorFootprint(defs, def, doc) : fp;
+  }
+  // The definition with the placed footprint in it, for helpers that take a whole definition. One object per
+  // footprint, so readers that key caches on the definition keep their entries.
+  const placedDefs = new WeakMap();
+  function placedDefinition(defs, part, doc) {
+    const def = definitionOf(defs, part?.def);
+    const fp = def && placedFootprint(defs, part, doc);
+    if (!fp || fp === def.footprint) return def;
+    let hit = placedDefs.get(fp);
+    if (hit?.def !== def) placedDefs.set(fp, hit = {def, value: {...def, footprint: fp}});
+    return hit.value;
+  }
+  // The source a legacy mirror needs before its first read, when its footprint carries pads to correct.
+  function retainedMirrorSource(def) {
+    const legacy = def?.mirrorOf && LEGACY_MIRROR.exec(def.mirrorSig || "");
+    return legacy && def.footprint?.pads?.some(p => pcbMirror.rotatedSlot(p) || !legacy[1] && padArtwork(p)) ? def.mirrorOf : null;
+  }
+  function sameGeometry(a, b, depth = 0) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b) || depth > 64) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameGeometry(a[k], b[k], depth + 1));
+  }
+  function definitionArtwork(def) {
+    const {id, mirrorOf, mirrorSig, ...value} = definitionGeometry(def);
+    return value;
+  }
+  // A native reopen can change field order and terminal row IDs. Prove the retained definition is exactly
+  // the old derivation before projecting a correction.
+  function mirrorFootprint(defs, def, doc) {
+    const legacy = LEGACY_MIRROR.exec(def.mirrorSig || ""), source = legacy && definitionOf(defs, def.mirrorOf);
+    if (!source?.footprint || source.stub || source.mirrorOf) return def.footprint;
+    const innerBefore = +legacy[2] || 0;
+    const inner = Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l => /^Inner \d+$/.test(l?.key)).length : innerBefore;
+    // One read per definition, inner-layer count and mirror inputs, with or without an undo store (workers have none), so
+    // the same inputs give the same object everywhere. The library version, where known, also catches an
+    // edit in place; a changed version that gives the same correction keeps the earlier object.
+    const version = doc && globalThis.WaffleUndoStore?.documentVersions?.(doc)?.library;
+    let reads = mirrorReads.get(def);
+    if (!reads) mirrorReads.set(def, reads = new Map());
+    const prior = reads.get(inner);
+    const same = prior?.source === source && prior.sourceFootprint === source.footprint && prior.sig === def.mirrorSig &&
+      prior.stored === def.footprint;
+    if (same && (version === undefined || prior.version === version)) return prior.value;
+    const pads = def.footprint.pads || [];
+    const fixArtwork = !legacy[1] && pads.some(padArtwork) &&
+      (inner || !pads.some(p => Object.keys(p.padStack || {}).some(k => /^Inner \d+$/.test(k))));
+    let value = def.footprint;
+    if (fixArtwork || pads.some(pcbMirror.rotatedSlot)) {
+      const authored = definitionArtwork(source);
+      const derived = pcbMirror.footprint(authored.footprint, innerBefore, true);
+      if (legacy[1]) derived.pads = derived.pads.map(p => pcbMirror.padArtwork(p, innerBefore));
+      if (sameGeometry({...authored, footprint: derived}, definitionArtwork(def))) {
+        const corrected = pads.map(p => {
+          const q = fixArtwork ? pcbMirror.padArtwork(p, inner) : p;
+          return pcbMirror.rotatedSlot(q) ? {...q, slotAngle: -q.slotAngle} : q;
+        });
+        if (!sameGeometry(pads, corrected)) value = {...def.footprint, pads: corrected};
+      }
+    }
+    if (same && value !== def.footprint && sameGeometry(prior.value, value)) value = prior.value;
+    reads.set(inner, {source, sourceFootprint: source.footprint, sig: def.mirrorSig, version, stored: def.footprint, value});
+    return value;
+  }
   // Multi-gate symbols (symbol.parts > 1) and alternate display modes (symbol.displayModes /
   // symbol.alternate): a placed part shows gate item.part (default 1) in display mode
   // item.displayMode (or item.alt ? 1 : 0). Pins and shapes without a part (or part 0) belong to
@@ -2064,5 +2141,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts};
 })();

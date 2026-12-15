@@ -36,7 +36,7 @@ globalThis.WaffleViewConfig=(()=>{
         if(i.kind==="part"&&defs){
           const seenKey=i.def+"\0"+(i.footprintName||"");
           if(!seen.has(seenKey)){
-            seen.add(seenKey);const d=defs.get(i.def),g=globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(d,i):d?.footprint;
+            seen.add(seenKey);const g=Waffle.placedFootprint(defs,i);
             for(const s of g?.shapes||[])add(PCB.shapeLayer(i,s));
             for(const p of g?.pads||[])add(PCB.padLayer(i,p));
           }

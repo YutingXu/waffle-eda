@@ -49,13 +49,13 @@ globalThis.WaffleArrange = (() => {
     const pts = court.length ? court : shapes.length ? shapes.flatMap(s => s.points || (s.kind === "circle" ? [[s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]] : [[s.x, s.y]])) : (A()?.symbolPoints?.(fp) || []);
     return bbox(pts) || bbox(A()?.symbolPoints?.(fp) || []) || [-0.5, -0.5, 0.5, 0.5];
   }
-  // The box relative to the part origin at its angle and side.
-  function partBox(item, def) {
-    const [x0, y0, x1, y1] = localBox(def?.footprint), origin = {x: 0, y: 0, angle: item.angle, mirror: item.mirror};
+  // The box of a part's placed footprint (Waffle.placedFootprint) relative to its origin at its angle and side.
+  function partBox(item, fp) {
+    const [x0, y0, x1, y1] = localBox(fp), origin = {x: 0, y: 0, angle: item.angle, mirror: item.mirror};
     const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => A().world(p, origin));
     return bbox(pts);
   }
-  const worldBox = (item, def) => { const b = partBox(item, def); return [b[0] + item.x, b[1] + item.y, b[2] + item.x, b[3] + item.y]; };
+  const worldBox = (item, fp) => { const b = partBox(item, fp); return [b[0] + item.x, b[1] + item.y, b[2] + item.x, b[3] + item.y]; };
 
   function outlineOf(doc) { return Array.isArray(doc?.outline) && doc.outline.length >= 3 ? doc.outline.map(p => [+p[0], +p[1]]) : null; }
   function cutoutsOf(doc) {
@@ -71,13 +71,16 @@ globalThis.WaffleArrange = (() => {
   /** Unlocked parts whose courtyard is not inside the board outline (all parts when there is none). */
   function unplaced(doc, defs, project) {
     const D = defsOf(defs, project), outline = outlineOf(doc);
-    return (doc?.items || []).filter(i => i.kind === "part" && i.locked !== true && D.get(i.def)?.footprint && (!outline || !within(worldBox(i, D.get(i.def)), outline, 0))).map(i => i.id);
+    return (doc?.items || []).filter(i => {
+      const fp = i.kind === "part" && i.locked !== true && Waffle.placedFootprint(D, i, doc);
+      return !!fp && (!outline || !within(worldBox(i, fp), outline, 0));
+    }).map(i => i.id);
   }
 
   // Nets per part (pad number -> net), signal nets only.
-  function netsOf(item, def) {
+  function netsOf(item, fp) {
     const out = new Set();
-    for (const p of def?.footprint?.pads || []) {
+    for (const p of fp?.pads || []) {
       const n = item.pinNets && Object.prototype.hasOwnProperty.call(item.pinNets, String(p.number)) ? item.pinNets[String(p.number)] : p.net;
       if (n) out.add(String(n));
     }
@@ -97,7 +100,7 @@ globalThis.WaffleArrange = (() => {
     const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
     const region = rect || bbox(poly || outline);
     const want = new Set(o.ids || unplaced(doc, D));
-    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && D.get(i.def)?.footprint);
+    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && Waffle.placedFootprint(D, i, doc));
     const locked = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked === true).map(i => i.id);
     if (!parts.length) return {moves: [], failed: [], locked, region, clusters: 0, ms: Math.round(now() - t0)};
 
@@ -145,7 +148,8 @@ globalThis.WaffleArrange = (() => {
     // Fixed footprints, free pads and vias (mounting holes) are obstacles.
     for (const i of doc.items) {
       if (want.has(i.id) && i.locked !== true) continue;
-      if (i.kind === "part" && D.get(i.def)?.footprint) mark(worldBox(i, D.get(i.def)), gap);
+      const fp = i.kind === "part" && Waffle.placedFootprint(D, i, doc);
+      if (fp) mark(worldBox(i, fp), gap);
       else if ((i.kind === "pad" || i.kind === "via") && Number.isFinite(i.x)) { const r = Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.size || 0, 0.3) / 2; mark([i.x - r, i.y - r, i.x + r, i.y + r], gap); }
     }
     // Summed-area table of blocked cells; rebuilt after each placement.
@@ -157,16 +161,18 @@ globalThis.WaffleArrange = (() => {
 
     // Parts, nets and clusters.
     const rec = parts.map((item, n) => {
-      const def = D.get(item.def), b = partBox(item, def), w = b[2] - b[0] + gap, h = b[3] - b[1] + gap;
-      return {n, item, def, b, w, h, cw: Math.max(1, Math.ceil(w / step - 1e-6)), ch: Math.max(1, Math.ceil(h / step - 1e-6)), nets: netsOf(item, def), at: null};
+      const def = D.get(item.def), fp = Waffle.placedFootprint(D, item, doc), b = partBox(item, fp), w = b[2] - b[0] + gap, h = b[3] - b[1] + gap;
+      return {n, item, def, b, w, h, cw: Math.max(1, Math.ceil(w / step - 1e-6)), ch: Math.max(1, Math.ceil(h / step - 1e-6)), nets: netsOf(item, fp), at: null};
     });
     const netPins = new Map();
     for (const r of rec) for (const net of r.nets) { if (!netPins.has(net)) netPins.set(net, []); netPins.get(net).push(r.n); }
     // Fixed parts on the same nets pull too (their centres).
     const fixedNet = new Map();
-    for (const i of doc.items) if (i.kind === "part" && !(want.has(i.id) && i.locked !== true) && D.get(i.def)?.footprint) {
-      const wb = worldBox(i, D.get(i.def)), c = [(wb[0] + wb[2]) / 2, (wb[1] + wb[3]) / 2];
-      for (const net of netsOf(i, D.get(i.def))) { if (!fixedNet.has(net)) fixedNet.set(net, []); fixedNet.get(net).push(c); }
+    for (const i of doc.items) {
+      const fp = i.kind === "part" && !(want.has(i.id) && i.locked !== true) && Waffle.placedFootprint(D, i, doc);
+      if (!fp) continue;
+      const wb = worldBox(i, fp), c = [(wb[0] + wb[2]) / 2, (wb[1] + wb[3]) / 2];
+      for (const net of netsOf(i, fp)) { if (!fixedNet.has(net)) fixedNet.set(net, []); fixedNet.get(net).push(c); }
     }
     const signal = net => !POWER.test(net) && (netPins.get(net)?.length || 0) + (fixedNet.get(net)?.length || 0) <= 12;
     const link = rec.map(() => new Map());

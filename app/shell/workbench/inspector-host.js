@@ -444,7 +444,7 @@ globalThis.WaffleInspectorHost = (() => {
         let linkedParts = null;
         if (item.kind === "part") {
           if (pcb && !G.WaffleSupportPlace) G.WaffleLazy?.need?.("WaffleSupportPlace").catch(() => {});
-          const activeFp = board ? A.resolveFootprint(def, item) : null;
+          const activeFp = board ? A.placedFootprint(defs, item, d) : null;
           const lib = board ? ["Footprint", activeFp?.name || def.name] : ["Symbol", def.name];
           if (!board) row(s, ...lib);
           field(s, "Designator", item.ref, v => {
