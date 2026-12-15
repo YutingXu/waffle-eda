@@ -2593,13 +2593,16 @@ globalThis.WaffleRules = (() => {
     if(active("returnPathVia")){
       const F=globalThis.WaffleViaFence;
       if(!F)notes.push("Return path via checks need the via fencing module.");
-      else{const fullDoc=options.scopeDoc||doc,nets=F.boardNets(fullDoc,defs),seen=new Set();
-        for(const r of R.byType.returnPathVia){
-          const refs=nets.filter(n=>allScope(r.scope2)?F.isGround(n):r.m2(netSubject(n)));if(!refs.length)continue;
-          const signal=(_net,via)=>r.m1(copperSubject(via,null,"via",[via.x,via.y]));
-          for(const v of F.returnPathCheck(doc,defs,{signal,referenceNets:refs,distance:r.distance,boardNetsDoc:fullDoc})){
-            if(seen.has(v.id))continue;seen.add(v.id);flag(r,v);}
-        }}
+      else{const fullDoc=options.scopeDoc||doc,nets=F.boardNets(fullDoc,defs);
+        // A via answers to the highest-priority rule whose scopes both match: the via, and a reference
+        // net on the board (R.byType is in priority order, as R.first and R.pair read it).
+        const live=R.byType.returnPathVia.map(r=>({r,refs:nets.filter(n=>allScope(r.scope2)?F.isGround(n):r.m2(netSubject(n)))})).filter(x=>x.refs.length);
+        const ruleOf=new Map(),governs=(r,via)=>{
+          if(!ruleOf.has(via.id)){const s=copperSubject(via,null,"via",[via.x,via.y]);ruleOf.set(via.id,live.find(x=>x.r.m1(s))?.r);}
+          return ruleOf.get(via.id)===r;};
+        for(const {r,refs} of live)
+          for(const v of F.returnPathCheck(doc,defs,{signal:(_net,via)=>governs(r,via),referenceNets:refs,distance:r.distance,boardNetsDoc:fullDoc}))flag(r,v);
+      }
     }
     if(active("layerPairs")||active("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
     if(active("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
@@ -3266,8 +3269,7 @@ globalThis.WaffleRules = (() => {
   function boardLayers(doc){
     const s=new Set(["Top","Bottom"]);
     try{
-      const st=globalThis.WaffleStackup,list=st?.copperLayers?.(doc)||st?.layers?.(doc);
-      if(Array.isArray(list))for(const x of list){const n=typeof x==="string"?x:x?.name||x?.layer;if(copperIndex(n)!=null)s.add(n);}
+      for(const n of globalThis.WaffleStackup?.copperLayers?.(doc)||[])if(copperIndex(n)!=null)s.add(n);
     }catch{/* the stackup module is optional */}
     for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
     return [...s].sort((a,b)=>copperIndex(a)-copperIndex(b));

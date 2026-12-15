@@ -345,6 +345,11 @@ globalThis.WaffleTiming = (() => {
     for (const r of rules) {
       const xs1 = isXsDep(r.scopePlan), xs2 = isXsDep(r.scope2Plan);
       const side1Xs = xs1 || (xs2 && isAllScope(r.scope)), side2Xs = xs2 || (xs1 && isAllScope(r.scope2));
+      // A signal answers to the highest-priority rule (rules come in priority order) whose scopes both
+      // match: the signal, and a reference. A rule whose reference scope names nothing claims none.
+      const refs = [];
+      scanSide(side2Xs, (item, _key, subj) => { if (r.m2(subj)) refs.push(item); });
+      if (!refs.length) continue;
       const hits = [], claimed = side1Xs ? claimedXs : claimedNets;
       scanSide(side1Xs, (item, key, subj, itemNets) => {
         if (claimed.has(key) || !r.m1(subj)) return;
@@ -353,11 +358,10 @@ globalThis.WaffleTiming = (() => {
       });
       if (!hits.length) continue;
       const refDelays = [];
-      scanSide(side2Xs, (item, _key, subj) => {
-        if (!r.m2(subj)) return;
+      for (const item of refs) {
         const m = side2Xs ? getXs(item) : getNet(item);
         if (side2Xs ? !m.unrouted : m.length > EPS) refDelays.push(m.delay);
-      });
+      }
       const refDelay = aggregateRefDelay(refDelays, r.reference);
       if (refDelay == null) continue;
       const minOff = num(r.minOffset) ? r.minOffset : 0, maxOff = num(r.maxOffset) ? r.maxOffset : 0;

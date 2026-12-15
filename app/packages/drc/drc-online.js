@@ -511,10 +511,17 @@ globalThis.WaffleDRCOnline = (() => {
     // The rules for the scope table: compiled for this position (once for every consumer of the
     // summary), or, when no checked rule has a scope, the engine's own, which then still stand.
     const scopeRules = (rules, compiled, doc) => unscoped(compiled, doc) ? {rules, compiled} : {rules};
-    // The objects to re-check: the ones the journal says were edited or, with a resolved-geometry view,
-    // the owners whose geometry changed. items: id -> the live object (absent when it was removed).
-    function editedObjects(doc, hint, delta, S) {
-      if (!hint?.geometry) return {dirty: new Set(S.ids), items: S.items};
+    // The objects to re-check: the ones the journal says were edited, with the texts that show their
+    // fields, or, with a resolved-geometry view, the owners whose geometry changed (that view resolves
+    // those texts again itself). items: id -> the live object (absent when it was removed).
+    function editedObjects(doc, hint, delta, S, env) {
+      if (!hint?.geometry) {
+        const dirty = new Set(S.ids), shown = textsShowing(doc, S, env);
+        if (!shown.length) return {dirty, items: S.items};
+        const items = new Map(S.items);
+        for (const text of shown) { dirty.add(text.id); items.set(text.id, text); }
+        return {dirty, items};
+      }
       const dirty = new Set();
       let beyond = false;
       for (const owner of delta?.owners ?? []) {
@@ -523,6 +530,16 @@ globalThis.WaffleDRCOnline = (() => {
         dirty.add(owner.id);
       }
       return {dirty, items: beyond ? new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item])) : S.items};
+    }
+    // The board texts that show a field of an edited object (U1.Value): their ink follows its value.
+    let shownIndex = null;
+    function textsShowing(doc, S, env) {
+      const F = globalThis.WaffleNoteFields, names = new Set();
+      if (!F) return [];
+      for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+      if (!names.size) return [];
+      const X = (shownIndex ??= E().index({keys: (item, _doc, _defs, add) => { if (item.kind === "label") for (const n of F.referencedNames(item.text)) add(n); }, outside: () => false})).read(doc, env);
+      return [...names].flatMap(n => X.get(n));
     }
     // The old and the new extent of each of these objects. The old one is what the candidate index
     // holds; the new one is resolved (the view's, or the board scan's) and takes its place there.
@@ -806,7 +823,7 @@ globalThis.WaffleDRCOnline = (() => {
         }
         R().updateNetIndex?.(state.netIndex, S.objects);
       }
-      const edited = editedObjects(doc,hint,delta,S), {dirty} = edited, {boxes} = state;
+      const edited = editedObjects(doc,hint,delta,S,{store:reader.store, defs, project:hint?.project}), {dirty} = edited, {boxes} = state;
       const touchedNets = new Set(state.pendingNets || []);
       if (dirty.size && S?.nets) for (const n of S.nets) if (n) touchedNets.add(n);
       let changedItems = edited.items;

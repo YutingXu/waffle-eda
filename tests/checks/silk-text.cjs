@@ -2,7 +2,8 @@
 
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "query-exchange", "nav-common", "drc-view"])
+for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "query-exchange", "nav-common", "drc-view",
+  "undo-store", "kernel/records/note-fields"])
   require(appFile(module + ".js"));
 
 require("../support/drc-geometry.cjs");
@@ -266,6 +267,50 @@ try {
   assert.deepEqual(hits(cold),hits(findings(updateBoard,defs)));
 } finally {
   globalThis.WaffleGeometryReceipts = receipts;
+}
+
+// A text that shows another part's field (U1.Value) prints that part's value. Online DRC checks it
+// again when the part changes, as a full check does, and clears the finding when the value is put
+// back: with the engine's own journal, and with the editor's (the undo store and the resolved board
+// geometry, whose view of the text must be a fresh snapshot's).
+{
+  const lib = new Map([["pkg", {id: "pkg", footprint: {pads: [{number: "1", x: 0, y: 0, w: .5, h: 1, shape: "rect", layer: "Top"}], shapes: []}}]]);
+  const make = () => {
+    const owner = {kind: "part", id: "u1", ref: "U1", value: "1", def: "pkg", x: 0, y: 0, layer: "Top", pinNets: {"1": "A"}};
+    const doc = {kind: "pcb", id: "shown", name: "Shown", items: [owner,
+      {kind: "part", id: "u2", ref: "U2", value: "2", def: "pkg", x: 17, y: .5, layer: "Top", pinNets: {"1": "B"}},
+      ink("shows", "U1.Value", {x: 10, size: 1, justify: "bottom-left"})]};
+    return {owner, doc, project: {id: "shown", documents: [doc], library: [...lib.values()]}};
+  };
+  const shown = result => hits({violations: result.violations.filter(v => v.type === "silkToMask")});
+  const steps = (doc, project, owner, update) => {
+    assert.deepEqual(shown(update()), []);
+    for (const [value, want] of [["1000000000000", [["shows", "u2"]]], ["1", []]]) {
+      owner.value = value;
+      const result = update(owner);
+      assert.equal(result.mode, "incremental", "U1.Value = " + value + ": no full check");
+      assert.deepEqual(shown(result), want, "U1.Value = " + value);
+      assert.deepEqual(shown(result), hits(findings(doc, lib, project)), "U1.Value = " + value + ": as a full check");
+    }
+  };
+  {
+    const {owner, doc, project} = make(), engine = WaffleDRCView.online();
+    let at = 0;
+    steps(doc, project, owner, edited => engine.update(doc, lib, rules, edited ? {from: at, to: ++at, project, ids: new Set([edited.id]), items: new Map([[edited.id, edited]])} : {to: ++at, project}));
+  }
+  {
+    const U = WaffleUndoStore, G = WaffleResolvedGeometry, {owner, doc, project} = make(), engine = WaffleDRCView.online();
+    U.reset(); U.touch(project); U.sync(project);
+    const text = {documentId: doc.id, instancePath: [], kind: "item", id: "shows"};
+    steps(doc, project, owner, edited => {
+      if (edited) U.record(project, {doc, items: [edited]});
+      const from = engine.at(), changes = U.recordedChanges(doc, from, 8192), v = U.documentVersions(doc, project, true);
+      const geometry = G.read({kind: "editor", project, root: doc});
+      assert.deepEqual(receipts.ownerBounds(geometry, text), receipts.ownerBounds(G.read({kind: "snapshot", project, root: doc, revision: geometry.revision}), text));
+      return engine.update(doc, lib, rules, {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
+        library: v.library, pours: v.pours, floor: v.floor, project, journal: U, geometry});
+    });
+  }
 }
 
 // The legend pass pairs ink with openings only (its split): two texts over each other and two
