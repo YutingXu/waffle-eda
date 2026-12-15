@@ -134,11 +134,11 @@ same folder shows. They run in the `browser` step.
   sequence it found and the differing parts.
 
   One difference is by design (decision 103) and is checked as a named exception. A library member removed
-  outside Waffle stays in the live window, marked missing, which still draws its parts. A fresh window draws
-  nothing for them and reports them once, by part and member. Any other difference still fails. Restore
-  Saved Copy then makes a fresh open equal the live window. Letting the member go (Cancel, then opening the
-  folder again) makes the live window equal a fresh open. Restore is checked with the member's manifest row
-  kept, because with the row removed it cannot restore yet.
+  outside Waffle (file and manifest row) stays in the live window, marked missing, which still draws its
+  parts. The status bar says it was removed, with no prompt and no conflict. A fresh window draws nothing
+  for those parts and reports them once, by part and member. Any other difference still fails. With the
+  member's row kept and its file gone, the one prompt's Restore Saved Copy makes a fresh open equal the live
+  window. With the row removed, opening the folder again makes the window equal a fresh open.
 - **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
   shown name. It covers New project, the first Save, Save As, and Rename Document.
 - **`browser-consumers-wait-for-members.cjs`** runs each command from `WaffleKeymap.commands()` that reads
