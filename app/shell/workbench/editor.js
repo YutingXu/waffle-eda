@@ -3178,7 +3178,8 @@
   // Navigation host for palette.js, crossprobe.js, drc-view.js, nets-panel.js and pcb-list.js.
   function paneInfo(p){
     const active=p===activePane;
-    return {canvas:p.canvas,view:p.view,docId:active?current:p.docId,active,
+    // covered: the 2D canvas is out of sight (a document view, or the 3D view open or loading), so its background work waits.
+    return {canvas:p.canvas,view:p.view,docId:active?current:p.docId,active,covered:!!p.covered||in3D(p)||opening3D?.pane===p,
       options:active?{hidden,layer,layerMode,transientGeometry:!!drag?.before}:{...p.state,transientGeometry:p.docId===current&&!!drag?.before}};
   }
   function paneOwner({view,docId,active}){

@@ -111,6 +111,8 @@ async function main() {
     await doc("control"); await pin.locator("button[data-item=ground0]").waitFor();
     assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>stack.includes("/crossprobe.js")).length),0,
       "a cold board-to-sheet probe does not compile on the UI thread");
+    assert.ok(await page.evaluate(()=>{const h=WaffleNavHost;return h.highlight()==="GND" && h.highlightMembers(h.doc()).ids.has("earth");}),
+      "the worker's compiled nets scope the probe's highlight");
     await page.evaluate(()=>WafflePower.setMode("off"));
     assert.deepEqual(await page.evaluate(()=>WaffleNavHost.selection()),["earth"]);
     await shot("pcb-cross-probe");
