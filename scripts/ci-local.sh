@@ -27,6 +27,7 @@
 #               the JS unit suites (scripts/test-jsc.sh / node).
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
+#            the generated contract suite (mcp-contract.py; --full adds every in-range value)
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
 #   static   CSS tokens, UI library lint, reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
@@ -171,7 +172,7 @@ for step in $steps; do
   case $step in
     jsc)     run "test-jsc vs tests/known-failures.txt" jsc_known ;;
     equiv|e2e) run "Format Equivalency, full tier (fetched corpora, pour oracle, edit flow, census, mutations)" e2e_full ;;
-    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
+    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-contract.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
              run "batch DRC parity in CLI and MCP" python3 -B tests/checks/mcp-drc-parity.py
              run "native compatibility corpus in CLI and MCP" python3 tests/formats/mcp-format-2.py
              run "Slides in CLI and MCP" python3 tests/automation/butter-acceptance.py --feature slides
