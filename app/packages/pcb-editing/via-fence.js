@@ -753,19 +753,45 @@ globalThis.WaffleViaFence = (() => {
     const cells = (Math.floor((box[2] - box[0]) / pitch) + 1) * (Math.floor((box[3] - box[1]) / dy) + 1);
     if (!(cells <= MAX_AREA_CANDIDATES)) throw Error("Stitching this area would test about " + Math.round(cells).toLocaleString("en") + " via positions (limit " +
       MAX_AREA_CANDIDATES.toLocaleString("en") + "). Increase the pitch or choose a smaller polygon.");
+    // The outline's edges go in the spatial grid. Each row's crossings are found once, by the even-odd
+    // rule of WaffleGeometry.inRingAt (so the answers are the same), and the edge distance reads only
+    // the edges near the candidate.
+    const n = outline.length, edges = WaffleSpatial.create(outline.map((p, i) => i), i => boxOf([outline[i], outline[(i + n - 1) % n]]), pitch), crossings = new Map();
+    const inside = (x, y) => {
+      let xs = crossings.get(y);
+      if (!xs) {
+        xs = [];
+        for (const i of edges.query([box[0], y, box[2], y])) {
+          const a = outline[i], b = outline[(i + n - 1) % n];
+          if ((a[1] > y) !== (b[1] > y)) xs.push((b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]);
+        }
+        crossings.set(y, xs.sort((p, q) => p - q));
+      }
+      let lo = 0, hi = xs.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] <= x) lo = m + 1; else hi = m; }
+      return (xs.length - lo) % 2 === 1;
+    };
+    const clear = (x, y) => {
+      let m = Infinity;
+      for (const i of edges.query([x - margin, y - margin, x + margin, y + margin])) {
+        const a = outline[(i + n - 1) % n], b = outline[i], d = segDist2(x, y, a[0], a[1], b[0], b[1]);
+        if (d < m) m = d;
+      }
+      return Math.sqrt(m) >= margin;
+    };
     const placed = [];
     let row = Math.round(y0 / dy);
     for (let y = y0; y <= box[3] + 1e-9; y += dy, row++) {
       const shift = hex && (row & 1) ? pitch / 2 : 0, x0 = Math.ceil((box[0] - shift) / pitch) * pitch + shift;
       for (let x = x0; x <= box[2] + 1e-9; x += pitch) {
-        if (!inRing(x, y, outline) || ringDist(outline, x, y) < margin) continue;
+        if (!inside(x, y) || !clear(x, y)) continue;
         st.candidates++;
         let reason = chk.test(x, y), at = [x, y];
         if (reason && P.nudge) {
           const k = pitch / 4;
           for (const [a, b] of [[k, 0], [-k, 0], [0, k], [0, -k], [k, k], [-k, k], [k, -k], [-k, -k]]) {
             const q = [x + a, y + b];
-            if (inRing(q[0], q[1], outline) && ringDist(outline, q[0], q[1]) >= margin && !chk.test(q[0], q[1])) { at = q; reason = null; st.nudged++; break; }
+            if (inside(q[0], q[1]) && clear(q[0], q[1]) && !chk.test(q[0], q[1])) { at = q; reason = null; st.nudged++; break; }
           }
         }
         if (reason) { skip(st, prev, {x, y}, reason, d); continue; }
