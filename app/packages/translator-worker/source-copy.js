@@ -1074,7 +1074,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(i.kind==="part"){
         const expected=defs.get(i.def),observed=reopened.defs.get(actual.def);
         if (newRecord) {
-          const expFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expected, i) : expected?.footprint;
+          const expFp = Waffle.placedFootprint(defs, i, doc);
           const ok = doc.kind === "pcb"
             ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets)
             : equalAddedSchSymbol(expected, observed, i, tol);

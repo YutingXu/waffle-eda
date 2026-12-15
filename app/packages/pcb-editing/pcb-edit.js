@@ -120,7 +120,7 @@ globalThis.WafflePCBEdit = (() => {
    */
   function flipPlan(doc, defs, ids, opts = {}) {
     const set = ids instanceof Set ? ids : new Set(ids || []);
-    const parts = doc.items.filter(i => i.kind === "part" && set.has(i.id) && defs.get(i.def)?.footprint);
+    const parts = doc.items.filter(i => i.kind === "part" && set.has(i.id) && Waffle.placedFootprint(defs, i, doc));
     const about = opts.about || (parts.length > 1 ? "center" : "each");
     let cx = 0;
     if (parts.length) { const xs = parts.map(p => p.x); cx = (Math.min(...xs) + Math.max(...xs)) / 2; }
@@ -566,7 +566,7 @@ globalThis.WafflePCBEdit = (() => {
       field("plated", "Plated", item => item.drill > 0 ? item.plated !== false : ""),
       netField],
     part: [
-      field("footprint", "Footprint", (item, doc, defs) => defs.get(item.def)?.footprint?.name || ""),
+      field("footprint", "Footprint", (item, doc, defs) => Waffle.placedFootprint(defs, item, doc)?.name || ""),
       field("value", "Comment", item => item.value || ""), field("side", "Side"), field("angle", "Rotation"),
       field("prefix", "Designator prefix", item => (item.ref || "").replace(/\d.*$/, "")),
       field("componentClass", "Component class", (item, doc) => ccText(doc, item)),
@@ -656,7 +656,7 @@ globalThis.WafflePCBEdit = (() => {
       else if (i.kind === "pad") { if (k.pads) consider([i.x, i.y], "pad", i.id); }
       else if (i.kind === "track") { if (k.tracks) for (let m = 0; m < i.points.length; m++) consider(i.points[m], "track", i.id); }
       else if (i.kind === "part" && k.pads) {
-        const fp = defs.get(i.def)?.footprint; if (!fp) continue;
+        const fp = Waffle.placedFootprint(defs, i, doc); if (!fp) continue;
         if (Math.abs(i.x - x) > r + 60 || Math.abs(i.y - y) > r + 60) continue;
         // The point in the part's own frame (placing is a rotation, after a mirror): a pad farther than the
         // radius along either axis there is farther in the board too, and is not placed.
@@ -1010,7 +1010,7 @@ globalThis.WafflePCBEdit = (() => {
     let ghostDefs = null;
     function renderDefs(defs, ghost) {
       if (!ghostFlip || !ghost || ghost.kind !== "part") return defs;
-      const def = defs.get(ghost.def); if (!def?.footprint) return defs;
+      const def = defs.get(ghost.def); if (!Waffle.placedFootprint(defs, ghost)) return defs;
       const m = def.mirrorOf && defs.get(def.mirrorOf) || previewDef(def);
       if (!ghostDefs || ghostDefs.base !== defs || ghostDefs.id !== m.id) { const map = new Map(defs); map.set(m.id, m); ghostDefs = {base: defs, id: m.id, map}; }
       ghost.def = m.id; ghost.layer = isBottom(ghost) ? "Top" : "Bottom"; ghost.angle = norm(-(ghost.angle || 0));

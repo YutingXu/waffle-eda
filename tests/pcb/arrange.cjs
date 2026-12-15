@@ -24,7 +24,7 @@ function board(outline) {
 const rect30 = [[0, 0], [30, 0], [30, 25], [0, 25]];
 const overlap = (a, b) => a[0] < b[2] - 1e-6 && b[0] < a[2] - 1e-6 && a[1] < b[3] - 1e-6 && b[1] < a[3] - 1e-6;
 function checkInside(d, ids, region, margin) {
-  const boxes = ids.map(id => R.worldBox(d.items.find(i => i.id === id), defs.get(d.items.find(i => i.id === id).def)));
+  const boxes = ids.map(id => R.worldBox(d.items.find(i => i.id === id), Waffle.placedFootprint(defs, d.items.find(i => i.id === id))));
   for (const b of boxes) assert.ok(b[0] >= region[0] + margin - 1e-6 && b[1] >= region[1] + margin - 1e-6 && b[2] <= region[2] - margin + 1e-6 && b[3] <= region[3] - margin + 1e-6, "inside: " + b);
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(!overlap(boxes[i], boxes[j]), "no overlap " + ids[i] + "/" + ids[j]);
   return boxes;
@@ -40,7 +40,7 @@ function checkInside(d, ids, region, margin) {
   for (const b of boxes) assert.ok(!overlap(b, [1.4, 1.4, 4.6, 4.6]), "clear of the hole");
   assert.deepEqual(R.unplaced(d, defs), [], "every part inside now");
   // Connectivity: R1 and R2 (SDA/SCL with U1) sit nearer U1 than the unconnected resistors on average.
-  const c = id => { const b = R.worldBox(d.items.find(i => i.id === id), defs.get(d.items.find(i => i.id === id).def)); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
+  const c = id => { const b = R.worldBox(d.items.find(i => i.id === id), Waffle.placedFootprint(defs, d.items.find(i => i.id === id))); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
   const dist = id => Math.hypot(c(id)[0] - c("u1")[0], c(id)[1] - c("u1")[1]);
   assert.ok((dist("r1") + dist("r2")) / 2 < (dist("r5") + dist("r6") + dist("r7") + dist("r8")) / 4, "connected parts cluster");
   // Deterministic.
@@ -60,7 +60,7 @@ function checkInside(d, ids, region, margin) {
 { // Non-rectangular outline (L shape) and parts that do not fit.
   const L = [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]];
   const d = board(L), r = R.arrange(d, defs, {region: "board"});
-  for (const m of r.moves) { const i = d.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+  for (const m of r.moves) { const i = d.items.find(x => x.id === m.id), b = R.worldBox(i, Waffle.placedFootprint(defs, i));
     for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]) assert.ok(!(x > 8.01 && y > 8.01), "in the L: " + b); }
   assert.equal(r.moves.length + r.failed.length, 10);
 }
@@ -97,7 +97,7 @@ function checkInside(d, ids, region, margin) {
   const r = R.arrange(d, defs, {ids: RM.members(d, room).map(i => i.id), polygon: room.points});
   assert.equal(r.moved, 5); assert.deepEqual(r.failed, []);
   for (const m of r.moves) {
-    const i = d.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+    const i = d.items.find(x => x.id === m.id), b = R.worldBox(i, Waffle.placedFootprint(defs, i));
     assert.ok(RM.inside(room, [i.x, i.y]), m.ref + " origin inside the room: " + [i.x, i.y]);
     for (const p of corners(b)) assert.ok(RM.inside(room, p), m.ref + " courtyard inside the room: " + b);
   }
@@ -108,7 +108,7 @@ function checkInside(d, ids, region, margin) {
   // A room across the board edge: only its part on the board is used.
   const edge = board(rect30), across = RM.add(edge, {points: [[20, 2], [45, 2], [45, 22], [20, 22]], name: "Edge", members: ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"]});
   const re = R.arrange(edge, defs, {ids: RM.members(edge, across).map(i => i.id), polygon: across.points});
-  for (const m of re.moves) { const i = edge.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+  for (const m of re.moves) { const i = edge.items.find(x => x.id === m.id), b = R.worldBox(i, Waffle.placedFootprint(defs, i));
     assert.ok(b[2] <= 30 - 0.5 + 1e-6 && corners(b).every(p => RM.inside(across, p)), m.ref + " stays on the board and in the room: " + b); }
   assert.ok(re.moves.length >= 4, "the on-board half takes parts");
   // A board cutout inside the room stays empty.
@@ -118,7 +118,7 @@ function checkInside(d, ids, region, margin) {
   const hole = RM.add(cut, {points: [[12, -28], [28, -28], [28, -12], [12, -12]], name: "Hole", members: cut.items.filter(i => /^c\d/.test(i.id)).map(i => i.id)});
   const rc = R.arrange(cut, defs, {ids: RM.members(cut, hole).map(i => i.id), polygon: hole.points});
   assert.ok(rc.moves.length >= 10, "the ring around the cutout takes parts");
-  for (const m of rc.moves) { const i = cut.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+  for (const m of rc.moves) { const i = cut.items.find(x => x.id === m.id), b = R.worldBox(i, Waffle.placedFootprint(defs, i));
     assert.ok(corners(b).every(p => Math.hypot(p[0] - 20, p[1] + 20) >= 6 - 1e-6) && Math.hypot(i.x - 20, i.y + 20) >= 6, m.ref + " clear of the cutout: " + b); }
   // Editor command: the selected part's room, one edit step that undo can restore; a room without parts explains.
   const e = board(big), roomE = RM.add(e, {points: L, name: "Sense", members: ["r1", "r2"]}), before = JSON.stringify(e.items), undo = [], msgs = [];
@@ -147,6 +147,7 @@ const eco = read("eco.js");
 if (eco.includes("Arrange new components inside the board")) assert.ok(eco.includes("AR.arrange(bd,null,{project:proj(),ids,region:\"board\"})"));
 else console.log("eco.js arrange option not integrated yet");
 {
+  require("../../app/packages/pcb-editing/pcb-appearance.js");
   require("../../app/packages/pcb-editing/pcb-edit.js");
   const original = {id:"asymmetric",name:"Asymmetric",footprint:{pads:[{number:"1",x:4,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}};
   const project = Waffle.project("Bottom arrange",[original]);
@@ -159,7 +160,7 @@ else console.log("eco.js arrange option not integrated yet");
   const defsB = new Map(project.library.map(d => [d.id,d])), def=defsB.get(part.def), fp=def.footprint;
   assert.equal(part.layer,"Bottom");
   const padAt = () => Waffle.world([fp.pads[0].x, fp.pads[0].y], part);
-  const box = R.worldBox(part, def), pad = padAt();
+  const box = R.worldBox(part, Waffle.placedFootprint(defsB, part)), pad = padAt();
   assert.ok(pad[0] >= box[0] - 1e-6 && pad[0] <= box[2] + 1e-6 && pad[1] >= box[1] - 1e-6 && pad[1] <= box[3] + 1e-6, "box contains the bottom pad: " + box + " vs " + pad);
   const region = [0, 0, 30, 20];
   const plan = R.plan(doc, defsB, {ids: [part.id], region, gap: 0.5, margin: 0});

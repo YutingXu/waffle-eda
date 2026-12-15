@@ -64,6 +64,13 @@ const spice=api.project.netlist({format:"spice"}).text;
 assert.match(spice,/^\* /);assert.match(spice,/\n\.end\n$/);assert.match(spice,/^R1 VIN FILTER \S+$/m);
 assert.ok(!/GND/.test(spice.split("\n").filter(l=>/^C\d/.test(l)).join(" ")),"ground nets become node 0");
 assert.throws(()=>api.project.netlist({format:"edif"}),/json and spice/);
+// A component on an alternate footprint lists that footprint, not the definition's default.
+{
+  const p=A.clone(base),s=p.documents.find(d=>d.id===sheet.id),r1=s.items.find(i=>i.ref==="R1"),def=p.library.find(d=>d.id===r1.def);
+  def.footprints=[def.footprint,{...def.footprint,name:"R_ALT"}];r1.footprintName="R_ALT";
+  const row=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.project.netlist().components.find(c=>c.ref==="R1");
+  assert.equal(row.footprint,"R_ALT");
+}
 assert.match(spice,/^C1 FILTER 0 10n$/m,"unit letters are dropped: SPICE reads F as femto");
 
 // A small, repeated board move produces the full-diff oracle in document/item order.

@@ -967,7 +967,7 @@ globalThis.WaffleAPI = (() => {
             nets.get(net).push(item.ref + "." + pin.number);
             return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})};
           }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
-          comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: def?.footprint?.name || null, sheet: d.id, pins: rows});
+          comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(defs(), item, d)?.name || null, sheet: d.id, pins: rows});
         }
       }
       comps.sort((a, b) => a.ref.localeCompare(b.ref, undefined, {numeric: true}));

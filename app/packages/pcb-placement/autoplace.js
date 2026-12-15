@@ -216,7 +216,7 @@ globalThis.WaffleAutoplace = (() => {
     const grid = Number.isFinite(c.grid) && c.grid > 0 ? c.grid : 0.25;
     const rule = dfaRule(doc, project), D = globalThis.WaffleDFA;
     const measure = rule?.measure || "courtyard";
-    const all = doc.items.filter(i => i.kind === "part" && defs.get(i.def)?.footprint);
+    const all = doc.items.filter(i => i.kind === "part" && Waffle.placedFootprint(defs, i, doc));
     if (all.length > LIMITS.parts) fail("Auto placement handles up to " + LIMITS.parts + " footprints per run; select fewer.");
     const sheetOf = sheetIndex(project), R = globalThis.WaffleRooms;
     const selected = resolveParts(doc, o.components, "components");
@@ -265,7 +265,7 @@ globalThis.WaffleAutoplace = (() => {
     const scope = o.scope || (selected ? "selected" : "auto");
     let unplacedCount = 0;
     for (const item of order) {
-      const def = defs.get(item.def), fp = def.footprint, {court, meas} = localBoxes(def, measure);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item), fp = def.footprint, {court, meas} = localBoxes(def, measure);
       const type = D?.packageType ? D.packageType(item, def) : ((fp.pads || []).some(p => p.drill > 0) ? "tht" : "other");
       const tht = type === "tht" || (fp.pads || []).some(p => p.drill > 0);
       const side = item.layer === "Bottom" ? 2 : 1;
@@ -972,7 +972,7 @@ globalThis.WaffleAutoplace = (() => {
     for (const r of extra.regions || []) svg.append(svgEl("polygon", {points: r.points.map(p => p.join(",")).join(" "), fill: r.fill, stroke: r.stroke, "stroke-width": sw * 1.5, "fill-opacity": 0.35}));
     for (const i of doc.items) {
       if (i.kind !== "part" || moved.has(i.id)) continue;
-      const def = defs.get(i.def); if (!def?.footprint) continue;
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i); if (!def?.footprint) continue;
       const b = rotBox(localBoxes(def, "courtyard").court, norm(+i.angle || 0));
       svg.append(svgEl("rect", {x: b[0] + i.x, y: b[1] + i.y, width: b[2] - b[0], height: b[3] - b[1], fill: "rgba(128,128,128,.25)", stroke: "rgba(128,128,128,.7)", "stroke-width": sw}));
     }

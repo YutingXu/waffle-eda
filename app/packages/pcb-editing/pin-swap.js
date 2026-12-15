@@ -128,7 +128,7 @@ globalThis.WafflePinSwap = (() => {
     const out = new Map(), add = (net, t) => { if (!net) return; if (!out.has(net)) out.set(net, []); out.get(net).push(t); };
     for (const i of board.items) {
       if (i.kind === "part") {
-        const d = defs.get(i.def);
+        const d = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, board, i);
         if (!d?.footprint) continue;
         for (const p of A().pins(i, d, "pcb")) add(netOf(i, p.number) || p.net || "", {...terminal(p, i), partId: i.id, number: String(p.number)});
       } else if (i.kind === "pad") add(i.net, terminal(i));
@@ -138,7 +138,7 @@ globalThis.WafflePinSwap = (() => {
   // The part's pads as terminals by number, placed once per call. Every pad of a repeated number is the
   // pin (pinNets gives them one net): a list, empty for a number with no pad.
   function padsOf(defs, part) {
-    const d = defs.get(part.def), pins = new Map(), made = new Map();
+    const d = A().placedDefinition(defs, part), pins = new Map(), made = new Map();
     if (d?.footprint) for (const p of A().pins(part, d, "pcb")) { const n = String(p.number); if (!pins.has(n)) pins.set(n, []); pins.get(n).push(p); }
     return n => { n = String(n); if (!made.has(n)) made.set(n, (pins.get(n) || []).map(p => terminal(p, part))); return made.get(n); };
   }
@@ -534,7 +534,7 @@ globalThis.WafflePinSwap = (() => {
     const cand = pane.view.query ? pane.view.query(d, defs, [w[0] - 3, w[1] - 3, w[0] + 3, w[1] + 3]) : d.items;
     for (const i of cand) {
       if (i.kind !== "part") continue;
-      const def = defs.get(i.def); if (!def?.footprint) continue;
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, undefined, i); if (!def?.footprint) continue;
       for (const p of A().pins(i, def, "pcb")) {
         const dd = near(p.at, w), reach = Math.max(p.w || 0, p.h || 0, p.diameter || 0) / 2 + slack;
         if (dd <= reach && dd < bd) { bd = dd; best = {part: i, number: String(p.number), at: p.at}; }
