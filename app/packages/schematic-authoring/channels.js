@@ -3235,10 +3235,10 @@ globalThis.WaffleSchChannels = (() => {
     }
 
     if (unbindEvents) return;
-    // replaced: a replace of the same project, from cancel(replaced). The picker, the repeater and the group card
-    // follow it onto the new project, else they end.
-    const onDocChange = replaced => {
-      if (replaced?.sameProject) {
+    // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
+    // group card follow it onto the new project, else they end.
+    const onDocChange = follow => {
+      if (follow) {
         if (picker && picker.docId !== host.currentId?.()) stopPicker(false);
         else if (picker) { markPicker(); updatePickerHits(); }
         if (session && !session.follow()) closeSession();
@@ -3279,9 +3279,9 @@ globalThis.WaffleSchChannels = (() => {
     // A replace of the same project (a workspace window's refresh after every edit, a History branch switch, Save
     // As reopening its folder) keeps them, as it keeps Lasso, Annotate and the tool surfaces (#381): the editor's
     // reset after it calls cancel(replaced) once that project is current (a branch switch announces its replace
-    // before), and they follow it there.
+    // before), and they follow it there. Another project ends them here, before that reset.
     const offRep = host.on?.("replace", replaced => { if (!replaced?.sameProject) { groupBaselines.clear(); onDocChange(); } syncMenuLabel(); });
-    followReplace = replaced => { groupBaselines.clear(); onDocChange(replaced); };
+    followReplace = () => { groupBaselines.clear(); onDocChange(true); };
     host.on?.("selection", syncMenuLabel);
     onDocChange();
     syncMenuLabel();
@@ -3429,7 +3429,7 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   function cancel(replaced) {
-    if (replaced?.sameProject && followReplace) { followReplace(replaced); return; }
+    if (replaced?.sameProject && followReplace) { followReplace(); return; }
     if (picker) stopPicker(false);
     if (session) closeSession();
     closeGroupPopover();

@@ -3,7 +3,8 @@
 // made in it goes to the owner and comes back as a refresh, a same-project replace
 // (replaceProject(..., {workspaceMirror: true}), as project-window-client.js does), and so does every edit made
 // in another window. A refresh keeps a tool whose state is positions, ids and options (editor.js followTools) and
-// the channel cards (channels.js); another project ends them.
+// the channel cards (channels.js); another project ends them: a workspace tab switch to a second open project
+// whose sheet has the same id (the reset is handed {switched: true}) and a replace by another project (no detail).
 // Run: node tests/editor/browser-mirror-window-tools.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -34,6 +35,27 @@ const otherProject = page => page.evaluate(async () => {
   const h = WaffleNavHost;
   if (!await h.replaceProject({...JSON.parse(JSON.stringify(h.project())), id: "other-project"}, {force: true, dirty: false, document: h.currentId()})) throw Error("replace refused");
 });
+// The second open project (setup): a copy of the first under another id, showing the same sheet.
+const switchTab = (page, i) => page.evaluate(async i => {
+  if (!await WaffleNavHost.activateProject(window.__projects[i])) throw Error("switch refused");
+}, i);
+// (A dismissed card is removed when its closing motion ends.)
+const ended = async page => {
+  await page.waitForFunction(() => !document.querySelector(".sch-channels-card"), null, {timeout: 2000}).catch(() => {});
+  return page.evaluate(() => [WaffleNavHost.tool(), !!globalThis.WaffleSchChannels?.active(), document.querySelectorAll(".sch-channels-card").length]);
+};
+// arm(page) puts the tool in hand again before each.
+async function anotherProjectEnds(page, arm, what) {
+  await arm(page);
+  const sheet = await page.evaluate(() => WaffleNavHost.currentId());
+  await switchTab(page, 1);
+  assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), sheet, "the second project shows the same sheet id");
+  assert.deepEqual(await ended(page), ["select", false, 0], "a tab switch to another project ends " + what);
+  await switchTab(page, 0);
+  await arm(page);
+  await otherProject(page);
+  assert.deepEqual(await ended(page), ["select", false, 0], "a replace by another project ends " + what);
+}
 const at = (page, fx, fy) => page.evaluate(([fx, fy]) => {
   const r = WaffleNavHost.canvas().getBoundingClientRect(); return [r.left + r.width * fx, r.top + r.height * fy];
 }, [fx, fy]);
@@ -45,9 +67,13 @@ const placeResistor = page => page.evaluate(() => {
   h.placeDef(defs.find(d => /^R/i.test(d.prefix || d.name || "") && d.symbol) || defs.find(d => d.symbol), "schematic");
 });
 
-async function placement(page) {
+const armPlacement = async page => {
   await placeResistor(page);
   await page.waitForFunction(() => WaffleNavHost.tool() === "place");
+};
+
+async function placement(page) {
+  await armPlacement(page);
   const parts = await count(page, "part");
   await page.mouse.click(...await at(page, .5, .9));
   await refreshed(page, 1);
@@ -64,8 +90,7 @@ async function placement(page) {
   await refreshed(page, 3);
   assert.deepEqual([await state(page), await count(page, "part")], ["place", parts + 2], "the next click places the next part");
   assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.filter(i => i.kind === "part" && i.def === id).at(-1).value, def), "REFRESHED", "it places the refreshed project's component");
-  await otherProject(page);
-  assert.equal(await state(page), "select", "another project ends the placement");
+  await anotherProjectEnds(page, armPlacement, "the placement");
 }
 
 async function wire(page) {
@@ -79,10 +104,11 @@ async function wire(page) {
   await page.keyboard.press("Escape");
   await refreshed(page, n + 1);
   assert.equal(await count(page, "wire"), wires + 1, "the wire placed before the edit is drawn");
-  await page.mouse.click(...await at(page, .3, .9));
-  await page.mouse.click(...await at(page, .4, .9));
-  await otherProject(page);
-  assert.equal(await state(page), "select", "another project ends a wire in progress");
+  await anotherProjectEnds(page, async page => {
+    await page.evaluate(() => WaffleNavHost.setTool("route"));
+    await page.mouse.click(...await at(page, .3, .9));
+    await page.mouse.click(...await at(page, .4, .9));
+  }, "a wire in progress");
 }
 
 async function stamp(page) {
@@ -93,8 +119,11 @@ async function stamp(page) {
     h.act("copy");
   });
   await page.waitForFunction(() => WaffleNavHost.clipboard());
-  await page.evaluate(() => WaffleNavHost.act("rubber-stamp"));
-  await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
+  const armStamp = async page => {
+    await page.evaluate(() => WaffleNavHost.act("rubber-stamp"));
+    await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
+  };
+  await armStamp(page);
   const parts = await count(page, "part");
   await page.mouse.click(...await at(page, .2, .9));
   await refreshed(page, 1);
@@ -102,7 +131,7 @@ async function stamp(page) {
   await page.mouse.click(...await at(page, .3, .9));
   await refreshed(page, 2);
   assert.deepEqual([await state(page), await count(page, "part")], ["paste", parts + 2], "the next click stamps into the refreshed sheet");
-  await page.evaluate(() => WaffleNavHost.setTool("select"));
+  await anotherProjectEnds(page, armStamp, "the rubber stamp");
 }
 
 async function channelCards(page) {
@@ -115,10 +144,13 @@ async function channelCards(page) {
     window.__main = JSON.parse(JSON.stringify(p));
     await window.__refresh();
     const g = H.doc().channelGroups[0];
-    C.openGroupPopover(g.id, g.channels[0].id);
   });
   const card = page.locator(".sch-channels-card");
-  await card.waitFor();
+  const armCard = async page => {
+    await page.evaluate(() => { const g = WaffleNavHost.doc().channelGroups[0]; WaffleSchChannels.openGroupPopover(g.id, g.channels[0].id); });
+    await card.waitFor();
+  };
+  await armCard(page);
   const n = await page.evaluate(() => window.__refreshes);
   await card.locator('.ui-segment:has-text("Column")').click();
   await refreshed(page, n + 1);
@@ -127,9 +159,7 @@ async function channelCards(page) {
   await otherWindowEdit(page);
   await page.waitForTimeout(100);
   assert.equal(await card.isVisible(), true, "another window's edit keeps the group card");
-  await otherProject(page);
-  await page.waitForTimeout(100);
-  assert.equal(await card.count(), 0, "another project closes the group card");
+  await anotherProjectEnds(page, armCard, "the group card");
 }
 
 async function repeater(page) {
@@ -160,6 +190,11 @@ async function repeater(page) {
   await refreshed(page, n + 1);
   assert.equal(await page.evaluate(() => WaffleNavHost.doc().channelGroups?.length), 1, "the repeater repeats into the refreshed sheet");
   assert.ok(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part" && i.value === "REFRESHED").length) > parts, "its channels copy the refreshed parts");
+  await anotherProjectEnds(page, async page => {
+    await page.evaluate(() => WaffleSchChannels.startPicker());
+    await page.mouse.click(...await at(page, .15, .2));
+    assert.equal(await page.evaluate(() => WaffleSchChannels.active()), true, "the picker is in hand");
+  }, "the channel picker");
 }
 
 module.exports = async function mirrorWindowTools(browser, {app = path.join(__dirname, "../../app")} = {}) {
@@ -177,6 +212,12 @@ module.exports = async function mirrorWindowTools(browser, {app = path.join(__di
         const h = WaffleNavHost, d = h.project().documents.find(x => x.kind === "schematic");
         if (h.doc().id !== d.id) await h.selectDocument(d.id);
         h.act("fit");
+        // A second open project whose sheet has this one's id: a tab switch to it keeps the document id.
+        const first = h.activeProjectId(), sheet = h.currentId();
+        if (!await h.openProject({...JSON.parse(JSON.stringify(h.project())), id: "second-project", name: "Second"}, {forceNewSlot: true, dirty: false})) throw Error("open refused");
+        await h.selectDocument(sheet);
+        window.__projects = [first, h.activeProjectId()];
+        if (!await h.activateProject(first)) throw Error("switch refused");
       });
       await becomeMirror(page);
       await scenario(page);
@@ -184,7 +225,7 @@ module.exports = async function mirrorWindowTools(browser, {app = path.join(__di
     } catch (e) { e.message = scenario.name + ": " + e.message; throw e; }
     finally { await page.close(); }
   }
-  console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater and the group card follow refreshes; another project ends them");
+  console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater and the group card follow refreshes; a tab switch to another project and a replace by one end them");
 };
 
 if (require.main === module) {
