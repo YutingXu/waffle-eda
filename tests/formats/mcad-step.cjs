@@ -135,4 +135,20 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   assert.deepEqual(out.map(x => x.kind + ":" + x.key), ["hole-change:wider", "hole-change:v9", "hole-change:v5", "hole-add:null", "hole-remove:v7"]);
   assert.ok(calls <= 3 * snap.holes.length, "distance checks grow with the hole count, not its square: " + calls + " for " + snap.holes.length + " holes");
 }
+// A hole at exactly the position tolerance still matches when h - r rounds past it (via at x -0.0211,
+// MCAD hole at 0.028900000000000006, tolerance 0.05), and a hole inside the tolerance square but
+// outside its circle does not.
+{
+  const holesOf = (vias, holes, tolerance) => {
+    const p = mcadBoard(), d = p.documents[0];
+    d.items = d.items.filter(i => !["part", "pad", "via"].includes(i.kind));
+    vias.forEach(([x, y], i) => d.items.push({id: "h" + i, kind: "via", x, y, diameter: 0.6, drill: 0.3, net: "GND"}));
+    const design = {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, parts: [], keepouts: [], removed: [], responses: [], notes: [],
+      holes: holes.map(([x, y]) => ({ident: null, x, y, d: 0.3, plated: true, slot: null}))};
+    return MC.compare(p, d, design, {vias: true, tolerance}).filter(x => x.kind.startsWith("hole")).map(x => x.kind + ":" + x.key + (/moved/.test(x.label) ? ":moved" : ""));
+  };
+  assert.deepEqual(holesOf([[-0.0211, 5]], [[0.028900000000000006, 5]], .05), ["hole-change:h0:moved"], "a hole at the tolerance edge");
+  const t = .03, q = 10 + t * 0.9;
+  assert.deepEqual(holesOf([[10, 10]], [[q, q]], t).sort(), ["hole-add:null", "hole-remove:h0"], "a diagonal hole between the tolerance and its square");
+}
 console.log("SHIM-OK");
