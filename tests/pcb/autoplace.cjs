@@ -9,6 +9,8 @@ require("../../app/packages/drc/rules.js");
 require("../../app/packages/dfm-dfa/dfa.js");
 require("../../app/packages/pcb-editing/rooms.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs, as the DRC reads them
 require("../../app/packages/pcb-autorouter/autorouter.js");
 require("../../app/packages/pcb-autorouter/fanout.js");
 require("../../app/packages/pcb-placement/autoplace.js");
@@ -209,14 +211,19 @@ test("forced positions, keep-outs and a region are respected", () => {
 // Keep-out restrictions: a keep-out holds a footprint off when it restricts a kind the footprint holds on the
 // keep-out's layers (WafflePCBDraw.partKeepoutKinds, the DRC's own enumeration of a part's pads, vias and
 // copper), and the DRC (WafflePCBDraw.keepoutViolations) then finds nothing placement moved in it.
+test("auto placement without the board drawing module says so", () => {
+  const {doc, defs, project} = design({ics: 1}), D = globalThis.WafflePCBDraw;
+  delete globalThis.WafflePCBDraw;
+  try { assert.throws(() => P.propose(project, doc, defs, {seed: 1}), /pcb-draw\.js/); } finally { globalThis.WafflePCBDraw = D; }
+});
+
 test("keep-outs hold off the footprints whose pads, vias or copper they restrict", () => {
-  for (const m of ["spatial", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const bits = A.keepoutBits;
   // extra: what the 0603 footprint also holds (a via, as a thermal-pad part; a copper shape, as a net tie).
   const run = (restrictions, {extra, layer = "Keepout"} = {}) => {
     const {doc, defs, project} = design({ics: 2});
     if (extra) { const c = defs.get("c0603"); defs.set("c0603", {...c, footprint: {...c.footprint, ...extra(c.footprint)}}); }
-    doc.items.push({id: "ko", kind: "graphic", layer, keepout: layer !== "Keepout" || undefined, points: [[0, 0], [30, 0], [30, 40], [0, 40]], closed: true, fill: true, width: 0, keepoutRestrictions: restrictions});
+    for (const l of [].concat(layer)) doc.items.push({id: "ko-" + l, kind: "graphic", layer: l, keepout: l !== "Keepout" || undefined, points: [[0, 0], [30, 0], [30, 40], [0, 40]], closed: true, fill: true, width: 0, keepoutRestrictions: restrictions});
     const best = P.propose(project, doc, defs, {seed: 1}).alternatives[0];
     const {copy} = check(doc, defs, best), moved = new Set(best.moves.map(m => m.id)), refs = new Map(doc.items.map(i => [i.id, i.ref]));
     const left = best.moves.filter(m => m.to[0] < 30).map(m => refs.get(m.id));

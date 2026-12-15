@@ -111,6 +111,9 @@ test("Place Support Components keeps parts and vias out of the keep-outs that re
   assert.equal(pads.inside, 0, "no support part in a pad keep-out");
   assert.deepEqual(vias.rows, [], "no ground via in a via keep-out");
   assert.ok(vias.inside > 0 && vias.vias > 0, "parts use a via keep-out and the vias go elsewhere: " + JSON.stringify(vias));
+  const D = globalThis.WafflePCBDraw;
+  delete globalThis.WafflePCBDraw;
+  try { assert.throws(() => run(bits.via), /pcb-draw\.js/, "without the board drawing module it says so"); } finally { globalThis.WafflePCBDraw = D; }
 });
 test("Place Support Components puts every capacitor within the configured distance of its pin, DRC clean", () => {
   const defs = defsOf(p), move = (ref, x, y) => { const i = by(board, ref); A.transformPart(board, i, defs.get(i.def), {x, y, angle: 0}); };

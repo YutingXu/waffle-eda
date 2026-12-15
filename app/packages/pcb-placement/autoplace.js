@@ -43,6 +43,7 @@ globalThis.WaffleAutoplace = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const round = (v, d = 4) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
   const fail = m => { throw Error(m); };
+  const Draw = () => globalThis.WafflePCBDraw || fail("Auto placement needs the board drawing module (pcb-draw.js) for keep-outs.");
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -170,10 +171,9 @@ globalThis.WaffleAutoplace = (() => {
     };
   }
   function keepoutRects(doc) {
-    const out = [], D = globalThis.WafflePCBDraw;
+    const out = [], D = Draw();
     for (const i of doc.items) {
-      const ko = D?.isKeepout ? D.isKeepout(i) : (i.kind !== "part" && (i.keepout === true || /^keep-?out/i.test(i.layer || "")));
-      if (!ko) continue;
+      if (!D.isKeepout(i)) continue;
       let b = null;
       if (Array.isArray(i.points) && i.points.length) b = bbox(i.points);
       else if (Array.isArray(i.a) && Array.isArray(i.b)) b = bbox([i.a, i.b]);
@@ -182,7 +182,7 @@ globalThis.WaffleAutoplace = (() => {
       const w = (+i.width || 0) / 2;
       // Which parts it holds off is the part's question (blocks, in legal): the kinds its footprint holds on
       // the keep-out's layers, as the DRC checks them.
-      out.push({c: [b[0] - w, b[1] - w, b[2] + w, b[3] + w], m: null, mask: 3, keepout: true, ko: i, layers: D?.keepoutLayers?.(i)});
+      out.push({c: [b[0] - w, b[1] - w, b[2] + w, b[3] + w], m: null, mask: 3, keepout: true, ko: i, layers: D.keepoutLayers(i)});
     }
     // Free pads and vias (mounting holes, test pads, stitching) block footprints too, with a clearance.
     for (const i of doc.items) {
@@ -417,10 +417,10 @@ globalThis.WaffleAutoplace = (() => {
     });
   }
   // A keep-out holds a part off when it restricts a kind the part's footprint holds on the keep-out's layers
-  // (WafflePCBDraw.partKeepoutKinds, the DRC's enumeration); without the DRC module, every keep-out does.
+  // (WafflePCBDraw.partKeepoutKinds, the DRC's enumeration).
   function blocks(M, r, q) {
-    const D = globalThis.WafflePCBDraw;
-    if (!q.ko || !D?.partKeepoutKinds) return true;
+    if (!q.ko) return true;
+    const D = Draw();
     const key = String(q.layers), kinds = (r.keepoutKinds ??= new Map());
     if (!kinds.has(key)) kinds.set(key, D.partKeepoutKinds(r.item, M.defs, M.doc, q.layers));
     for (const k of kinds.get(key)) if (A().keepoutBlocks(q.ko, k)) return true;

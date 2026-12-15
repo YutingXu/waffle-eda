@@ -28,6 +28,7 @@
 globalThis.WaffleSupportPlace = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
+  const Draw = () => globalThis.WafflePCBDraw || fail("Support placement needs the board drawing module (pcb-draw.js) for keep-outs.");
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const snap = (v, g = 0.05) => r4(Math.round(v / g) * g);
@@ -450,8 +451,7 @@ globalThis.WaffleSupportPlace = (() => {
   // Keep-outs (WafflePCBDraw): one holds a part off when it restricts a kind the part's footprint holds on
   // the keep-out's layers (partKeepoutKinds, the DRC's enumeration), and a suggested via when it restricts vias.
   function keepoutsOf(board) {
-    const D = globalThis.WafflePCBDraw;
-    if (!D?.partKeepoutKinds) return [];
+    const D = Draw();
     return board.items.filter(i => D.isKeepout(i) && Array.isArray(i.points) && i.points.length).map(i => {
       const w = (+i.width || 0) / 2, b = A().bounds(i.points);
       return {ko: i, box: [b[0] - w, b[1] - w, b[2] + w, b[3] + w], layers: D.keepoutLayers(i), kinds: new Map()};
@@ -461,7 +461,7 @@ globalThis.WaffleSupportPlace = (() => {
     for (const k of M.keepouts) {
       if (!hits(box, k.box)) continue;
       const key = part.id + "|" + side;
-      if (!k.kinds.has(key)) k.kinds.set(key, globalThis.WafflePCBDraw.partKeepoutKinds(side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, k.layers));
+      if (!k.kinds.has(key)) k.kinds.set(key, Draw().partKeepoutKinds(side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, k.layers));
       for (const kind of k.kinds.get(key)) if (A().keepoutBlocks(k.ko, kind)) return true;
     }
     return false;
