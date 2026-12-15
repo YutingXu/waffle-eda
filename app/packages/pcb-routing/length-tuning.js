@@ -986,9 +986,10 @@ globalThis.WaffleLength = (() => {
         else capsule(rec.net,rec.id,-1,lo,hi,...core[0],...core.at(-1),r,subject);
       }
     }
+    // Meanders are tracks: a keep-out restricted to other objects (vias, pads, copper) lets them through.
     function keepout(i,parent) {
       const all = /^keep-?out/i.test(i.layer||"");
-      if ((!all&&!i.keepout)||!i.points?.length)return;
+      if ((!all&&!i.keepout)||!i.points?.length||!globalThis.Waffle.keepoutBlocks(i,"track"))return;
       const lo=all?0:layerIndex(i.layer), hi=all?127:lo;
       if(lo<0)return;
       const pts=parent?i.points.map(p=>globalThis.Waffle.world(p,parent)):i.points, r=(i.width||0)/2;
