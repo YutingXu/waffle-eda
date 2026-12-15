@@ -41,6 +41,32 @@ assert.match(K.unroute(board,defs,"room",{point:[50,50]}).message,/inside a room
   assert.deepEqual(ids(K.unroute(b3,cdefs,"connection",{ids:["thin"]})),["thin","wide"],"the thin track joins the wide one; the big pad stops it");
   assert.deepEqual(ids(K.unroute(b3,cdefs,"component",{ids:["U9"]})),["lead"]);
 }
+{ // Tolerances at the grid's edges. Each case is EPS/2 (5e-5 mm) past what the centreline boxes show, and
+  // within the touch tolerance (reach + EPS), so the queries must be grown by it.
+  const thin=(id,pts,net="T")=>track(id,pts,"Top",net,{width:.2});
+  // A track ending 0.10005 mm from another's centreline: it touches, though the boxes are 0.10005 mm apart.
+  const gap={id:"g1",kind:"pcb",items:[thin("a",[[0,0],[1,0]]),thin("b",[[1.10005,-1],[1.10005,1]])]};
+  assert.deepEqual(ids(K.unroute(gap,defs,"connection",{ids:["a"]})),["a","b"],"a touch at the tolerance");
+  // A pin's copper starting r + reach + EPS/2 from the pin's centre is a seed of its component.
+  const pin={number:"1",x:0,y:0,w:1,h:1,layer:"Top",shape:"rect"},cdefs=new Map([["c",{id:"c",name:"c",symbol:{pins:[{number:"1",x:0,y:0}]},footprint:{pads:[pin]}}]]);
+  const seed={id:"g2",kind:"pcb",items:[{id:"U",kind:"part",def:"c",x:0,y:0,angle:0,layer:"Top",ref:"U",pinNets:{1:"T"}},thin("lead",[[.60005,0],[3,0]])]};
+  assert.deepEqual(ids(K.unroute(seed,cdefs,"component",{ids:["U"]})),["lead"],"a seed at the tolerance");
+  // Two tracks meeting EPS/2 outside a pad's radius still meet inside the pad (radius + EPS): the pad stops them.
+  const stop={id:"g3",kind:"pcb",items:[{id:"P",kind:"pad",x:10,y:0,w:2,h:2,net:"T",layer:"Top"},thin("in",[[0,0],[8.99995,0]]),thin("up",[[8.99995,0],[8.99995,5]])]};
+  assert.deepEqual(ids(K.unroute(stop,defs,"connection",{ids:["in"]})),["in"],"the pad's edge at the tolerance");
+}
+{ // Component scope builds each net's grids once, for its seeds and its flood together; copper with no finite
+  // coordinates is left out of the grid and joins nothing.
+  const pins=[1,2,3,4].map(n=>({number:String(n),x:n*2,y:0,w:1,h:1,layer:"Top",shape:"rect"})),cdefs=new Map([["q",{id:"q",name:"q",symbol:{pins:pins.map(p=>({number:p.number,x:p.x,y:0}))},footprint:{pads:pins}}]]);
+  const b5={id:"b5",kind:"pcb",items:[{id:"U",kind:"part",def:"q",x:0,y:0,angle:0,layer:"Top",ref:"U",pinNets:{1:"A",2:"A",3:"A",4:"B"}},
+    track("a1",[[2,0],[2,5]],"Top","A"),track("a2",[[4,0],[4,5]],"Top","A"),track("a3",[[6,0],[6,5]],"Top","A"),track("b1",[[8,0],[8,5]],"Top","B"),
+    {id:"lost",kind:"via",net:"A",diameter:.6},track("nan",[[NaN,NaN],[NaN,NaN]],"Top","A")]};
+  const S=WaffleSpatial,create=S.create;let grids=0;
+  S.create=(...a)=>(grids++,create(...a));
+  try{assert.deepEqual(ids(K.unroute(b5,cdefs,"component",{ids:["U"]})),["a1","a2","a3","b1"]);}finally{S.create=create;}
+  assert.equal(grids,4,"copper and pads, once for each of the two nets");
+  assert.deepEqual(ids(K.unroute(b5,cdefs,"connection",{ids:["lost"]})),["lost"],"a via with no position");
+}
 { // A chain of 1,000 tracks: each piece reads only the copper near it (main tested every pair: 1,996,002 nearSegment calls).
   const chain={id:"b4",kind:"pcb",items:[]};
   for(let i=0;i<1000;i++)chain.items.push(track("c"+i,[[i,0],[i+1,0]]));

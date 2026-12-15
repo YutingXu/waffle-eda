@@ -49,12 +49,15 @@ globalThis.WaffleAltiumKeys = (() => {
     };
     return test(a, b) || test(b, a);
   }
-  const boxOf = i => { const b = A().bounds(shape(i)); return [b[0], b[1], b[2], b[3]]; };
+  // Null for copper with no finite coordinates: the spatial grid leaves it out, and it touches nothing.
+  const boxOf = i => A().bounds(shape(i));
   // A net's routed copper and pads in the spatial grid. Copper is stored by its centreline box: a piece
   // can only touch one whose box lies within the net's widest reach (plus EPS) of its own.
   function netGrid(doc, defs, net) {
     const copper = doc.items.filter(i => routed(i) && i.net === net), pads = padsOf(doc, defs, net);
-    return {copper: WaffleSpatial.create(copper, boxOf), reach: Math.max(0, ...copper.map(reach)),
+    let widest = 0;
+    for (const c of copper) widest = Math.max(widest, reach(c));
+    return {copper: WaffleSpatial.create(copper, boxOf), reach: widest,
       pads: WaffleSpatial.create(pads, p => [p.at[0] - p.r - EPS, p.at[1] - p.r - EPS, p.at[0] + p.r + EPS, p.at[1] + p.r + EPS])};
   }
   const around = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
@@ -65,8 +68,8 @@ globalThis.WaffleAltiumKeys = (() => {
     for (const [net, list] of byNet) {
       const g = grids.get(net) || netGrid(doc, defs, net), todo = list.slice(), seen = new Set(list.map(i => i.id));
       while (todo.length) {
-        const a = todo.pop(); out.add(a.id);
-        for (const b of g.copper.query(around(boxOf(a), g.reach + 2 * EPS))) if (!seen.has(b.id) && touch(a, b, g.pads)) {seen.add(b.id); todo.push(b);}
+        const a = todo.pop(), box = boxOf(a); out.add(a.id);
+        if (box) for (const b of g.copper.query(around(box, g.reach + 2 * EPS))) if (!seen.has(b.id) && touch(a, b, g.pads)) {seen.add(b.id); todo.push(b);}
       }
     }
     return out;
