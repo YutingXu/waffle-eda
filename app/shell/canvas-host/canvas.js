@@ -1903,6 +1903,7 @@ globalThis.WaffleCanvas = (() => {
       if(matches(connectivity?.doc))connectivity=null;
       if(matches(pourCache?.doc))pourCache=null;
       if(!changed && matches(last?.[0]))last=null;
+      if(matches(firstMet?.doc))firstMet=null;
       if(!cache || !matches(cache.doc))return;
       if(!changed){cancelPreparation();setCache();return;}
       // The editor names every item it changed in place (a live drag); the GPU scene updates exactly those.
@@ -2421,12 +2422,12 @@ globalThis.WaffleCanvas = (() => {
       return {candidates,lod,options:flipped?{...opts,flipped:true}:opts};
     }
     // The layers met in view, by rank. firstMet() then says where each was first met: {met, candidates}, met
-    // indexing candidates (the objects read).
+    // indexing candidates (the objects read). invalidate() forgets it with its board.
     let firstMet=null;
     function paintOrder(doc,defs,opts,candidates,viewport=artworkViewport(null),pours){
       const plan=boardArtwork(doc,defs,opts,viewport,candidates||query(doc,defs,viewport));
       const names=collectBoardLayers(plan.candidates,doc,defs,scale,plan.options,pours===undefined?pourFrame(doc,defs,opts).pours:pours,viewport,plan.lod,true);
-      firstMet={met:orderMet,candidates:plan.candidates};orderMet=null;
+      firstMet={doc,met:orderMet,candidates:plan.candidates};orderMet=null;
       return names;
     }
     function paintArtwork(doc,defs,opts,area,pcb,substrate,F,artwork,frame){
