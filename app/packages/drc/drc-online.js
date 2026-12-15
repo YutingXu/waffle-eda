@@ -565,7 +565,9 @@ globalThis.WaffleDRCOnline = (() => {
     // A whole-board pass starts the engine's reading of the journal here. The scope table's first step
     // reads the board, so it is made with the pass and the first edit after it is answered narrowly.
     function started(doc, defs, rules, project, store, key, given) {
-      const reader = follow(doc, store, project, key), S = E().of(doc, reader.cursor, {store: reader.store, defs, project});
+      const reader = follow(doc, store, project, key);
+      journal = reader.store;
+      const S = E().of(doc, reader.cursor, {store: reader.store, defs, project});
       const compiled = given ?? S?.compiled({rules}) ?? R().compiled(doc,{rules,defs,project,...(reader.store ? {store: reader.store} : null)});
       S?.scope(types(doc), {rules, compiled});
       return {reader, compiled};
@@ -593,8 +595,11 @@ globalThis.WaffleDRCOnline = (() => {
       const plane = planeKeeper(doc, defs);
       return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc)};
     };
+    // journal: the one this pass reads the board's edits from, for checks that cache on its versions
+    // (Current Capacity's PDN currents).
+    let journal = null;
     const runDrc = (doc, defs, rules, compiled, project, types, extra) =>
-      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, ...extra});
+      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...extra});
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint);
@@ -707,6 +712,7 @@ globalThis.WaffleDRCOnline = (() => {
         return rebuild("board dependencies changed");
       // What changed since the engine's last pass (edit-summary.js), from the journal it follows.
       const reader = state.reader;
+      journal = reader.store;
       reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
       const S = E().of(doc, reader.cursor, {store:reader.store, defs, project:hint?.project});
       if (!S) return rebuild("change history unavailable");

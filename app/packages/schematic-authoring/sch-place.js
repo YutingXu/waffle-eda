@@ -174,20 +174,6 @@ globalThis.WaffleSchPlace = (() => {
 
   // ------------------------------------------------------------------ power, ports, labels
   const POWER_PRESETS = [["GND", "gnd"], ["VCC", "bar"], ["+3V3", "bar"], ["+5V", "bar"], ["+12V", "bar"], ["AGND", "signal"], ["EARTH", "earth"]];
-  // The power-port glyph a net name implies (Altium's convention, and the MCP add_power_port
-  // default): returns -> ground styles, negative rails -> arrow, other supplies -> bar.
-  // null when the name says nothing, so the current style stays.
-  function powerStyleFor(name) {
-    const n = String(name ?? "").trim().toUpperCase().replace(/\u2212/g, "-").replace(/[\s_]+/g, "");
-    if (!n) return null;
-    if (/^(EARTH|PE|FG|PROTECTIVEEARTH)$|^(CHASSIS|CHGND|SHIELD|FRAME)/.test(n)) return "earth";
-    if (/^(AGND|GNDA|SGND|GNDS|ANALOGGROUND|SIGNALGROUND)$/.test(n)) return "signal";
-    if (/^(GND|VSS|0V$|COM$|GROUND|DGND|PGND)/.test(n)) return "gnd";
-    if (/^-|^VEE|^VNEG|^VBB/.test(n)) return "arrow";
-    if (/^\+|^\d+(\.\d+)?V|^\d+V\d|^V(CC|DD|BAT|BUS|IN|OUT|REF|SYS|IO|PP|CORE|MOT|AUX|\d)/.test(n)) return "bar";
-    return null;
-  }
-
   let lastPower = {text:"GND", style:"gnd"}, names = {port:"PORT1", offsheet:"NET1"}, label = "NetLabel1";
   const power = () => ({...lastPower});
   const lastName = kind => names[kind] || "NET1";
@@ -591,7 +577,7 @@ globalThis.WaffleSchPlace = (() => {
         net = text("Net", floating.opts.text, v => {
           if (!v.trim()) return;
           floating.opts.text = v.trim(); lastPower.text = v.trim();
-          const auto = chosen ? null : powerStyleFor(v);
+          const auto = chosen ? null : WaffleSchObjects.powerStyleFor(v);
           if (auto && auto !== floating.opts.style) {floating.opts.style = auto; floating.direction = undefined; lastPower.style = auto; styleSel.value = auto;}
         });
         const styleSel = select("Style", floating.opts.style || "gnd", Object.entries(S?.POWER_TITLES || {gnd:"Power ground"}), v => {floating.opts.style = v; floating.direction = undefined; lastPower.style = v; chosen = floating.opts.styleChosen = lastPower.styleChosen = true;});
@@ -708,7 +694,7 @@ globalThis.WaffleSchPlace = (() => {
   }
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate, mirrorGhost,
-    power, powerStyleFor, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
+    power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
     mirrorItems, mirrorFloating, mirrorCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.
