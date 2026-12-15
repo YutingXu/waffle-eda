@@ -158,6 +158,11 @@ const pinAt = (doc, defs, ref, n, kind) => {
   }
   assert.ok(arc.points.length - 1 >= 158 && arc.points.length - 1 <= 160, (arc.points.length - 1) + " segments");
   assert.ok(worst <= .005 + 1e-4, "chord error " + worst + " (points are rounded to 0.0001 mm)");
+  // The same in a path: an arc segment (158) and a circle of r 100 mm (315).
+  const paths = [["DOCTYPE", "PCB", "1.1"], ["POLY", "p1", 0, "", 3, 5, [0, 0, "ARC", 180, end, 0]], ["POLY", "p2", 0, "", 3, 5, ["CIRCLE", 0, 0, 100 / .0254]]];
+  const [q] = I.readSet([{name: "paths.epcb", bytes: enc.encode(paths.map(x => JSON.stringify(x)).join("\n"))}]);
+  const counts = q.documents[0].items.filter(i => i.points?.length > 2).map(i => i.points.length - 1).sort((x, y) => x - y);
+  assert.ok(counts.length === 2 && counts[0] >= 158 && counts[0] <= 160 && counts[1] >= 315 && counts[1] <= 317, "path arc and circle segments " + counts);
 }
 // Pro pad nets name their component by id, so a PADNET row may come before the COMPONENT row.
 {
