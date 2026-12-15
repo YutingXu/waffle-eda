@@ -30,6 +30,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             tests/editor/browser-titlebar-safe-area.cjs checks the same at runtime.
   hover     an app stylesheet changes a border on hover or gives hover feedback a duration other
             than --motion-instant, including transitions on the corresponding resting rule.
+  dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")) or index.html declares one,
+            instead of opening it through WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -282,7 +284,19 @@ def findings():
             found.append(("raw-css", rel, "", what))
         for what in menu_findings(rel, text, html=path.suffix == ".html"):
             found.append(("menu", rel, "", what))
+        for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
+            found.append(("dialog", rel, "", "hand-built <dialog>"))
     return found
+
+
+# One definition of a dialog constructor and of a static <dialog>, shared with the dialog inventory.
+_INVENTORY = runpy.run_path(str(ROOT / "tests/editor/dialog-inventory.py"))
+HAND_BUILT_DIALOG, STATIC_DIALOG = _INVENTORY["CONSTRUCTOR"], _INVENTORY["STATIC"]
+
+
+def hand_built_dialogs(text, *, html=False):
+    """Hand-built <dialog> elements (see the dialog rule above): one per construction call, or per tag in HTML."""
+    return (STATIC_DIALOG if html else HAND_BUILT_DIALOG).findall(text)
 
 
 def script_faces(text):
@@ -339,6 +353,14 @@ def self_test():
         ('const l = el("div", null, "ui-list");\n\n\n\n\nl.setAttribute("role", "listbox");\nrow.className = "ui-row";', 1),
         ('const l = el("div", null, "ui-list"); l.setAttribute("role", "listbox");\nrow.className = "my-item";', 1),
     ]
+    dialog_cases = [('const d = el("dialog", null, "x");', 1), ("d = K.el('dialog');", 1), ('document.createElement("dialog")', 1),
+                    ('elWithAttributes("dialog", null, "x", {})', 1), ('d.closest("dialog")', 0), ('WaffleShell.dialog({title})', 0),
+                    ('// The tab holds a non-modal <dialog open>.', 0), ('const dlg=mk("dialog",null,"x")', 1), ('node("dialog")', 1),
+                    ('element("dialog",null,"x")', 1), ('el(`dialog`)', 1), ('mynode("dialog")', 0), ('$el("dialog")', 0)]
+    for text, want in dialog_cases:
+        got = len(hand_built_dialogs(text))
+        assert got == want, f"ui-library-lint self-test: {got} hand-built dialog(s), expected {want}, in: {text!r}"
+    assert len(hand_built_dialogs('<dialog id="a"></dialog><dialogue>', html=True)) == 1
     for text, want in cases:
         got = len(list(home_made_listboxes(text)))
         assert got == want, f"ui-library-lint self-test: {got} home-made listbox(es), expected {want}, in: {text!r}"

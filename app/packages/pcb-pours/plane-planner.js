@@ -55,7 +55,7 @@ globalThis.WafflePlanePlanner = (() => {
     const world = globalThis.Waffle?.world || ((p, it) => [p[0] + it.x, p[1] + it.y]);
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
-      const def = defs.get(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+      const def = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, doc);
       for (const p of fp?.pads || []) {
         const n = i.pinNets?.[p.number];
         if (!n) continue;

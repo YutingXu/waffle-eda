@@ -160,7 +160,6 @@
   "shell/project-io-staging/autosave.js|WaffleForeignDraftUI": 1,
   "shell/project-io-staging/editor-files.js|WaffleImportReports": 1,
   "shell/project-io-staging/folder-project.js|WaffleBrowserProject": 1,
-  "shell/project-io-staging/folder-project.js|WaffleFormat2Model": 1,
   "shell/project-io-staging/folder-project.js|WaffleImportSidecars": 1,
   "shell/project-io-staging/folder-project.js|WafflePourMarker": 2,
   "shell/project-io-staging/native-member-ui.js|WaffleDrawing": 1,

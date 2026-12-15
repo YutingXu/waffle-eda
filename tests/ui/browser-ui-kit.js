@@ -230,8 +230,226 @@ module.exports = async function uiKit(browser) {
     await page.waitForFunction(() => !window.kit.isConnected && window.formDisposed === true);
     assert.deepEqual(await page.evaluate(() => [window.kit.returnValue,window.formDisposed]), ["submitted",true]);
   } finally { await page.close(); }
+  await ownerDialog(browser);
   console.log("PASS shared UI kit in Chromium · button themes and sizes, platform order, safe defaults, forms, keyboard selection and nested modal focus");
 };
+
+// WaffleShell.dialog's action row: status line, declared initial focus, disabled and busy actions, value results,
+// Enter, Escape and focus return to the opener.
+async function ownerDialog(browser) {
+  const page = await browser.newPage({reducedMotion:"reduce"});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await page.goto(appURL, {waitUntil:"domcontentloaded"});
+    await page.waitForFunction(() => document.querySelector("dialog.sp-dialog[open]"));
+    await page.evaluate(() => document.querySelector("dialog.sp-dialog[open]").close());
+    const open = () => page.evaluate(() => {
+      const opener = document.createElement("button");
+      opener.type = "button"; opener.textContent = "Rename…"; opener.id = "rename-opener";
+      document.body.append(opener); opener.focus();
+      const K = WaffleNavCommon, filter = K.el("input", null, "ui-field"), name = K.el("input", null, "ui-field");
+      filter.setAttribute("aria-label", "Filter"); name.setAttribute("aria-label", "Name"); name.value = "VREF";
+      const status = K.el("span", null, "Used on 3 sheets");
+      window.settle = window.fail = window.signal = null; window.runs = 0; window.closes = 0;
+      window.kit = WaffleShell.dialog({title:"Rename net", body:[filter, name], status, initialFocus:() => name, onClose:() => { window.closes++; }, actions:[
+        {label:"Cancel", value:"cancelled"},
+        {label:"Check", disabled:true, run:() => false},
+        {label:"Rename", primary:true, value:{name:"renamed"}, run:(d, signal) => {
+          window.runs++; window.signal = signal;
+          return new Promise((resolve, reject) => { window.settle = resolve; window.fail = reject; });
+        }}
+      ]});
+      window.kit.done.then(value => { window.result = value; });
+      return [...window.kit.querySelector(".work-actions").children].map(n => n.className.includes("ui-dialog-status") ? ["status", n.getAttribute("role")] : [n.textContent, n.disabled]);
+    });
+    const take = () => page.evaluate(() => { const settle = window.settle; window.settle = null; return settle; });
+    // What reaches the shell's status line (WaffleNavHost.info), the app's place for results outside a dialog.
+    await page.evaluate(() => { window.notices = []; window.realInfo = WaffleNavHost.info; WaffleNavHost.info = text => { window.notices.push(text); }; });
+    assert.deepEqual(await open(), [["status", "status"], ["Cancel", false], ["Check", true], ["Rename", false]], "the status line is announced");
+    const dlg = page.getByRole("dialog", {name:"Rename net"});
+    const name = dlg.getByRole("textbox", {name:"Name"});
+    assert.ok(await focused(name), "initialFocus names a field that is not the first");
+    await name.press("Enter");
+    await page.waitForFunction(() => window.settle);
+    const busy = () => dlg.evaluate(d => [d.querySelector(".work-actions").getAttribute("aria-busy"), d.getAttribute("aria-busy"),
+      [...d.querySelectorAll("button")].map(b => [b.inert, b.disabled])]);
+    assert.deepEqual(await busy(), ["true", null, [[false, false], [true, true], [true, false]]],
+      "a pending run holds the actions that have a run; Cancel stays live; aria-busy is on the action row");
+    // The caller owns disabled: a change it makes during the run survives the run.
+    await page.evaluate(() => { window.kit.querySelector(".is-primary").disabled = true; });
+    await page.evaluate(() => { window.kit.querySelector(".is-primary").click(); });
+    await page.evaluate(() => { window.kit.querySelector(".is-primary").disabled = false; window.kit.querySelector(".is-primary").click(); });
+    await name.press("Enter");
+    assert.deepEqual(await page.evaluate(() => [window.kit.open, window.runs]), [true, 1], "a second press, by a script or by Enter, does not start a second run");
+    await page.evaluate(() => { window.kit.querySelector(".is-primary").disabled = true; });
+    await page.evaluate(() => window.settle(false));
+    await page.waitForFunction(() => !window.kit.querySelector(".work-actions").hasAttribute("aria-busy"));
+    assert.deepEqual(await busy(), [null, null, [[false, false], [false, true], [false, true]]], "settling releases the row and keeps what the caller disabled");
+    assert.equal(await page.evaluate(() => window.kit.open), true, "a run resolving false keeps the dialog open");
+    await page.evaluate(() => { window.kit.querySelector(".is-primary").disabled = false; });
+    await dlg.getByRole("button", {name:"Rename"}).click();
+    await page.waitForFunction(() => window.runs === 2 && window.settle);
+    await page.evaluate(() => { document.activeElement.blur(); const settle = window.settle; window.settle = null; settle(false); });
+    await page.waitForFunction(() => !window.kit.querySelector(".work-actions").hasAttribute("aria-busy"));
+    assert.ok(await focused(dlg.getByRole("button", {name:"Rename"})), "the pressed button takes back the focus that holding it lost");
+    // A rejecting run reports its error and leaves the dialog open with its actions live.
+    await name.press("Enter");
+    await page.waitForFunction(() => window.runs === 3 && window.fail);
+    await page.evaluate(() => window.fail(Error("rename refused")));
+    await page.waitForFunction(() => !window.kit.querySelector(".work-actions").hasAttribute("aria-busy"));
+    assert.deepEqual(await busy(), [null, null, [[false, false], [false, true], [false, false]]], "a rejecting run releases the row");
+    assert.equal(await page.evaluate(() => window.kit.open), true);
+    for (let t = 0; t < 40 && !errors.includes("rename refused"); t++) await page.waitForTimeout(25);
+    assert.ok(errors.includes("rename refused"), "the rejection is reported");
+    errors.splice(errors.indexOf("rename refused"), 1);
+    // An uncaught rejection goes to the app's error handler as on main, not to a notice of the dialog's own.
+    assert.ok(!(await page.evaluate(() => window.notices)).includes("rename refused"), "a rejection while open is not a dialog notice");
+    // A run that shows its failure in the open dialog (its status, then false) raises no notice.
+    await name.press("Enter");
+    await page.waitForFunction(() => window.runs === 4 && window.settle);
+    await page.evaluate(() => { window.notices = []; window.kit.querySelector(".ui-dialog-status").textContent = "Name is taken"; window.settle(false); });
+    await page.waitForFunction(() => !window.kit.querySelector(".work-actions").hasAttribute("aria-busy"));
+    assert.deepEqual(await page.evaluate(() => [window.kit.open, window.notices]), [true, []], "a failure the open dialog shows is not also a notice");
+    await name.press("Enter");
+    await page.waitForFunction(() => window.runs === 5 && window.settle);
+    await page.evaluate(() => window.settle());
+    assert.deepEqual(await page.evaluate(() => window.kit.done), {name:"renamed"}, "done resolves the action's value");
+    await page.waitForFunction(() => document.activeElement?.id === "rename-opener");
+
+    // Escape and Cancel stay live during a run: the close aborts the run and resolves as that close would, once.
+    for (const [close, want] of [["Escape", null], ["Cancel", "cancelled"]]) {
+      await open();
+      await name.press("Enter");
+      await page.waitForFunction(() => window.settle);
+      if (close === "Escape") await page.keyboard.press("Escape");
+      else await dlg.getByRole("button", {name:"Cancel"}).click();
+      assert.equal(await page.evaluate(() => window.kit.done), want, close + " during a run resolves as it would");
+      assert.equal(await page.evaluate(() => window.signal.aborted), true, close + " aborts the run's signal");
+      await page.evaluate(() => window.settle({late:true}));
+      await page.waitForFunction(() => !window.kit.isConnected);
+      await page.waitForTimeout(50);
+      assert.deepEqual(await page.evaluate(() => [window.result, window.closes, window.kit.isConnected]), [want, 1, false], "done resolves once");
+    }
+    assert.deepEqual(await page.evaluate(() => window.notices), [], "a run that succeeds after its dialog closed reports nothing");
+    // A run that settles after its dialog closed is not lost: its failure, or the status it left when it would have
+    // kept the dialog open, is a notice, once; a run that stops on the abort reports nothing.
+    const afterClose = [
+      ["fails", () => window.fail(Error("restore failed")), ["restore failed"]],
+      ["leaves a status", () => { window.kit.querySelector(".ui-dialog-status").textContent = "Name is taken"; window.settle(false); }, ["Name is taken"]],
+      ["resolves false", () => window.settle(false), []],
+      ["stops on the abort", () => window.fail(window.signal.reason), []],
+    ];
+    for (const [what, finish, want] of afterClose) {
+      await open();
+      await page.evaluate(() => { window.kit.querySelector(".ui-dialog-status").textContent = "Used on 3 sheets"; });
+      await name.press("Enter");
+      await page.waitForFunction(() => window.settle);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.evaluate(() => window.kit.done), null);
+      await page.evaluate(() => { window.notices = []; });
+      await page.evaluate(finish);
+      await page.waitForTimeout(50);
+      assert.deepEqual(await page.evaluate(() => window.notices), want, "a run that " + what + " after its dialog closed");
+    }
+    assert.ok(!errors.some(e => /restore failed|abort/i.test(e)), "a reported failure is not also an uncaught error");
+    await page.evaluate(() => { WaffleNavHost.info = window.realInfo; });
+    await open();
+    await dlg.getByRole("button", {name:"Cancel"}).click();
+    assert.equal(await page.evaluate(() => window.kit.done), "cancelled");
+    await page.waitForFunction(() => document.activeElement?.id === "rename-opener");
+    await open();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => window.kit.done), null, "Escape resolves null");
+    // A cut-off status line shows its full text as a tooltip: a plain node, and a statusLine, whose text child clips.
+    for (const kind of ["span", "statusLine"]) {
+      await page.evaluate(async kind => {
+        const K = await WaffleLazy.need("WaffleUIKit"), text = "3 links are broken in the Sensor board project and they need a rebind before export";
+        window.kit = WaffleShell.dialog({title:"Links", body:[], status:kind === "span" ? K.el("span", null, text) : K.statusLine(text),
+          actions:[{label:"Cancel"}, {label:"Rebind all", primary:true}]});
+        window.kit.style.inlineSize = "360px";
+      }, kind);
+      await page.hover("dialog[open] .ui-dialog-status");
+      assert.ok(await page.evaluate(() => !!window.kit.querySelector(".ui-dialog-status").dataset.tooltip), kind + " status line shows its full text");
+      await page.evaluate(() => window.kit.close());
+    }
+    // WaffleShell.confirm reports through the action values.
+    for (const [press, want] of [["Delete", true], ["Cancel", false], ["Escape", false]]) {
+      await page.evaluate(() => { window.asked = WaffleShell.confirm("Delete 3 parts?", {confirmLabel:"Delete", danger:true}); });
+      const ask = page.getByRole("dialog", {name:"Confirm"});
+      if (press === "Escape") await page.keyboard.press("Escape");
+      else await ask.getByRole("button", {name:press}).click();
+      assert.equal(await page.evaluate(() => window.asked), want, "confirm after " + press);
+    }
+    // A run that closes the dialog itself (to open another, say) resolves null, as Escape would, sync or async.
+    assert.deepEqual(await page.evaluate(() => Promise.all([d => { d.close(); }, async d => { d.close(); }].map(run => {
+      const d = WaffleShell.dialog({title:"Hand off", body:[], actions:[{label:"Next", primary:true, value:"next", run}]});
+      d.querySelector(".is-primary").click();
+      return d.done;
+    }))), [null, null]);
+    // initialFocus wins over an action marked focus:true, which wins over the first field.
+    assert.deepEqual(await page.evaluate(() => [true, false].map(declared => {
+      const field = document.createElement("input"), later = document.createElement("input");
+      field.setAttribute("aria-label", "First"); later.setAttribute("aria-label", "Later");
+      const d = WaffleShell.dialog({title:"Order", body:[field, later], initialFocus:declared ? later : undefined,
+        actions:[{label:"Cancel", focus:true}, {label:"OK", primary:true}]});
+      const at = document.activeElement.getAttribute("aria-label") || document.activeElement.textContent;
+      d.close();
+      return at;
+    })), ["Later", "Cancel"]);
+    // The start point is scrolled into view as the dialog opens: a tall dialog whose first control is at the
+    // bottom does not scroll there first (a scroll shows its overlay scrollbar, which unsticks the action row).
+    const scrolled = await page.evaluate(async () => {
+      const out = [];
+      for (const pick of [d => d.querySelector("h2"), d => d.querySelector("textarea"), null]) {
+        const top = document.createElement("input"), tall = document.createElement("div"), text = document.createElement("textarea"), seen = [];
+        tall.style.blockSize = "2000px"; top.setAttribute("aria-label", "Name"); text.setAttribute("aria-label", "Notes");
+        const onScroll = e => seen.push(e.target);
+        document.addEventListener("scroll", onScroll, true);
+        const d = WaffleShell.dialog({title:"Tall", body:pick ? [tall, text] : [top, tall, text], actions:[{label:"Close"}],
+          initialFocus:d => { const n = pick?.(d) ?? text; n.tabIndex = -1; return n; }});
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        document.removeEventListener("scroll", onScroll, true);
+        out.push([document.activeElement.tagName, d.scrollTop > 0, seen.includes(d)]);
+        d.close();
+      }
+      return out;
+    });
+    assert.deepEqual(scrolled, [["H2", false, false], ["TEXTAREA", true, true], ["TEXTAREA", true, true]], "the start point is scrolled into view, and only it");
+    // scope:"project" closes the dialog when its project is replaced (aborting a run, resolving null) and keeps it for a
+    // same-project replace; an app dialog stays. No listener outlives its dialog.
+    const scoped = await page.evaluate(async () => {
+      const H = WaffleNavHost, on = H.on, live = new Set();
+      H.on = (type, fn, options) => {
+        const off = on.call(H, type, fn, options);
+        if (type !== "replace") return off;
+        const entry = {fn}; live.add(entry);
+        return () => { live.delete(entry); return off(); };
+      };
+      const make = (scope, run) => WaffleShell.dialog({title:"Scoped " + scope, scope, body:[],
+        actions:[{label:"Cancel"}, {label:"Save", primary:true, run}]});
+      try {
+        let signal;
+        const project = make("project", (d, s) => { signal = s; return new Promise(() => {}); }), app = make("app");
+        const kept = make("project");
+        project.querySelector(".is-primary").click();
+        const listeners = live.size;
+        [...live].at(-1).fn({sameProject:true});
+        const keptOpen = kept.open;
+        kept.close();
+        const p = WaffleParts.example(); p.name = "Other";
+        await H.openProject(p, {copy:true, dirty:false, forceNewSlot:true});
+        const done = await Promise.race([project.done, new Promise(r => setTimeout(() => r("pending"), 1000))]);
+        const out = {listeners, keptOpen, project:[project.open, done, signal.aborted], app:app.open, left:live.size};
+        app.close();
+        return out;
+      } finally { H.on = on; }
+    });
+    assert.deepEqual(scoped, {listeners:2, keptOpen:true, project:[false, null, true], app:true, left:0},
+      "a project dialog closes on a project switch and an app dialog stays; no listener is left");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
 
 function checkNativeActionButtons() {
   const fs = require("node:fs");

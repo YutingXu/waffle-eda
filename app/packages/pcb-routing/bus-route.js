@@ -161,7 +161,7 @@ globalThis.WaffleBusRoute = (() => {
         let fp = null;
         for (const [num, n] of Object.entries(it.pinNets)) {
           if (n !== net) continue;
-          fp ||= defOf(it.def)?.footprint?.pads || [];
+          fp ||= Waffle.placedFootprint(defs, it, board)?.pads || [];
           for (const p of fp) if (String(p.number) === num && !p.holeOnly) addPad(p,it,num);
         }
       } else if (it.kind === "pad" && !it.holeOnly && it.net === net) addPad(it);
@@ -2183,8 +2183,7 @@ globalThis.WaffleBusRoute = (() => {
     if (!m.part) return m.at;
     const part = d.items.find(i => i.id === m.part);
     if (part) {
-      const def = defs?.get ? defs.get(part.def) : defs?.[part.def];
-      const pad = (def?.footprint?.pads || []).find(p => String(p.number) === String(m.pad) && !p.holeOnly);
+      const pad = (Waffle.placedFootprint(defs, part, d)?.pads || []).find(p => String(p.number) === String(m.pad) && !p.holeOnly);
       if (pad) return WafflePCBAppearance.padCenter(pad, part);
     }
     const e = endpoints(d, defs, m.net).find(x => x.part === m.part && String(x.pad) === String(m.pad));
@@ -2194,8 +2193,7 @@ globalThis.WaffleBusRoute = (() => {
     if (!partId) return null;
     const part = d.items.find(i => i.id === partId);
     if (!part) return null;
-    const def = defs?.get ? defs.get(part.def) : defs?.[part.def];
-    const pads = def?.footprint?.pads || [], pinNets = part.pinNets || {}, netSet = new Set(nets), seen = new Set(), pts = [];
+    const pads = Waffle.placedFootprint(defs, part, d)?.pads || [], pinNets = part.pinNets || {}, netSet = new Set(nets), seen = new Set(), pts = [];
     for (const pad of pads) {
       if (pad.holeOnly) continue;
       const n = pinNets[String(pad.number)];

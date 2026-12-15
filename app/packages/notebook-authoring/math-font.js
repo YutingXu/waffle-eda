@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleTrueType && typeof require === "function") require("../../shared/pdf-fonts/truetype.js");
 
 // Reads the pinned STIX Two Math TrueType font. GIDs stay identical for canvas, SVG and PDF.
 // Positions returned by glyph(), constants(), variants() and kern() use em units. SVG paths
@@ -204,116 +205,14 @@ globalThis.WaffleMathFont = (() => {
       }
     return { choices, parts, minimumOverlap: u16(t) / units, italic: a ? i16(a) / units : 0 };
   }
-  // TrueType simple and composite outlines (including point-number attachment of accents).
-  function contours(id, depth = 0) {
-    if (depth > 24 || id < 0 || id >= glyphCount || glyphOffset(id) === glyphOffset(id + 1)) return [];
-    let p = offsets.glyf + glyphOffset(id);
-    const count = i16(p);
-    p += 10;
-    if (count >= 0) {
-      const ends = [];
-      for (let i = 0; i < count; i++, p += 2) ends.push(u16(p));
-      const n = (ends.at(-1) ?? -1) + 1;
-      p += 2 + u16(p);
-      const flags = [],
-        xs = [],
-        ys = [];
-      while (flags.length < n) {
-        const f = bytes[p++];
-        flags.push(f);
-        if (f & 8) for (let j = bytes[p++]; j; j--) flags.push(f);
-      }
-      for (const [axis, small, same] of [
-        [xs, 2, 16],
-        [ys, 4, 32]
-      ]) {
-        let x = 0;
-        for (const f of flags) {
-          if (f & small) x += (f & same ? 1 : -1) * bytes[p++];
-          else if (!(f & same)) {
-            x += i16(p);
-            p += 2;
-          }
-          axis.push(x);
-        }
-      }
-      const out = [];
-      let first = 0;
-      for (const end of ends) {
-        const line = [];
-        while (first <= end) {
-          line.push([xs[first], ys[first], !!(flags[first] & 1)]);
-          first++;
-        }
-        out.push(line);
-      }
-      return out;
-    }
-    const out = [],
-      flat = [];
-    let flags;
-    do {
-      flags = u16(p);
-      const gid = u16(p + 2);
-      p += 4;
-      const xy = !!(flags & 2),
-        words = !!(flags & 1);
-      let a, b;
-      if (words) {
-        a = xy ? i16(p) : u16(p);
-        b = xy ? i16(p + 2) : u16(p + 2);
-        p += 4;
-      } else {
-        a = xy ? data.getInt8(p) : bytes[p];
-        b = xy ? data.getInt8(p + 1) : bytes[p + 1];
-        p += 2;
-      }
-      let xx = 1,
-        xyScale = 0,
-        yx = 0,
-        yy = 1;
-      if (flags & 8) {
-        xx = yy = i16(p) / 16384;
-        p += 2;
-      } else if (flags & 64) {
-        xx = i16(p) / 16384;
-        yy = i16(p + 2) / 16384;
-        p += 4;
-      } else if (flags & 128) {
-        xx = i16(p) / 16384;
-        yx = i16(p + 2) / 16384;
-        xyScale = i16(p + 4) / 16384;
-        yy = i16(p + 6) / 16384;
-        p += 8;
-      }
-      const child = contours(gid, depth + 1).map(line =>
-        line.map(([x, y, on]) => [x * xx + y * xyScale, x * yx + y * yy, on])
-      );
-      let dx = a,
-        dy = b;
-      if (!xy) {
-        const source = child.flat()[b],
-          target = flat[a];
-        dx = source && target ? target[0] - source[0] : 0;
-        dy = source && target ? target[1] - source[1] : 0;
-      } else if (flags & 2048) {
-        dx = a * xx + b * xyScale;
-        dy = a * yx + b * yy;
-      }
-      if (flags & 4) {
-        dx = Math.round(dx);
-        dy = Math.round(dy);
-      }
-      for (const line of child) {
-        for (const pt of line) {
-          pt[0] += dx;
-          pt[1] += dy;
-          flat.push(pt);
-        }
-        out.push(line);
-      }
-    } while (flags & 32);
-    return out;
+  // TrueType simple and composite outlines (including point-number attachment of accents), as
+  // contours of [x, y, on] points.
+  let locations;
+  const placeLines = (lines, a, b, c, d, dx, dy) => lines.map(line => line.map(([x, y, on]) => [a * x + c * y + dx, b * x + d * y + dy, on]));
+  function contours(id) {
+    if (id < 0 || id >= glyphCount) return [];
+    locations ||= Uint32Array.from({length: glyphCount + 1}, (_, g) => glyphOffset(g));
+    return globalThis.WaffleTrueType.outline(bytes, offsets.glyf, locations, id, {simple: lines => lines, place: placeLines});
   }
   const midpoint = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, true];
   const round = n => +n.toFixed(4);

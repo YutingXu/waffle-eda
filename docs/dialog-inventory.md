@@ -28,8 +28,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
-| app/packages/review/design-review.js | modal | 2 | Board connectivity and Export Design |
-| app/packages/history-diff-merge/diff-view.js | modal | 2 | Compare picker and stale comparison review |
+| app/packages/review/design-review.js | modal | 1 | Export Design |
 | app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
@@ -49,9 +48,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
 | app/packages/editor-tools/find-replace.js | modeless | 1 | Find and Replace Text |
 | app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
-| app/packages/history-diff-merge/git-picker.js | modal | 2 | Choose a revision and set up the Waffle merge driver |
+| app/packages/history-diff-merge/git-picker.js | modal | 1 | Choose a revision |
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
-| app/packages/history-diff-merge/history-panel.js | modal | 2 | Restore a version and Restore for everyone |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
@@ -66,7 +64,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
 | app/packages/notebook-authoring/math-editor.js | modal | 1 | Insert or edit an equation |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
-| app/packages/history-diff-merge/merge-ui.js | modal | 2 | Resolve merge conflicts and conflict load error |
+| app/packages/history-diff-merge/merge-ui.js | modal | 1 | Resolve merge conflicts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
 | app/packages/notebook-authoring/notebook-image-ui.js | modal | 1 | Image or PDF region selection and Edit image |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
@@ -84,9 +82,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/related-parts.js | modal | 1 | Related components |
 | app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
-| app/packages/review/review-comments.js | modal | 1 | Add Comment to a review |
 | app/packages/review/revision-panel.js | modal | 1 | Change table |
-| app/packages/history-diff-merge/revisions-ui.js | modal | 2 | Project Revisions and revision picker |
+| app/packages/history-diff-merge/revisions-ui.js | modal | 1 | Project Revisions |
 | app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
@@ -110,7 +107,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |
 | app/shell/navigation/view-config.js | popover | 1 | View Configuration |
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
-| app/packages/history-diff-merge/visual-history.js | modal | 1 | Create Git branch from a selected commit |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |
 | app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
@@ -158,7 +154,7 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/drc/drc-waivers.js | shell | 2 | Waive Violation and DRC Waivers |
 | app/packages/editor-tools/drop-ui.js | shell | 1 | Approve drop (butter.drop): large files and STEP models that change a shared footprint |
 | app/shell/project-io-staging/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
-| app/packages/history-diff-merge/git-picker.js | shell | 2 | Commit staged project files and retry a comparison |
+| app/packages/history-diff-merge/git-picker.js | shell | 3 | Commit staged project files, retry a comparison and set up the Waffle merge driver |
 | app/packages/history-diff-merge/history-entry.js | shell | 1 | Retry opening History |
 | app/packages/history-diff-merge/history-view.js | shell | 1 | Create Git branch at a commit |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
@@ -175,6 +171,13 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
 | app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
 | app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |
+| app/packages/review/design-review.js | shell | 1 | Board connectivity |
+| app/packages/history-diff-merge/diff-view.js | shell | 2 | Compare picker and stale comparison review |
+| app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
+| app/packages/history-diff-merge/merge-ui.js | shell | 1 | Merge conflict guidance and exact saved versions |
+| app/packages/history-diff-merge/revisions-ui.js | shell | 1 | Revision picker |
+| app/packages/review/review-comments.js | shell | 1 | Add Comment to a review |
+| app/packages/history-diff-merge/visual-history.js | shell | 1 | Create Git branch from a selected commit |
 
 ## Library dialog workflows
 

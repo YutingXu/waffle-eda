@@ -910,7 +910,7 @@ globalThis.WafflePDN = (() => {
         let pairs = [];
         const sigDisabled = sigStore?.series && Object.prototype.hasOwnProperty.call(sigStore.series, i.id) && sigStore.series[i.id] === false;
         if (globalThis.WaffleSignals?.series) {
-          try { pairs = globalThis.WaffleSignals.series(i, def, sigStore) || []; } catch { pairs = []; }
+          try { pairs = globalThis.WaffleSignals.series(i, Waffle.placedDefinition({[i.def]: def}, i), sigStore) || []; } catch { pairs = []; }
         }
         if (!pairs.length && !sigDisabled && (!globalThis.WaffleSignals?.series || ex || kind === "F")) {
           const pinEntries = Object.entries(i.pinNets).filter(([, n]) => !!n);
@@ -1068,7 +1068,7 @@ globalThis.WafflePDN = (() => {
       if (i.kind === "via" && netIdx.has(i.net) && Number.isFinite(i.x)) addPad({kind: "via", x: i.x, y: i.y, diameter: +i.diameter || .6, drill: +i.drill || .3, shape: "round", fromLayer: i.fromLayer, toLayer: i.toLayer}, null, null, null, i.id, i.net);
       else if (i.kind === "pad" && netIdx.has(i.net)) addPad(i, null, null, null, i.id, i.net);
       else if (i.kind === "part") {
-        const fp = defs?.get?.(i.def)?.footprint;
+        const fp = Waffle.placedFootprint(defs, i, doc);
         for (const p of fp?.pads || []) { const pn = pinNet(i, p); if (netIdx.has(pn) && (+(p.w ?? p.diameter) > 0)) addPad(p, i, i.ref || i.id, String(p.number), i.id, pn); }
       }
     }

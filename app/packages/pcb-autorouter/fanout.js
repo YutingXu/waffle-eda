@@ -16,7 +16,7 @@ globalThis.WaffleFanout = (() => {
   function partPads(part, def) {
     const out = [];
     const AU = AR();
-    (def?.footprint?.pads || []).forEach((p, i) => {
+    (A().resolveFootprint(def, part)?.pads || []).forEach((p, i) => {
       const layer = AU.copperIndex(p.layer || "") >= 0 ? p.layer : p.layer === "Multi" || p.drill > 0 ? "Multi" : part.layer || "Top";
       const net = Object.hasOwn(part.pinNets || {}, p.number) ? part.pinNets[p.number] : p.net || "";
       const shape = AU.padShape(p, part), at = A().world([p.x, p.y], part);
@@ -129,7 +129,7 @@ globalThis.WaffleFanout = (() => {
     const add = [], report = {fanned: 0, vias: 0, tracks: 0, skipped: [], components: []};
     const padCount = new Map();
     for (const i of doc.items) {
-      if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
+      if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
       else if (i.kind === "pad" && i.net) padCount.set(i.net, (padCount.get(i.net) || 0) + 1);
     }
     const classes = ctx.rules.netClasses() || {};
@@ -140,7 +140,7 @@ globalThis.WaffleFanout = (() => {
     const minPads = options.minPads ?? 4;
 
     for (const part of parts) {
-      const def = defs.get(part.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part);
       const pads = partPads(part, def), cl = classify(pads);
       if (cl.kind === "none") continue;
       const smd = pads.filter(p => p.smd);
@@ -309,7 +309,7 @@ globalThis.WaffleFanout = (() => {
     const add = [], report = {engine: "v2", fanned: 0, vias: 0, tracks: 0, microvias: 0, viaInPad: 0, powerVias: 0, thermal: 0, skipped: [], components: [], prefLayers: {}};
     const padCount = new Map();
     for (const i of doc.items) {
-      if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
+      if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
       else if (i.kind === "pad" && i.net) padCount.set(i.net, (padCount.get(i.net) || 0) + 1);
     }
     const classes = ctx.rules.netClasses() || {};
@@ -336,7 +336,7 @@ globalThis.WaffleFanout = (() => {
     const holes = [];
     for (const i of doc.items) {
       if (i.kind === "via" && i.drill > 0) holes.push([i.x, i.y, i.drill / 2]);
-      else if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); holes.push([c[0], c[1], p.drill / 2]); }
+      else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); holes.push([c[0], c[1], p.drill / 2]); }
     }
     const holeOK = (x, y, drill, gap = h2h) => !gap || holes.every(h => Math.hypot(h[0] - x, h[1] - y) >= h[2] + drill / 2 + gap - EPS);
     const pairs = new Map();
@@ -444,7 +444,7 @@ globalThis.WaffleFanout = (() => {
     }
 
     for (const part of parts) {
-      const def = defs.get(part.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part);
       const pads = partPads(part, def), cl = classify(pads);
       if (cl.kind === "none") continue;
       const smd = pads.filter(p => p.smd);
@@ -609,11 +609,11 @@ globalThis.WaffleFanout = (() => {
     const dlg = el("dialog", null, "ui-dialog work-dialog ar-dialog ar-fanout");
     dlg.setAttribute("aria-label", "Fanout");
     dlg.append(el("h2", "Fanout Options", "ui-dialog-title"));
-    const parts = doc.items.filter(i => i.kind === "part" && (defs.get(i.def)?.footprint?.pads || []).some(p => !(p.drill > 0)));
+    const parts = doc.items.filter(i => i.kind === "part" && (Waffle.placedFootprint(defs, i, doc)?.pads || []).some(p => !(p.drill > 0)));
     const sel = new Set(selectedIds(ctx));
     const selectedParts = parts.filter(p => sel.has(p.id));
     const scope = select([["all", "All components"], ["selected", "Selected components (" + selectedParts.length + ")"], ["one", "Component…"]], selectedParts.length ? "selected" : "all");
-    const comp = select(parts.map(p => [p.id, p.ref + " · " + (defs.get(p.def)?.footprint?.name || p.value)]), selectedParts[0]?.id || parts[0]?.id || "");
+    const comp = select(parts.map(p => [p.id, p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value)]), selectedParts[0]?.id || parts[0]?.id || "");
     comp.hidden = scope.value !== "one";
     scope.onchange = () => { comp.hidden = scope.value !== "one"; };
     const style = select([["rule", "From Fanout Control rule"], ...STYLES], "rule");

@@ -365,6 +365,18 @@ globalThis.WaffleComponentClasses = (() => {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/component-classes.css"; document.head.append(l);
   }
+  // The member table's row for each part by ref: its value, the footprint it is placed with, and its side.
+  function memberInfo(board, defs) {
+    const map = new Map();
+    for (const p of parts(board)) {
+      const def = defs?.get?.(p.def);
+      const fp = Waffle.placedFootprint(defs, p, board)?.name || def?.footprintName || p.parameters?.Footprint || "—";
+      const val = p.value || def?.value || def?.name || "—";
+      const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
+      map.set(p.ref, {part: p, def, fp, val, layer});
+    }
+    return map;
+  }
   const SOURCE = {user: "User", sheet: "Sheet", room: "Room", parameter: "Param"};
   const SOURCE_DESC = {user: "User class", sheet: "Generated from schematic sheet", room: "Generated from PCB room", parameter: "Generated from ComponentClass parameter"};
   function open(host) {
@@ -498,18 +510,7 @@ globalThis.WaffleComponentClasses = (() => {
           });
         }
 
-        function partInfoMap() {
-          const board = host.doc(), defs = host.defs?.();
-          const map = new Map();
-          for (const p of parts(board)) {
-            const def = defs?.get?.(p.def);
-            const fp = def?.footprint?.name || def?.footprintName || p.parameters?.Footprint || "—";
-            const val = p.value || def?.value || def?.name || "—";
-            const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
-            map.set(p.ref, {part: p, def, fp, val, layer});
-          }
-          return map;
-        }
+        const partInfoMap = () => memberInfo(host.doc(), host.defs?.());
 
         function paintMap() {
           if (closed || !mapCanvas || !mapCanvas.isConnected || mapCanvas.clientWidth === 0) return;
@@ -563,12 +564,12 @@ globalThis.WaffleComponentClasses = (() => {
             g.stroke();
           }
           for (const p of boardParts) {
-            const def = defs?.get?.(p.def), fp = def?.footprint;
+            const fp = Waffle.placedFootprint(defs, p);
             const rot = (p.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
             for (const pad of fp?.pads || []) {
               const wx = p.x + pad.x * c - pad.y * s, wy = p.y + pad.x * s + pad.y * c;
-              const rw = (pad.w || pad.size || 0.8) / 2, rh = (pad.h || pad.size || 0.8) / 2;
+              const rw = +(pad.w || pad.size || 0.8) / 2, rh = +(pad.h || pad.size || 0.8) / 2;
               if (wx - rw < x0) x0 = wx - rw; if (wy - rh < y0) y0 = wy - rh;
               if (wx + rw > x1) x1 = wx + rw; if (wy + rh > y1) y1 = wy + rh;
             }
@@ -871,5 +872,5 @@ globalThis.WaffleComponentClasses = (() => {
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 
   return Object.freeze({validate, list, map, names, has, classesOf, set, add, removeMembers, remove, rename, renameRefs, headless,
-    allows, setFilter, filterValue, filterControl, open, install, paramClasses});
+    allows, setFilter, filterValue, filterControl, open, install, paramClasses, memberInfo});
 })();

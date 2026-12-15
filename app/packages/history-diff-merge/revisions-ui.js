@@ -345,13 +345,11 @@ globalThis.WaffleRevisionsUI = (() => {
   function pick(ctx, title, prompt, withWorking, done) {
     if (!hasDOM()) throw Error("Board revisions need a window.");
     const c = ctxOf(ctx), R = RV(), p = c.live(), revs = R.list(p).slice().reverse(), w = R.working(p);
-    const d = el("dialog", null, "work-dialog ui-dialog revisions-pick", {"aria-label": title});
-    const heading = el("h2", title), body = el("div"), actions = el("div", null, "revisions-actions ui-dialog-actions");
-    let initialFocus;
+    const body = el("div");
+    let d, actions, initialFocus;
     if (!revs.length && !(withWorking && w)) {
       body.append(el("p", "No frozen revisions yet. Release the working revision first (Project › Release Revision…).", "revisions-hint"));
-      initialFocus = btn("Close", () => d.close(), "primary");
-      actions.append(btn("Board Revisions…", () => { d.close(); open(ctx); }), initialFocus);
+      actions = [{label: "Board Revisions…", size: "lg", run: () => { d.close(); open(ctx); }}, {label: "Close", primary: true, size: "lg", focus: true}];
     } else {
       body.append(el("p", prompt + ":", "revisions-hint"));
       const listBox = el("div", null, "ui-list revisions-pick-list", {role: "listbox", "aria-label": title, tabindex: "0", "data-layout": "flush"});
@@ -367,15 +365,11 @@ globalThis.WaffleRevisionsUI = (() => {
         else if (e.key === "Enter") { e.preventDefault(); go(); }
       };
       paint();
-      actions.append(btn("Cancel", () => d.close()), btn("Choose", go, "primary"));
+      actions = [{label: "Cancel", size: "lg"}, {label: "Choose", primary: true, size: "lg", run: go}];
       body.append(listBox);
       initialFocus = listBox;
     }
-    d.onclose = () => d.remove();
-    d.append(heading, body, actions);
-    G.WaffleShell.adoptDialog(d, {title: heading, body, actions, initialFocus});
-    document.body.append(d);
-    d.showModal();
+    d = G.WaffleShell.dialog({title, label: title, className: "revisions-pick", body: [body], actions, initialFocus});
     return d;
   }
 

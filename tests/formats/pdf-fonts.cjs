@@ -92,4 +92,88 @@ assert.deepEqual(P.counts([op, {k: "t"}, {k: "i"}]), {paths: 1, text: 1, images:
 P.useFont(null);
 assert.equal(P.runs("AB", "H").width, 1.334);
 assert(F.install());
+
+// The glyf decoder (truetype.js) both font readers use: simple and composite outlines,
+// point-matched and scaled components, and malformed glyphs it refuses.
+{
+  const T = WaffleTrueType, w16 = (out, v) => out.push(v >> 8 & 255, v & 255);
+  const simple = contours => {
+    const out = []; w16(out, contours.length); for (let i = 0; i < 4; i++) w16(out, 0);
+    let end = -1; for (const c of contours) w16(out, end += c.length);
+    w16(out, 0);
+    const pts = contours.flat(); pts.forEach(q => out.push(q[2] ? 1 : 0));
+    for (const k of [0, 1]) { let at = 0; for (const q of pts) { w16(out, q[k] - at & 0xffff); at = q[k]; } }
+    return out;
+  };
+  const composite = parts => {
+    const out = []; w16(out, 0xffff); for (let i = 0; i < 4; i++) w16(out, 0);
+    parts.forEach((c, i) => {
+      w16(out, c.flags | (c.bytes ? 0 : 1) | (i < parts.length - 1 ? 32 : 0)); w16(out, c.gid);
+      if (c.bytes) out.push(c.e & 255, c.f & 255); else { w16(out, c.e & 0xffff); w16(out, c.f & 0xffff); }
+      if (c.flags & 8) w16(out, c.scale);
+    });
+    return out;
+  };
+  const font = glyphs => {
+    const offsets = [0], all = [];
+    for (const g of glyphs) { all.push(...g); offsets.push(all.length); }
+    return {bytes: Uint8Array.from(all), offsets: Uint32Array.from(offsets)};
+  };
+  const lines = {simple: c => c, place: (ls, a, b, c, d, dx, dy) => ls.map(l => l.map(([x, y, on]) => [a * x + c * y + dx, b * x + d * y + dy, on]))};
+  const square = [[[0, 0, true], [100, 0, true], [100, 100, false], [0, 100, true]]];
+  const XY = 2, ROUND = 4, SCALE = 8, SCALED_OFFSET = 2048;
+  const chain = Array.from({length: 14}, (_, i) => composite([{flags: XY, gid: 5 + i + 1, e: 0, f: 0}]));
+  const {bytes, offsets} = font([
+    [],                                                                                              // 0 empty
+    simple(square),                                                                                  // 1
+    composite([{flags: XY | ROUND | SCALE | SCALED_OFFSET, gid: 1, e: 11, f: -20, scale: 8192},     // 2: half size, offset scaled and rounded
+      {flags: 0, gid: 1, e: 2, f: 0}]),                                                              //    then point 0 on the glyph's point 2
+    composite([{flags: XY, gid: 3, e: 0, f: 0}]),                                                    // 3 refers to itself
+    simple([[[0, 0, true], [5, 5, true], [9, 0, true]]]).slice(0, 15),                               // 4 truncated
+    ...chain, simple(square)                                                                         // 5..19 nested 15 deep
+  ]);
+  const outline = g => T.outline(bytes, 0, offsets, g, lines);
+  assert.deepEqual(outline(0), []);
+  assert.deepEqual(outline(1), square);
+  assert.deepEqual(outline(2), [[[6, -10, true], [56, -10, true], [56, 40, false], [6, 40, true]],
+    [[56, 40, true], [156, 40, true], [156, 140, false], [56, 140, true]]]);
+  assert.throws(() => outline(3), /Invalid composite glyph/, "a cycle");
+  assert.throws(() => outline(4), /Truncated glyph/);
+  assert.throws(() => outline(5), /Invalid composite glyph/, "too deep");
+  assert.deepEqual(outline(8), square, "twelve levels are fine");
+  assert.throws(() => outline(99), /Invalid composite glyph/, "no such glyph");
+  assert.throws(() => T.outline(bytes, 0, Uint32Array.from([0, bytes.length + 4]), 0, lines), /Invalid glyph bounds/);
+  const one = g => font([g]), bad = (g, re) => { const f = one(g); assert.throws(() => T.outline(f.bytes, 0, f.offsets, 0, lines), re); };
+  const repeat = simple([[[0, 0, true], [5, 5, true]]]); repeat[14] = 1 | 8; repeat.splice(15, 0, 5);
+  bad(repeat, /Invalid glyph flag repeat/);
+  const unordered = simple([[[0, 0, true], [5, 5, true]], [[1, 1, true], [2, 2, true]]]); unordered[13] = 0;
+  bad(unordered, /Invalid glyph contours/);
+  const big = font([simple([Array.from({length: 1000}, (_, i) => [i, i % 7, true])]), composite(Array.from({length: 33}, () => ({flags: XY, gid: 0, e: 0, f: 0})))]);
+  assert.throws(() => T.outline(big.bytes, 0, big.offsets, 1, lines), /Invalid glyph contours/, "the point budget");
+  const many = Array.from({length: 130}, (_, i) => [i, 2 * i, true]), wide = font([simple([many]), simple(square), composite([{flags: XY, gid: 0, e: -3, f: -128, bytes: true}, {flags: 0, gid: 1, e: 129, f: 0, bytes: true}])]);
+  const placed = T.outline(wide.bytes, 0, wide.offsets, 2, lines);
+  assert.deepEqual([placed[0][0], placed[1][0]], [[-3, -128, true], [126, 130, true]], "byte offsets are signed, byte point numbers unsigned");
+  // pdf-fonts flattens each component before placing it; math-font places the points.
+  assert.deepEqual(T.outline(bytes, 0, offsets, 2, {simple: c => c.map(l => l.length), place: (ls, ...m) => ls.map(n => [n, ...m])}), [[4, 0.5, 0, 0, 0.5, 6, -10], [4, 1, 0, 0, 1, 56, 40]]);
+}
+
+// ---- every translator worker bundle that holds the reader can decode an embedded font ----
+// A worker runs its bundle's files in order with no require, so the bundle must hold truetype.js
+// itself (an Altium text's embedded TrueType font otherwise imports as a substitute font).
+{
+  const fs = require("node:fs"), vm = require("node:vm"), {appFile} = require("../support/app-source-paths.cjs");
+  const table = {};
+  vm.runInNewContext(fs.readFileSync(appFile("translator-worker-modules.js"), "utf8"), {globalThis: table});
+  const bundles = Object.entries(table.WaffleTranslatorWorkerModules).filter(([, files]) => files.includes("shared/pdf-fonts/pdf-fonts.js"));
+  assert(bundles.length > 1, "the Altium readers and PDF outputs carry pdf-fonts.js");
+  const bytes = font.subset([font.gid(65)]);
+  for (const [bundle, files] of bundles) {
+    const w = vm.createContext({console, TextDecoder, TextEncoder});
+    w.globalThis = w.self = w;
+    for (const file of files) vm.runInContext(fs.readFileSync(appFile(file), "utf8"), w, {filename: file});
+    w.bytes = bytes;
+    const rings = vm.runInContext("(() => { const f = WafflePDFFonts.parse(bytes); return f.contours(f.gid(65)).length; })()", w);
+    assert(rings > 0, bundle + " decodes a glyph from an embedded font");
+  }
+}
 console.log("pdf-fonts ok");
