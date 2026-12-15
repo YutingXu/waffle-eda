@@ -63,7 +63,7 @@ MODULES = ModuleTable({
     "design-query-record": _app("kernel/records/design-query-record"),
     "link-record": _app("kernel/records/link-record", "uuid-v7"),
     "datasheet-record": _app("kernel/records/datasheet-record"),
-    "links": _app("packages/slides-views/links", "link-record", "model", "datasheet-record", "design-query-record", "calculation-records"),
+    "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),
     "format-2-model": _app("kernel/format2/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),

@@ -109,7 +109,7 @@ globalThis.WaffleProblemHover = (() => {
       if (!want.has(item.id)) continue;
       const b = objectBox(d, defs, item);
       if (b) boxes.push(b);
-      const name = item.ref || (item.kind === "netlabel" || item.kind === "port" || item.kind === "power" ? item.text : "") || item.net || "";
+      const name = item.ref || (G.Waffle.isNetTag(item) ? item.text : "") || item.net || "";
       if (name && !out.includes(name)) out.push(name);
     }
     return out;

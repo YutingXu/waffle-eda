@@ -11,6 +11,9 @@ for(const [kind,field,unit] of [["resistor","value","Ω"],["capacitor","Value","
 const mixed=schema("part","value");assert.equal(mixed.type,"polymorphic");
 assert.equal(schema("object","inPolygon").type,"boolean");
 assert.deepEqual(F.complete(project,{kind:"track",prefix:"inpoly"}).map(f=>f.id),["inPolygon"]);
+// Every placed schematic object offers the geometry fields: text, frames, notes, net tags and junctions.
+for(const kind of ["label","textframe","note","netlabel","power","port","offsheet","junction"])
+  assert.deepEqual(["x","y","rotation"].filter(id=>F.complete(project,{kind,prefix:id}).some(f=>f.id===id)),["x","y","rotation"],kind+" geometry fields");
 const r={kind:"part",item:{id:"r",kind:"part",ref:"R1",value:"4k7",parameters:{Ripple:"1000 uV",Unspecified:8,TCR:"25"}},definition:resistor};
 const c={kind:"part",item:{id:"c",kind:"part",ref:"C1",value:"1n"},definition:capacitor};
 { // A part's pin count is its pads on a board and its symbol pins on a sheet.

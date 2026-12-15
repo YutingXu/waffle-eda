@@ -32,6 +32,17 @@ const nets=api.nets.list();
 assert.ok(nets.some(n=>n.name==="GND"&&n.objects>3));
 assert.ok(api.nets.list({doc:sheet.id}).some(n=>n.name==="FILTER"));
 assert.ok(api.nets.items("VIN",{fields:["id","kind"]}).some(i=>i.kind==="track"));
+// A sheet net's items are every net tag on it (Waffle.connectivity byTag): power ports, ports and off-sheet connectors too,
+// and a net label whose name lost a naming conflict.
+{
+  require("../../app/packages/schematic-authoring/sch-objects.js");
+  const p=A.clone(base),s=p.documents.find(d=>d.id===sheet.id);
+  const O=WaffleSchObjects,tag=(kind,x,text)=>({...O.make(kind,[x,0],{text}),id:kind+"-"+text});
+  s.items.push({...A.clone(s.items.find(i=>i.kind==="wire")),id:"w-clk",points:[[200,0],[220,0]]},{...A.clone(s.items.find(i=>i.kind==="netlabel")),id:"netlabel-CLK",x:200,y:0,text:"CLK"},
+    tag("power",205,"CLK"),tag("port",210,"CLK"),tag("offsheet",215,"CLK"),{...A.clone(s.items.find(i=>i.kind==="netlabel")),id:"netlabel-CLK_ALT",x:220,y:0,text:"CLK_ALT"});
+  const tags=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.nets.items("CLK",{doc:s.id,fields:["id"]}).map(i=>i.id).sort();
+  assert.deepEqual(tags,["netlabel-CLK","netlabel-CLK_ALT","offsheet-CLK","port-CLK","power-CLK","w-clk"],"nets.items lists every net tag on a sheet net");
+}
 const u1=ref(base,board,"U1"),pins=api.parts.pins(u1.id);
 assert.equal(pins.length,5);assert.ok(pins.every(p=>Number.isFinite(p.x)&&typeof p.net==="string"));
 assert.equal(pins.find(p=>p.number==="2").net,"GND");

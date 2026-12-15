@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/kernel/model/hierarchy.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/shell/navigation/crossprobe.js");
 require("../../app/packages/onboarding-compat/altium-keys.js");

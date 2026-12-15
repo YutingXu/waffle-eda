@@ -741,7 +741,7 @@ Connectivity of a document.
 - **Permission:** read:project
 - **Parameters:**
   - `options` (object): `{doc}`: document id (default: the active document).
-- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}}`. Boards: the editor's connectivity report as plain data.
+- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.
 
 ```js
 const c = await api.query.connectivity();
