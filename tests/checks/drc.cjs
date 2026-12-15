@@ -317,6 +317,19 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   assert.notEqual(alone(own),alone(inherited),"the two subjects have different answers");
   C=R.kit.compile(R.migrate(keyed),{doc:board([])});
   assert.deepEqual([C.first("clearance",own)?.name,C.first("clearance",inherited)?.name],[alone(own),alone(inherited)],"each is answered for itself on one compile");
+  // An empty net is not an absent one: `net.name != "GND"` holds for "" and the query context reads an
+  // absent net from the item. Each is answered for itself, whichever is asked first.
+  const notGnd=withRules(c=>{const t=c.list.find(r=>r.type==="clearance");c.list=[{...t,id:"not-gnd",name:"not-gnd",priority:1,scope:{languageVersion:1,source:'object where net.name != "GND"'},scope2:{languageVersion:1,source:"object"},gap:.5},{...t,id:"all",name:"all",priority:2}];});
+  const blank={net:"",layer:"Top",span:[0,0]},none={net:undefined,layer:"Top",span:[0,0]},ruleOf=o=>R.kit.compile(R.migrate(notGnd),{doc:board([])}).clearanceRule(o,o)?.name;
+  assert.notEqual(ruleOf(blank),ruleOf(none),"an empty net and an absent one have different answers");
+  for(const order of [[blank,none],[none,blank]]){
+    C=R.kit.compile(R.migrate(notGnd),{doc:board([])});
+    assert.deepEqual(order.map(o=>C.clearanceRule(o,o)?.name),order.map(ruleOf),"an empty and an absent net on one compile");
+  }
+  // A hasNet scope (the planner's field:hasNet) is cached: 50 answers ask its matcher once.
+  C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source:"track where hasNet"};})),{doc:board([])});calls=counted(C);
+  for(let i=0;i<50;i++)assert.equal(C.first("width",at("h"+i,"A")).name,"Width");
+  assert.equal(calls(),1,"hasNet is a keyed read");
   // A footprint's own pad pairs are skipped per pair, after the cached rule.
   C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.name==="Clearance").ignoreFootprintPadPairs=true;},keyed)),{doc:board([])});
   const pin=id=>({kind:"pad",ck:"pad",id,net:"A",layer:"Top",span:[0,0],component:"U1"});

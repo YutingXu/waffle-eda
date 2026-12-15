@@ -816,4 +816,13 @@ test("acuteAnglesGen done/scope ordering regression, large-group grid/bigSegs, a
   );
 });
 
+test("a drag preview extracts overlay when an active type reads it: Silk To Solder Mask is reported", () => {
+  const pad = {id: "pSilk", kind: "pad", net: "N1", number: "1", x: 20, y: 20, w: 1, h: 1, shape: "rect", layer: "Top", drill: 0, maskExpansion: 0};
+  const line = {id: "gSilk", kind: "graphic", layer: "Silk", width: 0.1, points: [[19, 20], [21, 20]]};
+  const {doc, defs, rules, project} = makeProject([pad, line]);
+  const res = O.previewTentative(doc, defs, rules, [line.id], {project, budgetMs: 1e6});
+  assert.ok(!res.skipped && !res.partial, "the preview ran: " + (res.reason || ""));
+  assert.ok(res.violations.some(v => v.type === "silkToMask" && v.id === "gSilk"), "the dragged overlay over the pad is a Silk To Solder Mask finding");
+});
+
 console.log("PASS acute-vip-rules (" + passed + " tests passed)");
