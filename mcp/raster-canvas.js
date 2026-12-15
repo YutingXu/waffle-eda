@@ -447,7 +447,7 @@ globalThis.WaffleRasterCanvas = (() => {
     function replay(p) {
       const saved = [subpaths, cur, cx, cy];
       subpaths = []; cur = null;
-      for (const [name, args] of p.ops) ops[name](...args);
+      for (const [name, args] of p.ops || globalThis.WafflePathRecord?.ops(p) || []) ops[name](...args); // path-record.js may own Path2D
       const out = subpaths;
       [subpaths, cur, cx, cy] = saved;
       return out;

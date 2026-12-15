@@ -539,7 +539,7 @@ class Automation:
         tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default): acid traps, copper and mask slivers, annular ring at "
              "drill tolerance, silkscreen over exposed copper, mask webs, traces near mask openings, drill to copper and to the board edge, pad hole to hole, hole sizes, "
              "unplated slots, starved thermals, copper near panel V-scores and mouse bites, and small silkscreen. Each issue has its object ID, location (mm) and a suggested fix.",
-             dict(document_id=DOC, preset=STRING, checks={"type": "array", "uniqueItems": True, "maxItems": 20, "items": {"enum": ["acid", "sliver", "maskSliver", "maskWeb", "maskTrace",
+             dict(document_id=DOC, preset=STRING, checks={"type": "array", "uniqueItems": True, "minItems": 1, "maxItems": 20, "items": {"enum": ["acid", "sliver", "maskSliver", "maskWeb", "maskTrace",
                   "ring", "silkPad", "drillCopper", "drillEdge", "holeToHole", "minHole", "slot", "thermal", "panel", "text"]}},
                   limit={"type": "integer", "minimum": 1, "maximum": 5000}))
         tool("list_insights", "Design Insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
@@ -572,7 +572,7 @@ class Automation:
              dict(violation_key={"type": "string", "maxLength": 200}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
                   author={"type": "string", "maxLength": 80}, **edit), ["violation_key"], "edit")
         tool("waivers", "Waivers in the project (board, schematic and dismissed insights): list (default) with each one's state (holds, stale, unused), "
-             "stale (waivers to review), remove (ids) or remove_stale.",
+             "stale (waivers to review), remove (ids) or remove_stale. ids also narrows list and stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
         CM_TABS = ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa"]
@@ -587,7 +587,8 @@ class Automation:
              "mask, plane, manufacturing, returnPath, creepage, dfa (package spacing matrix and violations) or templates (ECSets). set: write constraint cells (name = row name or key, "
              "key = column from list; spacing and dfa take name and other); each writes a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, "
              "creating it from create_from {net} or {pair} when missing. Lengths in mm." + UNTRUSTED_NOTE,
-             dict(document_id=DOC, action={"enum": ["list", "set", "apply_template"]},
+             dict(document_id=dict(DOC, description="Schematic sheet (its nets only) or PCB layout, by ID or name. Defaults to the first PCB layout, else the first sheet."),
+                  action={"enum": ["list", "set", "apply_template"]},
                   tab={"enum": [*CM_TABS, "templates"]}, filter=STRING, failing_only=BOOL, **CM_EDIT_PROPS,
                   settings={"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "measure": {"enum": ["body", "courtyard"]},
                             "sides": {"enum": ["same", "both"]}, "defaultGap": {"type": "number", "minimum": 0, "maximum": 100}}},
@@ -922,7 +923,7 @@ class Automation:
         tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "
              "Pass format \"png\" with inline true to return an MCP image/png content block directly (also allowed in --read-only mode without disk writes). "
              "style assembly draws the fabrication assembly view (pads, bodies, designators) in SVG.",
-             {"document_id": {"type": "string", "maxLength": 256, "description": "Document ID. Defaults to the first PCB layout."},
+             {"document_id": {"type": "string", "maxLength": 256, "description": "Board or schematic sheet, by ID or name. Defaults to the first PCB layout."},
               "region": {"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] in mm. Defaults to the board outline or the drawing extents."},
               "width": {"type": "integer", "minimum": 200, "maximum": 4000, "description": "Image width in pixels (default 1600 for SVG, 1200 for PNG; PNG capped at 2400)."},
               "format": {"enum": ["svg", "png"], "description": "Output format: \"svg\" (default, vector) or \"png\" (raster image)."},
@@ -1149,7 +1150,8 @@ class Automation:
              "the same family and package share one regenerable definition. Value and ratings are stored on the part. No manufacturer part number is assigned. "
              "Placeholder families (opamp, comparator, bjt, mosfet, ldo, logic, memory, mcu, switch) take params; their pins carry function tags and their footprint "
              "is provisional or none until the part is resolved (edit_generic_part resolve_def_id).",
-             dict(family=gfamily, document_id=SHEET, x=NUMBER, y=NUMBER, angle={"enum": [0, 90, 180, 270]}, split_wire=__import__("commands").SPLIT_WIRE, **gref, **gshape, **edit), ["family"], "edit")
+             dict(family=gfamily, document_id=SHEET, x=NUMBER, y=NUMBER, angle={"enum": [0, 90, 180, 270]}, split_wire=__import__("commands").SPLIT_WIRE,
+                  designator=gref["designator"], **gshape, **edit), ["family"], "edit")  # part_id names a placed part: edit_generic_part
         tool("edit_generic_part", "Edit a placed generic part (by designator or part_id): value, ratings (parameters), package, style, subtype or connector parameters. "
              "A package or connector change regenerates the definition and keeps connections by pin number; it is refused when connected pins would be removed unless force. "
              "bind_def_id binds the part to a library part from list_generic_parts candidates (copying that part's own MPN and manufacturer fields); unbind, detach "
@@ -2123,7 +2125,7 @@ class Automation:
         action = a["action"]
         mode = a.get("mode", "proposal")
         if action == "types":
-            res = self.js("notebook_widgets", {"action": "types"}, modules=self.WIDGET_MODULES)[0]
+            res = self.js("notebook_widgets", a, modules=self.WIDGET_MODULES)[0]  # document_id and part are still resolved
             _, project_json = self.js("export")
             ext_list, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
             ext_types = [w for w in ext_list.get("widget_types", ()) if w.get("trusted")]

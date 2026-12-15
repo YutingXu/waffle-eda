@@ -33,7 +33,7 @@ if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../sh
 //   compare(p, a, b) -> {before, after, from, to}   pairs for WaffleDiff / the visual diff
 //   bom(p, {variant, revision}) -> lines        guard(p) / allow(fn)   the editor's read-only gate
 //   fields(p) -> {Revision, RevisionStatus, RevisionDate, RevisionNotes}
-//   validate(p) / gc(p) / storeStats(p) / summary(p) / headless(name, p, args)
+//   validate(p) / gc(p) / storeStats(p) / summary(p) / headless(name, p, args, host?)
 globalThis.WaffleRevisions = (() => {
   const G = globalThis;
   const LIMIT = {revisions: 500, notes: 4000, letter: 8, chunks: 2000000, chunk: 4 * 1048576};
@@ -400,13 +400,15 @@ globalThis.WaffleRevisions = (() => {
     const pre = R.preflight(p, job, {variants: a.variants, unsaved: false, git: {available: false}});
     return {checks: pre.checks.filter(c => c.id !== "git"), ran: true, job};
   };
-  function headless(name, p, a = {}) {
+  // host.page: the caller's pager (items, total, next_offset).
+  function headless(name, p, a = {}, host = {}) {
     switch (name) {
       case "list_revisions": return summary(p);
       case "variant_bom": {
         const r = bom(p, {variant: a.variant, revision: a.revision});
+        const w = (host.page || (x => ({items: x, next_offset: null})))(r.lines, {offset: a.offset || 0, limit: a.limit || 200});
         return {variant: r.variant?.name || "base design", revision: r.revision, total: r.parts, count: r.lines.length,
-          lines: r.lines.slice(a.offset || 0, (a.offset || 0) + (a.limit || 200)), not_fitted: r.notFitted};
+          lines: w.items, next_offset: w.next_offset, not_fitted: r.notFitted};
       }
       case "compare_revisions": {
         const D = G.WaffleDiff || fail("Comparing revisions needs diff.js.");
@@ -435,16 +437,15 @@ globalThis.WaffleRevisions = (() => {
       case "variant_edit": {
         const V = G.WaffleVariants || fail("Variants need variants.js.");
         if (locked(p)) fail(message(p));
+        // Designators are resolved whatever the operation: one that names no component is refused, never ignored.
+        const rowOf = ref => V.rows(p).find(r => r.ref.toUpperCase() === String(ref).toUpperCase()) || fail("designators: The project has no component " + ref + ". list_components lists the components with their designators.");
+        const rows = (a.designators || []).map(rowOf);
         if (a.op === "create") { const v = V.create(p, {name: a.name, description: a.description, from: a.from}); return {variant: v.name, id: v.id}; }
         const v = V.find(p, a.variant) || fail("The project has no variant " + a.variant + ".");
         if (a.op === "rename") { V.rename(p, v.id, {name: a.name ?? v.name, description: a.description ?? v.description}); return {variant: v.name, id: v.id}; }
         if (a.op === "delete") { V.remove(p, v.id); return {deleted: v.name}; }
         if (a.op === "set_parts") {
-          const keys = [];
-          for (const ref of a.designators || []) {
-            const row = V.rows(p).find(r => r.ref.toUpperCase() === String(ref).toUpperCase()) || fail("The project has no component " + ref + ".");
-            keys.push(...row.keys);
-          }
+          const keys = rows.flatMap(row => row.keys);
           const change = a.reset ? {reset: true} : a.fitted != null ? {fitted: a.fitted} : a.alternate !== undefined ? {alternate: a.alternate} : a.params !== undefined ? {params: a.params} : fail("Say what to set: fitted, alternate, params or reset.");
           V.setParts(p, v.id, keys, change);
           return {variant: v.name, designators: a.designators, set: Object.keys(change)[0]};

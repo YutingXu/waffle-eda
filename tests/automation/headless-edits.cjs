@@ -97,7 +97,7 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.deepEqual(run({size: "A3"}).size, "A3");
   assert.equal(sch.sheet, kept, "the same size again changes nothing");
   const refused = [
-    [{document_id: pcb.id, size: "A3"}, "document_id " + JSON.stringify(pcb.id) + " is a PCB layout; this command takes a schematic sheet. list_documents lists the documents."],
+    [{document_id: pcb.id, size: "A3"}, "document_id " + JSON.stringify(pcb.id) + " is a PCB layout; this command takes a schematic sheet. list_documents lists the documents with their IDs."],
     [{size: "B5"}, "size \"B5\" is not a size this sheet offers; it is one of " + WaffleSchAppearance.sheetSizes.map(s => s.name).join(", ") + ", none (none: an infinite sheet)."],
     [{size: "source"}, /^size "source" is not a size this sheet offers; it is one of A4, A3, /],
     [{orientation: "upright"}, "orientation \"upright\" is not an orientation; it is one of landscape, portrait."],
