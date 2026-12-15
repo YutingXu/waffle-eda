@@ -700,7 +700,7 @@ globalThis.WaffleKiCad = (() => {
     }else addNote("No closed board outline available.");
     for(const o of observer?observer.items(doc,doc.items,()=>rows.length+boardObjects.length):doc.items){
       if(o.kind==="part"){
-        const def=defs.get(o.def),resolved=A.resolveFootprint(def,o);
+        const def=defs.get(o.def),resolved=A.placedFootprint(defs,o,doc);
         const isPrimary=!!resolved && resolved===def?.footprint;
         const g=(isPrimary?observer?.precision?.footprint(doc,def):null)||resolved;
         if(g)footprint(o,g,false,undefined,isPrimary);else addNote("Components without a footprint omitted.");

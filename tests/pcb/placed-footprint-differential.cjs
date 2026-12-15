@@ -92,3 +92,36 @@ for (const [name, probe] of Object.entries(probes)) {
 const blind = results.filter(([, power]) => !power).map(([name]) => name);
 assert.deepEqual(blind, [], "every probe sees the footprint (the control, which ignores the alternate, differs)");
 console.log("placed-footprint-differential: " + results.length + " outputs and tools agree for alternate and default footprints");
+
+// A mirror definition saved by an older release (legacy mirrorSig) stores its pad polygon unmirrored; the owner
+// reads it corrected. Every probe gives the legacy definition the same result as that corrected footprint
+// stored as-is under a current signature, and differs from the stored pads read without the correction.
+const {nativeCAD} = require("../support/native-cad.cjs");
+function legacyVariant(kind) {
+  const p = nativeCAD("saved-mirror"), pcb = p.documents.find(d => d.kind === "pcb"), defs = new Map(p.library.map(d => [d.id, d]));
+  const part = pcb.items.find(i => i.kind === "part"), saved = defs.get(part.def);
+  if (kind !== "legacy") {
+    const corrected = Waffle.placedFootprint(defs, part, pcb);
+    if (kind === "baked") saved.footprint = corrected;
+    saved.mirrorSig = "current";
+  }
+  return {p, pcb, defs};
+}
+{
+  const {pcb, defs} = legacyVariant("legacy"), part = pcb.items.find(i => i.kind === "part");
+  assert.notDeepEqual(Waffle.placedFootprint(defs, part, pcb), defs.get(part.def).footprint, "the fixture's legacy mirror needs the correction");
+}
+const legacy = [];
+for (const [name, probe] of Object.entries(probes)) {
+  let out;
+  try { out = Object.fromEntries(["legacy", "baked", "stored"].map(kind => [kind, scrub(text(probe(legacyVariant(kind))))])); }
+  catch (e) { legacy.push([name, "error: " + e.message]); continue; }
+  assert.equal(out.legacy, out.baked, name + ": a legacy mirror reads as its corrected footprint");
+  legacy.push([name, out.stored !== out.baked]);
+}
+// The fixture's correction is a pad polygon: the outputs that write pad shapes see it. On main's code the KiCad
+// board and EasyEDA Standard writers read the stored pads.
+assert.deepEqual(legacy.filter(([, power]) => power !== true && power !== false), [], "every probe runs on the legacy mirror");
+assert.deepEqual(legacy.filter(([, power]) => power === true).map(([name]) => name),
+  ["fabrication outputs", "ODB++", "IPC-2581", "KiCad board", "EasyEDA Standard"], "the outputs that write pad shapes see the correction");
+console.log("legacy mirror: " + legacy.length + " outputs and tools read the corrected footprint");
