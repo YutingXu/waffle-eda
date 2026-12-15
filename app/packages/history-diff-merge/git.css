@@ -54,7 +54,8 @@
 .gp-more {margin:var(--s-6);align-self:center}
 .gp-more[hidden] {display:none}
 .gp-empty {margin:var(--s-16);color:var(--muted)}
-.gp-status {flex:1 1 auto;margin:0;color:var(--muted);font-size:var(--fs-12);text-align:left}
+/* A status that wraps: the merge driver's guidance and result are sentences, not one line. */
+.gp-status {flex:1 1 auto;margin:0;color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose);text-align:left;white-space:normal}
 .gp-foot {margin-top:0}
 .gp-confirm {width:min(560px,92vw)}
 .gp-confirm ul {margin:0 0 0 var(--s-16);padding:0}

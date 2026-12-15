@@ -56,6 +56,102 @@ then use locale en-US, time zone UTC and mains power unless the suite sets its o
 depend on the host's language, `TZ` or battery. A suite that compares output written in local time requires
 `tests/support/utc.cjs`. `scripts/test-jsc.sh` runs JavaScriptCore with `TZ=UTC`.
 
+A suite that `require()`s app scripts by hand must not load a file that defines a global another loaded file reads
+outside its module closure: the suite would pass where the editor throws. Load the module under test through
+`WaffleLazy.files()` instead. `tests/core/module-closure.cjs` prints how many suites do this.
+
+### Module closure
+
+`tests/core/module-closure.cjs` checks that every `Waffle*` global an app script dereferences with no guard (`X.f`,
+`X()`, `X[k]`, a local assigned from `X` and then dereferenced) is loaded on every path that runs it. A lazy file can
+count only on the eager scripts and on what every module whose closure lists it loads: `app/lazy.js`, the
+registrations in `index.html`, the literal `L.register("X", {scripts, deps})` calls of the app scripts and the Butter
+catalogue's editor handlers. An eager file can count only on the eager scripts. A dereference also passes after a
+`WaffleLazy.need()` earlier in the same or an enclosing function (including `if (!G.WaffleX) await need("WaffleX")`),
+when every call of the local function around it follows such a load, or when a native host injects the global
+(`HOST`). A guarded read takes another path instead; `tests/core/silent-fallbacks.cjs` judges those. Any read of
+a global that no app script defines counts too (a typo, or a module renamed at its definition only). Every app
+script must also run somewhere the check can see: a page context, a worker list or the headless module table
+(`mcp/board_runner.py` and the `mcp/*.py` tables that extend it), `app/extensions/`, or `ELSEWHERE` with where it
+loads. The check shares its scanner with `tests/core/lazy-need-names.cjs` (`tests/support/app-scripts.cjs`).
+
+The dereferences on `main` are counted per file and global in `tests/core/module-closure-baseline.json`, which may only
+shrink. A new one fails with its file and lines, the modules that load the file and the fix: declare the module in
+`app/lazy.js` if every use needs it, or await it on the rare path that does (each declared dependency is loaded with
+the whole module, so prefer the await for a large module needed rarely). When a fix removes dereferences,
+`node tests/support/ratchet.cjs --update tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs` lowers the counts; it never raises one, and a new case still fails.
+
+### Silent fallbacks
+
+`tests/core/silent-fallbacks.cjs` finds failures that app scripts hide from the user and from the tests. It checks
+two shapes:
+
+- **A test of a module the file's closure always loads.** Examples: `G.WaffleX?.f(x) || k`,
+  `WaffleX.f ? WaffleX.f(x) : k`, `WaffleX.f?.(x) ?? k`, `if (WaffleX.f)`, `if (G.WaffleX)`. Because the module is
+  always there, the test can only hide a renamed or removed function behind another value. Only files that load in
+  the page alone count: a file in a worker list or the headless module table runs where the module may be absent. An
+  integration that is optional by design goes in `ALLOW` with the reason. `if (!G.WaffleX && typeof require ===
+  "function") require(…)`, which loads a module under Node, is not a fallback.
+- **A handler that drops the error.** This is a `catch` block or a promise rejection handler (`.catch(e => …)`,
+  `.catch(function () {…})`, `.catch(noop)` where `noop` does nothing, the second argument of `.then`) that neither
+  rethrows, rejects, nor reports through the status or notice owner (`info`, `notify`, `report`, `toast`…;
+  `console` and `warn()` do not count), and gives no reason. A reason is a comment in the handler, or right after it
+  on the line it ends, from a fixed list: `// silent: optional-cache`, `best-effort-cleanup`, `probe` or `cancelled`.
+
+  Generated bundles and vendored files are skipped.
+
+The cases on `main` are counted per file and rule in `tests/core/silent-fallbacks-baseline.json`, which may only
+shrink. A new case fails with its file and line. In a file that already has cases, the failure lists the rule's lines
+in that file. It also gives the fix. `--update` lowers counts and never raises one. A failed reload of a folder
+changed outside Waffle must reach the user as well. `tests/project/browser-live-equals-cold-open.cjs` checks that in
+the browser, because a lint cannot follow the report through the watcher's promise chain.
+
+### Baselines
+
+`node tests/support/ratchet.cjs [--since-main] <checks>` runs both checks in one process, so `app/` is parsed once,
+and reports each failure. The static step passes `--since-main` in a Git checkout: each baseline is compared with the
+one at `git merge-base HEAD origin/main`, and a key that is new or a count that rose fails, so a hand edit cannot grow
+a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
+(the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips both checks, because its shim cannot
+list `mcp/` and `tests/`.
+
+### Live window equals a fresh open
+
+Three browser suites in `tests/project/` hold an open folder project to what a fresh window opening the
+same folder shows. They run in the `browser` step.
+
+- **`browser-live-equals-cold-open.cjs`** changes the folder from outside Waffle and compares the open
+  window with a fresh window after every change. The changes include real MCP writes through
+  `tests/support/mcp_calls.py` (parts, wires, sheets, the project's name) and edits to the files
+  themselves (the manifest, a part's value, a removed library member). The comparison uses
+  `tests/support/browser-project-digest.cjs`, which digests three things:
+  - the model: documents, items and the definitions they reference;
+  - the schematic as the canvas artwork draws it, recorded as drawing calls, not pixels;
+  - the chrome: title, tree, tabs and dirty marks.
+
+  The default run replays fixed seeds. Seed 0 makes every kind of change once; `LIVE_COLD_SEEDS=0` replays
+  only it, and `LIVE_COLD_SOAK=<n>` adds random seeds. On a difference, the suite prints the shortest
+  sequence it found and the differing parts.
+
+  One difference is by design (decision 103) and is checked as a named exception. A library member removed
+  outside Waffle stays in the live window, marked missing, which still draws its parts. A fresh window draws
+  nothing for them and reports them once, by part and member. Any other difference still fails. Restore
+  Saved Copy then makes a fresh open equal the live window. Letting the member go (Cancel, then opening the
+  folder again) makes the live window equal a fresh open. Restore is checked with the member's manifest row
+  kept, because with the row removed it cannot restore yet.
+- **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
+  shown name. It covers New project, the first Save, Save As, and Rename Document.
+- **`browser-consumers-wait-for-members.cjs`** runs each command from `WaffleKeymap.commands()` that reads
+  the whole project in a window that has not yet loaded every sheet. It requires every sheet and
+  definition to be loaded by the time the command's result is up. A new command of that shape fails until
+  it is added to `DRIVEN` or to `UNDRIVABLE` with its reason. Print and Export PDF work the other way:
+  - the dialog opens at once, while a sheet's read is still held;
+  - the output reads every sheet it draws, and not the board, which a truncated write left unreadable;
+  - the output equals the PDF made with the whole project loaded;
+  - with a sheet it draws unreadable, the output refuses and names the file.
+
+All three use the disk-backed host double in `tests/support/browser-folder-host.cjs`.
+
 ## What runs where
 
 **macOS** (`[self-hosted, macOS, ARM64, atrium]`, `scripts/ci-local.sh`):
@@ -77,7 +173,7 @@ Two things are called the fast tier of the import-to-output pipeline. `tests/int
 `run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count), or when a listed check passes (FIXED: remove the entry). `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
 
 - Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On Linux the `rust` step runs `cargo test` and the same `--check` in the pinned `rust` image with no network.
-- Static checks: `css-tokens.py`, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
+- Static checks: `css-tokens.py`, `tests/core/module-closure.cjs` (see [Module closure](#module-closure)) and `tests/core/silent-fallbacks.cjs` (see [Silent fallbacks](#silent-fallbacks)) in one process with [baselines](#baselines) that may not grow, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
 - A Swift typecheck of `native/macos`, a full universal ad hoc signed build (`scripts/build-mac.sh` into a scratch folder), and `native/tests/*.py`.
 - The Windows host cross-built on every push: its shared-core tests (`dotnet run --project native/windows/tests`), then `scripts/build-windows.sh`, which produces the portable zip. The .NET 8 SDK is pinned, checked with SHA-512 and installed in user space by `scripts/ci/install-dotnet.sh`.
 - The macOS harness (`native/tests/macos-harness/run.sh`), which needs a logged-in GUI session.

@@ -796,39 +796,38 @@ globalThis.WaffleGitPicker = (() => {
     await compareSpecs(before, {type: "working"}, {active});
   }
   async function setupMergeDriver() {
-    const can = GIT.available();
-    const d = el("dialog", null, "work-dialog ui-dialog gp-dialog gp-confirm"); d.setAttribute("aria-label", "Set up the Waffle merge driver");
-    const title = el("h2", "Set up the Waffle merge driver"), body = el("div");
+    const can = GIT.available(), body = el("div");
     body.append(
       el("p", "Git then uses record IDs to combine independent Waffle edits. Review competing changes in Project › Git › Resolve Merge Conflicts."));
     const ul = el("ul");
     // The exact files (mergeDriverPlan, read-only); Set Up sends the plan back, so it writes only these.
     let plan = null;
+    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
+    // Set Up keeps the dialog open: it shows Done and turns Cancel into Close, or shows the error.
+    const setUp = async () => {
+      status.textContent = "Writing the repository settings…";
+      try {
+        const r = await GIT.q("installMergeDriver", {confirm: true, plan: plan.plan});
+        status.textContent = "Done. " + (r.attributeAdded ? ".gitattributes now has the merge entries. " : "") + (r.note || "");
+        ok.hidden = true; cancel.textContent = "Close";
+      } catch (e) { status.textContent = e.message; }
+      return false;
+    };
+    body.append(ul);
+    const actions = [{label: "Cancel", focus: true}, {label: "Set Up", primary: true, default: false, disabled: true, run: setUp}];
+    G.WaffleShell.dialog({title: "Set up the Waffle merge driver", label: "Set up the Waffle merge driver", className: "gp-dialog gp-confirm",
+      body: [body], status, actions});
+    const [{button: cancel}, {button: ok}] = actions;
     if (can) GIT.q("mergeDriverPlan").then(p => {
       plan = p; ok.disabled = false;
       const attributes = el("li", "Add these entries to " + p.attributes + " (commit this file to share them).");
       attributes.append(el("pre", p.attributeLines.join("\n")));
       ul.replaceChildren(el("li", "Set merge.waffle.name and merge.waffle.driver in " + p.config + " (this clone only)."), attributes);
     }, e => { status.textContent = e.message; ok.hidden = true; cancel.textContent = "Close"; });
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    const ok = btn("Set Up", async () => {
-      ok.disabled = true; status.textContent = "Writing the repository settings…";
-      try {
-        const r = await GIT.q("installMergeDriver", {confirm: true, plan: plan.plan});
-        status.textContent = "Done. " + (r.attributeAdded ? ".gitattributes now has the merge entries. " : "") + (r.note || "");
-        ok.hidden = true; cancel.textContent = "Close";
-      } catch (e) { status.textContent = e.message; ok.disabled = false; }
-    }, "is-primary");
-    const cancel = btn("Cancel", () => d.close());
-    ok.disabled = !plan; // until the plan is read
-    if (!can) {
+    else {
       ok.hidden = true; cancel.textContent = "Close";
       status.textContent = "Open a project saved in a Git repository in the desktop app, or run in a terminal: python3 native/git_head.py --install-merge-driver <repository folder>";
     }
-    const foot = el("div", null, "work-actions ui-dialog-actions"); foot.append(status, cancel, ok);
-    body.append(ul); d.append(title, body, foot);
-    ok.dataset.uiDefault = "false";
-    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: cancel});
   }
   async function commitProject() {
     const active = GIT.bound();

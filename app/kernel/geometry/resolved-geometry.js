@@ -117,7 +117,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (item.keepout) graphic(ctx, {...item, fill: true}, []);
     } else if (item.kind === "part") {
       const transform = curves().artworkFrame(item);
-      const footprint = Waffle.resolveFootprint(ctx.defs.get(item.def), item);
+      const footprint = Waffle.placedFootprint(ctx.defs, item, ctx.doc);
       for (const [index, shape] of (footprint?.shapes || []).entries()) {
         if (shape.kind === "text" || shape.kind === "label") continue;
         graphic(ctx, {...shape, layer: PCB.shapeLayer(item, shape)}, ["artwork", String(index)], transform);

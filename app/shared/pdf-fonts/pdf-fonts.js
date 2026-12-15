@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../encoding-crypto/base64.js");
+if (!globalThis.WaffleTrueType && typeof require === "function") require("./truetype.js");
 // WafflePDFFonts: embedded Unicode fonts for WafflePDF. Loads after pdf.js (lazy module
 // WafflePDFFonts) and registers the vendored DejaVu Sans subset (shared/pdf-fonts/vendor/dejavu-sans.js) with
 // WafflePDF.useFont, so every PDF the app writes keeps its text as real, selectable, searchable
@@ -89,75 +90,29 @@ globalThis.WafflePDFFonts = (() => {
   }
   // Read TrueType contours only for glyphs the board actually draws. Subsets
   // used for PDF text keep the original quadratics; PCB films need polylines.
-  // https://learn.microsoft.com/en-us/typography/opentype/spec/glyf
-  function glyphContours(bytes,offsets,glyf,glyph){
-    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),seen=new Set();
-    let pointsLeft=32000,componentsLeft=512;
-    function draw(g,depth){
-      if(--componentsLeft<0||g<0||g+1>=offsets.length||depth>12||seen.has(g))throw Error("Invalid composite glyph.");
-      let p=glyf+offsets[g],end=glyf+offsets[g+1];
-      if(p===end)return [];
-      if(end-p<10||end>bytes.length)throw Error("Invalid glyph bounds.");
-      const need=n=>{if(p+n>end)throw Error("Truncated glyph.");};
-      const byte=()=>{need(1);return bytes[p++];};
-      const word=()=>{need(2);const n=view.getUint16(p);p+=2;return n;};
-      const signed=()=>{need(2);const n=view.getInt16(p);p+=2;return n;};
-      const n=signed();p+=8;
-      if(n<0){
-        seen.add(g);let flags,rings=[];
-        do{
-          flags=word();const child=word(),wide=!!(flags&1);
-          if(!(flags&2))throw Error("Point-matched composite glyph.");
-          const dx=wide?signed():byte()<<24>>24,dy=wide?signed():byte()<<24>>24;
-          let a=1,b=0,c=0,d=1;
-          if(flags&8)a=d=signed()/16384;
-          else if(flags&64){a=signed()/16384;d=signed()/16384;}
-          else if(flags&128){a=signed()/16384;b=signed()/16384;c=signed()/16384;d=signed()/16384;}
-          const contours=draw(child,depth+1);
-          for(const ring of contours)rings.push(ring.map(([x,y])=>[a*x+c*y+dx,b*x+d*y+dy]));
-        }while(flags&32);
-        seen.delete(g);return rings;
+  const midpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,on:true});
+  function flatten(contours){
+    const rings=[];
+    for(const contour of contours){
+      const pts=contour.map(([x,y,on])=>({x,y,on}));
+      const close=pts.at(-1),start=pts[0].on?pts.shift():close.on?pts.pop():midpoint(close,pts[0]);
+      pts.push(start);
+      const ring=[[start.x,start.y]];let prev=start;
+      for(let i=0;i<pts.length;i++){
+        const q=pts[i];
+        if(q.on){ring.push([q.x,q.y]);prev=q;continue;}
+        const next=pts[i+1],dest=next.on?pts[++i]:midpoint(q,next);
+        const deviation=Math.hypot(prev.x-2*q.x+dest.x,prev.y-2*q.y+dest.y);
+        const steps=Math.min(32,Math.max(1,Math.ceil(Math.sqrt(deviation/4))));
+        for(let j=1;j<=steps;j++){const t=j/steps,u=1-t;ring.push([u*u*prev.x+2*u*t*q.x+t*t*dest.x,u*u*prev.y+2*u*t*q.y+t*t*dest.y]);}
+        prev=dest;
       }
-      if(!n)return [];
-      need(n*2+2);
-      const ends=Array.from({length:n},word),size=ends[n-1]+1;
-      if(size>pointsLeft||ends.some((e,i)=>i>0&&e<=ends[i-1]))throw Error("Invalid glyph contours.");
-      pointsLeft-=size;
-      const instructions=word();need(instructions);p+=instructions;
-      const flags=[];
-      while(flags.length<size){
-        const flag=byte(),repeat=flag&8?byte()+1:1;
-        if(repeat>size-flags.length)throw Error("Invalid glyph flag repeat.");
-        for(let k=0;k<repeat;k++)flags.push(flag);
-      }
-      const axis=(short,same)=>{let v=0;return flags.map(f=>{
-        v+=f&short?(f&same?1:-1)*byte():f&same?0:signed();return v;
-      });};
-      const xs=axis(2,16),ys=axis(4,32),rings=[];
-      let first=0;
-      for(const last of ends){
-        const pts=[];
-        for(let i=first;i<=last;i++)pts.push({x:xs[i],y:ys[i],on:!!(flags[i]&1)});
-        first=last+1;
-        const midpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,on:true});
-        const close=pts.at(-1),start=pts[0].on?pts.shift():close.on?pts.pop():midpoint(close,pts[0]);
-        pts.push(start);
-        const ring=[[start.x,start.y]];let prev=start;
-        for(let i=0;i<pts.length;i++){
-          const q=pts[i];
-          if(q.on){ring.push([q.x,q.y]);prev=q;continue;}
-          const next=pts[i+1],dest=next.on?pts[++i]:midpoint(q,next);
-          const deviation=Math.hypot(prev.x-2*q.x+dest.x,prev.y-2*q.y+dest.y);
-          const steps=Math.min(32,Math.max(1,Math.ceil(Math.sqrt(deviation/4))));
-          for(let j=1;j<=steps;j++){const t=j/steps,u=1-t;ring.push([u*u*prev.x+2*u*t*q.x+t*t*dest.x,u*u*prev.y+2*u*t*q.y+t*t*dest.y]);}
-          prev=dest;
-        }
-        ring.pop();if(ring.length>=3)rings.push(ring);
-      }
-      return rings;
+      ring.pop();if(ring.length>=3)rings.push(ring);
     }
-    return draw(glyph,0);
+    return rings;
   }
+  const place=(rings,a,b,c,d,dx,dy)=>rings.map(ring=>ring.map(([x,y])=>[a*x+c*y+dx,b*x+d*y+dy]));
+  const glyphContours=(bytes,offsets,glyf,glyph)=>globalThis.WaffleTrueType.outline(bytes,glyf,offsets,glyph,{simple:flatten,place});
   function parse(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), t = tables(b);
     const head = t.get("head").off, hhea = t.get("hhea").off, maxp = t.get("maxp").off, hmtx = t.get("hmtx").off;

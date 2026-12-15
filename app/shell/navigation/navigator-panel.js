@@ -35,7 +35,7 @@ globalThis.WaffleNavigatorPanel = (() => {
             pins = true;
           }
           if (!pins) {
-            const def = defs.get(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+            const def = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, doc);
             for (const p of fp?.pads || []) if (p.net) {
               if (!boardNets.has(p.net)) boardNets.set(p.net, []);
               boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});

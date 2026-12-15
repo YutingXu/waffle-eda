@@ -145,6 +145,12 @@ async function run(browser){
     await sessionPanel.locator(".hist-branches summary").click();
     await sessionPanel.locator(".hist-branch").first().getByRole("button",{name:"Preview"}).click();
     await sessionPanel.locator(".hist-design-preview[data-ready=true]").waitFor();
+    // Switch makes the branch current as a new step, in the file session it is made in: the editor keeps working.
+    const part=()=>page.evaluate(()=>{const d=WaffleNavHost.doc(),p=d.items.find(i=>i.kind==="part");return [d.id,p.id,p.x,p.y];});
+    const tip=await page.evaluate(()=>{const tip=WaffleUndoStore.branches().at(-1).trees.at(-1),d=WaffleUndoStore.project(tip).documents.find(x=>x.id===WaffleNavHost.currentId()),p=d.items.find(i=>i.kind==="part");return [d.id,p.id,p.x,p.y];});
+    assert.notDeepEqual(await part(),tip,"the branch differs from the current design");
+    await sessionPanel.locator(".hist-branch").first().getByRole("button",{name:"Switch"}).click();
+    assert.deepEqual(await part(),tip,"Switch shows the branch's last state");
     await page.getByRole("button",{name:"Close History",exact:true}).click();
 
     const photo=await page.evaluate(async()=>{

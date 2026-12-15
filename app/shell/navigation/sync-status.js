@@ -304,7 +304,7 @@ globalThis.WaffleSyncStatus = (() => {
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }
     const changed = delay => { if (!visible() || pending || busy || !stillChecked()) schedule(delay); };
-    host.on("change", () => changed(900), {frame: true});
+    host.onEdit(() => changed(900), {frame: true}); // (a project shown is checked after its "replace")
     host.on("document", () => changed(300));
     host.on("folder-owner", () => { last = checked = null; schedule(300); });
     host.on("replace", () => { last = checked = groupCache = labelDoc = drag = null; labels = []; schedule(300); });
@@ -338,8 +338,8 @@ globalThis.WaffleSyncStatus = (() => {
   }
 
   // ------------------------------------------------------------------ part groups on the board
-  function partBox(item, def) {
-    const g = A().resolveFootprint(def, item); if (!g) return null;
+  function partBox(item, defs, doc) {
+    const g = A().placedFootprint(defs, item, doc); if (!g) return null;
     const pts = A().symbolPoints(g).map(p => A().world(p, item));
     return A().bounds(pts.length ? pts : [[item.x, item.y]]);
   }
@@ -351,7 +351,7 @@ globalThis.WaffleSyncStatus = (() => {
       const items = (c.ids || []).map(id => byId.get(id)).filter(i => i?.kind === "part");
       const waiting = items.filter(i => !outline || !inside(outline, [i.x, i.y]));
       if (!waiting.length || outline && waiting.length < items.length / 2) continue;
-      const boxes = waiting.map(i => partBox(i, defs.get(i.def))).filter(Boolean);
+      const boxes = waiting.map(i => partBox(i, defs, doc)).filter(Boolean);
       if (!boxes.length) continue;
       const box = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
       out.push({name: c.name || "Sheet", ids: waiting.map(i => i.id), box, boxes});

@@ -255,6 +255,22 @@ def error_result(error):
             "isError": True, "structuredContent": {"error": shape}}
 
 
+def tool_result(server, params):
+    """The result of one tools/call: the tool's JSON as text (plus any extra content blocks), or error_result.
+    Any other exception propagates; serve() answers it with the generic internal error."""
+    try:
+        if not isinstance(params, dict):
+            raise ValueError("Invalid tool call")
+        val = server.call(params.get("name"), params.get("arguments", {}))
+        extra_content = val.pop("_mcp_content", None) if isinstance(val, dict) else None
+        blocks = [{"type": "text", "text": json.dumps(val, ensure_ascii=False, allow_nan=False)}]
+        if isinstance(extra_content, list):
+            blocks.extend(extra_content)
+        return {"content": blocks, "isError": False}
+    except (ValueError, TypeError, KeyError, OSError, RecursionError) as e:
+        return error_result(e)
+
+
 def page(items, a):
     offset, limit = a.get("offset", 0), a.get("limit", 50)
     if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= 200:
@@ -1277,17 +1293,9 @@ def serve(server, stream, output):
                 except ValueError as e:
                     reply(error={"code":-32602,"message":str(e)});continue
             elif method=="tools/call":
+                server.import_cancellation = cancellation
                 try:
-                    if not isinstance(params,dict): raise ValueError("Invalid tool call")
-                    server.import_cancellation = cancellation
-                    val=server.call(params.get("name"),params.get("arguments",{}))
-                    extra_content = val.pop("_mcp_content", None) if isinstance(val, dict) else None
-                    blocks = [{"type":"text","text":json.dumps(val,ensure_ascii=False,allow_nan=False)}]
-                    if isinstance(extra_content, list):
-                        blocks.extend(extra_content)
-                    result={"content":blocks,"isError":False}
-                except (ValueError,TypeError,KeyError,OSError,RecursionError) as e:
-                    result=error_result(e)
+                    result = tool_result(server, params)
                 finally:
                     server.import_cancellation = None
             else:

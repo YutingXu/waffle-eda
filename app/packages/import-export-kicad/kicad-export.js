@@ -247,7 +247,7 @@ globalThis.WaffleKiCad = (() => {
     const padNet=(part,pad)=>part?.pinNets?.[pad.number]??pad.net??"";
     for(const item of doc.items){
       if(item.net)nets.add(item.net);[item.layer,item.fromLayer,item.toLayer].forEach(markLayer);
-      const g=A.resolveFootprint(defs.get(item.def),item);
+      const g=A.placedFootprint(defs,item,doc);
       for(const pad of g?.pads||[]){const net=padNet(item,pad);if(net)nets.add(net);[pad.layer,pad.fromLayer,pad.toLayer].forEach(markLayer);}
       for(const s of g?.shapes||[]){if(s.net)nets.add(s.net);markLayer(s.layer);}
       for(const labels of [item.boardLabels,item.hiddenBoardLabels])for(const label of labels||[])markLayer(label.layer);
@@ -700,7 +700,7 @@ globalThis.WaffleKiCad = (() => {
     }else addNote("No closed board outline available.");
     for(const o of observer?observer.items(doc,doc.items,()=>rows.length+boardObjects.length):doc.items){
       if(o.kind==="part"){
-        const def=defs.get(o.def),resolved=A.resolveFootprint(def,o);
+        const def=defs.get(o.def),resolved=A.placedFootprint(defs,o,doc);
         const isPrimary=!!resolved && resolved===def?.footprint;
         const g=(isPrimary?observer?.precision?.footprint(doc,def):null)||resolved;
         if(g)footprint(o,g,false,undefined,isPrimary);else addNote("Components without a footprint omitted.");
@@ -775,7 +775,7 @@ globalThis.WaffleKiCad = (() => {
       const fallback=mate && read(mate,other);
       const pars=appliedParams ? appliedParams(i,def,fallback) : fallbackParameters(parameters(i,def),fallback);
       const fields=fieldOf(pars);
-      const fpName=A.resolveFootprint(def,i)?.name||i.footprintName||def?.footprint?.name||def?.footprintName||(mate&&A.resolveFootprint(other,mate)?.name)||mate?.footprintName||other?.footprint?.name||"";
+      const fpName=A.placedFootprint(defs,i)?.name||i.footprintName||def?.footprintName||(mate&&A.resolveFootprint(other,mate)?.name)||mate?.footprintName||other?.footprint?.name||"";
       cells.push([i.ref,i.value,fpName,fields.manufacturer,fields.mpn||pars["PART NUMBER"]||""]);
     }
     return {name:nameFor(d.name,"-BOM.csv"),content:cells.map(row=>row.map(csv).join(",")).join("\r\n")+"\r\n",diagnostics:["Lists placed components on the selected document, including do-not-populate placements."],counts:{components:parts.length}};

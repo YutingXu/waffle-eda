@@ -108,17 +108,18 @@ globalThis.WaffleRouteSuggest = (() => {
   // ------------------------------------------------------------------ board window
   // Use the editor's journal-backed spatial index to send only copper near the requested route.
   const fpRadius = new WeakMap();
-  function radiusOf(def) {
-    if (!def?.footprint) return 0;
-    const rev = host()?.revision?.() ?? 0, cached = fpRadius.get(def);
+  // fp: the part's placed footprint (Waffle.placedFootprint).
+  function radiusOf(fp) {
+    if (!fp) return 0;
+    const rev = host()?.revision?.() ?? 0, cached = fpRadius.get(fp);
     if (cached?.rev === rev) return cached.r;
     let r = 0;
-    for (const p of def.footprint.pads || []) r = Math.max(r, Math.hypot(p.x || 0, p.y || 0) + Math.max(p.w || 0, p.h || 0, p.diameter || 0));
-    for (const s of def.footprint.shapes || []) for (const q of s.points || []) r = Math.max(r, Math.hypot(q[0], q[1]) + (s.width || 0));
-    fpRadius.set(def, {rev, r}); return r;
+    for (const p of fp.pads || []) r = Math.max(r, Math.hypot(p.x || 0, p.y || 0) + Math.max(p.w || 0, p.h || 0, p.diameter || 0));
+    for (const s of fp.shapes || []) for (const q of s.points || []) r = Math.max(r, Math.hypot(q[0], q[1]) + (s.width || 0));
+    fpRadius.set(fp, {rev, r}); return r;
   }
   function boxOf(it, defs) {
-    if (it.kind === "part") { const r = radiusOf(defs.get(it.def)); return r ? [it.x - r, it.y - r, it.x + r, it.y + r] : null; }
+    if (it.kind === "part") { const r = radiusOf(Waffle.placedFootprint(defs, it)); return r ? [it.x - r, it.y - r, it.x + r, it.y + r] : null; }
     if (it.kind === "track" || it.kind === "graphic") {
       if (!Array.isArray(it.points) || !it.points.length) return null;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -295,7 +296,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const A = globalThis.Waffle, box = [p[0] - 25, p[1] - 25, p[0] + 25, p[1] + 25];
     for (const it of windowOf(doc, defs, box)) {
       if (it.kind !== "part" || Math.hypot(it.x - p[0], it.y - p[1]) > 25) continue;
-      const fp = defs.get(it.def)?.footprint; if (!fp) continue;
+      const fp = Waffle.placedFootprint(defs, it, doc); if (!fp) continue;
       for (const pad of fp.pads || []) {
         const c = A.world([pad.x, pad.y], it), w = pad.w || pad.diameter || 0, h = pad.h || pad.diameter || 0;
         if (Math.hypot(c[0] - p[0], c[1] - p[1]) > 1e-3) continue;

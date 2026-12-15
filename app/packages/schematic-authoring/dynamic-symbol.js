@@ -235,13 +235,18 @@ globalThis.WaffleDynamicSymbol = (() => {
     const row = d => ({def_id: d.id, name: d.name, rows: d.dynamic?.rows, pins: (d.dynamic?.pins || d.symbol?.pins || []).map(p => ({number: p.number, name: p.name, x: p.x, y: p.y, side: p.orientation})),
       footprint_pads: d.footprint?.pads?.length || 0, dynamic: isDynamic(d)});
     const target = () => {
-      if (a.def_id) return defOf(project, a.def_id).id;
+      if (a.def_id) {
+        const d = project.library.find(x => x.id === a.def_id);
+        if (!isDynamic(d)) fail("def_id " + a.def_id + " is " + (d ? "not a dynamic connector" : "no library definition") + ". Op list lists the dynamic connector definitions.");
+        return d.id;
+      }
       if (a.designator) {
         for (const d of project.documents) for (const i of d.items) if (i.kind === "part" && i.ref === a.designator && isDynamic(project.library.find(x => x.id === i.def))) return i.def;
-        fail("No dynamic connector " + a.designator + ".");
+        fail("designator " + a.designator + " names no dynamic connector. Op list lists the dynamic connectors.");
       }
       fail("Give def_id or designator.");
     };
+    if (a.def_id != null || a.designator != null) target(); // refused when it names no dynamic connector, whatever the operation
     if (op === "list") return {connectors: project.library.filter(isDynamic).map(row)};
     if (op === "place") { const doc = sheet(); const r = place(project, doc, [a.x ?? 0, a.y ?? 0], {rows: a.rows, height: a.height, width: a.width, name: a.name}); return {document_id: doc.id, part_id: r.part.id, designator: r.part.ref, ...row(r.def)}; }
     if (op === "settle") { const doc = sheet(); return {document_id: doc.id, changes: settle(project, doc), connectors: project.library.filter(isDynamic).map(row)}; }

@@ -67,7 +67,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     const F = globalThis.WaffleFanout;
     if (!F) return false;
     for (const i of doc.items) if (i.kind === "part") {
-      const def = defs.get(i.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
       if (!def?.footprint?.pads?.length || def.footprint.pads.length < 16) continue;
       try { if (F.classify(F.partPads(i, def)).kind === "bga") return true; } catch { /* skip */ }
     }

@@ -73,11 +73,15 @@ globalThis.WafflePasteSpecial = (() => {
     if (clip.kind !== H().doc().kind) {H().info("The clipboard holds " + (clip.kind === "pcb" ? "board" : "schematic") + " objects: paste them into a " + (clip.kind === "pcb" ? "board layout." : "schematic sheet."));return null;}
     return clip;
   }
-  function start(o, stamp = false) {
+  // The plans need the paste planner (and the notebook for rich text), which a plain Paste loads: the first
+  // Paste Special, Paste Array or rubber stamp of a session loads them here, on the sheet it started on.
+  async function start(o, stamp = false) {
     const h = H(), clip = clipboard();
     if (!clip) return;
     const make = () => build(h.project(), h.doc(), clip, h.defs(), o);
     try {
+      const target = h.doc(), pending = globalThis.WaffleEditSelection.demand(clip);
+      if (pending) { await pending; if (h.doc() !== target) return; }
       const plan = make();
       if (stamp) plan.again = () => {try {const p = make(); p.again = plan.again; return p;} catch (e) {h.info(e.message); return null;}};
       h.placePlan(plan);
