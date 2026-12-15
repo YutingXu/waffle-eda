@@ -101,4 +101,4 @@ async function run() {
   assert.deepEqual(redraws, [], "a rejected result from the old project does not invalidate art in its replacement");
   console.log("Calculation sheet records, live quantities, uncertainty, identity, copy, actions, Compare and export passed");
 }
-globalThis.__testDone=run(); globalThis.__testDone.catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

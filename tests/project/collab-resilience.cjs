@@ -413,7 +413,7 @@ async function testEnergy() {
   H.Live.leave(); G.Live.leave();
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const watchdog = setTimeout(() => { console.error("collab-resilience timed out"); process.exit(1); }, 240000);
   await lossScenario("offlineKnown");
   await lossScenario("inFlight");
@@ -427,4 +427,4 @@ async function testEnergy() {
   await testReturnedSetAside();
   clearTimeout(watchdog);
   console.log("collab-resilience: ok (offline and in-flight edits past the bounded log reach the host, host confirmation, older host, cap notice with Save As and the host's copy, host-relayed session ends, hostile confirmations and endings, quiet heartbeat; with the Undo journal: offline and in-flight pastes, deletes and undo past the bounded log reach the host; no audit publication from a copy past the cap; a scoped view after Use the Host's Copy; a board returned from set-aside reaches the editor with the edit that returned it, and the save audit removes nothing)");
-})().catch(e => { console.error(e); process.exit(1); });
+});

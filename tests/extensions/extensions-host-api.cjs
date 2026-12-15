@@ -282,4 +282,4 @@ const done=(async()=>{
   X.shutdown();
   console.log("extensions host API tests passed");
 })();
-globalThis.__testDone=done.catch(e=>{console.error(e);X.shutdown();if(globalThis.process)process.exitCode=1;throw e;});
+require("../support/async-suite.cjs")(()=>done.catch(e=>{X.shutdown();throw e;}));

@@ -122,4 +122,4 @@ async function main() {
   assert.equal(edited,1,"cancelling during application preparation cannot commit a later edit");
   console.log("PASS drop registry, bounded PDF bytes, one-shot consent, stale-target and cancellation checks");
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

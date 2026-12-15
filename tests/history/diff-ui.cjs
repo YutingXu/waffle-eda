@@ -24,7 +24,7 @@ part(pcb, "C1").pinNets = {...part(pcb, "C1").pinNets, 1: "GND"};          // on
 part(sch, "C1").value = "4.7 nF";                                           // electrical property
 pcb.items.find(i => i.kind === "label").text = "REV B";                   // cosmetic
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- identical designs: nothing
   const same = M.create(base, clone(base));
   await same.run({});
@@ -131,6 +131,10 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.equal(odd.length, 2);
   assert.deepEqual([odd[0].status, odd[0].severity, odd[0].move], ["moved", "layout", {dx: 2, dy: 0}]);
   assert.equal(odd[1].severity, "layout");
+  // A junction's automatic mark (#382) reads as words.
+  const [dot] = M.fromEngine({changes: [{kind: "junction.property", severity: "cosmetic", target: {doc: "d", id: "j"}, text: "Junction auto true → none",
+    before: {auto: true}, after: {}, fields: ["auto"]}]}, null, null);
+  assert.deepEqual(dot.fields.map(f => [f.label, f.before, f.after]), [["Automatic", "yes", "—"]]);
 
   // ---- kinds without geometry read as words (signals, tags, waivers, rules), never "NetClasss"
   for (const [k, want] of [["netTag", "Net tags"], ["netClass", "Net classes"], ["signal", "Signals"], ["waiver", "Waivers"], ["componentClass", "Component classes"],
@@ -189,4 +193,4 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.ok(!/<script src="packages\/history-diff-merge\/diff-(?:model|view|export)\.js">/.test(html), "no diff code loads at startup");
   assert.ok(html.includes('data-action="diff-compare"'), "Project › Compare…");
   console.log("diff-ui: ok");
-})().catch(e => { console.error(e); throw e; });
+});

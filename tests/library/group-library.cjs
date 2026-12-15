@@ -245,4 +245,4 @@ async function test() {
   await namingConventions(blue, gold);
   console.log("PASS group proposals, approval, divergent offline edits, concurrent drafts, stale review, replay, rejoin, removal, visual project update and attributed bundles");
 }
-globalThis.__testDone = test().catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(test);

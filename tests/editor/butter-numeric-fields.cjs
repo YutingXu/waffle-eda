@@ -109,4 +109,4 @@ async function main() {
   assert.equal((await invoke("set",{target:grid,source:"1 mil"})).result.value,.0254);
   console.log("PASS all four Butter numeric commands: read purity, typed spans, one atomic plan, guarded writes, and stable binding lineage.");
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

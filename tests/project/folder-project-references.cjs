@@ -17,7 +17,7 @@ const make = (rows,formatVersion="2.0") => F.create({kind:"pcb",id:board.id,form
 const placement = {kind:"part",id:"placement",def:library.id,at:[0,0]};
 const item = {kind:"label",id:"label",at:[0,0],text:'héllo "docId": in a label'};
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const engine=E.create();
   await engine.run({op:"manifest",record:record("project.waffle",F.serialize(manifest))});
   const read = (file,install=true) => engine.run({op:"owner",record:record(board.path,F.serialize(file)),ref:board,install});
@@ -67,4 +67,4 @@ globalThis.__testDone = (async () => {
   assert.deepEqual((await engine.run({op:"owner",record:record(board.path,crlf),ref:board})).deps,
     {definitions:[library.id],documents:[],assets:[]});
   console.log("PASS verified document links, typed library dependencies, external merges and unchanged UTF-8 checks");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

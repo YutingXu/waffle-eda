@@ -146,7 +146,10 @@ async function run() {
   assertSavedBytes();
   console.log("PASS MCP-produced proposals: precise field receipts, stale rejection, reviewed geometry, one-step undo, project binding, and unchanged saved bytes");
 }
-run().finally(async () => {
-  try {await session?.close();}
-  finally {fs.rmSync(directory, {recursive: true, force: true});}
-}).catch(error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(async () => {
+  try {await run();}
+  finally {
+    try {await session?.close();}
+    finally {fs.rmSync(directory, {recursive: true, force: true});}
+  }
+});

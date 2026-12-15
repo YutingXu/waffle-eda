@@ -31,4 +31,4 @@ async function run(){
   await M.forget("first");assert.equal(M.bytes(),0);
   console.log("PASS cross-project verified original image, one committed transfer, cancelled/pending cleanup");
 }
-globalThis.__testDone=run().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

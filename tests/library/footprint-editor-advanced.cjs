@@ -554,4 +554,4 @@ async function domTest() {
   console.log("PASS DOM footprint editor workflow: tools, 14 layers, padstack UI, 3D bodies UI, 3D preview toggle, save, A5 rename");
 }
 
-globalThis.__testDone = domTest().catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(domTest);

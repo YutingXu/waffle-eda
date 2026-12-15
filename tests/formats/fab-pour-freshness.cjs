@@ -71,7 +71,7 @@ const transportLoader = globalThis.WaffleLazy;
 require("../support/3d-geometry.cjs");
 const {files, needsRuleQuery} = globalThis.WaffleLazy;
 globalThis.WaffleLazy = {...transportLoader, files, needsRuleQuery};
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(() => (async () => {
   // ---- Headless: a rule edit makes the pour stale; the outputs carry the exact fill.
   {
     const p = project(), before = top(F.build(p, pcb(p), {date}).files);
@@ -318,9 +318,4 @@ globalThis.__testDone = (async () => {
     assert.ok(job.report.warnings.some(w => /changed since import/.test(w)), "the job report carries the note");
     console.log("ok - imported stored fill is honoured with a note");
   }
-})().finally(restoreWorker).catch(e => { console.error(e); process.exitCode = 1; throw e; });
-if (typeof process.once === "function") {
-  let completed = false;
-  globalThis.__testDone.then(() => { completed = true; }, () => { completed = true; });
-  process.once("beforeExit", () => assert.ok(completed, "Fabrication scenarios did not finish."));
-}
+})().finally(restoreWorker));

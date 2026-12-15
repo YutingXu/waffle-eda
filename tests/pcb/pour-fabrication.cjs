@@ -228,7 +228,7 @@ function olderStamps() {
   assert.equal(R.matchesSignature(d, defs(p)), false, "a board stamp that no longer holds");
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   await checkEdits(); importedFilms(); olderStamps(); changedRegion();
   console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings and PiDP-11 reference copper passed");
-})().catch(e => { console.error(e); process.exitCode = 1; throw e; });
+});
