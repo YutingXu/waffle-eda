@@ -68,8 +68,7 @@ globalThis.WaffleSchClusters = (() => {
   function isPowerNetName(name) {
     const clean = String(name || "").trim();
     if (!clean || POWER_NET_RE.test(clean)) return true;
-    const role = globalThis.WaffleNetIntent?.classify?.(clean)?.role;
-    return role === "ground" || role === "rail";
+    return globalThis.WaffleNetIntent.isSupply(clean);
   }
 
   function assignHeadings(kept, headings) {

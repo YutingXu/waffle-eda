@@ -355,6 +355,11 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(Live.guardObjects([via.id]), false); assert.equal(Live.guardObjects([]), false);
   assert.equal(Live.guardObjects([via.id, joint.id]), true); assert.equal(Live.guardObjects(null), true);
   assert.match(notes.at(-1), /Editor.*moving a junction/);
+  // Numeric fields ask the same question silently: a field is read-only while a peer holds its object.
+  const noteCount = notes.length;
+  assert.equal(globalThis.WaffleCollabLive.objectsBlocked([joint.id]), true);
+  assert.equal(globalThis.WaffleCollabLive.objectsBlocked([via.id]), false);
+  assert.equal(notes.length, noteCount, "the silent test says nothing");
   const signal = () => { for (const f of listeners.get("change") || []) f(); };
   let dragging = null;
   host.drag = () => dragging;

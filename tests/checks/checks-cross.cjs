@@ -1,7 +1,7 @@
 "use strict";
 // Cross-domain checks and projection (app/shell/problems-diagnostics/checks-cross.js):
 // cross.sync (Update PCB differences), cross.pinMatrix (the ERC matrix on board nets the schematic keeps
-// apart), cross.intent (signals missing on the board; the impedance-checks adapter seam),
+// apart), cross.intent (signals missing on the board; the intent-source adapter seam),
 // cross.footprintPins (pads without pins and the reverse), and board problems projected onto the sheet
 // (and schematic problems onto the board) as one badge per net or component.
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
@@ -100,13 +100,15 @@ test("two boards, each implementing its own sheet: neither reports the other's c
   assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "an unscoped board leaves out the sheet Board 2 claims");
 });
 
-test("intent: the adapter seam for impedance checks and other modules", () => {
+test("intent: the adapter seam for other modules' intent checks", () => {
   const p = design();
   X.intentSource({id: "test", run: (pp, b) => [{text: "USB_D: 78 Ω on L1, target 90 Ω ± 10 %", signal: "USB_D", severity: "error", objects: [{doc: b.id, id: "t1"}], at: [{doc: b.id, point: [20, 10]}], measure: {actual: 78, required: 90, limit: "min", unit: "Ω"}}]});
-  globalThis.WaffleImpedanceChecks = {check: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]};
+  X.intentSource({id: "width", run: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]});
+  // Impedance profile findings are DRC's (layout.width, layout.diffPairsRouting): the impedance module adds no cross rows.
+  globalThis.WaffleImpedanceChecks = {check: () => [{text: "a second copy of a DRC finding"}]};
   const list = X.run(p, {checks: ["cross.intent"]}).list;
   delete globalThis.WaffleImpedanceChecks;
-  assert.equal(list.length, 2);
+  assert.equal(list.length, 2, list.map(v => v.text).join("; "));
   const a = list.find(v => v.subject?.signal === "USB_D");
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
   assert.equal(list.find(v => v.check === "cross.intent.width").subject.net, "OUT1");

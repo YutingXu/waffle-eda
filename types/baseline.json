@@ -475,7 +475,6 @@
       "why": "Items built as plain objects (kind widens to string) and Waffle.instantiate's widened result."
     },
     "app/packages/schematic-authoring/sch-author.js": {
-      "TS2339": 1,
       "TS2559": 1
     },
     "app/packages/schematic-authoring/sch-place.js": {

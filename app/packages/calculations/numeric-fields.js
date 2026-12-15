@@ -96,7 +96,7 @@ globalThis.WaffleNumericFields = (() => {
     return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisions?.locked?.(project) &&
       !["released","obsolete"].includes(project.revision?.status) && !doc.readOnly && !doc.locked && !owner.readOnly && !owner.locked &&
       host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
-      !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked?.([owner.id]);
+      !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);
   }
   function localInputs(project, options, prior) {
     const clean = Object.create(null), local = typeof options.locals === "function" ? options.locals() : options.locals;
