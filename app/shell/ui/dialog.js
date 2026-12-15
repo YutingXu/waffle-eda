@@ -106,19 +106,19 @@ globalThis.WaffleUI = (() => {
   // The open modals of each document, in the order they opened. Only the topmost paints a backdrop: each one
   // under it is marked data-ui-covered, whose backdrop is transparent (controls.css), so stacked modals darken
   // the window once. openDialog keeps the stack, and setupDialogs' toggle listener keeps it for a modal opened
-  // with a bare showModal(). A modal keeps its place: its toggle event, a task later, does not move it up. Its
-  // close is heard on the dialog itself, which may have left the document by then: beforetoggle as it starts to
-  // close, so the modal under it dims the window in the same frame, and close where that event does not fire.
+  // with a bare showModal(). A modal keeps its place: its toggle event, a task later, does not move it up. An
+  // open modal stays modal until it closes, and its close is heard on the dialog itself, which may have left the
+  // document by then: beforetoggle as it starts to close, so the modal under it dims the window in the same
+  // frame, and close where that event does not fire.
   const modalStacks = new WeakMap();
-  const isModal = n => n.open && n.isConnected && n.matches(":modal");
-  function restack(d, closing = false) {
-    const owner = docOf(d) || doc, stack = (modalStacks.get(owner) || []).filter(n => isModal(n) && !(closing && n === d));
-    if (!closing && isModal(d) && !stack.includes(d)) {
+  function restack(d, {opened = false, closing = false} = {}) {
+    const owner = docOf(d) || doc, stack = (modalStacks.get(owner) || []).filter(n => n.open && n.isConnected && !(closing && n === d));
+    if (opened && d.open && d.isConnected && !stack.includes(d)) {
       stack.push(d);
       const closed = event => {
         if (event.type === "beforetoggle" && event.newState !== "closed") return;
         d.removeEventListener("beforetoggle", closed); d.removeEventListener("close", closed);
-        restack(d, true);
+        restack(d, {closing:true});
       };
       d.addEventListener("beforetoggle", closed); d.addEventListener("close", closed);
     }
@@ -136,7 +136,7 @@ globalThis.WaffleUI = (() => {
     }, {once:true});
     (docOf(d) || doc).body.append(d);
     d.showModal();
-    restack(d);
+    restack(d, {opened:true});
     return d;
   }
 
@@ -349,7 +349,9 @@ globalThis.WaffleUI = (() => {
         for (const n of live) n.tabIndex = n === target ? 0 : -1;
         target?.focus();
       };
-      const onToggle = event => { if (event.target.tagName === "DIALOG") restack(event.target); };
+      const onToggle = ({target, newState}) => {
+        if (target.tagName === "DIALOG" && newState === "open" && target.matches(":modal")) restack(target, {opened:true});
+      };
       d.addEventListener("focusin", onFocusIn);
       d.addEventListener("keydown", onModalKey, true);
       d.addEventListener("keydown", onTablistKey);
