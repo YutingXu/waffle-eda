@@ -26,7 +26,14 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
     assert.ok(back && nearP(back.c, arc.c, 1e-5 * arc.r) && near(back.r, arc.r, 1e-6 * arc.r) && back.ccw === arc.ccw, "the three-point arc is the same arc " + JSON.stringify([arc, back]));
     const flat = g.arcByAngle([a[0], -a[1]], [b[0], -b[1]], angle);
     assert.ok(flat.every(p => near(Math.hypot(p[0] - arc.c[0], -p[1] - arc.c[1]), arc.r, 1e-5)), "the Y-up polyline lies on it");
+    // and spans it evenly from end to end: every chord is the same length.
+    const chords = flat.slice(1).map((p, k) => Math.hypot(p[0] - flat[k][0], p[1] - flat[k][1]));
+    assert.ok(chords.every(c => near(c, chords[0], 1e-5)), "evenly spaced from its start " + angle);
   }
+  // Nearly straight input gives no arc: a radius or centre beyond 1e8 mm is a straight edge.
+  assert.equal(g.arcFrom3([0, 0], [1, 1e-9], [2, 0]), null, "three nearly collinear points");
+  assert.equal(g.chordCircle([0, 0], [1, 0], 1e-8), null, "a chord turning 1e-8 degrees");
+  assert.equal(g.arcFromChord([0, 0], [1, 0], 1e-8), null);
   assert.equal(g.arcFromChord([0, 0], [1, 0], 0), null);
   assert.equal(g.arcFromChord([0, 0], [0, 0], 90), null);
   for (const turn of [360, -360, 800]) assert.equal(g.arcFromChord([0, 0], [1, 0], turn), null, "no arc turns a full circle or more");
@@ -62,6 +69,15 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   // J1 is mirrored (MR0), so its package is drawn reflected in X.
   assert.ok(nearP(H.points[0], [0, -2]) && nearP(H.points.at(-1), [-2, 0]) && nearP(mid(H), [Math.SQRT2 - 2, Math.SQRT2 - 2]), "mirrored package arc " + JSON.stringify(mid(H)));
   assert.ok(nearP(plain.points[0], [20, -20]) && nearP(plain.points.at(-1), [30, -20]) && nearP(mid(plain), [25, -15]), "board arc " + JSON.stringify(mid(plain)));
+}
+// A curved drawn wire is sampled once, so it spends its points from the 2,000,000-point import budget
+// (sexpr.js BUDGET) once: wires worth 1.2 M points import.
+{
+  const board = wires => fixture("demo-eagle.brd").replace("<plain>", "<plain>" + wires);
+  const wire = '<wire x1="0" y1="0" x2="400" y2="0" width="0.2" layer="21" curve="350"/>';
+  const one = I.readSet([{name: "one.brd", bytes: enc.encode(board(wire))}])[0].documents[0].items.find(i => i.kind === "graphic" && i.arc).points.length;
+  const count = Math.ceil(1.2e6 / one), [r] = I.readSet([{name: "many.brd", bytes: enc.encode(board(wire.repeat(count)))}]);
+  assert.equal(r.documents[0].items.filter(i => i.kind === "graphic" && i.arc).length, count, count + " wires of " + one + " points");
 }
 
 // ------------------------------------------------------------------ XML reader

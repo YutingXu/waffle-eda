@@ -137,10 +137,13 @@ globalThis.WaffleKiCadImport = (() => {
     return {points, arc};
   }
   // A drawn arc keeps the importer's sampled points and gains the exact arc they follow (model.js pathArc).
-  const drawnArc = through => { const arc = through && G().arcFrom3(through.a, through.m, through.b); return arc ? {arc} : {}; };
+  // An arc given by its centre and angle (KiCad 5) brings the exact arc; three points are fitted.
+  const drawnArc = through => {
+    const arc = through && (through.exact || G().arcFrom3(through.a, through.m, through.b));
+    return arc ? {arc} : {};
+  };
   // A symbol arc as the symbol editor holds it (sch-curves.js arc): screen degrees, clockwise from start to end.
-  function symbolArc(a, m, b) {
-    const points = G().arc3(a, m, b), g = G().arcFrom3(a, m, b);
+  function symbolArc(points, g) {
     if (!g) return {points};
     const start = -(g.ccw ? g.end : g.start);
     return {points, arc: {x: g.c[0], y: g.c[1], r: g.r, start, end: start + Math.abs(A.arcSweep(g))}};
@@ -195,7 +198,9 @@ globalThis.WaffleKiCadImport = (() => {
       if (!angle) return null;
       const r = Math.hypot(e[0] - s[0], e[1] - s[1]), a0 = Math.atan2(e[1] - s[1], e[0] - s[0]) * 180 / Math.PI;
       const points = G().arcPoints(s, r, a0, angle);
-      return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1)}};
+      // The board's angles are on screen (Y down) and clockwise for a positive angle; the native arc's are counter-clockwise.
+      const exact = {kind: "arc", c: P(s), r, start: -a0, end: -(a0 + angle), ccw: angle < 0};
+      return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1), exact}};
     }
     if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill: fillOn(n)} : null; }
     if (kind === "curve" || kind === "bezier") { const p = pts(n); return p.length ? {points: bezier(p), closed: false} : null; }
@@ -968,13 +973,20 @@ globalThis.WaffleKiCadImport = (() => {
         const c = xy(k, "center");
         if (c) shapes.push({kind: "circle", style: "body", ...pointXY(map(c)), r: num(val(k, "radius"), 1), width, ...(fill ? {fill: true} : {}), ...tag});
       } else if (head === "arc") {
-        let through = [xy(k, "start"), xy(k, "mid"), xy(k, "end")];
-        if (!through.every(Boolean)) {
+        const through = [xy(k, "start"), xy(k, "mid"), xy(k, "end")];
+        let drawn = null;
+        if (through.every(Boolean)) {
+          const [a, m, b] = through.map(map);
+          drawn = symbolArc(G().arc3(a, m, b), G().arcFrom3(a, m, b));
+        } else {
+          // The radius form (KiCad 5): the exact centre and counter-clockwise angles, Y up.
           const rad = one(k, "radius"), c = xy(rad, "at"), r = num(val(rad, "length")), ang = one(rad, "angles");
-          if (c && r && ang) { const a0 = num(ang[1]), a1 = num(ang[2]), p = G().arcPoints(c, r, a0, ((a1 - a0) % 360 + 360) % 360 || 360); through = [p[0], p[p.length >> 1], p.at(-1)]; }
-          else through = null;
+          if (c && r && ang) {
+            const a0 = num(ang[1]), sweep = ((num(ang[2]) - a0) % 360 + 360) % 360 || 360, at = map(c);
+            drawn = symbolArc(G().arcPoints(at, r, -a0, -sweep), {kind: "arc", c: at, r, start: a0, end: a0 + sweep, ccw: true});
+          }
         }
-        if (through) shapes.push({kind: "path", style: "body", ...symbolArc(...through.map(map)), closed: false, fill, width, ...tag});
+        if (drawn) shapes.push({kind: "path", style: "body", ...drawn, closed: false, fill, width, ...tag});
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text is omitted."); continue; }
