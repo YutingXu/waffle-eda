@@ -108,6 +108,8 @@ globalThis.__testDone = (async () => {
     const p = await C.open(gone.open,{host:gone.host,workerFactory});
     try {
       assert.deepEqual(p.project.library.map(def => def.id),[other.id],"the definition that exists is loaded");
+      assert.deepEqual(p.loadedDocument("doc-1")?.items.filter(i => i.kind === "part").map(i => i.def).sort(),["layout-library",other.id],
+        "the board opens with every part: the one whose definition is missing draws as a missing definition");
       assert.equal(p.initialDiagnostic,"Board 1.wpcb: part-doc-1 uses library definition layout-library, which is missing from the project folder.");
       await assert.rejects(p.requireClosure({purpose:"compare"}),/Board 1\.wpcb: part-doc-1 uses library definition layout-library/);
     } finally { await p.close(); }
@@ -391,6 +393,17 @@ globalThis.__testDone = (async () => {
   assert.ok(await p.restoreMissing("doc-3"));
   assert.deepEqual(disk.paths.get(missing),preserved);
   assert.equal(p.conflicts.has("doc-3"),false);
+  // A library member deleted outside gets the same: it stays live, marked missing, and Restore Saved Copy
+  // writes it back, after which a cold open reads what the live window shows.
+  const library = "libraries/part.wlib", kept = disk.paths.get(library);
+  disk.paths.delete(library);
+  await p.synchronize([library]);
+  assert.equal(p.getDocumentRef("layout-library").missing,true);
+  assert.match(p.conflicts.get("layout-library")?.message ?? "",/^part is missing on disk\./);
+  assert.ok(p.project.library.some(def => def.id === "layout-library"),"the definition stays live");
+  assert.ok(await p.restoreMissing("layout-library"));
+  assert.deepEqual(disk.paths.get(library),kept);
+  assert.equal(p.getDocumentRef("layout-library").missing,undefined);
   const workspace = {activeDocument:b.id,openTabs:[b.id],split:{doc:a.id,orientation:"right",ratio:0.6}};
   await p.setView(workspace);
   await p.close();
