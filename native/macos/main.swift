@@ -2173,26 +2173,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             do {
                 if newManifest == nil { try ProjectFileType.checkSelection(url) }
                 let isFolder = Self.isFolder(url)
-                let root = isFolder ? url : url.deletingLastPathComponent()
-                let name: String
-                if let new = newManifest { name = new }
-                else if isFolder { name = try FolderTransactions.selectedManifest(in:root) }
-                else { name = url.lastPathComponent }
-                let store = try FolderTransactions(root:root,manifest:name)
-                var pending: [String:Any]?
-                if newManifest == nil {
-                    guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
-                    do { try store.recover(); try store.confirmSelection() }
-                    catch {
-                        guard (try? store.hasActive()) == true else { throw error }
-                        pending = store.status()
-                    }
-                }
+                let (store, selected) = try FolderTransactions.offer(root:isFolder ? url : url.deletingLastPathComponent(),
+                    manifest:newManifest ?? (isFolder ? nil : url.lastPathComponent), newProject:newManifest != nil)
+                let name = store.manifest
                 guard self.folders.count < 8 else { throw FolderFailure("Close a project before choosing another folder.") }
                 let grant = store.grant
                 self.folders[grant] = store
-                var selected = store.selection
-                if let status = pending { selected["status"] = status }
                 self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
                     guard let self = self, let current = self.folders[grant] else { return }
                     let paths = current.externalChanges(paths)

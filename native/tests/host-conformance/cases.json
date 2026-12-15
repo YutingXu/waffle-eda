@@ -1,0 +1,567 @@
+[
+ {
+  "id": "create-names-manifest-after-folder",
+  "message": "chooseProjectFolder {mode:\"create\"}",
+  "why": "docs/format-2.md, first Save: a folder such as `Sensor Board/` with `Sensor Board.waffle` inside. The page's name only suggests the folder (closed beta 0.8.5 report B1).",
+  "before": {
+   "Projects/": ""
+  },
+  "steps": [
+   {
+    "command": "create",
+    "selection": "Projects/USB Bridge",
+    "manifest": "Untitled.waffle",
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "USB Bridge.waffle",
+      "name": "USB Bridge"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Projects/USB Bridge": []
+  }
+ },
+ {
+  "id": "create-refuses-occupied-folder",
+  "message": "chooseProjectFolder {mode:\"create\"}",
+  "why": "docs/format-2.md: when a file or folder occupies the confirmed name, fail without replacing it.",
+  "before": {
+   "Projects/Sensor/notes.txt": "keep\n"
+  },
+  "steps": [
+   {
+    "command": "create",
+    "selection": "Projects/Sensor",
+    "manifest": "Sensor.waffle",
+    "expect": {
+     "ok": false
+    }
+   }
+  ],
+  "after": {
+   "Projects/Sensor": [
+    "notes.txt"
+   ],
+   "Projects/Sensor/notes.txt": "keep\n"
+  },
+  "not": {
+   "double": "the in-memory double never sees the chosen folder"
+  }
+ },
+ {
+  "id": "open-reports-interrupted-save-conflict",
+  "message": "chooseProjectFolder {mode:\"open\"}",
+  "why": "folder-transaction/README.md: a provisional selection carrying an unresolved status allows conflict review; the page opens review only from selection.status (folder-project-ui.js open).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "acknowledged"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "write",
+    "files": {
+     "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+    }
+   },
+   {
+    "command": "open",
+    "selection": "Sensor",
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "name": "Sensor",
+      "status": {
+       "state": "conflict"
+      }
+     }
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+  }
+ },
+ {
+  "id": "commit-saves-portable-member",
+  "message": "folderCommit",
+  "why": "A plain member and its manifest row save on every host.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  }
+ },
+ {
+  "id": "commit-saves-nfc-member",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: manifest paths are NFC UTF-8.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Résumé.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Résumé.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Résumé.wsch\"}\n",
+   "Sensor/Résumé.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-nfd-member",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: manifest paths are NFC UTF-8; a decomposed spelling is another file on some volumes.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Résumé.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Résumé.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/Résumé.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-device-name",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject device names.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "CON.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"CON.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/CON.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-device-name-before-space",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject device names. Windows opens the console for `con .wsch` (trailing spaces before the extension are dropped).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "con .wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"con .wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/con .wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-c1-control",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject control characters (Unicode Cc, which includes U+0080 to U+009F).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "a.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"a.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/a.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-stream-name",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject alternate-stream names.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "a:b.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"a:b.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/a:b.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-trailing-dot",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject trailing dots and spaces.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Sheets./Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Sheets./Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/Sheets./Power.wsch": null
+  }
+ },
+ {
+  "id": "commit-saves-64-components",
+  "message": "folderCommit",
+  "why": "folder-transaction/README.md: paths allow 64 components.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch\"}\n",
+   "Sensor/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  }
+ },
+ {
+  "id": "commit-refuses-65-components",
+  "message": "folderCommit",
+  "why": "folder-transaction/README.md: paths allow 64 components.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/Power.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-4097-utf8-bytes",
+  "message": "folderCommit",
+  "why": "folder-transaction/README.md: paths allow 4,096 UTF-8 bytes (this one is 4,107 bytes and 1,387 UTF-16 units).",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/Power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一/Power.wsch": null
+  }
+ },
+ {
+  "id": "commit-refuses-case-duplicate",
+  "message": "folderCommit",
+  "why": "docs/format-2.md, Paths and external changes: reject case-folded duplicates.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": false
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  }
+ }
+]

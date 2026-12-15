@@ -1152,6 +1152,23 @@ final class FolderTransactions {
         result["draftScope"] = draftScope
         return result
     }
+    /// The store and the page's selection for a chosen folder: a new project's manifest, or the selected
+    /// manifest after recovery. A recovery that cannot settle leaves `status` in the selection for review.
+    static func offer(root: URL, manifest: String?, newProject: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root))
+        var pending: [String:Any]?
+        if !newProject {
+            guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
+            do { try store.recover(); try store.confirmSelection() }
+            catch {
+                guard (try? store.hasActive()) == true else { throw error }
+                pending = store.status()
+            }
+        }
+        var selected = store.selection
+        if let status = pending { selected["status"] = status }
+        return (store, selected)
+    }
 
     static func manifestIdentity(_ url: URL) throws -> String? {
         guard url.pathExtension.lowercased() == "waffle" else { return nil }

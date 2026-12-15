@@ -2099,14 +2099,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         except (OSError, ValueError, AttributeError):
             # Read and save remain available when the kernel cannot supply watch notifications.
             GLib.idle_add(folder_event, grant, record, (), True)
-        selection = {"grant": grant, "manifest": root.manifest, "name": root.directory.name, "draftScope": root.draft_scope}
-        try:
-            status = root.status()
-            if status["state"] != "settled":
-                selection["status"] = status
-        except (OSError, ValueError) as error:
-            selection["status"] = {"state": "recoveryPending", "paths": [], "error": str(error)}
-        return selection
+        return root.selection(grant)
 
     def folder_service(grant):
         record = folders.get(grant) if isinstance(grant, str) else None

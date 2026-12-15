@@ -1,0 +1,32 @@
+{
+ "interface": {
+  "windows handles printPDF, which bridge.js never sends it": "WebView2 prints the mounted pages (window.print); the reply is dead code"
+ },
+ "cases": {
+  "create-names-manifest-after-folder": {
+   "windows": "FolderHost.cs ChooseFolder names the manifest after the page's suggestion (closed beta 0.8.5 B1)",
+   "double": "editor-folders.cjs names the manifest after the page's suggestion and ignores mode"
+  },
+  "open-reports-interrupted-save-conflict": {
+   "windows": "FolderProject.Info never carries status, so the page cannot offer conflict review",
+   "linux": "the selection reports recoveryPending: recovery runs at the first read, not at selection"
+  },
+  "commit-refuses-device-name-before-space": {
+   "macos": "portableParts does not trim the stem before the device check; owner review",
+   "linux": "relative() does not trim the stem before the device check; owner review",
+   "double": "WaffleProjectArchive.portable does not trim the stem before the device check; owner review"
+  },
+  "commit-refuses-c1-control": {
+   "macos": "portableParts refuses U+0000 to U+001F and U+007F only; owner review",
+   "linux": "relative() refuses U+0000 to U+001F and U+007F only; owner review"
+  },
+  "commit-refuses-65-components": {
+   "windows": "FolderFormat.PathName has no component limit",
+   "double": "WaffleProjectArchive.portable has no component limit"
+  },
+  "commit-refuses-4097-utf8-bytes": {
+   "windows": "FolderFormat.PathName counts UTF-16 units, not UTF-8 bytes",
+   "double": "WaffleProjectArchive.portable has no path length limit"
+  }
+ }
+}

@@ -12,7 +12,7 @@ import time
 
 module = os.environ.get("WAFFLE_NATIVE_MODULE") or str(Path(__file__).resolve().parents[2] / "linux")
 sys.path.insert(0, module)
-from folder_project import RootFolder  # noqa: E402
+from folder_project import RootFolder, create_selected  # noqa: E402
 
 
 def checkpoint(name):
@@ -47,6 +47,12 @@ def main():
     request = json.load(sys.stdin)
     root = None
     try:
+        # The selection chooseProjectFolder replies with (waffle.py): the root is the path the user chose and
+        # the page's suggested name only fills the save dialog.
+        if command in ("create", "open"):
+            root = create_selected(directory) if command == "create" else RootFolder.selected(directory)
+            reply(root.selection("test-grant"))
+            return 0
         root = RootFolder(Path(directory).resolve(), manifest, create=not (Path(directory) / manifest).exists(),
                           checkpoint=checkpoint)
         if command == "commit":
