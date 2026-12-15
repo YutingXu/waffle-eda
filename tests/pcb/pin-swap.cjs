@@ -294,16 +294,20 @@ test("optimiser: a routed pad is found by the copper touching it, not by floodin
   assert.ok(calls <= 8 * 64 + 2 * 300 * 2 + 300, calls + " Math.hypot calls");
 });
 
-test("optimiser: a pad number used twice is the first pad with that number", () => {
-  // Pad 1 has a second copy 5 mm away: copper on the first pad routes pin 1, copper only on the second does not.
-  const {board, defs} = octal(7);
-  defs.get("io").footprint.pads.push({number: "1", x: 0, y: 5, w: .6, h: .6, layer: "Top", shape: "rect"});
-  const swapsPin1 = y => {
-    const b = {...board, items: [...board.items, {id: "t", kind: "track", net: "N0", layer: "Top", width: .2, points: [[0, y], [0, y + (y ? 3 : -3)]]}]};
-    return PS.optimise(b, defs)[0].pairs.flat().includes("1");
-  };
-  assert.equal(swapsPin1(0), false, "copper on the first pad 1 keeps its net");
-  assert.equal(swapsPin1(5), true, "copper on the second pad 1 alone does not");
+test("a pad number used twice: copper on either pad is the pin's", () => {
+  // Pad 1 has a second copy 5 mm away; both carry pin 1's net. A swap once renetted only the first pad's copper,
+  // leaving the track on the second pad shorted to the pin's new net.
+  for (const y of [0, 5]) {
+    const {board, defs} = octal(7);
+    defs.get("io").footprint.pads.push({number: "1", x: 0, y: 5, w: .6, h: .6, layer: "Top", shape: "rect"});
+    board.items.push({id: "t", kind: "track", net: "N0", layer: "Top", width: .2, points: [[0, y], [0, y + (y ? 3 : -3)]]});
+    assert.equal(PS.optimise(board, defs)[0].pairs.flat().includes("1"), false, "copper on pad 1 at y " + y + " keeps the pin's net");
+    const shorts = () => WaffleConnectivity.inspect(board, defs).shorts.length;
+    assert.equal(shorts(), 0);
+    assert.deepEqual(PS.applyBoard(board, defs, PS.planPin(board, defs, "J1", "1", "2")), {unrouted: 0, renetted: 1});
+    assert.equal(board.items.find(i => i.id === "t").net, "N1", "the dead-end track follows pin 1 to its new net");
+    assert.equal(shorts(), 0, "no short after the swap (y " + y + ")");
+  }
 });
 
 test("the swap tool's overlay places pads and terminals once per board revision", () => {
