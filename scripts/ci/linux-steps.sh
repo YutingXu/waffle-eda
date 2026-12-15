@@ -111,12 +111,15 @@ case $step in
     run "gen-extension-api --check" python3 scripts/gen-extension-api.py --check
     run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
     run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
+    run "host message interface" python3 -B native/tests/host-conformance/interface.py
+    run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet
     run "typecheck (tsc --noEmit, types/baseline.json)" sh scripts/typecheck.sh ;;
   native)
     run "python syntax" python3 -m compileall -q -x '/(target|node_modules)/' native mcp scripts tests
     run "waffle.py imports" python3 -c "import importlib.util as u; s=u.spec_from_file_location('waffle','native/linux/waffle.py'); m=u.module_from_spec(s); s.loader.exec_module(m); assert callable(m.main)"
     run "waffle.py --version" python3 native/linux/waffle.py --version
     run "standalone native member recovery" python3 native/tests/folder-transaction/linux-standalone.py
+    run "host conformance: Linux backend and browser double" python3 -B native/tests/host-conformance/run.py --only linux,double --require linux,double
     for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
