@@ -18,6 +18,29 @@ const html = read("index.html");
 const eager = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
 const eagerCss = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
 
+// index.html registers more modules in its inline scripts. Each of those WaffleLazy.register(...) calls
+// is read out of the page (to its closing parenthesis) and made here, so the registry is the editor's.
+const CALL = "WaffleLazy.register(";
+let inline = 0;
+for (const [, body] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  for (let at = body.indexOf(CALL); at >= 0; at = body.indexOf(CALL, at + CALL.length)) {
+    let depth = 0, quote = null, end = at + CALL.length - 1;
+    for (; end < body.length; end++) {
+      const c = body[end];
+      if (quote) { if (c === "\\") end++; else if (c === quote) quote = null; }
+      else if (c === '"' || c === "'") quote = c;
+      else if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c) && --depth === 0) break;
+    }
+    Function("WaffleLazy", body.slice(at, end + 1))(L);
+    inline++;
+  }
+}
+assert.ok(inline >= 16, "index.html's inline registrations are read (" + inline + ")");
+// Every dependency names a registered module or an alias of one. need() would reject the
+// dependent module in the editor ("... is not available in this build") and files() throws.
+for (const name of L.modules()) assert.doesNotThrow(() => L.files(name), name + " depends only on registered modules");
+
 const landContours = "kernel/geometry/land-contours.js";
 const curveKernel = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(landContours), "physical land contours are absent from cold canvas startup");

@@ -1168,6 +1168,41 @@ globalThis.WaffleRouter = (() => {
     if (W.cutouts) for (const ring of W.cutouts) if (inRingAt(x, y, ring)) return false;
     return !W.outline || inRingAt(x, y, W.outline);
   }
+  // The grid points (x0 + i * pitch, y0 + j * pitch) that inRingAt counts inside `ring`, as runs: run(j, i0, i1).
+  // Scan-line polygon fill (Foley, van Dam, Feiner, Hughes, Computer Graphics: Principles and Practice, 2nd ed.,
+  // section 3.6): rows x edges + cells instead of cells x edges. Same crossings and comparisons as inRingAt.
+  function ringRuns(ring, x0, y0, pitch, nx, ny, run) {
+    const xs = [];
+    for (let j = 0; j < ny; j++) {
+      const y = y0 + j * pitch;
+      xs.length = 0;
+      for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+        const a = ring[i], b = ring[k];
+        if ((a[1] > y) !== (b[1] > y)) xs.push((b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]);
+      }
+      xs.sort((u, v) => u - v);
+      // A point is inside when an odd number of crossings lie strictly right of it: xs[m] <= x < xs[m + 1].
+      for (let m = 0; m + 1 < xs.length; m += 2) {
+        let i0 = Math.min(nx, Math.max(0, Math.ceil((xs[m] - x0) / pitch))), i1 = Math.min(nx - 1, Math.max(-1, Math.ceil((xs[m + 1] - x0) / pitch) - 1));
+        while (i0 > 0 && x0 + (i0 - 1) * pitch >= xs[m]) i0--;
+        while (i0 < nx && x0 + i0 * pitch < xs[m]) i0++;
+        while (i1 >= 0 && x0 + i1 * pitch >= xs[m + 1]) i1--;
+        while (i1 + 1 < nx && x0 + (i1 + 1) * pitch < xs[m + 1]) i1++;
+        if (i0 <= i1) run(j, i0, i1);
+      }
+    }
+  }
+  // Grid points where insideArea is false (off the board, or out of the corridor): 1, else 0; null when nothing bounds the area.
+  function offArea(W, corridor, x0, y0, pitch, nx, ny) {
+    if (!W.outline && !W.cutouts && !corridor) return null;
+    const count = new Uint8Array(nx * ny), need = (W.outline ? 1 : 0) + (corridor ? 1 : 0);
+    const fill = (ring, cutout) => ringRuns(ring, x0, y0, pitch, nx, ny, (j, i0, i1) => { for (let k = j * nx + i0, e = j * nx + i1; k <= e; k++) count[k] = cutout ? 255 : count[k] + 1; });
+    if (W.outline) fill(W.outline, false);
+    if (corridor) fill(corridor, false);
+    for (const ring of W.cutouts || []) fill(ring, true);
+    for (let k = 0; k < count.length; k++) count[k] = count[k] === need ? 0 : 1;
+    return count;
+  }
   // Route corridor (begin/route o.corridor): a closed polygon the route's centreline stays inside (its copper
   // may overhang the edge by half its width, as a room drawn snugly round pads needs). Its edges are walls of
   // the routed layer in the scene: zero-width KEEPOUT capsules owned by WALL, which required() gives a
@@ -1532,29 +1567,31 @@ globalThis.WaffleRouter = (() => {
     for (let k = 0; k < half; k++) if (P.h[k] < -Q.h[k + half] || Q.h[k] < -P.h[k + half]) return false;
     return true;
   }
+  // Policy 0 turns the shorter way round each hull, 1 always +1, 2 always -1. The result carries
+  // `turns` (bit 1: turned +1, bit 2: turned -1); see `repeatsWalk`.
   function walk(prov, path, policy, maxIter) {
-    let pts = simplify(path), blocked = -1, prevH = null, prevDir = 0, from = 0;
+    let pts = simplify(path), blocked = -1, prevH = null, prevDir = 0, from = 0, turns = 0;
     for (let iter = 0; iter < maxIter; iter++) {
-      if (now() > prov.deadline()) return {path:pts, ok:false, timeout:true};
+      if (now() > prov.deadline()) return {path:pts, ok:false, timeout:true, turns};
       // Segments before the last hit that the detour left untouched are still clear.
       const f = prov.first(pts, from);
-      if (f < 0) return {path:pts, ok:true};
+      if (f < 0) return {path:pts, ok:true, turns};
       const H = prov.hull(f);
-      if (hullInside(H, pts[0])) { if (prov.onStart(f)) continue; return {path:pts, ok:false, blocked:f}; }
+      if (hullInside(H, pts[0])) { if (prov.onStart(f)) continue; return {path:pts, ok:false, blocked:f, turns}; }
       const end = pts[pts.length - 1];
       if (hullInside(H, end)) {
         if (prov.onEnd(f, end)) continue;
         const X = crossings(pts, H);
-        return {path:X ? cutAt(pts, X) : pts, ok:false, blocked:f, endInside:true};
+        return {path:X ? cutAt(pts, X) : pts, ok:false, blocked:f, endInside:true, turns};
       }
       const X = crossings(pts, H);
-      if (!X) { if (prov.onEnd(f, end)) continue; return {path:pts, ok:false, blocked:f}; }
+      if (!X) { if (prov.onEnd(f, end)) continue; return {path:pts, ok:false, blocked:f, turns}; }
       const a = boundary(H, X, 1), b = boundary(H, X, -1);
       // Within a cluster of overlapping hulls keep turning the same way, so the
       // walk follows the cluster's outline instead of oscillating between members.
       let dir = policy === 1 ? 1 : policy === 2 ? -1 : prevDir && hullsOverlap(prevH, H) ? prevDir : pathLength(a) <= pathLength(b) ? 1 : -1;
       const choice = dir > 0 ? a : b;
-      prevH = H; prevDir = dir;
+      prevH = H; prevDir = dir; turns |= dir > 0 ? 1 : 2;
       const old = pts, hitSeg = prov.seg;
       pts = simplify([...pts.slice(0, X.first.seg + 1), ...choice, ...pts.slice(X.last.seg + 1)]);
       let k = 0, m = 0; while (k < pts.length && k < old.length && pts[k] === old[k]) k++;
@@ -1564,8 +1601,11 @@ globalThis.WaffleRouter = (() => {
       from = Math.max(0, Math.min(hitSeg, k2 - 2));
       blocked = f;
     }
-    return {path:pts, ok:false, blocked};
+    return {path:pts, ok:false, blocked, turns};
   }
+  // A walk is a function of its start path, the exemptions and its turn at each hull, so a
+  // fixed-turn policy repeats an earlier walk from the same state that never turned against it.
+  const repeatsWalk = (earlier, policy) => earlier.policy === policy || policy > 0 && !(earlier.turns & (policy === 1 ? 2 : 1));
   // Shortcut pairs of vertices with corner-style connectors while the result stays clear.
   function optimize(ctx, pts, base, budget = 80, bend = false, slide = Infinity) {
     return shortcut(pts, base, budget, ctx.deadline, v => pathClear(ctx, v), slide, bend);
@@ -1653,20 +1693,25 @@ globalThis.WaffleRouter = (() => {
     if (opt.tryAlt && !opt.lockBend && base !== "any" && !opt._clamped) tries.push([0, false, !bend]);
     tries.push([1, false, bend], [2, false, bend], [0, true, bend], [1, true, bend], [2, true, bend]);
     const optBudget = Math.min(opt.budget || 80, 32);
-    const seen = opt.side ? new Set() : null;
+    const seen = opt.side ? new Set() : null, walked = [];
     for (const [policy, reverse, bnd] of tries) {
       if (best && now() > ctx.deadline) break;
       if (best && best.ok && now() - t0 > spare) break;
+      const start = reverse ? (opt.path ? opt.path.slice().reverse() : connector(b, a, base, !bnd)) : bnd === bend ? initial : connector(a, b, base, bnd);
+      // Exemptions only grow, so equal sizes mean equal sets; a reversed start begins at the other end.
+      const state = ctx.exempt.size + "," + ctx.endExempt.size + ":" + start.join(";");
+      if (walked.some(w => w.state === state && repeatsWalk(w, policy))) continue;
       let r;
       if (reverse) {
         const saved = new Set(ctx.exempt), savedEnd = new Set(ctx.endExempt);
         // Swap the roles of the start and end exemptions for the reversed walk.
         ctx.exempt = savedEnd; ctx.endExempt = saved;
-        r = walk(prov, opt.path ? opt.path.slice().reverse() : connector(b, a, base, !bnd), policy, iters);
+        r = walk(prov, start, policy, iters);
         for (const f of ctx.exempt) savedEnd.add(f); for (const f of ctx.endExempt) saved.add(f);
         ctx.exempt = saved; ctx.endExempt = savedEnd;
         if (r.ok) r.path = r.path.slice().reverse();
-      } else r = walk(prov, bnd === bend ? initial : connector(a, b, base, bnd), policy, iters);
+      } else r = walk(prov, start, policy, iters);
+      walked.push({state, policy, turns:r.turns});
       if (r.ok && opt.side) {
         const key = r.path.map(q => q[0].toFixed(4) + "," + q[1].toFixed(4)).join(";");
         if (seen.has(key)) continue;
@@ -1769,9 +1814,12 @@ globalThis.WaffleRouter = (() => {
     const src = pts0.map(q => [q[0], q[1]]);
     let best = null, bestLen = Infinity, timeout = false;
     // The shorter-boundary walk is usually right; both fixed senses only when it is not.
+    const walked = [];
     for (const policy of [0, 1, 2]) {
       if (policy === 1 && best) break;
+      if (walked.some(w => repeatsWalk(w, policy))) continue;
       const r = walk(prov, src, policy, 64);
+      walked.push({policy, turns:r.turns});
       if (r.timeout) { timeout = true; break; }
       if (!r.ok) continue;
       const path = simplify(r.path);
@@ -3418,7 +3466,8 @@ globalThis.WaffleRouter = (() => {
       }
     }
     for (let l = 0; l < L; l++) raster(ctxs[l], layerIndex(layers[l]), 0, blocked, l * N);
-    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!insideOutline(W, x0 + x * pitch, y0 + y * pitch) || !inCorridor(o.corridor, x0 + x * pitch, y0 + y * pitch)) for (let l = 0; l < L; l++) blocked[l * N + y * nx + x] = 1;
+    const off = offArea(W, o.corridor, x0, y0, pitch, nx, ny);
+    if (off) for (let k = 0; k < N; k++) if (off[k]) for (let l = 0; l < L; l++) blocked[l * N + k] = 1;
     let viaGrid = null;
     const hints = hdiRuleHints(rules, net, W.defs, o);
     const legalTransition = Array.from({length:L}, () => new Uint8Array(L));
@@ -4517,7 +4566,7 @@ globalThis.WaffleRouter = (() => {
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
     hdiRuleHints, staggerDirs, offsetPoint, placeSpan, partInterval, viaTooClose, previewVias, spansClear, holeGapFor, spanDia, spanDrill,
-    boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
+    boundaries, insideOutline, offArea, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
   return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, planHint, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, routingLayers, dragSession, slideSession, slideRefusal, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, slideStatusNames:SLIDE_STATUS, core});
 })();
