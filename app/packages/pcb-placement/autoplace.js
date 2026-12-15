@@ -170,20 +170,11 @@ globalThis.WaffleAutoplace = (() => {
       return byLink.get(l) || byLink.get(l.split("@")[0]) || byRef.get(String(item.ref || "").toUpperCase()) || "";
     };
   }
-  function keepoutRects(doc) {
-    const out = [], D = Draw();
-    for (const i of doc.items) {
-      if (!D.isKeepout(i)) continue;
-      let b = null;
-      if (Array.isArray(i.points) && i.points.length) b = bbox(i.points);
-      else if (Array.isArray(i.a) && Array.isArray(i.b)) b = bbox([i.a, i.b]);
-      else if (Number.isFinite(i.x) && Number.isFinite(i.y)) { const r = (+i.r || +i.radius || 0); b = [i.x - r, i.y - r, i.x + r, i.y + r]; }
-      if (!b) continue;
-      const w = (+i.width || 0) / 2;
-      // Which parts it holds off is the part's question (blocks, in legal): the kinds its footprint holds on
-      // the keep-out's layers, as the DRC checks them.
-      out.push({c: [b[0] - w, b[1] - w, b[2] + w, b[3] + w], m: null, mask: 3, keepout: true, ko: i, layers: D.keepoutLayers(i)});
-    }
+  // What stays put and holds footprints off: the board's own keep-outs (WafflePCBDraw.boardKeepouts, the DRC's
+  // reader; a footprint's keep-outs move with its part, keepsOf) and free pads and vias. Which parts a keep-out
+  // holds off is the part's question (blocks, in legal): the kinds its footprint holds on the keep-out's layers.
+  function keepoutRects(doc, defs) {
+    const out = Draw().boardKeepouts(doc, defs, []).map(x => ({c: x.box, m: null, mask: 3, keepout: true, ko: x.k, layers: x.layers}));
     // Free pads and vias (mounting holes, test pads, stitching) block footprints too, with a clearance.
     for (const i of doc.items) {
       if ((i.kind !== "pad" && i.kind !== "via") || !Number.isFinite(i.x) || !Number.isFinite(i.y)) continue;
@@ -249,7 +240,7 @@ globalThis.WaffleAutoplace = (() => {
       return true;
     };
     const M = {doc, defs, project, outline, box, rectBoard: isRect(outline, box) && !cutouts.length, cutouts, margin, grid, rule, measure, inBoard, region,
-      rotate: c.rotate !== false, parts: [], nets: [], notes: [], keepouts: keepoutRects(doc).concat((c.keepouts || []).map(b => ({c: b.slice(), m: null, mask: 3, keepout: true})))};
+      rotate: c.rotate !== false, parts: [], nets: [], notes: [], keepouts: keepoutRects(doc, defs).concat((c.keepouts || []).map(b => ({c: b.slice(), m: null, mask: 3, keepout: true})))};
     // Gap cache for package type pairs.
     const gaps = new Map();
     M.gap = (a, b) => { const k = a + "|" + b; let g = gaps.get(k); if (g == null) { g = rule && D ? D.gapFor(rule, a, b) : 0; gaps.set(k, g); } return g; };
@@ -271,7 +262,7 @@ globalThis.WaffleAutoplace = (() => {
       const side = item.layer === "Bottom" ? 2 : 1;
       const r = {i: M.parts.length, id: item.id, ref: item.ref || item.id, item, def, court, meas, type, tht, side, mask: tht ? 3 : side,
         x: +item.x || 0, y: +item.y || 0, a: norm(+item.angle || 0), x0: +item.x || 0, y0: +item.y || 0, a0: norm(+item.angle || 0), pads: [], movable: false, kind: "other",
-        sheet: sheetOf(item), room: null, roomBox: null, edge: "", decap: null, groups: []};
+        sheet: sheetOf(item), room: null, roomBox: null, edge: "", decap: null, groups: [], keeps: keepsOf(item, defs, doc), keepRects: []};
       for (const p of fp.pads || []) {
         if (p.thermalVia) continue;
         const net = item.pinNets?.[p.number] || "";
@@ -408,12 +399,17 @@ globalThis.WaffleAutoplace = (() => {
     if (lim && (c[0] < lim[0] - EPS || c[1] < lim[1] - EPS || c[2] > lim[2] + EPS || c[3] > lim[3] + EPS)) return false;
     if (!M.inBoard(c)) return false;
     const reach = spacing + M.maxGap + EPS;
-    return !S.hash.each(c, reach, q => {
+    if (S.hash.each(c, reach, q => {
       if (q.r === r || !(q.mask & o.mask)) return false;
       if (q.keepout) return sep(c, q.c) < EPS && blocks(M, r, q);
       if (sep(c, q.c) < spacing - EPS) return true;
       const g = M.gap(o.type, q.type);
       return g > 0 && sep(o.m, q.m) < g - EPS;
+    })) return false;
+    // Its own keep-outs hold off the footprints already placed under them.
+    return !r.keeps.some(k => {
+      const kc = worldBox(r, k.c, x, y, a);
+      return S.hash.each(kc, EPS, q => !q.keepout && q.r !== r && sep(kc, q.c) < EPS && blocks(M, q.r, k));
     });
   }
   // A keep-out holds a part off when it restricts a kind the part's footprint holds on the keep-out's layers
@@ -426,8 +422,16 @@ globalThis.WaffleAutoplace = (() => {
     for (const k of kinds.get(key)) if (A().keepoutBlocks(q.ko, k)) return true;
     return false;
   }
-  function place(S, r, x, y, a) { setPose(r, x, y, a); r.rect = rectOf(S.M, r, x, y, a); S.hash.insert(r.rect); r.placed = true; }
-  function lift(S, r) { if (r.rect) S.hash.remove(r.rect); r.rect = null; r.placed = false; }
+  function place(S, r, x, y, a) {
+    setPose(r, x, y, a); r.rect = rectOf(S.M, r, x, y, a); S.hash.insert(r.rect);
+    if (r.keeps.length) for (const q of r.keepRects = r.keeps.map(k => keepAt(r, k, x, y, a))) S.hash.insert(q);
+    r.placed = true;
+  }
+  function lift(S, r) { if (r.rect) S.hash.remove(r.rect); for (const q of r.keepRects) S.hash.remove(q); r.rect = null; r.keepRects = []; r.placed = false; }
+  // The keep-outs drawn in a part's footprint (WafflePCBDraw.footprintKeepouts, the DRC's reader), in the part's own
+  // frame: they move, turn and change side with it (a bottom part reads its mirrored footprint).
+  const keepsOf = (item, defs, doc) => Draw().footprintKeepouts({...item, x: 0, y: 0, angle: 0}, defs, doc).map(x => ({c: x.box, ko: x.k, layers: x.layers}));
+  const keepAt = (r, k, x, y, a) => ({c: worldBox(r, k.c, x, y, a), m: null, mask: 3, keepout: true, ko: k.ko, layers: k.layers, r, type: "keepout"});
 
   // Ring search around (tx, ty): returns the legal pose with the lowest cost.
   function search(S, r, tx, ty, angles, cost, o = {}) {
@@ -522,7 +526,7 @@ globalThis.WaffleAutoplace = (() => {
     const spacing = Number.isFinite(c.spacing) ? c.spacing : st.spacing;
     const random = rng(seed * 7919 + ORDER.indexOf(strategy) + 1);
     // Fresh state for this alternative.
-    for (const r of M.parts) { setPose(r, r.forced ? r.x : r.x0, r.forced ? r.y : r.y0, r.forced ? r.a : r.a0); r.rect = null; r.placed = false; r.failed = false; }
+    for (const r of M.parts) { setPose(r, r.forced ? r.x : r.x0, r.forced ? r.y : r.y0, r.forced ? r.a : r.a0); r.rect = null; r.keepRects = []; r.placed = false; r.failed = false; }
     const B = M.region ? [Math.max(M.box[0], M.region[0]), Math.max(M.box[1], M.region[1]), Math.min(M.box[2], M.region[2]), Math.min(M.box[3], M.region[3])] : M.box;
     const S = {M, spacing, hash: bucketGrid(M.box, Math.max(2, Math.min(10, (B[2] - B[0]) / 20))), useRooms: true};
     const mov = M.parts.filter(r => r.movable), fixed = M.parts.filter(r => !r.movable);
