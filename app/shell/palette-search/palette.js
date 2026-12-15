@@ -1659,9 +1659,17 @@ globalThis.WafflePalette = (() => {
         warmIndexes.delete(victim);
       }
     };
+    // An edit, or the same project shown again (a workspace window's refresh after each edit, on the change after its
+    // replace), refreshes an open palette's results.
+    let followShown = false;
+    const refreshOpen = () => {
+      requestIndex();
+      if (query?.answer) quickAnswer();
+      if (query?.designQuery && !query.hydrating) update();
+    };
     const resetIndex = detail => {
       commandCache = null; legacyDirty = true; stopIndex();
-      if (dialog?.open) close(false);
+      if (dialog?.open) { if (detail?.sameProject) followShown = true; else close(false); }
       const nextProject = h.project?.() || null;
       if (detail && !detail.sameProject) {
         const k = projectKey(nextProject);
@@ -1684,12 +1692,11 @@ globalThis.WafflePalette = (() => {
     warmCountFn = () => { pruneWarm(); return warmIndexes.size; };
     host.on("document", () => resetIndex());
     host.on("replace", detail => resetIndex(detail || {switched: true}));
+    host.on("change", () => { if (!followShown) return; followShown = false; if (dialog?.open) refreshOpen(); });
     // (A project shown edits nothing: its warm index came back with its "replace".)
     host.onEdit(detail => {
       if (detail?.source === "pours") return;
-      indexChanges++; legacyDirty = true; stopIndex(); requestIndex();
-      if (query?.answer) quickAnswer();
-      if (query?.designQuery && !query.hydrating) update();
+      indexChanges++; legacyDirty = true; stopIndex(); refreshOpen();
     });
     globalThis.WafflePrefs?.on("butter.query", () => { if (dialog?.open && query?.designQuery) update(); });
     globalThis.WafflePower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
