@@ -144,7 +144,6 @@ async function channelCards(page) {
     C.applyPlan(p, d, plan, {defs});
     window.__main = JSON.parse(JSON.stringify(p));
     await window.__refresh();
-    const g = H.doc().channelGroups[0];
   });
   const card = page.locator(".sch-channels-card");
   const armCard = async page => {
