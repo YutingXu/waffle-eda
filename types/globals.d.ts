@@ -344,6 +344,12 @@ interface WaffleModelAPI {
   netTagName(item: unknown): string;
   /** The net one object is on; on a sheet nets() gives the connectivity a wire, net tag or junction is read from. */
   itemNet(doc: {kind?: string; items?: Item[]} | null | undefined, item: Item | null | undefined, nets?: () => Partial<SheetConnectivity> | null | undefined): string;
+  /** A board's stored scope: the IDs of the sheets Update PCB was run for, or "*" when none is stored. */
+  boardScope(project: Project, board: WaffleDocument | DocumentBase | null | undefined): "*" | string[];
+  /** The IDs of the schematic sheets a board implements (its stored scope, or every sheet no other board's scope claims). */
+  boardSheets(project: Project, board: WaffleDocument | DocumentBase | null | undefined): Set<string>;
+  /** The same for a scope the board would have: "*" or sheet IDs. */
+  scopeSheets(project: Project, scope: "*" | readonly string[], board?: WaffleDocument | DocumentBase | null): Set<string>;
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
