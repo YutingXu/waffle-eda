@@ -31,7 +31,6 @@ globalThis.WaffleQueryBuilder = (() => {
   const RESERVED = /^(and|or|not|where|in|on|near|like|true|false|case|inside|touches|within|from|to|net|class|layer|component|pair|signal|tag|xsignal|room|polygon)$/i;
   const NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
   const SCALAR_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([A-Za-zΩµμ°%/]+)?$/i;
-  const SCH_NET_KINDS = new Set(["netlabel", "power", "port", "offsheet"]);
   const safe = (fn, def) => { try { return fn(); } catch { return def; } };
 
   function fieldsForKind(kind, project) {
@@ -61,7 +60,7 @@ globalThis.WaffleQueryBuilder = (() => {
     for (const d of new Set([board, doc].filter(Boolean))) {
       for (const i of d.items || []) {
         if (i.net) nets.push(i.net);
-        if (SCH_NET_KINDS.has(i.kind) && (i.text || i.name)) nets.push(i.text || i.name);
+        if (G.Waffle.netTagName(i)) nets.push(G.Waffle.netTagName(i));
         if (i.layer) layers.add(i.layer);
         if (i.kind === "part") {
           if (i.ref) components.push(i.ref);

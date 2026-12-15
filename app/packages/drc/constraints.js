@@ -194,7 +194,7 @@ globalThis.WaffleConstraints = (() => {
         const masked = SO?.maskedIds?.(s, defs);
         for (const [k, net] of g.byPin || []) { entry(net).pins++; addItem(net, s.id, k.slice(0, k.indexOf("/"))); }
         for (const [wid, net] of g.byWire || []) addItem(net, s.id, wid);
-        for (const i of s.items || []) if (!masked?.has(i.id) && (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && i.text && !SO?.isBus?.(i.text)) addItem(i.text, s.id, i.id);
+        for (const i of s.items || []) if (!masked?.has(i.id) && A.isNetTag(i)) {const net = A.itemNet(s, i, () => g); if (net) addItem(net, s.id, i.id);}
       }
     }
     return {nets, all};

@@ -89,7 +89,7 @@ globalThis.WaffleInsightsIntent = (() => {
     "insights.suggest.fix.bus": "Declare bus {name}"
   });
   const ELECTRICAL = ["part", "wire", "netlabel", "power", "port", "offsheet", "junction"];
-  const NAMES = ["netlabel", "power", "port", "offsheet", "wire"];
+  const NAMES = [...G.Waffle.NET_TAG_KINDS, "wire"];
   const r2 = v => String(Math.round(v * 100) / 100);
   const upper = s => String(s).replace(/[a-z]/g, c => c.toUpperCase());
   const norm = s => upper(s).replace(/[\s_\-.]/g, "");
@@ -114,7 +114,7 @@ globalThis.WaffleInsightsIntent = (() => {
     for (const d of project?.documents || [doc]) {
       const items = [];
       for (const it of d.items || []) {
-        if ((it.kind === "netlabel" || it.kind === "power" || it.kind === "port" || it.kind === "offsheet") && it.text === from) { it.text = to; items.push(it); }
+        if (G.Waffle.netTagName(it) === from) { it.text = to; items.push(it); }
         else if (it.kind === "wire" && it.net === from) { it.net = to; items.push(it); }
       }
       for (const it of items) changed.push(it.id);

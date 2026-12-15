@@ -228,7 +228,7 @@ globalThis.WaffleBlame = (() => {
     if (!isObj(item)) return out;
     if (typeof item.net === "string" && item.net) out.add(item.net);
     if (isObj(item.pinNets)) for (const v of Object.values(item.pinNets)) if (typeof v === "string" && v) out.add(v);
-    if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port") && typeof item.text === "string") out.add(item.text);
+    if (G.Waffle.isNetTag(item) && typeof item.text === "string") out.add(item.text);
     return out;
   }
   // One selected-net transition. Null when the object is off that net or unchanged.

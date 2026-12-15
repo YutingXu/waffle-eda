@@ -82,16 +82,18 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (u === "in" || u === "inch") return trim(mm / 25.4, d + 1) + " in";
     return trim(mm, d) + " mm";
   }
-  const KIND_WORDS = {track: "Track", arc: "Arc", via: "Via", pad: "Pad", wire: "Wire", bus: "Bus", netlabel: "Net label", polygon: "Pour", power: "Power port",
-    port: "Port", fill: "Fill", region: "Region", keepout: "Keepout", text: "Text", junction: "Junction", line: "Line"};
-  function kindWord(item) { return tx(KIND_WORDS[item.kind]) || (item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : tx("Object")); }
+  const KIND_WORDS = {track: "Track", arc: "Arc", via: "Via", pad: "Pad", wire: "Wire", bus: "Bus", polygon: "Pour",
+    fill: "Fill", region: "Region", keepout: "Keepout", text: "Text", label: "Text", textframe: "Text frame",
+    junction: "Junction", line: "Line"};
+  // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
+  function kindWord(item) { return tx(KIND_WORDS[item.kind] || WaffleSchObjects.kindLabel(item.kind)) || (item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : tx("Object")); }
   // One line per object: what it is, its size, its net.
   function describe(item, net, unit) {
     const k = item.kind, parts = [kindWord(item)];
     if (k === "track" || k === "arc") { if (item.width > 0) parts.push(lengthText(item.width, unit)); }
     else if (k === "via") { if (item.diameter > 0) parts.push(lengthText(item.diameter, unit)); }
     else if (k === "pad") parts[0] = T("review.annotate.pad", {number: item.number ?? ""});
-    else if (k === "netlabel" || k === "power" || k === "port") return parts[0] + " " + (item.text || item.name || net || "");
+    else if (A().isNetTag(item)) return parts[0] + " " + (item.text || item.name || net || "");
     else if (k === "part") return item.ref || tx("Component");
     if (net) parts.push(net);
     return parts.join(" · ");

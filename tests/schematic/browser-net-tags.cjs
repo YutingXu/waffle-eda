@@ -1,0 +1,146 @@
+"use strict";
+// Net tags in the editor (Waffle.isNetTag, Waffle.itemNet): a power port, port or off-sheet connector names its
+// net wherever a net label does. The context menu gives each the net menu under its own heading, the Signals
+// panel makes a signal from a selected off-sheet connector, the query helper offers their nets, a problem card names an off-sheet connector, an
+// object card keeps clear of a power port on the hovered wire's net, and Space turns a selected text or net
+// label (Altium: Space rotates the selected object) while it still pans with nothing turnable selected.
+// node tests/schematic/browser-net-tags.cjs
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+
+async function netTags(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:880}}), errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  try {
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.evaluate(async () => {
+      const host = WaffleNavHost, S = WaffleSchObjects, project = Waffle.project("Net tags", []), [sheet] = project.documents;
+      const tag = (kind, at, o) => ({...S.make(kind, at, o), id:kind + "-" + o.text});
+      sheet.items.push({id:"wire-gnd", kind:"wire", points:[[0, 0], [60, 0]]}, tag("power", [0, 0], {text:"GND"}),
+        tag("offsheet", [0, 30], {text:"CLK"}), tag("port", [30, 30], {text:"DATA"}),
+        {id:"netlabel-A", kind:"netlabel", x:60, y:30, text:"A"}, {id:"text-T", kind:"label", x:60, y:50, text:"T"});
+      await host.replaceProject(project, {copy:true, force:true});
+      await host.prepareLaunch();
+      host.selectDocument(host.project().documents.find(d => d.kind === "schematic").id);
+      WaffleKeymap.setPreset("altium");
+      await WaffleLazy.need(["WaffleContextMenu", "WaffleCrossProbe", "WaffleSignalsPanel", "WaffleChecks"]);
+      host.zoomTo([-10, -20, 80, 60]);
+    });
+    const screen = world => page.evaluate(world => {
+      const host = WaffleNavHost, r = host.canvas().getBoundingClientRect(), [x, y] = host.view().worldToScreen(world);
+      return [r.left + x, r.top + y];
+    }, world);
+
+    // Context menu: every net tag gets the net menu, headed by its own kind and net.
+    for (const [id, heading] of [["offsheet-CLK", "Off Sheet Connector · CLK"], ["power-GND", "Power Port · GND"], ["port-DATA", "Port · DATA"]]) {
+      const menu = await page.evaluate(id => {
+        const H = WaffleNavHost, d = H.doc(), item = d.items.find(i => i.id === id);
+        WaffleContextMenu.open(H, 300, 300, {hit:{item, doc:d, point:[item.x, item.y]}});
+        const m = [...document.querySelectorAll(".nav-menu[role=menu]")].at(-1);
+        const out = {head:m.querySelector(".nav-menu-head")?.textContent, net:!!m.querySelector('[data-menu-action="select-net"]')};
+        WaffleContextMenu.close(false);
+        return out;
+      }, id);
+      assert.deepEqual(menu, {head:heading, net:true}, id + " opens the net menu under its own heading");
+    }
+
+    // Signals panel: New makes a signal from the selected off-sheet connector's net.
+    await page.evaluate(() => { WaffleNavHost.select(["offsheet-CLK"], "offsheet-CLK"); WaffleSignalsPanel.toggle(WaffleNavHost, true); });
+    await page.locator(".sig-btn", {hasText:/^New$/}).first().click();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().signals?.signals?.map(s => [s.name, s.legs[0].nets]) ?? null), [["CLK", ["CLK"]]],
+      "a selected off-sheet connector gives the Signals panel its net");
+    await page.evaluate(() => { WaffleSignalsPanel.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
+
+    // Query helper: InNet offers every net the sheet has, named by power ports, ports and off-sheet connectors too.
+    await page.evaluate(() => WaffleNavHost.act("query-panel"));
+    const helper = page.locator('select[aria-label="Query helper value"]');
+    await helper.waitFor({state:"attached"});
+    assert.deepEqual(await helper.evaluate(s => [...s.options].map(o => o.value)), ["A", "CLK", "DATA", "GND"], "the query helper offers each net tag's net");
+    await page.evaluate(() => WaffleNavHost.act("query-panel"));
+
+    // Problem card: an unconnected off-sheet connector's marker names it.
+    const names = await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.doc();
+      await WaffleChecks.checkDesign(h, {});
+      const pane = h.panes().find(p => p.active), r = pane.canvas.getBoundingClientRect();
+      for (const v of WaffleSchMarkers.list(d.id)) {
+        if (!v.objects.some(o => o.id === "offsheet-CLK")) continue;
+        const [x, y] = pane.view.worldToScreen(v.at[0].point), hit = WaffleProblemHover._find(pane, r.left + x, r.top + y);
+        if (hit) return hit.entries.flatMap(e => e.objects);
+      }
+      return null;
+    });
+    assert.ok(names?.includes("CLK"), "the problem card names the off-sheet connector: " + JSON.stringify(names));
+
+    // Object card: hovering the GND wire, the card keeps off a power port on GND where it would land.
+    const hoverCard = async () => {
+      await page.mouse.move(...await screen([40, 30]));
+      await page.locator("#waffle-tooltip.is-card").waitFor({state:"hidden"}).catch(() => {});
+      await page.mouse.move(...await screen([30, 0]), {steps:3});
+      await page.locator("#waffle-tooltip.is-card").waitFor({state:"visible"});
+      const card = await page.evaluate(() => { const b = document.getElementById("waffle-tooltip").getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; });
+      await page.mouse.move(...await screen([40, 30]));
+      return card;
+    };
+    const first = await hoverCard(), [cx, cy] = [(first[0] + first[2]) / 2, (first[1] + first[3]) / 2];
+    const port = await page.evaluate(([cx, cy]) => {
+      const h = WaffleNavHost, d = h.doc(), r = h.canvas().getBoundingClientRect(), [x, y] = h.view().screenToWorld([cx - r.left, cy - r.top]);
+      const item = {...WaffleSchObjects.make("power", [Math.round(x), Math.round(y)], {text:"GND"}), id:"power-under-card"};
+      h.edit(() => d.items.push(item));
+      const b = WaffleNavCommon.itemBox(d, h.defs(), item), s = [[b[0], b[1]], [b[2], b[3]]].map(q => h.view().worldToScreen(q).map((v, i) => v + (i ? r.top : r.left)));
+      return [Math.min(s[0][0], s[1][0]), Math.min(s[0][1], s[1][1]), Math.max(s[0][0], s[1][0]), Math.max(s[0][1], s[1][1])];
+    }, [cx, cy]);
+    assert.ok(port[0] < first[2] && port[2] > first[0] && port[1] < first[3] && port[3] > first[1], "the power port sits where the card first opened");
+    const second = await hoverCard();
+    assert.ok(!(port[0] < second[2] && port[2] > second[0] && port[1] < second[3] && port[3] > second[1]),
+      "the card moves off the power port on the hovered net: " + JSON.stringify({port, second}));
+
+    // Space: turns a selected net label or text; with nothing turnable selected it pans while held.
+    for (const id of ["netlabel-A", "text-T"]) {
+      await page.evaluate(id => WaffleNavHost.select([id], id), id);
+      await page.locator("#canvas").focus();
+      await page.keyboard.press("Space");
+      const angle = await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).angle, id);
+      assert.ok(angle === 90 || angle === 270, id + " turns a quarter with Space: " + angle);
+    }
+    await page.evaluate(() => WaffleNavHost.select([]));
+    await page.keyboard.down("Space");
+    assert.equal(await page.evaluate(() => WaffleNavHost.allowsHover(WaffleNavHost.canvas())), false, "Space with nothing selected holds the pan");
+    await page.keyboard.up("Space");
+
+    // A sheet placed twice, instance 2 on view: the Signals panel and the object card read instance 2's net
+    // (WaffleHierarchy.sheetNets with WaffleNavCommon.paletteInstance), not instance 1's.
+    await page.evaluate(async () => {
+      const host = WaffleNavHost, S = WaffleSchObjects, project = Waffle.project("Channels", []), [top] = project.documents;
+      const sheet = {...Waffle.sheet("schematic", "Channel"), id:"channel"};
+      sheet.items.push({id:"wire-sig", kind:"wire", points:[[0, 0], [60, 0]]}, {id:"label-sig", kind:"netlabel", x:0, y:0, text:"SIG"});
+      project.documents.splice(1, 0, sheet);
+      top.items.push({...S.make("sheetsymbol", [100, 0], {name:"Repeat(CH,1,2)", sheet:"channel"}), id:"symbol"});
+      await host.replaceProject(project, {copy:true, force:true});
+      await WaffleLazy.need(["WaffleChannelTabs", "WaffleMultichannel"]);
+      host.selectDocument("channel");
+      const two = WaffleHierarchy.compileCached(host.project(), {defs:host.defs()}).instances.filter(i => i.doc.id === "channel")[1];
+      WaffleChannelTabs.setActiveInstance(host, "channel", two.id);
+      host.zoomTo([-10, -20, 80, 60]);
+    });
+    await page.evaluate(() => { WaffleNavHost.select(["label-sig"], "label-sig"); WaffleSignalsPanel.toggle(WaffleNavHost, true); });
+    await page.locator(".sig-btn", {hasText:/^New$/}).first().click();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().signals?.signals?.map(s => s.legs[0].nets) ?? null), [["SIG_CH2"]],
+      "the Signals panel takes the net of the instance on view");
+    await page.evaluate(() => { WaffleSignalsPanel.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
+    await page.mouse.move(...await screen([40, 30]));
+    await page.mouse.move(...await screen([30, 0]), {steps:3});
+    await page.locator("#waffle-tooltip.is-card").waitFor({state:"visible"});
+    const card = await page.locator("#waffle-tooltip").textContent();
+    assert.ok(card.includes("SIG_CH2") && !card.includes("SIG_CH1"), "the object card names the net of the instance on view: " + card);
+    assert.deepEqual(errors, []);
+    console.log("PASS net tags: net menu and heading, Signals panel, query helper nets, problem card name, object card clearance, Space rotates text and net labels and pans otherwise, instance 2 nets in the Signals panel and object card");
+  } finally {await page.close();}
+}
+
+if (require.main === module)
+  require("../support/standalone-chromium.cjs")({channel:"chrome"}, netTags, error => {console.error(error); process.exitCode = 1;});
+module.exports = netTags;

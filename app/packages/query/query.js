@@ -237,11 +237,7 @@ globalThis.WaffleQuery = (() => {
   }
   function netOf(c, o) {
     if (o.sub) return c.kind === "pcb" ? o.net || "" : c.schNets()?.byPin?.get(o.ownerId + "/" + o.pin) || "";
-    const i = o;
-    if (c.kind === "pcb") return i.net || "";
-    if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") return i.text || i.name || i.net || "";
-    if (i.kind === "wire") return c.schNets()?.byWire?.get(i.id) || i.net || "";
-    return i.net || "";
+    return A().itemNet(c.doc, o, c.schNets);
   }
   function layerOf(c, o) {
     if (c.kind !== "pcb") return null;
@@ -991,7 +987,8 @@ globalThis.WaffleQuery = (() => {
     const d = host.doc(), defs = host.defs(), out = new Set();
     if (kind === "net") {
       if (d.kind === "pcb") {for (const i of d.items) {if (i.net) out.add(i.net); if (i.pinNets) for (const v of Object.values(i.pinNets)) if (v) out.add(v);}}
-      else {const c = context(host.project(), d, {defs, revision:host.revision()}); for (const n of c.schNets()?.nets || []) if (n.name) out.add(n.name); for (const i of d.items) if (i.kind === "netlabel" && i.text) out.add(i.text);}
+      // A sheet's nets as the owner names them (c.schNets, compiled): those of its pins, wires and net tags.
+      else {const n = context(host.project(), d, {defs, revision:host.revision()}).schNets(); for (const m of [n?.byPin, n?.byWire, n?.byTag]) for (const v of m?.values() || []) if (v) out.add(v);}
     } else if (kind === "component") {for (const i of d.items) if (i.kind === "part" && i.ref) out.add(i.ref);}
     else if (kind === "layer") {for (const l of host.copperLayers?.() || []) out.add(l); for (const i of d.items) if (i.layer) out.add(i.layer);}
     else if (kind === "netclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {for (const k of Object.keys(globalThis.WaffleRules?.netClasses?.(board, {project:host.project()}) || board?.rules?.netClasses || {})) out.add(k);} catch {}}

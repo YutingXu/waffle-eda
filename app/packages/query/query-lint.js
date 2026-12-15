@@ -186,9 +186,8 @@ globalThis.WaffleQueryLint = (() => {
           for (const i of d.items || []) {
             if (!canReadItem(i.id, d.id)) continue;
             if (i.net) add(i.net);
-            if ((i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") && (i.text || i.name)) {
-              add(i.text || i.name);
-            }
+            const tag = G.Waffle.netTagName(i);
+            if (tag) add(tag);
             if (i.pinNets) for (const n of Object.values(i.pinNets)) add(n);
           }
         }
