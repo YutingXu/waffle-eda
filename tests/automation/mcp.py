@@ -517,7 +517,7 @@ class HeadlessToolTests(HeadlessFixture):
         sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
         self.start("--allow-write")
         # B4: a value out of range states the bounds tools/list publishes.
-        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is out of range (0 to 500).")
+        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is 501, out of range (0 to 500).")
         # B6: components by designator; a designator on the sheet and the board is ambiguous; a miss says what lists them.
         self.assertEqual(self.tool("inspect_component", {"component_id": "j1", "document_id": sheet["name"]})["component"]["ref"], "J1")
         both = self.tool("inspect_component", {"component_id": "J1"}, error=True)
