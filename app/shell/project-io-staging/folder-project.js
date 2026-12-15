@@ -20,6 +20,11 @@ globalThis.WaffleFolderProject = (() => {
     const file = error?.path || path, message = error?.message || String(error);
     return file && !message.startsWith(file) ? file + ": " + message : message;
   };
+  // A project's own settings, the manifest's share of it: everything but its documents, library and blobs.
+  function projectSettings(project) {
+    const {documents, library, blobs, ...settings} = project; void documents; void library; void blobs;
+    return JSON.parse(JSON.stringify(settings));
+  }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
   function workerIO(copperSource = "") {
@@ -802,9 +807,10 @@ globalThis.WaffleFolderProject = (() => {
       }
       return captured;
     }
-    async function copyTo(manifest,signal) {
+    // name: the copy's project name when it differs from this project's (an untitled project saved to a named folder).
+    async function copyTo(manifest,signal,name) {
       const changes = [...dirty.values()].map(row=>captureChange(row)), attachments = [...staged.values()];
-      const settings = sharedEdit?.value, copySidecars = !!sidecarsDirty;
+      const settings = name ? {...(sharedEdit?.value ?? projectSettings(project)),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;
       return withLease({signal,purpose:"save as"},async reader => {
         const original = await savedClosure({signal,purpose:"save as",lease:reader,localSources:true});
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
@@ -1464,5 +1470,5 @@ globalThis.WaffleFolderProject = (() => {
       return api;
     } catch (e) { await close(); throw e; }
   }
-  return Object.freeze({open, workerIO, conversionWorker});
+  return Object.freeze({open, workerIO, conversionWorker, projectSettings});
 })();

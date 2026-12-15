@@ -298,6 +298,30 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const r = WaffleRules.drc(d, defs, WaffleRules.defaults());
   assert.ok(!r.violations.some(v => /teardrop/i.test(v.title || "")));
 }
+// Teardrops are copper (Waffle.keepoutBlocks kind "copper"): a track-only keep-out lets one through, a
+// copper keep-out stops it, across its outline (big), touching it (small) or lying wholly inside it
+// clear of the outline (inside: only the interior check sees it). The DRC
+// (WafflePCBDraw.keepoutViolations) finds no teardrop in a keep-out.
+{
+  require(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"));
+  const run = (points, restrictions, diameter = 1, width = .2) => {
+    const d = A.sheet("pcb", "TD"); d.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+    d.items.push({id: "v1", kind: "via", x: 5, y: 5, diameter, drill: .4, net: "A", layer: "Multi"},
+      {id: "t1", kind: "track", points: [[5, 5], [12, 5]], width, layer: "Top", net: "A"},
+      {id: "ko", kind: "graphic", layer: "Top", keepout: true, width: 0, closed: true, fill: true, points, keepoutRestrictions: restrictions});
+    const p = T.plan(d, defs0, {style: "straight"}); T.apply(d, p);
+    assert.deepEqual(WafflePCBDraw.keepoutViolations(d, defs0, {limit: Infinity}).filter(v => p.add.some(a => a.id === v.id)), [], "no teardrop in a keep-out");
+    return p.add.length;
+  };
+  const defs0 = new Map(), bits = A.keepoutBits;
+  for (const [name, pts] of [["big", [[5.3, 4], [7, 4], [7, 6], [5.3, 6]]], ["small", [[5.9, 4.8], [6.1, 4.8], [6.1, 4.88], [5.9, 4.88]]]]) {
+    assert.equal(run(pts, bits.track), 1, name + ": a track-only keep-out lets the teardrop through");
+    assert.equal(run(pts, bits.copper), 0, name + ": a copper keep-out stops the teardrop");
+  }
+  const inside = [[6.5, 5.5], [7, 5.5], [7, 5.8], [6.5, 5.8]];
+  assert.equal(run(inside, bits.via, 3, .5), 1, "inside: a via-only keep-out lets the teardrop through");
+  assert.equal(run(inside, bits.copper, 3, .5), 0, "inside: a copper keep-out stops the teardrop");
+}
 
 // ---------------------------------------------------------------- flipped board camera (canvas.js after integration)
 {

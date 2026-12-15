@@ -365,6 +365,33 @@ test("flex regions (WaffleStackup.regionsResolved) are avoided", () => {
   } finally { globalThis.WaffleStackup = S; }
 });
 
+test("keep-outs stop fence and stitch vias only when they restrict vias (Waffle.keepoutBlocks)", () => {
+  for (const m of ["pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = (kind, restrictions) => {
+    const t = track([[10, 20], [50, 20]], "RF", .3);
+    const items = [t];
+    if (restrictions !== undefined) items.push({id:"ko", kind:"graphic", layer:"Keepout", width:0, closed:true, fill:true, points:rect(0, 0, 30, 40), keepoutRestrictions:restrictions});
+    const b = board(items);
+    const p = F.plan(b, defs, kind === "path" ? {kind:"path", source:{trackIds:[t.id]}, params:{net:"GND", pitch:1, ends:"terminate", nudge:false}}
+      : {kind:"area", params:{net:"GND", pitch:3, pourLayers:"none"}});
+    b.items.push(...p.add);
+    return {placed:p.add.length, inside:p.add.filter(v => v.x < 30).length, rows:WafflePCBDraw.keepoutViolations(b, defs, {limit:Infinity}).filter(v => p.add.some(a => a.id === v.id))};
+  };
+  for (const kind of ["path", "area"]) {
+    const free = run(kind);
+    assert.ok(free.inside > 0, kind + ": vias fall where the keep-out goes");
+    // A track-only keep-out lets the vias through: the same vias as without it.
+    const tracks = run(kind, Waffle.keepoutBits.track);
+    assert.equal(tracks.placed, free.placed, kind + ": a track-only keep-out stops no via");
+    assert.deepEqual(tracks.rows, [], kind);
+    // A via keep-out keeps them all out.
+    const vias = run(kind, Waffle.keepoutBits.via);
+    assert.equal(vias.inside, 0, kind + ": no via in a via keep-out");
+    assert.ok(vias.placed > 0, kind);
+    assert.deepEqual(vias.rows, [], kind);
+  }
+});
+
 // ---------------------------------------------------------------- performance
 test("dense board: fencing a 200 mm net at 1 mm pitch, both sides, < 50 ms", () => {
   const {d, defs: dd} = makeWaffleBenchmarkBoard();

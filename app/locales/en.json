@@ -3754,6 +3754,7 @@
   "project.actions_for": "Project actions for {name}",
   "project.add_to": "Add to {name}",
   "project.connection_scope": "Connections: {value}",
+  "project.untitled": "Untitled",
   "props.applies_to": "Applies to",
   "props.board": "Board",
   "props.board_shape": "Board Shape",

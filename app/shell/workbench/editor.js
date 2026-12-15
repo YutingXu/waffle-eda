@@ -119,7 +119,7 @@
   let activePane=paneHost.activePane();
   view.onRepaint?.(cameraMoving=>paneRepaint(panes[0],cameraMoving));
   let starter=true;
-  if(!project)project=A.project("Untitled",WaffleParts.catalogue);
+  if(!project)project=A.project(globalThis.WaffleProjectSession.untitledName(),WaffleParts.catalogue);
   current=starter?project.documents[0].id:A.preferredDocument(project,"pcb")?.id||project.documents[0].id;
   // Multi-project workspace (app/shell/workbench/workspace.js + project-session.js).
   const PS=globalThis.WaffleProjectSession;

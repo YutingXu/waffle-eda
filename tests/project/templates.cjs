@@ -89,8 +89,8 @@ const run = async () => {
   registration.dispose();
   assert.equal(await T.preview("contributed"), null, "disposed templates have no stale thumbnail");
 
-  // ---- Power-port glyph from the net name (the MCP add_power_port convention).
-  const f = SP.powerStyleFor;
+  // ---- Power-port glyph from the net name (sch-objects owns the rule; make("power") and add_power_port apply it).
+  const f = WaffleSchObjects.powerStyleFor;
   for (const [n, s] of [["GND", "gnd"], ["gnd", "gnd"], ["VSS", "gnd"], ["DGND", "gnd"], ["PGND", "gnd"], ["AGND", "signal"], ["GNDA", "signal"], ["EARTH", "earth"],
     ["CHASSIS", "earth"], ["+3V3", "bar"], ["+5V", "bar"], ["+12V", "bar"], ["VCC", "bar"], ["VDD", "bar"], ["VBUS", "bar"], ["3V3", "bar"], ["VIN", "bar"],
     ["-5V", "arrow"], ["−12V", "arrow"], ["VEE", "arrow"], ["USB_DP", null], ["", null]]) assert.equal(f(n), s, n);
