@@ -501,5 +501,7 @@ if (!isMainThread) {
     assert.ok(callbacks>0);assert.equal(stats.sourceFallback,0);
     console.log("Real-worker verified source copy: "+durations.sort((a,b)=>a-b)[1].toFixed(1)+" ms median over three edited copies, "+callbacks+" foreground timer callbacks across copies and one reopen, largest observed callback gap "+largestGap.toFixed(1)+" ms.");
   }
-  main().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>Promise.all(workers.map(w=>w.terminate())));
+  require("../support/async-suite.cjs")(async()=>{
+    try{await main();}finally{await Promise.all(workers.map(w=>w.terminate()));}
+  });
 }

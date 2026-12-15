@@ -74,4 +74,4 @@ const run = async () => {
   assert.equal(board.fabProfile.id, "jlcpcb-4-6l", "applying a preset keeps the recorded old profile (it still resolves)");
   console.log("PASS one set of JLCPCB numbers: fab profiles = fab presets = templates = rule-set starters; old profile ids resolve");
 };
-globalThis.__testDone = run();
+require("../support/async-suite.cjs")(run);

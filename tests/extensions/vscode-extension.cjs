@@ -258,7 +258,7 @@ const docs = [doc(manifestText, "Project.waffle"), doc('{"kind": ', "Broken.waff
 vscodeStub.workspace.textDocuments = docs;
 const ext = require("../../integrations/vscode/extension.js");
 ext.activate({extensionPath: extDir, extensionUri: {path: extDir, fsPath: extDir}, subscriptions: []});
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(Object.keys(commands).sort(), ["waffle.clearProblems", "waffle.compareWithHead", "waffle.generateOutputs", "waffle.openPreview", "waffle.runDrc", "waffle.runErc"]);
   for (let i = 0; i < 100 && collections.waffle.size < 3; i++) await new Promise(r => setTimeout(r, 20));
   const diag = d => collections.waffle.get(String(d.uri));
@@ -292,4 +292,4 @@ globalThis.__testDone = (async () => {
   assert.equal(posted.length, 1, "the webview cannot ask for anything else");
   ext.deactivate();
   console.log("vscode-extension: ok");
-})();
+});

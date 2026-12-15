@@ -221,7 +221,7 @@ const fetch=fakeFetch([["https://api.mouser.com/api/v1/search/partnumber",()=>mo
   ["https://api.digikey.com/v1/oauth2/token",()=>({access_token:"T",expires_in:600})],["https://api.digikey.com/products/v4/search/keyword",()=>dkJson],
   ["https://identity.nexar.com/connect/token",()=>({access_token:"N",expires_in:600})],["https://api.nexar.com/graphql",()=>nexarJson]]);
 const mo=O.provider("mouser",{fetch,settings:{apiKey:"KEY"}});
-globalThis.__testDone=(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const found=await mo.search("RC0603FR-0710KL");
   assert.equal(found[0].offers[0].stock,125000);assert.equal(found[0].offers[0].priceBreaks[1].price,0.012);
   assert.ok(calls[0].url.includes("apiKey=KEY")&&calls[0].init.method==="POST"&&calls[0].init.credentials==="omit");
@@ -292,4 +292,4 @@ globalThis.__testDone=(async()=>{
   console.log("bench hints: "+brows.length+" grid lines, "+bh.count+" hints on "+brh.size+" lines · hints "+th.toFixed(1)+" ms · placement "+tr.toFixed(1)+" ms · content key "+tk.toFixed(1)+" ms");
   assert.ok(th+tr+tk<500);
   console.log("bom-optimiser tests passed");
-})().catch(e=>{console.log("FAILED "+e.message+"\n"+e.stack);process.exitCode=1;throw e;});
+});

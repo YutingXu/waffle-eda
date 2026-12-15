@@ -125,4 +125,4 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   action("undo");assert.deepEqual(await save(),both);
   console.log("PASS library UI: authored three pins, rejected duplicate numbers, verified linked placements and KiCad exports after native Save, reopened the ZIP, edited the copy and undid each operation");
 }
-globalThis.__testDone=model().then(ui).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(()=>model().then(ui));

@@ -69,4 +69,4 @@ async function run(){
   action("undo");assert.deepEqual(await save(),coarse);action("redo");assert.deepEqual(await save(),branched);
   console.log("PASS real-sheet mouse drag and cancel, undo/redo, split, explicit junction, on-grid and off-grid wire starts, named-net continuity and native export from the workbench");
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

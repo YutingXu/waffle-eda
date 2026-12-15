@@ -417,4 +417,4 @@ async function coreSecurityAndFieldsRegressions() {
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsText").ids,["plbl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsNetLabel").ids,[]);
 }
-read().catch(e=>{ console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(read);

@@ -110,12 +110,12 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
   }
   const cdOff = bytes.length; bytes.push(...central);
   u32(bytes, 0x06054b50); u16(bytes, 0); u16(bytes, 0); u16(bytes, files.length); u16(bytes, files.length); u32(bytes, central.length); u32(bytes, cdOff); u16(bytes, 0);
-  globalThis.__testDone = V.readVsix(new Uint8Array(bytes).buffer).then(out => {
+  require("../support/async-suite.cjs")(() => V.readVsix(new Uint8Array(bytes).buffer).then(out => {
     assert.equal(out.length, 1); assert.equal(out[0].label, "Zip Dark");
     assert.equal(out[0].json.colors["editor.background"], "#123456", "include merged");
     assert.equal(out[0].json.colors["sideBar.background"], "#0e1a28", "child wins");
     assert.equal(V.convert(out[0].json).report.preset, "dark");
-  });
+  }));
 }
 
 // ---- atrium-theme v1 documents (docs/themes.md)

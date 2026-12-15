@@ -207,4 +207,4 @@ async function emptyStoredPolygon(dir) {
   const out=await C.export("altium-source-copy",saved.model,{documentId:pcb.id,provenance:[saved.retained],original:thinned});
   assert.ok(out.details.diagnostics.some(line=>/has no stored fill record/.test(line)),out.details.diagnostics.join("\n"));
 }
-globalThis.__testDone=main().finally(end).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(()=>main().finally(end));

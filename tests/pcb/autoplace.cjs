@@ -370,11 +370,11 @@ test("500 footprints place within the 5 s benchmark budget", () => {
   console.log("  500+ parts: " + Math.round(ms) + " ms, " + r.alternatives.length + " alternatives, best " + best.strategy + " airwires " + best.score.wirelength_mm + " mm, DFA " + best.score.dfa_violations);
 });
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   let failed = 0;
   for (const t of tests) {
     try { await t.fn(); console.log("ok   " + t.name); }
     catch (e) { failed++; console.log("FAIL " + t.name + ": " + e.message + "\n" + (e.stack || e)); }
   }
   if (failed) throw Error(failed + " autoplace test(s) failed");
-})();
+});

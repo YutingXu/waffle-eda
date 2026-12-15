@@ -421,6 +421,5 @@ const done = (async () => {
   console.log("\nSolver accuracy (" + rows.length + " checks)");
   for (const r of rows) console.log("  " + r.name.padEnd(36) + " got " + String(Number(r.got.toPrecision(7))).padStart(14) + "  want " + String(Number(r.want.toPrecision(7))).padStart(14) + "  err " + r.err.toExponential(1));
 })();
-globalThis.__testDone = done;
+require("../support/async-suite.cjs")(() => done);
 module.exports = done;
-done.catch(e => { console.error(e && e.stack || e); if (globalThis.process) process.exitCode = 1; });
