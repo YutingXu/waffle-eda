@@ -2,9 +2,11 @@
 // The tool in hand in a secondary workspace window (#381). Such a window shows its owner's project: each edit
 // made in it goes to the owner and comes back as a refresh, a same-project replace
 // (replaceProject(..., {workspaceMirror: true}), as project-window-client.js does), and so does every edit made
-// in another window. A refresh keeps a tool whose state is positions, ids and options (editor.js followTools) and
-// the channel cards (channels.js); another project ends them: a workspace tab switch to a second open project
-// whose sheet has the same id (the reset is handed {switched: true}) and a replace by another project (no detail).
+// in another window. A refresh keeps a tool whose state is positions, ids and options (editor.js followTools),
+// the channel cards (channels.js) and the panels that show the project (the table editor, the Testpoint Manager,
+// the command palette, the netlist view, and the sheet instance and entry the connection preview keeps); another
+// project ends them: a workspace tab switch to a second open project whose sheet has the same id (the reset is
+// handed {switched: true}) and a replace by another project (no detail).
 // Run: node tests/editor/browser-mirror-window-tools.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -197,8 +199,101 @@ async function repeater(page) {
   }, "the channel picker");
 }
 
+// A panel kept through refreshes: open(page) shows it, isOpen(page) reads whether it is still there.
+async function anotherProjectCloses(page, open, isOpen, what) {
+  await open(page);
+  await switchTab(page, 1);
+  assert.equal(await isOpen(page), false, "a tab switch to another project closes " + what);
+  await switchTab(page, 0);
+  await open(page);
+  await otherProject(page);
+  assert.equal(await isOpen(page), false, "a replace by another project closes " + what);
+}
+
+async function tableEditor(page) {
+  const isOpen = page => page.evaluate(() => !!document.querySelector("dialog.table-editor[open]"));
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleSheetWidgets", "WaffleTableEditor"]);
+    await WafflePrefs.set("butter.tables", true);
+    const table = WaffleTableData.upgrade(WaffleSheetWidgets.make("table", [12, 20]));
+    window.__main.documents.find(d => d.id === WaffleNavHost.currentId()).items.push(table);
+    await window.__refresh();
+    window.__table = table.id;
+  });
+  const open = async page => {
+    await page.evaluate(() => WaffleTableEditor.open(WaffleNavHost, WaffleNavHost.currentId(), window.__table));
+    await page.locator("dialog.table-editor[open]").waitFor();
+  };
+  await open(page);
+  const n = await page.evaluate(() => window.__refreshes);
+  const cell = page.getByRole("textbox", {name: "Cell contents or formula"});
+  await cell.fill("Refreshed");
+  await cell.press("Enter");
+  await refreshed(page, n + 1);
+  assert.equal(await isOpen(page), true, "the refresh of a cell typed in the table editor keeps it");
+  await otherWindowEdit(page);
+  assert.equal(await isOpen(page), true, "another window's edit keeps the table editor");
+  assert.ok(await page.evaluate(() => document.querySelector("dialog.table-editor[open] .table-grid")?.textContent.includes("Refreshed")), "it shows the refreshed table");
+  await page.evaluate(() => document.querySelector("dialog.table-editor[open]").close());
+  await anotherProjectCloses(page, open, isOpen, "the table editor");
+}
+
+async function testpointManager(page) {
+  const open = async page => { await page.evaluate(() => WaffleNavHost.act("testpoint-manager")); await page.locator("dialog.tpm-dialog[open]").waitFor(); };
+  const isOpen = page => page.evaluate(() => !!document.querySelector("dialog.tpm-dialog[open]"));
+  await open(page);
+  await otherWindowEdit(page);
+  assert.equal(await isOpen(page), true, "another window's edit keeps the Testpoint Manager");
+  await page.evaluate(() => document.querySelector("dialog.tpm-dialog[open]").close());
+  await page.waitForFunction(() => !document.querySelector("dialog.tpm-dialog"));
+  await anotherProjectCloses(page, open, isOpen, "the Testpoint Manager");
+}
+
+async function palette(page) {
+  const open = async page => {
+    await page.evaluate(() => WaffleNavHost.act("command-palette"));
+    await page.locator("dialog#palette[open] input").first().fill("zoom");
+  };
+  const isOpen = page => page.evaluate(() => !!document.querySelector("dialog#palette[open]"));
+  await open(page);
+  await otherWindowEdit(page);
+  assert.deepEqual(await page.evaluate(() => [!!document.querySelector("dialog#palette[open]"), document.querySelector("dialog#palette input")?.value]),
+    [true, "zoom"], "another window's edit keeps the command palette and its query");
+  await page.keyboard.press("Escape");
+  await anotherProjectCloses(page, open, isOpen, "the command palette");
+}
+
+async function netlistView(page) {
+  const open = async page => { await page.evaluate(() => WaffleNavHost.act("netlist-view")); await page.locator(".netlist-document:visible code").waitFor(); };
+  const isOpen = page => page.evaluate(() => WaffleDocViews.isOpen("netlist"));
+  await open(page);
+  // Another window renames a part: the netlist shows the refreshed project.
+  const ref = await page.evaluate(() => {
+    const part = window.__main.documents.find(d => d.id === WaffleNavHost.currentId()).items.find(i => i.kind === "part");
+    part.ref = "R977"; return part.ref;
+  });
+  await otherWindowEdit(page);
+  assert.equal(await isOpen(page), true, "another window's edit keeps the netlist view");
+  await page.evaluate(() => WaffleDocViews.show("netlist"));
+  await page.waitForFunction(ref => document.querySelector(".netlist-document code")?.textContent.includes(ref), ref);
+  await anotherProjectCloses(page, open, isOpen, "the netlist view");
+}
+
+async function connectionLocation(page) {
+  const open = page => page.evaluate(async () => {
+    const C = await WaffleLazy.need("WaffleConnectionPreview"), id = WaffleNavHost.currentId();
+    C.restoreLocation({occurrence: {docId: id, instanceId: "channel-2"}, entry: {docId: id, itemId: "sheet-symbol", entryId: "entry-2"}});
+  });
+  const location = page => page.evaluate(() => WaffleConnectionPreview.location());
+  await open(page);
+  const kept = await location(page);
+  await otherWindowEdit(page);
+  assert.deepEqual(await location(page), kept, "another window's edit keeps the active sheet instance and the chosen sheet entry");
+  await anotherProjectCloses(page, open, async page => !!(await location(page)).occurrence, "the active sheet instance");
+}
+
 module.exports = async function mirrorWindowTools(browser, {app = path.join(__dirname, "../../app")} = {}) {
-  for (const scenario of [placement, wire, stamp, repeater, channelCards]) {
+  for (const scenario of [placement, wire, stamp, repeater, channelCards, tableEditor, testpointManager, palette, netlistView, connectionLocation]) {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -225,7 +320,7 @@ module.exports = async function mirrorWindowTools(browser, {app = path.join(__di
     } catch (e) { e.message = scenario.name + ": " + e.message; throw e; }
     finally { await page.close(); }
   }
-  console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater and the group card follow refreshes; a tab switch to another project and a replace by one end them");
+  console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater, the group card, the table editor, the Testpoint Manager, the command palette, the netlist view and the active sheet instance follow refreshes; a tab switch to another project and a replace by one end them");
 };
 
 if (require.main === module) {

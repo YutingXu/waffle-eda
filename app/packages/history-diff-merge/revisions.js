@@ -369,8 +369,9 @@ globalThis.WaffleRevisions = (() => {
       revisions: list(p).map(r => ({id: r.id, letter: r.letter, status: r.status, date: r.date, released: r.released || null, from: r.from || null, notes: r.notes || "",
         stored: r.stored || null, outputs: r.outputs || null, checks: (r.checks || []).map(c => ({id: c.id, status: c.status})), overrides: (r.overrides || []).length}))};
   }
-  // "<project>-outputs/<rev>": the project file's stem when known (the MCP server and the desktop app use it), else the project name.
-  const fileStem = () => { const f = G.WaffleHost?.projectPath; return f ? String(f).split(/[\\/]/).pop().replace(/\.(?:waffle|atrium)$/i, "") : null; };
+  // "<project>-outputs/<rev>": the stem of the saved project's file (its folder session's manifest, as the MCP server
+  // names it), else the project name.
+  const fileStem = () => { const f = G.WaffleNavHost?.folderProject?.()?.manifestPath; return f ? String(f).split("/").pop().replace(/\.(?:waffle|atrium)$/i, "") : null; };
   const outputsFolder = (p, letter, stem = fileStem()) => String(stem || p?.name || "Project").replace(/[^\w.-]+/g, "_") + "-outputs/" + String(letter).replace(/[^\w.-]+/g, "_");
 
   // ------------------------------------------------------------ the read-only gate (editor.js)

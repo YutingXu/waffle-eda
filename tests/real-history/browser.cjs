@@ -74,7 +74,7 @@ async function main() {
       await page.locator("#canvas").waitFor();
       await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true}).click();
       await page.waitForFunction(()=>!!window.WaffleHost.historyPath);
-      assert.equal(await page.evaluate(()=>WaffleHost.projectPath),null);
+      assert.equal(await page.evaluate(()=>WaffleNavHost.folderProject()),null);
     };
     await open();
     const view=page.locator(".hv-view"), scroll=view.locator(".hv-scroll"), details=view.locator(".hv-details");

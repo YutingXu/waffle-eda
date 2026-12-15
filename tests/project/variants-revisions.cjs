@@ -272,6 +272,9 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(vb.variant, "Lite"); assert.ok(vb.not_fitted.includes("U1"));
     const rel = H.run(r, "release_revision", {notes: "Proto", job: "Generic fab + assembly", overrides: [{check: "drc", reason: "sample board"}, {check: "erc", reason: "sample"}, {check: "bom", reason: "sample"}]});
     assert.equal(rel.revision, "A"); assert.equal(rel.outputs.args.output_dir, "A"); assert.equal(RV.find(r, "A").outputs, "Sensor_interface-outputs/A/");
+    // A saved project's outputs are named after its file, as the MCP server names them (automation.py output_base).
+    globalThis.WaffleNavHost = {folderProject: () => ({manifestPath: "Sensor Board.waffle"})};
+    try { assert.equal(RV.outputsFolder(r, "B"), "Sensor_Board-outputs/B"); } finally { delete globalThis.WaffleNavHost; }
     assert.ok(rel.checks_ran && rel.checks.some(c => c.id === "drc"), "release runs the configured checks");
     assert.equal(RV.find(r, "A").notes, "Proto");
     const ls = H.run(r, "list_revisions", {});

@@ -989,7 +989,8 @@ globalThis.WaffleBOM = (() => {
     // Hints: the analysis behind them (shared with the Optimise tab), its key, the hints per grid line,
     // the flat index of the line whose hint strip is open and that strip's measured height.
     let hintAnalysis = null, hintKey = "", hintData = null, lineHints = new Map(), stripAt = -1, stripH = 72, hintTimer = 0, hintIdle = 0, optStale = false;
-    const projectKey = () => (typeof globalThis.WaffleHost?.projectPath === "string" && globalThis.WaffleHost.projectPath) || clean(live().name) || "untitled";
+    // Dismissed hints are kept per project name (the host gives the page no path that outlives a session).
+    const projectKey = () => clean(live().name) || "untitled";
     const dismissed = O?.dismissals ? O.dismissals(projectKey()) : null;
     const keymap = globalThis.WaffleKeymap;
     const stripBinding = "Mod+.", stripKeySpoken = keymap?.display(stripBinding, true) || "Control+Period";

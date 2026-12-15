@@ -1003,21 +1003,21 @@ globalThis.WaffleExtensions = (() => {
   const grantOf = e => ls.get(GRANTS, {})[grantKey(e)] || null;
   function saveGrant(e, g) { const all = ls.get(GRANTS, {}), k = grantKey(e); if (g) all[k] = g; else { delete all[k]; openWrites.delete(k); } ls.set(GRANTS, all); }
   // e.perms is the live object the API checks on every call; revocation edits it in place.
+  // A write grant covers the project it was given for, in this session: the saved project's folder session
+  // (folder-project.js, its owner while it is open here), else the unsaved project.
   const openWrites = new Map();
-  const writeTarget = () => host?.savedTarget?.() || globalThis.WaffleHost?.projectPath || host?.project?.();
-  const targetName = () => typeof writeTarget() === "string" ? writeTarget() : (host?.project?.()?.name || "This open project");
-  function recordWrite(e, grant) {
+  const writeTarget = () => host?.folderProject?.() || host?.project?.();
+  const targetName = () => host?.project?.()?.name || "This open project";
+  function recordWrite(e) {
     const target = writeTarget();
-    if (typeof target === "string") (grant.writeTargets ||= {})[sha256(target)] = true;
-    else if (target) {
-      const key = grantKey(e);
-      if (!openWrites.has(key)) openWrites.set(key, new WeakSet());
-      openWrites.get(key).add(target);
-    }
+    if (!target) return;
+    const key = grantKey(e);
+    if (!openWrites.has(key)) openWrites.set(key, new WeakSet());
+    openWrites.get(key).add(target);
   }
   function currentWrite(e, grant, target) {
     if (grant?.perms?.["write:edits"] === false) return false;
-    if (grant?.perms?.["write:edits"] === true && (typeof target === "string" ? grant.writeTargets?.[sha256(target)] === true : target && openWrites.get(grantKey(e))?.has(target))) return true;
+    if (grant?.perms?.["write:edits"] === true && target && openWrites.get(grantKey(e))?.has(target)) return true;
     return "ask";
   }
   function syncPerms(e) {
@@ -1044,8 +1044,8 @@ globalThis.WaffleExtensions = (() => {
     const g = grantOf(e) || {acknowledged: e.origin === "builtin", perms: {}};
     if (["write:edits", "propose:edits", "read:project"].includes(perm) && value !== true) e.editEpoch = (e.editEpoch || 0) + 1;
     if (perm === "write:edits") {
-      if (value === true) recordWrite(e, g);
-      else { delete g.writeTargets; openWrites.delete(grantKey(e)); }
+      if (value === true) recordWrite(e);
+      else openWrites.delete(grantKey(e));
     }
     if (value == null) delete g.perms[perm]; else g.perms[perm] = !!value;
     saveGrant(e, g); syncPerms(e);
@@ -1102,7 +1102,7 @@ globalThis.WaffleExtensions = (() => {
     for (const p of e.manifest.permissions || []) if (answer[p] === true || answer[p] === false) perms[p] = answer[p];
     const grant = {acknowledged: true, perms, declared: permissionList(e.manifest)};
     openWrites.delete(grantKey(e)); // a new answer replaces the projects the old one could write to
-    if (perms["write:edits"] === true && writeTarget() === bound) recordWrite(e, grant);
+    if (perms["write:edits"] === true && writeTarget() === bound) recordWrite(e);
     saveGrant(e, grant); if (e.perms) syncPerms(e);
     return true;
   }

@@ -81,7 +81,7 @@ globalThis.WaffleVisualHistory = (() => {
     const rows=new Map();
     let revealCurrent=false,state,chosen,shown=false,source,gitLoading=false,gitDone=false,commits=[],binding,snapshot;
     let epoch=0,paintFrame=0,previewFrame=0,worker=null,watch=null,session=null,project=null;
-    const liveBinding=()=>G.WaffleHost?.historyPath||G.WaffleHost?.folderGitGrant||G.WaffleHost?.projectPath||null;
+    const liveBinding=()=>G.WaffleHost?.historyPath||G.WaffleHost?.folderGitGrant||null;
     let savedBinding;
     const onBinding=event=>{if(event.detail?.fromSave)savedBinding=liveBinding();};
     G.addEventListener("atrium-git-binding",onBinding);

@@ -70,7 +70,7 @@ globalThis.__uiProbes = {async run() {
   };
   try {
     if (["source", "source-warning", "kicad"].includes(expected.phase)) {
-      await check(WaffleHost.historyPath === (expected.name || "maxout_conn.PrjPcb") && !WaffleHost.projectPath && !WaffleHost.baseToken,
+      await check(WaffleHost.historyPath === (expected.name || "maxout_conn.PrjPcb") && !h.folderProject(),
         "The original source opens with read-only history and no native save target");
     } else await check(h.project().name === "SNES-Tap", "The native window opened the imported design", h.project().name);
     await WaffleTheme.set({preset: "light"}, {persist: false});
@@ -146,10 +146,10 @@ globalThis.__uiProbes = {async run() {
       const replace = await until(() => nodes(".message-dialog button").find(b => ["Don’t Save", "Replace project"].includes(b.textContent)), "Confirm Open here");
       replace.click(); await opened;
       await check(h.project().name === "SNES-Tap previous" && h.project().documents.some(d => d.id === shared)
-        && WaffleHost.projectPath === expected.sibling, "Open here binds a different saved copy with the same document IDs");
+        && h.folderProject()?.manifestPath === expected.sibling.split(/[\\/]/).pop(), "Open here binds a different saved copy with the same document IDs");
       action("undo");
       await until(() => h.project().name === "SNES-Tap", "Undo Open");
-      await check(!WaffleHost.projectPath && !WaffleHost.baseToken, "Undo Open detaches the other file and its native write token");
+      await check(!h.folderProject(), "Undo Open detaches the other file and its native write token");
       const saved = h.saveProject();
       const panel = await post("cancelSavePanel");
       await check(panel && await saved === false, "Save asks for a destination after Undo Open and respects cancellation");
@@ -189,7 +189,7 @@ globalThis.__uiProbes = {async run() {
       field.value = "Edited J10"; field.dispatchEvent(new Event("change", {bubbles:true}));
       (await until(() => button("#inspector .blame-show", "Show history"), "Recheck the edited placement")).click();
       await until(() => query("#inspector .blame-line")?.textContent.includes("Not committed: Value"), "Show the real uncommitted KiCad edit");
-      await check(!WaffleHost.projectPath, "A genuine editor change stays uncommitted and keeps the KiCad source read-only");
+      await check(!h.folderProject(), "A genuine editor change stays uncommitted and keeps the KiCad source read-only");
       const unknown = pcb.items.find(i => !i.kicadSourceId);
       await check(!!unknown, "The public board contains an item without a retained source identifier");
       h.select([unknown.id], unknown.id);
@@ -231,7 +231,7 @@ globalThis.__uiProbes = {async run() {
       const pending = await until(() => button("#inspector .blame-show", "Show history"), "Find source attribution after editing");
       pending.click();
       await until(() => query("#inspector .blame-line")?.textContent.includes("Not committed: Value"), "Show the unsaved source value edit");
-      await check(!WaffleHost.projectPath, "A source edit appears as uncommitted and keeps the source read-only");
+      await check(!h.folderProject(), "A source edit appears as uncommitted and keeps the source read-only");
     } else {
       select("C1");
       const at = performance.now();

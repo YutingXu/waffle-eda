@@ -96,7 +96,7 @@ private final class ProbeTouchEvent: NSEvent {
         if let path = ProcessInfo.processInfo.environment["HARNESS_OPEN_PROJECT"] {
             let project = URL(fileURLWithPath: path)
             h.d.application(NSApp, openFiles: [project.path])
-            guard await h.until(25, { await self.h.truthy("return WaffleHost.projectPath === path || WaffleHost.historyPath === name || WaffleNavHost.folderProject?.()?.manifestPath === name", ["path": canon(project), "name": project.lastPathComponent]) }) else {
+            guard await h.until(25, { await self.h.truthy("return WaffleHost.historyPath === name || WaffleNavHost.folderProject?.()?.manifestPath === name", ["name": project.lastPathComponent]) }) else {
                 h.log(false, "the scratch project opened through the desktop host"); return
             }
         }
