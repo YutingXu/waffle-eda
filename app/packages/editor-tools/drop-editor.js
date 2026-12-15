@@ -181,7 +181,7 @@ globalThis.WaffleDropEditor = (() => {
       return {target:{kind:doc.kind === "pcb" ? "board" : "sheet",point:hit.point},hit};
     if (kinds.length === 1 && editable) {
       const [kind] = kinds, item = hit.item;
-      if (kind === "step" && doc.kind === "pcb" && item?.kind === "part" && globalThis.WafflePCBAppearance.placedFootprint(host.defs(), item, doc))
+      if (kind === "step" && doc.kind === "pcb" && item?.kind === "part" && Waffle.placedFootprint(host.defs(), item, doc))
         return {target:{kind:"part",id:item.id},hit};
       if (kind === "csv" && doc.kind === "schematic" && item?.widget?.type === "table")
         return {target:{kind:"table",id:item.id},hit};

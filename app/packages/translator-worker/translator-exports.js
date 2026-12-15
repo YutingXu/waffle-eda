@@ -104,7 +104,7 @@ globalThis.WaffleTranslatorExports = (() => {
   function boardBodies(doc, defs, visit) {
     for (const body of doc.bodies3d || []) visit(body,doc);
     for (const i of doc.items) if (i.kind === "part") {
-      const fp = Waffle.resolveFootprint(defs?.get?.(i.def), i);
+      const fp = Waffle.placedFootprint(defs, i, doc);
       for (const body of i.bodies3d || fp?.bodies3d || []) visit(body,i);
     }
   }

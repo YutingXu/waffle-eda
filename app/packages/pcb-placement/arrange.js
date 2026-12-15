@@ -71,7 +71,7 @@ globalThis.WaffleArrange = (() => {
   /** Unlocked parts whose courtyard is not inside the board outline (all parts when there is none). */
   function unplaced(doc, defs, project) {
     const D = defsOf(defs, project), outline = outlineOf(doc);
-    return (doc?.items || []).filter(i => i.kind === "part" && i.locked !== true && Waffle.resolveFootprint(D.get(i.def), i) && (!outline || !within(worldBox(i, D.get(i.def)), outline, 0))).map(i => i.id);
+    return (doc?.items || []).filter(i => i.kind === "part" && i.locked !== true && Waffle.placedFootprint(D, i, doc) && (!outline || !within(worldBox(i, D.get(i.def)), outline, 0))).map(i => i.id);
   }
 
   // Nets per part (pad number -> net), signal nets only.
@@ -97,7 +97,7 @@ globalThis.WaffleArrange = (() => {
     const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
     const region = rect || bbox(poly || outline);
     const want = new Set(o.ids || unplaced(doc, D));
-    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && Waffle.resolveFootprint(D.get(i.def), i));
+    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && Waffle.placedFootprint(D, i, doc));
     const locked = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked === true).map(i => i.id);
     if (!parts.length) return {moves: [], failed: [], locked, region, clusters: 0, ms: Math.round(now() - t0)};
 
@@ -145,7 +145,7 @@ globalThis.WaffleArrange = (() => {
     // Fixed footprints, free pads and vias (mounting holes) are obstacles.
     for (const i of doc.items) {
       if (want.has(i.id) && i.locked !== true) continue;
-      if (i.kind === "part" && Waffle.resolveFootprint(D.get(i.def), i)) mark(worldBox(i, D.get(i.def)), gap);
+      if (i.kind === "part" && Waffle.placedFootprint(D, i, doc)) mark(worldBox(i, D.get(i.def)), gap);
       else if ((i.kind === "pad" || i.kind === "via") && Number.isFinite(i.x)) { const r = Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.size || 0, 0.3) / 2; mark([i.x - r, i.y - r, i.x + r, i.y + r], gap); }
     }
     // Summed-area table of blocked cells; rebuilt after each placement.
@@ -164,7 +164,7 @@ globalThis.WaffleArrange = (() => {
     for (const r of rec) for (const net of r.nets) { if (!netPins.has(net)) netPins.set(net, []); netPins.get(net).push(r.n); }
     // Fixed parts on the same nets pull too (their centres).
     const fixedNet = new Map();
-    for (const i of doc.items) if (i.kind === "part" && !(want.has(i.id) && i.locked !== true) && Waffle.resolveFootprint(D.get(i.def), i)) {
+    for (const i of doc.items) if (i.kind === "part" && !(want.has(i.id) && i.locked !== true) && Waffle.placedFootprint(D, i, doc)) {
       const wb = worldBox(i, D.get(i.def)), c = [(wb[0] + wb[2]) / 2, (wb[1] + wb[3]) / 2];
       for (const net of netsOf(i, D.get(i.def))) { if (!fixedNet.has(net)) fixedNet.set(net, []); fixedNet.get(net).push(c); }
     }

@@ -32,7 +32,7 @@ globalThis.WaffleNetlistView = (() => {
           for (const item of doc.items) {
             if (netNames.has(item.net)) include(item);
             if (item.kind === "part" && (Object.values(item.pinNets || {}).some(n => netNames.has(n)) ||
-              globalThis.WafflePCBAppearance.placedFootprint(defs, item, doc)?.pads?.some(p => netNames.has(item.pinNets?.[p.number] ?? p.net)))) include(item);
+              Waffle.placedFootprint(defs, item, doc)?.pads?.some(p => netNames.has(item.pinNets?.[p.number] ?? p.net)))) include(item);
           }
         } else {
           // Keep the physical channel and root net names. The canvas draws the underlying

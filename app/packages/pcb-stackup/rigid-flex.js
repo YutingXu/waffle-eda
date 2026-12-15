@@ -588,7 +588,7 @@ globalThis.WaffleRigidFlex = (() => {
     };
     for (const i of doc.items) {
       if (i.kind === "pad") addPad(i, null);
-      else if (i.kind === "part") for (const p of globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc)?.pads || []) addPad(p, i);
+      else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) addPad(p, i);
     }
     for (const side of ["Top", "Bottom"]) {
       const regs = R.regions.filter(g => g.coverlay[side]);

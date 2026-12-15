@@ -197,7 +197,7 @@ globalThis.WaffleViaFence = (() => {
       if (it.kind === "via" && it.drill > 0) index.add(it.x, it.y, it.drill / 2, it.id);
       else if (it.kind === "pad" && it.drill > 0) index.add(it.x, it.y, it.drill / 2, it.id);
       else if (it.kind === "part") {
-        const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, it);
+        const fp = Waffle.placedFootprint(defs, it, board);
         for (const p of fp?.pads || []) if (p.drill > 0) { const c = A ? A.world([p.x, p.y], it) : [it.x + p.x, it.y + p.y]; index.add(c[0], c[1], p.drill / 2, it.id); }
       }
     }
@@ -1538,7 +1538,7 @@ globalThis.WaffleViaFence = (() => {
           // Footprints (pads & ref labels)
           for (const it of items) {
             if (it.kind !== "part") continue;
-            const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, it);
+            const fp = Waffle.placedFootprint(defs, it);
             const rot = (it.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
             let pminX = Infinity, pminY = Infinity, pmaxX = -Infinity, pmaxY = -Infinity;
             for (const pad of fp?.pads || []) {

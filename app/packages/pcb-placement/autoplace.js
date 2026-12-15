@@ -216,7 +216,7 @@ globalThis.WaffleAutoplace = (() => {
     const grid = Number.isFinite(c.grid) && c.grid > 0 ? c.grid : 0.25;
     const rule = dfaRule(doc, project), D = globalThis.WaffleDFA;
     const measure = rule?.measure || "courtyard";
-    const all = doc.items.filter(i => i.kind === "part" && globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc));
+    const all = doc.items.filter(i => i.kind === "part" && Waffle.placedFootprint(defs, i, doc));
     if (all.length > LIMITS.parts) fail("Auto placement handles up to " + LIMITS.parts + " footprints per run; select fewer.");
     const sheetOf = sheetIndex(project), R = globalThis.WaffleRooms;
     const selected = resolveParts(doc, o.components, "components");

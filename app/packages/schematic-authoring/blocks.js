@@ -38,7 +38,7 @@ globalThis.WaffleBlocks = (() => {
       delete item.sourceRecord;
       item.id="item-"+(items.length+1);
       if(item.kind==="part"){
-        if(!Waffle.resolveFootprint(def,source))throw Error("A selected component has no footprint.");
+        if(!Waffle.placedFootprint(defs,source,doc))throw Error("A selected component has no footprint.");
         if(!locals.has(def.id)){
           const copy=A.clone(def);copy.id="footprint-"+(library.length+1);locals.set(def.id,copy.id);library.push(copy);
         }

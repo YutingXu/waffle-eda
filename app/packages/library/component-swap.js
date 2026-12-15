@@ -287,7 +287,7 @@ globalThis.WaffleSwap = (() => {
   }
   function planVariant(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
-    const from=defs.get(part.def),placed=Waffle.resolveFootprint(from,part);if(!placed)return fail(part.ref+" has no footprint.");
+    const from=defs.get(part.def),placed=Waffle.placedFootprint(defs,part,doc);if(!placed)return fail(part.ref+" has no footprint.");
     const {def:target,added}=resolveDef(doc,defs,id,defId);
     if(!target?.footprint)return fail("Footprint "+defId+" is not available.");
     if(target.footprint.pads.length!==placed.pads.length)return fail(fpName(target)+" has a different pad count.");

@@ -1520,7 +1520,7 @@ globalThis.WaffleAutorouter = (() => {
       else if (i.kind === "via") emitVia(i, null, i.net || "", i.id);
       else if (i.kind === "pad") pad(i, null, 0);
       else if (i.kind === "part") {
-        const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc);
+        const fp = Waffle.placedFootprint(defs, i, doc);
         if (!fp) continue;
         (fp.pads || []).forEach((p, j) => pad(p, i, "pad" + j));
         (fp.shapes || []).forEach((s, j) => { if (s.points && (s.layer && (isCopper(s.layer) || keep(s.layer)))) line(s, i, i.id, "", "shape" + j); });
@@ -2121,7 +2121,7 @@ globalThis.WaffleAutorouter = (() => {
     airwires.forEach((a, i) => { const o = new Option(a.net + ": " + a.fromLabel + " → " + a.toLabel, String(i)); o.selected = selParts.has(a.fromId) || selParts.has(a.toId); connSel.add(o); });
     const partList = doc.items.filter(i => i.kind === "part").sort((a, b) => String(a.ref).localeCompare(String(b.ref), undefined, {numeric: true}));
     const compSel = el("select"); compSel.multiple = true; compSel.size = 6;
-    for (const p of partList) { const o = new Option(p.ref + " · " + (globalThis.WafflePCBAppearance.placedFootprint(defs, p, doc)?.name || p.value || ""), p.id); o.selected = selParts.has(p.id); compSel.add(o); }
+    for (const p of partList) { const o = new Option(p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value || ""), p.id); o.selected = selParts.has(p.id); compSel.add(o); }
     const area = sel.area || (doc.outline?.length ? A().bounds(doc.outline) : [0, 0, 10, 10]);
     const areaFields = ["x1", "y1", "x2", "y2"].map((k, i) => { const f = el("input"); f.type = "number"; f.dataset.numericUnit = "mm"; f.step = "0.1"; f.value = String(Math.round(area[i] * 1000) / 1000); f.className = "ar-num ui-field"; f.setAttribute("aria-label", k); return f; });
     const areaRow = el("div", null, "ar-area");

@@ -34,7 +34,7 @@ globalThis.WaffleTeardrops = (() => {
         const size = Math.min(i.w || 0, i.h || 0);
         if (size > 0 && !(i.drill >= size)) out.push({id: i.id, at: [i.x, i.y], r: size / 2, net: i.net || "", layer: i.layer || (i.drill > 0 ? "Multi" : "Top"), kind: "pad"});
       } else if (i.kind === "part" && o.pads) {
-        const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc); if (!fp) continue;
+        const fp = Waffle.placedFootprint(defs, i, doc); if (!fp) continue;
         for (const p of fp.pads || []) {
           const size = Math.min(p.w || 0, p.h || 0); if (!(size > 0) || p.drill >= size) continue;
           const layer = p.layer || (p.drill > 0 ? "Multi" : i.layer || "Top");
@@ -200,7 +200,7 @@ globalThis.WaffleTeardrops = (() => {
     const path = s => { const pts = Array.isArray(s.points) && s.points.length ? GC.pathPoints(s, .001) || s.points : null; return pts?.length ? pts : null; };
     try {
       if (i.kind === "part") {
-        const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, i); if (!fp) return null;
+        const fp = Waffle.placedFootprint(defs, i); if (!fp) return null;
         let bySide = cache.get(fp); if (!bySide) cache.set(fp, bySide = new Map());
         const side = i.layer || "Top";
         let r = bySide.get(side);

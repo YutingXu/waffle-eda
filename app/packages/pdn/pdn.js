@@ -1068,7 +1068,7 @@ globalThis.WafflePDN = (() => {
       if (i.kind === "via" && netIdx.has(i.net) && Number.isFinite(i.x)) addPad({kind: "via", x: i.x, y: i.y, diameter: +i.diameter || .6, drill: +i.drill || .3, shape: "round", fromLayer: i.fromLayer, toLayer: i.toLayer}, null, null, null, i.id, i.net);
       else if (i.kind === "pad" && netIdx.has(i.net)) addPad(i, null, null, null, i.id, i.net);
       else if (i.kind === "part") {
-        const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc);
+        const fp = Waffle.placedFootprint(defs, i, doc);
         for (const p of fp?.pads || []) { const pn = pinNet(i, p); if (netIdx.has(pn) && (+(p.w ?? p.diameter) > 0)) addPad(p, i, i.ref || i.id, String(p.number), i.id, pn); }
       }
     }

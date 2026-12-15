@@ -127,7 +127,7 @@ globalThis.WaffleDesignatorPlan = (() => {
     const parts = [], byId = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
-      const def = defs.get(item.def), fp = globalThis.WafflePCBAppearance.placedFootprint(defs, item, doc);
+      const def = defs.get(item.def), fp = Waffle.placedFootprint(defs, item, doc);
       if (!fp) continue;
       const rec = {item, def, fp, index: parts.length, side: isBottom(item) ? 2 : 1, body: worldBox(item, bodyLocal(fp)), target: false, fixed: null};
       parts.push(rec); byId.set(item.id, rec);

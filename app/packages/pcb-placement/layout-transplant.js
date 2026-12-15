@@ -623,7 +623,7 @@ globalThis.WaffleLayoutTransplant = (() => {
 
       if (copy.kind === "part") {
         const origDef = defs.get(src.def);
-        if (!globalThis.WafflePCBAppearance.placedFootprint(defs, src, doc)) fail("Component " + src.ref + " has no footprint definition.");
+        if (!Waffle.placedFootprint(defs, src, doc)) fail("Component " + src.ref + " has no footprint definition.");
         if (!defMap.has(origDef.id)) {
           const defCopy = cleanDef(origDef);
           defCopy.id = "blk-def-" + (libOut.length + 1);
@@ -1210,7 +1210,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (i.kind === "part") {
         counts.parts++;
         layers.add(i.layer === "Bottom" ? "Bottom" : "Top");
-        const d = defs.get(i.def), fp = Waffle.resolveFootprint(d, i);
+        const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i);
         components.push({
           ref: i.ref, value: i.value || "", footprint: fp?.name || d?.name || "",
           pads: (fp?.pads || []).filter(p => !p.thermalVia).length,

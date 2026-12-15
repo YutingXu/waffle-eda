@@ -200,7 +200,7 @@ globalThis.WaffleTutorial = (() => {
       }); },
       get annotated() { return once("annotated", () => { const refs = f.parts.map(i => up(i.ref)); return refs.length > 0 && refs.every(r => /^[A-Z_]+\d+$/.test(r)) && new Set(refs).size === refs.length; }); },
       get boardParts() { return once("bparts", () => (f.pcb?.items || []).filter(i => i.kind === "part")); },
-      get synced() { return once("synced", () => { const links = new Set(f.boardParts.map(i => i.link)); const want = f.parts.filter(i => Waffle.resolveFootprint(f.defs.get(i.def), i)); return want.length > 0 && want.every(i => links.has(i.link)); }); },
+      get synced() { return once("synced", () => { const links = new Set(f.boardParts.map(i => i.link)); const want = f.parts.filter(i => Waffle.placedFootprint(f.defs, i)); return want.length > 0 && want.every(i => links.has(i.link)); }); },
       get outline() { return once("outline", () => Array.isArray(f.pcb?.outline) && f.pcb.outline.length >= 3 ? f.pcb.outline : null); },
       get placed() { return once("placed", () => !!f.outline && f.boardParts.length > 0 && f.boardParts.every(i => {
         const pads = A().pins(i, f.defs.get(i.def), "pcb");

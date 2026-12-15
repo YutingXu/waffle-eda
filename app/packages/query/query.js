@@ -286,7 +286,7 @@ globalThis.WaffleQuery = (() => {
       if (o.kind === "part") {const b = globalThis.WaffleNavCommon?.itemBox?.(c.doc, c.defs, o); if (b && b.every(Number.isFinite)) return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];}
       return Number.isFinite(o.x) && Number.isFinite(o.y) ? [[o.x, o.y]] : [];
     }
-    const padsOf = part => {const d = c.defs.get(part.def); return (c.kind === "pcb" ? Waffle.resolveFootprint(d, part)?.pads : d?.symbol?.pins || d?.pins) || [];};
+    const padsOf = part => {const d = c.defs.get(part.def); return (c.kind === "pcb" ? Waffle.placedFootprint(c.defs, part, c.doc)?.pads : d?.symbol?.pins || d?.pins) || [];};
     const fn = (name, arg, args = [arg]) => {
       switch (name) {
         case "InNet": return o => same(netOf(c, o), arg);
@@ -416,7 +416,7 @@ globalThis.WaffleQuery = (() => {
     }
     if (c) getters.set("pincount",row=>{
       if (!row.sub && row.kind==="part") {
-        const def=c.defs.get(row.def), pins=c.kind==="pcb" ? Waffle.resolveFootprint(def, row)?.pads : def?.symbol?.pins || def?.pins;
+        const def=c.defs.get(row.def), pins=c.kind==="pcb" ? Waffle.placedFootprint(c.defs, row, c.doc)?.pads : def?.symbol?.pins || def?.pins;
         if (Array.isArray(pins)) return pins.length;
       }
       return null;

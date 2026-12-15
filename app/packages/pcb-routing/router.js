@@ -45,7 +45,7 @@ globalThis.WaffleRouter = (() => {
     for (const i of board.items || []) {
       note(i.layer); note(i.fromLayer); note(i.toLayer);
       if (i.kind === "part") {
-        const def = defs?.get?.(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+        const def = defs?.get?.(i.def), fp = Waffle.placedFootprint(defs, i, board);
         for (const p of fp?.pads || []) note(p.layer);
       }
     }
@@ -990,7 +990,7 @@ globalThis.WaffleRouter = (() => {
   function addBoardItem(W, it, defs) {
     const first = W.owners.length;
     if (it.kind === "part") {
-      const def = defs?.get?.(it.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, it) : def?.footprint;
+      const def = defs?.get?.(it.def), fp = Waffle.placedFootprint(defs, it);
       (fp?.pads || []).forEach((p, j) => addItem(W, {...p, kind:p.kind === "via" ? "via" : "pad", diameter:p.diameter || p.w}, it, "pad" + j));
       // Only shapes that explicitly name a copper or keep-out layer are routing obstacles.
       (fp?.shapes || []).forEach((s, j) => { if (s.points && (layerIndex(s.layer) >= 0 || s.layer === "Keepout")) addItem(W, {...s, kind:"graphic"}, it, "shape" + j); });

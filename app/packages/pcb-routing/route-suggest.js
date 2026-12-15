@@ -295,7 +295,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const A = globalThis.Waffle, box = [p[0] - 25, p[1] - 25, p[0] + 25, p[1] + 25];
     for (const it of windowOf(doc, defs, box)) {
       if (it.kind !== "part" || Math.hypot(it.x - p[0], it.y - p[1]) > 25) continue;
-      const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, it, doc); if (!fp) continue;
+      const fp = Waffle.placedFootprint(defs, it, doc); if (!fp) continue;
       for (const pad of fp.pads || []) {
         const c = A.world([pad.x, pad.y], it), w = pad.w || pad.diameter || 0, h = pad.h || pad.diameter || 0;
         if (Math.hypot(c[0] - p[0], c[1] - p[1]) > 1e-3) continue;

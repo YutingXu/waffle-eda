@@ -112,7 +112,7 @@ globalThis.WaffleRouteHabits = (() => {
     const A = globalThis.Waffle;
     for (const it of board.items) {
       if (it.kind !== "part") continue;
-      const fp = Waffle.resolveFootprint(defs?.get?.(it.def), it); if (!fp) continue;
+      const fp = Waffle.placedFootprint(defs, it, board); if (!fp) continue;
       if (Math.hypot(it.x - p[0], it.y - p[1]) > 30) continue;
       for (const pad of fp.pads || []) {
         const c = A.world([pad.x, pad.y], it), w = pad.w || pad.diameter || 0, h = pad.h || pad.diameter || 0;

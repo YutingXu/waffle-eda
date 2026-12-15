@@ -161,7 +161,7 @@ globalThis.WaffleBusRoute = (() => {
         let fp = null;
         for (const [num, n] of Object.entries(it.pinNets)) {
           if (n !== net) continue;
-          fp ||= Waffle.resolveFootprint(defOf(it.def), it)?.pads || [];
+          fp ||= Waffle.placedFootprint(defs, it)?.pads || [];
           for (const p of fp) if (String(p.number) === num && !p.holeOnly) addPad(p,it,num);
         }
       } else if (it.kind === "pad" && !it.holeOnly && it.net === net) addPad(it);

@@ -41,7 +41,7 @@ globalThis.WaffleFlexDRC = (() => {
       } else if (i.kind === "pad") {
         out.push({id:i.id, owner:i.id, label:"Pad " + (i.number || i.id), at:[i.x, i.y], size:Math.min(i.w || 0, i.h || 0), w:i.w || 0, h:i.h || 0, angle:i.angle || 0, round:/round|circle|oval|ellipse/i.test(i.shape || "round"), net:i.net || "", span:span(i.layer || (i.drill > 0 ? "Multi" : "Top"), i.drill)});
       } else if (i.kind === "part") {
-        for (const p of globalThis.WafflePCBAppearance.placedFootprint(defs, i, doc)?.pads || []) {
+        for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) {
           let layer = p.layer || (p.drill > 0 ? "Multi" : i.layer || "Top");
           if (i.layer === "Bottom" && !p.layer && !(p.drill > 0)) layer = "Bottom";
           out.push({id:i.id + ":" + p.number, owner:i.id, label:"Pad " + (i.ref || i.id) + "-" + p.number, at:A().world([p.x, p.y], i), size:Math.min(p.w || 0, p.h || 0), w:p.w || 0, h:p.h || 0,

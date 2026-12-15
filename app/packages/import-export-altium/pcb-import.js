@@ -223,7 +223,7 @@ globalThis.WafflePCB = (() => {
     if(!S || !globalThis.WaffleBoardShapeSources || !(doc.outline?.length>=3)) return null;
     for(const item of doc.items){
       if(item.kind!=="part") continue;
-      const fp=Waffle.resolveFootprint(defs?.get?.(item.def), item);
+      const fp=Waffle.placedFootprint(defs, item, doc);
       if(fp?.shapes?.some(s=>s.layer===layer) || fp?.pads?.some(p=>p.layer===layer)) return null;
     }
     const artwork=doc.items.filter(i=>i.layer===layer),width=artwork[0]?.width;

@@ -110,7 +110,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return row("TRACK",n(i.width || .15),l,clean(i.net),points(ps),id(),0);
     }
     function footprint(i,def) {
-      const chosen=Waffle.resolveFootprint(def,i);if(!chosen)return null;
+      const chosen=Waffle.placedFootprint(c.defs,i,d);if(!chosen)return null;
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const abs=p=>Waffle.world(p,i),local=p=>Waffle.world(p,frame),angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");

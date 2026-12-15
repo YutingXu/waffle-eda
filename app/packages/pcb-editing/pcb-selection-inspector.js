@@ -27,7 +27,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
     // group(key) (editor.js): the named Properties group a row belongs to; without it every row stays in the object's section.
     function inspectItem(section, item, group = /** @param {string} _key */ _key => section) {
       const ui = globalThis.WaffleNavHost.ui;
-      const footprint = i => !!(ctx.pcb() && i.kind === "part" && globalThis.WafflePCBAppearance.placedFootprint(ctx.defs(), i));
+      const footprint = i => !!(ctx.pcb() && i.kind === "part" && Waffle.placedFootprint(ctx.defs(), i));
       const placed = footprint(item), at = placed ? group("Placement") : section;
       let side = isBottom(item) ? "Bottom" : "Top", sides = null;
       if (placed) {

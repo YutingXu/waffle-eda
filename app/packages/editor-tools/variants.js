@@ -418,7 +418,7 @@ globalThis.WaffleVariants = (() => {
       const ref = clean(item.ref);
       if (/^#/.test(ref) || def?.power === true || def?.virtual === true || item.virtual === true || item.excludeFromBOM === true || def?.excludeFromBOM === true) continue;
       const pins = def?.symbol?.pins || [];
-      const footprint = clean(onBoard ? Waffle.resolveFootprint(defs.get(placed.def), placed)?.name : def?.footprintName || Waffle.resolveFootprint(def, item)?.name || item.parameters?.Footprint);
+      const footprint = clean(onBoard ? Waffle.placedFootprint(defs, placed)?.name : def?.footprintName || Waffle.resolveFootprint(def, item)?.name || item.parameters?.Footprint);
       if (!onBoard && !footprint) continue; // power ports, graphics and symbol-only parts
       if (!onBoard && pins.length && pins.every(p => p.electrical === 7)) continue;
       const id = ref && !ref.includes("?") ? ref.toUpperCase() : "#" + g.key;

@@ -775,7 +775,7 @@ globalThis.WaffleKiCad = (() => {
       const fallback=mate && read(mate,other);
       const pars=appliedParams ? appliedParams(i,def,fallback) : fallbackParameters(parameters(i,def),fallback);
       const fields=fieldOf(pars);
-      const fpName=A.resolveFootprint(def,i)?.name||i.footprintName||def?.footprint?.name||def?.footprintName||(mate&&A.resolveFootprint(other,mate)?.name)||mate?.footprintName||other?.footprint?.name||"";
+      const fpName=A.resolveFootprint(def,i)?.name||i.footprintName||def?.footprintName||(mate&&A.resolveFootprint(other,mate)?.name)||mate?.footprintName||other?.footprint?.name||"";
       cells.push([i.ref,i.value,fpName,fields.manufacturer,fields.mpn||pars["PART NUMBER"]||""]);
     }
     return {name:nameFor(d.name,"-BOM.csv"),content:cells.map(row=>row.map(csv).join(",")).join("\r\n")+"\r\n",diagnostics:["Lists placed components on the selected document, including do-not-populate placements."],counts:{components:parts.length}};

@@ -115,7 +115,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     // item: the placed part, whose chosen alternate footprint is written in place of the default.
     function footprint(def,bottom=false,mirror=false,item=null) {
       // Pro board components have no mirror flag: a mirrored part uses its reflected footprint.
-      const chosen=Waffle.resolveFootprint(def,item), alternate=chosen && chosen!==def.footprint ? "/"+chosen.name : "";
+      const chosen=item?Waffle.placedFootprint(c.defs,item):def?.footprint, alternate=item?.footprintName && chosen && chosen!==def.footprint ? "/"+chosen.name : "";
       const fp=Waffle.pcbMirror.placed({mirror},chosen).footprint;if(!fp)return null;
       const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+alternate+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
@@ -225,7 +225,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         if(raw){const r=JSON.parse(raw);if(!r[2] && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
         const l=layer(i.layer || "Top");
         if(i.kind==="part"){
-          const def=c.defs.get(i.def);if(!Waffle.resolveFootprint(def,i))ok=false;
+          const def=c.defs.get(i.def);if(!Waffle.placedFootprint(c.defs,i))ok=false;
           else{
             const placed=placement(i,def,i.layer,i.mirror===true),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
             out.push(["COMPONENT",k,0,l,...bp(loc(i)),-(i.angle||0),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),

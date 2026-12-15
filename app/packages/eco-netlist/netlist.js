@@ -81,7 +81,7 @@ globalThis.WaffleNetlist = (() => {
       document = board.id;
       for (const i of board.items) {
         if (i.kind !== "part" || !annotated(i.ref)) continue;
-        const d = defs.get(i.def), fp = Waffle.resolveFootprint(d, i);
+        const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
         if (comps.has(up(i.ref))) { issues.push("Duplicate board designator " + i.ref + "; only the first is listed."); continue; }
         o.onPart?.(i.ref, board, i);
         const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",

@@ -381,7 +381,7 @@ globalThis.WafflePDNView = (() => {
     const loadRefs = new Set((N?.loads || []).map(l => l.ref));
     for (const it of doc.items || []) {
       if (it.kind !== "part") continue;
-      const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, it, doc);
+      const fp = Waffle.placedFootprint(defs, it, doc);
       const rot = (it.rot || 0) * Math.PI / 180, co = Math.cos(rot), si = Math.sin(rot);
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const pad of fp?.pads || []) {

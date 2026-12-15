@@ -233,7 +233,7 @@ globalThis.WaffleLength = (() => {
       const rec = padRecord(i, null, i.net, -1, copper); if (!rec) return;
       bucketOf(nets, i.net).pads.push(rec);
     } else if (i.kind === "part" && i.pinNets) {
-      const fp = Waffle.resolveFootprint(defOf(defs, i.def), i); if (!fp?.pads) return;
+      const fp = Waffle.placedFootprint(defs, i); if (!fp?.pads) return;
       for (let j = 0; j < fp.pads.length; j++) {
         const p = fp.pads[j], net = i.pinNets[p.number]; if (!net || (only && net !== only)) continue;
         const rec = padRecord(p, i, net, j, copper); if (!rec) continue;
@@ -1009,7 +1009,7 @@ globalThis.WaffleLength = (() => {
       } else if (i.kind === "pad") {
         const rec = padRecord(i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);
       } else if (i.kind === "part") {
-        const fp = globalThis.WafflePCBAppearance.placedFootprint(defs, i, board);
+        const fp = Waffle.placedFootprint(defs, i, board);
         for (const sh of fp?.shapes||[])keepout(sh,i);
         for (const p of fp?.pads || []) { const rec = padRecord(p, i, i.pinNets?.[p.number] ?? p.net ?? "", 0, copper); if (rec) addPad(rec,p,i); }
       }

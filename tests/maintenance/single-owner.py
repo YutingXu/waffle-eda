@@ -830,7 +830,7 @@ PLACED_ASSIGN = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*=\s*[\w.]*?(?:\?\.)?g
                            r"\b(\w+)\s*=\s*[\w.]*?(?:defs|D|defMap|lib|library|index)\w*\s*(?:\?\.)?\.get\s*(?:\?\.)?\(\s*\w+\.def\s*\)")
 PLACED_WINDOW = 30
 # A line that asks the owner may fall back to the default where the owner is not loaded.
-PLACED_OWNER = re.compile(r"\b(?:placedFootprint|readDefinition|resolveFootprint)\s*\(")
+PLACED_OWNER = re.compile(r"\bplacedFootprint\s*\(")
 # Definition editors: they read or rewrite the definition itself, not one placed part's footprint.
 PLACED_DEFINITION_READS = {
     "app/packages/pcb-stackup/stackup.js": ("if (def?.footprint && !seen.has(def))",),  # layer remap rewrites the library definitions
@@ -840,6 +840,8 @@ PLACED_DEFINITION_READS = {
         "if (curDef?.footprint) {",  # looks up the definition's mirrored counterpart
     ),
     "app/packages/import-export-kicad/kicad-export.js": ("resolved===def?.footprint",),  # is the placed footprint the definition's default?
+    "app/packages/import-export-altium/altium-export.js": (  # does the part select the definition's default?
+        "Atr.resolveFootprint(def, i) === def?.footprint", "Atr.resolveFootprint(def, item) === def.footprint"),
     "app/packages/translator-worker/source-copy.js": ("observed?.footprint", "!baseDef?.footprint||!afterDef?.footprint"),  # definition round trip
 }
 

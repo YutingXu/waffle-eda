@@ -503,7 +503,7 @@ globalThis.WaffleComponentClasses = (() => {
           const map = new Map();
           for (const p of parts(board)) {
             const def = defs?.get?.(p.def);
-            const fp = Waffle.resolveFootprint(def, p)?.name || def?.footprintName || p.parameters?.Footprint || "—";
+            const fp = Waffle.placedFootprint(defs, p, board)?.name || def?.footprintName || p.parameters?.Footprint || "—";
             const val = p.value || def?.value || def?.name || "—";
             const layer = p.side === "bottom" || p.layer === "Bottom" ? "Bottom" : "Top";
             map.set(p.ref, {part: p, def, fp, val, layer});
@@ -563,7 +563,7 @@ globalThis.WaffleComponentClasses = (() => {
             g.stroke();
           }
           for (const p of boardParts) {
-            const fp = Waffle.resolveFootprint(defs?.get?.(p.def), p);
+            const fp = Waffle.placedFootprint(defs, p);
             const rot = (p.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
             for (const pad of fp?.pads || []) {
