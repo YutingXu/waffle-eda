@@ -884,6 +884,10 @@ declare var WaffleGeometryReceipts: {
     {features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[]; ambiguous: boolean};
   boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
     ((item: Item) => import("../app/kernel/geometry/resolved-geometry").Bounds | null) | null;
+  boardItemGeometry(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
+    ((item: Item) => {bounds: import("../app/kernel/geometry/resolved-geometry").Bounds | null;
+      features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[];
+      bores: readonly {bore: import("../app/kernel/geometry/resolved-geometry").Bore; bounds: import("../app/kernel/geometry/resolved-geometry").Bounds}[]}) | null;
   ownerBounds(view: import("../app/kernel/geometry/resolved-geometry").GeometryView,
     owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;
