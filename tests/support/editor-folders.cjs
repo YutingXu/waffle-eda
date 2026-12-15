@@ -38,7 +38,11 @@ module.exports = function editorFolders(native) {
     return volume.host[method]({...data,grant:volume.grant});
   }
   Object.assign(native,{
-    chooseProjectFolder:async ({name})=>create(name),
+    // As every host: the user creates a folder (here, the suggested one) and the manifest is named after it.
+    chooseProjectFolder:async ({mode,name})=>{
+      assert.equal(mode,"create","the stand-in chooser only creates folders");
+      return create(name.replace(/\.waffle$/i,"").split(/[\\/]/).pop()+".waffle");
+    },
     folderReadLease:async data=>request("folderReadLease",data),folderRead:async data=>request("folderRead",data),
     folderRelease:async data=>request("folderRelease",data),folderAdopt:async data=>request("folderAdopt",data),
     folderClose:async ({grant})=>disks.delete(grant),

@@ -184,6 +184,13 @@ namespace Waffle.Windows
                 try
                 {
                     if (newManifest == null) CheckProjectSelection(selection);
+                    else
+                    {
+                        // The chosen folder names the project: a drive root or a name that is not portable is refused, as on Linux.
+                        string folderName = newManifest.Substring(0, newManifest.Length - ".waffle".Length);
+                        if (folderName.StartsWith(".", StringComparison.Ordinal) || FolderFormat.PathName(folderName).Contains("/")) throw FolderFormat.Invalid("path");
+                        FolderFormat.PathName(newManifest);
+                    }
                     bool directory = Directory.Exists(selection);
                     string root = directory ? selection : Path.GetDirectoryName(selection);
                     string name = newManifest ?? (directory ? FolderProject.SelectedManifest(native, root) : Path.GetFileName(selection));
@@ -238,16 +245,14 @@ namespace Waffle.Windows
         {
             if (!(ui is IFolderUi dialogs) || !(fs is IFolderPlatform native)) throw new HostError("Folder projects are unavailable here.");
             string mode = Str(request, "mode"); if (mode != "open" && mode != "create") throw FolderFormat.Invalid("chooser mode");
-            string hint = Str(request, "name");
-            if (hint != null) FolderFormat.PathName(hint);
             int generation = pageGeneration;
             dialogs.PickFolder(mode == "create", root =>
             {
                 if (generation != pageGeneration) return;
                 if (root == null) { Reply(id, false); return; }
-                string suggested = hint ?? new DirectoryInfo(root).Name;
-                if (!suggested.EndsWith(".waffle", StringComparison.OrdinalIgnoreCase)) suggested += ".waffle";
-                OfferFolder(root, id, false, mode == "create" ? suggested : null);
+                // A new project's manifest is named after the folder the user chose, as on macOS and Linux;
+                // the page names an untitled project after it.
+                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null);
             });
         }
         void FolderAction(int id, string action, Map r)

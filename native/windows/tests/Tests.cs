@@ -817,6 +817,19 @@ namespace Waffle.Windows.Tests
             Check(!File.Exists(Path.Combine(work, "Board.waffle.d-sheet.waffle-lock")) && File.Exists(Path.Combine(work, "Board.waffle.s-a.waffle-lock")), "closing the grant removes only its own locks");
             host.Receive(page, Msg("id", 7, "action", "collabLocks", "grant", grant));
             Check((string)ui.Last["error"] == "The active Waffle project changed.", "closed grant cannot list locks");
+            group = "new project folder";
+            // The manifest is named after the chosen folder, not the page's suggestion.
+            var chosen = Directory.CreateDirectory(Path.Combine(scratch, "USB Bridge")).FullName;
+            ui.Saves.Enqueue(chosen);
+            host.Receive(page, Msg("id", 8, "action", "chooseProjectFolder", "mode", "create", "name", "Untitled.waffle"));
+            Check((string)((Dictionary<string, object>)ui.Last["result"])["manifest"] == "USB Bridge.waffle", "a new project's manifest is named after its folder");
+            foreach (var refused in new[] { Path.GetPathRoot(scratch), Directory.CreateDirectory(Path.Combine(scratch, "Bench.")).FullName,
+                                            Directory.CreateDirectory(Path.Combine(scratch, ".hidden")).FullName })
+            {
+                ui.Saves.Enqueue(refused);
+                host.Receive(page, Msg("id", 8, "action", "chooseProjectFolder", "mode", "create"));
+                Check((string)ui.Last["error"] == "Invalid folder project path.", "a drive root or an unportable folder name cannot name a project: " + refused);
+            }
             host.Closing();
             Check(GitQuery.FolderOps.Contains("lfsStatus") && GitQuery.Arguments("lfsStatus", null) == "{}" && GitQuery.Arguments("lfsLock", new Dictionary<string, object> { { "confirm", true } }) != null &&
                   GitQuery.Arguments("lfsLock", new Dictionary<string, object> { { "path", "x" } }) == null, "Git LFS lock queries");

@@ -4,8 +4,8 @@
 // width ↔ current ↔ rise solver, via barrels, the direction of every modifier, and the
 // Current Capacity design rule (positive and negative cases, PDN-driven currents).
 const assert = require("node:assert/strict");
-for (const m of ["model", "stackup", "pcb-pours", "pdn", "rules", "ipc2152"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, MIL = .0254, UM2 = 1e6 * MIL * MIL;
+for (const m of ["model", "stackup", "pcb-pours", "pdn", "rules", "ipc2152", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, U = WaffleUndoStore, MIL = .0254, UM2 = 1e6 * MIL * MIL;
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");
 const log = s => globalThis.print ? print(s) : console.log(s);
@@ -149,6 +149,122 @@ const rules = (props, extra = {}) => {
   const mcp = C.headless({source: "pdn", only_failing: true}, host);
   assert.equal(mcp.rows.length, 1); assert.equal(mcp.rows[0].id, "t1"); assert.equal(mcp.rows[0].current_basis, "pdn");
   log("PDN-driven: t1 carries " + v[0].current.actual + " A (fails), t2 0.2 A (passes); check() " + chk.summary.ms + " ms");
+}
+// ---- 7. the PDN current cache is keyed on the solver input: any edit the solve sees misses it
+{
+  // J1 and U1 have a VBUS pin and a GND pin; each net has a direct track and a detour, and GND is the return net.
+  const defs2 = new Map([["p2", {id: "p2", name: "p2", footprint: {pads: [pad(1, 0, 0, 3, 3), pad(2, 0, 6, 3, 3)], shapes: []}}]]);
+  const both = (id, ref, x) => ({...part(id, ref, x, 15, "VBUS"), pinNets: {1: "VBUS", 2: "GND"}});
+  const track = (id, net, points) => ({id, kind: "track", net, layer: "Top", width: .25, points});
+  const doc = {...board(.25), items: [track("t1", "VBUS", [[10, 15], [50, 15]]), track("t3", "VBUS", [[10, 15], [10, 5], [50, 5], [50, 15]]), both("j1", "J1", 10), both("u1", "U1", 50),
+    track("g1", "GND", [[10, 21], [50, 21]]), track("g2", "GND", [[10, 21], [10, 27], [50, 27], [50, 21]])]};
+  doc.pdn = P.normalize({nets: [{net: "VBUS", returnNet: "GND", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 3}]}]});
+  const item = (d, id) => d.items.find(i => i.id === id);
+  const amps = r => JSON.stringify([[...r.tracks].map(([id, v]) => [id, v.current]), [...r.vias].map(([id, v]) => [id, v.current]), r.notes]);
+  const split = C.pdnCurrents(doc, defs2);
+  assert.equal(C.pdnCurrents(doc, defs2), split, "an unchanged board is a cache hit");
+  assert.ok(split.tracks.get("t1").current < 2.5 && split.tracks.get("t3").current > .5, "two parallel tracks share the 3 A");
+  assert.ok(split.tracks.get("g1").current < 2.5 && split.tracks.get("g2").current > .5, "and the return current splits over the GND tracks");
+  const edits = [["detour track moved to Bottom", d => { item(d, "t3").layer = "Bottom"; }],
+    ["load part flipped to Bottom", d => { item(d, "u1").layer = "Bottom"; }],
+    ["load pin moved to another net", d => { item(d, "u1").pinNets = {1: "OTHER", 2: "GND"}; }],
+    ["Top copper thickened", d => { d.stackup.layers.find(l => l.key === "Top").thickness = .07; }],
+    ["return detour moved to Bottom", d => { item(d, "g2").layer = "Bottom"; }],
+    ["return track widened", d => { item(d, "g1").width = 1; }]];
+  for (const [label, edit] of edits) {
+    const d = structuredClone(doc);
+    C.pdnCurrents(d, defs2);
+    edit(d);
+    assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), label + ": the cached currents are the fresh solve");
+  }
+  const moved = structuredClone(doc);
+  C.pdnCurrents(moved, defs2); item(moved, "t3").layer = "Bottom";
+  near(C.pdnCurrents(moved, defs2).tracks.get("t1").current, 3, 1e-3, "the disconnected detour leaves all 3 A on t1");
+  assert.deepEqual(R.drc(moved, defs2, rules({source: "pdn", current: 0}), {types: ["currentCapacity"]}).violations.map(v => v.id), ["t1"], "the DRC flags t1 only");
+  // On a board in the undo journal's project, a hit builds no job and serialises nothing; a committed
+  // edit misses, and so does an edit the journal has not synced yet (the jobs are the key then).
+  const p = Waffle.project("PDN cache"), d = structuredClone(doc);
+  p.documents = [...p.documents.filter(x => x.kind !== "pcb"), d];
+  U.reset(); U.touch(p); U.sync(p);
+  let built = 0, serialised = 0;
+  const stringify = JSON.stringify, counted = fn => {
+    built = serialised = 0;
+    globalThis.WafflePDN = {...P, job: (...a) => (built++, P.job(...a)), analyze: (...a) => (built += 2, P.analyze(...a))};
+    JSON.stringify = (...a) => (serialised++, stringify(...a));
+    try { return fn(); } finally { globalThis.WafflePDN = P; JSON.stringify = stringify; }
+  };
+  const first = counted(() => C.pdnCurrents(d, defs2)), missCost = [built, serialised];
+  assert.equal(counted(() => C.pdnCurrents(d, defs2)), first, "the journal key hits");
+  assert.deepEqual([built, serialised], [0, 0], "a hit builds no job and serialises nothing");
+  assert.deepEqual(missCost, [2, 0], "a miss builds the supply and return jobs once and serialises nothing");
+  item(d, "g2").layer = "Bottom"; U.touch(p); U.sync(p);
+  assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "a committed edit misses the journal key");
+  // The journal versions alone do not say which defs or which items array: another of either misses.
+  const moved2 = new Map([["p2", {...defs2.get("p2"), footprint: {pads: [pad(1, 0, 0, 3, 3), pad(2, 0, -6, 3, 3)], shapes: []}}]]);
+  assert.equal(amps(C.pdnCurrents(d, moved2)), amps(C.pdnCurrents(d, moved2, {fresh: true})), "other defs miss the journal key");
+  C.pdnCurrents(d, defs2);
+  d.items = d.items.map(i => i.id === "t3" ? {...i, layer: "Bottom"} : i);
+  assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "another items array misses the journal key");
+  // A drag moves items outside the journal: while it runs the jobs are the key.
+  U.touch(p); U.sync(p); C.pdnCurrents(d, defs2);
+  globalThis.WaffleNavHost = {doc: () => d, drag: () => ({before: []})};
+  item(d, "g2").layer = "Top";
+  assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "a drag in progress misses the journal key");
+  delete globalThis.WaffleNavHost;
+  item(d, "g1").width = 1; U.touch(p);
+  assert.equal(U.documentVersions(d, undefined, true), null, "the journal has not synced the edit yet");
+  assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "an edit before the journal syncs misses the job key");
+  // In the DRC worker the undo store has no root. The DRC engine's own journal (WaffleDRCOnline.snapshots;
+  // the board mirror's in the worker) reaches the cache through WaffleRules.drc, so a pass over an
+  // unchanged board builds no job, and a recorded edit misses.
+  U.reset();
+  for (const m of ["nav-common", "spatial", "connectivity", "drc", "checks", "drc-online", "kernel/transactions/edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const J = WaffleDRCOnline.snapshots(), set = rules({source: "pdn", current: 0});
+  const drc = () => counted(() => R.drc(d, defs2, set, {types: ["currentCapacity"], journal: J}).violations.map(v => v.id + " " + v.current.actual));
+  J.record(d, null, null, "k");
+  const before = drc(), passCost = built;
+  assert.deepEqual([drc(), built], [before, 0], "a pass over an unchanged board builds no job");
+  assert.ok(passCost > 0, "the first pass solves");
+  item(d, "g2").layer = "Bottom"; item(d, "t3").layer = "Bottom"; J.record(d, null, null, "k");
+  const after = drc();
+  assert.ok(built > 0, "a recorded edit misses");
+  assert.deepEqual(after, R.drc(d, defs2, set, {types: ["currentCapacity"]}).violations.map(v => v.id + " " + v.current.actual), "and gives the fresh findings");
+  // The online engine passes the journal it reads: a second engine's whole-board pass over the same board hits.
+  const engine = () => WaffleDRCOnline.create({budget: 30}).update(d, defs2, set, {journal: J}).violations.filter(v => v.type === "currentCapacity").map(v => v.id);
+  const online = counted(engine), onlineCost = built;
+  assert.deepEqual([counted(engine), built], [online, 0], "the online engine's pass builds no job on a hit (first pass built " + onlineCost + ")");
+  log("PDN cache: " + edits.length + " edits each miss the cache; t1 " + split.tracks.get("t1").current.toFixed(3) + " A → 3 A after the detour leaves Top; a journal hit builds 0 jobs (a miss " + missCost[0] + ")");
+}
+// ---- 8. one conductor solve per distinct input: rows are bit-identical to a direct solve
+{
+  // The same widths on two nets with different currents: the memo keys on the current too.
+  const tracks = ["VBUS", "V5"].flatMap((net, n) => [.25, .5, .25, 1, .5, .25].map((w, k) => ({id: net + k, kind: "track", net, layer: k % 2 ? "Bottom" : "Top", width: w, points: [[10, 15 + k + 7 * n], [50, 15 + k + 7 * n]]})));
+  const doc = board(.25, tracks), {layers, board: thick} = C.layersOf(doc, defs);
+  const ck = C.check(doc, defs, {currents: {VBUS: 3, V5: 1}, source: "rule", max_rise: 10});
+  assert.ok(ck.rows.filter(r => r.kind === "track").length === 13 && ck.rows.some(r => r.kind === "pad"), "tracks and pads are checked");
+  assert.deepEqual([...new Set(ck.rows.map(r => r.current))].sort(), [1, 3], "two currents");
+  for (const r of ck.rows) {
+    if (r.kind === "via") continue;
+    const L = layers.get(r.layer), o = {width: r.width, thickness: L.t, internal: L.internal, board: thick, plane: L.plane, k: .2, method: r.method};
+    assert.ok(Object.is(r.allowed, C.conductor({...o, rise: r.maxRise}).current) && Object.is(r.rise, C.conductor({...o, current: r.current}).rise), r.id + " is bit-identical to a direct solve");
+  }
+  // Four layers, Bottom copper twice as thick, two maximum rises: the same width on Top and Inner 1 differs
+  // only in being internal, on Top and Bottom only in thickness, on nets A and B only in the rise.
+  const four = board(.25, ["A", "B"].flatMap((net, n) => ["Top", "Inner 1", "Bottom"].map((layer, k) => ({id: net + k, kind: "track", net, layer, width: .5, points: [[10, 5 + 3 * k + 10 * n], [50, 5 + 3 * k + 10 * n]]}))));
+  four.stackup = {version: 1, layers: S.build(["Signal", "Signal", "Signal", "Signal"]).layers.map(l => S.isCopper(l) ? {...l, thickness: l.key === "Bottom" ? .07 : .035} : l)};
+  // IPC-2221 derates internal layers (the IPC-2152 chart does not), so both methods are checked.
+  const L4 = C.layersOf(four, defs);
+  let checked = 0;
+  for (const method of ["ipc2152", "ipc2221"]) {
+    const rows = C.evaluate(four, defs, {ruleFor: o => ({maxRise: o.net === "A" ? 10 : 20, current: 2, method, source: "rule"}), set: null}).rows.filter(r => /^[AB]\d$/.test(r.id));
+    assert.deepEqual(rows.map(r => [r.id, r.internal, r.thickness, r.maxRise]).sort(), [["A0", false, .035, 10], ["A1", true, .035, 10], ["A2", false, .07, 10], ["B0", false, .035, 20], ["B1", true, .035, 20], ["B2", false, .07, 20]]);
+    for (const r of rows) {
+      const L = L4.layers.get(r.layer), o = {width: r.width, thickness: L.t, internal: L.internal, board: L4.board, plane: L.plane, k: .2, method: r.method};
+      assert.ok(Object.is(r.allowed, C.conductor({...o, rise: r.maxRise}).current) && Object.is(r.rise, C.conductor({...o, current: r.current}).rise), method + " " + r.id + " is bit-identical to a direct solve");
+    }
+    checked += rows.length;
+  }
+  log("Conductor memo: " + (ck.rows.length + checked) + " rows bit-identical to direct solves");
 }
 // Equal physical cross-sections, one in mil² and one in mm², plus the internal/external ratio.
 {
