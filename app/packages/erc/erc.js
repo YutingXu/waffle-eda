@@ -47,7 +47,7 @@ globalThis.WaffleERC = (() => {
     {id:"duplicatePinNumbers", group:"Components", name:"Duplicate pin numbers", level:"Error",
       help:"A placed component symbol defines two or more pins with the same pin number in the same display mode."},
     {id:"offGrid", group:"Documents", name:"Off-grid objects", level:"Warning",
-      help:"An electrical object or pin endpoint does not lie on the sheet's electrical grid."},
+      help:"An electrical object or pin endpoint does not lie on the sheet's snap grid."},
     {id:"boardMismatch", group:"Documents", name:"Components missing from schematic or board", level:"Warning",
       help:"A component is placed on only one side of a linked schematic and board."},
     {id:"missingSheet", group:"Documents", name:"Sheet symbols without a child sheet", level:"Error",
