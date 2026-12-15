@@ -8,6 +8,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
   const uuid=key=>WaffleSourceFile.sha256(WaffleZip.utf8(key)).slice(0,32);
   const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];
   const lineStyle=["LINESTYLE","st1",null,0,"",1];
+  // Line type 1 is dashed (ESCH_PrimitiveLineType).
+  const dashStyle=["LINESTYLE","st3",null,1,"",1];
   const attr=(id,parent,name,value,p=null,show=false)=>["ATTR",id,parent,name,String(value ?? ""),0,+show,p?.[0]??null,p?.[1]??null,0,"st2",0];
   function packageFiles(c,docs,stem) {
     const files=[], meta={schematics:{},pcbs:{},panels:{},symbols:{},footprints:{},devices:{},boards:{},config:{title:stem,cbbProject:false}};
@@ -15,7 +17,11 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     // A Pro Device and Unique ID bind a schematic placement to its board
     // footprint. A repeated R1 on a different source board has its own identity.
     const projects=new Map(), links=new Map();
+    // What a compile mask covers on each sheet (WaffleSchObjects.maskedExport). A linked symbol is the
+    // masked definition, on the schematic and the board alike; a part with no live unit is not linked.
+    const maskPlan=WaffleSchObjects.maskedExport(c.project.documents,c.defs);
     for(const d of docs){
+      const masks=d.kind==="schematic"?maskPlan.of(d):null;
       const src=c.source(d), projectKey=src?.manifest || c.project;
       if(!projects.has(projectKey))projects.set(projectKey,new Map());
       const manifest=src?.manifest, member=src?.path || "", pcb=/(?:^|\/)PCB\/([^/]+)\.epcb$/i.exec(member);
@@ -26,7 +32,11 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         const key=JSON.stringify([group,i.link,i.ref]), def=c.defs.get(i.def);
         if(!groups.has(key))groups.set(key,{key:uuid("instance/"+d.id+"/"+i.id)});
         const pair=groups.get(key);links.set(i.id,pair);
-        if(d.kind==="schematic"){if(pair.sym && pair.sym!==def)pair.ambiguous=true;pair.sym=def;}
+        if(d.kind==="schematic"){
+          const sym=masks.partDef(i,def);
+          if(pair.sym && pair.sym!==sym)pair.ambiguous=true;
+          pair.sym=sym;if(masks.offBoard(i))pair.off=true;
+        }
         else{if(pair.pcb)pair.ambiguous=true;pair.pcb=i;pair.fp=def;}
       }
     }
@@ -127,25 +137,33 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       return did;
     }
     function placement(i,def,side,mirror=false) {
-      const p=links.get(i.id), matched=p && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
+      const p=links.get(i.id), matched=p && !p.off && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
       const symbolDef=matched?p.sym:def, footprintDef=matched?p.fp:def;
       const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror);
       const key=matched?p.key:uuid("instance/"+i.id);
       return {sid,fp,key,did:device(symbolDef,sid,fp),part:(symbolDef.name || symbolDef.id)+"."+(i.unit || i.part || 1)};
     }
     function schematic(d) {
-      const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,font];
+      // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
+      const masks=maskPlan.of(d), dashed=d.items.some(i=>i.kind==="compilemask");
+      const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,...(dashed?[dashStyle]:[]),font];
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
       const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
       const at=(p,kind="wire")=>wires.find(w=>w.kind===kind && w.points.some((b,n)=>n && on(p,w.points[n-1],b)));
-      const joints=d.items.filter(i=>i.kind==="junction").map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
+      const joints=d.items.filter(i=>i.kind==="junction" && !masks.ids.has(i.id)).map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
       const labelWires=new Map(),named=new Map(), circuit=Waffle.connectivity(d,c.defs);
-      for(const i of d.items)if(i.kind==="netlabel"){
+      for(const i of d.items)if(i.kind==="netlabel" && !masks.ids.has(i.id)){
         const w=at(loc(i)) || at(loc(i),"bus");if(!w)continue;
         labelWires.set(i.id,w);if(!named.has(w.id))named.set(w.id,new Set());named.get(w.id).add(i.text);
       }
       for(const i of d.items){
         c.check();owner=i;let ok=true,why;
+        const masked=masks.plan(i);
+        if(masked && masked.as!=="pinless"){
+          for(const g of masked.items || [])rows.push(g.kind==="label"?["TEXT",id(),...sp(loc(g)),0,g.text,"st2",0]:["POLY",id(),g.points.flatMap(sp),+!!g.closed,g.dash?"st3":"st1",0]);
+          add(i.kind,masked.as==="dropped"?"dropped":"approximated",masked.reason);
+          continue;
+        }
         if(i.kind==="wire" || i.kind==="bus"){
           const k=wireIds.get(i.id), segs=[];
           let current=[];
@@ -169,9 +187,10 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         } else if(i.kind==="label" || i.kind==="text")rows.push(["TEXT",id(),...sp(loc(i)),-(i.angle || 0),String(i.text || ""),"st2",0]);
         else if(i.kind==="graphic" && i.points?.length>=2)rows.push(["POLY",id(),i.points.flatMap(sp),+!!i.closed,"st1",0]);
         else if(i.kind==="part"){
-          const def=c.defs.get(i.def);if(!def?.symbol)ok=false;
+          const def=masks.partDef(i,c.defs.get(i.def));if(!def?.symbol)ok=false;
           else {
             const placed=placement(i,def),k=id(),xy=sp(loc(i));
+            why=masked && masked.reason+(masks.offBoard(i)?" It is not linked to the board, and stays on the BOM: this writer has no way to leave it out.":"");
             const angle=i.mirror?(i.angle || 0):-(i.angle || 0);
             rows.push(["COMPONENT",k,placed.part,...xy,angle,+!!i.mirror,{},0],attr(id(),k,"Device",placed.did),attr(id(),k,"Symbol",placed.sid),attr(id(),k,"Unique ID",placed.key),
               attr(id(),k,"Designator",i.ref,sp(Waffle.world(i.refAt || [-2.54,-2.54],i)),i.showRef!==false),attr(id(),k,"Value",i.value ?? def.value ?? "",sp(Waffle.world(i.valueAt || [-2.54,2.54],i)),i.showValue!==false));

@@ -144,6 +144,38 @@ class Inventory(unittest.TestCase):
                 self.assertIn(target, C.COMMANDS, action)
         self.assertFalse(set(C.COMMANDS) & set(C.ALIASES))
 
+    def test_each_engine_module_is_registered_once(self):
+        # board_runner.ModuleTable raises on a second entry for a name, whatever route it arrives by (#218 via_fence,
+        # #239 propose_planes lost ipc2152). So import every MCP module, in both orders, in a fresh interpreter, and
+        # register every Butter adapter's table as module_plan does. The table cannot see a key repeated inside one
+        # dict display (Python keeps the last), so that is checked in the source (pyflakes F601).
+        import ast
+        names = sorted(f.stem for f in (ROOT / "mcp").glob("*.py"))
+        script = (
+            "import importlib, sys\n"
+            "sys.path[:0] = sys.argv[1:3]\n"
+            "import board_runner, butter_commands\n"
+            "for name in sys.argv[3:]:\n"
+            "    table = getattr(importlib.import_module(name), 'MODULES', None)\n"
+            "    if name.startswith('butter_') and isinstance(table, dict) and table is not board_runner.MODULES:\n"
+            "        for key, entry in table.items():\n"
+            "            butter_commands._register(key, entry)\n"
+        )
+        for order in (names, names[::-1]):
+            run = subprocess.run([sys.executable, "-B", "-c", script, str(ROOT / "mcp"), str(ROOT / "native"), *order],
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        repeated = []
+        for f in sorted((ROOT / "mcp").glob("*.py")):
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Dict):
+                    keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
+                    repeated += [f"{f.name}:{node.lineno} {k!r}" for k in sorted(set(keys), key=str) if keys.count(k) > 1]
+        self.assertEqual(repeated, [])
+        with self.assertRaisesRegex(KeyError, "registered twice"):
+            MODULES["model"] = MODULES["model"]
+        self.assertIn("ipc2152", MODULES["calculators"][1], "track width and via current calculators need IPC-2152")
+
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
