@@ -14,17 +14,21 @@ const af = require("../support/app-source-paths.cjs").appFile;
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance",
   "zip", "vectorize", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "viastack",
   "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "variants", "zipjs-deflate", "odb-eda", "erc", "export-easyeda-pro",
-  "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "export-eagle", "export-easyeda", "sexpr",
+  "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr",
   "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad"]) require(af(f + ".js"));
 
 const FIX = path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander");
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
 const sources = FILES.map(name => [name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))]);
+// Imported once: every variant is a copy, so generated ids are the same in all of them.
+let imported;
 function importProject() {
-  const p = Waffle.project("PiDP"); p.documents = []; p.library = [];
-  for (const [name, bytes] of sources) { const r = WaffleIO.read(name, bytes); p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
-  WaffleImportLink.reconcile(p, p.documents);
-  return p;
+  if (!imported) {
+    imported = Waffle.project("PiDP"); imported.documents = []; imported.library = [];
+    for (const [name, bytes] of sources) { const r = WaffleIO.read(name, bytes); imported.documents.push(...(r.documents || [])); imported.library.push(...(r.library || [])); }
+    WaffleImportLink.reconcile(imported, imported.documents);
+  }
+  return structuredClone(imported);
 }
 // A copy of the footprint that no output can mistake for the original: moved pads, larger drills and pads,
 // moved artwork and one extra keep-out.
@@ -54,6 +58,14 @@ const text = x => typeof x === "string" ? x : x instanceof Uint8Array ? Buffer.f
   : JSON.stringify(x, (k, v) => v instanceof Map ? [...v] : v instanceof Set ? [...v] : ArrayBuffer.isView(v) ? Array.from(v) : v);
 // Generated ids differ from run to run.
 const scrub = s => s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "U");
+// EasyEDA Pro names footprints and devices by a hash of their key, and a part on an alternate footprint keys
+// its footprint by name as well: compare the members in written order with each id replaced by its order of
+// first appearance.
+function proMembers(files) {
+  const ids = new Map(), id = h => ids.get(h) ?? (ids.set(h, "#" + ids.size), ids.get(h));
+  return [...WaffleImportFormats.unzip(files[0].bytes)].map(([name, bytes]) => name + "\n" + Buffer.from(bytes).toString("utf8"))
+    .join("\n").replace(/\b[0-9a-f]{32}\b/g, id);
+}
 const round = v => JSON.parse(JSON.stringify(v, (k, x) => typeof x === "number" ? +x.toFixed(4) : x));
 const firstPart = pcb => pcb.items.filter(i => i.kind === "part").sort((a, b) => String(a.ref).localeCompare(String(b.ref)))[0];
 
@@ -67,7 +79,9 @@ const probes = {
   },
   "IPC-2581": ({p, pcb}) => { const r = WaffleIPC2581.build(p, pcb.id, {date: DATE}); return text(r?.content ?? r); },
   "KiCad board": ({p, pcb}) => WaffleKiCad.exportBoard(p, pcb).content,
+  "Altium board": ({p, pcb}) => { const r = WaffleAltiumExport.exportBoard(p, pcb); return {content: r.content, counts: r.counts, diagnostics: r.diagnostics}; },
   "EAGLE": ({p}) => text(WaffleEagleExport.export(p, {}, {add() {}, note() {}})),
+  "EasyEDA Pro": ({p, pcb}) => proMembers(WaffleEasyEDAExport.export(p, {edition: "pro", scope: "document", documentId: pcb.id, date: DATE}, {add() {}}).files),
   "EasyEDA Standard": ({p, pcb}) => text(WaffleEasyEDAExport.export(p, {edition: "standard", scope: "document", documentId: pcb.id}, {add() {}}).files),
   "DXF": ({pcb, defs}) => text(WaffleDXF.exportBoard(pcb, defs, {layers: ["Top", "Bottom", "Silk", "Bottom silk"]})),
   "MCAD snapshot": ({p, pcb}) => { const s = WaffleMCAD.snapshot(p, pcb); delete s.time; delete s.created; return round(s); },
@@ -120,8 +134,8 @@ for (const [name, probe] of Object.entries(probes)) {
   legacy.push([name, out.stored !== out.baked]);
 }
 // The fixture's correction is a pad polygon: the outputs that write pad shapes see it. On main's code the KiCad
-// board and EasyEDA Standard writers read the stored pads.
+// board, Altium board and both EasyEDA writers read the stored pads.
 assert.deepEqual(legacy.filter(([, power]) => power !== true && power !== false), [], "every probe runs on the legacy mirror");
 assert.deepEqual(legacy.filter(([, power]) => power === true).map(([name]) => name),
-  ["fabrication outputs", "ODB++", "IPC-2581", "KiCad board", "EasyEDA Standard"], "the outputs that write pad shapes see the correction");
+  ["fabrication outputs", "ODB++", "IPC-2581", "KiCad board", "Altium board", "EasyEDA Pro", "EasyEDA Standard"], "the outputs that write pad shapes see the correction");
 console.log("legacy mirror: " + legacy.length + " outputs and tools read the corrected footprint");

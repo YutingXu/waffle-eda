@@ -37,7 +37,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           if(pair.sym && pair.sym!==sym)pair.ambiguous=true;
           pair.sym=sym;if(masks.offBoard(i))pair.off=true;
         }
-        else{if(pair.pcb)pair.ambiguous=true;pair.pcb=i;pair.fp=def;}
+        else{if(pair.pcb)pair.ambiguous=true;pair.pcb=i;pair.fp=def;pair.board=d;}
       }
     }
     let seq=0,owner=null,doc;
@@ -112,10 +112,10 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       else rows.push(["POLY",id(),0,String(sh.net || ""),layer,mil(sh.width || .15),[...p[0],"L",...p.slice(1).flat()],0]);
       return true;
     }
-    // item: the placed part, whose chosen alternate footprint is written in place of the default.
-    function footprint(def,bottom=false,mirror=false,item=null) {
+    // item: the placed part on board, whose footprint (its chosen alternate, or the default) is written.
+    function footprint(def,bottom=false,mirror=false,item=null,board=null) {
       // Pro board components have no mirror flag: a mirrored part uses its reflected footprint.
-      const chosen=item?Waffle.placedFootprint(c.defs,item):def?.footprint, alternate=item?.footprintName && chosen && chosen!==def.footprint ? "/"+chosen.name : "";
+      const chosen=item?Waffle.placedFootprint(c.defs,item,board):def?.footprint, alternate=item?.footprintName && chosen && chosen!==def.footprint ? "/"+chosen.name : "";
       const fp=Waffle.pcbMirror.placed({mirror},chosen).footprint;if(!fp)return null;
       const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+alternate+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
@@ -138,10 +138,10 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       if(!meta.devices[did])meta.devices[did]={title:def.name || def.id,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:""};
       return did;
     }
-    function placement(i,def,side,mirror=false) {
+    function placement(i,def,side,mirror=false,board=null) {
       const p=links.get(i.id), matched=p && !p.off && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
       const symbolDef=matched?p.sym:def, footprintDef=matched?p.fp:def;
-      const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror,matched?p.pcb:i);
+      const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror,matched?p.pcb:i,matched?p.board:board);
       const key=matched?p.key:uuid("instance/"+i.id);
       return {sid,fp,key,did:device(symbolDef,sid,fp),part:(symbolDef.name || symbolDef.id)+"."+(i.unit || i.part || 1)};
     }
@@ -225,9 +225,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         if(raw){const r=JSON.parse(raw);if(!r[2] && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
         const l=layer(i.layer || "Top");
         if(i.kind==="part"){
-          const def=c.defs.get(i.def);if(!Waffle.placedFootprint(c.defs,i))ok=false;
+          const def=c.defs.get(i.def);if(!Waffle.placedFootprint(c.defs,i,d))ok=false;
           else{
-            const placed=placement(i,def,i.layer,i.mirror===true),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
+            const placed=placement(i,def,i.layer,i.mirror===true,d),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
             out.push(["COMPONENT",k,0,l,...bp(loc(i)),-(i.angle||0),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),
               pcbAttr(k,"Designator",i.ref,silk,...bp(Waffle.world(i.refAt || [-2,-2],i)),i.showRef!==false),pcbAttr(k,"Value",i.value ?? def.value ?? "",silk,...bp(Waffle.world(i.valueAt || [-2,2],i)),i.showValue!==false));
             for(const [number,pids] of fp.pads){const value=i.pinNets?.[number] || fp.defaultNets.get(number);if(value){nets.add(value);for(const pid of pids)out.push(["PAD_NET",k,number,String(value),pid]);}}
