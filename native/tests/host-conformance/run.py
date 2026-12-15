@@ -134,7 +134,8 @@ def run_step(cmd, names, case_dir, step):
             (case_dir / rel).parent.mkdir(parents=True, exist_ok=True)
             (case_dir / rel).write_text(text, encoding="utf-8")
         return None
-    root = case_dir / (step.get("selection") or step["root"])
+    chosen = step.get("selection") or step["root"]
+    root = Path(case_dir.anchor) if chosen == "/" else case_dir / chosen  # "/": the volume's root, as a drive root
     manifest = step.get("manifest", "Project.waffle")
     request = resolve(step.get("request", {}), root)
     if command == "resolve":

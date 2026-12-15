@@ -60,6 +60,9 @@
   ],
   "after": {
    "Projects/USB Bridge": []
+  },
+  "not": {
+   "double": "the stand-in chooser (editor-folders.cjs) always creates the suggested folder, so a different folder cannot be chosen"
   }
  },
  {
@@ -87,6 +90,69 @@
   },
   "not": {
    "double": "the in-memory double never sees the chosen folder"
+  }
+ },
+ {
+  "id": "create-refuses-dot-folder-name",
+  "message": "chooseProjectFolder {mode:\"create\"}",
+  "why": "docs/format-2.md, first Save: the chosen folder names the project, so its name must be a portable member name; a name starting with a dot is hidden and refused (Linux create_selected, Windows FolderHost.OfferFolder).",
+  "before": {
+   "Projects/": ""
+  },
+  "steps": [
+   {
+    "command": "create",
+    "selection": "Projects/.Bench",
+    "manifest": "Untitled.waffle",
+    "expect": {
+     "ok": false
+    }
+   }
+  ],
+  "not": {
+   "double": "the stand-in chooser always creates the suggested folder, so a different folder cannot be chosen"
+  }
+ },
+ {
+  "id": "create-refuses-trailing-dot-folder-name",
+  "message": "chooseProjectFolder {mode:\"create\"}",
+  "why": "docs/format-2.md, first Save: the chosen folder names the project, so its name must be a portable member name; Windows cannot hold a trailing dot.",
+  "before": {
+   "Projects/": ""
+  },
+  "steps": [
+   {
+    "command": "create",
+    "selection": "Projects/Bench.",
+    "manifest": "Untitled.waffle",
+    "expect": {
+     "ok": false
+    }
+   }
+  ],
+  "not": {
+   "double": "the stand-in chooser always creates the suggested folder, so a different folder cannot be chosen"
+  }
+ },
+ {
+  "id": "create-refuses-drive-root",
+  "message": "chooseProjectFolder {mode:\"create\"}",
+  "why": "A drive root has no folder name to name the project after (FolderHost.OfferFolder).",
+  "before": {},
+  "steps": [
+   {
+    "command": "create",
+    "selection": "/",
+    "manifest": "Untitled.waffle",
+    "expect": {
+     "ok": false
+    }
+   }
+  ],
+  "not": {
+   "macos": "no drive roots: NSSavePanel saves into a named folder",
+   "linux": "no drive roots: the GTK save dialog names a folder",
+   "double": "the stand-in chooser always creates the suggested folder"
   }
  },
  {

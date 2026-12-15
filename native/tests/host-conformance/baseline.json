@@ -14,24 +14,6 @@
   "macos lacks notebookDrop": "needs a drop token the host issued; WKWebView hands the page the files themselves, so macOS issues none"
  },
  "cases": {
-  "create-names-manifest-after-folder": {
-   "windows": {
-    "why": "FolderHost.cs ChooseFolder names the manifest after the page's suggestion (closed beta 0.8.5 B1)",
-    "got": {
-     "result": {
-      "manifest": "Untitled.waffle"
-     }
-    }
-   },
-   "double": {
-    "why": "editor-folders.cjs names the manifest after the page's suggestion and ignores mode",
-    "got": {
-     "result": {
-      "manifest": "Untitled.waffle"
-     }
-    }
-   }
-  },
   "open-reports-interrupted-save-conflict": {
    "windows": {
     "why": "FolderProject.Info never carries status, so the page cannot offer conflict review",
@@ -129,6 +111,17 @@
         "data": null
        }
       ]
+     }
+    }
+   }
+  },
+  "create-refuses-trailing-dot-folder-name": {
+   "macos": {
+    "why": "FolderTransactions.createRoot checks only the manifest name, and `Bench..waffle` is portable",
+    "got": {
+     "ok": true,
+     "result": {
+      "manifest": "Bench..waffle"
      }
     }
    }
