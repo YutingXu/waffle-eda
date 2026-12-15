@@ -279,6 +279,21 @@ test("optimiser: each pad's airwire to each net is measured once", () => {
   assert.ok(calls <= 8 * 8 * 64 + 200, calls + " Math.hypot calls");
 });
 
+test("optimiser: a routed pad is found by the copper touching it, not by flooding the net", () => {
+  // Pad 1 starts a 300-track chain on its net; pad 2 has a 300-track chain that misses it. Flooding the
+  // island of each pad to test that it is not empty measured 180,374 distances here.
+  const {board, defs} = octal(7), chain = (net, x0, y0) => { for (let k = 0; k < 300; k++) board.items.push({id: net + "t" + k, kind: "track", net, layer: "Top", width: .2, points: [[x0 + k * .1, y0], [x0 + (k + 1) * .1, y0]]}); };
+  chain("N0", 0, 0); chain("N1", 1, 5);
+  const hypot = Math.hypot;
+  let calls = 0; Math.hypot = (...a) => (calls++, hypot(...a));
+  let plan;
+  try { [plan] = PS.optimise(board, defs); } finally { Math.hypot = hypot; }
+  assert.ok(!plan.pairs.flat().includes("1"), "the routed pad keeps its net");
+  assert.ok(plan.pairs.flat().includes("2"), "the pad whose chain misses it is free");
+  // Each of the 8 pads reads its net's copper until one touches it (2 points a track), plus the airwires.
+  assert.ok(calls <= 8 * 64 + 2 * 300 * 2 + 300, calls + " Math.hypot calls");
+});
+
 test("the swap tool's overlay places pads and terminals once per board revision", () => {
   const {p, pcb, part} = project(), defs = defsOf(p), J1 = part("J1"), pins = A.pins(J1, defs.get(J1.def), "pcb");
   const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 100, height: 100})};

@@ -28,7 +28,7 @@ for _name, _spec in {
     "netlist-text": (APP / "packages/eco-netlist/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
     "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
     "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
-    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity"), True),
+    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity", "component-match"), True),
     "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
 }.items():
     MODULES.setdefault(_name, _spec)

@@ -215,16 +215,20 @@ globalThis.WafflePinSwap = (() => {
     for (const t of terms.get(net) || []) { if (t.partId === partId) continue; const d = near(t.at, at); if (d < bd) { bd = d; best = t.at; } }
     return best;
   }
-  // lengthOf (optional): the airwire lengths already measured.
-  function cost(lines, w, lengthOf = l => near(l[0], l[1])) {
+  // lengthOf: the airwire lengths already measured.
+  function cost(lines, w, lengthOf) {
     let len = 0, cross = 0;
     for (const l of lines) len += lengthOf(l);
     for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) if (segCross(lines[i][0], lines[i][1], lines[j][0], lines[j][1])) cross++;
     return {length: len, crossings: cross, score: len + w * cross};
   }
+  // Pads already routed: some copper of the pad's net touches the pad (the seeds of its island).
   function routedPads(nets, part, pads) {
     const out = new Set();
-    for (const n of Object.keys(part.pinNets || {})) { const net = netOf(part, n), pad = pads(n); if (net && pad && island(nets, net, pad).length) out.add(n); }
+    for (const n of Object.keys(part.pinNets || {})) {
+      const net = netOf(part, n), pad = pads(n);
+      if (net && pad?.span && (nets.get(net) || []).some(i => touchesPad(i, pad))) out.add(n);
+    }
     return out;
   }
   // Transpositions that turn `from` (number → net) into `to`.
@@ -239,10 +243,9 @@ globalThis.WafflePinSwap = (() => {
     return out;
   }
   // The nets' order on the pads with the least airwire length: the Hungarian method (Kuhn 1955;
-  // Munkres 1957) as WaffleComponentMatch solves it. lengths[k][j]: pad k given net j. Null without it.
+  // Munkres 1957) as WaffleComponentMatch solves it. lengths[k][j]: pad k given net j.
   function shortest(lengths) {
     const M = globalThis.WaffleComponentMatch;
-    if (!M?.assign) return null;
     // It maximises weights, so each length is taken from a ceiling above all of them.
     const n = lengths.length, top = 1 + Math.max(0, ...lengths.map(row => Math.max(...row)));
     const owner = M.finish(M.assign({weights: lengths.map(row => new Map(row.map((c, j) => [j + 1, top - c]))), columns: n})), out = new Array(n);
@@ -297,7 +300,7 @@ globalThis.WafflePinSwap = (() => {
         } else {
           // Start from the shortest assignment, then trade length for crossings by pairwise swaps.
           const seed = shortest(free.map(n => nets.map(net => { const l = lineFor(n, net); return l ? lengthOf(l) : 0; })));
-          if (seed) tryAssign(seed.map(j => nets[j]));
+          tryAssign(seed.map(j => nets[j]));
           for (let pass = 0, better = true; better && pass < 20; pass++) {
             better = false;
             for (let x = 0; x < free.length; x++) for (let y = x + 1; y < free.length; y++) {
