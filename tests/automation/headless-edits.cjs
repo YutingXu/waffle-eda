@@ -110,6 +110,30 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(pcb.hdi, undefined);
 }
 
+// A junction read back from a sheet carries its automatic mark, and add_items takes it as read. An added
+// junction then follows the rule for a moved or pasted one: on a bare crossing it joins, as a manual junction
+// that later edits keep; where it joins nothing new it is removed. Any mark but true is refused, by name.
+{
+  const project = A.project("Junction round trip"), sch = project.documents.find(doc => doc.kind === "schematic");
+  const H1 = {id: "H", kind: "wire", points: [[20.32, 0], [30.48, 0]]}, V = {id: "V", kind: "wire", points: [[25.4, -5.08], [25.4, 5.08]]};
+  sch.items.push({id: "bar", kind: "wire", points: [[0, 0], [10.16, 0]]}, {id: "stem", kind: "wire", points: [[5.08, 0], [5.08, 5.08]]}, H1, V);
+  WaffleWireEdit.finish(sch, new Map(), sch.items.slice(0, 2), {});
+  const read = JSON.parse(JSON.stringify(sch.items.find(i => i.kind === "junction")));
+  assert.equal(read.auto, true);
+  const add = item => H.run(project, "add_items", {document_id: sch.id, items: [{...read, id: undefined, ...item}]}).added;
+  const joined = () => { const n = A.connectivity(sch, new Map()).wireGroup; return n.get("H") === n.get("V"); };
+  assert.deepEqual([add({x: 2.54}), sch.items.filter(i => i.kind === "junction").length], [[], 1], "on a wire's interior it joins nothing and goes");
+  assert.equal(joined(), false);
+  const [id] = add({x: 25.4}), dot = sch.items.find(i => i.id === id);
+  assert.deepEqual([dot.x, dot.y, dot.auto, joined()], [25.4, 0, undefined, true], "on a bare crossing it joins, as a manual junction");
+  const before = WaffleWireEdit.wireSnapshot(sch, new Map(), [V]);
+  V.points = [[25.4, -5.08], [25.4, 7.62]];
+  WaffleWireEdit.finish(sch, new Map(), [V], {beforePolys: before});
+  assert.ok(sch.items.includes(dot) && joined(), "and a later edit of a crossing wire keeps it");
+  for (const auto of [false, "true", 1, null, "yes"])
+    assert.throws(() => add({auto}), /junction item\[0\]: auto is true .* or absent/, JSON.stringify(auto));
+}
+
 async function sheetSyncRegression() {
   const S = WaffleSchObjects, resistor = WaffleParts.catalogue.find(d => d.id === "std-r");
   for (const command of ["headless", "editor"]) {

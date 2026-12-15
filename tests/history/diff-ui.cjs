@@ -131,6 +131,10 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.equal(odd.length, 2);
   assert.deepEqual([odd[0].status, odd[0].severity, odd[0].move], ["moved", "layout", {dx: 2, dy: 0}]);
   assert.equal(odd[1].severity, "layout");
+  // A junction's automatic mark (#382) reads as words.
+  const [dot] = M.fromEngine({changes: [{kind: "junction.property", severity: "cosmetic", target: {doc: "d", id: "j"}, text: "Junction auto true → none",
+    before: {auto: true}, after: {}, fields: ["auto"]}]}, null, null);
+  assert.deepEqual(dot.fields.map(f => [f.label, f.before, f.after]), [["Automatic", "yes", "—"]]);
 
   // ---- kinds without geometry read as words (signals, tags, waivers, rules), never "NetClasss"
   for (const [k, want] of [["netTag", "Net tags"], ["netClass", "Net classes"], ["signal", "Signals"], ["waiver", "Waivers"], ["componentClass", "Component classes"],
