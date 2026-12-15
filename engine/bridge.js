@@ -297,6 +297,9 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     get components() { return !!api?.pour_component; },
     componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
-    get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource
+    get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource,
+    // gridPairs takes split and owner (ABI 6). An engine built before them lacks this flag, and
+    // rules.js pairs() then runs its own loop for a two-sided or owned broad phase.
+    pairSides: true
   });
 }

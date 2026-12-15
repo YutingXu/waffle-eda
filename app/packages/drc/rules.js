@@ -1522,6 +1522,14 @@ globalThis.WaffleRules = (() => {
     for(const f of parts){box[0]=Math.min(box[0],f.box[0]);box[1]=Math.min(box[1],f.box[1]);box[2]=Math.max(box[2],f.box[2]);box[3]=Math.max(box[3],f.box[3]);}
     return {...parts[0],box,pieces:parts};
   }
+  // A mask opening as one feature, without its land's pieces: a custom land's outline (which may be
+  // non-convex) as its convex pieces, else its core grown by its radius. null: not a simple polygon.
+  function openingFeature(base,shape,custom){
+    const clean={...base,pieces:undefined};
+    if(!custom)return feature(clean,shape.core,shape.radius);
+    const parts=fillPieces(shape.core);
+    return parts?.length?compound(clean,parts.map(core=>feature(clean,core,shape.radius))):null;
+  }
   // Gap between features, either of which may be a compound of convex pieces.
   function pieceGap(a,b,limit){
     if(!a.pieces&&!b.pieces)return gap(a,b);
@@ -1983,9 +1991,7 @@ globalThis.WaffleRules = (() => {
     function padFeature(subject,profile){
       if(!(profile?.w>0&&profile.h>0))return null;
       const {core,r}=M.openingShape(profile,subject.at);
-      if(profile.shape!=="custom")return feature(subject,core,r);
-      const parts=fillPieces(core);
-      return parts?compound(subject,parts.map(part=>feature(subject,part,0))):null;
+      return openingFeature(subject,{core,radius:r},profile.shape==="custom");
     }
     function collect(pad,parent,padIndex){
       if(!(pad.w>0&&pad.h>0))return;
@@ -2043,19 +2049,23 @@ globalThis.WaffleRules = (() => {
   // visit(first side, second side), in the order the whole list visits them, and only the second
   // side is indexed. owner: a Uint32Array, an owner per feature; a pair of one owner is not visited.
   function pairs(F,reach,visit,split=null,owner=null){
-    const n=F.length,two=split!=null;if(n<2||two&&(split<=0||split>=n))return 0;
+    const n=F.length,two=split!=null;if(n<2)return 0;
     const first=two?split:n,from=two?split:0,same=owner?(i,j)=>owner[i]===owner[j]:()=>false;
     const sample=[],stride=Math.max(1,Math.floor(n/1024));
     for(let i=0;i<n;i+=stride){const b=F[i].box;sample.push(Math.max(b[2]-b[0],b[3]-b[1]));}
     sample.sort((a,b)=>a-b);
     const size=Math.max(sample[Math.floor(sample.length*.75)]||0,reach,.05),OFF=1048576,SPAN=2097152;
-    // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order.
+    // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order. Two
+    // sides or owners go to it only when it takes them (pairSides): an engine built before them
+    // would return every pair. Its pairs are checked against both before any is visited.
     const E=globalThis.WaffleEngine;
-    if(n>=512&&E?.gridPairs){
+    if(n>=512&&E?.gridPairs&&(!two&&!owner||E.pairSides===true)){
       const boxes=new Float64Array(4*n);
       for(let i=0;i<n;i++){const b=F[i].box;boxes[4*i]=b[0];boxes[4*i+1]=b[1];boxes[4*i+2]=b[2];boxes[4*i+3]=b[3];}
-      const p=E.gridPairs(boxes,size,reach,split,owner);
-      if(p){for(let k=0;k<p.length;k+=2)visit(F[p[k]],F[p[k+1]]);return p.length/2;}
+      const p=two||owner?E.gridPairs(boxes,size,reach,split,owner):E.gridPairs(boxes,size,reach);
+      let ok=!!p;
+      if(ok&&(two||owner))for(let k=0;k<p.length;k+=2){if(two&&!(p[k]<split&&p[k+1]>=split)||same(p[k],p[k+1])){ok=false;break;}}
+      if(ok){for(let k=0;k<p.length;k+=2)visit(F[p[k]],F[p[k+1]]);return p.length/2;}
     }
     const cells=new Map(),big=[],isBig=new Uint8Array(n),cell=v=>Math.floor(v/size);
     for(let i=0;i<n;i++){
@@ -2517,7 +2527,8 @@ globalThis.WaffleRules = (() => {
           if(tent)continue;
           const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,p.at,(p.item.angle||0)+(p.parent?.angle||0),expansion);
           if(!shape)continue;
-          const aperture=feature({...p,pieces:undefined},shape.core,shape.radius);
+          const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
+          if(!aperture)continue;
           const box=p.box.map((v,k)=>k<2?Math.min(v,aperture.box[k]):Math.max(v,aperture.box[k]));
           openings.push({...aperture,box,land:p,expansion,exposed:p.maskOnly?null:expansion<0?aperture:p,side});
         }
@@ -4787,7 +4798,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
