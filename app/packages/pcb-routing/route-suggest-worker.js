@@ -7,7 +7,10 @@
 // dropped and answered {stale:true}. A query's best route is posted as soon as it is found
 // ({partial:true}), then the full result with the alternatives. A search is bounded by its budget;
 // the page terminates and restarts the worker when a newer query waits too long.
-// In:  {type:"suggest", id, board, defs:[...], query, options}   Out: {type:"result", id, result, partial?} | {type:"error", id, message}
+// The board's fields beside its items come only when the board's revision changed (board: null
+// otherwise), and each definition once per revision (defs lists only those not sent yet); both are
+// kept on arrival, since a waiting message can be dropped.
+// In:  {type:"suggest", id, board, items, defs:[...], defIds, query, options}   Out: {type:"result", id, result, partial?, capped?} | {type:"error", id, message}
 globalThis.WaffleRouteSuggestWorker = (() => {
   let loaded = false;
   function load() {
@@ -19,18 +22,18 @@ globalThis.WaffleRouteSuggestWorker = (() => {
     loaded = true;
   }
   if (typeof self === "undefined" || typeof importScripts !== "function" || typeof document !== "undefined") return {};
-  let queued = null, busy = false;
+  let queued = null, busy = false, board = null;
   const defsCache = new Map();
   function run() {
     if (busy || !queued) return;
     const msg = queued; queued = null; busy = true;
     try {
       load();
-      for (const d of msg.defs || []) defsCache.set(d.id, d);
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
-      const E = globalThis.WaffleRouteSuggestEngine, q = msg.query;
-      const result = E.suggest(msg.board, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})});
-      self.postMessage({type: "result", id: msg.id, result});
+      const E = globalThis.WaffleRouteSuggestEngine, q = msg.query, C = globalThis.WaffleRouter.core;
+      // A live query: under the router's real-time backstop, which marks a result it stopped timeout:true.
+      const result = C.realtime(() => E.suggest({...board, items: msg.items}, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})}));
+      self.postMessage({type: "result", id: msg.id, result, capped: !!result?.timeout});
       busy = false; run();
     } catch (e) {
       self.postMessage({type: "error", id: msg.id, message: String(e?.message || e)});
@@ -41,6 +44,8 @@ globalThis.WaffleRouteSuggestWorker = (() => {
     const m = e.data || {};
     if (m.type === "ping") { try { load(); self.postMessage({type: "ready"}); } catch (err) { self.postMessage({type: "error", id: 0, message: String(err?.message || err)}); } return; }
     if (m.type === "suggest") {
+      if (m.board) board = m.board;
+      for (const d of m.defs || []) defsCache.set(d.id, d);
       if (queued) self.postMessage({type: "result", id: queued.id, stale: true});
       queued = m; setTimeout(run, 0); // drain waiting messages first: only the newest runs
     }
