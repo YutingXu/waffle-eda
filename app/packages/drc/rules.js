@@ -1980,19 +1980,23 @@ globalThis.WaffleRules = (() => {
   // visit(first side, second side), in the order the whole list visits them, and only the second
   // side is indexed. owner: a Uint32Array, an owner per feature; a pair of one owner is not visited.
   function pairs(F,reach,visit,split=null,owner=null){
-    const n=F.length,two=split!=null;if(n<2||two&&(split<=0||split>=n))return 0;
+    const n=F.length,two=split!=null;if(n<2)return 0;
     const first=two?split:n,from=two?split:0,same=owner?(i,j)=>owner[i]===owner[j]:()=>false;
     const sample=[],stride=Math.max(1,Math.floor(n/1024));
     for(let i=0;i<n;i+=stride){const b=F[i].box;sample.push(Math.max(b[2]-b[0],b[3]-b[1]));}
     sample.sort((a,b)=>a-b);
     const size=Math.max(sample[Math.floor(sample.length*.75)]||0,reach,.05),OFF=1048576,SPAN=2097152;
-    // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order.
+    // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order. Two
+    // sides or owners go to it only when it takes them (pairSides): an engine built before them
+    // would return every pair. Its pairs are checked against both before any is visited.
     const E=globalThis.WaffleEngine;
-    if(n>=512&&E?.gridPairs){
+    if(n>=512&&E?.gridPairs&&(!two&&!owner||E.pairSides===true)){
       const boxes=new Float64Array(4*n);
       for(let i=0;i<n;i++){const b=F[i].box;boxes[4*i]=b[0];boxes[4*i+1]=b[1];boxes[4*i+2]=b[2];boxes[4*i+3]=b[3];}
-      const p=E.gridPairs(boxes,size,reach,split,owner);
-      if(p){for(let k=0;k<p.length;k+=2)visit(F[p[k]],F[p[k+1]]);return p.length/2;}
+      const p=two||owner?E.gridPairs(boxes,size,reach,split,owner):E.gridPairs(boxes,size,reach);
+      let ok=!!p;
+      if(ok&&(two||owner))for(let k=0;k<p.length;k+=2){if(two&&!(p[k]<split&&p[k+1]>=split)||same(p[k],p[k+1])){ok=false;break;}}
+      if(ok){for(let k=0;k<p.length;k+=2)visit(F[p[k]],F[p[k+1]]);return p.length/2;}
     }
     const cells=new Map(),big=[],isBig=new Uint8Array(n),cell=v=>Math.floor(v/size);
     for(let i=0;i<n;i++){
