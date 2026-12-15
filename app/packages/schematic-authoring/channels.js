@@ -112,23 +112,17 @@ globalThis.WaffleSchChannels = (() => {
     return attached;
   }
 
-  function lockedNotebook(item) {
-    return G.WaffleLabs?.notebookEnabled?.() === false && !!A()?.notebookItemKind?.(item);
-  }
-
   function collectSelection(doc, defs, seedIds, {includeAttached = false} = {}) {
     if (!doc || doc.kind !== "schematic") return {items: [], sourceFrame: null, attachedIds: [], bounds: null};
     const seeds = new Set(seedIds || []);
     const picked = new Set();
     let sourceFrame = null;
     for (const item of doc.items) {
-      if (!seeds.has(item.id) || lockedNotebook(item)) continue;
+      if (!seeds.has(item.id)) continue;
       if (isFrame(item)) {
         if (!sourceFrame) sourceFrame = item;
         if (S()?.frameContents) {
-          for (const member of S().frameContents(doc, item, defs)) {
-            if (!lockedNotebook(member)) picked.add(member.id);
-          }
+          for (const member of S().frameContents(doc, item, defs)) picked.add(member.id);
         }
       } else {
         picked.add(item.id);
@@ -138,7 +132,7 @@ globalThis.WaffleSchChannels = (() => {
     const imageIds = new Set(doc.items.filter(i => picked.has(i.id) && i.kind === "image").map(i => i.id));
     if (imageIds.size) {
       for (const item of doc.items) {
-        if (item.kind === "imageMarkup" && imageIds.has(item.imageId) && !lockedNotebook(item)) picked.add(item.id);
+        if (item.kind === "imageMarkup" && imageIds.has(item.imageId)) picked.add(item.id);
       }
     }
     const baseItems = doc.items.filter(i => picked.has(i.id));
@@ -2237,7 +2231,7 @@ globalThis.WaffleSchChannels = (() => {
     const d = HOST.doc(), defs = HOST.defs(), v = HOST.view();
     const b = boxOf(picker.a, picker.b);
     const items = v.enclosed ? v.enclosed(d, defs, b, {hidden: new Set()}) : [];
-    picker.hits = items.filter(i => !lockedNotebook(i) && HOST.selectable?.(i) !== false).map(i => i.id);
+    picker.hits = items.filter(i => HOST.selectable?.(i) !== false).map(i => i.id);
     HOST.info(picker.hits.length
       ? plural(picker.hits.length, "object") + " in the region. Release, or click the second corner, to repeat them as channels."
       : "Drag, or click two corners, around the circuit to repeat as channels. Escape cancels.");

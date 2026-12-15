@@ -1242,17 +1242,20 @@ globalThis.WaffleCollabPresence = (() => {
     }
     // Selected proposal/script targets can be checked before their transaction.
     // null means an unknown footprint; the actual operations are checked again at flush.
-    function guardObjects(ids) {
-      if (!S?.r) return false;
+    function lockHolder(ids) {
+      if (!S?.r) return null;
       const locked = softLocked();
-      if (!locked.size) return false;
-      for (const id of ids ?? locked.keys()) {
-        const who = locked.get(id);
-        if (!who) continue;
-        say(who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change", "warning");
-        return true;
-      }
-      return false;
+      if (!locked.size) return null;
+      for (const id of ids ?? locked.keys()) if (locked.has(id)) return locked.get(id);
+      return null;
+    }
+    // A silent test for what a field shows as read-only; guardObjects also tells the user who holds the objects.
+    function objectsBlocked(ids) { return !!lockHolder(ids); }
+    function guardObjects(ids) {
+      const who = lockHolder(ids);
+      if (!who) return false;
+      say(who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change", "warning");
+      return true;
     }
     let commitTimer = 0;
     function onLocal() {
@@ -2097,7 +2100,7 @@ globalThis.WaffleCollabPresence = (() => {
       };
     }
 
-    return {bindGroupLibrary, active, begin, leave, undo, guardObjects, historyAvailability, peers, reviewWarning, prepareRestore, follow: setFollow, dialog: dialogLive, joinFromLink, testRelay, recognise, session: () => S, flush() { if (commitTimer) commitNow(); }};
+    return {bindGroupLibrary, active, begin, leave, undo, guardObjects, objectsBlocked, historyAvailability, peers, reviewWarning, prepareRestore, follow: setFollow, dialog: dialogLive, joinFromLink, testRelay, recognise, session: () => S, flush() { if (commitTimer) commitNow(); }};
   })();
 
   // ------------------------------------------------------------------ wiring
@@ -2142,7 +2145,7 @@ globalThis.WaffleCollabPresence = (() => {
     }
     return [a, b, c];
   }
-  G.WaffleCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: redo => Live.undo(redo), guardObjects: Live.guardObjects, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
+  G.WaffleCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: redo => Live.undo(redo), guardObjects: Live.guardObjects, objectsBlocked: Live.objectsBlocked, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
     start: (url, key, o) => Live.begin("start", url, key, o), join: async (a, b, c) => Live.begin("join", ...await joinArgs(a, b, c)),
     leave: () => Live.leave(), peers: () => Live.peers(), follow: id => Live.follow(id), session: () => Live.session(), dialog: o => Live.dialog(o), joinFromLink: h => Live.joinFromLink(h),
     recognise: t => Live.recognise(t), testConnection: url => Live.testRelay(url)});
