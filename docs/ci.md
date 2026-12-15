@@ -56,6 +56,31 @@ then use locale en-US, time zone UTC and mains power unless the suite sets its o
 depend on the host's language, `TZ` or battery. A suite that compares output written in local time requires
 `tests/support/utc.cjs`. `scripts/test-jsc.sh` runs JavaScriptCore with `TZ=UTC`.
 
+### Live window equals a fresh open
+
+Three browser suites in `tests/project/` hold an open folder project to what a fresh window opening the
+same folder shows. They run in the `browser` step.
+
+- **`browser-live-equals-cold-open.cjs`** changes the folder from outside Waffle and compares the open
+  window with a fresh window after every change. The changes include real MCP writes through
+  `tests/support/mcp_calls.py` (parts, wires, sheets, the project's name) and edits to the files
+  themselves (the manifest, a part's value, a removed library member). The comparison uses
+  `tests/support/browser-project-digest.cjs`, which digests three things:
+  - the model: documents, items and the definitions they reference;
+  - the schematic as the canvas artwork draws it, recorded as drawing calls, not pixels;
+  - the chrome: title, tree, tabs and dirty marks.
+
+  The default run replays fixed seeds. Seed 0 makes every kind of change once. `LIVE_COLD_SOAK=<n>` adds
+  random seeds. On a difference, the suite prints the shortest sequence it found and the differing parts.
+- **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
+  shown name. It covers New project, the first Save, Save As, and Rename Document.
+- **`browser-consumers-wait-for-members.cjs`** runs each command from `WaffleKeymap.commands()` that reads
+  the whole project in a window that has not yet loaded every sheet. It requires every sheet and
+  definition to be loaded by the time the command's result is up. A new command of that shape fails until
+  it is added to `DRIVEN` or to `UNDRIVABLE` with its reason.
+
+All three use the disk-backed host double in `tests/support/browser-folder-host.cjs`.
+
 ## What runs where
 
 **macOS** (`[self-hosted, macOS, ARM64, atrium]`, `scripts/ci-local.sh`):
