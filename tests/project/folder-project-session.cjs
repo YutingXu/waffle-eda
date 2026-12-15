@@ -115,21 +115,48 @@ require("../support/async-suite.cjs")(async () => {
     } finally { await p.close(); }
   }
   {
-    // A library member removed outside (its manifest row and file) while the open window uses it stays live,
-    // marked missing, with the wording and choices a document removed outside gets.
+    // Members removed outside in one change (their manifest rows and files, as MCP delete_document writes them).
+    // A board without unsaved edits leaves the open project; a library member in use stays live, marked missing
+    // (decision 103); boards with unsaved edits stay as documents added here. One event tells all of it, and a
+    // repeated watcher event tells nothing again.
     const removed = mock(), p = await C.open(removed.open,{host:removed.host,workerFactory});
     try {
-      const messages = [];
-      p.on((kind,detail) => { if (kind === "diagnostic") messages.push(detail.message); });
-      const root = codec.parse(removed.paths.get(removed.manifest));
-      removed.paths.set(removed.manifest,codec.serialize(codec.create(root.header,
-        [...root.records()].filter(row => row.id !== "layout-library" && row.id !== "doc-1"))));
-      removed.paths.delete("libraries/part.wlib"); removed.paths.delete(removed.doc(1));
-      await p.synchronize([removed.manifest]);
-      assert.deepEqual(messages,["Board 1 is no longer listed in the manifest.","part is no longer listed in the manifest."]);
+      const told = [], diagnostics = [];
+      p.on((kind,detail) => {
+        if (kind === "outside") told.push(detail);
+        if (kind === "diagnostic") diagnostics.push(detail.message);
+      });
+      for (const id of ["doc-2","doc-3"]) {
+        await p.ensureDocument(id);
+        const board = p.loadedDocument(id);
+        p.record([{id,kind:"pcb",put:[{...board.items[0],x:7}]}]);
+      }
+      const root = codec.parse(removed.paths.get(removed.manifest)), gone = new Set(["layout-library","doc-1","doc-2","doc-3"]);
+      removed.paths.set(removed.manifest,codec.serialize(codec.create(root.header,[...root.records()].filter(row => !gone.has(row.id)))));
+      const paths = [removed.manifest,"libraries/part.wlib",removed.doc(1),removed.doc(2),removed.doc(3)];
+      for (const path of paths.slice(1)) removed.paths.delete(path);
+      await p.synchronize(paths);
+      await p.synchronize(paths);
+      assert.deepEqual(told,[{notice:"2 documents were removed from the project outside Waffle: Board 1, part.",
+        edited:[{id:"doc-2",name:"Board 2"},{id:"doc-3",name:"Board 3"}],conflicts:[]}]);
+      assert.deepEqual(diagnostics,[]);
+      assert.deepEqual(p.project.documents.map(doc => doc.id),["doc-2","doc-3"],"Board 1 left the project; the edited boards stay");
+      assert.equal(p.getDocumentRef("doc-1"),undefined);
+      assert.deepEqual(p.documents().map(doc => doc.id),["doc-4","doc-5","doc-6","doc-2","doc-3"]);
       assert.equal(p.getDocumentRef("layout-library").missing,true);
-      assert.equal(p.getDocumentRef("doc-1").missing,true);
       assert.ok(p.project.library.some(def => def.id === "layout-library"),"the definition stays live");
+      assert.equal(p.conflicts.size,0);
+      // Undo replaying an edit on the board that left changes nothing that could be saved.
+      p.record([{id:"doc-1",kind:"pcb",put:[{id:"part-doc-1",kind:"part",def:"layout-library",x:3,y:0}]}]);
+      assert.equal(p.modified("doc-1"),false);
+      assert.equal(await p.discardRemoved(["doc-3"]),1);
+      assert.deepEqual(p.project.documents.map(doc => doc.id),["doc-2"],"a discarded board leaves the project");
+      await p.save({all:true});
+      assert.equal(codec.parse(removed.paths.get(removed.doc(2))).get("part-doc-2").x,7,"the kept board is written back with its edit");
+      assert.equal(codec.parse(removed.paths.get(removed.manifest)).get("doc-2")?.path,removed.doc(2),"and listed again");
+      assert.equal(removed.paths.has(removed.doc(3)),false);
+      assert.equal(p.getDocumentRef("doc-2")?.path,removed.doc(2));
+      assert.equal(p.dirty,false);
     } finally { await p.close(); }
   }
   {
@@ -384,9 +411,13 @@ require("../support/async-suite.cjs")(async () => {
     "Save As can name the copy after its new folder");
   assert.equal(p.project.name,"Fixture","naming the copy leaves this project's name alone");
   assert.equal(p.modified(b.id),true);
-  const missing = disk.doc(3), preserved = disk.paths.get(missing);
+  const missing = disk.doc(3), preserved = disk.paths.get(missing), told = [];
+  const untell = p.on((kind,detail) => { if (kind === "outside") told.push(...detail.conflicts.map(conflict => conflict.id)); });
   disk.paths.delete(missing);
   await p.synchronize([missing]);
+  await p.synchronize([missing]);
+  untell();
+  assert.deepEqual(told,["doc-3"],"two reads of the same missing member tell its conflict once");
   assert.ok(p.conflicts.has("doc-3"));
   await assert.rejects(p.restoreMissing("doc-3",earlier),/id|identity/i);
   assert.equal(disk.paths.has(missing),false);

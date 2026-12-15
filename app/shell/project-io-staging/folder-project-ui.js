@@ -276,6 +276,15 @@ globalThis.WaffleFolderProjectUI = (() => {
         installDefinitions(project,apply,ids) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
         },
+        // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
+        // shown document is one of them, the first open tab left, else the first document, shows instead.
+        uninstall(project,apply,ids) {
+          if (ctx.project() !== project) return apply();
+          U.reconcile(project,apply,{structureChanged:true});
+          if (!ids.includes(ctx.current())) return;
+          const next = tabs(session,null)[0] || session.documents()[0];
+          if (next) ctx.host().selectDocument(next.id);
+        },
         ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
@@ -314,6 +323,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (changes.length) session.record(changes,{atomic,restored});
       });
       subscribed = session.on((event, detail) => {
+        if (event === "outside") return outside(session, detail, ctx);
         if (ctx.session() !== session) {
           if (event === "dirty" || event === "saved") ctx.syncEntryDirty?.(session);
           return;
@@ -323,7 +333,6 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (event === "write-start" || event === "write-stop") ctx.pending(event === "write-start");
         if (event === "loaded" && detail.purpose !== "idle") ctx.updated(detail);
         if (event === "diagnostic") ctx.info(detail.message);
-        if (event === "conflict") conflict(session, detail, ctx);
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
           if (resolved && ctx.session() === session) session.synchronize(detail.paths || [],true);
         }).catch(error => ctx.info(label(error)));
@@ -433,39 +442,93 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (v?.view && session.getDocumentRef(id)) views.set(id, {...v, hidden:new Set(v.hidden || [])});
     }
   }
-  async function confirm(message, name, options) {
+  // options: the choices after Cancel ({label, value, primary, variant, default, focus}); cancel:false leaves Cancel out.
+  async function confirm(message, name, options, {cancel = true} = {}) {
     const Shell = globalThis.WaffleShell;
     if (!Shell?.dialog) return globalThis.confirm?.(message) ? options[0]?.value : null;
     let value = null;
     const d = Shell.dialog({title:name, body:[message],
-      actions:[{label:"Cancel", run:() => {}}, ...options.map(o => ({label:o.label, primary:o.primary, run:() => { value = o.value; }}))]});
+      actions:[...(cancel ? [{label:"Cancel", run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
     await d.done;
     return value;
   }
-  function conflict(session, detail, ctx) {
-    if (!session.resolveConflict) return ctx.info(detail.message);
-    if (!detail.disk) {
-      const choices = [{label:"Locate Document…",value:"locate",primary:true}];
-      if (detail.base) choices.unshift({label:"Restore Saved Copy",value:"restore"});
-      confirm(detail.message,"Document missing",choices).then(async choice => {
-        if (!choice) return;
-        let bytes;
-        if (choice === "locate") {
-          const file = await globalThis.WaffleHost?.pickFile?.([detail.path.match(/\.[^.]+$/)?.[0]]);
-          if (!file) return;
-          bytes = new Uint8Array(await file.arrayBuffer());
+  // What a change made outside Waffle asks, one prompt at a time for each session (as offerDrafts): a later
+  // change waits behind the open prompt, and a conflict the open prompt shows is never asked again while it is
+  // open. A session in the background keeps its prompts until it shows again (setParked tells its conflicts again).
+  const prompts = new WeakMap();
+  function outside(session, {notice, edited, conflicts: raised}, ctx) {
+    let q = prompts.get(session);
+    if (!q) prompts.set(session, q = {notices:[], edited:new Map(), conflicts:new Map(), open:new Set(), asking:false});
+    if (notice) q.notices.push(notice);
+    for (const row of edited) q.edited.set(row.id,row);
+    for (const detail of raised) if (!q.open.has(detail)) q.conflicts.set(detail.id,detail);
+    if (!q.asking && ctx.session() === session) ask(session,ctx,q);
+  }
+  async function ask(session, ctx, q) {
+    q.asking = true;
+    try {
+      for (const notice of q.notices.splice(0)) ctx.info(notice);
+      while (ctx.session() === session) {
+        let prompt, batch = [];
+        if (q.edited.size) {
+          prompt = () => askRemoved(session,ctx,[...q.edited.values()]);
+          q.edited.clear();
+        } else {
+          const live = session.conflicts;
+          for (const detail of q.conflicts.values()) if (live.get(detail.id) !== detail) q.conflicts.delete(detail.id);
+          const missing = [...q.conflicts.values()].filter(detail => !detail.disk);
+          batch = missing.length ? missing : [...q.conflicts.values()].slice(0,1);
+          if (!batch.length) break;
+          prompt = () => missing.length ? askMissing(session,ctx,batch) : askChanged(session,ctx,batch[0]);
         }
-        await session.restoreMissing(detail.id,bytes);
-        if (session === ctx.session()) ctx.info("Document restored.");
-      }).catch(error => ctx.info(label(error)));
-      return;
+        for (const detail of batch) { q.conflicts.delete(detail.id); q.open.add(detail); }
+        try { await prompt(); }
+        catch (error) { ctx.info(label(error)); }
+        finally { for (const detail of batch) q.open.delete(detail); }
+      }
+    } finally { q.asking = false; }
+  }
+  const named = names => names.length === 1 ? names[0] : names.slice(0,-1).join(", ") + " and " + names.at(-1);
+  // Removed from the project outside Waffle with unsaved edits here: kept (written back on the next save) or discarded.
+  async function askRemoved(session, ctx, rows) {
+    const one = rows.length === 1, names = named(rows.map(row => row.name));
+    const message = names + (one ? " was removed from the project outside Waffle and has unsaved changes here. Keep it in the project to write it back on the next save, or discard it." :
+      " were removed from the project outside Waffle and have unsaved changes here. Keep them in the project to write them back on the next save, or discard them.");
+    const choice = await confirm(message, one ? "Document removed" : "Documents removed", [
+      {label:"Keep in Project", value:"keep", primary:true, focus:true},
+      {label:one ? "Discard Document" : "Discard Documents", value:"discard", variant:"danger", default:false}], {cancel:false});
+    if (choice !== "discard" || ctx.session() !== session) return;
+    const discarded = await session.discardRemoved(rows.map(row => row.id));
+    if (discarded) ctx.info(discarded === 1 ? "Discarded 1 document." : "Discarded " + discarded + " documents.");
+  }
+  // Still listed, file gone: one prompt for all of them. Restore writes back each saved copy; Locate takes a
+  // file for one document.
+  async function askMissing(session, ctx, batch) {
+    const one = batch.length === 1, saved = batch.filter(detail => detail.base), choices = [];
+    if (saved.length) choices.push({label:saved.length === 1 ? "Restore Saved Copy" : "Restore Saved Copies", value:"restore", primary:!one});
+    if (one) choices.push({label:"Locate Document…", value:"locate", primary:true});
+    const message = one ? batch[0].message : named(batch.map(detail => detail.name)) +
+      " are missing on disk. Keep these copies open or save them to a new folder.";
+    const choice = await confirm(message, one ? "Document missing" : "Documents missing", choices);
+    if (!choice) return;
+    let restored = 0;
+    if (choice === "locate") {
+      const [detail] = batch, file = await globalThis.WaffleHost?.pickFile?.([detail.path.match(/\.[^.]+$/)?.[0]]);
+      if (!file) return;
+      await session.restoreMissing(detail.id,new Uint8Array(await file.arrayBuffer()));
+      restored = 1;
+    } else for (const detail of saved) if (session.conflicts.get(detail.id) === detail) {
+      await session.restoreMissing(detail.id);
+      restored++;
     }
-    confirm(detail.message, "Document changed on disk", [
-      {label:"Keep My Changes", value:"keep"}, {label:"Use Disk Version", value:"disk"}, {label:"Merge", value:"merge", primary:true}
-    ]).then(choice => choice && ctx.session() === session && session.resolveConflict(detail.id, choice)).then(() => {
-      if (ctx.session() === session) ctx.dirty(session.dirty);
-      else ctx.syncEntryDirty?.(session);
-    }, e => ctx.info(label(e)));
+    if (restored && session === ctx.session()) ctx.info(restored === 1 ? "Document restored." : restored + " documents restored.");
+  }
+  async function askChanged(session, ctx, detail) {
+    const choice = await confirm(detail.message, "Document changed on disk", [
+      {label:"Keep My Changes", value:"keep"}, {label:"Use Disk Version", value:"disk"}, {label:"Merge", value:"merge", primary:true}]);
+    if (choice && ctx.session() === session) await session.resolveConflict(detail.id, choice);
+    if (ctx.session() === session) ctx.dirty(session.dirty);
+    else ctx.syncEntryDirty?.(session);
   }
   function reviewJournal(folder,ctx) {
     const {grant} = folder;
