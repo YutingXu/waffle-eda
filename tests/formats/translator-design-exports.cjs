@@ -94,7 +94,7 @@ assert.deepEqual(justBoard.files.map(f => f.name),ascii.files.filter(f => /\.pcb
 assert.deepEqual(justBoard.files[0].bytes,pcb.bytes);
 assert.deepEqual(WaffleKiCad.exportProject(legacy).files.map(f => [f.name,f.content]),
   run("kicad","export",p,{provenance}).files.map(f => [f.name,f.text]));
-assert.throws(() => run("kicad","export",p,{documentId:"absent"}),/existing/);
+assert.throws(() => run("kicad","export",p,{documentId:"absent"}),/has no schematic sheet or PCB layout absent\./);
 const another = A.clone(p);
 another.documents.push({...A.sheet("pcb","Second"),items:[]});
 assert.ok(run("kicad","export",another,{provenance}).rows.some(r => r.kind === "PCB document" && r.status === "dropped"));

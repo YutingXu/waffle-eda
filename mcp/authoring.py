@@ -98,7 +98,7 @@ def tools(T, edit, author, page):
                 "( ) net blocks) or csv (Net, Designator, Pin, Pin Name). source schematic (compiled sheets), pcb (board pad nets) or auto. Returns the file's "
                 "path, size and SHA-256 with component, net and connection counts.",
                 dict(format={"enum": ["kicad", "protel", "csv"]}, source={"enum": ["auto", "schematic", "pcb"]},
-                     document_id={"type": "string", "maxLength": 256, "description": "Board for source pcb (default the first)."},
+                     document_id={"type": "string", "maxLength": 256, "description": "Schematic sheet or PCB layout, by ID or name; omitted source then follows its kind (as File › Export Netlist does). Default: the first board for source pcb."},
                      output_dir=AU.OUTPUT, date=AU.DATE), [], "output"))
     out.append(("import_netlist", "Import a KiCad (.net), Protel or CSV netlist: its components are drawn on a new placeholder schematic sheet with a net "
                 "label on every connected pin (library parts whose footprint and pins match, else starter parts by package, else a generic box symbol that "

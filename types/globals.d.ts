@@ -277,7 +277,7 @@ interface WaffleModelAPI {
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
   /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
-  findPart(doc: {name: string; items: Item[]}, key: string): PartItem;
+  findPart(doc: {name: string; items: Item[]}, key: string, arg?: string): PartItem;
   childSheet<D extends DocumentBase>(project: {documents?: D[]} | null | undefined, doc: {id?: string} | null | undefined, symbol: {sheet?: string} | null | undefined): D | null;
   pristineImportPlaceholder(doc: DocumentBase): boolean;
   isOffsheet(item: {kind: string; schPaint?: any}): boolean;

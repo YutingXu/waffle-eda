@@ -669,6 +669,10 @@ globalThis.WaffleDFM = (() => {
     const FP = globalThis.WaffleFabPresets;
     const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.list().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id));
     if (!L) throw Error(a.preset ? "Unknown fab preset " + a.preset + "." : "No fab preset is loaded.");
+    // An empty or unknown selection would check nothing and read as a pass; the DFM dialog always checks all.
+    const names = CHECKS.map(c => c.id), bad = (a.checks || []).filter(c => !names.includes(c));
+    if (a.checks && (!a.checks.length || bad.length)) throw Error("checks " + (bad.length ? "has no DFM check " + bad.join(", ") : "is empty") +
+      ". Leave it out to run every check, or choose from " + names.join(", ") + ".");
     const r = run(doc, null, L, {project: p, checks: a.checks});
     const limit = Math.max(1, Math.min(a.limit || 200, 5000));
     return {document_id: doc.id, preset: L.preset, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, notes: r.notes, ms: r.ms,
