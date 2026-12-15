@@ -29,6 +29,16 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
   ({doc,defs}=flat([{def:"disc",x:10,y:10},{def:"b4",x:14.1,y:12.1}],[box("b4",4,2,1),disc]));
   assert.equal(C.check(doc,defs,{gap:.25,vertical:.25}).findings.length,0,"round body clear");assert.equal(C.check(doc,defs,{gap:.25,vertical:.25,mode:"boxes"}).findings.length,1,"its box is not");
 }
+// More than 30 Component Clearance rules: each still scopes its bodies (rules past the 30th were ignored).
+{
+  const {doc,defs}=flat([{def:"b4",x:10,y:10},{def:"b4",x:14.1,y:10},{def:"b4",x:30,y:10},{def:"b4",x:34.1,y:10},{def:"b4",x:10,y:30},{def:"b4",x:14.1,y:30}]);
+  const only=refs=>o=>refs.includes(o.component), rule=(id,refs,gap=.25)=>({id,m1:only(refs),gap,vertical:.25,mode:"bodies"});
+  const rules=Array.from({length:40},(_,k)=>rule("r"+k,["U9"]));
+  rules[33]=rule("r33",["U1","U2"]);rules[35]=rule("r35",["U3","U4"]);rules[36]=rule("r36",["U3","U4"],.05);
+  rules[2]=rule("r2",["U5","U6"],.05);rules[34]=rule("r34",["U5","U6"]);
+  const r=C.check(doc,defs,{rules});
+  assert.deepEqual(r.findings.map(f=>f.a.ref+"-"+f.b.ref+":"+f.rule.id).sort(),["U1-U2:r33","U3-U4:r35"],"the first rule that scopes a pair is its rule");
+}
 // The default 1.51 mm dielectric and 35 µm foil on each side set the
 // opposite seating faces. The two 10.16 µm mask faces are outside this gap.
 {
@@ -111,6 +121,8 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   // A body taller than the fold gap hits the folded flap itself.
   ({doc,defs}=flexBoard(180,6,.5,12,60));r=C.check(doc,defs,{gap:.25,vertical:.25,t:1});log("180°, 6 mm part under the flap:",kinds(r).join(" "));
   assert.ok(r.findings.some(f=>f.kind==="board"&&f.a.ref==="UA"),"the folded board hits the tall part");
+  const late=Array.from({length:32},(_,k)=>({id:"r"+k,m1:o=>k===31&&o.component==="UA",gap:.25,vertical:.25,mode:"bodies"}));
+  assert.deepEqual(C.check(doc,defs,{rules:late,t:1}).findings.filter(f=>f.kind==="board").map(f=>f.rule.id),["r31"],"a 32nd rule checks its body against the folded board");
   // 90°: the far end stands up; a part near the bend on the fixed side meets the standing part (GJK).
   ({doc,defs}=flexBoard(90,2,2,40,58));
   const B=C.bodies(doc,defs,{t:1});log("90° bodies",B.list.map(b=>b.ref+" "+b.box.map(v=>v.toFixed(1)).join(",")).join(" | "));

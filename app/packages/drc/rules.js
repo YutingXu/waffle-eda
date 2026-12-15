@@ -1459,6 +1459,14 @@ globalThis.WaffleRules = (() => {
     for(const f of parts){box[0]=Math.min(box[0],f.box[0]);box[1]=Math.min(box[1],f.box[1]);box[2]=Math.max(box[2],f.box[2]);box[3]=Math.max(box[3],f.box[3]);}
     return {...parts[0],box,pieces:parts};
   }
+  // A mask opening as one feature, without its land's pieces: a custom land's outline (which may be
+  // non-convex) as its convex pieces, else its core grown by its radius. null: not a simple polygon.
+  function openingFeature(base,shape,custom){
+    const clean={...base,pieces:undefined};
+    if(!custom)return feature(clean,shape.core,shape.radius);
+    const parts=fillPieces(shape.core);
+    return parts?.length?compound(clean,parts.map(core=>feature(clean,core,shape.radius))):null;
+  }
   // Gap between features, either of which may be a compound of convex pieces.
   function pieceGap(a,b,limit){
     if(!a.pieces&&!b.pieces)return gap(a,b);
@@ -1531,6 +1539,25 @@ globalThis.WaffleRules = (() => {
     if(!(Math.abs(area)>1e-12))return null;
     const triangles=A.triangulateRing(pts,area,"complete");
     return triangles && A.mergeConvex(triangles,convex);
+  }
+  // A filled outline as one feature: its convex pieces grown by radius, or for an exact region with
+  // cutouts its edges (the outer ones grown by edge) with the rings pieceGap tests containment in.
+  // pts: the outline in board coordinates. null when the outline is not a simple polygon.
+  function filled(base,i,pts,parent,radius,edge){
+    if(i.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../../kernel/geometry/board-shape-core.js");
+    const S=globalThis.WaffleBoardShape,exact=i.regionShape&&S?.regionOf(i);
+    if(exact?.cutouts?.length){
+      const project=loop=>{
+        const points=S.flattenContour(loop,.001);
+        return parent?points.map(p=>A.world(p,parent)):points;
+      };
+      const outer=project(exact.contour),holes=exact.cutouts.map(project);
+      const pieces=[...edges(outer).map(core=>feature(base,core,edge)),
+        ...holes.flatMap(loop=>edges(loop).map(core=>feature(base,core,0)))];
+      return {...compound(base,pieces),regions:[{outer,holes}]};
+    }
+    const pieces=fillPieces(pts);
+    return pieces&&compound(base,pieces.map(piece=>feature(base,piece,radius)));
   }
   // Distance from segment p-q to a filled polygon (0 when they overlap).
   function polygonDistance(p,q,poly){
@@ -1742,7 +1769,9 @@ globalThis.WaffleRules = (() => {
         }
         if(parent)points=points.map(p=>A.world(p,parent));
         const side=layer==="Silk"?0:127,base={obj,id:owner,group:owner,free:!parent,layer,side,net:"",span:[side,side],label};
-        if(item.fill&&convex(points)){geo.silk.push(feature(base,points,r));return;}
+        // A filled overlay graphic is ink over its whole area, as Altium's overlay regions are.
+        const area=item.fill&&filled(base,item,points,parent,r,r);
+        if(area){geo.silk.push(area);return;}
         for(let n=1;n<points.length;n++)geo.silk.push(feature(base,[points[n-1],points[n]],r));
         if((circle||item.closed||item.fill)&&points.length>2&&!A.same(points[0],points.at(-1)))geo.silk.push(feature(base,[points.at(-1),points[0]],r));
       });
@@ -1770,22 +1799,8 @@ globalThis.WaffleRules = (() => {
       const base={...subject,obj,label:(i.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
       if(!net){geo.unassigned++;if(!physical)return;}
       const r=Math.max(0,(i.width||0)/2);
-      if(i.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../../kernel/geometry/board-shape-core.js");
-      const S=globalThis.WaffleBoardShape,exact=i.regionShape&&S?.regionOf(i);
-      if(exact?.cutouts?.length){
-        const project=loop=>{
-          const points=S.flattenContour(loop,.001);
-          return parent?points.map(p=>A.world(p,parent)):points;
-        };
-        const outer=project(exact.contour),holes=exact.cutouts.map(project);
-        const pieces=[...edges(outer).map(core=>feature(base,core,i.strokeOutline?r:0)),
-          ...holes.flatMap(loop=>edges(loop).map(core=>feature(base,core,0)))];
-        geo.copper.push({...compound(base,pieces),regions:[{outer,holes}]});
-        return;
-      }
-      const pieces=fillPieces(pts);
-      // One broad-phase feature per region; gap() measures to its convex pieces.
-      if(pieces){geo.copper.push(compound(base,pieces.map(piece=>feature(base,piece,r))));return;}
+      const area=filled(base,i,pts,parent,r,i.strokeOutline?r:0);
+      if(area){geo.copper.push(area);return;}
       // Not a simple polygon: check its outline and report it as unchecked fill.
       geo.excluded++;
       if(physical)return;
@@ -1913,9 +1928,7 @@ globalThis.WaffleRules = (() => {
     function padFeature(subject,profile){
       if(!(profile?.w>0&&profile.h>0))return null;
       const {core,r}=M.openingShape(profile,subject.at);
-      if(profile.shape!=="custom")return feature(subject,core,r);
-      const parts=fillPieces(core);
-      return parts?compound(subject,parts.map(part=>feature(subject,part,0))):null;
+      return openingFeature(subject,{core,radius:r},profile.shape==="custom");
     }
     function collect(pad,parent,padIndex){
       if(!(pad.w>0&&pad.h>0))return;
@@ -2432,9 +2445,12 @@ globalThis.WaffleRules = (() => {
           const tent=p.item.tent?.[top?"top":"bottom"]??(Number.isFinite(p.item.maskExpansion)?false:mask?.[top?"tentTop":"tentBottom"]);
           const expansion=p.item.maskExpansion??mask?.expansion??DEFAULT_SOLDER;
           if(tent)continue;
-          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,p.at,(p.item.angle||0)+(p.parent?.angle||0),expansion);
+          // Placed as the land itself and the fabricated mask are (WaffleMaskOpenings): a mirrored part's pad is mirrored.
+          const placed=p.maskOnly?null:WaffleResolvedLand.place(p.item,p.parent);
+          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,placed.at,placed.angle,expansion,placed.mirror);
           if(!shape)continue;
-          const aperture=feature(p,shape.core,shape.radius);
+          const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
+          if(!aperture)continue;
           const box=p.box.map((v,k)=>k<2?Math.min(v,aperture.box[k]):Math.max(v,aperture.box[k]));
           openings.push({...aperture,box,land:p,expansion,exposed:p.maskOnly?null:expansion<0?aperture:p,side,role:1});
         }
@@ -2448,7 +2464,7 @@ globalThis.WaffleRules = (() => {
         // Existing native rules keep their documented outline-offset measurement and marker.
         const legacy=r.exposedCopper==null,surface=legacy?p.land:r.exposedCopper?p.exposed:p;
         if(!surface||legacy&&p.land.maskOnly)return;
-        const g=gap(s,surface),d=legacy?Math.max(0,g.d-p.expansion):g.d;if(d+EPS>=r.gap)return;
+        const g=pieceGap(s,surface,r.gap+(legacy?p.expansion:0)),d=legacy?Math.max(0,g.d-p.expansion):g.d;if(d+EPS>=r.gap)return;
         best(found,pairKey(s.obj,p.obj),{r,id:s.id,otherId:p.id,title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at});
       });
       for(const {r,...v} of found.values())flag(r,v);
@@ -2464,7 +2480,7 @@ globalThis.WaffleRules = (() => {
       stats.candidates+=pairs(geo.silk,reach,(a,b)=>{
         if(a.side!==b.side||a.group===b.group||a.free&&b.free)return;
         const r=R.either("silkToSilk",a,b);if(!r)return;
-        const g=gap(a,b);if(g.d+EPS>=r.gap)return;
+        const g=pieceGap(a,b,r.gap);if(g.d+EPS>=r.gap)return;
         best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:r.gap,limit:"min",at:g.at,otherAt:g.at});
       });
       for(const {r,...v} of found.values())flag(r,v);
@@ -2503,7 +2519,7 @@ globalThis.WaffleRules = (() => {
     if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
     if(active("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
     if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR){const mrDoc=netSet?getNetDoc():doc,mrGeo=netSet&&!pureNetWide?{...geo,pads:geo.pads.filter(p=>p.net&&netSet.has(p.net)),tracks:geo.tracks.filter(t=>t.net&&netSet.has(t.net)),vias:geo.vias.filter(v=>v.net&&netSet.has(v.net))}:geo;stats.candidates+=MR.drc(mrDoc,defs,{geo:mrGeo,R,active,flag,notes,scopeDoc:netSet?mrDoc:scopeDoc})||0;}else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
-    if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
+    if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project,journal:options.journal})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
     if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
@@ -4576,7 +4592,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

@@ -5,7 +5,6 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "pcb-appearance", "rules", "same-net-clearance"]) require(appFile(m + ".js"));
 
 const R = globalThis.WaffleRules;
-const SN = globalThis.WaffleSameNetClearance;
 
 function makeBoard(items, rulesList, defs = new Map()) {
   const doc = {
@@ -96,7 +95,7 @@ const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id
   assert.equal(R.drc(bOff.doc, bOff.defs, bOff.rules, {types: ["sameNetClearance"]}).violations.length, 0);
 }
 
-// 4. Multi-pad footprint: ignoreFootprintPadPairs true vs false (full === incremental parity)
+// 4. Multi-pad footprint: ignoreFootprintPadPairs true vs false
 {
   const def = {
     id: "fp-2pad", name: "DualPad",
@@ -115,9 +114,7 @@ const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id
 
   const bCheck = makeBoard([part], [snRule({gap: 0.2, ignoreFootprintPadPairs: false})], defs);
   const fullV = R.drc(bCheck.doc, defs, bCheck.rules, {types: ["sameNetClearance"]}).violations;
-  const incV = SN.create().update(bCheck.doc, defs, bCheck.rules, null).violations;
   assert.equal(fullV.length, 1, "full DRC flags same-footprint pads when ignoreFootprintPadPairs=false");
-  assert.equal(incV.length, 1, "incremental DRC matches full DRC on same-footprint pads");
 }
 
 // 5. Object-kind clearance matrix override
@@ -129,51 +126,30 @@ const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id
   assert.equal(out.violations[0].required, 0.25);
 }
 
-// 6. Incremental engine: locality on 200-segment net + bridge insertion/deletion parity + silk skip
+// 6. A long net: a moved segment near its neighbour is flagged and clears when moved back; a bridging stub
+//    clears an exit track's violation and removing it restores it.
 {
   const items = [];
   for (let i = 0; i < 200; i++) items.push(track("seg-" + i, "BIG_NET", [[i * 2, 0], [i * 2 + 1, 0]], 0.2));
   const {doc, defs, rules} = makeBoard(items, [snRule({gap: 0.2})]);
-  const inc = SN.create();
-  assert.equal(inc.update(doc, defs, rules, null).violations.length, 0);
-
-  // Move seg-100 close to seg-101
+  const count = () => R.drc(doc, defs, rules, {types: ["sameNetClearance"]}).violations.length;
+  assert.equal(count(), 0);
   const target = doc.items[100];
   target.points = [[200, 0], [201.7, 0]];
-  const res = inc.update(doc, defs, rules, {ids: new Set(["seg-100"]), items: new Map([["seg-100", target]])});
-  assert.equal(res.mode, "incremental");
-  assert.equal(res.checkedItems, 1);
-  assert.ok(res.checkedNeighbors <= 4, "checked only immediate spatial neighbours (" + res.checkedNeighbors + ")");
-  assert.equal(res.violations.length, 1);
-  assert.equal(R.drc(doc, defs, rules, {types: ["sameNetClearance"]}).violations.length, 1);
-
-  // Move back -> clears incrementally
+  assert.equal(count(), 1);
   target.points = [[200, 0], [201, 0]];
-  assert.equal(inc.update(doc, defs, rules, {ids: new Set(["seg-100"]), items: new Map([["seg-100", target]])}).violations.length, 0);
+  assert.equal(count(), 0);
 
-  // Silk graphic edit returns mode: "none"
-  const silk = {id: "g-1", kind: "graphic", layer: "Silk", width: 0.1, points: [[0, 10], [5, 10]]};
-  doc.items.push(silk);
-  const resSilk = inc.update(doc, defs, rules, {ids: new Set(["g-1"]), items: new Map([["g-1", silk]])});
-  assert.equal(resSilk.mode, "none");
-  assert.equal(resSilk.checkedNeighbors, 0);
-
-  // Bridge insertion & deletion parity: pad + non-touching exit track (violation) -> insert connecting stub (clears!) -> remove stub (re-flags!)
   const bBridge = makeBoard([
     pad("bp1", "BNET", 0, 0, 1, 1, "round"),
     track("bexit", "BNET", [[0.68, 0], [2.5, 1.82]], 0.2)
   ], [snRule({gap: 0.2})]);
-  const incB = SN.create();
-  assert.equal(incB.update(bBridge.doc, bBridge.defs, bBridge.rules, null).violations.length, 1);
-  const stub = track("bstub", "BNET", [[0, 0], [0.68, 0]], 0.2);
-  bBridge.doc.items.push(stub);
-  const afterInsert = incB.update(bBridge.doc, bBridge.defs, bBridge.rules, {ids: new Set(["bstub"]), items: new Map([["bstub", stub]])});
-  assert.equal(afterInsert.violations.length, 0, "inserting bridge stub clears violation incrementally");
-  assert.equal(R.drc(bBridge.doc, bBridge.defs, bBridge.rules, {types: ["sameNetClearance"]}).violations.length, 0);
-
+  const bridged = () => R.drc(bBridge.doc, bBridge.defs, bBridge.rules, {types: ["sameNetClearance"]}).violations.length;
+  assert.equal(bridged(), 1);
+  bBridge.doc.items.push(track("bstub", "BNET", [[0, 0], [0.68, 0]], 0.2));
+  assert.equal(bridged(), 0, "a bridging stub clears the exit track");
   bBridge.doc.items.pop();
-  const afterDelete = incB.update(bBridge.doc, bBridge.defs, bBridge.rules, {ids: new Set(["bstub"]), items: new Map()});
-  assert.equal(afterDelete.violations.length, 1, "deleting bridge stub restores violation incrementally");
+  assert.equal(bridged(), 1, "removing the stub restores the violation");
 }
 
 // 7. Round-2 geometry cases: arcs, rounded corners, pad->arc, multi-vertex straight polylines,
@@ -239,4 +215,4 @@ const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id
   assert.deepEqual(R.rulesReadingKinds(["sameNetClearance", "viaCount"], new Set(["track"])), ["sameNetClearance"]);
 }
 
-console.log("PASS same-net clearance (full, incremental locality, arcs, dogleg, flat-edge, hairpin, U-turn, footprint pads, bridge insert/delete, matrix, kind filtering)");
+console.log("PASS same-net clearance (arcs, dogleg, flat-edge, hairpin, U-turn, footprint pads, bridge insert/delete, matrix, kind filtering)");

@@ -511,6 +511,8 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(routing["routed"] + routing["unrouted_count"], routing["connections"])
         planes = self.tool("propose_planes", {"mode": "plan"}, timeout=60)
         self.assertTrue(planes["copper"] and "untrusted_design_text" in planes)
+        # Track widths come from IPC-2152 (calculators.js through ipc2152.js), not the IPC-2221 fallback (#239).
+        self.assertTrue(planes["nets"] and all(n["method"].startswith("IPC-2152") for n in planes["nets"]), [n["method"] for n in planes["nets"]])
         self.assertIn("allow-write", self.tool("propose_planes", {"mode": "write"}, error=True))
         self.assertIn("unknown field", self.tool("propose_placement", {"constraints": {"magic": 1}}, error=True))
         support = self.tool("place_support_components", {"mode": "plan", "scope": "all"}, timeout=60)  # sync-placement
@@ -1090,6 +1092,8 @@ class HeadlessToolTests(HeadlessFixture):
         so16 = self.tool("footprint_wizard", {"action": "generate", "family": "sop", "preset": "SOIC-16"})
         self.assertEqual((so16["ipc_name"], so16["Z"], so16["G"], so16["X"], so16["pad_count"]), ("SOIC127P600X175-16N", 6.9, 3, 0.6, 16))
         self.assertEqual([i for i in so16["issues"] if i["level"] == "error"], [])
+        spga = self.tool("footprint_wizard", {"action": "generate", "family": "pga", "preset": "SPGA-145 15×15 staggered"})
+        self.assertEqual((spga["hole"], spga["ring_land"], spga["issues"]), (0.75, 1.25, []), "staggered lands from the real gap, round pads measured exactly")
         hdr = self.tool("footprint_wizard", {"action": "generate", "family": "connector", "preset": "IDC box header 2×5 2.54"})
         self.assertEqual(hdr["pad_count"], 10)
         self.assertIn("pull-back", self.tool("footprint_wizard", {"action": "describe", "family": "qfn"})["title"].lower())

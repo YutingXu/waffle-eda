@@ -2013,7 +2013,7 @@ class Automation:
     def tool_calculate(self, a):
         if sum(key in a for key in ("calculator", "expression", "block_id")) != 1:
             raise ToolError("Choose one calculator, expression or block_id.", "invalid_arguments")
-        modules = ("calculations",) if "calculator" not in a else ("stackup", "impedance", "ipc2152", "calculators")
+        modules = ("calculations",) if "calculator" not in a else ("calculators",)
         if a.get("calculator") == "eseries":
             modules += ("generic-parts",)
         head, _ = self.js("calculate", a, modules=modules)
