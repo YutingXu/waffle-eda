@@ -63,9 +63,10 @@ const DATE = "2026-11-19T12:00:00Z";
   const des = F.read(t);
   assert.ok(Math.abs(des.board.thickness - 1.5748) < 1e-9);
   assert.equal(des.board.cutouts.length, 1);
-  assert.equal(des.board.cutouts[0].length, 64, "IDF closed-circle record keeps its fixed projection size");
   const c = des.board.cutouts[0], r = Math.hypot(c[0][0] - 12.7, c[0][1] + 12.7);
   assert.ok(Math.abs(r - 2.54) < 1e-6, "circle cutout radius " + r);
+  const side = Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]), sag = r - Math.sqrt(r * r - side * side / 4);
+  assert.ok(sag <= 0.005 && sag > 0.002, "IDF closed-circle record is sampled to the 0.005 mm chord tolerance: " + sag);
   assert.throws(() => F.read("hello"), /not an IDF board/);
   assert.throws(() => F.read(t.replace("62", "sixty")), /not a number/);
 }
@@ -126,5 +127,32 @@ const DATE = "2026-11-19T12:00:00Z";
       "4 38 -19.5 0\n4 42 -19.5 0\n4 42 -20.5 180\n4 38 -20.5 0\n4 38 -19.5 -180\n.END_BOARD_OUTLINE");
   const cRead = F.read(crescentEmn, w2.emp.text);
   assert.equal((cRead.board.slotCutouts || []).length, 0, "crescent cutout is not treated as a slotted hole");
+}
+// Waffle writes a round cutout as one full-circle record (a centre, then a point with 360). Read back
+// unchanged, it proposes nothing from r 1 to 500 mm (r 500 needs about 700 of the 1024 segments).
+{
+  const BS = WaffleBoardShape;
+  for (const r of [1, 2, 5, 8, 10, 20, 33, 50, 100, 500]) {
+    const p = mcadBoard(), d = p.documents[0], s = 1200;
+    d.items = d.items.filter(i => !["part", "graphic", "pad"].includes(i.kind));
+    BS.apply(d, {contour: [BS.line([0, 0], [s, 0]), BS.line([s, 0], [s, s]), BS.line([s, s], [0, s]), BS.line([0, s], [0, 0])],
+      cutouts: [[BS.arc([600, 600], r, 0, 360, true)]]}, "test");
+    const w = F.write(p, d, {date: DATE});
+    assert.match(w.emn.text, /\n1 600(?:\.0+)? -600(?:\.0+)? 0\n1 [\d.]+ -600(?:\.0+)? 360\n/, "one full-circle record");
+    assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), [], "full-circle record r " + r);
+  }
+}
+// A hole edited far from the origin (X 1e16 mm, past 2^53 grid cells of 1 mm) is a new hole, as a
+// linear scan finds; matching it against a board of ten mounting holes returns.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  for (let i = 0; i < 10; i++) d.items.push({id: "m" + i, kind: "pad", number: "", x: 5 + i * 4, y: 10, w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", net: "", plated: false});
+  const w = F.write(p, d, {date: DATE}), lines = w.emn.text.split("\n"), at = lines.findIndex(l => /^\.DRILLED_HOLES/.test(l)) + 1;
+  for (const x of ["1e16", "3e16", "-1e16"]) {
+    const f = lines[at].trim().split(/\s+/);
+    f[1] = x;
+    const edited = [...lines.slice(0, at), f.join(" "), ...lines.slice(at + 1)].join("\n");
+    assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => o.kind), ["hole-add"], "a hole at X " + x);
+  }
 }
 console.log("SHIM-OK");

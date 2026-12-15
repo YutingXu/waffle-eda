@@ -131,6 +131,10 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.equal(odd.length, 2);
   assert.deepEqual([odd[0].status, odd[0].severity, odd[0].move], ["moved", "layout", {dx: 2, dy: 0}]);
   assert.equal(odd[1].severity, "layout");
+  // A junction's automatic mark (#382) reads as words.
+  const [dot] = M.fromEngine({changes: [{kind: "junction.property", severity: "cosmetic", target: {doc: "d", id: "j"}, text: "Junction auto true → none",
+    before: {auto: true}, after: {}, fields: ["auto"]}]}, null, null);
+  assert.deepEqual(dot.fields.map(f => [f.label, f.before, f.after]), [["Automatic", "yes", "—"]]);
 
   // ---- kinds without geometry read as words (signals, tags, waivers, rules), never "NetClasss"
   for (const [k, want] of [["netTag", "Net tags"], ["netClass", "Net classes"], ["signal", "Signals"], ["waiver", "Waivers"], ["componentClass", "Component classes"],
@@ -182,7 +186,7 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   // Signals compare as models in the page, the worker, MCP and VS Code alike (never as a raw project field in one of them).
   assert.ok(files.indexOf("kernel/model/signals.js") >= 0 && files.indexOf("kernel/model/signals.js") < files.indexOf("packages/history-diff-merge/diff.js"), "signals.js loads with the engine");
   assert.match(fs.readFileSync(path.join(APP, "packages/history-diff-merge/diff-worker.js"), "utf8"), /importScripts\([^)]*"\.\.\/\.\.\/kernel\/model\/signals\.js"[^)]*"\.\/diff\.js"\)/, "the worker compares signals too");
-  assert.match(fs.readFileSync(path.join(__dirname, "../../mcp/commands.py"), "utf8"), /"diff": _mod\("packages\/history-diff-merge\/diff",[^)]*"signals"\)/, "and MCP diff_designs");
+  assert.match(fs.readFileSync(path.join(__dirname, "../../mcp/board_runner.py"), "utf8"), /"diff": _app\("packages\/history-diff-merge\/diff",[^)]*"signals"/, "and MCP diff_designs");
   assert.equal(typeof WaffleDiff.warm, "function", "the view warms the worker while it paints");
   assert.equal(WaffleDiff.warm(base, P1), false, "small designs compare in slices: no worker");
   const html = fs.readFileSync(path.join(APP, "index.html"), "utf8");

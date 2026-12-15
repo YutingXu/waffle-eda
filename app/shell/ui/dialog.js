@@ -118,8 +118,10 @@ globalThis.WaffleUI = (() => {
 
   // A run gets the dialog and an AbortSignal. A run that returns a promise holds the dialog busy until it settles:
   // the actions that have a run are held (inert) and the action row is aria-busy, while the actions without one
-  // (Cancel, Close) and Escape stay live. Any close aborts the signal and resolves as that close would; a run that
-  // ignores the signal finishes unobserved. `value` is what `done` resolves for an action (its label by default).
+  // (Cancel, Close) and Escape stay live. Any close aborts the signal and resolves as that close would. A run that
+  // settles after its dialog closed is not lost: a failure, or the status it left when it kept the dialog open
+  // (resolved false), goes to the app's status line (WaffleNavHost.info); a run that stops on the abort reports
+  // nothing. `value` is what `done` resolves for an action (its label by default).
   // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
   function dialog({title, body = [], actions = [{label:"Close", primary:true}], status, initialFocus, className = "", label,
     onClose, sheet = false, scope = "app", order = "platform", doc: targetDoc = doc} = {}) {
@@ -136,6 +138,13 @@ globalThis.WaffleUI = (() => {
       footer.append(status);
     }
     let result = null, running = null;
+    const statusText = () => (status?.querySelector(".ui-status-text") || status)?.textContent.trim() || "";
+    // The shell's status line, where results outside a dialog are shown. False when there is no shell to show it.
+    const notice = text => {
+      const info = G.WaffleNavHost?.info;
+      if (info && text) info(text);
+      return !!info;
+    };
     for (const action of actions) {
       const b = button(targetDoc.createElement("button"), action.variant || (action.primary ? "primary" : "secondary"), action.size);
       b.textContent = action.label;
@@ -158,11 +167,17 @@ globalThis.WaffleUI = (() => {
             const held = actions.filter(a => a.run && !a.button.inert).map(a => a.button);
             for (const n of held) n.inert = true;
             footer.setAttribute("aria-busy", "true");
-            try { outcome = await outcome; } finally {
+            const before = statusText();
+            try { outcome = await outcome; } catch (error) {
+              if (d.open) throw error;
+              if (error?.name !== "AbortError" && !notice(error?.message || String(error))) throw error;
+              return;
+            } finally {
               for (const n of held) n.inert = false;
               footer.removeAttribute("aria-busy");
               if (d.open && !d.contains(targetDoc.activeElement)) b.focus({preventScroll:true});
             }
+            if (outcome === false && !d.open && statusText() !== before) notice(statusText());
           }
         } finally { if (running === run) running = null; }
         if (outcome === false || !d.open) return;

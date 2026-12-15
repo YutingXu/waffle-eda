@@ -91,10 +91,24 @@ def main():
             globalThis.__testDone = new Promise(() => {});
         """),
     ]
+    # The async-suite helper (tests/support/async-suite.cjs): a body that passes, throws late or never
+    # settles, under JavaScriptCore here and under Node below (exit code and SHIM-FAIL line).
+    async_cases = [
+        ("async-pass", 0, "ok    async-pass", "SHIM-OK async-pass", """
+            require("../support/async-suite.cjs")(async () => { await new Promise(r => setTimeout(r, 12)); console.log("SHIM-OK async-pass"); });
+        """),
+        ("async-throw", 1, "deliberate async failure", "SHIM-FAIL deliberate async failure", """
+            require("../support/async-suite.cjs")(async () => { await new Promise(r => setTimeout(r, 12)); throw new Error("deliberate async failure"); });
+        """),
+        ("async-hang", 1, "test did not finish", "SHIM-FAIL the suite did not finish", """
+            require("../support/async-suite.cjs")(async () => { await new Promise(() => {}); });
+        """),
+    ]
+    cases += [(suite, expected, jsc_message, body) for suite, expected, jsc_message, _, body in async_cases]
     with tempfile.TemporaryDirectory(prefix="atrium-jsc-runner-") as directory:
         root = Path(directory)
         check_discovery(root / "standalone archive")
-        for name in ("scripts/test-jsc.sh", "tests/jsc-shim.js", "tests/support/suite-paths.py"):
+        for name in ("scripts/test-jsc.sh", "tests/jsc-shim.js", "tests/support/suite-paths.py", "tests/support/async-suite.cjs"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             copy2(ROOT / name, root / name)
         runner = root / "scripts/test-jsc.sh"
@@ -110,6 +124,11 @@ def main():
             run = subprocess.run([runner, suite], text=True, capture_output=True)
             if run.returncode != expected or message not in run.stdout:
                 raise AssertionError(f"{suite} exited {run.returncode}\n{run.stdout}{run.stderr}")
+        if which("node"):
+            for suite, expected, _, line, _ in async_cases:
+                run = subprocess.run(["node", root / "tests/core" / f"{suite}.cjs"], text=True, capture_output=True)
+                if run.returncode != expected or line not in run.stdout.splitlines():
+                    raise AssertionError(f"node {suite} exited {run.returncode}\n{run.stdout}{run.stderr}")
 
         prepare.write_text('import sys\nprint("deliberate asset preparation failure", file=sys.stderr)\n'
                            'raise SystemExit(19)\n', encoding="utf-8")
@@ -119,7 +138,8 @@ def main():
         if (run.returncode != 2 or run.stdout or "deliberate asset preparation failure" not in run.stderr
                 or "JavaScript ran after preparation failed" in run.stderr):
             raise AssertionError(f"preparation-failure exited {run.returncode}\n{run.stdout}{run.stderr}")
-    print("PASS standalone suite discovery, JavaScriptCore late assertion, cleared exit code, unfinished promise and preparation failure")
+    print("PASS standalone suite discovery, JavaScriptCore late assertion, cleared exit code, unfinished promise, "
+          "async-suite pass, throw and hang under JavaScriptCore and Node, and preparation failure")
 
 
 if __name__ == "__main__":

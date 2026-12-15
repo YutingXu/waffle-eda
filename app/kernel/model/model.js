@@ -413,6 +413,16 @@ globalThis.Waffle = (() => {
     return choices.find(d=>d.sourceName)||choices.find(d=>d.items.length||d.outline.length)||
       choices.find(d=>!pristineImportPlaceholder(d))||active||choices[0]||null;
   }
+  // One placed component on doc, given by ID or by designator (case-insensitive; an ID wins). A miss or a
+  // designator several components share throws, naming what was looked for, where, and the candidates.
+  function findPart(doc, key) {
+    const up = s => String(s ?? "").trim().toUpperCase(), parts = doc.items.filter(i => i.kind === "part");
+    const byId = parts.filter(i => i.id === key), list = byId.length ? byId : parts.filter(i => up(i.ref) === up(key));
+    if (!list.length) throw new Error("No component " + key + " is on " + doc.name + " (by ID or designator). List the components to see their IDs and designators.");
+    if (list.length > 1) throw new Error("Several components on " + doc.name + " are called " + key + ": " +
+      list.slice(0, 20).map(i => (i.ref || "?") + " (ID " + i.id + ")").join(", ") + (list.length > 20 ? ", …" : "") + ". Use one ID.");
+    return list[0];
+  }
   function childSheet(project, doc, symbol) {
     return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
@@ -473,6 +483,9 @@ globalThis.Waffle = (() => {
     if (Number.isInteger(item?.displayMode) && item.displayMode >= 0) return item.displayMode;
     return item?.alt ? 1 : 0;
   }
+  // Gate views per symbol, kept while the change journal holds a project and nothing is unrecorded:
+  // every definition edit then moves libraryVersion, which clears them. Hosts without the editor's
+  // journal install one (the design and live-pour workers, MCP's headless.js); with none nothing is kept.
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item, count) {
     const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
@@ -480,7 +493,7 @@ globalThis.Waffle = (() => {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
     const part = unitOf(item) || 1, mode = partDisplayMode(item), key = parts + ":" + part + ":" + mode;
-    let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
+    let views = store?.root?.() && !store.unrecorded?.() ? gateViews.get(g) : new Map();
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
@@ -983,8 +996,9 @@ globalThis.Waffle = (() => {
     for(const [k,name] of names)group(k).names.add(name);
     for(const c of contacts)group(c.key).pins.push(c);
     for(const [w,k] of wires)group(k).wires.push(w);
-    const byPin=new Map(),byWire=new Map(),nets=[],autoNames=new Set();
-    for(const g of groups.values()){
+    const byPin=new Map(),byWire=new Map(),wireGroup=new Map(),nets=[],autoNames=new Set();
+    for(const [root,g] of groups){
+      for(const w of g.wires)wireGroup.set(w.id,root);
       if(g.pins.length<2 && !g.wires.length && !g.names.size)continue;
       const first=g.pins[0];
       const name=[...g.names][0] || (first ? autoNetName(doc,g.pins.map(c=>[c.i.ref,c.pin.number]))||"Net-"+first.i.ref+"-"+first.pin.number : "Net-"+(nets.length+1));
@@ -994,7 +1008,7 @@ globalThis.Waffle = (() => {
       for(const w of g.wires)byWire.set(w.id,name);
       nets.push({name,pins:g.pins.length,wires:g.wires.length,conflict:g.names.size>1});
     }
-    return {byPin,byWire,nets,autoNames};
+    return {byPin,byWire,wireGroup,nets,autoNames};
   }
   function sheetEntry(project, doc, defs, host) {
     return globalThis.WaffleUndoStore?.sheetEntry?.(project, doc, defs, host);
@@ -1127,6 +1141,8 @@ globalThis.Waffle = (() => {
     }
     return arms;
   }
+  // Where a schematic object touches a wire electrically: a part's pins, a junction, a net label that is not a
+  // bus label, and the net sources of power ports, ports, off-sheet connectors, sheet entries and harness entries.
   function terminalContacts(item, defs) {
     if (item.kind === "part") return pins(item, defs.get(item.def), "schematic").map(p => p.at);
     if (item.kind === "junction" || item.kind === "netlabel" && !globalThis.WaffleSchObjects?.isBus(item.text)) return [[item.x, item.y]];
@@ -1914,6 +1930,7 @@ globalThis.Waffle = (() => {
         if(i.width!=null&&(!xy(i.width)||i.width<0))invalid();
         if(i.kind==="part"&&(i.footprintName!=null&&!str(i.footprintName)||!geometries(defs.get(i.def),d.kind,i)||!str(i.ref)||!str(i.value)))invalid();
         if((i.kind==="label"||i.kind==="netlabel")&&!str(i.text))invalid();
+        if(i.kind==="junction"&&i.auto!==undefined&&i.auto!==true)invalid();
         if(i.autoName!==undefined){
           if(d.kind==="schematic"&&i.kind==="netlabel"){
             const a=i.autoName;
@@ -2047,5 +2064,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts};
 })();

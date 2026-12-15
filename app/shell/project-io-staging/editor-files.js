@@ -144,7 +144,7 @@ globalThis.WaffleEditorFiles = (() => {
     });
   }
   async function newProject({before,units,fab,show,info}) {
-    promptValue("New project","Untitled",async name => {
+    promptValue("New project",globalThis.WaffleProjectSession.untitledName(),async name => {
       const project = globalThis.Waffle.project(name,globalThis.WaffleParts.catalogue);
       if (units() === "mil") project.units = "mil";
       for (const doc of project.documents) globalThis.WafflePrefs?.sheetDefaults?.(doc);
