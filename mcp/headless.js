@@ -1182,7 +1182,10 @@ globalThis.WaffleHeadless = (() => {
   }
   function updatePcb(a) {
     const E = need("WaffleECO", "packages/eco-netlist/eco.js"), dry = !!a.dry_run, p = dry ? project() : mutable();
-    const plan = E.plan(p, {board: a.document_id, scope: a.scope, direction: a.direction === "schematic" ? "sch" : "pcb",
+    // scope: "*", or one sheet or a list of sheets by ID or name, each resolved like any document argument.
+    const many = Array.isArray(a.scope), scope = a.scope == null || a.scope === "*" ? a.scope :
+      (many ? a.scope : [a.scope]).map((id, k) => documentFor(p, id, "schematic", many ? "scope[" + k + "]" : "scope").id);
+    const plan = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
       removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
@@ -1211,7 +1214,8 @@ globalThis.WaffleHeadless = (() => {
       r.untrusted_design_text = {object: c.object, before: c.before ?? null, after: c.after ?? null, ...(st?.message ? {message: st.message} : {})};
       return r;
     });
-    return {document_id: plan.board, scope: plan.scope, direction: a.direction || "pcb", dry_run: dry, valid: !report.error && (dry ? !!report.valid : report.failed === 0),
+    // stored_scope: the sheets the board implements from now on (Waffle.boardScope: "*" for none).
+    return {document_id: plan.board, scope: plan.scope, stored_scope: globalThis.Waffle.boardScope(p, p.documents.find(d => d.id === plan.board)), direction: a.direction || "pcb", dry_run: dry, valid: !report.error && (dry ? !!report.valid : report.failed === 0),
       ...(report.error ? {error: report.error} : {}), changes: plan.changes.length, applied: report.applied, failed: report.failed, skipped: report.skipped,
       held: report.held, groups, clusters: (plan.clusters || []).map(c => ({bounds: c.bounds.map(v => round(v, 3)), components: c.ids.length})),
       untrusted_design_text: {issues: plan.issues, ...(plan.review.sources.length ? {component_review: plan.review} : {}), sheets: (plan.clusters || []).map(c => c.sheetName)}, ...page(rows, {offset: a.offset, limit: a.limit ?? 200})};

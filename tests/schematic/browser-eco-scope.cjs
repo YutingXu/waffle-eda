@@ -2,7 +2,8 @@
 // Update PCB's Schematics choice and the sheets a board implements (board.sync.scope, Waffle.boardScope),
 // in the real dialog: it opens on the board's stored scope and re-reads it for another board; a scope-only
 // change can be executed and is one undo step, with its status line; All schematics clears it; a stored scope
-// of several sheets is its own choice, selected by default, and executing with it keeps it.
+// of several sheets is its own choice, selected by default, and executing with it keeps it; boards without a
+// stored scope share the sheets.
 // Run: node tests/schematic/browser-eco-scope.cjs   (installed Chrome and Playwright Core)
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -113,6 +114,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await source.inputValue(), "stored", "the dialog opens on the board's stored scope of two sheets");
     await open(ids.board);
     assert.equal(await source.inputValue(), "*");
+
+    // 5. Neither board keeps a scope: the two populated boards share every sheet (Waffle.boardExpects), so
+    //    All schematics on either board has nothing to add, and Sync status agrees.
+    await open(ids.board2);
+    await source.selectOption("*"); await compared();
+    assert.equal(await page.evaluate(() => document.querySelectorAll('[data-tool-surface="eco"] .eco-row').length), 0,
+      "All schematics on a board whose scope is cleared lists none of the other board's parts");
+    assert.match(await run(), /^Cartridge board now updates from all schematics\. Undo/);
+    assert.equal(await stored(ids.board2), null);
+    for (const id of [ids.board2, ids.board]) {
+      await open(id);
+      assert.equal(await execute.isDisabled(), true, "boards without a stored scope share the sheets: nothing to execute on " + id);
+    }
+    const status = await page.evaluate(async id => { WaffleNavHost.selectDocument(id); const S = await WaffleLazy.need("WaffleSyncStatus"); return (await S.refresh(true)).count; }, ids.board2);
+    assert.equal(status, 0, "Sync status shares the sheets too");
     assert.deepEqual(errors, [], "zero page errors");
     console.log("browser-eco-scope: ok");
   } finally { await browser.close(); }

@@ -1009,10 +1009,12 @@ class Automation:
              "dry_run returns component_review. Choose its source and target plus their stamps in match_decisions, "
              "use target null for a new schematic component, and choose keep or remove for an unpaired footprint. "
              "A write stores its scope on the board as the sheets the board implements; * removes it, and a board with no stored scope implements "
-             "every sheet no other board's stored scope claims. run_erc, check and read_netlist use the same sheets." + UNTRUSTED_NOTE,
-             dict(document_id=DOC, scope={"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name, with the sheets below it, or * for "
-                                                                                              "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
-                                                                                              "The result's scope is * or the sheet IDs compared."},
+             "every sheet no other board's stored scope claims; populated boards with no stored scope share those sheets, so a part one of them holds "
+             "is not expected on another. run_erc, check and read_netlist use the same sheets." + UNTRUSTED_NOTE,
+             dict(document_id=DOC, scope={"type": ["string", "array"], "maxLength": 256, "items": {"type": "string", "maxLength": 256}, "minItems": 1, "maxItems": 256,
+                                          "uniqueItems": True, "description": "Schematic sheet ID or name, or a list of them, each with the sheets below it, or * for "
+                                                                              "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
+                                                                              "The result's scope is * or the sheet IDs compared; stored_scope is what the board keeps after the call."},
                   direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},
