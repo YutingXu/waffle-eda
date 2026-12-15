@@ -414,6 +414,16 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
     const found = P.check(p, d, {date}).items.find(i => i.code === "bite-copper");
     assert.deepEqual(found?.at, bite.at.map(v => Math.round(v * 1e4) / 1e4), name + ": the track's edge is nearer the bite than the clearance");
   }
+  // 2e-6 mm either side of the clearance: a 1.2 mm track parallel to the cut, beside a bite and beside a V-score line.
+  for (const [sep, code, gap] of [["mousebite", "bite-copper", r => r.edgeClearance + .3], ["vscore", "vscore-copper", r => r.vScoreClearance]]) {
+    for (const off of [-2e-6, 2e-6]) {
+      const {p, b, d} = withPanel({rows: 1, cols: 2, separation: sep, spacing: sep === "vscore" ? 0 : 2}); rectangular(b);
+      const x = 36 - .6 - gap(P.profileFor(p, d).rules) - off, y = sep === "vscore" ? 11 : P.layout(p, d).bites[0].at[1] - 7;
+      b.items.push({id: "t", kind: "track", layer: "Top", net: "GND", width: 1.2, points: [[x, y - .05], [x, y + .05]]});
+      const found = P.check(p, d, {date}).items.filter(i => i.code === code);
+      assert.equal(found.length, off < 0 ? 1 : 0, sep + ": copper " + off + " mm from the clearance");
+    }
+  }
 }
 // ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
 {
@@ -437,6 +447,21 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
     revision=5;localStorage.setItem("atrium.fabProfiles.v1",JSON.stringify([{name:"No id",track:.1,space:.1,viaDrill:.2,viaDiameter:.4,annularRing:.1}]));
     inspect();inspect();assert.equal(checks,7,"a stored profile without an id still keeps the check");
     assert.ok(first.startsWith("Check: "));
+    // Another panel with the same parameters, and the same panel in another project, are checked again.
+    const twin={...d,id:"twin"};host.doc=()=>twin;inspect();assert.equal(checks,8,"another panel document checks again");
+    const copy=JSON.parse(JSON.stringify(p));host.project=()=>copy;inspect();assert.equal(checks,9,"another project checks again");
+    // A check that could not analyse the boards is not kept: the pour engine loads later without a revision change.
+    host.project=()=>p;host.doc=()=>d;
+    const board=boardOf(p),items=board.items;
+    board.items=[...items,{id:"pour1",kind:"polygon",net:"GND",layer:"Bottom",points:[[0,0],[36,0],[36,22],[0,22]],clearance:.2}];
+    let shown=null;globalThis.WafflePanel={...P,check:(...a)=>(checks++,shown=P.check(...a))};
+    const codes=()=>shown.items.filter(i=>i.level!=="info").map(i=>i.code).join(",");
+    const engine=globalThis.WafflePolygonPour;assert.ok(engine,"the pour engine is loaded here");delete globalThis.WafflePolygonPour;
+    revision++;inspect();assert.equal(codes(),"analyse","without the pour engine the boards cannot be analysed");
+    globalThis.WafflePolygonPour=engine;inspect();
+    assert.deepEqual([checks,codes()],[11,"bite-copper"],"with the engine loaded, at the same revision, the check runs again and finds the pour at the bites");
+    inspect();assert.equal(checks,11,"and that check is kept");
+    board.items=items;
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
 }
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");

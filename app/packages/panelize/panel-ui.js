@@ -121,12 +121,16 @@ globalThis.WafflePanelUI = (() => {
   }
   // The panel check, kept for the panel parameters, the project revision (board, library and rule
   // edits) and the fab profiles (stored outside the project); the dialog and the inspector share it.
+  // A check that could not analyse the boards is not kept: its cause (a module not yet loaded,
+  // say) can clear without a revision change.
   function checkOf(project, doc) {
     const rev = H?.revision?.();
     if (rev == null) return PN().check(project, doc);
     const sig = JSON.stringify(doc.panel) + "|" + rev + "|" + doc.id + "|" + (globalThis.WaffleFabProfiles?.storedText?.() ?? "");
-    if (state.check?.project !== project || state.check.sig !== sig) state.check = {project, sig, result: PN().check(project, doc)};
-    return state.check.result;
+    if (state.check?.project === project && state.check.sig === sig) return state.check.result;
+    const result = PN().check(project, doc);
+    state.check = result.items.some(i => i.code === "analyse") ? null : {project, sig, result};
+    return result;
   }
 
   // ------------------------------------------------------------------ canvas: handles and hit tests
