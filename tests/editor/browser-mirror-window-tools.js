@@ -112,8 +112,9 @@ async function wire(page) {
 }
 
 async function stamp(page) {
-  await page.evaluate(async () => {
-    await WaffleLazy.need(["WafflePasteSpecial", "WafflePastePlan"]); // (a Paste loads the plans; a first Rubber Stamp does not)
+  // The first rubber stamp of the session loads the paste planner it needs (paste-special.js start).
+  assert.equal(await page.evaluate(() => !!globalThis.WafflePastePlan), false, "the paste planner is not loaded yet");
+  await page.evaluate(() => {
     const h = WaffleNavHost, part = h.doc().items.find(i => i.kind === "part");
     h.select([part.id], part.id);
     h.act("copy");
