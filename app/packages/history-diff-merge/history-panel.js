@@ -15,7 +15,7 @@ globalThis.WaffleHistoryPanel = (() => {
   const KIND = {part: "component", track: "track", arc: "arc", via: "via", pad: "pad", wire: "wire", polygon: "pour", label: "text",
     text: "text", junction: "junction", region: "region", fill: "fill", bus: "bus", noconnect: "no-connect", keepout: "keepout"};
   // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
-  const kindOf = k => KIND[k] || G.WaffleSchObjects?.kindLabel?.(k, "lower");
+  const kindOf = k => KIND[k] || G.WaffleSchObjects.kindLabel(k, "lower");
   const MOVE = new Set(["x", "y", "points", "at", "center", "start", "end", "origin", "outline", "cx", "cy"]);
   const SETTINGS = {outline: "Change board outline", rules: "Edit design rules", grid: "Change grid", layerSets: "Edit layer sets",
     stackup: "Edit layer stack", variants: "Edit variants", classes: "Edit classes", rooms: "Edit rooms"};

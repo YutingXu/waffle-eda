@@ -81,7 +81,6 @@
   "packages/notebook-authoring/notebook-image-format.js|WaffleXML": 1,
   "packages/panelize/panel.js|WaffleUndoStore": 1,
   "packages/pcb-autorouter/autorouter-v2.js|WaffleCanvas.layerColor": 1,
-  "packages/pcb-autorouter/autorouter-v2.js|WafflePCBAppearance.colour": 1,
   "packages/pcb-editing/board-shape-ui.js|WaffleBoardShapeSources": 3,
   "packages/pcb-editing/board-shape-ui.js|WaffleDXF": 1,
   "packages/pcb-editing/component-classes.js|WaffleDesignQuery": 1,

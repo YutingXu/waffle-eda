@@ -445,15 +445,11 @@ globalThis.WaffleHierarchy = (() => {
   // nets: one channel's names would be wrong on every other. host: the editor, so its uncommitted drag is never cached.
   const placements = new WeakMap();
   function sheetNets(project, doc, defs, host, instanceId) {
-    try {
-      const c = compileCached(project, {defs, host}), inst = instanceId && c.byInstance.get(instanceId);
-      if (inst?.instance.doc.id === doc.id) return inst;
-      let counts = placements.get(c);
-      if (!counts) { placements.set(c, counts = new Map()); for (const i of c.instances) counts.set(i.doc.id, (counts.get(i.doc.id) || 0) + 1); }
-      const own = counts.get(doc.id) === 1 && c.byDoc.get(doc.id);
-      if (own) return own;
-    } catch {}
-    return A.sheetNets(project, doc, defs, host);
+    const c = compileCached(project, {defs, host}), inst = instanceId && c.byInstance.get(instanceId);
+    if (inst?.instance.doc.id === doc.id) return inst;
+    let counts = placements.get(c);
+    if (!counts) { placements.set(c, counts = new Map()); for (const i of c.instances) counts.set(i.doc.id, (counts.get(i.doc.id) || 0) + 1); }
+    return counts.get(doc.id) === 1 && c.byDoc.get(doc.id) || A.sheetNets(project, doc, defs, host);
   }
   // ------------------------------------------------------------------ channel designators
   // A part on a repeated sheet is placed once per channel: R1 is R1_CH1 and R1_CH2 on the board
@@ -465,11 +461,8 @@ globalThis.WaffleHierarchy = (() => {
     const M = globalThis.WaffleMultichannel;
     let insts = [], known = false;
     if (project) {
-      try {
-        const res = instancesCached(project);
-        insts = res?.instances || [];
-        known = !!res && (!!M || insts.some(i => i.suffix));
-      } catch {insts = []; known = false;}
+      insts = instancesCached(project).instances;
+      known = !!M || insts.some(i => i.suffix);
     }
     const byDoc = new Map(), suffixes = new Set();
     for (const inst of insts) {

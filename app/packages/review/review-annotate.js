@@ -86,7 +86,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     fill: "Fill", region: "Region", keepout: "Keepout", text: "Text", label: "Text", textframe: "Text frame",
     junction: "Junction", line: "Line"};
   // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
-  function kindWord(item) { return tx(KIND_WORDS[item.kind] || globalThis.WaffleSchObjects?.kindLabel?.(item.kind)) || (item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : tx("Object")); }
+  function kindWord(item) { return tx(KIND_WORDS[item.kind] || WaffleSchObjects.kindLabel(item.kind)) || (item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : tx("Object")); }
   // One line per object: what it is, its size, its net.
   function describe(item, net, unit) {
     const k = item.kind, parts = [kindWord(item)];

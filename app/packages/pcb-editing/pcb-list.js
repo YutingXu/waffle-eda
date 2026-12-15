@@ -79,7 +79,7 @@ globalThis.WafflePCBList = (() => {
     // The sheet's nets by their compiled names (WaffleHierarchy.sheetNets: instanceId's on a repeated sheet), read
     // on the first row that needs one.
     let c = conn || undefined;
-    const ctx = {defs, nets: () => c ??= (() => { try { return globalThis.WaffleHierarchy.sheetNets(project, doc, defs || new Map(), undefined, instanceId); } catch { return null; } })()};
+    const ctx = {defs, nets: () => c ??= globalThis.WaffleHierarchy.sheetNets(project, doc, defs || new Map(), undefined, instanceId)};
     for (const i of doc.items) {
       if (want && !want.has(i.id)) continue;
       const k = itemKind(doc, i);
@@ -257,7 +257,7 @@ globalThis.WafflePCBList = (() => {
     if (d.kind !== "pcb" && d.kind !== "schematic") { list = []; rawCache = null; return; }
     const proj = host.project?.() || null, rev = typeof host.revision === "function" ? host.revision() : null;
     const sel = state.scope === "selection" ? host.selection() : null, selSig = sel ? [...sel].join(",") : "";
-    const instanceId = d.kind === "schematic" ? globalThis.WaffleNavCommon?.paletteInstance?.(host, d.id) || null : null;
+    const instanceId = d.kind === "schematic" ? WaffleNavCommon.paletteInstance(host, d.id) || null : null;
     let base;
     if (rawCache && rev != null && rawCache.project === proj && rawCache.doc === d && rawCache.rev === rev &&
         rawCache.scope === state.scope && rawCache.kind === state.kind && rawCache.selSig === selSig && rawCache.instanceId === instanceId) base = rawCache.rows;
