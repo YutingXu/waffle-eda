@@ -1977,6 +1977,43 @@ class HeadlessToolTests(HeadlessFixture):
         board = next(d for d in saved["documents"] if d["kind"] == "pcb")
         self.assertEqual([(p["id"], p["ref"], p["x"]) for p in board["items"]], [("first", "R1", 3), ("second", "R12", 5)])
 
+    def test_second_board_implements_its_own_sheet(self):
+        """Closed beta 0.8.5 (second report), item 3: a second board updated from its own sheet stores that scope, and
+        ERC, check and read_netlist compare it with that sheet only (Waffle.boardScope)."""
+        self.start("--allow-write")
+        sheet = next(d["id"] for d in self.design["documents"] if d["kind"] == "schematic")
+        add = lambda kind, name: self.tool("run_command", {"command": "add_document", "mode": "write", "args": {"kind": kind, "name": name}})["document_id"]
+        cart, board2 = add("schematic", "Cartridge"), add("pcb", "Cartridge board")
+        for k, part in enumerate(["std-r", "std-c", "std-tp"]):
+            self.tool("place_part", {"sheet": cart, "def": part, "x": 30.48 + 15.24 * k, "y": 30.48, "mode": "write"})
+        self.tool("annotate", {"mode": "write"}, timeout=30)
+        self.assertEqual(self.tool("update_pcb", {"document_id": board2, "scope": cart, "dry_run": True}, timeout=30)["scope"], [cart])
+        self.assertNotIn("scope", next(d for d in read_design(self.path)["documents"] if d["id"] == board2).get("sync") or {}, "a dry run stores nothing")
+        done = self.tool("update_pcb", {"document_id": board2, "scope": "Cartridge", "mode": "write"}, timeout=30)
+        self.assertEqual(done["scope"], [cart])
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == board2)["sync"]["scope"], [cart], "the write stored its scope")
+        erc = self.tool("run_erc", {"limit": 500}, timeout=60)
+        mismatches = [m for group in erc["classes"].values() for m in group["items"] if m["check"] == "boardMismatch"]
+        self.assertEqual((mismatches, erc["by_check"].get("boardMismatch", 0)), ([], 0), "each board is compared with the sheets it implements")
+        checked = self.tool("check", {"checks": ["schematic.boardMismatch"], "limit": 500}, timeout=60)
+        self.assertEqual(checked["total"], 0)
+        netlist = self.tool("read_netlist", {"document_id": board2}, timeout=30)
+        self.assertEqual((netlist["scope"], netlist["counts"]["parts"]), ([cart], 3))
+        self.assertEqual(netlist["sheets"], [cart])
+        # The main board has no stored scope: it implements every sheet no other board's stored scope claims.
+        main = self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)
+        self.assertEqual((main["scope"], main["sheets"], main["counts"]["parts"]), ("*", [sheet], 7), "a board without a stored scope leaves out claimed sheets")
+        unscoped = self.tool("update_pcb", {"document_id": self.pcb, "dry_run": True}, timeout=30)
+        self.assertEqual((unscoped["scope"], unscoped["changes"]), ("*", 0), "the main board does not ask for the Cartridge parts")
+        self.assertEqual(self.tool("check", {"checks": ["cross.sync"], "limit": 500}, timeout=60)["total"], 0)
+        self.assertEqual(self.tool("update_pcb", {"document_id": board2, "dry_run": True}, timeout=30)["scope"], [cart], "the default is the stored scope")
+        # A sheet stores the scope; * on a write removes it again, and the board goes back to the unclaimed sheets.
+        self.tool("update_pcb", {"document_id": self.pcb, "scope": sheet, "mode": "write"}, timeout=30)
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["sync"]["scope"], [sheet])
+        self.tool("update_pcb", {"document_id": self.pcb, "scope": "*", "only": [], "mode": "write"}, timeout=30)
+        self.assertNotIn("scope", next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb).get("sync") or {})
+        self.assertEqual(self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)["counts"]["parts"], 7)
+
     def test_design_authoring_tools(self):
         self.start()
         board = self.pcb

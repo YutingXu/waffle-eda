@@ -30,6 +30,12 @@ assert.equal(F.counterpartFor({documents:[sch]},defs,sch.id,[]),null,"no board: 
   assert.equal(F.counterpartFor(p,d2,b.id,[vin.id]),s1.id,"a selected track picks a sheet that carries its net");
   assert.equal(F.counterpartFor(p,d2,s1.id,[]),b.id,"a sheet picks the board holding most of its parts, not the empty one");
   assert.equal(F.counterpartFor(p,d2,"sheet-2",[r1.id]),b.id,"a part's board");
+  // A board implements the sheets of its stored scope (board.sync.scope): that board, not the guess.
+  require("../../app/kernel/model/hierarchy.js");
+  p.documents.find(d=>d.id==="board-2").sync={scope:["sheet-2"]};
+  assert.equal(F.counterpartFor(p,d2,"sheet-2",[]),"board-2","a sheet picks the board that implements it");
+  assert.equal(F.counterpartFor(p,d2,"board-2",[]),"sheet-2","a board picks a sheet it implements");
+  assert.equal(F.counterpartFor(p,d2,s1.id,[]),b.id,"other sheets keep the guess");
 }
 
 // ---------------------------------------------------------------- follow target

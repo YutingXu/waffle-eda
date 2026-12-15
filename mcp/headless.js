@@ -1182,7 +1182,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function updatePcb(a) {
     const E = need("WaffleECO", "packages/eco-netlist/eco.js"), dry = !!a.dry_run, p = dry ? project() : mutable();
-    const plan = E.plan(p, {board: a.document_id, scope: a.scope || "*", direction: a.direction === "schematic" ? "sch" : "pcb",
+    const plan = E.plan(p, {board: a.document_id, scope: a.scope, direction: a.direction === "schematic" ? "sch" : "pcb",
       removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
@@ -1194,8 +1194,9 @@ globalThis.WaffleHeadless = (() => {
       select = new Set(plan.changes.filter(c => (only ? hit(only, c) : c.selected) && !hit(exclude, c)).map(c => c.id));
       for (const c of plan.changes) c.selected = select.has(c.id);
     }
-    const report = dry || plan.review.pending ? E.validate(p, plan, select) : E.execute(p, plan, select);
-    if (!dry && report.applied) touched();
+    // keep_scope (import_netlist's own update, not a tool argument): the board keeps the sheets it implements.
+    const report = dry || plan.review.pending ? E.validate(p, plan, select) : E.execute(p, plan, select, {keepScope: !!a.keep_scope});
+    if (!dry && (report.applied || report.scopeChanged)) touched();
     const state = new Map(report.rows.map(r => [r.id, r])), groups = {};
     for (const c of plan.changes) {
       const g = groups[c.group] || (groups[c.group] = {total: 0, selected: 0, done: 0, failed: 0});
@@ -1210,7 +1211,7 @@ globalThis.WaffleHeadless = (() => {
       r.untrusted_design_text = {object: c.object, before: c.before ?? null, after: c.after ?? null, ...(st?.message ? {message: st.message} : {})};
       return r;
     });
-    return {document_id: plan.board, direction: a.direction || "pcb", dry_run: dry, valid: !report.error && (dry ? !!report.valid : report.failed === 0),
+    return {document_id: plan.board, scope: plan.scope, direction: a.direction || "pcb", dry_run: dry, valid: !report.error && (dry ? !!report.valid : report.failed === 0),
       ...(report.error ? {error: report.error} : {}), changes: plan.changes.length, applied: report.applied, failed: report.failed, skipped: report.skipped,
       held: report.held, groups, clusters: (plan.clusters || []).map(c => ({bounds: c.bounds.map(v => round(v, 3)), components: c.ids.length})),
       untrusted_design_text: {issues: plan.issues, ...(plan.review.sources.length ? {component_review: plan.review} : {}), sheets: (plan.clusters || []).map(c => c.sheetName)}, ...page(rows, {offset: a.offset, limit: a.limit ?? 200})};
@@ -1991,7 +1992,7 @@ globalThis.WaffleHeadless = (() => {
     const lines = d.text.split("\n"); lines.pop();
     const start = Math.min(a.line_offset || 0,lines.length), end = Math.min(start+(a.line_limit ?? lines.length),lines.length);
     const raw = start === 0 && end === lines.length ? d.text : start < end ? lines.slice(start,end).join("\n")+"\n" : "";
-    return [{source:d.source, document_id:d.board, counts:d.counts, total_lines:lines.length, next_offset:end < lines.length ? end : null,
+    return [{source:d.source, document_id:d.board, scope:d.scope, sheets:d.sheets, counts:d.counts, total_lines:lines.length, next_offset:end < lines.length ? end : null,
       untrusted_design_text:{issues:d.issues.slice(0,100)}}, raw];
   };
   OPS.validate_netlist = (a, body) => {

@@ -399,4 +399,39 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.equal(of(res, "duplicateDesignators").length, 0);
 }
 
+// Two boards, each populated from its own sheet. A board expects the parts of the sheets it implements:
+// its stored scope (board.sync.scope, which Update PCB writes), a sheet with the sheets below it. A part no
+// stored scope claims is expected on one board that implements every sheet.
+{
+  require(require("../support/app-source-paths.cjs").appFile("hierarchy.js")); // a scope's subtree (Waffle.boardSheets)
+  const {p, sch, pcb} = blank("Two boards");
+  const cart = A.sheet("schematic", "Cartridge"), child = A.sheet("schematic", "Cartridge power"), pcb2 = A.sheet("pcb", "Cartridge board");
+  p.documents.push(cart, child, pcb2);
+  cart.items.push({id:A.id(), kind:"sheetsymbol", name:"Power", sheet:child.id, x:100, y:0, w:20, h:20, entries:[]});
+  const onBoard = (board, part, x) => place(p, board, R, part.ref, x, 0, {link:part.link});
+  for (const [doc, board, refs] of [[sch, pcb, ["R1", "R2"]], [cart, pcb2, ["R3", "R4"]]])
+    refs.forEach((ref, k) => onBoard(board, place(p, doc, R, ref, 20 * k, 0), 20 * k));
+  const mismatches = () => of(E.run(p), "boardMismatch").map(m => m.text).sort();
+  assert.deepEqual(mismatches(), [], "without stored scopes a part on one board is not expected on the other");
+  pcb.sync = {scope:[sch.id]}; pcb2.sync = {scope:[cart.id]};
+  assert.deepEqual(mismatches(), [], "each board implements its own sheet");
+  const r5 = place(p, sch, R, "R5", 60, 0);
+  assert.deepEqual(mismatches(), ["Component R5 is not on Board layout"]);
+  place(p, child, R, "R6", 0, 0);
+  assert.deepEqual(mismatches(), ["Component R5 is not on Board layout", "Component R6 is not on Cartridge board"], "a scope holds the sheets below its sheet");
+  child.items.pop();
+  delete pcb.sync; delete pcb2.sync;
+  assert.deepEqual(mismatches(), ["Component R5 is not on any board"], "a part on no board is reported once");
+  pcb2.sync = {scope:[cart.id]};
+  assert.deepEqual(mismatches(), ["Component R5 is not on Board layout"], "the one board that implements every other sheet is named");
+  onBoard(pcb2, r5, 60);
+  assert.deepEqual(mismatches(), ["Board component R5 has no schematic component", "Component R5 is not on Board layout"], "a scoped board compares with its own sheets");
+  pcb2.items.length = 0;
+  assert.deepEqual(mismatches(), ["Component R5 is not on Board layout"], "an empty board expects nothing");
+  // A sheet no board implements: every board's stored scope names other sheets.
+  pcb.sync = {scope:[sch.id]};
+  const spare = A.sheet("schematic", "Spare"); p.documents.push(spare); place(p, spare, R, "R7", 0, 0);
+  assert.deepEqual(mismatches(), ["Component R5 is not on Board layout", "Component R7 is not on any board"], "a part no board implements is on no board");
+}
+
 if (typeof print === "function") print("erc: ok"); else console.log("erc: ok");
