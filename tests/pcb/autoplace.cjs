@@ -14,6 +14,8 @@ require("../../app/packages/pcb-autorouter/fanout.js");
 require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");
+require("../../app/packages/thermal/ipc2152.js");
+require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (the editor loads them in WafflePlanePlanner.ready)
 require("../../app/kernel/transactions/proposal.js");
 require("../../app/kernel/runtime/atrium-api.js");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
@@ -204,6 +206,40 @@ test("forced positions, keep-outs and a region are respected", () => {
   assert.ok(reg.moves.every(m => m.to[0] > 30));
 });
 
+// Keep-out restrictions: a keep-out holds a footprint off when it restricts a kind the footprint holds on the
+// keep-out's layers (WafflePCBDraw.partKeepoutKinds, the DRC's own enumeration of a part's pads, vias and
+// copper), and the DRC (WafflePCBDraw.keepoutViolations) then finds nothing placement moved in it.
+test("keep-outs hold off the footprints whose pads, vias or copper they restrict", () => {
+  for (const m of ["spatial", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const bits = A.keepoutBits;
+  // extra: what the 0603 footprint also holds (a via, as a thermal-pad part; a copper shape, as a net tie).
+  const run = (restrictions, {extra, layer = "Keepout"} = {}) => {
+    const {doc, defs, project} = design({ics: 2});
+    if (extra) { const c = defs.get("c0603"); defs.set("c0603", {...c, footprint: {...c.footprint, ...extra(c.footprint)}}); }
+    doc.items.push({id: "ko", kind: "graphic", layer, keepout: layer !== "Keepout" || undefined, points: [[0, 0], [30, 0], [30, 40], [0, 40]], closed: true, fill: true, width: 0, keepoutRestrictions: restrictions});
+    const best = P.propose(project, doc, defs, {seed: 1}).alternatives[0];
+    const {copy} = check(doc, defs, best), moved = new Set(best.moves.map(m => m.id)), refs = new Map(doc.items.map(i => [i.id, i.ref]));
+    const left = best.moves.filter(m => m.to[0] < 30).map(m => refs.get(m.id));
+    return {left, rows: WafflePCBDraw.keepoutViolations(copy, defs, {limit: Infinity}).filter(v => moved.has(v.id)).map(v => v.title)};
+  };
+  const pads = run(bits.smdPad | bits.throughPad);
+  assert.deepEqual([pads.left, pads.rows], [[], []], "no footprint under a pad keep-out");
+  const vias = run(bits.via);
+  assert.ok(vias.left.length > 0, "footprints use the board under a via-only keep-out");
+  assert.deepEqual(vias.rows, []);
+  const thermal = run(bits.via, {extra: fp => ({pads: [...fp.pads, {number: "", kind: "via", x: 0, y: 0, diameter: .5, drill: .25}]})});
+  assert.deepEqual(thermal.rows, [], "a footprint with its own via stays out of a via keep-out");
+  assert.ok(thermal.left.length > 0 && !thermal.left.some(r => /^C/.test(r)), "the others still use it: " + thermal.left);
+  const tie = run(bits.copper, {extra: fp => ({shapes: [...(fp.shapes || []), {kind: "graphic", layer: "Top", fill: true, closed: true, width: 0, points: [[-.3, -.2], [.3, -.2], [.3, .2], [-.3, .2]]}]})});
+  assert.deepEqual(tie.rows, [], "a footprint with copper stays out of a copper keep-out");
+  assert.ok(tie.left.length > 0 && !tie.left.some(r => /^C/.test(r)), "the others still use it: " + tie.left);
+  const tht = run(bits.throughPad);
+  assert.deepEqual(tht.rows, [], "through-hole pads stay out of a through-hole pad keep-out");
+  assert.ok(tht.left.length > 0 && !tht.left.some(r => /^J/.test(r)), "SMD footprints still use it: " + tht.left);
+  const inner = run(bits.smdPad | bits.throughPad | bits.copper | bits.track | bits.via, {layer: "Inner 1"});
+  assert.deepEqual(inner.rows, [], "through-hole pads stay out of an inner-layer keep-out");
+  assert.ok(inner.left.length > 0 && !inner.left.some(r => /^J/.test(r)), "SMD footprints still use it: " + inner.left);
+});
 test("rooms keep their channel's footprints together", () => {
   const {doc, defs, project} = design({ics: 2, perIc: 2, headers: 0});
   doc.rooms = [{id: "ra", name: "A", points: [[0, 0], [30, 0], [30, 40], [0, 40]], members: doc.items.filter(i => /^(U1|C1|C2|R1\d)$/.test(i.ref)).map(i => i.id)},
@@ -262,6 +298,25 @@ test("needs a board outline", () => {
   const {doc, defs, project} = design({ics: 1});
   doc.outline = [];
   assert.throws(() => P.propose(project, doc, defs, {}), /board outline/);
+});
+
+test("ready() loads WaffleCalc through the lazy loader before the first plan, and fails with the reason", async () => {
+  const calc = globalThis.WaffleCalc, lazy = globalThis.WaffleLazy;
+  try {
+    await globalThis.WafflePlanePlanner.ready(); // already loaded: nothing to do
+    delete globalThis.WaffleCalc;
+    await assert.rejects(globalThis.WafflePlanePlanner.ready(), /calculators module \(calculators\.js\), which is not loaded/, "no loader, no calculators");
+    const asked = [];
+    globalThis.WaffleLazy = {need: name => { asked.push(name); globalThis.WaffleCalc = calc; return Promise.resolve(calc); }};
+    await globalThis.WafflePlanePlanner.ready();
+    assert.deepEqual(asked, ["WaffleCalc"]);
+    delete globalThis.WaffleCalc;
+    globalThis.WaffleLazy = {need: () => Promise.reject(Error("offline"))};
+    await assert.rejects(globalThis.WafflePlanePlanner.ready(), /could not be loaded: offline/);
+  } finally {
+    globalThis.WaffleCalc = calc;
+    if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
+  }
 });
 
 test("WaffleAPI (AI Assistant): dryRun reports, propose:edits hands back a guarded proposal, write:edits applies", async () => {

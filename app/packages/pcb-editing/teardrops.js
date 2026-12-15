@@ -97,6 +97,15 @@ globalThis.WaffleTeardrops = (() => {
     // Existing teardrops in scope are replaced; locked ones stay, and no copy is added next to them.
     const remove = pairs ? [] : doc.items.filter(i => isTeardrop(i) && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
+    // Track segments per layer and net in the spatial grid, for the T-junction search.
+    const lanes = new Map(), lane = t => t.layer + "\0" + (t.net || "");
+    if (o.tjunctions) {
+      for (const s of tracks) {
+        if (!lanes.has(lane(s))) lanes.set(lane(s), []);
+        for (let k = 1; k < s.points.length; k++) lanes.get(lane(s)).push({s, a: s.points[k - 1], b: s.points[k]});
+      }
+      for (const [key, list] of lanes) lanes.set(key, WaffleSpatial.create(list, e => [Math.min(e.a[0], e.b[0]), Math.min(e.a[1], e.b[1]), Math.max(e.a[0], e.b[0]), Math.max(e.a[1], e.b[1])]));
+    }
     const add = [], skipped = [];
     let world = null, rules = null;
     const R = globalThis.WaffleRouter;
@@ -112,7 +121,7 @@ globalThis.WaffleTeardrops = (() => {
       const ctx = C.makeContext(W, rules, {layer, hw: 0, net: nid, netName: net});
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
-      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li);
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li, "copper");
       for (const f of Array.from(W.qb.subarray(0, m))) {
         if (W.own[f] < 0 || C.required(ctx, f) < 0) continue;
         if (inside([W.ax[f], W.ay[f]], pts)) return true;
@@ -122,7 +131,7 @@ globalThis.WaffleTeardrops = (() => {
     // A failed check skips the teardrop: output copper is never added unchecked.
     const legal = (pts, layer, net) => {
       if (!world || !rules) return !(o.strict && o.clearance);
-      try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
+      try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net, target: "copper"}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
     };
     const emit = (anchorId, owner, c, r, track, end, u, room) => {
       const key = pairs && endKey(track.id, anchorId, end === 0 ? 0 : 1);
@@ -162,16 +171,11 @@ globalThis.WaffleTeardrops = (() => {
           continue;
         }
         if (!o.tjunctions) continue;
-        // T junction: this end lies on the interior of another same-net track segment.
-        for (const s of tracks) {
-          if (s === t || s.layer !== t.layer || (s.net || "") !== (t.net || "") || s.width < t.width) continue;
-          let hit = false;
-          for (let k = 1; k < s.points.length && !hit; k++) {
-            const a = s.points[k - 1], b = s.points[k];
-            if (A().nearSegment(p, a, b) < 1e-4 && dist(p, a) > s.width && dist(p, b) > s.width) hit = true;
-          }
-          if (hit && inScope(t.id, s.id)) { emit(s.id + "@" + round(p).join(","), s.id, p, s.width / 2 * 1.4, t, end, u, len); break; }
-        }
+        // T junction: this end lies on the interior of another same-net track segment (the first such
+        // track in board order, as the grid returns segments in the order they were added).
+        const on = lanes.get(lane(t)).query([p[0] - 1e-4, p[1] - 1e-4, p[0] + 1e-4, p[1] + 1e-4]).find(({s, a, b}) =>
+          s !== t && s.width >= t.width && A().nearSegment(p, a, b) < 1e-4 && dist(p, a) > s.width && dist(p, b) > s.width && inScope(t.id, s.id));
+        if (on) emit(on.s.id + "@" + round(p).join(","), on.s.id, p, on.s.width / 2 * 1.4, t, end, u, len);
       }
     }
     return pairs ? {add, remove, skipped, keys, ms: Date.now() - t0} : {add, remove, skipped, ms: Date.now() - t0};

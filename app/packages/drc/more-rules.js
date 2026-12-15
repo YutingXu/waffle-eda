@@ -131,16 +131,7 @@ globalThis.WaffleMoreRules = (() => {
 
   // ------------------------------------------------------------------ 1. Solder Mask Sliver
   function makeOpeningFeature(K, base, shape) {
-    const clean = {...base, pieces: undefined};
-    if (base.item && G.WaffleResolvedLand?.shape?.(base.item.shape, base.item.w, base.item.h) === "custom") {
-      const pieces = G.WaffleRules?.fillPieces?.(shape.core);
-      if (!pieces?.length) return null;
-      const sub = pieces.map(core => K.feature(clean, core, 0));
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const q of sub) { x0 = Math.min(x0, q.box[0]); y0 = Math.min(y0, q.box[1]); x1 = Math.max(x1, q.box[2]); y1 = Math.max(y1, q.box[3]); }
-      return {...clean, box: [x0, y0, x1, y1], pieces: sub};
-    }
-    return K.feature(clean, shape.core, shape.radius);
+    return K.openingFeature(base, shape, !!base.item && G.WaffleResolvedLand?.shape?.(base.item.shape, base.item.w, base.item.h) === "custom");
   }
 
   function checkSolderMaskSliver(doc, defs, ctx) {

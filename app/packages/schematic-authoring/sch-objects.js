@@ -1046,12 +1046,29 @@ globalThis.WaffleSchObjects = (() => {
     }
   }
 
+  // The power-port glyph a net name implies (Altium's convention): returns -> ground styles, negative
+  // rails -> arrow, other supplies -> bar. null when the name says nothing. The one owner of the rule:
+  // make("power") applies it when no style is given, and the editor keeps the current style on null.
+  function powerStyleFor(name) {
+    const n = String(name ?? "").trim().toUpperCase().replace(/\u2212/g, "-").replace(/[\s_]+/g, "");
+    if (!n) return null;
+    if (/^(EARTH|PE|FG|PROTECTIVEEARTH)$|^(CHASSIS|CHGND|SHIELD|FRAME)/.test(n)) return "earth";
+    if (/^(AGND|GNDA|SGND|GNDS|ANALOGGROUND|SIGNALGROUND)$/.test(n)) return "signal";
+    if (/^(GND|VSS|0V$|COM$|GROUND|DGND|PGND)/.test(n)) return "gnd";
+    if (/^-|^VEE|^VNEG|^VBB/.test(n)) return "arrow";
+    if (/^\+|^\d+(\.\d+)?V|^\d+V\d|^V(CC|DD|BAT|BUS|IN|OUT|REF|SYS|IO|PP|CORE|MOT|AUX|\d)/.test(n)) return "bar";
+    return null;
+  }
+
   // ------------------------------------------------------------------ factories
   function make(kind, at, o = {}) {
     const base = {id:A.id(), kind};
     const xy = {x:at[0], y:at[1]};
     switch (kind) {
-      case "power": return {...base, ...xy, text:o.text || "GND", style:o.style || "gnd", direction:o.direction ?? (["gnd", "signal", "earth"].includes(o.style || "gnd") ? 3 : 1), showName:o.showName ?? true};
+      case "power": {
+        const text = o.text || "GND", style = o.style || powerStyleFor(text) || "bar";
+        return {...base, ...xy, text, style, direction:o.direction ?? (["gnd", "signal", "earth"].includes(style) ? 3 : 1), showName:o.showName ?? true};
+      }
       case "port": return {...base, ...xy, text:o.text || "PORT", io:o.io || "unspecified", angle:o.angle || 0, ...(o.width ? {width:o.width} : {}), ...(o.harnessType ? {harnessType:o.harnessType} : {})};
       case "offsheet": {
         const io = A.offsheetIO(o.io);
@@ -1229,7 +1246,7 @@ globalThis.WaffleSchObjects = (() => {
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
-    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
+    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
