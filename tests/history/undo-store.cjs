@@ -24,11 +24,12 @@ function board(n = 2000) {
           {polygon: "g2", net: "VCC", layer: "Bottom", bounds: [0, 0, 5, 5], count: 1, data: "B".repeat(400)}]}}],
     extra: {deep: {deeper: [1, 2, {x: null}]}}, layers: ["Top", "Top", "Bottom"], fn() {}, gone: undefined};
 }
-// A tiny editor over the store, the way editor.js uses it.
+// A tiny editor over the store, the way editor.js uses it (its marks carry the live file session and imports).
+const SESSION = {}, IMPORTS = {};
 function editor(project) {
   U.reset();
   const history = [], future = [];
-  const snap = () => U.mark(project, {current: "b1"});
+  const snap = () => U.mark(project, {current: "b1", fileSession: SESSION, imports: IMPORTS});
   return {history, future, get project() { return project; }, set project(p) { project = p; U.touch(p); },
     edit(fn, label) { const before = snap(); const r = fn(project); if (r) project = r; U.checkpoint(history, future, before, label); U.touch(project); },
     derive(fn) { fn(project); U.touch(project); },
@@ -371,8 +372,9 @@ for (const big of [false, true]) {
   assert.deepEqual(br.trees.map(t => U.project(t).name), ["B", "C"], "branch states, oldest first");
   assert.equal(U.project(br.fork).name, "A", "the fork point");
   assert.equal(e.project.name, "Z", "reading a branch leaves the live project as it was");
-  e.go(0, br.trees.at(-1));
+  const switched = e.go(0, br.trees.at(-1));
   assert.equal(e.project.name, "C", "switching restores the branch tip");
+  assert.deepEqual([switched.fileSession, switched.imports], [SESSION, IMPORTS], "in the live file session, with its imports");
   assert.equal(U.current().label, "Switch to branch", "as one labelled step");
   e.go(-1); assert.equal(e.project.name, "Z", "undo returns to the other line");
   for (let k = 0; k < 12; k++) { e.go(-1); e.edit(p => { p.name = "x" + k; }); }
