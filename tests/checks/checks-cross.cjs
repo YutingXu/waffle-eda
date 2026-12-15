@@ -87,6 +87,17 @@ test("components not on the board: one finding per sheet, a marker off the part'
   K.clear();
 });
 
+test("two boards, each implementing its own sheet: neither reports the other's components", () => {
+  const p = design(), board2 = {kind: "pcb", id: "b2", name: "Board 2", outline: [], items: [
+    {kind: "part", id: "bu3", def: "drv", ref: "U3", x: 10, y: 10, angle: 0, layer: "Top", link: "L3", pinNets: {"1": "", "2": "", "3": ""}}]};
+  p.documents.push({kind: "schematic", id: "s2", name: "Sheet 2", items: [{kind: "part", id: "su3", def: "drv", ref: "U3", x: 0, y: 0, angle: 0, link: "L3"}]}, board2);
+  const added = () => X.run(p, {checks: ["cross.sync"]}).list.filter(v => /not on the board/.test(v.text)).map(v => v.text).sort();
+  assert.deepEqual(added(), ["Board 2 out of sync: 2 components on Sheet not on the board (U1, U2)", "Board 2 out of sync: 2 nets not on the board (OUT1, OUT2)",
+    "Board out of sync: 1 component on Sheet 2 not on the board (U3)", "Board out of sync: 1 net not on the board (OUT2)"], "without a scope each board compares every sheet");
+  p.documents[1].sync = {scope: ["s"]}; board2.sync = {scope: ["s2"]};
+  assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "each board compares the sheet it implements (OUT2 is the design's own difference)");
+});
+
 test("intent: the adapter seam for impedance checks and other modules", () => {
   const p = design();
   X.intentSource({id: "test", run: (pp, b) => [{text: "USB_D: 78 Ω on L1, target 90 Ω ± 10 %", signal: "USB_D", severity: "error", objects: [{doc: b.id, id: "t1"}], at: [{doc: b.id, point: [20, 10]}], measure: {actual: 78, required: 90, limit: "min", unit: "Ω"}}]});

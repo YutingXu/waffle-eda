@@ -986,8 +986,10 @@ class Automation:
              "direction schematic back-annotates designators, comments and footprints from the board. dry_run validates on a copy and changes nothing."
              " Nets are removed or renamed only when every pad on them was compared. Ambiguous component identities hold the entire ECO. "
              "dry_run returns component_review. Choose its source and target plus their stamps in match_decisions, "
-             "use target null for a new schematic component, and choose keep or remove for an unpaired footprint." + UNTRUSTED_NOTE,
-             dict(document_id=DOC, scope={"type": "string", "maxLength": 256, "description": "Schematic sheet ID, or * (default) for all."},
+             "use target null for a new schematic component, and choose keep or remove for an unpaired footprint. "
+             "A write stores its scope on the board as the sheets the board implements (* removes it); run_erc, check and read_netlist use it." + UNTRUSTED_NOTE,
+             dict(document_id=DOC, scope={"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name, with the sheets below it, or * for all. "
+                                                                                              "Default: the board's stored scope, else all. The result's scope is * or the sheet IDs compared."},
                   direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},

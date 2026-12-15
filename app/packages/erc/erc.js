@@ -584,16 +584,34 @@ globalThis.WaffleERC = (() => {
       if (life === "obsolete")
         report("obsoletePart", p.doc, "Component " + p.i.ref + " (" + (d?.name || p.i.def) + ") uses an obsolete library definition", p.i);
     }
+    // A board expects the parts of the sheets it implements (Waffle.boardScope, the scope Update PCB stored).
+    // A part no stored scope claims is expected on one board that implements every sheet. An empty board
+    // has not been populated yet and expects nothing.
+    const keysOf = list => ({links:new Set(list.map(p => p.i.link).filter(Boolean)), refs:new Set(list.map(p => upper(p.i.ref)))});
+    const has = (keys, p) => (p.i.link && keys.links.has(p.i.link)) || keys.refs.has(upper(p.i.ref));
+    const populated = new Map(), claims = new Map();
     for (const board of boards) {
       const placed = boardParts.filter(p => p.doc === board);
-      if (!placed.length) continue; // An empty board has not been populated yet.
-      const links = new Set(placed.map(p => p.i.link).filter(Boolean)), refs = new Set(placed.map(p => upper(p.i.ref)));
-      for (const p of parts) if (!unannotated(p.i.ref) && !((p.i.link && links.has(p.i.link)) || refs.has(upper(p.i.ref))))
-        report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + board.name, p.i, undefined, {sig:"board:" + board.id});
+      if (placed.length) populated.set(board, keysOf(placed));
+      if (A.boardScope(project, board) !== "*") claims.set(board, A.boardSheets(project, board));
     }
-    if (boardParts.length) {
-      const links = new Set(parts.map(p => p.i.link).filter(Boolean)), refs = new Set(parts.map(p => upper(p.i.ref)));
-      for (const p of boardParts) if (!((p.i.link && links.has(p.i.link)) || refs.has(upper(p.i.ref))))
+    const whole = [...populated.keys()].filter(b => !claims.has(b)), only = boards.length === 1 ? boards[0] : whole.length === 1 ? whole[0] : null;
+    if (populated.size) for (const p of parts) {
+      if (unannotated(p.i.ref)) continue;
+      let claimed = false;
+      for (const [board, sheets] of claims) {
+        if (!sheets.has(p.doc.id)) continue;
+        claimed = true;
+        const keys = populated.get(board);
+        if (keys && !has(keys, p)) report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + board.name, p.i, undefined, {sig:"board:" + board.id});
+      }
+      if (!claimed && !whole.some(b => has(populated.get(b), p)))
+        report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + (only ? only.name : "any board"), p.i, undefined, {sig:"board:" + (only ? only.id : "any")});
+    }
+    const everyPart = keysOf(parts);
+    for (const board of populated.keys()) {
+      const sheets = claims.get(board), own = sheets ? keysOf(parts.filter(p => sheets.has(p.doc.id))) : everyPart;
+      for (const p of boardParts) if (p.doc === board && !has(own, p))
         report("boardMismatch", p.doc, "Board component " + p.i.ref + " has no schematic component", p.i, undefined, {sig:"orphan"});
     }
 

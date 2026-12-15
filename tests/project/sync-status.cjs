@@ -26,7 +26,7 @@ let revision = 0, plans = 0;
 const graphReads = [];
 globalThis.WaffleHierarchy = {...hierarchy, local(d, ds) { graphReads.push(d.id); return hierarchy.local(d, ds); }};
 globalThis.WaffleECO = {...E, planAsync(p, o, current) { plans++; return E.planAsync(p, o, current); }};
-const options = {board: board.id, scope: "*", direction: "pcb"};
+const options = {board: board.id, direction: "pcb"}; // the status's plan: the board's stored scope
 function fullPlan() {
   return E.plan(A.clone(project), options).changes.filter(c => c.selected || c.conflict);
 }
@@ -273,5 +273,21 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleLazy = loader;
     globalThis.WaffleECO = engine;
   }
-  console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes");
+
+  // Two boards, each implementing its own sheet (board.sync.scope): a board's status leaves out the other sheet.
+  const two = A.project("Two boards", project.library), [main, mainBoard] = two.documents, cart = A.sheet("schematic", "Cartridge"), cartBoard = A.sheet("pcb", "Cartridge board");
+  two.documents.push(cart, cartBoard);
+  const twoDefs = new Map(two.library.map(d => [d.id, d]));
+  for (const [s, b, ref] of [[main, mainBoard, "U1"], [cart, cartBoard, "U2"]]) {
+    const part = {...A.instantiate(two, twoDefs.get("other"), [0, 0]), ref};
+    s.items.push(part); b.items.push({...A.instantiate(two, twoDefs.get("other"), [10, 10], 0, part), id: "board-" + ref});
+  }
+  mainBoard.sync = {scope: [main.id]}; cartBoard.sync = {scope: [cart.id]};
+  activeProject = two; activeBoard = cartBoard; activeDefs = twoDefs; revision++;
+  const scoped = await S.refresh(true);
+  assert.equal(scoped.count, 0, "the board's stored scope is compared");
+  assertStatus(two, cartBoard, scoped);
+  delete cartBoard.sync; revision++;
+  assert.ok((await S.refresh(true)).count > 0, "without a scope the board is compared with every sheet");
+  console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes, and each board's stored scope");
 });

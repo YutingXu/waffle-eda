@@ -59,7 +59,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (version) keptBoards.set(board, c);
     return c;
   }
-  const syncPrint = board => hash(JSON.stringify(board.sync?.ignore || null) + JSON.stringify(board.sync?.base || null));
+  const syncPrint = board => hash(JSON.stringify(board.sync?.ignore || null) + JSON.stringify(board.sync?.base || null) + JSON.stringify(board.sync?.scope || null));
   // The public diagnostic prints the component projection and its reconciliation settings.
   function boardPrint(board) { return partsPrint(board, null).print + ":" + syncPrint(board); }
   // A sheet's print is what the comparison reads from it: every item without its position (x, y,
@@ -257,7 +257,8 @@ globalThis.WaffleSyncStatus = (() => {
         if (!current()) { pending = true; return state; }
         // Fresh definitions are needed if the journal has not yet recorded the edit.
         const source = version ? project : {...project, library: project.library.map(freshSymbol)};
-        const opts = {board:board.id, scope:"*", direction:"pcb", layout:false};
+        // No scope: the sheets the board implements (Waffle.boardScope).
+        const opts = {board:board.id, direction:"pcb", layout:false};
         const plan = E.planAsync ? await E.planAsync(source, opts, current) : E.plan(source, opts);
         if (!plan || !current()) { pending = true; return state; }
         summary = E.comparisonSummary(plan);

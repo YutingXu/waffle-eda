@@ -423,6 +423,22 @@ globalThis.Waffle = (() => {
       list.slice(0, 20).map(i => (i.ref || "?") + " (ID " + i.id + ")").join(", ") + (list.length > 20 ? ", …" : "") + ". Use one ID.");
     return list[0];
   }
+  // The schematic sheets a board implements: board.sync.scope, a list of sheet IDs that Update PCB stores
+  // (WaffleECO.execute), each with the sheets below it (WaffleHierarchy.subtree). Without it the board
+  // implements every sheet, as every board did before the scope was stored. IDs of deleted sheets are
+  // ignored, and a board left with none implements every sheet again. Altium gives each board of a
+  // multi-board design its own PCB project, compiled, checked and updated alone; a stored scope is that.
+  //   boardScope(project, board)  -> "*" | [sheet IDs]
+  //   boardSheets(project, board) -> Set of the sheet IDs the board implements
+  //   scopeSheets(project, scope) -> the same for a scope ("*" or sheet IDs)
+  function boardScope(project, board) {
+    const ids = board?.sync?.scope, live = Array.isArray(ids) ? ids.filter(id => project.documents.some(d => d.kind === "schematic" && d.id === id)) : [];
+    return live.length ? live : "*";
+  }
+  function scopeSheets(project, scope) {
+    return scope === "*" ? new Set(project.documents.filter(d => d.kind === "schematic").map(d => d.id)) : WaffleHierarchy.subtree(project, scope);
+  }
+  const boardSheets = (project, board) => scopeSheets(project, boardScope(project, board));
   function childSheet(project, doc, symbol) {
     return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
@@ -2141,5 +2157,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts};
 })();

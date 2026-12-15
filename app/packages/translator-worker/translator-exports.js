@@ -488,7 +488,8 @@ globalThis.WaffleTranslatorExports = (() => {
         const name = safe(p.name) + (format === "protel" ? "-protel.net" : format === "csv" ? (options.nameStyle === "command" ? "-netlist.csv" : ".csv") : ".net");
         const text = WaffleNetlist[format](n,{name:p.name,date:options.date});
         const sourceName = d?.sourceName || d?.name || p.name || "Waffle";
-        const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" : doc.id === n.document);
+        // A board's schematic netlist leaves out the sheets the board does not implement.
+        const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" && (!n.sheets || n.sheets.includes(doc.id)) : doc.id === n.document);
         const defs = new Map(p.library.map(def => [def.id,def]));
         for (const subject of subjects) {
           const masked = subject.kind === "schematic" ? WaffleSchObjects.maskedIds(subject,defs) : null;
@@ -514,7 +515,7 @@ globalThis.WaffleTranslatorExports = (() => {
         }
         exportNotes(fidelity,n.issues);
         const counts = {components:n.components.length,nets:n.nets.length,connections:n.nets.reduce((s,x) => s + x.nodes.length,0)};
-        return {files:[{name,text}],details:{name,format,source:n.source,documentId:n.document,document_id:n.document,diagnostics:n.issues,
+        return {files:[{name,text}],details:{name,format,source:n.source,documentId:n.document,document_id:n.document,scope:n.scope,diagnostics:n.issues,
           counts,...counts,untrusted_design_text:{issues:n.issues.slice(0,50)}}};
       }
     };

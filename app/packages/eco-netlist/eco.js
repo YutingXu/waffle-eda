@@ -144,6 +144,8 @@ globalThis.WaffleECO = (() => {
   //
   // plan(project,{board,scope,direction,removeExtras,rooms}) ->
   //   {format:"atrium-eco",version:2,direction:"pcb"|"sch",scope,board,boardName,options,changes,issues}
+  // scope: "*" (every sheet), a sheet or a list of sheets by ID or name (each with the sheets below it),
+  // or none for the board's stored scope (Waffle.boardScope). The plan's scope is "*" or a list of sheet IDs.
   // A change: {id,group,action,object,document,before,after,selected,requires?,via?,...}. Actions:
   //   link, addComponent, removeComponent, ref, value, footprint, param   (components)
   //   addNet, renameNet, removeNet, padNet                                (nets)
@@ -154,7 +156,8 @@ globalThis.WaffleECO = (() => {
   // before scoring the remaining components together. New footprints go in a packed grid beside the board edge, one
   // cluster per sheet. Removal is opt-in and never touches locked footprints.
   // validate() runs the selected changes on a copy; execute() runs them on the project (call it
-  // inside one editor edit for one undo step) and returns a per-change status report.
+  // inside one editor edit for one undo step) and returns a per-change status report. execute() also stores
+  // the plan's scope as the sheets the board implements (board.sync.scope), unless {keepScope:true}.
   const up=s=>String(s??"").trim().toUpperCase();
   const annotated=r=>!!String(r||"").trim()&&!/[?*]/.test(r);
   const own=(o,k)=>!!o&&typeof o==="object"&&Object.prototype.hasOwnProperty.call(o,k);
@@ -232,9 +235,11 @@ globalThis.WaffleECO = (() => {
     let board=boardId!=null?project.documents.find(d=>d.kind==="pcb"&&d.id===boardId):project.documents.find(d=>d.kind==="pcb");
     const all=project.documents.filter(d=>d.kind==="schematic");
     if(boardId!=null&&!board)board=project.documents.find(d=>d.kind==="pcb"&&up(d.name)===up(boardId));
-    // A sheet by ID or name, like the authoring tools.
-    if(scope!=="*"){const s=all.find(d=>d.id===scope)||all.find(d=>up(d.name)===up(scope));if(!s)throw Error("No schematic sheet is called "+scope+". Sheets: "+all.map(d=>d.name).join(", ")+".");scope=s.id;}
-    const sheets=all.filter(d=>scope==="*"||d.id===scope);
+    // Sheets by ID or name, like the authoring tools; no scope is the board's stored one.
+    if(scope===undefined)scope=A.boardScope(project,board);
+    else if(scope!=="*")scope=[...new Set((Array.isArray(scope)?scope:[scope]).map(x=>(all.find(d=>d.id===x)||all.find(d=>up(d.name)===up(x))||
+      fail("No schematic sheet is called "+x+". Sheets: "+all.map(d=>d.name).join(", ")+".")).id))];
+    const inScope=A.scopeSheets(project,scope),sheets=all.filter(d=>inScope.has(d.id));
     if(!board||!sheets.length)throw Error("Choose a schematic and a board from this project.");
     const defs=new Map(project.library.map(d=>[d.id,d])),issues=new Set();
     let hier=null;
@@ -243,9 +248,9 @@ globalThis.WaffleECO = (() => {
     const channelLimit=hier?.issues.find(issue=>issue.kind==="channelLimit");
     if(channelLimit)throw Error(channelLimit.text);
     const conflicted=hier?new Set(hier.nets.filter(n=>n.conflict).map(n=>n.name)):null;
-    for(const inst of hier?.instances||[])if(!globalThis.WaffleMultichannel&&inst.channel&&inst.channel.index===1&&(scope==="*"||inst.doc.id===scope))
+    for(const inst of hier?.instances||[])if(!globalThis.WaffleMultichannel&&inst.channel&&inst.channel.index===1&&inScope.has(inst.doc.id))
       issues.add(inst.doc.name+" repeats in "+inst.symbol.name+". Only its first channel is synchronised with the board.");
-    const graphs=new Map(),inScope=new Set(sheets.map(s=>s.id)),schNets=new Set();
+    const graphs=new Map(),schNets=new Set();
     // Every net of the compiled project (all sheets and channels), so a partial comparison
     // never mistakes a net of an uncompared sheet for one the schematic dropped.
     for(const s of all){
@@ -428,10 +433,10 @@ globalThis.WaffleECO = (() => {
       for(const c of group)c.preferredLink=source+"@"+c.channel;
     }
     const extras=parts.filter(bp=>!taken.has(bp.id)&&(removals.has(bp.id)||!reserved.has(bp.id)&&
-      (scope==="*"||location(bp).sheet===scope)&&!(bp.link&&allLinks.has(bp.link))&&!allRefs.has(up(bp.ref))));
+      (scope==="*"||inScope.has(location(bp).sheet))&&!(bp.link&&allLinks.has(bp.link))&&!allRefs.has(up(bp.ref))));
     const review={sources,targets,pending:pending.size};
     if(review.pending)issues.add("Ambiguous component identity. Review component matches before executing changes.");
-    return {project,board,all,sheets,defs,issues,comps,matched,extras,parts,graphs,schNets,scope,review,matches,removals,inline:inlineByChannel};
+    return {project,board,all,sheets,defs,issues,comps,matched,extras,parts,graphs,schNets,scope,inScope,review,matches,removals,inline:inlineByChannel};
   }
   const context=(project,scope,board,opts)=>globalThis.WaffleComponentMatch.finish(contextSteps(project,scope,board,opts));
   // Return validated decisions for a fresh plan; re-planning also recomputes all dependent net,
@@ -694,7 +699,7 @@ globalThis.WaffleECO = (() => {
     for(const i of M?.issues||[])if(i.kind==="pair"||i.kind==="polarity"||i.kind==="double")cx.issues.add(i.text);
     if(!add)return;
     // Placed `kind: "directive"` items in scope -> explicit ECO changes.
-    const placed=records.filter(r=>r.placed&&(cx.scope==="*"||r.sheet===cx.scope));
+    const placed=records.filter(r=>r.placed&&(cx.scope==="*"||cx.inScope.has(r.sheet)));
     const curClasses=M?.netClasses?.()||{},curPairClasses=M?.diffPairClasses?.()||{};
     const curPairByName=new Map((M?.diffPairs?.()||[]).map(p=>[p.name.toLowerCase(),p]));
     const classNets=new Map(),pairGroups=new Map(),ruleItems=new Map();
@@ -786,7 +791,7 @@ globalThis.WaffleECO = (() => {
     // Remove orphaned PCB rules whose source schematic directive was deleted.
     for(const [key,cur] of [...existingDirRules.entries()].sort((a,b)=>cmp(a[0],b[0]))){
       if(desiredKeys.has(key))continue;
-      if(cx.scope!=="*"&&cur.origin?.doc&&cur.origin.doc!==cx.scope)continue;
+      if(cx.scope!=="*"&&cur.origin?.doc&&!cx.inScope.has(cur.origin.doc))continue;
       add({action:"pcbRule",op:"remove",id:changeId("pcbRule","rm:"+key),object:cur.name,document:cx.board.name,
         ruleId:cur.id,before:directiveRuleSummary(cur),after:""});
     }
@@ -894,6 +899,14 @@ globalThis.WaffleECO = (() => {
     if(list.some(r=>ruleKey(r)===ruleKey(rule)))return false;
     putSync(board,{ignore:[...list,rule]});return true;
   }
+  // board.sync.scope: the sheets the board implements (Waffle.boardScope reads it). Execute stores the
+  // scope it compared: a sheet stores [sheet], All schematics removes it.
+  const scopeStored=(board,scope)=>JSON.stringify(board?.sync?.scope??null)===JSON.stringify(scope==="*"?null:scope);
+  // Stores an executed plan's scope on its board; true when that changed the stored scope.
+  function storeScope(board,scope){
+    if(scopeStored(board,scope))return false;
+    putSync(board,{scope:scope==="*"?null:scope});return true;
+  }
   // What Never Sync, Sync Again and Forget Sync History write, as the undo journal's hint: the board's sync record.
   const syncHint=board=>[{doc:board,items:[],fields:["sync"]}];
   // Executing a change order rewrites parts, copper nets, rooms and sync records across the board and the
@@ -936,8 +949,8 @@ globalThis.WaffleECO = (() => {
     putSync(cx.board,{base,locations});
   }
   function *planSteps(project,opts={}){
-    const scope=opts.scope??"*",direction=opts.direction==="sch"?"sch":"pcb";
-    const cx=yield* contextSteps(project,scope,opts.board,opts);
+    const direction=opts.direction==="sch"?"sch":"pcb";
+    const cx=yield* contextSteps(project,opts.scope,opts.board,opts);
     const r=direction==="sch"?planSCH(cx):planPCB(cx,opts);
     if(opts.reconcile!==false)reconcile(cx,r.changes,direction);
     const ig=new Set(ignoresOf(cx.board).map(ruleKey));
@@ -1282,12 +1295,13 @@ globalThis.WaffleECO = (() => {
     Object.defineProperty(r,"result",{value:copy,enumerable:false});  // the project as Execute would leave it (diff preview)
     return r;
   }
-  function execute(project,ecoPlan,select){
+  function execute(project,ecoPlan,select,{keepScope=false}={}){
     const check=validateChanges(project,ecoPlan,select);
     if(check.error)throw Error(check.error);
     if(ecoPlan.review?.sources.length&&check.failed)throw Error(check.rows.find(r=>r.state==="failed")?.message||"Validate the reviewed changes before executing.");
-    const r=run(project,ecoPlan,select);
+    const r=run(project,ecoPlan,select),board=project.documents.find(d=>d.id===ecoPlan.board);
     if(r.applied){rebase(project,ecoPlan.board);recordClusters(project,ecoPlan,r);}
+    if(board&&!keepScope&&storeScope(board,ecoPlan.scope))r.scopeChanged=true;
     return r;
   }
   // The clusters new footprints arrived in, kept with the board so the canvas can label them and
@@ -1344,7 +1358,7 @@ globalThis.WaffleECO = (() => {
   function update(project,opts={}){
     const p=plan(project,opts),select=opts.only?p.changes.filter(c=>opts.only.includes(c.id)||opts.only.includes(c.action)||opts.only.includes(c.group)).map(c=>c.id):null;
     if(opts.dryRun)return {plan:p,report:validateChanges(project,p,select)};
-    return {plan:p,report:execute(project,p,select)};
+    return {plan:p,report:execute(project,p,select,opts)};
   }
   const show=v=>v==null||v===""?"—":Array.isArray(v)?v.join(", ")||"—":typeof v==="object"?(v.positive+" / "+v.negative):String(v);
   // One plain sentence per change ("R12: footprint 0402 → 0603"); the engineering term is ACTION_LABEL.
@@ -1393,7 +1407,7 @@ globalThis.WaffleECO = (() => {
       return {plan:fresh,stale:r.stale.length};
     }
     if(!file||file.format!=="atrium-eco"||file.version!==2||!Array.isArray(file.changes)||typeof file.board!=="string")throw Error("Unsupported Waffle ECO file.");
-    const fresh=plan(project,{board:file.board,scope:typeof file.scope==="string"?file.scope:"*",direction:file.direction,...(file.options||{})});
+    const fresh=plan(project,{board:file.board,scope:typeof file.scope==="string"||Array.isArray(file.scope)?file.scope:"*",direction:file.direction,...(file.options||{})});
     const live=new Map(fresh.changes.map(c=>[c.id,c]));let stale=0;
     for(const c of fresh.changes)c.selected=false;
     for(const c of file.changes){
@@ -1540,8 +1554,12 @@ globalThis.WaffleECO = (() => {
     const dialog=sctx?null:node("dialog",null,"work-dialog ui-dialog ui-split-dialog eco-dialog");
     if(dialog){dialog.setAttribute("aria-label","Engineering change order");dialog.dataset.docked="true";}
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
-    // Altium updates from the whole project; a single sheet stays one choice away.
-    let scope="*",boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Waffle?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
+    // The Schematics choice for a plan scope: All schematics or one sheet (a stored scope of several sheets has no choice).
+    const choiceOf=scope=>scope==="*"||scope.length!==1?"*":scope[0];
+    const storedChoice=id=>choiceOf(A.boardScope(proj(),proj().documents.find(d=>d.id===id)));
+    let boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Waffle?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
+    // Each board opens with the sheets it implements (its stored scope); Altium's default is the whole project.
+    let scope=storedChoice(boardId);
     let current=null,result=null,checked=null,executed=false,filter="all",query="",focus=null,warned=null,diff=null,settings=!!o.settings;
     let stale=false,executing=false;
     const startDoc=H?.currentId?.(),startSel=H?.selection?.()||[];
@@ -1636,7 +1654,7 @@ globalThis.WaffleECO = (() => {
       try{
         const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
         const r=reopen(proj(),JSON.parse(await f.text()));
-        direction=r.plan.direction;scope=r.plan.scope;boardId=r.plan.board;dir.value=direction;source.value=scope;target.value=boardId;
+        direction=r.plan.direction;scope=choiceOf(r.plan.scope);boardId=r.plan.board;dir.value=direction;source.value=scope;target.value=boardId;
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;
         result=checked=diff=warned=null;executed=false;stale=false;render();
@@ -1739,7 +1757,7 @@ globalThis.WaffleECO = (() => {
     let confirmArmed=false;
     const run2=button("Execute Changes",()=>{
       try{
-        if(!current||current.review?.pending||!current.changes.some(c=>c.selected))return;
+        if(!current||current.review?.pending||!current.changes.some(c=>c.selected)&&scopeStored(board(),current.scope))return;
         // The list was computed before the design changed: it would write the old values.
         if(stale){say("The design changed. Re-compare, then execute.");return;}
         // Validate first; warnings are shown and explained, and a second click executes.
@@ -1761,7 +1779,10 @@ globalThis.WaffleECO = (() => {
             if(targetFocus){targetFocus.tabIndex=-1;targetFocus.focus({preventScroll:true});}
           }
         }
-        const msg=r.applied+" change"+(r.applied===1?"":"s")+" executed"+(r.failed?", "+r.failed+" failed":"")+(arranged?.moved?" · "+arranged.moved+" arranged inside the board"+(arranged.failed.length?" ("+arranged.failed.length+" did not fit)":""):"");
+        const names=p.scope==="*"?"all schematics":p.scope.map(id=>proj().documents.find(d=>d.id===id)?.name||id).join(", ");
+        const msg=[r.applied||r.failed||!r.scopeChanged?r.applied+" change"+(r.applied===1?"":"s")+" executed"+(r.failed?", "+r.failed+" failed":""):"",
+          arranged?.moved?arranged.moved+" arranged inside the board"+(arranged.failed.length?" ("+arranged.failed.length+" did not fit)":""):"",
+          r.scopeChanged?p.boardName+" now updates from "+names:""].filter(Boolean).join(" · ");
         say(msg+". Undo reverts the whole ECO.");ctx.info(msg);
         const added=p.changes.filter(c=>c.action==="addComponent"&&r.rows.find(x=>x.id===c.id)?.state==="done").length;
         // First import (or many new parts): the grouping hint, once the board is showing.
@@ -1805,7 +1826,8 @@ globalThis.WaffleECO = (() => {
     function syncTotals(){
       const changes=(current?.changes||[]).filter(c=>!c.ignored),on=changes.filter(c=>c.selected).length;
       all.checked=on===changes.length&&on>0;all.indeterminate=on>0&&on<changes.length;all.disabled=executed||!changes.length;
-      run2.disabled=executed||stale||!on||!!current?.review?.pending;validate.disabled=run2.disabled;
+      // A new scope is stored by executing, even with no change to make.
+      run2.disabled=executed||stale||!on&&(!current||scopeStored(board(),current.scope))||!!current?.review?.pending;validate.disabled=run2.disabled;
       run2.textContent=executed?"Executed":confirmArmed?"Execute anyway":on?"Execute "+on+" Change"+(on===1?"":"s"):"Execute Changes";
       run2.classList.toggle("is-armed",confirmArmed);
       run2.dataset.variant=confirmArmed?"danger":"primary";
@@ -2106,7 +2128,8 @@ globalThis.WaffleECO = (() => {
       if(globalThis.WaffleQueryFilter?.looksLikeQuery?.(query)) searchTimer=setTimeout(render,90);
       else render();
     };
-    dir.onchange=source.onchange=target.onchange=removeBox.onchange=compare;
+    dir.onchange=source.onchange=removeBox.onchange=compare;
+    target.onchange=()=>{source.value=storedChoice(target.value);compare();};
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};
     arrangeBox.onchange=()=>setPref("arrange",arrangeBox.checked);
     run2.dataset.uiDefault="false";
@@ -2168,7 +2191,7 @@ globalThis.WaffleECO = (() => {
           if(nextDir!==direction){direction=nextDir;dir.value=direction;executed=false;needCompare=true;}
         }
         if(args?.docId&&boards.some(b=>b.id===args.docId)&&args.docId!==boardId){
-          boardId=args.docId;target.value=boardId;executed=false;needCompare=true;
+          boardId=args.docId;target.value=boardId;source.value=storedChoice(boardId);executed=false;needCompare=true;
         }
         if(settings){settings=false;needRender=true;}
         if(needCompare||stale||executed)compare();

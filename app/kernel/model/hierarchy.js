@@ -441,6 +441,13 @@ globalThis.WaffleHierarchy = (() => {
     try { const m = compileCached(project, {defs}).byDoc.get(doc.id); if (m) return m; } catch {}
     return A.sheetNets(project, doc, defs);
   }
+  // The IDs of the given sheets and every sheet below them in the hierarchy.
+  function subtree(project, ids) {
+    const out = new Set(ids);
+    // Instances list each parent before its children.
+    for (const inst of instancesCached(project).instances) if (inst.parent && out.has(inst.parent.doc.id)) out.add(inst.doc.id);
+    return out;
+  }
   function tree(project, insts = instancesCached(project).instances) {
     const seen = new Map(), out = [];
     for (const inst of insts) {
@@ -451,5 +458,5 @@ globalThis.WaffleHierarchy = (() => {
     }
     return out;
   }
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
+  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType};
 })();

@@ -53,4 +53,18 @@ assert.equal(T.readLine("net N = []  ",5).tokens.length,5);
 assert.deepEqual(diagnostics('net M = [MISSING.1]').map(d=>[d.line,d.column,d.endColumn]),[[2,10,17]]);
 assert.equal(T.validate("netlist 1\r\n\r\nnet N = []\r\n").valid,true);
 assert.equal(T.validate("netlist 1\n"+"net A = [BAD.1]\n".repeat(110)).diagnostics.length,100);
+// A board implementing one sheet (board.sync.scope): its netlist has that sheet's parts and nets, and says so.
+{
+  const q=clone(p),cart=A.sheet("schematic","Cartridge"),board2=A.sheet("pcb","Cartridge board");
+  q.documents.push(cart,board2);
+  const r=q.library.find(d=>d.id==="std-r"),part={...A.instantiate(q,r,[0,0]),ref:"R9"};cart.items.push(part);
+  for(const pin of A.pins(part,r,"schematic"))cart.items.push({id:A.id(),kind:"netlabel",x:pin.at[0],y:pin.at[1],text:"CART_"+pin.number});
+  const whole=T.compile(q,{board:board2.id});
+  assert.equal(whole.scope,"*");assert.equal(whole.counts.parts,8);assert.match(whole.text,/net VIN = /);
+  board2.sync={scope:[cart.id]};
+  const own=T.compile(q,{board:board2.id});
+  assert.deepEqual(own.scope,[cart.id]);assert.equal(own.counts.parts,1);
+  assert.deepEqual(own.text.split("\n").filter(l=>l.startsWith("net ")),["net CART_1 = [R9.1]","net CART_2 = [R9.2]"],"only the nets of the sheets it implements");
+  assert.equal(T.compile(q,{board:board.id}).counts.parts,8,"the board without a scope still lists every sheet");
+}
 console.log("netlist-text ok");

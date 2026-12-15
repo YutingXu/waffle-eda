@@ -4,8 +4,9 @@
 //
 //   Window › Split with Board / Split with Schematic (Ctrl/⌘+Alt+\, split-counterpart): opens the paired
 //   document in the other pane and turns Follow on. With the split already open it swaps the other
-//   pane to the counterpart. The pair: a schematic's board (the board with the most of its parts), a
-//   board's sheet that holds the selected part or net, else the first schematic.
+//   pane to the counterpart. The pair: a schematic's board (the board whose stored scope holds it, else the
+//   board with the most of its parts), a board's sheet that holds the selected part or net, else the first
+//   sheet the board implements.
 //
 //   Follow (split-follow; the eye on the inactive pane's tab strip): on whenever the other pane shows a
 //   document of the other kind. Per session (sessionStorage), on by default. A click or a selection
@@ -109,15 +110,20 @@ globalThis.WaffleSplitFollow = (() => {
         }
       }
     }
-    // 3. A schematic's board: the one with most of the sheet's parts; a board's sheet: the first schematic.
+    // 3. A schematic's board: the first whose stored scope holds the sheet (Waffle.boardScope), else the one
+    // with most of the sheet's parts. A board's sheet: the first it implements (every sheet without a scope).
+    const A = G.Waffle;
     if (kind === "pcb") {
+      const own = docs.find(d => A.boardScope(project, d) !== "*" && A.boardSheets(project, d).has(from.id));
+      if (own) return own.id;
       const all = partKeys(from, null, channels);
       let best = null, bestN = 0;
       for (const d of docs) {const n = score(d, all, channels); if (n > bestN) {best = d; bestN = n;}}
       if (best) return best.id;
       return (G.Waffle?.preferredDocument?.(project, "pcb", null) || docs[0]).id;
     }
-    return docs[0].id;
+    const sheets = A.boardSheets(project, from);
+    return (docs.find(d => sheets.has(d.id)) || docs[0]).id;
   }
 
   // ---------------------------------------------------------------- follow target (pure)

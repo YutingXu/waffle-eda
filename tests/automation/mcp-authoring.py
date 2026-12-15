@@ -151,6 +151,7 @@ class Authoring(unittest.TestCase):
         board = next(d for d in read_design(other)["documents"] if d["kind"] == "pcb")
         nets = sorted({n for i in board["items"] if i["kind"] == "part" for n in i.get("pinNets", {}).values() if n})
         self.assertEqual(nets, ["+5V", "GND", "LED_A"])
+        self.assertNotIn("scope", board.get("sync") or {}, "an import compares its sheet and leaves the sheets the board implements alone")
         again = self.server(other).tool("export_netlist", {"format": "kicad", "source": "pcb"})
         self.assertEqual((again["components"], again["nets"], again["connections"]), (3, 3, 6))
         print("\nAuthoring E2E: DRC %d, unrouted %d, %d tracks" % (drc["total"], routed["unrouted"], routed.get("tracks", 0)))

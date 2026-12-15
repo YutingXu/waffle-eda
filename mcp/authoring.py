@@ -85,9 +85,11 @@ def tools(T, edit, author, page):
                      power_style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]},
                      allow_join={"type": "boolean", "description": "Let wires connect objects they pass over (refused by default)."}, **author),
                 ["net", "pins"], "edit"))
-    out.append(("read_netlist", "Read the exact text shown in Design > Netlist: sorted parts and pins, nets, signals and tags. "
-                "The default is the entire document. Optional zero-based line_offset and line_limit return a slice retaining its line endings. "
-                "Compiled schematic pins take precedence; board-only projects use pad nets. With several boards, choose document_id for board-scoped signals and tags." + note,
+    out.append(("read_netlist", "Read the exact text shown in Design > Netlist for one board: sorted parts and pins, nets, signals and tags. "
+                "Optional zero-based line_offset and line_limit return a slice retaining its line endings. Compiled schematic pins take precedence; "
+                "board-only projects use pad nets. Parts, pins and nets come from the sheets the board implements: the scope its last scoped "
+                "update_pcb write stored, else every sheet. The result's scope is * for every sheet or the stored sheet IDs (each with the sheets "
+                "below it), and null for pad nets." + note,
                 dict(document_id={"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first board by name, then ID."},
                      line_offset={"type": "integer", "minimum": 0}, line_limit={"type": "integer", "minimum": 1, "maximum": 100000}), [], "read"))
     out.append(("validate_netlist", "Check netlist v1 text for syntax, unknown names and pins, duplicate bindings, signal legs, bus cycles and electrical "
@@ -98,7 +100,9 @@ def tools(T, edit, author, page):
                 "( ) net blocks) or csv (Net, Designator, Pin, Pin Name). source schematic (compiled sheets), pcb (board pad nets) or auto. Returns the file's "
                 "path, size and SHA-256 with component, net and connection counts.",
                 dict(format={"enum": ["kicad", "protel", "csv"]}, source={"enum": ["auto", "schematic", "pcb"]},
-                     document_id={"type": "string", "maxLength": 256, "description": "Board for source pcb (default the first)."},
+                     document_id={"type": "string", "maxLength": 256, "description": "Board: its pad nets for source pcb (default the first board), "
+                                  "or for source schematic the sheets it implements (its stored scope, else every sheet). The result's scope "
+                                  "is * or those sheet IDs, null for pad nets."},
                      output_dir=AU.OUTPUT, date=AU.DATE), [], "output"))
     out.append(("import_netlist", "Import a KiCad (.net), Protel or CSV netlist: its components are drawn on a new placeholder schematic sheet with a net "
                 "label on every connected pin (library parts whose footprint and pins match, else starter parts by package, else a generic box symbol that "
@@ -210,7 +214,7 @@ def export_netlist(au, a):
         folder = au.output_dir(a, "netlist")
         f, = head["files"]
         saved = au.save_file(folder, f["name"], payload(f))
-        fields = ("format", "source", "document_id", "components", "nets", "connections", "untrusted_design_text")
+        fields = ("format", "source", "document_id", "scope", "components", "nets", "connections", "untrusted_design_text")
         details = {key: head["details"][key] for key in fields}
         return dict(saved, **details, output_dir=str(folder), file_revision=au.server.digest, report=head["report"])
 
