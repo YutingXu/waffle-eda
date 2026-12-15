@@ -2445,7 +2445,9 @@ globalThis.WaffleRules = (() => {
           const tent=p.item.tent?.[top?"top":"bottom"]??(Number.isFinite(p.item.maskExpansion)?false:mask?.[top?"tentTop":"tentBottom"]);
           const expansion=p.item.maskExpansion??mask?.expansion??DEFAULT_SOLDER;
           if(tent)continue;
-          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,p.at,(p.item.angle||0)+(p.parent?.angle||0),expansion);
+          // Placed as the land itself and the fabricated mask are (WaffleMaskOpenings): a mirrored part's pad is mirrored.
+          const placed=p.maskOnly?null:WaffleResolvedLand.place(p.item,p.parent);
+          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,placed.at,placed.angle,expansion,placed.mirror);
           if(!shape)continue;
           const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
           if(!aperture)continue;

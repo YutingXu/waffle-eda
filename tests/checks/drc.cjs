@@ -193,6 +193,45 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
     assert.deepEqual(of(run([L,line("arm",[-.5,.6],[-.5,.4])],mode(m),{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay inside an arm, exposedCopper "+m);
     assert.deepEqual(of(run([L,line("notch",[.7,.7],[.8,.8])],mode(m),{types:["silkToMask"]}),"silkToMask"),[],"overlay in the notch, exposedCopper "+m);
   }
+  // A placed custom pad's opening is mirrored, turned and flipped as the land and the fabricated mask
+  // are. Overlay in the arm of a mirrored part's L is found; the other side of the pad is the notch.
+  // J: an L with arms of unequal width, so no mirror or turn of it equals another.
+  const J=[[-1,-1],[1,-1],[1,-.5],[0,-.5],[0,1],[-1,1]],landOf=(poly,angle=0)=>({pads:[{number:"1",x:.4,y:.2,angle,w:2,h:2,shape:"custom",drill:0,poly,maskExpansion:.05}],shapes:[]});
+  const lFp=new Map([["LFP",{id:"LFP",footprint:landOf(L.poly)}],["JFP",{id:"JFP",footprint:landOf(J,20)}]]);
+  const lPart=extra=>({kind:"part",id:"P",ref:"P",def:"LFP",x:0,y:0,angle:0,pinNets:{"1":"N"},...extra});
+  const dot=(id,[x,y],layer="Silk")=>({kind:"graphic",id,layer,points:[[x-.0002,y],[x+.0002,y]],width:0});
+  const lHits=(part,at,layer)=>of(run([part,dot("d",at,layer)],mode(false),{types:["silkToMask"],defs:lFp}),"silkToMask").length;
+  assert.deepEqual([lHits(lPart({mirror:true}),[.5,.5]),lHits(lPart({mirror:true}),[-.6,.6])],[1,0],"a mirrored part: the arm is on the right, the notch on the left");
+  const flipped=lPart({layer:"Bottom",mirror:true});
+  assert.deepEqual([lHits(flipped,[.5,.5],"Bottom silk"),lHits(flipped,[-.6,.6],"Bottom silk"),lHits(flipped,[.5,.5])],[1,0,0],"a part flipped to the bottom: its opening is on the bottom mask, mirrored");
+  assert.deepEqual([lHits(lPart({mirror:true,angle:90}),[.5,-.5]),lHits(lPart({mirror:true,angle:90}),[-.6,-.6])],[1,0],"mirrored, then turned");
+  // The invariant: for custom pads in each placement, the DRC opening (overlay found at a gap of 0.001)
+  // and the fabricated mask flash (WaffleMaskOpenings.collect) agree at sampled points away from the edge.
+  if(!globalThis.WaffleMaskOpenings)require("../../app/kernel/geometry/mask-openings.js");
+  const inRing=(q,ring)=>{let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [xi,yi]=ring[i],[xj,yj]=ring[j];if((yi>q[1])!==(yj>q[1])&&q[0]<(xj-xi)*(q[1]-yi)/(yj-yi)+xi)c=!c;}return c;};
+  const toEdge=(q,ring)=>Math.min(...ring.map((a,i)=>{const b=ring[(i+1)%ring.length],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((q[0]-a[0])*dx+(q[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(q[0]-a[0]-t*dx,q[1]-a[1]-t*dy);}));
+  const fine=withRules(c=>{const r=c.list.find(r=>r.type==="silkToMask");r.gap=.001;r.exposedCopper=false;});
+  let seed=12345;const rnd=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
+  const U=[[-1,-1],[1,-1],[1,1],[.5,1],[.5,-.5],[-.5,-.5],[-.5,1],[-1,1]];
+  const placements=[["free pad",{...L,id:"F"}],["free pad turned 30",{...L,id:"F",angle:30}],["free bottom pad",{...L,id:"F",layer:"Bottom"}],["free U",{...L,id:"F",poly:U,maskExpansion:.1}],["free J turned 30",{...L,id:"F",poly:J,angle:30}],
+    ...[["",{}],["turned 45",{angle:45}],["flipped, turned 30",{angle:30,layer:"Bottom",mirror:true}],["mirrored",{mirror:true}],["mirrored, turned 45",{mirror:true,angle:45}],["mirrored, turned 120",{mirror:true,angle:120}]]
+      .map(([how,extra])=>["J part "+how,lPart({def:"JFP",x:3,y:-2,...extra})])];
+  for(const [name,item] of placements){
+    const flashes=[];
+    WaffleMaskOpenings.collect({item,doc:board([item]),project:null,defs:lFp,defaults:{},layers:[{kind:"copper",name:"Top"},{kind:"copper",name:"Bottom"}],nominal(){},emit(m,role,layer,f){if(role==="mask")flashes.push([layer,f]);}});
+    assert.equal(flashes.length,1,name);
+    const [maskLayer,f]=flashes[0],silkLayer=maskLayer==="Top mask"?"Silk":"Bottom silk";
+    const rings=f.aperture.map(a=>WaffleGeometryCurves.flatten(a.outer,.0002).slice(0,-1).map(q=>Waffle.world(q,{x:f.at[0],y:f.at[1],angle:f.clockwiseDegrees,mirror:f.mirrorLocalX})));
+    const xs=rings.flat().map(q=>q[0]),ys=rings.flat().map(q=>q[1]),dots=[],inside=[];
+    while(dots.length<300){
+      const q=[Math.min(...xs)-.05+rnd()*(Math.max(...xs)-Math.min(...xs)+.1),Math.min(...ys)-.05+rnd()*(Math.max(...ys)-Math.min(...ys)+.1)];
+      if(Math.min(...rings.map(r=>toEdge(q,r)))<.003)continue;
+      dots.push(dot("d"+dots.length,q,silkLayer));if(rings.some(r=>inRing(q,r)))inside.push("d"+(dots.length-1));
+    }
+    const found=of(run([item,...dots],fine,{types:["silkToMask"],defs:lFp}),"silkToMask").map(v=>v.id);
+    assert.ok(inside.length>50&&inside.length<250,name+": both sides sampled");
+    assert.deepEqual(found.sort(),inside.sort(),name+": the DRC opening is the fabricated mask opening");
+  }
   // The legacy measurement offsets the land by the expansion: the search reaches gap + expansion.
   const wide={...L,maskExpansion:.3};
   const legacy=of(run([wide,line("below",[-.5,-1.35],[.5,-1.35])],mode(null),{types:["silkToMask"]}),"silkToMask");
