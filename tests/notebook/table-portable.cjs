@@ -19,7 +19,7 @@ for(const cell of s.cells)assert.deepEqual(T.get(reopened.widget.state,cell.rowI
 assert.deepEqual(V.imageRequests(p,doc,item,[[5,5,18,22]]),[]);assert.equal(V.imageRequests(p,doc,item,[[20,5,30,9]])[0].ref.sha256,ref.sha256);
 doc.items=[old];const root=M.createManifest(p,{id:"manifest",references:[{id:doc.id,kind:"document",docKind:"schematic",name:doc.name,path:"Sheet.wsch"}]});
 const engine=WaffleFolderProjectEngine.create(),rec=(path,file)=>({path,bytes:F.serialize(file),sha256:F.sha256(F.serialize(file))});
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const desktop=await engine.run({op:"manifest",record:rec("Project.waffle",root)});
   await engine.run({op:"owner",ref:desktop.members[0],record:rec("Sheet.wsch",M.createDocument(doc))});
   const result=await engine.run({op:"plan",changes:[{id:doc.id,kind:"schematic",put:[item],remove:[]}],
@@ -27,4 +27,4 @@ const engine=WaffleFolderProjectEngine.create(),rec=(path,file)=>({path,bytes:F.
   assert.deepEqual(result.plan.map(entry=>entry.path).sort(),["Project.waffle","Sheet.wsch","assets/"+ref.sha256]);
   assert.equal(result.plan.find(entry=>entry.assetToken)?.assetToken,"verified-test-token");
   console.log("Portable cells reopened with rich fields, math, links and an exact SHA-256 image. Atomic first save contained the manifest, schematic and one original. Clipped-out images requested zero bytes.");
-})().catch(e=>{console.error(e);process.exitCode=1;});
+});

@@ -87,9 +87,9 @@ async function featureEditsDoNotWriteThrough() {
   assert.equal(JSON.stringify(h.project), before, "a declined proposal changed nothing");
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   await fieldSolveTimeoutStaysOffTheUIThread();
   await fieldSolvesShareOneWorker();
   await featureEditsDoNotWriteThrough();
   console.log("security-si ok");
-})();
+});

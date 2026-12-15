@@ -424,7 +424,7 @@ test("WaffleRasterCanvas: arcTo corner sweep, bowtie & 5-pt clip, dotted dashes,
   assert.throws(() => R.create(5000, 100), RangeError);
 });
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   load("app/packages/query/design-query-worker.js");
   const W = globalThis.WaffleDesignQueryWorker;
   const project = sampleProject(), sch = project.documents[0], pcb = project.documents[1];
@@ -452,4 +452,4 @@ globalThis.__testDone = (async () => {
   passed++;
   console.log("  PASS WaffleDesignQueryWorker: query-warm per-document part+net & abort cancellation");
   console.log("All " + passed + " tests passed.");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

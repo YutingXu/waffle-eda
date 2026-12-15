@@ -211,4 +211,4 @@ async function run() {
 
   console.log("PASS doc-tabs-ui: " + passed + " groups");
 }
-run().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run, {exit: true});

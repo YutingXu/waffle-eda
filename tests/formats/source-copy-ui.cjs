@@ -185,4 +185,4 @@ async function run() {
   assert.deepEqual(fs.readFileSync(path.join(fixtures,schName)),sch);assert.deepEqual(fs.readFileSync(path.join(fixtures,pcbName)),pcb);
   console.log('PASS native-copy workbench: picker and save cancellation, stale source refusal, exact no-op copy, receipt, schematic property edits, saved native PCB revisions and explicit original-source linking');
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

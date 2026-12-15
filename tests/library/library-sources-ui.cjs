@@ -126,4 +126,4 @@ async function run() {
   assert.ok(!S.folders().some(f => f.id === "f-ui"));
   console.log("PASS Get KiCad libraries…: explicit download (no credentials, referrer or headers), Esc closes, indexed as a folder library; Remove folder");
 }
-globalThis.__testDone = run().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run);

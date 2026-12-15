@@ -59,7 +59,7 @@ const after = JSON.parse(JSON.stringify(base));
 const pcb = after.documents.find(d => d.kind === "pcb"), moved = pcb.items.find(i => i.kind === "part");
 moved.x += 2;
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // 1. A slow worker that keeps beating: 5 minutes in all, never 2 minutes of silence.
   fake();
   let p = D.compareAsync(base, after, {workerThreshold: 0, validate: false, drc: true});
@@ -189,4 +189,4 @@ moved.x += 2;
   assert.equal((await history([native], {project:native.revision})).result.value.version, loaded.result.value.version);
   delete globalThis.self; delete globalThis.importScripts;
   console.log("diff-worker: ok (watchdog, sliced fallback, full change parity, verified native revisions)");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

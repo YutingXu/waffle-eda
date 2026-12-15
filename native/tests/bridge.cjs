@@ -163,4 +163,4 @@ async function main() {
   console.log("Passed external tool requests (toolId) and request ids no payload can override.");
   console.log("Passed accepted native Git project binding, two-way binary transfer, stale responses, revision picking and file identity.");
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+require("../../tests/support/async-suite.cjs")(main);

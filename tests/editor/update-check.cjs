@@ -99,7 +99,7 @@ async function checkManifestBuilder() {
   }
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- hashes (FIPS 180-4 test vectors) -----------------------------------------------------------------------
   assert.equal(U.sha256(enc("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   assert.equal(U.sha256(enc("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -194,5 +194,4 @@ globalThis.__testDone = (async () => {
   assert.equal(own[1], "Extensions using apiVersion 1 still work.");
   const major = U.notes({...good, formats: {writes: "3.0"}, apiVersions: [2]});
   assert.ok(major.some(n => /need an update/.test(n)) && major.some(n => /format 3\.0\. This build uses format 2\.0\./.test(n)), major.join("\n"));
-})();
-globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
+});

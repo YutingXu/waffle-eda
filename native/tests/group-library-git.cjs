@@ -38,4 +38,6 @@ async function run() {
   assert.equal(git("status", "--porcelain"), ""); assert.equal(fs.readFileSync(path.join(dir, ".git", "config"), "utf8"), config);
   console.log("PASS Git working tree, divergent branch merge, portable attribution and stable config");
 }
-run().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => fs.rmSync(dir, {recursive: true, force: true}));
+require("../../tests/support/async-suite.cjs")(async () => {
+  try { await run(); } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});

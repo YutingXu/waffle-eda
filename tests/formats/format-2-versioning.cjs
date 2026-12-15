@@ -333,4 +333,4 @@ async function main() {
   await successiveUpgrade();
   console.log("format-2-versioning: " + fixtures.length + " immutable folder digests, bundled extension identity, 4 document kinds and " + cases.length + " version/feature cases passed");
 }
-globalThis.__testDone = main().catch(error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(main);

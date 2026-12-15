@@ -108,6 +108,16 @@ function appFileFrom(base, ...parts) {
   return path.join(base, relativeName(parts.join("/")));
 }
 
+// Loads lazy modules as the editor's loader does: app/lazy.js's own table names each module's files and
+// the modules it needs first, in order, so a suite cannot leave out a dependency the editor loads.
+// require's cache skips files already loaded.
+function needFrom(base, ...names) {
+  if (!globalThis.WaffleLazy) require(path.join(base, "lazy.js"));
+  for (const file of globalThis.WaffleLazy.files(names.flat())) require(appFileFrom(base, file));
+}
+
 exports.inventoryFrom = inventoryFrom;
+exports.needFrom = needFrom;
+exports.need = (...names) => needFrom(app, ...names);
 exports.appFileFrom = appFileFrom;
 exports.appFile = (...parts) => appFileFrom(app, ...parts);

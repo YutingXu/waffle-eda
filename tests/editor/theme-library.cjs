@@ -167,7 +167,7 @@ assert.equal(Object.keys(flat.colors).length, T.TOKENS.filter(k => /^#/.test(L.r
 assert.ok(!("extends" in flat));
 assert.ok(L.validate(flat).ok, "an export validates");
 assert.equal(L.removeUser("user:my-theme-2"), true);
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const r = await L.importText(L.exportJSON("vellum").replace('"Vellum"', '"Vellum copy"'));
   assert.equal(r.id, "user:vellum-copy"); assert.equal(T.effectivePreset(), "user:vellum-copy");
   await assert.rejects(L.importText('{"atrium-theme":1,"name":"x","type":"dark","colors":{"panel":"javascript:1"}}'), /hex/);
@@ -194,4 +194,4 @@ globalThis.__testDone = (async () => {
   assert.ok(!L.list().some(x => x.id === L.PREVIEW_ID), "the preview is not listed");
   T.set({preset:"dark"});
   console.log("PASS theme library: schema, validation, derivation, " + L.BUILTIN_IDS.length + " built-in themes, cache, follow-OS, user and extension themes.");
-})();
+});

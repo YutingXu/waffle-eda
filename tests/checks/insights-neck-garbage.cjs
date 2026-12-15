@@ -20,7 +20,7 @@ const slotted = Float64Array.from([0, 0, 160, 0, 160, 110, 80.1, 110, 80.1, .3, 
 const plane = [rect(0, 0, 160, 110), ...holes], necked = [slotted, ...holes];
 const run = rings => { const steps = WaffleInsightsPCB.necksOf(rings, .5, {ratio: 2.5}); let r; while (!(r = steps.next()).done); return r.value; };
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.equal(run(plane).length, 0, "a plane with clearance holes has no neck");
   const found = run(necked);
   assert.equal(found.length, 1, "the bridge left by the slot is the one neck");
@@ -38,4 +38,4 @@ globalThis.__testDone = (async () => {
   const mb = total(profile.head) / 1048576;
   assert.ok(mb < 120, "two large islands allocate " + Math.round(mb) + " MB on the heap (under 120 MB; the grid is typed arrays)");
   console.log("PASS insights neck search: two 700,000-cell islands allocate " + Math.round(mb) + " MB on the heap");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});
