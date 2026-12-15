@@ -2168,31 +2168,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     /// Used by File > Open, Finder, archive extraction, and an explicitly selected new folder.
     /// The renderer adopts the grant only after it validates its requested visible document.
-    func offerFolder(_ url: URL, id: Int, asFile: Bool, newManifest: String? = nil, memberPath: String? = nil) {
+    func offerFolder(_ url: URL, id: Int, asFile: Bool, creating: Bool = false, memberPath: String? = nil) {
         folderQueue.async { [self] in
             do {
-                if newManifest == nil { try ProjectFileType.checkSelection(url) }
-                let isFolder = Self.isFolder(url)
-                let root = isFolder ? url : url.deletingLastPathComponent()
-                let name: String
-                if let new = newManifest { name = new }
-                else if isFolder { name = try FolderTransactions.selectedManifest(in:root) }
-                else { name = url.lastPathComponent }
-                let store = try FolderTransactions(root:root,manifest:name)
-                var pending: [String:Any]?
-                if newManifest == nil {
-                    guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
-                    do { try store.recover(); try store.confirmSelection() }
-                    catch {
-                        guard (try? store.hasActive()) == true else { throw error }
-                        pending = store.status()
-                    }
-                }
+                if !creating { try ProjectFileType.checkSelection(url) }
+                let (store, selected) = try FolderTransactions.chosen(url, creating:creating)
+                let name = store.manifest
                 guard self.folders.count < 8 else { throw FolderFailure("Close a project before choosing another folder.") }
                 let grant = store.grant
                 self.folders[grant] = store
-                var selected = store.selection
-                if let status = pending { selected["status"] = status }
                 self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
                     guard let self = self, let current = self.folders[grant] else { return }
                     let paths = current.externalChanges(paths)
@@ -2498,10 +2482,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         panel.beginSheetModal(for:window) { response in
             guard self.currentRequest(id) else { return }
             guard response == .OK, let url = panel.url else { self.reply(id,false); return }
-            do {
-                let name = try FolderTransactions.createRoot(at:url)
-                self.offerFolder(url,id:id,asFile:false,newManifest:name)
-            } catch { self.reply(id,error:error.localizedDescription) }
+            self.offerFolder(url,id:id,asFile:false,creating:true)
         }
     }
 

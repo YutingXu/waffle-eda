@@ -230,6 +230,12 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   }
   assert.equal(P.hitInspect({name: "block.gbr", kind: "gerber", parsed: block, shapes: block.shapes}, [15 - c45, c45], 0.01)?.kind, "Flash", "the flashed block's arc is hit exactly");
   assert.equal(P.hitInspect({name: "block.gbr", kind: "gerber", parsed: block, shapes: block.shapes}, [15 - .5, .5], 0.01), null, "inside the arc's circle is empty");
+  // A zero-sweep G74 arc mirrored so it starts exactly on the +X axis: only its round ends paint.
+  const zero = P.parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ABD20*%\n%ADD10C,0.1*%\nD10*\nG74*\nX1000000Y0D02*\nG02X1000000Y0I1000000J0D01*\n%AB*%\n%LMX*%\nD20*\nX0Y0D03*\nM02*");
+  assert.deepEqual([zero.shapes[0].a0, zero.shapes[0].da], [0, 0]);
+  assert.deepEqual(zero.bbox.map(v => +v.toFixed(9)), [-1.05, -0.05, -0.95, 0.05], "a zero sweep adds no circle extreme to the box");
+  assert.equal(at(zero.shapes, -1, 0), 1);
+  assert.equal(at(zero.shapes, -3, 0), 0, "nor paints the far side of its circle");
   assert.equal(P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\nM02*", {chord: .05}).shapes[0].k, "arc");
   // A radius mismatch beyond the chord keeps the chord-by-chord sweep of the authored spiral.
   assert.ok(P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1100000I-1000000J0D01*\nM02*").shapes.every(s => s.k === "capsule"));
@@ -290,6 +296,14 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.deepEqual(rep.warnings, []);
   const tz = P.parseExcellon("M48\nINCH,LZ\nT1C0.010\n%\nT1\nX01Y01\nR2X0005\nM30\n");
   assert.deepEqual(tz.hits.map(h => +(h.x / 25.4).toFixed(4)), [1, 1.05, 1.1], "repeat steps use the coordinate format");
+  // Tool lines carry B, H and Z too (T#C#F#S#B#H#Z#), and any line may end in a ; comment.
+  const params = P.parseExcellon("M48\nMETRIC,LZ\nT1C0.800H500\nT2C1.000B0Z0\n%\nT1\nX1.0Y1.0\nT2 ; next tool\nX2.0Y2.0 ;hole\nM30");
+  assert.deepEqual([params.hits.map(h => h.d), params.warnings], [[.8, 1], []], "B, H, Z and comments leave the tools defined");
+  const noted = P.parseExcellon("M48\nMETRIC\nT1C1.0 ;comment\n%\nT1\nX0Y0\nM30");
+  assert.deepEqual([noted.hits.length, noted.warnings], [1, []]);
+  // An arc is a routing move: with no route started (M15) it moves the point and drills nothing.
+  const unrouted = drill("X0Y0\nG02X2.0Y0A1.5\nG00X5.0Y0\nM15\nG01X6.0Y0\nM16");
+  assert.deepEqual([unrouted.hits.map(h => h.x), unrouted.slots.map(sl => [sl.a, sl.b]), unrouted.warnings.length], [[0], [[[5, 0], [6, 0]]], 1], "an arc outside a route is reported, not drilled");
 }
 
 // 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)

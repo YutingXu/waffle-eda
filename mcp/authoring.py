@@ -23,15 +23,14 @@ import re
 
 from board_runner import MODULES, APP, HERE
 
-for _name, _spec in {
+MODULES.update({
     "starter-library": (APP / "packages/library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
     "netlist-text": (APP / "packages/eco-netlist/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
     "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
     "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
-    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity"), True),
+    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity", "component-match"), True),
     "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
-}.items():
-    MODULES.setdefault(_name, _spec)
+})
 
 NEW_TOOLS = ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
 NETLIST_FILE = re.compile(r"\.(net|csv|txt|frp)$", re.I)
@@ -124,7 +123,7 @@ def tools(T, edit, author, page):
                      to=xy, ends={"type": "array", "items": {"oneOf": [xy, point], "description": "Destination [x, y] in mm, {x, y}, or {component, pad}."}, "minItems": 2, "maxItems": 32}, layer={"type": "string", "maxLength": 64},
                      width={"type": "number", "exclusiveMinimum": 0, "maximum": 10}, gap={"type": "number", "minimum": 0, "maximum": 10},
                      require_all={"type": "boolean", "description": "Refuse unless every member routes (default false: keep the routed ones)."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000}, **author), ["starts"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for each member's walk (default 400); the real-time stop counts it once for each member."}, **author), ["starts"], "edit"))
     out.append(("route_bus", "Interactive Bus Routing, headless: route a whole bus (a DDR byte lane, an address/command group) as one ribbon with the "
                 "editor's engine. Members run parallel at the rule pitch (width + clearance; diff pairs at their pair gap), are walked round obstacles "
                 "(or push other nets, conflict push) as a group, change layer through a via array (staggered or inline) after the waypoint index given "
@@ -150,7 +149,7 @@ def tools(T, edit, author, page):
                      hop_targets={"type": "array", "maxItems": 16, "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},
                                   "description": "Per-hop target lengths (mm) for fly-by tuning."},
                      require_finish={"type": "boolean", "description": "Refuse unless the bus reaches its destination pads."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000}, **author), ["waypoints"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for length tuning (default 4000)."}, **author), ["waypoints"], "edit"))
     T[:] = out
 
 

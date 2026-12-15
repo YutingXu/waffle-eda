@@ -203,6 +203,7 @@ assert.ok(eager.includes("packages/schematic-authoring/sch-objects.js") && L.fil
   for (const f of ["packages/bom/bom.js", "packages/fab-outputs/fab-outputs.js", "packages/mcad-dxf/step-export.js", "packages/stress/stress.js"]) assert.ok(order.indexOf("packages/editor-tools/variants.js") < order.indexOf(f), f + " loads after variants.js");
   for (const f of ["packages/eco-netlist/eco.js", "packages/erc/erc.js", "packages/bom/bom.js", "packages/pcb-editing/rooms.js", "packages/annotate/annotate.js", "kernel/runtime/atrium-api.js"]) assert.ok(order.indexOf("packages/schematic-authoring/multichannel.js") < order.indexOf(f), f + " loads after multichannel.js");
   assert.ok(order.indexOf("shared/pdf-fonts/pdf.js") < order.indexOf("packages/fab-outputs/print.js"));
+  assert.ok(L.files(["WaffleSupportPlace"]).includes("packages/pcb-editing/pcb-draw.js"), "support placement reads keep-outs through pcb-draw.js");
   // output-jobs.js is registered in index.html: it needs the writer and variants too.
   assert.ok(/WaffleOutputJobs"[^)]*"WaffleVariants","WafflePDF"/.test(html), "output jobs load variants and the PDF writer");
 }
