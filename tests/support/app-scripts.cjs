@@ -11,6 +11,7 @@ const {inventoryFrom} = require("./app-source-paths.cjs");
 const app = path.join(__dirname, "../../app");
 const read = f => String(fs.readFileSync(path.join(app, f), "utf8"));
 const LOADER = "lazy.js";
+const INLINE = "index.html"; // index.html's inline scripts, as one eager script (appScripts().source)
 
 // ---- A small JavaScript scanner -------------------------------------------------------------
 // Tokens outside comments: "id", "num", "str" (a quoted string or a template literal without
@@ -345,7 +346,14 @@ function appScripts() {
   });
   const registered = name => { try { L.files([name]); return true; } catch { return false; } };
   const files = [...inventoryFrom().values()].filter(f => /\.js$/.test(f) && !f.startsWith("vendor/")).sort();
-  const cache = new Map(), source = f => { if (!cache.has(f)) cache.set(f, read(f)); return cache.get(f); };
+  // index.html's inline scripts as one script (INLINE): everything else blanked, so line numbers hold.
+  let inline = html.replace(/[^\n]/g, " ");
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    if (/\bsrc=/.test(m[1])) continue;
+    const at = m.index + m[0].indexOf(">") + 1;
+    inline = inline.slice(0, at) + m[2] + inline.slice(at + m[2].length);
+  }
+  const cache = new Map([[INLINE, inline]]), source = f => { if (!cache.has(f)) cache.set(f, read(f)); return cache.get(f); };
   const memo = fn => { const m = new Map(); return f => { if (!m.has(f)) m.set(f, fn(f)); return m.get(f); }; };
   const providedBy = memo(f => provided(source(f))), definedBy = memo(f => defines(source(f)));
   model = {L, BUILT_IN, html, page, pageIndex, pageRegistered, registered, files, source, providedBy, definedBy, memo};
@@ -461,6 +469,52 @@ function readsOf(src, file, loads) {
 const reads = (src, file, loads) => readsOf(src, file, loads).list.map(({name, line, use, loaded}) => ({name, line, use, loaded}));
 
 
+// ---- What a module exports, and calls of members it does not --------------------------------------
+// The keys of the object a Waffle* global is assigned, where its definition reads plainly:
+// globalThis.WaffleX = {…}, = Object.freeze({…}), or = (() => {… return {…};})() (every top-level return
+// of that function), plus every WaffleX.key = … in any app script. null when any part does not read
+// plainly (a spread or computed key, a returned variable, Object.assign onto it), so the rule is silent.
+const INHERITED = new Set(Object.getOwnPropertyNames(Object.prototype));
+function objectKeys(tok, S, o) {
+  const {match, P, I} = S, keys = new Set(), e = match[o];
+  if (!(e > o)) return null;
+  for (let j = o + 1; j < e; j++) {
+    if (P(j, "...") || P(j, "[")) return null;
+    let k = P(j, "*") ? j + 1 : j;
+    if (I(k) && ["async", "get", "set"].includes(tok[k].v) && (I(k + 1) || tok[k + 1]?.t === "str" || P(k + 1, "*"))) k += P(k + 1, "*") ? 2 : 1;
+    if (!(I(k) || tok[k].t === "str" || tok[k].t === "num")) return null;
+    keys.add(tok[k].v);
+    while (j < e && !P(j, ",")) j = match[j] > j ? match[j] + 1 : j + 1;
+  }
+  return keys;
+}
+// The keys one script's definitions of name give it, or null.
+function definitionKeys({tok, S}, name) {
+  const {P, I, fns, owner} = S, keys = new Set();
+  let seen = 0;
+  for (let k = 2; k < tok.length; k++) {
+    if (!I(k, name) || !P(k - 1, ".") || !I(k - 2) || !P(k + 1, "=") || P(k - 3, ".") || P(k - 3, "?.")) continue;
+    seen++;
+    const e0 = k + 2, freeze = j => I(j, "Object") && P(j + 1, ".") && (I(j + 2, "freeze") || I(j + 2, "seal")) && P(j + 3, "(") && P(j + 4, "{");
+    let found = P(e0, "{") ? objectKeys(tok, S, e0) : freeze(e0) ? objectKeys(tok, S, e0 + 4) : null;
+    const x = P(e0, "(") ? fns.findIndex(f => f.s === e0 + 1) : -1;
+    if (x >= 0) {
+      found = new Set();
+      let returns = 0;
+      for (let j = fns[x].s; j <= fns[x].e && found; j++) {
+        if (!I(j, "return") || owner[j] !== x) continue;
+        returns++;
+        const got = P(j + 1, "{") ? objectKeys(tok, S, j + 1) : freeze(j + 1) ? objectKeys(tok, S, j + 5) : null;
+        if (got) for (const key of got) found.add(key); else found = null;
+      }
+      if (!returns) found = null;
+    }
+    if (!found) return null;
+    for (const key of found) keys.add(key);
+  }
+  return seen ? keys : null;
+}
+
 // What each script can count on: the eager page scripts' globals (EAGER), the modules whose closure
 // lists a lazy file (modulesOf), what loading module names provides (loads), and every defined global;
 // and each app file's reads, parsed once for both checks (readsIn).
@@ -522,7 +576,84 @@ function closure() {
   const loads = names => loading(names.filter(registered).join(","));
   const defined = new Set(files.flatMap(f => [...definedBy(f)]));
   const readsIn = memo(f => readsOf(source(f), f, loads));
-  closureModel = {eager, EAGER, modulesOf, loads, defined, readsIn, later};
+  // exportsOf(global): its keys, or null (definitionKeys). memberCalls(file): the calls of a member a
+  // module does not export: WaffleX.f(), through const A = G.WaffleX, and through a local function's
+  // first parameter when it is called with the global (set(WaffleX)) or given the module a need()
+  // resolves to (need("WaffleX").then(set), .then(P => …)).
+  const scripts = [...files, INLINE], assigned = new Map(), opaque = new Set(), definers = new Map();
+  for (const f of scripts) {
+    const src = source(f);
+    if (!/Waffle/.test(src)) continue;
+    for (const m of src.matchAll(/\b(Waffle[A-Z0-9][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*(?:=(?!=)|\?\?=|\|\|=)/g))
+      assigned.set(m[1], (assigned.get(m[1]) || new Set()).add(m[2]));
+    for (const m of src.matchAll(/\bObject\.(?:assign|defineProperty|defineProperties|setPrototypeOf)\(\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)?(Waffle[A-Z0-9][\w$]*)\s*,/g)) opaque.add(m[1]);
+    // The same through a local alias: const PDF = globalThis.WafflePDF; Object.assign(PDF, {…}).
+    for (const a of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)?(Waffle[A-Z0-9][\w$]*)\s*[;,\n]/g))
+      if (new RegExp("\\bObject\\.(?:assign|defineProperty|defineProperties|setPrototypeOf)\\(\\s*" + a[1].replace(/\$/g, "\\$") + "\\s*,").test(src)) opaque.add(a[2]);
+    for (const name of definedBy(f)) if (/^Waffle[A-Z0-9]/.test(name)) definers.set(name, [...definers.get(name) || [], f]);
+  }
+  const exportsOf = memo(name => {
+    if (opaque.has(name) || !definers.has(name)) return null;
+    const keys = new Set(assigned.get(name) || []);
+    for (const f of definers.get(name)) {
+      const got = definitionKeys(readsIn(f), name);
+      if (!got) return null;
+      for (const key of got) keys.add(key);
+    }
+    return keys;
+  });
+  const memberCalls = memo(f => {
+    const {tok, S, list} = readsIn(f), {P, I, match, fns} = S, out = new Map();
+    const called = k => P(k + 1, "(") || P(k + 1, "?.") && P(k + 2, "(");
+    const check = (name, k) => {
+      const keys = exportsOf(name), member = tok[k].v;
+      if (keys && !keys.has(member) && !INHERITED.has(member)) out.set(k, {name, member, line: tok[k].line});
+    };
+    const memberAt = j => (P(j + 1, ".") || P(j + 1, "?.")) && I(j + 2) && called(j + 2) ? j + 2 : -1;
+    const bindings = []; // [first token, last token, local name, global]
+    // The end of the block a declaration at k is in.
+    const blockEnd = k => { for (let j = k - 1; j >= 0; j--) { if (P(j, "}") && match[j] < j) j = match[j]; else if (P(j, "{") && match[j] > k) return match[j]; } return tok.length - 1; };
+    for (const r of list) {
+      const m = memberAt(r.k);
+      if (m > 0) check(r.name, m);
+      // const A = G.WaffleX (also after a comma in one declaration).
+      if (P(r.start - 1, "=") && I(r.start - 2) && (I(r.start - 3) && DECLARE.has(tok[r.start - 3].v) || P(r.start - 3, ",")) &&
+        (P(r.k + 1, ",") || P(r.k + 1, ";") || tok[r.k + 1]?.line > r.line)) bindings.push([r.k + 1, blockEnd(r.start), tok[r.start - 2].v, r.name]);
+    }
+    const firstParam = x => {
+      let j = fns[x].s;
+      if (I(j, "async")) j++;
+      if (I(j) && P(j + 1, "=>")) return tok[j].v;
+      while (j <= fns[x].e && !P(j, "(")) j++;
+      return I(j + 1) ? tok[j + 1].v : null;
+    };
+    const bind = (x, name) => { const p = x >= 0 && firstParam(x); if (p) bindings.push([fns[x].s, fns[x].e, p, name]); };
+    // The function a local name calls at k: the nearest one of that name defined before k, else the first.
+    const named = (v, k) => { let at = -1; fns.forEach((fn, x) => { if (fn.names.includes(v) && (at < 0 || fn.s < k && fn.s > fns[at].s)) at = x; }); return at; };
+    const readAt = new Map(list.map(r => [r.k, r]));
+    const bound = loaderBindings(tok, S, f);
+    for (let k = 0; k < tok.length; k++) {
+      // set(WaffleX): a local function called with the global.
+      if (I(k) && !P(k - 1, ".") && !P(k - 1, "?.") && P(k + 1, "(") && readAt.has(k + 2) && readAt.get(k + 2).start === k + 2 && (P(k + 3, ")") || P(k + 3, ",")))
+        bind(named(tok[k].v, k), readAt.get(k + 2).name);
+      // need("WaffleX").then(set) and .then(P => …).
+      if (I(k, "then") && P(k - 1, ".") && P(k + 1, "(") && P(k - 2, ")") && match[k - 2] > 0) {
+        const o = match[k - 2], callee = o - 1;
+        const loader = I(callee) && (tok[callee].v === "need" && P(callee - 1, ".") || bound.get(tok[callee].v) === "need");
+        const names = loader ? literalNames(tok, S, o) : [];
+        if (names.length !== 1) continue;
+        bind(I(k + 2) && !P(k + 3, "=>") ? named(tok[k + 2].v, k) : fns.findIndex(fn => fn.s === k + 2 || fn.s === k + 3 && I(k + 2, "async")), names[0]);
+      }
+    }
+    // A binding holds to the end of its block or function, or to the next declaration of that name.
+    for (const [from, to, local, name] of bindings)
+      for (let j = from; j <= to; j++) {
+        if (j > from + 2 && I(j, local) && (I(j - 1) && DECLARE.has(tok[j - 1].v) || P(j + 1, "=>") || P(j - 1, "(") && fns.some(fn => fn.s <= j && j < fn.e && fn.s >= j - 2))) break;
+        if (I(j, local) && !P(j - 1, ".") && !P(j - 1, "?.")) { const m = memberAt(j); if (m > 0) check(name, m); }
+      }
+    return [...out.values()];
+  });
+  closureModel = {eager: [...eager, INLINE], EAGER, modulesOf, loads, defined, readsIn, later, scripts, exportsOf, memberCalls};
   return closureModel;
 }
 
@@ -553,5 +684,7 @@ function offPage() {
   return offPageModel = out;
 }
 
-module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, appScripts, reads, readsOf, closure, offPage, GLOBAL};
+// The keys a script's own definitions of name give it, or null (for the self-tests).
+const exportKeys = (src, name) => { const tok = scan(src), got = definitionKeys({tok, S: structure(tok)}, name); return got && [...got]; };
+module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, INLINE, appScripts, reads, readsOf, exportKeys, closure, offPage, GLOBAL};
 

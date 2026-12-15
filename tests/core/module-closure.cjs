@@ -28,7 +28,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const {reads, closure, offPage, appScripts} = require("../support/app-scripts.cjs");
+const {reads, exportKeys, closure, offPage, appScripts} = require("../support/app-scripts.cjs");
 const {settle, lower} = require("../support/ratchet.cjs");
 
 // ---- Self-test -------------------------------------------------------------------------------
@@ -62,6 +62,17 @@ const {settle, lower} = require("../support/ratchet.cjs");
   ];
   for (const [src, want] of cases) assert.deepEqual(got(src), want, src);
   assert.deepEqual(reads('(function (root) { root.WaffleA.f(); root.WaffleB = 1; })(globalThis);', "x.js", loads).map(r => r.name), ["WaffleA"]);
+  // A module's exports, read only where its definition reads plainly; otherwise null, and no call is flagged.
+  const exportCases = [
+    ['globalThis.WaffleA = {f, g: 1, async h() {}, "k": 2, get v() { return 1; }};', ["f", "g", "h", "k", "v"]],
+    ['globalThis.WaffleA = Object.freeze({f: x => ({y: x}), g});', ["f", "g"]],
+    ['globalThis.WaffleA = (() => { function f() { return {no: 1}; } if (x) return {f}; return Object.freeze({f, g}); })();', ["f", "g"]],
+    ['globalThis.WaffleA = {...base, f};', null],
+    ['globalThis.WaffleA = {[k]: 1};', null],
+    ['globalThis.WaffleA = (() => { const api = {f}; return api; })();', null],
+    ['globalThis.WaffleA = make();', null],
+  ];
+  for (const [src, want] of exportCases) assert.deepEqual(exportKeys(src, "WaffleA"), want, src);
 }
 
 // ---- The app ---------------------------------------------------------------------------------
@@ -84,11 +95,13 @@ const ELSEWHERE = {
   "packages/collab-ui/collab-pair.js": "collab-presence.js registers the live-session renderers in a loop",
 };
 
-const {eager, EAGER, modulesOf, defined, readsIn} = closure(), off = offPage();
+const {eager, EAGER, modulesOf, defined, readsIn, scripts, exportsOf, memberCalls} = closure(), off = offPage();
 let parsed = 0;
-const found = new Map(); // "file|Global" -> the lines of its dereferences outside the closure
+// "file|Global" -> the lines of its dereferences outside the closure; "file|Global.member" -> the lines
+// of its calls of a member that module does not export (exportsOf in tests/support/app-scripts.cjs).
+const found = new Map();
 const noContext = [];
-for (const f of files) {
+for (const f of scripts) {
   const isEager = eager.includes(f), mods = modulesOf.get(f) || [];
   if (!isEager && !mods.length) { noContext.push(f); continue; }
   if (!/\bWaffle[A-Z0-9]|\bCFB\b/.test(source(f))) continue;
@@ -101,6 +114,7 @@ for (const f of files) {
     const key = f + "|" + r.name;
     found.set(key, [...found.get(key) || [], r.line]);
   }
+  for (const c of memberCalls(f)) { const key = f + "|" + c.name + "." + c.member; found.set(key, [...found.get(key) || [], c.line]); }
 }
 
 // ---- The ratchet -----------------------------------------------------------------------------
@@ -108,8 +122,17 @@ for (const f of files) {
 const smallest = list => [...list].sort((a, b) => L.files([a]).length - L.files([b]).length)[0];
 const moduleOf = name => registered(name) ? name : smallest(L.modules().filter(m => L.files([m]).some(f => definedBy(f).has(name))));
 const {over, fallen} = settle(BASELINE, new Map([...found].map(([key, lines]) => [key, lines.length])), update);
+// The globals whose exports include member.
+const exporters = member => [...defined].filter(name => /^Waffle/.test(name) && exportsOf(name)?.has(member));
 const problems = over.map(({key, n, known}) => {
-  const [f, name] = key.split("|"), mods = modulesOf.get(f) || [], owner = moduleOf(name), lines = found.get(key);
+  const [f, name] = key.split("|"), lines = found.get(key);
+  if (name.includes(".")) {
+    const [global, member] = name.split("."), others = exporters(member);
+    return "app/" + f + ":" + lines.join(", :") + " calls " + name + ", which " + global + " does not export" + (known ? " (" + n + ", baseline " + known + ")" : "") +
+      ": the call throws, or always takes its fallback path. " +
+      (!others.length ? "No module exports " + member + "." : others.length <= 3 ? others.join(" and ") + " export" + (others.length > 1 ? "" : "s") + " " + member + "." : "");
+  }
+  const mods = modulesOf.get(f) || [], owner = moduleOf(name);
   const where = eager.includes(f) ? "an eager script, so it can count only on the other eager scripts"
     : "loaded by " + mods.join(", ") + ", whose closure in app/lazy.js does not load it";
   const fix = !defined.has(name) ? "No app script defines " + name + ": fix the name, or list it in HOST if a native host injects it."
@@ -143,7 +166,7 @@ const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => e.is
   ? e.name === "fixtures" || e.name === "node_modules" ? [] : walk(path.join(dir, e.name))
   : /\.c?js$/.test(e.name) ? [path.join(dir, e.name)] : []);
 const violations = new Map(); // app file -> globals it dereferences outside its closure
-for (const key of found.keys()) { const [f, name] = key.split("|"); violations.set(f, [...violations.get(f) || [], name]); }
+for (const key of found.keys()) { const [f, name] = key.split("|"); if (!name.includes(".")) violations.set(f, [...violations.get(f) || [], name]); }
 for (const suite of walk(tests)) {
   const text = String(fs.readFileSync(suite, "utf8"));
   if (!/\bapp\b|appFile/.test(text)) continue;
