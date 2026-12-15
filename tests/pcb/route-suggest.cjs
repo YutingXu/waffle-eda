@@ -428,6 +428,28 @@ test("length targets: a short connection is tuned into the band; over the band i
   assert.equal(over.ok, false); assert.match(over.reason, /over the length target/);
 });
 
+// A track-only keep-out on a routing layer lets through vias cross it (Waffle.keepoutBlocks); the DRC
+// (WafflePCBDraw.keepoutViolations) finds none of the suggested copper in a keep-out.
+test("a track-only keep-out on an inner layer lets through vias cross it", () => {
+  for (const f of ["spatial", "pcb-appearance", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const suggest = (ko, layers) => {
+    // SMD ends and a Top wall across the whole board: every route changes layer twice.
+    const {d, defs} = board({layer: "Top", items: [{id: "wall", kind: "track", layer: "Top", width: 0.3, net: "GND", points: [[20, -1], [20, 31]]},
+      {id: "ko", kind: "graphic", width: 0, closed: true, fill: true, ...ko}]});
+    if (layers) d.stackup = {version: 1, layers: globalThis.WaffleStackup.preset("4").layers, drillPairs: []};
+    const r = E.suggest(d, defs, {net: "SIG", from: [5, 15], to: [35, 15], fromLayer: "Top", ...(layers ? {layers} : {})});
+    assert.ok(r.ok, r.reason);
+    for (const a of r.alternatives) {
+      const plan = E.toPlan(a, {net: "SIG"}), ids = new Set(plan.add.map(i => i.id));
+      assert.deepEqual(WafflePCBDraw.keepoutViolations({...d, items: [...d.items, ...plan.add]}, defs, {limit: Infinity}).filter(v => ids.has(v.id)), [], a.kind);
+    }
+    return r.alternatives;
+  };
+  const inner = suggest({layer: "Inner 1", keepout: true, points: rect(0, 0, 40, 30), keepoutRestrictions: A.keepoutBits.track}, ["Top", "Inner 1", "Bottom"]);
+  assert.ok(inner[0].vias.length >= 2, "through vias cross an Inner 1 track-only keep-out");
+});
+
 test("differential pairs: a coupled single-layer ghost with both tracks legal", () => {
   const d = A.sheet("pcb", "Pair"); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
   const pad = (id, x, y, net) => ({id, kind: "pad", x, y, w: 0.5, h: 0.5, shape: "rect", layer: "Top", net});

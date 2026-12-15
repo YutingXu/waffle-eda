@@ -506,4 +506,23 @@ require("../../app/shell/canvas-host/canvas-board-batches.js");
     globalThis.Path2D = previousPath;
   }
 }
+// Far coordinates: a cell index past 2^53 (or an infinite or NaN bound) cannot be walked one cell at a
+// time. Insert and query return, and a query finds what a scan of every finite box finds, in order.
+{
+  const far = [9e15, 1e16, -1e16, 3e16, 1e17, -1e300, 1e300, 0, 2.5];
+  const items = [...far.map((x, i) => ({id: "p" + i, box: [x, i, x, i]})), {id: "wide", box: [-1e300, -1, 1e300, 1]},
+    {id: "inf", box: [Infinity, 0, Infinity, 0]}, {id: "nan", box: [NaN, 0, NaN, 0]}];
+  const queries = [...far.map((x, i) => [x - .05, i - .05, x + .05, i + .05]), [-Infinity, -Infinity, Infinity, Infinity],
+    [-Infinity, 0, -Infinity, 1], [Infinity, 0, Infinity, 9], [NaN, 0, NaN, 1], [0, NaN, 1, NaN], [-1e17, 0, 1e17, 9]];
+  for (const pitch of [1, 4]) {
+    const index = WaffleSpatial.create(items, item => item.box, pitch);
+    const late = WaffleSpatial.create([], item => item.box, pitch);
+    items.forEach((item, i) => late.insert(item, i));
+    for (const q of queries) {
+      const expected = items.filter(item => item.box.every(Number.isFinite) && WaffleSpatial.overlaps(item.box, q)).map(item => item.id);
+      assert.deepEqual(index.query(q).map(item => item.id), expected, "pitch " + pitch + " query " + q);
+      assert.deepEqual(late.query(q).map(item => item.id), expected, "inserted, pitch " + pitch + " query " + q);
+    }
+  }
+}
 console.log("PASS whole-board spatial indexing, physical airwire overlays and PCB layer order");

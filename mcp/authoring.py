@@ -23,15 +23,14 @@ import re
 
 from board_runner import MODULES, APP, HERE
 
-for _name, _spec in {
+MODULES.update({
     "starter-library": (APP / "packages/library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
     "netlist-text": (APP / "packages/eco-netlist/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
     "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
     "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
-    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity"), True),
+    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity", "component-match"), True),
     "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
-}.items():
-    MODULES.setdefault(_name, _spec)
+})
 
 NEW_TOOLS = ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
 NETLIST_FILE = re.compile(r"\.(net|csv|txt|frp)$", re.I)

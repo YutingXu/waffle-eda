@@ -437,17 +437,20 @@ globalThis.WaffleFootprintWizard = (() => {
   // 0.05), land = hole + 2 × annular ring. The ring never drops below RING_MIN (0.20 mm: JLCPCB's
   // 2-layer PTH minimum is 0.18 mm, packages/fab-outputs/presets/jlcpcb.json "pthRing"). The land is kept 0.25 mm
   // from its neighbour; at fine pitch (1.27 mm headers) the hole allowance drops to 0.10 mm first,
-  // then the copper gap may drop to 0.15 mm, so the ring stays fabricable.
+  // then the copper gap may drop to 0.15 mm, so the ring stays fabricable. o.gap(land) is the edge gap
+  // to the nearest land when the pins are not in one row (thtPins); otherwise it is pitch − land.
   const RING_MIN = .2;
   function thtLand(lead, pitch, g, o = {}) {
     let hole = up(lead + g.hole, .05), note = "";
-    const room = pitch > 0 ? pitch : 99, gapLand = r6(Math.floor((room - .25) / .05 + 1e-9) * .05);
+    const room = pitch > 0 ? pitch : 99, gap = o.gap || (land => room - land);
     if (o.minHole) hole = Math.max(hole, o.minHole);
-    if (hole + 2 * RING_MIN > room - .15 + 1e-9) {
+    if (gap(hole + 2 * RING_MIN) < .15 - 1e-9) {
       const tight = Math.max(o.minHole || 0, up(lead + .1, .05));
       if (tight < hole) { note = "Hole allowance reduced to 0.10 mm over the lead at " + room + " mm pitch, to keep a " + RING_MIN.toFixed(2) + " mm annular ring."; hole = tight; }
     }
-    const land = Math.max(up(hole + 2 * RING_MIN, .05), Math.min(up(hole + 2 * g.annular, .05), gapLand));
+    const least = up(hole + 2 * RING_MIN, .05);
+    let land = Math.max(least, up(hole + 2 * g.annular, .05));
+    while (land > least + 1e-9 && gap(land) < .25 - 1e-9) land = r6(land - .05);
     return {hole: r6(hole), land: r6(land), note};
   }
 

@@ -934,9 +934,9 @@ globalThis.WaffleAPI = (() => {
     // AI placement, routing and plane proposals (autoplace.js): dryRun reports, else review.
     function aiPlan(kind, o = {}, mode) {
       const M = globalThis.WaffleAutoplace || globalThis.WaffleLazy?.need?.("WaffleAutoplace") || Promise.reject(Error("AI planning is unavailable in this build."));
-      return then(M, () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
+      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind), () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
         if (o.dryRun) { const copy = JSON.parse(JSON.stringify(project())); return toPlain(P.feature(kind, copy, id, defs(), o)); }
-        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); });
+        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); }));
     }
     function runFeature(action, o, mode) {
       const request = {mode, live: project(), target: options.target?.(), epoch: options.editEpoch?.()};
