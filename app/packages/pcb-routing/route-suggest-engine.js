@@ -82,7 +82,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       for (let i = 0; i < N; i++) { if (tmp[i] === 1) blocked[l * N + i] = 1; else if (tmp[i] === 2) near[l * N + i] = 1; }
       if (viaFree) {
         const vt = new Uint8Array(N);
-        C.stampCells(W, ctxs[l], li, "track", grid, via.diameter / 2 - widths[l] / 2, vt, 1);
+        C.stampCells(W, ctxs[l], li, "via", grid, via.diameter / 2 - widths[l] / 2, vt, 1);
         for (let i = 0; i < N; i++) if (vt[i] === 1) viaFree[l * N + i] = 0;
       }
     }

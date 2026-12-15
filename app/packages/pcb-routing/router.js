@@ -3326,6 +3326,7 @@ globalThis.WaffleRouter = (() => {
   // Sets mask cells of grid {x0, y0, x1, y1, pitch, nx, ny} to `value` where ctx's copper centre (half width plus
   // `extra`) on layer li would break a clearance, inflated by the cell half diagonal so a free cell is free all over.
   // With nearCells, cells up to that many cells further that are still 0 become 2 (spacing for the suggestion costs).
+  // target: what the mask is for ("track" or "via"); keep-outs that allow it are left out (model keepoutBlocks).
   function stampCells(W, ctx, li, target, grid, extra, mask, value, nearCells = 0) {
     const {x0, y0, x1, y1, pitch, nx, ny} = grid, slack = pitch * Math.SQRT1_2;
     const m = candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + ctx.reach + extra + pitch, li, li, target);
