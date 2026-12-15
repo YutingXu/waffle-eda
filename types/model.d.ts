@@ -612,6 +612,8 @@ interface SheetConnectivity {
   byPin: Map<string, string>;
   /** wire id -> net name. */
   byWire: Map<string, string>;
+  /** wire id -> its connected group, one key per group: two nets may share a (generated) name. */
+  wireGroup: Map<string, string>;
   nets: SheetNet[];
   /** Generated names recognised from this sheet's pin connectivity. */
   autoNames: Set<string>;

@@ -377,7 +377,7 @@ function rAt(p, x, y, angle = 0) {
     WE.finish(s.sch, s.defs, s.sch.items.slice(0, 2));
     const [bar, stem, H, V] = s.sch.items, dot = s.sch.items.find(i => i.kind === "junction");
     assert.equal(dot?.auto, true);
-    return {...s, bar, stem, H, V, dot, joined: () => { const n = A.connectivity(s.sch, s.defs).byWire; return n.get(H.id) === n.get(V.id); }};
+    return {...s, bar, stem, H, V, dot, joined: () => { const n = A.connectivity(s.sch, s.defs).wireGroup; return n.get(H.id) === n.get(V.id); }};
   };
   // The editor's move: snapshot, translate (with what is attached), finish.
   const move = (s, objects, dx, dy) => {
@@ -425,6 +425,80 @@ function rAt(p, x, y, angle = 0) {
     assert.ok(s.joined());
     move(s, [s.dot], 8 * g, 0);
     assert.deepEqual([dotsAt(s, [10 * g, 0]).length, s.joined()], [0, true], "an automatic dot moved onto a crossing of one net is removed");
+  }
+  // Whether a dot joins is judged by connectivity groups, not net names: two unannotated parts give both
+  // nets the generated name "Net-R?-1".
+  {
+    const s = sheet(), r1 = rAt(s.p, 40 * g, 40 * g), r2 = rAt(s.p, 60 * g, 40 * g);
+    r1.ref = r2.ref = "R?";
+    const [p1] = A.pins(r1, R_DEF, "schematic").map(q => q.at), [p2] = A.pins(r2, R_DEF, "schematic").map(q => q.at);
+    s.H.points = [[8 * g, 0], [12 * g, 0], [12 * g, 30 * g], p1];
+    s.V.points = [[10 * g, -2 * g], [10 * g, 2 * g], [70 * g, 2 * g], [70 * g, 30 * g], p2];
+    s.sch.items.push(r1, r2);
+    const n = A.connectivity(s.sch, s.defs).byWire;
+    assert.deepEqual([n.get(s.H.id), n.get(s.V.id), s.joined()], ["Net-R?-1", "Net-R?-1", false]);
+    move(s, [s.dot], 8 * g, 0);
+    assert.deepEqual([dotsAt(s, [10 * g, 0]).map(j => j.auto), s.joined()], [[undefined], true], "a dot moved onto a crossing of two nets of one generated name joins them");
+  }
+  // Each moved dot is judged against the sheet without the other moved dots and without automatic dots, which
+  // the same finish may remove: of dots joining the same wires the first is kept, and one is always kept.
+  {
+    const A_ = wire([0, 0], [20 * g, 0]), U = wire([2 * g, -5 * g], [2 * g, 5 * g], [6 * g, 5 * g], [6 * g, -5 * g]);
+    const bar = wire([20 * g, 10 * g], [30 * g, 10 * g]), t1 = wire([22 * g, 10 * g], [22 * g, 13 * g]), t2 = wire([26 * g, 10 * g], [26 * g, 13 * g]);
+    const s = makeSheet("TwoCrossings", [A_, U, bar, t1, t2]), auto = () => s.sch.items.filter(i => i.kind === "junction");
+    WE.finish(s.sch, s.defs, [t1, t2]);
+    assert.equal(auto().length, 2);
+    move(s, auto(), -20 * g, -10 * g);
+    const n = A.connectivity(s.sch, s.defs).wireGroup;
+    assert.deepEqual([auto().map(j => [A.same([j.x, j.y], [2 * g, 0]), j.auto]), n.get(A_.id) === n.get(U.id)], [[[true, undefined]], true], "two dots onto two crossings of one pair: the first joins them");
+  }
+  {
+    const A_ = wire([0, 0], [20 * g, 0]), W = wire([10 * g, 0], [10 * g, 6 * g], [16 * g, 6 * g], [16 * g, g]), T = wire([18 * g, 3 * g], [16 * g, 3 * g]);
+    const s = makeSheet("PrunedLater", [A_, W, T]);
+    WE.finish(s.sch, s.defs, [A_, W, T]);
+    const j = dotsAt({sch: s.sch}, [16 * g, 3 * g])[0];
+    move(s, [W, j], 0, -3 * g);
+    const n = A.connectivity(s.sch, s.defs).wireGroup;
+    assert.deepEqual([s.sch.items.filter(i => i.kind === "junction" && !i.auto).map(i => A.same([i.x, i.y], [16 * g, 0])), n.get(A_.id) === n.get(W.id)], [[true], true],
+      "a moved dot is not judged against an automatic dot the same finish prunes");
+  }
+  // A junction bound to a record of an Altium source keeps its mark and stays, moved anywhere, as pruning leaves it.
+  {
+    const s = sheet(), bound = {id: A.id(), kind: "junction", x: 30 * g, y: 30 * g, schSource: {record: 9, role: "junction"}};
+    s.sch.items.push(bound);
+    move(s, [bound], -28 * g, -30 * g);
+    move(s, [bound], 0, 20 * g);
+    assert.deepEqual([s.sch.items.includes(bound), bound.auto], [true, undefined], "a source-bound junction moved onto a T and away stays manual");
+  }
+  // A wire inside an enabled compile mask is not in any net: a dot on its crossing with another wire joins nothing.
+  {
+    const s = sheet(), M = wire([10 * g, -g], [10 * g, g]);
+    s.V.points = [[30 * g, 0], [30 * g, 2 * g]];
+    s.sch.items.push(M, WaffleSchObjects.make("compilemask", [9 * g, -1.5 * g], {w: 2 * g, h: 3 * g}));
+    assert.ok(WaffleSchObjects.maskedIds(s.sch, s.defs).has(M.id) && !WaffleSchObjects.maskedIds(s.sch, s.defs).has(s.H.id));
+    move(s, [s.dot], 8 * g, 0);
+    assert.deepEqual(dotsAt(s, [10 * g, 0]), [], "a dot moved onto a crossing with a masked wire is removed");
+  }
+  // 400 automatic dots moved at once onto the 400 bare crossings of a 20 x 20 grid: one connectivity run, and
+  // the first dot joining each pair of groups is kept, 39 in all, joining the whole grid.
+  {
+    const K = 20, lines = [], tees = [];
+    for (let k = 0; k < K; k++) lines.push(wire([0, k * 2 * g], [2 * K * g, k * 2 * g]), wire([(k * 2 + 1) * g, -g], [(k * 2 + 1) * g, 2 * K * g]));
+    for (let r = 0; r < K; r++) {
+      tees.push(wire([100 * g, (100 + r * 2) * g], [(100 + 2 * K) * g, (100 + r * 2) * g]));
+      for (let c = 0; c < K; c++) tees.push(wire([(100 + c * 2 + 1) * g, (100 + r * 2) * g], [(100 + c * 2 + 1) * g, (101 + r * 2) * g]));
+    }
+    const s = makeSheet("Grid", [...lines, ...tees]);
+    WE.finish(s.sch, s.defs, tees);
+    const dots = s.sch.items.filter(i => i.kind === "junction"), run = A.connectivity;
+    assert.equal(dots.length, K * K);
+    const t = ES.translation(s.sch, s.defs, dots), before = WE.wireSnapshot(s.sch, s.defs, t.affected);
+    t.apply(-100 * g, -100 * g); t.finish();
+    let runs = 0;
+    A.connectivity = (...args) => (runs++, run(...args));
+    try { WE.finish(s.sch, s.defs, t.affected, {beforePolys: before}); } finally { A.connectivity = run; }
+    const n = A.connectivity(s.sch, s.defs).wireGroup;
+    assert.deepEqual([runs, s.sch.items.filter(i => i.kind === "junction").length, new Set(lines.map(w => n.get(w.id))).size], [1, 2 * K - 1, 1]);
   }
   // In collaboration a peer's concurrent edit may prune the automatic dot; the merge lets that delete win over
   // an edit, so the user's manual junction has its own id and survives it, in either order.
