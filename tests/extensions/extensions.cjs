@@ -25,9 +25,9 @@ const {realmWorker,realms,__enc,__dec}=require("./extension-realm.js");
 // ----------------------------------------------- an editor-like host and a consent stub
 let project=WaffleParts.example(),current=project.documents.find(d=>d.kind==="pcb").id,selection=new Set(),revision=0;
 const history=[],messages=[],exported=[],actions=[],prompts=[];
-let savedTarget;
+let folderSession; // the saved project's folder session (folder-project.js), the write target while it is open
 const host={
-  savedTarget:()=>savedTarget,project:()=>project,documentId:()=>current,revision:()=>revision,selection:()=>selection,
+  folderProject:()=>folderSession,project:()=>project,documentId:()=>current,revision:()=>revision,selection:()=>selection,
   select(ids){selection=new Set(ids);X.notify("selectionChanged");},
   edit(fn){const before=JSON.stringify(project);try{fn();}catch(e){project=JSON.parse(before);throw e;}history.push(before);revision++;X.notify("documentChanged");},
   amend(fn){const before=JSON.stringify(project);try{fn();}catch(e){project=JSON.parse(before);throw e;}revision++;X.notify("documentChanged");},
@@ -307,17 +307,18 @@ const done=(async()=>{
   }
   undo();assert.equal(board().items.filter(i=>i.stitching).length,0);
 
-  // A direct-write grant to one saved document does not follow this actor to another file.
-  savedTarget = "/fixtures/first/Board.waffle";
+  // A direct-write grant to one saved project does not follow this actor to another one open with the same contents.
+  const session=()=>({manifestPath:"Board.waffle",completeFor:()=>true}),first=session(),second=session();
+  folderSession=first;
   await X.grant("test.writer","write:edits",true);
   prompts.length=0;await X.execute("w.edit",.81);assert.deepEqual(prompts,[]);
-  savedTarget = "/fixtures/second/Board.waffle";answers.write="once";
+  folderSession=second;answers.write="once";
   await X.execute("w.edit",.82);assert.deepEqual(prompts,["write:test.writer"]);
-  savedTarget = "/fixtures/first/Board.waffle";prompts.length=0;
+  folderSession=first;prompts.length=0;
   await X.execute("w.edit",.83);assert.deepEqual(prompts,[]);
   await X.grant("test.writer","write:edits",false);
   await assert.rejects(X.execute("w.edit",.84),/permission/);
-  savedTarget=undefined;
+  folderSession=undefined;
   // ------------------------------------------------------ panels and events
   await X.install(sample("net-length-report"));
   await X.execute("netLengths.show");

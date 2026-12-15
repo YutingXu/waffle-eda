@@ -313,7 +313,7 @@ globalThis.__uiProbes = {async run(only, input) {
     report.fabricationEdits = outputEdits.length;
     check(trace.timed("test-source-equality", () => sameDesign(authored(beforeChecks), authored(h.project()))),
       "The session restored every source item, stored contour and library field");
-    check(!WaffleHost.projectPath, "No source or output write destination was bound"); report.completed = true;
+    check(!h.folderProject(), "No source or output write destination was bound"); report.completed = true;
   } catch (error) {
     report.failure = {action, reason: input.private && !error?.tourAssertion ? "Unexpected editor failure (private details withheld)" : String(error?.message || error)};
     if (!input.private) report.failure.status = status();

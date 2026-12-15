@@ -359,7 +359,12 @@ globalThis.WaffleConnectionPreview = (() => {
     });
     h.on("panes", () => { close(); prepare(); });
     h.on("folder-owner", () => { close(); cancelPreparation(); prepared = null; updateLists(); prepare(); });
-    h.on("replace", () => { close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = focusEntry = occurrence = pendingProbe = null; T.reset(); });
+    // The same project shown again (a workspace window's refresh after each edit) keeps the sheet entry chosen in the
+    // Inspector and the active sheet instance, which are ids; the Inspector builds its connections again.
+    h.on("replace", detail => {
+      close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = pendingProbe = null; T.reset();
+      if (!detail?.sameProject) focusEntry = occurrence = null;
+    });
     h.on("change", () => { close(); cancelPreparation(); if (!current()) { updateLists(); prepare(!!pinned?.root.isConnected); } });
     h.on("move-end", () => { if (!current()) prepare(!!pinned?.root.isConnected); });
     h.on("frame", () => {

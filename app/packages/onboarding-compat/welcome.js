@@ -512,7 +512,7 @@ globalThis.WaffleWelcome = (() => {
   }
   function bodyAI(b) {
     const win = isWin(), cmd = win ? "python" : "python3";
-    const server = mcpPath(), project = G.WaffleHost?.projectPath || (win ? "C:\\path\\to\\Design.waffle" : "/absolute/path/to/Design.waffle");
+    const server = mcpPath(), project = win ? "C:\\path\\to\\Design.waffle" : "/absolute/path/to/Design.waffle";
     const q = win
       ? a => (/^[\w:./\\-]+$/.test(a) ? a : '"' + String(a).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"')
       : a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");

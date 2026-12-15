@@ -335,6 +335,11 @@ async function main() {
     await pending;
     await assert.rejects(stale, /project changed/);
     assert.ok(!(await a.list()).some(m => m.reason === "before-restore" && m.revision === h.rev), "a stale checkpoint is not left behind");
+    // Saved to a folder meanwhile (its folder session is the project's saved owner): the checkpoint is not of this project.
+    const moved = cp("before-restore");
+    h.folderProject = () => ({flushDrafts: () => Promise.resolve(null)});
+    await assert.rejects(moved, /project changed/);
+    delete h.folderProject;
     // A joined session's copy shares document IDs with the original but has its own slot.
     a.detach(h.p);
     assert.ok(!HP.ownSnapshot(version, a), "a private copy with identical document IDs has distinct provenance");
