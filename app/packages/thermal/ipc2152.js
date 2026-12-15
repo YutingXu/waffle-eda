@@ -210,12 +210,15 @@ globalThis.WaffleIPC2152 = (() => {
   // ---------------------------------------------------------------- PDN currents
   // Per-object currents from the PDN Analyzer setups saved with the board (doc.pdn): tracks
   // (max |I| over their pieces; wide tracks on the grid: J·w·t sampled along the centreline) and
-  // vias (barrel current). Cached per board. With the undo journal's committed versions of the
-  // board and of all it reads (other documents, project, library), the key is those versions with
-  // the items array and defs, and a hit builds nothing. Without them (an edit pending, a drag, a
-  // board outside the journal's project), the key is the solver jobs themselves (WafflePDN.job:
-  // every input of the solve and of the per-object mapping below), hashed by two independent 32-bit
-  // hashes into a 64-bit key. Either way no board edit can leave a stale entry.
+  // vias (barrel current). Cached per board. With a journal's versions of the board and of all it
+  // reads (other documents, project, library), the key is those versions with the items array and
+  // defs, and a hit builds nothing. The journal is the caller's (opts.journal: the one the DRC engine
+  // reads, the undo store on the main thread or the board mirror's in the DRC worker), else the undo
+  // store. The versions are coarse: any recorded change, even to a record no solve reads, forces a
+  // solve. Without them (an edit pending, a drag, a board outside the journal's project), the key is
+  // the solver jobs themselves (WafflePDN.job: every input of the solve and of the per-object mapping
+  // below), hashed by two independent 32-bit hashes into a 64-bit key. Either way no board edit can
+  // leave a stale entry.
   const pdnCache = new WeakMap();
   function fingerprint(jobs) {
     const s = JSON.stringify(jobs, (k, v) => ArrayBuffer.isView(v) ? Array.from(v) : v);
@@ -223,17 +226,17 @@ globalThis.WaffleIPC2152 = (() => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) ^ c; }
     return (a >>> 0) + ":" + (b >>> 0) + ":" + s.length;
   }
-  function journalStamp(doc) {
+  function journalStamp(doc, journal) {
     const host = globalThis.WaffleNavHost;
     if (host?.doc?.() === doc && host.drag?.()?.before) return null;
-    const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, undefined, true);
+    const v = (journal ?? globalThis.WaffleUndoStore)?.documentVersions?.(doc, undefined, true);
     return v ? Object.values(v).join("/") : null;
   }
   function pdnCurrents(doc, defs, opts = {}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], ran: false};
     if (!P) { out.notes.push("PDN currents need the PDN Analyzer module (pdn.js)."); return out; }
-    const stamp = journalStamp(doc), hit = !opts.fresh && pdnCache.get(doc);
+    const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     const jobs = setup.map(n => { const j = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } }; return [j("supply"), n.returnNet ? j("return") : null]; });
@@ -292,7 +295,7 @@ globalThis.WaffleIPC2152 = (() => {
   // Every conductor of the nets in scope against the allowable rise. ruleFor(o) returns the
   // parameters for an object ({maxRise, current, method, source, checkVias, checkPads, plating,
   // rule?}) or null. Returns rows (all checked objects) and the failing ones.
-  function evaluate(doc, defs, {ruleFor, set, notes = []}) {
+  function evaluate(doc, defs, {ruleFor, set, notes = [], journal}) {
     const {layers, board} = layersOf(doc, defs), rows = [];
     // A board has few distinct conductor inputs (width, layer, rule), so each is solved once.
     const solved = new Map(), solve = o => {
@@ -302,7 +305,7 @@ globalThis.WaffleIPC2152 = (() => {
       return r;
     };
     let pdn = null;
-    const pdnFor = () => pdn || (pdn = pdnCurrents(doc, defs));
+    const pdnFor = () => pdn || (pdn = pdnCurrents(doc, defs, {journal}));
     const spanOf = key => { const i = key === "Top" ? 0 : key === "Bottom" ? 127 : +String(key).slice(6); return [i, i]; };
     const currentFor = (r, net, kind, id) => {
       const req = r.source === "pdn" ? 0 : requiredCurrent(set, r, net);
@@ -380,7 +383,7 @@ globalThis.WaffleIPC2152 = (() => {
     const byRule = new Map(rules.map(r => [r, params(r)]));
     const notes = [], cap = capture, only = cap?.only, src = cap?.opts?.source;
     const ruleFor = o => { if (only && !only.has(o.net)) return null; const r = ctx.first("currentCapacity", o); if (!r) return null; const p = byRule.get(r) || params(r); return src ? {...p, source: src} : p; };
-    const {rows, failing, pdnRan} = evaluate(doc, defs, {ruleFor, set: ctx.set, notes});
+    const {rows, failing, pdnRan} = evaluate(doc, defs, {ruleFor, set: ctx.set, notes, journal: ctx.journal});
     if (cap) { cap.rows.push(...rows); cap.failing.push(...failing); cap.pdnRan ||= pdnRan; cap.notes = notes; }
     const byName = new Map(rules.map(r => [r.name, r]));
     for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at,

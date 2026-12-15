@@ -214,7 +214,25 @@ const rules = (props, extra = {}) => {
   item(d, "g1").width = 1; U.touch(p);
   assert.equal(U.documentVersions(d, undefined, true), null, "the journal has not synced the edit yet");
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "an edit before the journal syncs misses the job key");
+  // In the DRC worker the undo store has no root. The DRC engine's own journal (WaffleDRCOnline.snapshots;
+  // the board mirror's in the worker) reaches the cache through WaffleRules.drc, so a pass over an
+  // unchanged board builds no job, and a recorded edit misses.
   U.reset();
+  for (const m of ["nav-common", "spatial", "connectivity", "drc", "checks", "drc-online", "kernel/transactions/edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const J = WaffleDRCOnline.snapshots(), set = rules({source: "pdn", current: 0});
+  const drc = () => counted(() => R.drc(d, defs2, set, {types: ["currentCapacity"], journal: J}).violations.map(v => v.id + " " + v.current.actual));
+  J.record(d, null, null, "k");
+  const before = drc(), passCost = built;
+  assert.deepEqual([drc(), built], [before, 0], "a pass over an unchanged board builds no job");
+  assert.ok(passCost > 0, "the first pass solves");
+  item(d, "g2").layer = "Bottom"; item(d, "t3").layer = "Bottom"; J.record(d, null, null, "k");
+  const after = drc();
+  assert.ok(built > 0, "a recorded edit misses");
+  assert.deepEqual(after, R.drc(d, defs2, set, {types: ["currentCapacity"]}).violations.map(v => v.id + " " + v.current.actual), "and gives the fresh findings");
+  // The online engine passes the journal it reads: a second engine's whole-board pass over the same board hits.
+  const engine = () => WaffleDRCOnline.create({budget: 30}).update(d, defs2, set, {journal: J}).violations.filter(v => v.type === "currentCapacity").map(v => v.id);
+  const online = counted(engine), onlineCost = built;
+  assert.deepEqual([counted(engine), built], [online, 0], "the online engine's pass builds no job on a hit (first pass built " + onlineCost + ")");
   log("PDN cache: " + edits.length + " edits each miss the cache; t1 " + split.tracks.get("t1").current.toFixed(3) + " A → 3 A after the detour leaves Top; a journal hit builds 0 jobs (a miss " + missCost[0] + ")");
 }
 // ---- 8. one conductor solve per distinct input: rows are bit-identical to a direct solve
