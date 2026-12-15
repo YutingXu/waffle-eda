@@ -7,11 +7,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.prepare": "Preparing the new project folder…",
     "import_save.folder.changed_before_save": "The design changed during preparation. Save again to include those edits.",
     "import_save.folder.saved_snapshot": "Saved a project snapshot. Newer changes remain open.",
-    "import_save.folder.saved": "Saved Waffle project {name}"
+    "import_save.folder.saved": "Saved Waffle project {name}",
+    "import_save.folder.reading": "Reading every document and definition…"
   });
   // Workflows that read the whole project: each waits for every member and definition before it opens.
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs",
-    "print", "export-pdf"];
+  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
@@ -574,6 +574,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       return result.saved;
     } catch (error) { ctx.info(label(error)); return false; }
   }
+  // report: the status line, for the wait and for a refusal.
   function workflow(session, action, run, report) {
     if (action==="rules" && session?.hasImportIndexes() && !globalThis.WaffleImportReports?.capture()?.loadedRetained) {
       session.ensureImportReports().then(run,error=>report(label(error)));
@@ -582,6 +583,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     const library = ["library-place","library-panel","library-catalogue"].includes(action);
     const purpose = library ? "library-import" : action;
     if (!session || !library && !DONE.includes(action) || session.completeFor(purpose)) return false;
+    report(t("import_save.folder.reading"));
     session.requireClosure({purpose}).then(run, error => report(label(error)));
     return true;
   }

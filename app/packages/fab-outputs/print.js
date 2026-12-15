@@ -1045,6 +1045,25 @@ globalThis.WafflePrint = (() => {
     if (lazy) return lazy.need("WaffleNotebookOutput").then(module=>module.prepare(project,ids,resolveAsset));
     return null;
   }
+  // What a print or PDF reads from a folder project, beyond its settings (title-block parameters, variants and
+  // sheet names are always loaded):
+  // - a schematic sheet: every schematic sheet. Its page links, net names and channel instances come from the
+  //   compiled hierarchy (electrical()), and its sheet number from the sheet order;
+  // - a board, or a drawing: the document itself (a drawing's views load their documents with it);
+  // - the whole-project BOM and netlist attachments: every schematic sheet.
+  // Each document's definitions and fonts load with it. Nothing else is read, so nothing else can fail it.
+  function printReads(folder, o) {
+    const rows = folder.documents(), chosen = Array.isArray(o.documents) ? new Set(o.documents) : null;
+    if (!chosen) return null;
+    const schematics = o.attachments || rows.some(row => chosen.has(row.id) && row.kind === "schematic");
+    return rows.filter(row => chosen.has(row.id) || schematics && row.kind === "schematic").map(row => row.id);
+  }
+  // Loads what the output reads: the chosen documents' closure, or the whole project's when none are chosen.
+  async function readFor(folder, o) {
+    const only = printReads(folder, o);
+    if (only ? only.every(id => folder.ownerReady(id)) : folder.completeFor("print")) return;
+    await folder.requireClosure({purpose:"print", signal:o.signal, ...(only && {only})});
+  }
   async function withPreparedDocument(project, options, providers, run) {
     const o = settle(options), original = project;
     const host = globalThis.WaffleNavHost;
@@ -1053,9 +1072,8 @@ globalThis.WafflePrint = (() => {
     let lease, assets;
     try {
       checkCancel();
-      // A folder project loads its members and definitions on demand: every PDF waits for all of them,
-      // so no sheet or part is left out. The print dialog's action waits the same way before it lists them.
-      if (folder && !folder.completeFor("print")) await folder.requireClosure({purpose:"print",signal:o.signal});
+      // A folder project loads its members and definitions on demand: every PDF waits for what it reads.
+      if (folder) await readFor(folder, o);
       checkCancel();
       if (o.includeProject) {
         if (!providers.acquireSavedExportSnapshot) throw Error("A saved portable project snapshot is required to attach the project ZIP.");
@@ -1528,7 +1546,10 @@ globalThis.WafflePrint = (() => {
     return {body, form, status, choice, paintPages, clearPages: () => grid.replaceChildren(), releasePages, printBtn, pdfBtn, close};
   }
   function open(ctx, how = {}) {
-    const project = ctx.project, docs = project.documents.filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.WaffleDrawing);
+    const project = ctx.project, host = globalThis.WaffleNavHost, folder = host?.project?.() === project ? host.folderProject?.() : null;
+    // A folder project lists every document of its manifest; the preview and the output read the chosen ones.
+    const docs = (folder ? folder.documents() : project.documents).filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.WaffleDrawing);
+    const loaded = id => project.documents.find(doc => doc.id === id);
     if (!docs.length) { ctx.info?.("This project has no sheets or boards to print."); return; }
     const variants = globalThis.WaffleVariants?.list?.(project) || [];
     const initialVariant = how.variant !== undefined
@@ -1545,7 +1566,9 @@ globalThis.WafflePrint = (() => {
     const section = (title, ...rows) => { const s = el("fieldset"); s.append(el("legend", title), ...rows); form.append(s); return s; };
     const check = (label, on, fn) => { const l = el("label", null, "print-check"), b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = on; b.onchange = () => { fn(b.checked); changed(); }; l.append(b, el("span", label)); return l; };
     // Documents.
-    const current = ctx.doc?.id, chosen = new Set(how.documents || o.documents);
+    // A folder project starts with the current document, as Print does in Altium Designer: the whole project
+    // is one click away, and reading it is not the price of opening the dialog.
+    const current = ctx.doc?.id, chosen = new Set(how.documents || (folder && current ? [current] : o.documents));
     const docBoxes = docs.map(doc => check(doc.name + (doc.kind === "pcb" ? " (board)" : doc.kind === "drawing" ? " (drawing)" : ""), chosen.has(doc.id), v => { v ? chosen.add(doc.id) : chosen.delete(doc.id); }));
     const quick = el("div", null, "print-quick");
     const pick = ids => () => { chosen.clear(); ids.forEach(i => chosen.add(i)); docBoxes.forEach((l, n) => { l.firstChild.checked = chosen.has(docs[n].id); }); changed(); };
@@ -1561,15 +1584,19 @@ globalThis.WafflePrint = (() => {
       choice("Scale", [["fit", "Fit to page"], ["1", "1:1 (exact)"], ["2", "2:1"], ["4", "4:1"], ["0.5", "1:2"]], o.scale, v => { o.scale = v === "fit" ? "fit" : +v; }),
       choice("Margins", [[5, "5 mm"], [10, "10 mm"], [15, "15 mm"], [20, "20 mm"]], o.margin, v => { o.margin = +v; }),
       check("Tile at 1:1 when larger than the paper (drawings, fixed scales)", o.tile !== false, v => { o.tile = v; }));
-    if (docs.some(doc => doc.sheet?.infinite === true)) {
+    let infinite = null;
+    {
       const ratio = el("label", null, "print-row"), input = el("input", null, "ui-field");
       input.type = "number"; input.step = "any"; input.min = "0.000001"; input.value = String(o.infiniteScale || 1);
       input.oninput = () => { if (input.valueAsNumber > 0) { o.infiniteScale = input.valueAsNumber; changed(); } };
       ratio.append(el("span", "Tile scale (1 = 1:1)"), input);
       const layout = choice("Layout", INFINITE_LAYOUTS, settle(o).infiniteLayout, v => { o.infiniteLayout = v; ratio.hidden = v !== "tile"; });
       ratio.hidden = settle(o).infiniteLayout !== "tile";
-      section("Infinite sheets", layout, ratio);
+      infinite = section("Infinite sheets", layout, ratio);
     }
+    // Shown for a chosen sheet that is infinite, once it is read.
+    const showInfinite = () => { infinite.hidden = !docs.some(doc => chosen.has(doc.id) && loaded(doc.id)?.sheet?.infinite === true); };
+    showInfinite();
     const outputRows = [];
     if (variants.length) {
       outputRows.push(choice("Variant", [["", "Base design"], ...variants.map(v => [v.id, v.name])], o.variant, v => { o.variant = v; }));
@@ -1582,7 +1609,7 @@ globalThis.WafflePrint = (() => {
       check("Cross out not-fitted parts", o.notFitted !== false, v => { o.notFitted = v; }),
       check("Include comments", !!o.comments, v => { o.comments = v; needComments(); }));
     section("Output", ...outputRows);
-    const providers={...ctx.pdfProviders}, host=globalThis.WaffleNavHost;
+    const providers={...ctx.pdfProviders};
     if (!providers.acquireSavedExportSnapshot && host?.folderProject?.() &&
         (globalThis.WaffleProjectArchiveUI || globalThis.WaffleLazy?.modules?.().includes("WaffleProjectArchiveUI"))) {
       providers.acquireSavedExportSnapshot=async args=>{
@@ -1625,7 +1652,13 @@ globalThis.WafflePrint = (() => {
         return output.pages.map(p=>({title:p.title,w:p.w,h:p.h,svg:PDF.svg(p.w,p.h,p.list)}));
       };
       try {
-        const media=docs.some(doc=>chosen.has(doc.id) && doc.items.some(item=>item.kind==="image" && item.asset || item.widget?.fallback?.assetRef));
+        if (folder) {
+          status.textContent = "Reading the chosen documents…";
+          await readFor(folder,{...selected,attachments:false,signal:opened.signal});
+          if (opened.signal.aborted || !d.open) return;
+          showInfinite();
+        }
+        const media=docs.some(doc=>chosen.has(doc.id) && loaded(doc.id)?.items.some(item=>item.kind==="image" && item.asset || item.widget?.fallback?.assetRef));
         if (media) {
           pages=await prepareDocument(project,{...selected,includeProject:false,attachments:false,signal:opened.signal},providers,record);
         } else {

@@ -2,8 +2,9 @@
 // A folder project changed outside Waffle (an MCP write, a git pull): the open editor installs the
 // new part with its definition and the new project name, in a session that never needed the
 // format-2 model. The window title follows the rename. A sheet changed on disk while the user edits it
-// during the read of its new definition is a conflict, not an overwrite. Print and Export PDF wait for every
-// member and definition.
+// during the read of its new definition is a conflict, not an overwrite. A one-sheet PDF reads what it draws
+// (the schematic sheets and their definitions), so a broken board cannot fail it, and it equals the PDF made
+// with everything loaded; a whole-project PDF refuses, naming the broken file.
 // Real app controls and workers, with native folder grants backed by an in-memory fixture.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
@@ -56,6 +57,10 @@ for(const [key,file] of before) file.path=key;
     globalThis.holdRead=path=>{held={path,waiting:false};held.done=new Promise(resolve=>held.release=resolve);};
     globalThis.readHeld=()=>!!held?.waiting;
     globalThis.releaseRead=()=>{const h=held;held=null;h.release();};
+    // breakFile(path): the file loses its final byte (a truncated write); restoreFile(path) puts it back.
+    const intact=new Map();
+    globalThis.breakFile=path=>{const f=files.get(path);intact.set(path,f);files.set(path,{...f,base64:btoa(atob(f.base64).slice(0,-1))});};
+    globalThis.restoreFile=path=>files.set(path,intact.get(path));
     globalThis.WaffleHost={
       platform:"mac",async open(){return [{name:"Bench supply.waffle",folderProject:{grant:"root-grant",manifest:"Bench supply.waffle",name:"Bench supply"}}];},
       async folderReadLease(){return {lease:"read-lease"};}, async folderRelease(){}, async folderAdopt(){return true;},
@@ -85,13 +90,35 @@ for(const [key,file] of before) file.path=key;
   await page.waitForFunction(()=>[...(WaffleChecks.violations()||[])].some(v=>v.objects?.some(o=>o.id==="tp1")),null,{timeout:15000});
   assert.ok(!(await findings()).includes("schematic.missingFootprint"),"TP1 has a footprint: "+(await findings()).join(", "));
   console.log("PASS an outside change installs the new part with its definition and the new project name, without the format-2 model");
-  assert.equal(await page.evaluate(()=>WaffleNavHost.folderProject().completeFor("print")),false,"the Load sheet is not loaded yet");
+  const boardPath=await page.evaluate(()=>{const f=WaffleNavHost.folderProject();return f.getDocumentRef(f.documents().find(d=>d.kind==="pcb").id).path;});
+  assert.deepEqual(await page.evaluate(()=>({load:WaffleNavHost.folderProject().ownerReady("load"),board:WaffleNavHost.folderProject().ownerReady("board")})),
+    {load:false,board:false},"neither the Load sheet nor the board is read yet");
+  await page.evaluate(path=>breakFile(path),boardPath);
+  // Export PDF opens at once with the current sheet chosen and lists every document of the manifest.
   await page.evaluate(()=>WaffleNavHost.act("export-pdf"));
-  await page.locator("dialog[open]").first().waitFor();
-  assert.deepEqual(await page.evaluate(()=>({complete:WaffleNavHost.folderProject().completeFor("print"),
-    sheets:WaffleNavHost.project().documents.filter(d=>d.kind==="schematic").map(d=>d.id).sort()})),{complete:true,sheets:["load","root"]},
-    "Export PDF lists and prints every sheet with every definition");
-  console.log("PASS Export PDF waits for every member and definition before it opens");
+  const dialog=page.locator("dialog.print-dialog[open]");
+  await dialog.waitFor();
+  assert.deepEqual(await dialog.locator(".print-check input").evaluateAll(boxes=>boxes.slice(0,3).map(b=>b.checked)),[true,false,false]);
+  await page.waitForFunction(()=>/page/.test(document.querySelector("dialog.print-dialog .print-status")?.textContent));
+  await page.keyboard.press("Escape");
+  const previewReads=await page.evaluate(()=>WaffleNavHost.folderProject().metrics().reads.map(r=>r.path));
+  assert.ok(previewReads.includes("Load.wsch") && !previewReads.includes(boardPath),"the preview reads the Load sheet, not the board: "+previewReads.join(", "));
+  // The one-sheet PDF reads the schematic sheets it links to (Load) and nothing else: not the broken board.
+  const vectors=o=>page.evaluate(async o=>{
+    const reads=WaffleNavHost.folderProject().metrics().reads.length;
+    const pages=await WafflePrint.prepareDocument(WaffleNavHost.project(),{...o,date:new Date(0)},{},r=>r.pages.map(p=>JSON.stringify(p.list)));
+    return {pages,read:WaffleNavHost.folderProject().metrics().reads.slice(reads).map(r=>r.path)};
+  },o);
+  const one=await vectors({documents:["root"],attachments:false});
+  assert.equal(await page.evaluate(()=>WaffleNavHost.folderProject().ownerReady("board")),false,"the board is not read");
+  await assert.rejects(page.evaluate(()=>WafflePrint.prepareDocument(WaffleNavHost.project(),{attachments:false},{},r=>r)),
+    error=>error.message.includes(boardPath+": A native file needs"),"a whole-project PDF refuses, naming the broken board");
+  await page.evaluate(path=>restoreFile(path),boardPath);
+  await page.evaluate(()=>WaffleNavHost.folderProject().requireClosure({purpose:"print"}));
+  const full=await vectors({documents:["root"],attachments:false});
+  assert.deepEqual(full.read,[],"with everything loaded, nothing more is read");
+  assert.deepEqual(one.pages,full.pages,"the one-sheet PDF equals the one made with everything loaded");
+  console.log("PASS a one-sheet PDF reads only what it draws, is unaffected by a broken board, and equals the fully loaded one");
   await page.keyboard.press("Escape");
   // The next outside change places C1; while its new definition is read, the user edits R1 on the same sheet.
   await page.evaluate(()=>holdRead("libraries/Capacitor.wlib"));

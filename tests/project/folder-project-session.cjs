@@ -113,6 +113,24 @@ globalThis.__testDone = (async () => {
     } finally { await p.close(); }
   }
   {
+    // A library member removed outside (its manifest row and file) while the open window uses it stays live,
+    // marked missing, with the wording and choices a document removed outside gets.
+    const removed = mock(), p = await C.open(removed.open,{host:removed.host,workerFactory});
+    try {
+      const messages = [];
+      p.on((kind,detail) => { if (kind === "diagnostic") messages.push(detail.message); });
+      const root = codec.parse(removed.paths.get(removed.manifest));
+      removed.paths.set(removed.manifest,codec.serialize(codec.create(root.header,
+        [...root.records()].filter(row => row.id !== "layout-library" && row.id !== "doc-1"))));
+      removed.paths.delete("libraries/part.wlib"); removed.paths.delete(removed.doc(1));
+      await p.synchronize([removed.manifest]);
+      assert.deepEqual(messages,["Board 1 is no longer listed in the manifest.","part is no longer listed in the manifest."]);
+      assert.equal(p.getDocumentRef("layout-library").missing,true);
+      assert.equal(p.getDocumentRef("doc-1").missing,true);
+      assert.ok(p.project.library.some(def => def.id === "layout-library"),"the definition stays live");
+    } finally { await p.close(); }
+  }
+  {
     // A truncated library file: the diagnostic and a refused closure name the library file, not the sheet.
     const cut = mock(), bytes = cut.paths.get("libraries/part.wlib");
     cut.paths.set("libraries/part.wlib",bytes.subarray(0,bytes.length-1));
