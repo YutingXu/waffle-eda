@@ -309,6 +309,15 @@ globalThis.WaffleImportFormats = (() => {
     pts[0] = P(a); pts[pts.length - 1] = P(b);
     return pts;
   }
+  // The native circular arc from a through m to b (model.js pathArc; the Board Shape convention:
+  // degrees counter-clockwise on screen), or null when the points are collinear or out of range.
+  function arcFrom3(a, m, b) {
+    const k = circle3(a, m, b);
+    if (!k || !(k.r > 0 && k.r < 1e8) || k.c.some(v => !(Math.abs(v) < 1e8))) return null;
+    const angle = p => -Math.atan2(p[1] - k.c[1], p[0] - k.c[0]) * 180 / Math.PI, n = x => ((x % 360) + 360) % 360;
+    const start = angle(a), end = angle(b);
+    return {kind: /** @type {"arc"} */ ("arc"), c: P(k.c), r: k.r, start, end, ccw: n(angle(m) - start) < n(end - start)};
+  }
   // Arc from a to b turning `angle` degrees counter-clockwise in Y-up axes
   // (Eagle "curve"), returned in the same axes.
   function arcByAngle(a, b, angle, tol) {
@@ -669,5 +678,5 @@ globalThis.WaffleImportFormats = (() => {
     return results;
   }
   return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, arcPoints: projectArc, arc3, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
+    geom: {circle3, arcPoints: projectArc, arc3, arcFrom3, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
 })();

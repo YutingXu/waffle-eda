@@ -8,6 +8,25 @@ const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", 
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 
+// ------------------------------------------------------------------ curved wires keep their arc
+// A curved package wire (also on a mirrored element) and a curved board drawing keep the exact arc
+// beside the sampled points, through the same ends and middle as Eagle's curve.
+{
+  const text = fixture("demo-eagle.brd")
+    .replace('<wire x1="-1.5" y1="0.7" x2="1.5" y2="0.7" width="0.127" layer="21"/>', '$&<wire x1="-1" y1="0" x2="1" y2="0" width="0.127" layer="21" curve="-180"/>')
+    .replace('<wire x1="-1.27" y1="1.27" x2="3.81" y2="1.27" width="0.127" layer="21"/>', '$&<wire x1="0" y1="2" x2="2" y2="0" width="0.127" layer="21" curve="90"/>')
+    .replace("<plain>", '<plain><wire x1="20" y1="20" x2="30" y2="20" width="0.2" layer="21" curve="180"/>');
+  const [r] = I.readSet([{name: "curves.brd", bytes: enc.encode(text)}]);
+  const mid = s => { const g = A.pathArc(s); return g && A.arcPoint(g, g.start + A.arcSweep(g) / 2); };
+  const shapeOf = name => r.library.find(d => d.footprint?.name === name).footprint.shapes.find(s => s.arc);
+  const R = shapeOf("R0603"), H = shapeOf("HDR2"), plain = r.documents[0].items.find(i => i.kind === "graphic" && i.arc);
+  assert.ok(R && H && plain, "curved package and board wires keep an arc");
+  assert.ok(nearP(R.points[0], [-1, 0]) && nearP(R.points.at(-1), [1, 0]) && nearP(mid(R), [0, -1]), "package arc " + JSON.stringify(mid(R)));
+  // J1 is mirrored (MR0), so its package is drawn reflected in X.
+  assert.ok(nearP(H.points[0], [0, -2]) && nearP(H.points.at(-1), [-2, 0]) && nearP(mid(H), [Math.SQRT2 - 2, Math.SQRT2 - 2]), "mirrored package arc " + JSON.stringify(mid(H)));
+  assert.ok(nearP(plain.points[0], [20, -20]) && nearP(plain.points.at(-1), [30, -20]) && nearP(mid(plain), [25, -15]), "board arc " + JSON.stringify(mid(plain)));
+}
+
 // ------------------------------------------------------------------ XML reader
 {
   const x = WaffleEagleImport.parseXML('<?xml version="1.0"?><!DOCTYPE eagle [<!ENTITY x "y">]><!-- c --><a k="1 &amp; 2" j=\'q\'><b/><t>&gt;NAME</t><![CDATA[<raw>]]></a>');
