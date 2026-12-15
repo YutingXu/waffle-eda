@@ -17,6 +17,12 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
       return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
     }
+    // Twice the signed area of a ring (shoelace formula): positive when counter-clockwise.
+    function ringArea2(ring) {
+      let a = 0;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]);
+      return a;
+    }
     // Chords needed to follow an arc of radius R through `sweep` radians within `chord` of it.
     function arcSteps(R, sweep, chord) {
       const step = 2 * Math.acos(Math.max(-1, 1 - Math.min(chord, R) / R));
@@ -76,8 +82,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return Math.min(Math.hypot(p[0] - s.x1, p[1] - s.y1), Math.hypot(p[0] - s.x2, p[1] - s.y2));
     }
     const CHORD = 0.0005;
-    // The arc as the capsule chain the parser emitted before arcs were kept whole, for renderers
-    // that only draw capsules (the GPU CAM canvas). Same flattener and chord as parseGerber.
+    // The arc as the capsule chain the parser emitted before arcs were kept whole: the same
+    // flattener and default chord as parseGerber.
     function arcChords(s, chord = CHORD) {
       const out = [];
       let p0 = [s.x1, s.y1];
@@ -89,12 +95,21 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       return out;
     }
+    // A group's primitives become layer shapes, so its exposure-off parts also clear what lies
+    // beneath: such a renderer shows the flash but not the transparency of its holes.
+    function flatShape(s) {
+      if (s.k === "arc") return arcChords(s);
+      if (s.k === "group") return s.shapes.map(p => ({...p, dark: p.dark ? s.dark : !s.dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(s.attrs ? {attrs: s.attrs} : {})}));
+      return [s];
+    }
+    // The shape list in the kinds a capsule, circle and polygon renderer draws (the GPU CAM canvas),
+    // built once per list; a list it can draw already is returned as is.
     const flatMemo = new WeakMap();
     function flatShapes(shapes) {
       if (!shapes) return shapes;
       let flat = flatMemo.get(shapes);
       if (!flat) {
-        flat = shapes.some(s => s.k === "arc") ? shapes.flatMap(s => s.k === "arc" ? arcChords(s) : [s]) : shapes;
+        flat = shapes.some(s => s.k === "arc" || s.k === "group") ? shapes.flatMap(flatShape) : shapes;
         flatMemo.set(shapes, flat);
       }
       return flat;
@@ -135,7 +150,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (inSweep(f, -1, 0)) b[0] = Math.min(b[0], s.cx - s.R);
         if (inSweep(f, 0, -1)) b[1] = Math.min(b[1], s.cy - s.R);
         b = [b[0] - s.r, b[1] - s.r, b[2] + s.r, b[3] + s.r];
-      } else {
+      } else if (s.k === "group") b = bboxOf(s.shapes) || [Infinity, Infinity, -Infinity, -Infinity];
+      else {
         b = [Infinity, Infinity, -Infinity, -Infinity];
         for (const r of s.rings) for (const p of r) {
           if (p[0] < b[0]) b[0] = p[0];
@@ -169,7 +185,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const outAttrs = attrs || s.attrs || null;
       if (s.k === "circle") {
         const c = T([s.x, s.y]);
-        return {k: "circle", x: c[0], y: c[1], r: s.r * ls, dark, ...(s.hole ? {hole: true} : {}), ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
+        return {k: "circle", x: c[0], y: c[1], r: s.r * ls, dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
       }
       if (s.k === "capsule") {
         const a = T([s.x1, s.y1]), b = T([s.x2, s.y2]);
@@ -181,11 +197,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         return {k: "arc", x1: a[0], y1: a[1], x2: b[0], y2: b[1], cx: c[0], cy: c[1], R: s.R * ls, a0: Math.atan2(a[1] - c[1], a[0] - c[0]), da, r: s.r * ls, dark,
           ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
       }
+      if (s.k === "group") return {k: "group", shapes: s.shapes.map(p => transformShape(p, ox, oy, lm, lr, ls, p.dark)), dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
       return {k: "poly", rings: s.rings.map(r => r.map(T)), dark, ...(s.apCode ? {apCode: s.apCode} : {}), ...(outAttrs ? {attrs: outAttrs} : {})};
     }
     function moveShape(s, dx, dy) {
       if (s.k === "circle") return {...s, x: s.x + dx, y: s.y + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       if (s.k === "capsule") return {...s, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
+      if (s.k === "group") return {...s, shapes: s.shapes.map(p => moveShape(p, dx, dy)), box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       if (s.k === "arc") return {...s, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, cx: s.cx + dx, cy: s.cy + dy, box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
       return {...s, rings: s.rings.map(r => r.map(p => [p[0] + dx, p[1] + dy])), box: s.box ? [s.box[0] + dx, s.box[1] + dy, s.box[2] + dx, s.box[3] + dy] : undefined};
     }
@@ -198,7 +216,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const chord = options.chord ?? 0.0005;
       const warnings = [], attributes = {file: {}, apertureFunctions: {}};
       let fmt = null, toMM = null, units = null;
-      const apertures = new Map(), macros = new Map();
+      const apertures = new Map(), macros = new Map(), badHoles = new Set();
       const setUnits = u => { units = u; toMM = u === "in" ? MM_PER_IN : 1; };
 
       // Context stack supports nested %AB...% aperture blocks seamlessly.
@@ -248,57 +266,70 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           if (attrs) sh.attrs = attrs;
           out.push(sh);
         };
-        const hole = h => { if (h > 0) pushShape({k: "circle", x, y, r: h / 2 * ls, dark: !isDark, hole: true}); };
+        // A hole is not part of the aperture: objects under it stay visible (Ucamco Gerber Layer Format
+        // Specification 2024.05, 4.4.6 Transparency of Holes). A holed aperture is one polygon whose
+        // inner ring is the hole. The specification has the hole strictly inside the aperture: one
+        // that reaches the aperture's inscribed radius is invalid, warned once and not drawn.
+        const holed = (outer, h, inscribed) => {
+          if (!(h > 0)) return false;
+          if (h / 2 >= inscribed) {
+            if (!badHoles.has(a.code)) { badHoles.add(a.code); warnings.push("aperture D" + a.code + ": hole does not fit inside the aperture; its flashes are not drawn"); }
+            return true;
+          }
+          const ring = outer(), hole = circlePoly(x, y, h / 2 * ls, chord);
+          if (ringArea2(ring) < 0) ring.reverse();
+          pushShape({k: "poly", rings: [ring, hole.reverse()], dark: isDark});
+          return true;
+        };
         if (a.type === "C") {
-          pushShape({k: "circle", x, y, r: p[0] / 2 * ls, dark: isDark});
-          hole(p[1]);
+          if (!holed(() => circlePoly(x, y, p[0] / 2 * ls, chord), p[1], p[0] / 2)) pushShape({k: "circle", x, y, r: p[0] / 2 * ls, dark: isDark});
         } else if (a.type === "R") {
-          const w = p[0] / 2, h = p[1] / 2;
-          pushShape({k: "poly", rings: [[Tloc([-w, -h]), Tloc([w, -h]), Tloc([w, h]), Tloc([-w, h])]], dark: isDark});
-          hole(p[2]);
+          const w = p[0] / 2, h = p[1] / 2, ring = () => [Tloc([-w, -h]), Tloc([w, -h]), Tloc([w, h]), Tloc([-w, h])];
+          if (!holed(ring, p[2], Math.min(w, h))) pushShape({k: "poly", rings: [ring()], dark: isDark});
         } else if (a.type === "O") {
           const w = p[0], h = p[1], r = Math.min(w, h) / 2;
           const a1 = w >= h ? Tloc([-(w / 2 - r), 0]) : Tloc([0, -(h / 2 - r)]);
           const a2 = w >= h ? Tloc([w / 2 - r, 0]) : Tloc([0, h / 2 - r]);
-          pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: r * ls, dark: isDark});
-          hole(p[2]);
+          const ring = () => hull([...circlePoly(a1[0], a1[1], r * ls, chord), ...circlePoly(a2[0], a2[1], r * ls, chord)]);
+          if (!holed(ring, p[2], r)) pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: r * ls, dark: isDark});
         } else if (a.type === "P") {
           const R = p[0] / 2, n = Math.max(3, Math.round(a.params[1] || 3)), r0 = a.params[2] || 0, ring = [];
           for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
-          pushShape({k: "poly", rings: [ring], dark: isDark});
-          hole((a.params[3] || 0) * toMM);
+          if (!holed(() => ring, (a.params[3] || 0) * toMM, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
         } else if (a.type === "M") {
-          const vars = [0, ...a.params];
+          // Exposure off erases only within the same macro (4.5.1, Exposure Parameter): with any
+          // such primitive the flash is one group whose primitives keep their exposure as `dark`.
+          const vars = [0, ...a.params], parts = [];
           for (const prim of a.macro || []) {
             if (prim.assign) { vars[prim.assign] = evalExpr(prim.expr, vars); continue; }
             const v = prim.args.map(e => evalExpr(e, vars)), code = prim.code;
             if (code === 0) continue;
-            // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always dark relative to LP.
-            const exp = code === 6 || code === 7 ? isDark : v[0] === 1 ? isDark : v[0] === 0 ? !isDark : isDark;
+            // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always on.
+            const exp = code === 6 || code === 7 || v[0] !== 0;
             const T = (q, r) => {
               const t = rot(q, r);
               return Tloc([t[0] * toMM, t[1] * toMM]);
             };
             if (code === 1) {
               const c = T([v[2], v[3]], v[4] || 0);
-              pushShape({k: "circle", x: c[0], y: c[1], r: v[1] * toMM / 2 * ls, dark: exp});
+              parts.push({k: "circle", x: c[0], y: c[1], r: v[1] * toMM / 2 * ls, dark: exp});
             } else if (code === 2 || code === 20) {
               const [, w, xs, ys, xe, ye, r] = v, dx = xe - xs, dy = ye - ys, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w / 2, ny = dx / l * w / 2;
-              pushShape({k: "poly", rings: [[T([xs + nx, ys + ny], r), T([xe + nx, ye + ny], r), T([xe - nx, ye - ny], r), T([xs - nx, ys - ny], r)]], dark: exp});
+              parts.push({k: "poly", rings: [[T([xs + nx, ys + ny], r), T([xe + nx, ye + ny], r), T([xe - nx, ye - ny], r), T([xs - nx, ys - ny], r)]], dark: exp});
             } else if (code === 21) {
               const [, w, h, cx, cy, r] = v;
-              pushShape({k: "poly", rings: [[T([cx - w / 2, cy - h / 2], r), T([cx + w / 2, cy - h / 2], r), T([cx + w / 2, cy + h / 2], r), T([cx - w / 2, cy + h / 2], r)]], dark: exp});
+              parts.push({k: "poly", rings: [[T([cx - w / 2, cy - h / 2], r), T([cx + w / 2, cy - h / 2], r), T([cx + w / 2, cy + h / 2], r), T([cx - w / 2, cy + h / 2], r)]], dark: exp});
             } else if (code === 22) {
               const [, w, h, lx, ly, r] = v;
-              pushShape({k: "poly", rings: [[T([lx, ly], r), T([lx + w, ly], r), T([lx + w, ly + h], r), T([lx, ly + h], r)]], dark: exp});
+              parts.push({k: "poly", rings: [[T([lx, ly], r), T([lx + w, ly], r), T([lx + w, ly + h], r), T([lx, ly + h], r)]], dark: exp});
             } else if (code === 4) {
               const n = Math.round(v[1]), ring = [];
               for (let k = 0; k <= n; k++) ring.push(T([v[2 + 2 * k], v[3 + 2 * k]], v[4 + 2 * n] || 0));
-              pushShape({k: "poly", rings: [ring.slice(0, -1)], dark: exp});
+              parts.push({k: "poly", rings: [ring.slice(0, -1)], dark: exp});
             } else if (code === 5) {
               const n = Math.round(v[1]), ring = [];
               for (let k = 0; k < n; k++) { const ang = 2 * Math.PI * k / n; ring.push(T([v[2] + v[4] / 2 * Math.cos(ang), v[3] + v[4] / 2 * Math.sin(ang)], v[5] || 0)); }
-              pushShape({k: "poly", rings: [ring], dark: exp});
+              parts.push({k: "poly", rings: [ring], dark: exp});
             } else if (code === 6) {
               const [cx, cy, od, rw, gap, maxRings, ct, cl, r = 0] = v;
               const cnt = Math.max(0, Math.floor(maxRings || 0));
@@ -307,19 +338,19 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
                 if (ro <= 0) break;
                 if (ri <= 0) {
                   const c = T([cx, cy], r);
-                  pushShape({k: "circle", x: c[0], y: c[1], r: ro * toMM * ls, dark: exp});
+                  parts.push({k: "circle", x: c[0], y: c[1], r: ro * toMM * ls, dark: exp});
                   break;
                 }
                 const steps = Math.max(24, arcSteps(ro * toMM, 2 * Math.PI, chord));
                 const outer = [], inner = [];
                 for (let j = 0; j < steps; j++) { const ang = 2 * Math.PI * j / steps; outer.push(T([cx + ro * Math.cos(ang), cy + ro * Math.sin(ang)], r)); }
                 for (let j = steps - 1; j >= 0; j--) { const ang = 2 * Math.PI * j / steps; inner.push(T([cx + ri * Math.cos(ang), cy + ri * Math.sin(ang)], r)); }
-                pushShape({k: "poly", rings: [outer, inner], dark: exp});
+                parts.push({k: "poly", rings: [outer, inner], dark: exp});
               }
               if (ct > 0 && cl > 0) {
                 const hw = cl / 2, hh = ct / 2;
-                pushShape({k: "poly", rings: [[T([cx - hw, cy - hh], r), T([cx + hw, cy - hh], r), T([cx + hw, cy + hh], r), T([cx - hw, cy + hh], r)]], dark: exp});
-                pushShape({k: "poly", rings: [[T([cx - hh, cy - hw], r), T([cx + hh, cy - hw], r), T([cx + hh, cy + hw], r), T([cx - hh, cy + hw], r)]], dark: exp});
+                parts.push({k: "poly", rings: [[T([cx - hw, cy - hh], r), T([cx + hw, cy - hh], r), T([cx + hw, cy + hh], r), T([cx - hw, cy + hh], r)]], dark: exp});
+                parts.push({k: "poly", rings: [[T([cx - hh, cy - hw], r), T([cx + hh, cy - hw], r), T([cx + hh, cy + hw], r), T([cx - hh, cy + hw], r)]], dark: exp});
               }
             } else if (code === 7) {
               const [cx, cy, od, id, gap, r] = v, ro = od / 2, ri = id / 2, g = gap / 2;
@@ -329,10 +360,12 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
                 const ring = [], a0 = q * Math.PI / 2, a1 = a0 + Math.PI / 2;
                 for (let k = 0; k <= no; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / no; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
                 for (let k = ni; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / ni; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
-                pushShape({k: "poly", rings: [ring], dark: exp});
+                parts.push({k: "poly", rings: [ring], dark: exp});
               }
             } else warnings.push("macro primitive " + code + " is not supported");
           }
+          if (parts.every(sh => sh.dark)) for (const sh of parts) { sh.dark = isDark; pushShape(sh); }
+          else pushShape({k: "group", shapes: parts, dark: isDark});
         } else if (a.type === "B") {
           for (const s of a.block.shapes) {
             const sh = transformShape(s, x, y, lm, lr, ls, isDark ? s.dark : !s.dark, mergeAttrs(s.attrs, attrs));
@@ -783,6 +816,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           }
           disk(sh.x1, sh.y1, sh.r, v);
           disk(sh.x2, sh.y2, sh.r, v);
+        } else if (sh.k === "group") {
+          // The flash's own image on the pixels of its box, then onto the layer at its polarity.
+          const box = shapeBox(sh), [j0, j1] = rowsOf(box[1], box[3]);
+          const i0 = Math.max(0, Math.ceil((box[0] - x0) / s - .5)), i1 = Math.min(w - 1, Math.floor((box[2] - x0) / s - .5));
+          if (j1 < j0 || i1 < i0) continue;
+          const lw = i1 - i0 + 1, own = rasterize(sh.shapes, {x0: x0 + i0 * s, y0: y0 + j0 * s, s, w: lw, h: j1 - j0 + 1});
+          for (let k = 0; k < own.length; k++) if (own[k]) img[(j0 + (k / lw | 0)) * w + i0 + k % lw] = v;
         } else if (sh.k === "capsule") {
           const {x1, y1, x2, y2, r} = sh, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy);
           const [j0, j1] = rowsOf(Math.min(y1, y2) - r, Math.max(y1, y2) + r);
@@ -1229,6 +1269,14 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       if (sh.k === "circle") return Math.hypot(pt[0] - sh.x, pt[1] - sh.y) <= sh.r + tol;
       if (sh.k === "capsule") return segDist(pt, [sh.x1, sh.y1], [sh.x2, sh.y2]) <= sh.r + tol;
       if (sh.k === "arc") return arcDist(pt, sh) <= sh.r + tol;
+      if (sh.k === "group") {
+        // The last primitive under the point decides; a hole is entered only when truly inside it.
+        for (let i = sh.shapes.length - 1; i >= 0; i--) {
+          const p = sh.shapes[i];
+          if (hitShape(p, pt, p.dark ? tol : 0)) return p.dark;
+        }
+        return false;
+      }
       let w = 0;
       for (const ring of sh.rings) {
         if (pointInRing(pt, ring)) w++;
@@ -1441,6 +1489,53 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     }
 
+    function drawShape(ctx, sh, minR) {
+      if (sh.k === "circle") {
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y, Math.max(sh.r, minR), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (sh.k === "capsule") {
+        ctx.lineWidth = Math.max(2 * sh.r, 2 * minR);
+        ctx.beginPath();
+        ctx.moveTo(sh.x1, sh.y1);
+        ctx.lineTo(sh.x2, sh.y2);
+        ctx.stroke();
+      } else if (sh.k === "arc") {
+        ctx.lineWidth = Math.max(2 * sh.r, 2 * minR);
+        ctx.beginPath();
+        ctx.arc(sh.cx, sh.cy, sh.R, sh.a0, sh.a0 + sh.da, sh.da < 0);
+        ctx.stroke();
+      } else if (sh.rings?.length) {
+        ctx.beginPath();
+        for (const ring of sh.rings) {
+          if (ring.length < 2) continue;
+          ctx.moveTo(ring[0][0], ring[0][1]);
+          for (let i = 1; i < ring.length; i++) ctx.lineTo(ring[i][0], ring[i][1]);
+          ctx.closePath();
+        }
+        ctx.fill("nonzero");
+      }
+    }
+    // Whole device pixels covering a box under transform m, with a pixel of antialiasing, inside the buffer.
+    function deviceBox(m, b, width, height) {
+      const xs = [], ys = [];
+      for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]) { xs.push(m.a * x + m.c * y + m.e); ys.push(m.b * x + m.d * y + m.f); }
+      return [Math.max(0, Math.floor(Math.min(...xs)) - 1), Math.max(0, Math.floor(Math.min(...ys)) - 1),
+        Math.min(width, Math.ceil(Math.max(...xs)) + 1), Math.min(height, Math.ceil(Math.max(...ys)) + 1)];
+    }
+    const scratchLayers = new WeakMap();
+    function scratchLayer(offCtx, width, height) {
+      let ctx = scratchLayers.get(offCtx);
+      if (!ctx) {
+        const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(width, height) : offCtx.canvas.ownerDocument.createElement("canvas");
+        scratchLayers.set(offCtx, ctx = canvas.getContext("2d"));
+      }
+      if (ctx.canvas.width !== width || ctx.canvas.height !== height) { ctx.canvas.width = width; ctx.canvas.height = height; }
+      ctx.fillStyle = ctx.strokeStyle = "#ffffff";
+      ctx.lineCap = ctx.lineJoin = "round";
+      return ctx;
+    }
+
     // Renders CAM shapes into an offscreen buffer with exact LPD (source-over) / LPC (destination-out)
     // polarity compositing BEFORE optional negative-film inversion and tinting via source-in.
     function paintLayerBuffer(offCtx, width, height, baseTransform, shapes, options = {}) {
@@ -1474,31 +1569,24 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }
         const op = sh.dark === false ? "destination-out" : "source-over";
         if (offCtx.globalCompositeOperation !== op) offCtx.globalCompositeOperation = op;
-        if (sh.k === "circle") {
-          offCtx.beginPath();
-          offCtx.arc(sh.x, sh.y, Math.max(sh.r, minR), 0, Math.PI * 2);
-          offCtx.fill();
-        } else if (sh.k === "capsule") {
-          offCtx.lineWidth = Math.max(2 * sh.r, 2 * minR);
-          offCtx.beginPath();
-          offCtx.moveTo(sh.x1, sh.y1);
-          offCtx.lineTo(sh.x2, sh.y2);
-          offCtx.stroke();
-        } else if (sh.k === "arc") {
-          offCtx.lineWidth = Math.max(2 * sh.r, 2 * minR);
-          offCtx.beginPath();
-          offCtx.arc(sh.cx, sh.cy, sh.R, sh.a0, sh.a0 + sh.da, sh.da < 0);
-          offCtx.stroke();
-        } else if (sh.rings?.length) {
-          offCtx.beginPath();
-          for (const ring of sh.rings) {
-            if (ring.length < 2) continue;
-            offCtx.moveTo(ring[0][0], ring[0][1]);
-            for (let i = 1; i < ring.length; i++) offCtx.lineTo(ring[i][0], ring[i][1]);
-            offCtx.closePath();
+        if (sh.k === "group") {
+          // The flash's own image on a scratch layer, copied onto the buffer at its polarity.
+          const [x0, y0, x1, y1] = deviceBox(m, shapeBox(sh), width, height);
+          if (x1 > x0 && y1 > y0) {
+            const own = scratchLayer(offCtx, width, height);
+            own.setTransform(1, 0, 0, 1, 0, 0);
+            own.globalCompositeOperation = "source-over";
+            own.clearRect(x0, y0, x1 - x0, y1 - y0);
+            own.setTransform(m);
+            for (const p of sh.shapes) {
+              own.globalCompositeOperation = p.dark ? "source-over" : "destination-out";
+              drawShape(own, p, minR);
+            }
+            offCtx.setTransform(1, 0, 0, 1, 0, 0);
+            offCtx.drawImage(own.canvas, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+            offCtx.setTransform(m);
           }
-          offCtx.fill("nonzero");
-        }
+        } else drawShape(offCtx, sh, minR);
         drawn++;
       }
 
