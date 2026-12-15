@@ -964,7 +964,7 @@ globalThis.WaffleGenericParts = (() => {
       if (i.kind !== "part") continue;
       if ((a.part_id && i.id === a.part_id) || (want && i.ref === want && (d.kind === "schematic" || !a.part_id))) return i;
     }
-    fail("No part " + clip(a.part_id || want, 64) + ".");
+    fail("No part " + clip(a.part_id || want, 64) + " is in the project (" + (a.part_id ? "part_id" : "designator") + "). list_generic_parts lists the generic parts with their designators.");
   }
   function partRow(i, def) {
     return {part_id: i.id, designator: i.ref, value: i.value, unit: i.unit || null, def_id: def.id, bound: !!i.boundTo, parameters: {...(i.parameters || {})}};
@@ -1015,7 +1015,7 @@ globalThis.WaffleGenericParts = (() => {
     if (op === "edit") {
       const part = findPart(p, a);
       const def = defs.get(part.def);
-      if (!isGeneric(def)) fail("That part is not a generic part.");
+      if (!isGeneric(def)) fail(part.ref + " (" + (a.part_id ? "part_id" : "designator") + ") is not a generic part. list_generic_parts lists the generic parts with their designators.");
       let r;
       if (a.unbind) r = unbind(p, part);
       else if (a.bind_def_id) r = bind(p, part, a.bind_def_id);

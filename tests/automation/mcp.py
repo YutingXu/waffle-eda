@@ -537,6 +537,30 @@ class HeadlessToolTests(HeadlessFixture):
             result = self.tool("run_command", {"command": "add_items", "mode": "plan", "args": {"document_id": doc, "items": [item]}}, timeout=60)
             self.assertEqual((result["mode"], len(result["untrusted_design_text"]["added"])), ("plan", 1), kind)
 
+    def test_schemas_name_what_a_tool_needs_and_checks_what_they_examined(self):
+        """A tool's schema declares the arguments it needs one of (automation.needs), and its refusal names them and what it
+        received. Every check result states what it examined, in one shape (Waffle.examined)."""
+        self.start()
+        tools = {t["name"]: t["inputSchema"] for t in self.request("tools/list", {})["result"]["tools"]}
+        self.assertEqual(tools["add_net_label"]["anyOf"], [{"required": ["x", "y"]}, {"required": ["at"]}])
+        self.assertEqual(tools["run_command"]["required"], ["command"])
+        self.assertEqual(self.tool("add_net_label", {"text": "N1", "x": 1}, error=True), "arguments needs x and y, or at; it received text, x.")
+        self.assertEqual(self.tool("calculate", {"calculator": "ohm", "expression": "1"}, error=True),
+                         "arguments takes only one of calculator, expression or block_id; it received calculator \"ohm\", expression \"1\".")
+        shape = {"documents", "checks", "objects", "document_ids", "check_names"}
+        sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
+        for name, args in [("check", {}), ("dfm_check", {}), ("list_insights", {}), ("stress_check", {}), ("matched_length_report", {}),
+                           ("validate_library_def", {"all": True}), ("validate_netlist", {"text": "netlist v1\n"})]:
+            out = self.tool(name, args, timeout=60)
+            self.assertEqual(set(out["examined"]), shape, name)
+        self.assertEqual(self.tool("check", {"documents": [sheet["id"]], "domains": ["schematic"], "hints": False}, timeout=60)["examined"],
+                         {"documents": 1, "checks": 1, "objects": len(sheet["items"]), "document_ids": [sheet["id"]], "check_names": ["erc"]})
+        for command, args in [("panel_report", {}), ("butter.query.lint", {"source": "track"})]:
+            out = self.tool("run_command", {"command": command, "args": args}, timeout=60)
+            examined = out["examined"]  # with the IDs and counts, not under untrusted_design_text
+            self.assertEqual(set(examined), shape, command)
+            self.assertGreater(examined["objects"], 0, command)
+
     def test_errors_say_what_to_fix(self):
         """Closed beta 0.8.5, B4, B6 and B8a: a refused call says what was wrong, where it looked and what lists the choices."""
         sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")

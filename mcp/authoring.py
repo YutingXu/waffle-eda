@@ -65,7 +65,7 @@ def tools(T, edit, author, page):
     out.append(("add_library_part", "Copy a part from the starter library or built-in parts into the project library by def (ID or name), query, or match, without placing it on a schematic sheet. "
                 "Idempotent when the definition is already in the project library." + note,
                 dict(**{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, query=query, match=match, **author),
-                [], "edit"))
+                [AU.needs("def", "query", "match")], "edit"))
     old = next(t for t in T if t[0] == "place_part")
     props = dict(old[2], query=query, match=match)
     out.append(("place_part", "Place a component on a schematic sheet. Name it with def (a library ID or name, a starter part such as starter-led-0603, "
@@ -73,7 +73,7 @@ def tools(T, edit, author, page):
                 "the best match from the project library, then the starter library, then the built-in parts is copied into the project library and placed. "
                 "Use an exact definition ID to choose between matching family packages. matched lists the chosen definition and the runners-up. Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator "
                 "places its next gate. Returns the designator and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
-                "pipeline and pass IDs on with $ref." + note, props, ["x", "y"], "edit"))
+                "pipeline and pass IDs on with $ref." + note, props, ["x", "y", AU.needs("def", "query", "match")], "edit"))
     pin_ref = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
         "designator": {"type": "string", "maxLength": 64}, "pin": {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number or name."}}}
     out.append(("connect", "Put schematic pins on a net by name. style label (net labels), power (power ports), wire (wires pin to pin, plus one label or "
@@ -115,7 +115,7 @@ def tools(T, edit, author, page):
                      document_id={"type": "string", "maxLength": 256, "description": "Board to update (default the first; one is added if there is none)."},
                      update_pcb={"type": "boolean", "description": "Run Update PCB after drawing the sheet (default true)."},
                      starter_parts={"type": "boolean", "description": "Match starter-library parts by package (default true)."}, **author),
-                [], "edit"))
+                [AU.needs("path", "text", only=True)], "edit"))
     point = AU.POINT
     xy = AU.XY
     out.append(("multi_route", "Interactive Multi-Routing, headless: route a bus of two to 32 nets together on one layer. The bus is walked round obstacles as "
@@ -127,7 +127,8 @@ def tools(T, edit, author, page):
                      to=xy, ends={"type": "array", "items": {"oneOf": [xy, point], "description": "Destination [x, y] in mm, {x, y}, or {component, pad}."}, "minItems": 2, "maxItems": 32}, layer={"type": "string", "maxLength": 64},
                      width={"type": "number", "exclusiveMinimum": 0, "maximum": 10}, gap={"type": "number", "minimum": 0, "maximum": 10},
                      require_all={"type": "boolean", "description": "Refuse unless every member routes (default false: keep the routed ones)."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for each member's walk (default 400); the real-time stop counts it once for each member."}, **author), ["starts"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for each member's walk (default 400); the real-time stop counts it once for each member."}, **author),
+                ["starts", AU.needs("to", "ends", only=True)], "edit"))
     out.append(("route_bus", "Interactive Bus Routing, headless: route a whole bus (a DDR byte lane, an address/command group) as one ribbon with the "
                 "editor's engine. Members run parallel at the rule pitch (width + clearance; diff pairs at their pair gap), are walked round obstacles "
                 "(or push other nets, conflict push) as a group, change layer through a via array (staggered or inline) after the waypoint index given "
@@ -153,7 +154,8 @@ def tools(T, edit, author, page):
                      hop_targets={"type": "array", "maxItems": 16, "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},
                                   "description": "Per-hop target lengths (mm) for fly-by tuning."},
                      require_finish={"type": "boolean", "description": "Refuse unless the bus reaches its destination pads."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for length tuning (default 4000)."}, **author), ["waypoints"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for length tuning (default 4000)."}, **author),
+                ["waypoints", AU.needs("nets", "net_class", "query")], "edit"))
     T[:] = out
 
 
@@ -170,14 +172,10 @@ def find_parts(au, a):
 
 
 def add_library_part(au, a):
-    if "def" not in a and "query" not in a and "match" not in a:
-        raise ValueError("Name the part with def, or find it with query or match.")
     return _edit(au, "add_library_part", "add_library_part", a)
 
 
 def place_part(au, a):
-    if "def" not in a and "query" not in a and "match" not in a:
-        raise ValueError("Name the part with def, or find it with query or match.")
     return _edit(au, "place_part", "place_part_v2", a)
 
 
@@ -186,8 +184,6 @@ def connect(au, a):
 
 
 def multi_route(au, a):
-    if ("to" in a) == ("ends" in a):
-        raise ValueError("Give either to (the bus end point) or ends (one per start).")
     if "ends" in a and len(a["ends"]) != len(a["starts"]):
         raise ValueError("Give one end per start.")
     return _edit(au, "multi_route", "multi_route", a, modules=("authoring", "multi-route"))
@@ -220,8 +216,6 @@ def export_netlist(au, a):
 
 
 def import_netlist(au, a):
-    if ("path" in a) == ("text" in a):
-        raise ValueError("Give the netlist as path (a file inside the project folder) or as text.")
     if "path" in a:
         root, rel = au.server.path.parent.resolve(), a["path"]
         if Path(rel).is_absolute() or any(p == ".." for p in re.split(r"[\\/]+", rel)):
@@ -230,7 +224,7 @@ def import_netlist(au, a):
         if root not in source.parents:
             raise ValueError("Choose a netlist file inside " + str(root) + ".")
         if not NETLIST_FILE.search(source.name):
-            raise ValueError("Unsupported netlist file " + rel + ". Choose a .net, .csv or .txt file.")
+            raise ValueError("path " + rel + " is not a netlist file. Choose a .net, .csv or .txt file.")
         if not source.is_file():
             raise ValueError("Netlist file not found: " + rel + ".")
         if source.stat().st_size > MAX_NETLIST:

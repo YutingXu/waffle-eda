@@ -139,8 +139,10 @@ class Inventory(unittest.TestCase):
         for name, spec in C.COMMANDS.items():
             for m in spec["modules"]:
                 self.assertIn(m, MODULES, name)
-            for key in spec["required"]:
-                self.assertIn(key, spec["props"], name)
+            schema = C.schema(name, None)
+            for branch in [schema] + schema.get("anyOf", []) + schema.get("oneOf", []):  # what it requires, and what it needs one of
+                for key in [*branch["required"], *branch.get("properties", {})]:
+                    self.assertIn(key, spec["props"], name)
         for action, (status, target) in ((a, v) for a, v in C.COVERAGE.items() if v[0] != "interactive"):
             if status == "command":
                 self.assertIn(target, C.COMMANDS, action)

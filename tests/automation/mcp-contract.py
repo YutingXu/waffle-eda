@@ -213,6 +213,17 @@ def types_of(schema):
     return t if isinstance(t, list) else [t]
 
 
+def first_branch(schema):
+    """The schema with the first alternative of its anyOf or oneOf (the arguments it needs one of) merged in."""
+    branch = (schema.get("oneOf") or schema.get("anyOf") or [{}])[0]
+    out = {k: v for k, v in schema.items() if k not in ("oneOf", "anyOf")}
+    out.update({k: v for k, v in branch.items() if k not in ("required", "properties")})
+    out["required"] = list(schema.get("required") or ()) + list(branch.get("required") or ())
+    out["properties"] = dict(schema.get("properties") or {}, **{k: dict((schema.get("properties") or {}).get(k, {}), **v)
+                                                                 for k, v in (branch.get("properties") or {}).items()})
+    return out
+
+
 def walk(schema, path=()):
     """(path, schema) for every named property reachable through objects and the first array element."""
     for key, sub in (schema.get("properties") or {}).items():
@@ -380,8 +391,8 @@ class Fixture:
         if kinds is not None:
             values = [v for k, v in self.ids.items() if k in kinds]
             return [[v] for v in values] if array else values
-        if key in ("net", "nets"):
-            return [["GND"]] if array else ["GND"]
+        if key in ("net", "nets"):  # with as many board nets as the array takes at least (route_bus takes two)
+            return [["GND", "VDD", "VIN"][:max(1, schema.get("minItems", 1))]] if array else ["GND"]
         return []
 
     def simplest(self, schema, key, decl=None):
@@ -391,8 +402,7 @@ class Fixture:
         if "enum" in schema:
             return schema["enum"][0]
         if schema.get("oneOf") or schema.get("anyOf"):
-            branch = (schema.get("oneOf") or schema.get("anyOf"))[0]
-            return self.simplest(dict({k: v for k, v in schema.items() if k not in ("oneOf", "anyOf")}, **branch), key, decl)
+            return self.simplest(first_branch(schema), key, decl)
         found = self.candidates(decl, key, schema) if decl is not None else []
         if found:
             return found[0]
@@ -414,14 +424,14 @@ class Fixture:
         return None
 
     def minimal(self, decl):
-        """The minimal call, then the same with the fixture's other values for its required IDs."""
-        required = list(decl.schema.get("required") or ())
-        if "oneOf" in decl.schema and not required:
-            required = list(decl.schema["oneOf"][0].get("required", ()))
-        base = {k: self.simplest(decl.props[k], k, decl) for k in required if k in decl.props}
+        """The minimal call (the required arguments and those of the first alternative the schema says it
+        needs), then the same with the fixture's other values for its required IDs."""
+        schema = first_branch(decl.schema)
+        props, required = schema["properties"], list(dict.fromkeys(schema.get("required") or ()))
+        base = {k: self.simplest(props[k], k, decl) for k in required if k in props}
         options = [base]
         for k in required:
-            options += [dict(base, **{k: alt}) for alt in self.candidates(decl, k, decl.props.get(k, {}))[1:3]]
+            options += [dict(base, **{k: alt}) for alt in self.candidates(decl, k, props.get(k, {}))[1:3]]
         return options
 
 

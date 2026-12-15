@@ -963,6 +963,8 @@ globalThis.WafflePanel = (() => {
       fiducials: G.fiducials.length, tooling_holes: G.tooling.length, thieving: G.thieving.dots.length + G.thieving.hatch.length, mill_radius: G.params.mill?.radius || 0,
       instances: G.instances.map(i => ({index: i.index, board: i.board.name, row: i.row + 1, col: i.col + 1, rotation: i.rotation, ...(i.mirror && {mirror:true}), center: pt([(i.box[0] + i.box[2]) / 2, (i.box[1] + i.box[3]) / 2])})),
       check: c.items, errors: c.items.filter(i => i.level === "error").length, warnings: c.items.filter(i => i.level === "warning").length, fab_profile: c.profile,
+      // The panel check (check) reads the panel and, with boards on it, each board placed: those are the objects.
+      examined: A().examined([doc, ...G.instances.map(i => i.board)], G.instances.length ? ["panel", "boards"] : ["panel"], G.instances.length),
       outputs, blocked, panel: G.params, presets: PRESETS.map(x => ({id: x.id, name: x.name, hint: x.hint})), approximate: true, note: APPROX,
       coordinates: "mm from the panel's lower-left corner, Y up"};
   }

@@ -223,6 +223,8 @@ globalThis.WaffleAuthorV2 = (() => {
     const starts = (a.starts || []).map((s, i) => ctx.endpoint(doc, defs, s, "start " + (i + 1)));
     const nets = a.nets || [];
     starts.forEach((s, i) => { if (nets[i] != null) s.net = nets[i]; });
+    const off = starts.findIndex(s => !s.net);
+    if (off >= 0) fail("starts[" + off + "] is on no net: start on a pad or track of a net, or give its net in nets.");
     const routeLayer = a.layer || starts.find(s => s.layer && s.layer !== "Multi")?.layer || "Top";
     const ends = Array.isArray(a.ends) ? a.ends.map((e, i) => {
       if (Array.isArray(e)) return e;

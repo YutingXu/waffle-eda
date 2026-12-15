@@ -34,6 +34,8 @@ globalThis.WaffleCommandsHeadless = (() => {
   // caller's own fields win. Values the caller did not give and make leaves unset are dropped.
   const schematicObject = (doc, i) => doc.kind === "schematic" && !!globalThis.WaffleSchObjects?.KINDS.has(i.kind);
   const made = (i, fields) => Object.fromEntries(Object.entries({...WaffleSchObjects.make(i.kind, [i.x, i.y], fields), ...fields}).filter(([, v]) => v !== undefined));
+  // A part is made as the Place command makes one (Waffle.instantiate: angle, link, pinNets), the caller's fields winning.
+  const placed = (p, def, i) => ({...A().instantiate(p, def, [i.x, i.y], 0, i), ...i});
   // The model validator says only that the project is invalid. Name the item it refuses (each new item
   // is checked alone against its document) and, when one field decides it, that field: the first whose
   // default (for a schematic object) or removal makes the item valid. The batch stays all-or-nothing.
@@ -219,8 +221,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     union: {run(p, a) {
       const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb");
-      const plan = PE.unionPlan(doc, targets(doc, a), a.op, a.primary);
-      if (!plan.set.length) fail(plan.message);
+      const ids = targets(doc, a), plan = PE.unionPlan(doc, ids, a.op, a.primary);
+      if (!plan.set.length) fail(plan.message + " ids, designators or where chose " + ids.length + " object" + (ids.length === 1 ? "" : "s") + ".");
       PE.applyUnion(doc, plan);
       return {document_id: doc.id, union_id: plan.unionId || null, objects: plan.set.length, message: plan.message};
     }},
@@ -345,10 +347,11 @@ globalThis.WaffleCommandsHeadless = (() => {
         }
         if (i.kind === "junction" && Object.hasOwn(i, "auto") && i.auto !== true)
           fail("junction item[" + idx + "]: auto is true (an automatic junction, as a read returns it) or absent (a manual one), not " + JSON.stringify(i.auto) + ".");
+        let def = null;
         if (i.kind === "part") {
           if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
             fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
-          const def = p.library.find(d => d.id === i.def);
+          def = p.library.find(d => d.id === i.def);
           if (!def) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
           const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
           const placeable = globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete";
@@ -361,7 +364,7 @@ globalThis.WaffleCommandsHeadless = (() => {
           const unknown = Object.keys(i).filter(k => !commonKeys.has(k) && !allowed.has(k));
           if (unknown.length) fail(i.kind + " item[" + idx + "]: unknown key(s): " + unknown.join(", ") + ".");
         }
-        added.push(schematicObject(doc, i) ? made(i, i) : i);
+        added.push(def ? placed(p, def, i) : schematicObject(doc, i) ? made(i, i) : i);
       }
       const draft = {...doc, items: doc.items.concat(added)}, next = {...p, documents: p.documents.map(d => d === doc ? draft : d)};
       try {
@@ -650,6 +653,9 @@ globalThis.WaffleCommandsHeadless = (() => {
       const D = need("WaffleDiffPair", "packages/pcb-routing/diffpair.js"), R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (a.gap_mode === "custom" && !(a.gap > 0)) fail("Give a gap for gap_mode custom.");
       const o = {ids: targets(doc, a, {required: !a.pair}), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p};
+      // The objects retrace takes a pair from (diffpair.js retrace): one on a net of a differential pair.
+      if (!a.pair && !o.ids.some(id => { const t = doc.items.find(i => i.id === id); return t?.net && D.find(doc, t.net, o); }))
+        fail("ids, designators or where chose nothing on a net of a differential pair. Choose its tracks, or give pair.");
       if (a.width > 0) o.width = a.width;
       if (a.pair) o.pair = a.pair;
       const plan = D.retrace(doc, defsOf(p), o);
@@ -718,6 +724,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const row = r => ({id: r.id, name: r.name, points: r.points, members: Ro.members(doc, r).map(i => i.ref || i.id), ...(r.componentClass ? {component_class: r.componentClass} : {}), ...(r.channel ? {channel: r.channel} : {})});
       if (a.action === "add") {
         if (!a.points) fail("Give the room's points.");
+        if (new Set(a.points.map(q => q.join(","))).size < 3) fail("points needs at least three distinct vertices for a room.");
         const bound = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : a.empty ? [] : undefined;
         const room = Ro.add(doc, {points: a.points, name: a.name, members: bound, componentClass: a.component_class, channel: a.channel, project: p});
         return {document_id: doc.id, room: row(room)};
@@ -750,7 +757,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     swap_footprint: {run(p, a) {
       const S = need("WaffleSwap", "packages/library/component-swap.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), ids = targets(doc, a);
-      const part = doc.items.find(i => i.id === ids[0] && i.kind === "part") || fail("Give a component.");
+      const part = doc.items.find(i => i.id === ids[0] && i.kind === "part") || fail("ids, designators or where chose no component on " + doc.name + ".");
       const target = a.def_id || S.nextVariant(doc, defs, part.id, a.direction === "previous" ? -1 : 1);
       if (!target) fail("No other sizes of this footprint for " + part.ref + ". Pass def_id.");
       const same = a.all_same ? doc.items.filter(i => i.kind === "part" && i.def === part.def).map(i => i.id) : ids;

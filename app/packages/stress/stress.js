@@ -311,7 +311,9 @@ globalThis.WaffleStress = (() => {
     const items = rows.map(r => ({ref: r.ref, id: r.id, document_id: r.docId, kind: r.kind, value: r.value, check: r.check, applied: r.applied, rating: r.rating, limit: r.limit,
       usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
     const page = host.page || (x => ({items: x}));
-    return {variant: rep.variant, counts: rep.counts, net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
+    // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
+    const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
+    return {variant: rep.variant, counts: rep.counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
       spice: "SPICE operating points come from the SPICE extension in the editor; pass node_voltages to use one here.", ...page(items, a)};
   }
 

@@ -48,6 +48,24 @@ def _encode_png(width, height, rgba_bytes):
     idat = zlib.compress(raw, level=6)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
+
+def needs(*alternatives, only=False):
+    """The arguments a tool needs one of (with only, exactly one of), declared in its schema as anyOf (oneOf) for
+    validate() to enforce. An alternative is a name, a tuple of names given together, or a {name: value or [values]}
+    entry, alone or in the tuple, that also requires that value: needs(("x", "y"), "at"), needs("part", {"op": "hardware"}).
+    A tool table lists it among the required names; object_schema() moves it into the schema."""
+    branches = []
+    for alternative in alternatives:
+        names, values = [], {}
+        for part in alternative if isinstance(alternative, tuple) else (alternative,):
+            for name, value in part.items() if isinstance(part, dict) else ((part, None),):
+                names.append(name)
+                if value is not None:
+                    values[name] = {"enum": value} if isinstance(value, list) else {"const": value}
+        branches.append(dict({"required": names}, **({"properties": values} if values else {})))
+    return {"oneOf" if only else "anyOf": branches}
+
+
 STRING = {"type": "string", "maxLength": 512}
 DOC = {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."}
 SHA = {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Refuse unless the saved file still has this SHA-256 (file_revision)."}
@@ -63,7 +81,7 @@ NUMBER = {"type": "number"}
 NAMES = {"type": "array", "items": STRING, "minItems": 1, "maxItems": 5000, "uniqueItems": True}
 POINT = {"type": "object", "additionalProperties": False, "properties": {
     "component": {"type": "string", "maxLength": 256, "description": "Component ID or designator."},
-    "pad": {"type": "string", "maxLength": 64}, "x": NUMBER, "y": NUMBER, "layer": {"type": "string", "maxLength": 64}}}
+    "pad": {"type": "string", "maxLength": 64}, "x": NUMBER, "y": NUMBER, "layer": {"type": "string", "maxLength": 64}}, **needs(("x", "y"), "component")}
 LAYER = {"type": "object", "additionalProperties": False, "required": ["type"], "properties": {
     "type": {"enum": ["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish"]},
     "name": {"type": "string", "maxLength": 80}, "material": {"type": "string", "maxLength": 80},
@@ -109,7 +127,7 @@ PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin numbe
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
     "designator": {"type": "string", "maxLength": 64}, "pin": PIN}}
 WIRE_END = {"type": "object", "additionalProperties": False, "description": "A pin {designator, pin} or a point {x, y} in mm.", "properties": {
-    "designator": {"type": "string", "maxLength": 64}, "pin": PIN, "x": NUMBER, "y": NUMBER}}
+    "designator": {"type": "string", "maxLength": 64}, "pin": PIN, "x": NUMBER, "y": NUMBER}, **needs(("x", "y"), ("designator", "pin"))}
 XY = {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2}
 ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {"type": "string", "maxLength": 1024},
               "description": "Change IDs, actions (addComponent, removeComponent, ref, value, footprint, param, link, addNet, renameNet, removeNet, padNet, netClass, diffPair, room) or groups."}
@@ -194,9 +212,68 @@ def _takes(schema):
     return " or ".join(kinds) if isinstance(kinds, list) else kinds or "any value"
 
 
+def object_schema(props, required=()):
+    """A tool's argument schema: its properties, the required names, and any needs() among them."""
+    schema = {"type": "object", "properties": props, "required": [k for k in required if isinstance(k, str)], "additionalProperties": False}
+    for declared in required:
+        if isinstance(declared, dict):
+            schema.update(declared)
+    return schema
+
+
+def _form(branch):
+    """One alternative of an anyOf or oneOf as words: x and y, action "add" and points, a type or a value."""
+    if "required" in branch:
+        values = branch.get("properties", {})
+        return " and ".join(k + (" " + _form(values[k]) if k in values else "") for k in branch["required"])
+    if "const" in branch or "enum" in branch and "type" not in branch:
+        return "/".join(json.dumps(v) for v in branch.get("enum", [branch.get("const")]))
+    return _takes(branch)
+
+
+def _either(branches):
+    """Alternatives as words: "a, b or c", or with any alternative of several names, "x and y, or at"."""
+    forms = [_form(branch) for branch in branches]
+    joined = ", ".join(forms[:-1])
+    return joined + (", or " if any(" and " in f for f in forms) else " or ") + forms[-1] if joined else forms[-1]
+
+
+def needed(schema):
+    """What a schema needs one of, as docs/headless-parity.md states it ("x and y, or at", "exactly one of path or
+    text"); None when it declares no alternatives."""
+    if "anyOf" in schema:
+        return _either(schema["anyOf"])
+    return "exactly one of " + _either(schema["oneOf"]) if "oneOf" in schema else None
+
+
+def _met(schema, value, where, butter):
+    try:
+        validate(schema, value, where, butter=butter)
+    except ValueError:
+        return False
+    return True
+
+
 def validate(schema, value, where="arguments", *, butter=False):
     """Check `value` against the JSON Schema subset used by these tools. A refusal names the argument,
-    quotes what it received (_received) and states what it accepts."""
+    quotes what it received (_received) and states what it accepts. anyOf and oneOf of required names
+    (needs()) are the arguments a tool needs one of: checked after the arguments themselves, their refusal names each
+    alternative and what was given."""
+    alternatives = [key for key in ("anyOf", "oneOf") if key in schema]
+    if alternatives:
+        validate({k: v for k, v in schema.items() if k not in alternatives}, value, where, butter=butter)
+    for key in alternatives:
+        met = sum(_met(branch, value, where, butter) for branch in schema[key])
+        if met == 0 or key == "oneOf" and met > 1:
+            if not (isinstance(value, dict) and all("required" in branch for branch in schema[key])):
+                raise ToolError(where + " must be " + _either(schema[key]) + ", not " + _received(value) + ".", "invalid_arguments")
+            # What was given, quoting each value an alternative restricts, or (given more than one) names.
+            quoted = {k for b in schema[key] for k in [*b.get("properties", {}), *(b["required"] if met else ())]}
+            given = ", ".join(k + (" " + _received(v) if k in quoted else "") for k, v in sorted(value.items())) or "nothing"
+            raise ToolError(where + (" needs " + ("exactly one of " if key == "oneOf" else "") if met == 0 else " takes only one of ") + _either(schema[key]) +
+                            "; it received " + given + ".", "invalid_arguments")
+    if alternatives:
+        return
     kinds = schema.get("type")
     if butter and type(value) is float and (value != value or abs(value) == float("inf")):
         raise ToolError(where + " must contain finite numbers.", "invalid_arguments")
@@ -357,7 +434,9 @@ class Automation:
                       name=dict(save_props.get("name", STRING), description="Display name for action: \"save_query\"."),
                       columns=dict(save_props.get("columns", search_props["fields"]), description="Default projection columns for action: \"save_query\"."),
                       mode=plan_mode,
-                      source_sha256=SHA), (), "edit")
+                      source_sha256=SHA),
+                 [needs("query", "saved_query_id", ({"action": "rule_applicability"}, "rule_id"), ({"action": ["get_saved", "delete_saved", "save_query"]}, "id"),
+                        ({"action": "save_query"}, "name"), {"action": "list_saved"})], "edit")
         tool("list_notebook", "Read notebook notes, resolved design fields and broken references for this project. Each row identifies its document and object.",
              dict(document_id={"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional document ID (schematic or PCB) to filter by. Defaults to all documents in the project."}, item_id=STRING, **page))
         tool("apply_proposal", "Inspect the exact edits in a saved .waffle-ai file beside this project. Plan returns one page and both SHA-256 digests. "
@@ -455,7 +534,8 @@ class Automation:
              "set_order stores a custom source and load order for a net or xSignal class (key). Lengths in mm.",
              dict(document_id=DOC, action={"enum": ["analyze", "set_order"]}, net=STRING, nets=NAMES, key=STRING, source=STRING,
                   order={"type": "array", "items": STRING, "maxItems": 64}, topology={"enum": ["daisyChainSimple", "daisyChainMidDriven", "daisyChainBalanced", "flyBy", "tBranch", "starburst"]},
-                  max_stub={"type": "number", "minimum": 0, "maximum": 1000}, branch_tolerance={"type": "number", "minimum": 0, "maximum": 1000}, **edit), [], "edit")
+                  max_stub={"type": "number", "minimum": 0, "maximum": 1000}, branch_tolerance={"type": "number", "minimum": 0, "maximum": 1000}, **edit),
+             [needs("net", "nets", ({"action": "set_order"}, "key"))], "edit")
         tool("si_simulate", "Signal Integrity simulation (the Signal Integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
              "The channel follows the routed copper (and two-pin series parts into the next net) or a synthetic pre-layout topology; each segment's Z0, delay and loss come from the 2D field solver "
              "for its cross-section; vias are lumped with stubs after back-drill; IBIS models and per-part assignments come from project.simulation "
@@ -476,7 +556,7 @@ class Automation:
                   sparam=BOOL, touchstone=BOOL, f_min_mhz={"type": "number", "minimum": 0.001, "maximum": 100000},
                   f_max_ghz={"type": "number", "minimum": 0.01, "maximum": 200}, f_points={"type": "integer", "minimum": 11, "maximum": 401},
                   z_ref={"type": "number", "minimum": 1, "maximum": 1000}, rise_ps={"type": "number", "minimum": 1, "maximum": 100000},
-                  sweep={"enum": ["series", "parallel"]}, advise_termination=BOOL, waves=BOOL), [])
+                  sweep={"enum": ["series", "parallel"]}, advise_termination=BOOL, waves=BOOL), [needs("net", "topology", {"analysis": "prelayout"})])
         tool("field_solve", "2D quasi-static field solver (finite volume) for a transmission-line cross-section: Z0 or Zdiff/Zodd/Zeven, eps_eff, delay (ps/mm), "
              "C/L/R/G per mm, coupling, conductor loss with roughness (hammerstad, groisse, huray) and dielectric loss (Djordjevic-Sarkar dispersion), compared with the "
              "closed-form model. geometry uses mm: structure (microstrip, stripline, cpwg, coupled-microstrip, coupled-stripline, cpwg-diff), w, s, h or h1/h2, t, er, tanD, g, cover {t, er}, etch. "
@@ -506,7 +586,8 @@ class Automation:
                       "overrides": {"type": "array", "maxItems": 32, "items": dict(imp_over, required=["layers"], properties=dict(imp_over["properties"], layers=imp_scope))},
                       "zones": {"type": "object", "maxProperties": 32, "additionalProperties": imp_over,
                                 "description": "Rigid-flex: substack id or name, or flex / rigid, to an override."}}},
-                  clearance={"type": "number", "minimum": 0, "maximum": 10, "description": "Clearance (mm) that floors the automatic pair gap."}))
+                  clearance={"type": "number", "minimum": 0, "maximum": 10, "description": "Clearance (mm) that floors the automatic pair gap."}),
+             [needs("spec", "profile", "signal", "tag")])
         tool("stress_check", "Component stress and derating (Tools > Component Stress, like PSpice smoke): capacitor rated voltage vs the voltage across it (derating by dielectric), resistor V^2/R at the low tolerance limit vs the temperature-derated power rating, LED/diode current through a series resistor and reverse voltage, missing ratings. Net voltages from voltages, node_voltages (e.g. a SPICE .op) or power-net names (+3V3, 12V, GND, VBUS, VBAT). Follows the assembly variant.",
              dict(variant={"type": ["string", "null"], "maxLength": 128, "description": "Variant ID or name; empty or null for the base design; omitted: the active variant."},
                   ambient={"type": "number", "minimum": -60, "maximum": 250}, voltages={"type": "object", "maxProperties": 2000, "additionalProperties": {"type": "number"}},
@@ -524,7 +605,8 @@ class Automation:
                   expression={"type": "string", "minLength": 1, "maxLength": 16384},
                   block_id={"type":"string","minLength":1,"maxLength":256,"description":"Stable calculation block ID."},
                   instance_id={"type":"string","minLength":1,"maxLength":256,"description":"Hierarchy instance of the schematic."},
-                  inputs={"type": "object", "maxProperties": 32, "additionalProperties": {"type": ["number", "string", "boolean"], "maxLength": 64}}))
+                  inputs={"type": "object", "maxProperties": 32, "additionalProperties": {"type": ["number", "string", "boolean"], "maxLength": 64}}),
+             [needs("calculator", "expression", "block_id", only=True)])
         tool("list_rule_sets", "List named design rule sets: the project's sets and the approximate fab-profile starter sets, and the set active on the board.",
              dict(document_id=DOC, **page))
         # fab-presets: Fab Capability Presets (Design > Fab Preset...) and the DFM check (Tools > DFM Check)
@@ -655,7 +737,7 @@ class Automation:
                          "description": "Removed copper key -> current key of the layer that receives its objects."},
                   drill_pairs={"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"],
                                "properties": {"from": {"type": "string", "maxLength": 32}, "to": {"type": "string", "maxLength": 32}}}},
-                  mode=plan_mode, source_sha256=SHA), (), "edit")
+                  mode=plan_mode, source_sha256=SHA), [needs("preset", "layers", only=True)], "edit")
         tool("net_lengths", "Routed length per net in mm, as Length DRC and the Length Manager measure it: pad to pad for two-pad nets, else the total copper; "
              "via barrels between the copper layers they connect; die (pin package) length. Use the query tool (e.g. net where name like \"CLK*\") for filtered net queries.",
              dict(document_id=DOC, nets=NAMES, via_heights=BOOL, **page))
@@ -971,17 +1053,20 @@ class Automation:
              dict(sheet=SHEET, points={"type": "array", "items": XY, "minItems": 2, "maxItems": 1000}, **{"from": WIRE_END, "to": WIRE_END},
                   via={"type": "array", "items": XY, "maxItems": 100}, net={"type": "string", "maxLength": 256},
                   width={"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Optional wire stroke width in mm."}, snap=SNAP,
-                  allow_join={"type": "boolean", "description": "Connect pins, wire ends, labels or ports the route passes over (refused by default)."}, **author), (), "edit")
+                  allow_join={"type": "boolean", "description": "Connect pins, wire ends, labels or ports the route passes over (refused by default)."}, **author),
+             [needs("points", ("from", "to"))], "edit")
         tool("add_net_label", "Place a net label at a point or on a pin. Signal directives act on the board at once (no update_pcb): signal names the signal "
              "this net belongs to (with polarity 1 or -1 for a differential leg; no naming rule, polarity is guessed from the names and reported when it can't be), "
              "tags are labels that follow the signal across series parts (they replace net classes); net_class and diff_pair are the older directives." + ids_note,
              dict(sheet=SHEET, text={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF, rotation={"enum": [0, 90, 180, 270]},
                   net_class={"type": "string", "maxLength": 128}, diff_pair={"type": "string", "maxLength": 128}, signal={"type": "string", "maxLength": 256},
-                  polarity={"enum": [1, -1]}, tags={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 64}, snap=SNAP, **author), ["text"], "edit")
+                  polarity={"enum": [1, -1]}, tags={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 64}, snap=SNAP, **author),
+             ["text", needs(("x", "y"), "at")], "edit")
         tool("add_power_port", "Place a power port (GND, +3V3, ...) at a point or on a pin. Without style the net name picks the symbol: "
              "ground names get gnd (AGND and other signal grounds signal, EARTH and CHASSIS earth), negative rails arrow, other names bar." + ids_note,
              dict(sheet=SHEET, net={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF,
-                  style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=SNAP, **author), ["net"], "edit")
+                  style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=SNAP, **author),
+             ["net", needs(("x", "y"), "at")], "edit")
         seg_item = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
             "kind": {"enum": ["line", "arc"]}, "a": XY, "b": XY, "c": XY,
             "r": {"type": "number", "exclusiveMinimum": 0}, "start": NUMBER, "end": NUMBER, "ccw": BOOL}}
@@ -1000,7 +1085,8 @@ class Automation:
                            "items": {"type": "object", "additionalProperties": False, "required": ["style"], "properties": {
                                "style": {"enum": ["radius", "chamfer", "sharp"]}, "size": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Radius or chamfer set-back in mm."},
                                "at": XY, "contour": {"type": "integer", "minimum": -1, "maximum": 199, "description": "-1 the outline, else the cutout index."},
-                               "vertex": {"type": "integer", "minimum": 0, "maximum": 4999}}}}, **author), (), "edit")
+                               "vertex": {"type": "integer", "minimum": 0, "maximum": 4999}}}}, **author),
+             [needs("rect", "points", "contour", "cutouts", "corners")], "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
              "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and never touches locked ones. "
@@ -1029,7 +1115,8 @@ class Automation:
                   ids={"type": "array", "items": {"type": "string", "maxLength": 256}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
                   designators={"type": "array", "items": {"type": "string", "maxLength": 64}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
                   where=__import__("commands").WHERE, expect_count=__import__("commands").EXPECT, all_documents=BOOL,
-                  **dict(author, mode=plan_mode)), (), "edit")
+                  **dict(author, mode=plan_mode)),
+             [needs("ids", ("designators", "document_id"), ("designators", {"all_documents": True}), ("where", "document_id"))], "edit")
         variants_arg = {"oneOf": [{"enum": ["active", "base", "all"]}, {"type": "array", "items": {"type": "string", "maxLength": 80}, "minItems": 1, "maxItems": 64, "uniqueItems": True}],
                         "description": "active (default: the project's active variant), base, all (one package per variant), or variant names."}
         tool("release", "Make a versioned release package from an output job set (File > Release... in Waffle): pre-flight checks (DRC with waivers, ERC, BOM "
@@ -1049,7 +1136,7 @@ class Automation:
               "notes": {"type": "string", "maxLength": 4000, "description": "Release notes for RELEASE.md."},
               "board": {"type": "string", "maxLength": 256, "description": "PCB document ID; overrides the job set's board."},
               "revision": {"type": "string", "maxLength": 80, "description": "Revision for the package name (default: project.revision, else the Revision parameter, else 1)."},
-              "output_dir": OUTPUT, "date": DATE}, (), "output")
+              "output_dir": OUTPUT, "date": DATE}, [needs("job", "definition")], "output")
         tool("list_releases", "List releases: the records saved in the project (made in Waffle's Release page) and the release packages under "
              "<project>-outputs/releases/ (from their release.json): name, date, revision, variant, job set, checks, overrides, git commit and file count." + UNTRUSTED_NOTE,
              {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, (), "read")
@@ -1063,7 +1150,7 @@ class Automation:
               "board": {"type": "string", "maxLength": 256, "description": "PCB document ID; overrides the job set's board."},
               "panel": {"type": "string", "maxLength": 256, "description": "Panel document ID or name: board outputs (Gerber, drill, pick and place, STEP) are made for the panel."},
               "revision": {"type": "string", "maxLength": 80, "description": "Text for {rev} in folder and file names."},
-              "output_dir": OUTPUT, "date": DATE}, (), "output")
+              "output_dir": OUTPUT, "date": DATE}, [needs("job", "definition", {"list": True})], "output")
         dim = {"type": ["number", "string", "boolean", "object", "null"], "maxLength": 64, "maxProperties": 8}
         params = {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "maxLength": 512}}
         ROUND_OFF = {"enum": [0.05, 0.025, 0.01, "kicad"], "description": "Round-off of Z, G and X: 0.05 mm (IPC, default), 0.025, 0.01, or kicad (KiCad's generator: 0.05, 0.02 for chips below 0603, round half to even)."}
@@ -1081,7 +1168,8 @@ class Automation:
                   dims={"type": "object", "maxProperties": 40, "additionalProperties": dim},
                   footprint={"type": "object", "maxProperties": 16, "description": "Raw footprint instead of a family: {pads:[{number,x,y,w,h,shape,drill}], shapes, height}."},
                   name={"type": "string", "maxLength": 200}, footprint_name={"type": "string", "maxLength": 200}, prefix={"type": "string", "maxLength": 16},
-                  value={"type": "string", "maxLength": 200}, parameters=params, add_symbol=BOOL, replace_def_id={"type": "string", "maxLength": 256}, **edit), (), "edit")
+                  value={"type": "string", "maxLength": 200}, parameters=params, add_symbol=BOOL, replace_def_id={"type": "string", "maxLength": 256}, **edit),
+             [needs("family", "footprint", "batch", only=True)], "edit")
         tool("footprint_wizard", "Footprint wizard, read-only: list the IPC-7351B package families and presets (action list, group SMD/THT/Mechanical), describe one "
              "family's default spec and fields (describe), generate a land pattern without changing the project (generate: IPC name, Z/G/X, pads, hole/land, "
              "courtyard, height, sources, flagged assumptions and footprint checks) or check a CSV/TSV batch (batch). Use create_footprint to add the result.",
@@ -1164,7 +1252,7 @@ class Automation:
              "a connected pin has no match unless force. revert_placeholder puts a resolved part back.",
              dict(**gref, **gshape, force=BOOL, bind_def_id={"type": "string", "maxLength": 256}, unbind=BOOL, detach=BOOL, regenerate=BOOL,
                   resolve_def_id={"type": "string", "maxLength": 256}, pin_map={"type": "object", "maxProperties": 512, "additionalProperties": {"type": "string", "maxLength": 32}},
-                  revert_placeholder=BOOL, **edit), (), "edit")
+                  revert_placeholder=BOOL, **edit), [needs("designator", "part_id")], "edit")
         tool("list_generic_parts", "List the project's generic parts: per definition the family, package, symbol style, pins, pads, footprint name, height and whether it still "
              "matches its parameters (current, customised by hand, stale). designator or part_id returns one part; candidates adds the library parts with an MPN it can be bound to "
              "(for a placeholder: resolve_candidates, existing library components covering every connected function); "
@@ -1173,7 +1261,8 @@ class Automation:
         tool("validate_library_def", "Check a library definition (by def_id, or a def object) against the Waffle model and the library checks: "
              "duplicate pins, pin/pad mismatches, silk over pads, missing courtyard, numbering gaps, paste and mask sanity. all=true instead checks the whole "
              "project library (library health: missing 3D models, pins without pads and pads without pins, pin/pad count mismatches, duplicate ids and names)." + UNTRUSTED_NOTE,
-             {"def_id": {"type": "string", "maxLength": 256}, "def": {"type": "object", "maxProperties": 64}, "all": BOOL})
+             {"def_id": {"type": "string", "maxLength": 256}, "def": {"type": "object", "maxProperties": 64}, "all": BOOL},
+             [needs("def_id", "def", {"all": True}, only=True)])
         tool("update_parts_from_library", "Re-sync placed parts with a library definition: wires follow moved pins, stale pin nets are cleared and values "
              "that matched the old default follow. include_copies also retargets parts placed from older copies of the same component.",
              dict(def_id={"type": "string", "maxLength": 256}, include_copies=BOOL, **edit), ["def_id"], "edit")
@@ -1226,7 +1315,7 @@ class Automation:
             {"name", "columns", "mode", "source_sha256"},
             lambda props, req: ({**{k: v for k, v in props.items() if k not in ("name", "columns", "mode", "source_sha256")},
                                  "action": {"enum": ["search", "count", "plan", "lint", "rule_applicability", "list_saved", "get_saved"],
-                                            "description": props["action"]["description"]}}, []),
+                                            "description": props["action"]["description"]}}, req),
         ),
         "pour_polygons": (
             ("list",),
@@ -1330,10 +1419,7 @@ class Automation:
             props = {k: v for k, v in props.items() if k != "output_dir"}
             props["inline"] = {"const": True, "description": "Must be true in --read-only mode (returns image inline without writing files)."}
             required = [*required, "inline"]
-        schema = {"type": "object", "properties": props, "required": required, "additionalProperties": False}
-        if name == "calculate":
-            schema["oneOf"] = [{"required": [key]} for key in ("calculator", "expression", "block_id")]
-        return schema
+        return object_schema(props, required)
 
     WORKSPACE_AUTOMATION_TOOLS = frozenset({"list_translators", "list_commands", "extract_layout_block"})
 
@@ -1457,7 +1543,7 @@ class Automation:
                     raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
             validate(self.schema(name), args)
             command = self.query_command(args)
-            return self.query_result(self.call("run_command", command), command["args"].get("documentId"))
+            return self.query_result(self.call("run_command", command), command["args"])
         if self.server.foreign_source and self.tools[name][3] == "edit" and not (name == "run_command" and self.read_only_allows(name, args)):
             raise ToolError("Source designs are read-only. Use import_design with mode \"save-as\" (or target_format \"2.0\") to create an editable native Waffle project.", "read_only")
         if args.get("mode") == "write" and not self.allow_write:
@@ -1628,14 +1714,18 @@ class Automation:
 
     def tool_query(self, a):
         command = self.query_command(a)
-        return self.query_result(self.tool_run_command(command), command["args"].get("documentId"))
+        return self.query_result(self.tool_run_command(command), command["args"])
 
     @staticmethod
-    def query_result(result, document_id=None):
+    def query_result(result, args):
         """A quantity as its magnitude in the field's own unit; butter.query.search keeps the SI value and dimensions."""
-        if document_id:  # the document a name resolved to: a count has no rows to show it
-            result = dict(result, document_id=document_id)
+        if args.get("documentId"):  # the document a name resolved to: a count has no rows to show it
+            result = dict(result, document_id=args["documentId"])
         text = result.get("untrusted_design_text")
+        # A query that does not compile is refused by its diagnostic: name the argument it is about.
+        diagnostic = text.get("diagnostic") if result.get("complete") is False and isinstance(text, dict) else None
+        if isinstance(diagnostic, dict) and isinstance(diagnostic.get("message"), str) and "source" in args:
+            diagnostic["message"] = "query: " + diagnostic["message"]
         for row in (text.get("rows") or []) if isinstance(text, dict) else []:
             fields = row.get("fields")
             if isinstance(fields, dict):
@@ -2057,8 +2147,6 @@ class Automation:
         return dict(self.js("stress_check", a, modules=("variants", "hierarchy", "stress"))[0], file_revision=self.server.digest)
 
     def tool_calculate(self, a):
-        if sum(key in a for key in ("calculator", "expression", "block_id")) != 1:
-            raise ToolError("Choose one calculator, expression or block_id.", "invalid_arguments")
         modules = ("calculations",) if "calculator" not in a else ("calculators",)
         if a.get("calculator") == "eseries":
             modules += ("generic-parts",)
@@ -2620,8 +2708,6 @@ class Automation:
     def tool_run_output_job(self, a):
         if a.get("list"):
             return dict(self.js("output_jobs", {"odbEnabled":"odb" in self.butter_enabled}, modules=("output-jobs",))[0], file_revision=self.server.digest)
-        if "job" not in a and "definition" not in a:
-            raise ValueError("Name a job set with job, pass a definition, or set list.")
         if "definition" in a and not self.allow_write:
             # Inline definitions choose file names and folders: only a server the user started
             # with --allow-write runs them. Saved job sets (job) are the project's own.
@@ -2677,8 +2763,6 @@ class Automation:
         return ("release", "drc-waivers") + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
 
     def tool_release(self, a):
-        if "job" not in a and "definition" not in a:
-            raise ValueError("Name a job set with job, or pass a definition.")
         if "definition" in a and not self.allow_write:
             raise ValueError("Inline release definitions need the server to run with --allow-write. Use a saved job set or a preset with job.")
         args = {k: v for k, v in a.items() if k not in ("mode", "output_dir")}
@@ -2817,8 +2901,6 @@ class Automation:
 
     def tool_stackup_propose(self, a):
         mode = a.get("mode", "proposal")
-        if ("preset" in a) == ("layers" in a):
-            raise ValueError("Pass either a preset or a layer list.")
         result = self.js("stackup_change", dict(self.args(a), plan_only=mode == "plan"), modules=("stackup",))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
@@ -3059,8 +3141,6 @@ class Automation:
         outer_specs = ("rect" in a) + ("points" in a) + ("contour" in a)
         if outer_specs > 1:
             raise ValueError("Give at most one of rect, points or contour.")
-        if outer_specs == 0 and "cutouts" not in a and "corners" not in a:
-            raise ValueError("Give rect, points, contour, cutouts or corners.")
         return self.authored("set_board_outline", "set_board_outline", a)
 
     def tool_update_pcb(self, a):
@@ -3070,8 +3150,6 @@ class Automation:
         return self.authored("move_component", "move_component", a)
 
     def tool_delete_items(self, a):
-        if "ids" not in a and "designators" not in a and "where" not in a:
-            raise ValueError("Give ids, designators or where.")
         return self.authored("delete_items", "delete_items", a)
 
     @staticmethod
@@ -3086,8 +3164,6 @@ class Automation:
         return self.FP_CONNECTOR if a.get("family") in ("connector", "cardedge") or "batch" in a or "csv" in a else ("footprint-wizard",)
 
     def tool_create_footprint(self, a):
-        if ("batch" in a) + ("family" in a) + ("footprint" in a) != 1:
-            raise ValueError("Pass one of: a package family, a footprint or a batch.")
         args = self.args(a)
         if "round_off" in args and "batch" not in args:
             args = {**{k: v for k, v in args.items() if k != "round_off"}, "dims": {**args.get("dims", {}), "roundOff": args["round_off"]}}
@@ -3112,8 +3188,6 @@ class Automation:
         return self.edited("place_generic_part", a, self.js("generic_part", {"op": "place", "args": self.args(a)}, modules=self.GENERIC)[0])
 
     def tool_edit_generic_part(self, a):
-        if "designator" not in a and "part_id" not in a:
-            raise ValueError("Give designator or part_id.")
         result = self.js("generic_part", {"op": "edit", "args": self.args(a)}, modules=self.GENERIC)[0]
         return result if result.get("refused") else self.edited("edit_generic_part", a, result)
 
@@ -3121,8 +3195,6 @@ class Automation:
         return self.js("generic_part", {"op": "list", "args": a}, modules=self.GENERIC)[0]
 
     def tool_validate_library_def(self, a):
-        if ("def_id" in a) + ("def" in a) + bool(a.get("all")) != 1:
-            raise ValueError("Pass one of: def_id, def or all.")
         return self.js("library_validate", a, modules=("library",))[0]
 
     def tool_update_parts_from_library(self, a):
