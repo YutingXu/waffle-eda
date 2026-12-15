@@ -216,7 +216,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const chord = options.chord ?? 0.0005;
       const warnings = [], attributes = {file: {}, apertureFunctions: {}};
       let fmt = null, toMM = null, units = null;
-      const apertures = new Map(), macros = new Map();
+      const apertures = new Map(), macros = new Map(), badHoles = new Set();
       const setUnits = u => { units = u; toMM = u === "in" ? MM_PER_IN : 1; };
 
       // Context stack supports nested %AB...% aperture blocks seamlessly.
@@ -268,29 +268,34 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         };
         // A hole is not part of the aperture: objects under it stay visible (Ucamco Gerber Layer Format
         // Specification 2024.05, 4.4.6 Transparency of Holes). A holed aperture is one polygon whose
-        // inner ring is the hole (the specification has the hole strictly inside the aperture).
-        const holed = (outer, h) => {
+        // inner ring is the hole. The specification has the hole strictly inside the aperture: one
+        // that reaches the aperture's inscribed radius is invalid, warned once and not drawn.
+        const holed = (outer, h, inscribed) => {
           if (!(h > 0)) return false;
+          if (h / 2 >= inscribed) {
+            if (!badHoles.has(a.code)) { badHoles.add(a.code); warnings.push("aperture D" + a.code + ": hole does not fit inside the aperture; its flashes are not drawn"); }
+            return true;
+          }
           const ring = outer(), hole = circlePoly(x, y, h / 2 * ls, chord);
           if (ringArea2(ring) < 0) ring.reverse();
           pushShape({k: "poly", rings: [ring, hole.reverse()], dark: isDark});
           return true;
         };
         if (a.type === "C") {
-          if (!holed(() => circlePoly(x, y, p[0] / 2 * ls, chord), p[1])) pushShape({k: "circle", x, y, r: p[0] / 2 * ls, dark: isDark});
+          if (!holed(() => circlePoly(x, y, p[0] / 2 * ls, chord), p[1], p[0] / 2)) pushShape({k: "circle", x, y, r: p[0] / 2 * ls, dark: isDark});
         } else if (a.type === "R") {
           const w = p[0] / 2, h = p[1] / 2, ring = () => [Tloc([-w, -h]), Tloc([w, -h]), Tloc([w, h]), Tloc([-w, h])];
-          if (!holed(ring, p[2])) pushShape({k: "poly", rings: [ring()], dark: isDark});
+          if (!holed(ring, p[2], Math.min(w, h))) pushShape({k: "poly", rings: [ring()], dark: isDark});
         } else if (a.type === "O") {
           const w = p[0], h = p[1], r = Math.min(w, h) / 2;
           const a1 = w >= h ? Tloc([-(w / 2 - r), 0]) : Tloc([0, -(h / 2 - r)]);
           const a2 = w >= h ? Tloc([w / 2 - r, 0]) : Tloc([0, h / 2 - r]);
           const ring = () => hull([...circlePoly(a1[0], a1[1], r * ls, chord), ...circlePoly(a2[0], a2[1], r * ls, chord)]);
-          if (!holed(ring, p[2])) pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: r * ls, dark: isDark});
+          if (!holed(ring, p[2], r)) pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: r * ls, dark: isDark});
         } else if (a.type === "P") {
           const R = p[0] / 2, n = Math.max(3, Math.round(a.params[1] || 3)), r0 = a.params[2] || 0, ring = [];
           for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
-          if (!holed(() => ring, (a.params[3] || 0) * toMM)) pushShape({k: "poly", rings: [ring], dark: isDark});
+          if (!holed(() => ring, (a.params[3] || 0) * toMM, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
         } else if (a.type === "M") {
           // Exposure off erases only within the same macro (4.5.1, Exposure Parameter): with any
           // such primitive the flash is one group whose primitives keep their exposure as `dark`.

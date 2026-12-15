@@ -504,6 +504,12 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   }
   const lone = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD11C,1X0.5*%\nD11*\nX0Y0D03*\nM02*").shapes;
   assert.deepEqual([at(lone, 0, 0), at(lone, .4, 0), at(lone, .6, 0)], [0, 1, 0], "a lone holed flash is a ring");
+  // A hole that does not fit strictly inside its aperture is invalid (4.4.6): warn, draw nothing.
+  for (const ad of ["C,0.5X1.0", "C,0.5X0.5", "R,1X0.6X0.6", "O,1.5X0.6X0.6", "P,1.2X6X0X1.1"]) {
+    const bad = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD11" + ad + "*%\nD11*\nX0Y0D03*\nX3000000Y0D03*\nM02*");
+    assert.deepEqual([bad.shapes.length, bad.warnings.length], [0, 1], ad + ": nothing drawn, one warning for the aperture");
+    assert.match(bad.warnings[0], /D11/);
+  }
   const mirrored = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD11R,1X1X0.5*%\n%LMX*%\nD11*\nX0Y0D03*\nM02*").shapes;
   assert.deepEqual([at(mirrored, 0, 0), at(mirrored, .4, .4)], [0, 1], "a mirrored holed flash keeps its hole");
   const donut = film("%AMDONUT*1,1,1,0,0*1,0,0.5,0,0*%\n%ADD11DONUT*%\n");
