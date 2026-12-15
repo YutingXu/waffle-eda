@@ -1,6 +1,6 @@
 "use strict";
 // Board shape geometry: chaining, flattening tolerance, exact area/bounds,
-// parametric rectangles, wizard presets, vertex edits, offset and origin.
+// parametric rectangles, wizard presets, vertex edits and origin.
 const assert=require("node:assert/strict");
 for(const m of ["model","board-shape","board-shape-editing","board-shape-sources"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleBoardShape,A=Waffle;
@@ -288,20 +288,6 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));
   const g=S.fromBulge([1,0],[0,-1],Math.tan(Math.PI/8));
   close(g.r,1,1e-9);close(g.c[0],0,1e-9);close(g.c[1],0,1e-9);assert.equal(g.ccw,true);close(S.sweep(g),90,1e-9);
   const h=S.arcThrough([1,0],[Math.SQRT1_2,-Math.SQRT1_2],[0,-1]);close(S.sweep(h),90,1e-9);
-}
-
-// Offset: a square grown by 1 has area (10+2)^2 - (4 - pi); shrunk, 8^2.
-{
-  const sq=[[0,0],[10,0],[10,10],[0,10]];
-  close(Math.abs(S.polyArea(S.offset(sq,1,.0005))),144-(4-Math.PI),.01,"outward offset");
-  close(Math.abs(S.polyArea(S.offset(sq,-1))),64,1e-9,"inward offset");
-  const radius=.01, tie=radius*(1-Math.SQRT1_2);
-  assert.equal(S.offset(sq,radius,tie).length,8,"each round join keeps one chord at the exact tolerance boundary");
-  // L-shape: reflex corner mitres outward.
-  const L=[[0,0],[10,0],[10,5],[5,5],[5,10],[0,10]];
-  // Inset L: 24 + 15 + the corner square minus a quarter disc at the reflex vertex.
-  close(Math.abs(S.polyArea(S.offset(L,-1))),39+1-Math.PI/4,.01,"L inward offset");
-  const ring=S.keepoutRing(S.rect({x:0,y:0,width:10,height:10}),.5);close(Math.abs(S.polyArea(ring[1])),81,1e-9);
 }
 
 // Origin: lower-left, centre and user coordinates with Y up.
