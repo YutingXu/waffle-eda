@@ -222,7 +222,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     switch (item.kind) {
       case "power":
         complete(field(s, "Net", item.text, v => v.trim() && edit(() => {
-          const f = globalThis.WaffleSchPlace?.powerStyleFor, was = f?.(item.text) || "gnd", now = f?.(v);
+          const f = WaffleSchObjects.powerStyleFor, was = f(item.text) || "gnd", now = f(v);
           item.text = v.trim();
           if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
         })), "power", c);

@@ -93,6 +93,25 @@ test("values and sizes", () => {
 });
 
 // ---------------------------------------------------------------- Place Support Components
+// Keep-outs (WafflePCBDraw.partKeepoutKinds, the DRC's enumeration): a pad keep-out holds support parts off,
+// a via keep-out lets them in but keeps their ground vias out; the DRC finds nothing placed in either.
+test("Place Support Components keeps parts and vias out of the keep-outs that restrict them", () => {
+  for (const m of ["spatial", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = restrictions => {
+    const q = structuredClone(p), b = boardOf(q), defs = defsOf(q), at = ref => b.items.find(i => i.kind === "part" && i.ref === ref);
+    for (const [ref, x] of [["U1", 25], ["J1", 4], ["J2", 46]]) A.transformPart(b, at(ref), defs.get(at(ref).def), {x, y: 20, angle: 0});
+    b.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[10, 0], [40, 0], [40, 15], [10, 15]], keepoutRestrictions: restrictions});
+    const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop, {vias: true}), placed = new Set(r.touched.map(i => i.id));
+    const rows = WafflePCBDraw.keepoutViolations(b, defs, {limit: Infinity}).filter(v => placed.has(v.id)).map(v => v.title);
+    const inside = r.touched.filter(i => i.kind === "part" && i.y < 15 && i.x > 10 && i.x < 40).length;
+    return {rows, inside, vias: r.vias, moved: r.moved};
+  };
+  const bits = A.keepoutBits, pads = run(bits.smdPad | bits.throughPad), vias = run(bits.via);
+  assert.deepEqual(pads.rows, [], "no support part in a pad keep-out");
+  assert.equal(pads.inside, 0, "no support part in a pad keep-out");
+  assert.deepEqual(vias.rows, [], "no ground via in a via keep-out");
+  assert.ok(vias.inside > 0 && vias.vias > 0, "parts use a via keep-out and the vias go elsewhere: " + JSON.stringify(vias));
+});
 test("Place Support Components puts every capacitor within the configured distance of its pin, DRC clean", () => {
   const defs = defsOf(p), move = (ref, x, y) => { const i = by(board, ref); A.transformPart(board, i, defs.get(i.def), {x, y, angle: 0}); };
   move("U1", 25, 20); move("J1", 4, 20); move("J2", 46, 20);

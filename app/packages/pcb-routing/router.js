@@ -1228,7 +1228,7 @@ globalThis.WaffleRouter = (() => {
   function corridorWalls(W, ring, lo, hi) { W.scene.addLine([...ring, ring[0]], 0, lo, hi, KEEPOUT, WALL); }
 
   // Candidate features along a swept segment on layers lo..hi. Fills W.qb; returns the count.
-  /** @param {"track"|"via"} [target] Routed object tested against object-specific keepout restrictions. */
+  /** @param {keyof WaffleModelAPI["keepoutBits"]} [target] Placed object tested against object-specific keepout restrictions. */
   function candidates(W, ax, ay, bx, by, rad, lo, hi, target = "track", ignoreTransient = false) {
     if (++W.stampV >= 0xfffffff0) { W.stamp.fill(0); W.stampV = 1; }
     const sv = W.stampV, G = W.grid, start = G.start, refs = G.refs, stamp = W.stamp, dead = W.dead, L = W.lo, H = W.hi;
@@ -3776,13 +3776,14 @@ globalThis.WaffleRouter = (() => {
     return {add:[], remove:[], modify:[...modify, ...pushed], failed, pushed:pushed.map(m => m.id), refused};
   }
 
-  // Exact clearance audit of arbitrary polylines (used by tests and the diff-pair engine).
+  // Exact clearance audit of arbitrary polylines (used by tests and the diff-pair engine). line.target is
+  // the kind of object the polyline is, for keep-out restrictions (candidates(); default a track).
   function check(W, rules, line) {
     const nid = W.netIds.has(line.net) ? W.netIds.get(line.net) : line.net ? 1e9 : NONET;
     const c = makeContext(W, rules, {layer:line.layer, hw:line.width / 2, net:nid, netName:line.net || "", net2:line.net2 != null ? (W.netIds.get(line.net2) ?? 1e9) : -99, net2Name:line.net2});
     let worst = Infinity, at = null;
     for (let i = 1; i < line.points.length; i++) {
-      const a = line.points[i - 1], b = line.points[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, c.li, c.li);
+      const a = line.points[i - 1], b = line.points[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, c.li, c.li, line.target);
       const list = Array.from(W.qb.subarray(0, m));
       querySegment(c,a[0],a[1],b[0],b[1]);
       for (const f of list) {

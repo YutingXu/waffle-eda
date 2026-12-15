@@ -740,7 +740,7 @@ globalThis.WaffleContextMenu = (() => {
     };
     const closeLastProject = async (label, extra) => {
       lastCtx = null;
-      const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
+      const empty = globalThis.Waffle.project(globalThis.WaffleProjectSession.untitledName(), globalThis.WaffleParts?.catalogue || []);
       if (!await host.replaceProject(empty, {copy:true, starter:true, closeProject:true, ...extra})) return false;
       globalThis.WaffleAutosave?.closed?.();
       host.info?.("Closed " + label);
