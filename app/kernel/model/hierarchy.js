@@ -444,7 +444,9 @@ globalThis.WaffleHierarchy = (() => {
   // or the sheet's own on a sheet placed once. A sheet placed more than once, with no instance, reads its sheet-local
   // nets: one channel's names would be wrong on every other. host: the editor, so its uncommitted drag is never cached.
   const placements = new WeakMap();
+  // With no project (a sheet read on its own) there is nothing to compile.
   function sheetNets(project, doc, defs, host, instanceId) {
+    if (!project) return A.sheetNets(project, doc, defs, host);
     const c = compileCached(project, {defs, host}), inst = instanceId && c.byInstance.get(instanceId);
     if (inst?.instance.doc.id === doc.id) return inst;
     let counts = placements.get(c);
