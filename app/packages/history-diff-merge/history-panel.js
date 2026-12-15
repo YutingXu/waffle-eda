@@ -439,8 +439,8 @@ globalThis.WaffleHistoryPanel = (() => {
   function confirmRestore(review, title) {
     const body = paragraph("Restore the whole project, including its settings, to " + title + " for everyone? The current shared version will be saved in your timeline first."), status = body.firstChild;
     status.setAttribute("role", "status");
-    // While it restores the action row is busy; Cancel or Escape closes, and the restore finishes unobserved.
-    // A failure stays open with the error and only Close.
+    // While it restores the action row is busy; Cancel or Escape closes, and the restore runs to its end.
+    // A failure stays open with the error and only Close, or goes to the status line if the dialog has closed.
     const restore = async d => {
       status.textContent = "Saving the current version and checking for pending edits…";
       try {
@@ -449,6 +449,7 @@ globalThis.WaffleHistoryPanel = (() => {
         if (comparison && G.WaffleDiffView.session() === comparison) G.WaffleDiffView.close();
         say("Restored the shared project. The previous version is in Timeline."); loadTimeline();
       } catch (err) {
+        if (!d.open) throw err; // closed while restoring: the shared dialog puts the failure on the status line
         status.textContent = err.message; confirm.hidden = true; cancel.textContent = "Close"; cancel.focus();
         return false;
       }
