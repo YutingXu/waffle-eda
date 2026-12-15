@@ -56,6 +56,27 @@ then use locale en-US, time zone UTC and mains power unless the suite sets its o
 depend on the host's language, `TZ` or battery. A suite that compares output written in local time requires
 `tests/support/utc.cjs`. `scripts/test-jsc.sh` runs JavaScriptCore with `TZ=UTC`.
 
+A suite that `require()`s app scripts by hand must not load a file that defines a global another loaded file reads
+outside its module closure: the suite would pass where the editor throws. Load the module under test through
+`WaffleLazy.files()` instead. `tests/core/module-closure.cjs` counts such suites.
+
+### Module closure
+
+`tests/core/module-closure.cjs` (static step, and under JavaScriptCore) checks that every `Waffle*` global an app
+script reads is loaded on every path that runs the read. A lazy file can count only on the eager scripts and on what
+every module whose closure lists it loads (`app/lazy.js` and the registrations in `index.html`); an eager file only on
+the eager scripts. A read also passes after a `WaffleLazy.need()` earlier in the same or an enclosing function, when a
+native host injects the global (`HOST`), or when the feature is optional by design, every read is guarded and
+`OPTIONAL` gives the reason. The same check counts the suites that hide such a read by loading the defining file
+themselves. It shares its scanner with `tests/core/lazy-need-names.cjs` (`tests/support/app-scripts.cjs`) and parses
+each app file once.
+
+The reads and suites on `main` when it landed are counted in `tests/core/module-closure-baseline.json`, which may only
+shrink. A new read outside the closure fails with its file and line, the modules that load the file and the fix:
+declare the module in `app/lazy.js` if every use needs it, or await it on the rare path that does (each declared
+dependency is loaded with the whole module, so prefer the await for a large module needed rarely). When a fix removes
+reads, `node tests/core/module-closure.cjs --update` lowers the counts; it never raises one.
+
 ## What runs where
 
 **macOS** (`[self-hosted, macOS, ARM64, atrium]`, `scripts/ci-local.sh`):
@@ -77,7 +98,7 @@ Two things are called the fast tier of the import-to-output pipeline. `tests/int
 `run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count), or when a listed check passes (FIXED: remove the entry). `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
 
 - Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On Linux the `rust` step runs `cargo test` and the same `--check` in the pinned `rust` image with no network.
-- Static checks: `css-tokens.py`, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
+- Static checks: `css-tokens.py`, `tests/core/module-closure.cjs` (see [Module closure](#module-closure)), `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
 - A Swift typecheck of `native/macos`, a full universal ad hoc signed build (`scripts/build-mac.sh` into a scratch folder), and `native/tests/*.py`.
 - The Windows host cross-built on every push: its shared-core tests (`dotnet run --project native/windows/tests`), then `scripts/build-windows.sh`, which produces the portable zip. The .NET 8 SDK is pinned, checked with SHA-512 and installed in user space by `scripts/ci/install-dotnet.sh`.
 - The macOS harness (`native/tests/macos-harness/run.sh`), which needs a logged-in GUI session.

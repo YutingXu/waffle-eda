@@ -28,7 +28,8 @@
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
-#   static   CSS tokens, UI library lint, reachability, shortcuts, startup budget, generated assets and Git hygiene,
+#   static   CSS tokens, UI library lint, module closure (tests/core/module-closure.cjs, with the pinned Node),
+#            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
 #            (scripts/typecheck.sh: tsc over types/baseline.json; installs the pinned Node and
 #            TypeScript under ~/.cache/atrium-ci on first use)
@@ -76,14 +77,20 @@ jsc_known() {
   cat $scratch/jsc.log
   python3 scripts/ci/check-results.py jsc $scratch/jsc.log
 }
-e2e_full() {
+# $NODE, else the pinned Node (installed under ~/.cache/atrium-ci on first use).
+pinned_node() {
   local node=${NODE:-} ver
   if [[ -z $node ]]; then
     ver=$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)
     node=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}/node-$ver/bin/node
     [[ -x $node ]] || PREFIX=${node:h:h} sh scripts/ci/install-node.sh >&2 || return 1
   fi
-  local rc=0
+  print -r -- $node
+}
+module_closure() { local node; node=$(pinned_node) || return 1; $node tests/core/module-closure.cjs; }
+e2e_full() {
+  local node rc=0
+  node=$(pinned_node) || return 1
   # The gates' own self-test (also in node tests/run.cjs): checks, BOM header aliases, limit bounds.
   $node tests/e2e/test-gates.cjs || rc=$?
   python3 tests/e2e/run.py --node $node --fetch --mutations || rc=$?
@@ -176,6 +183,7 @@ for step in $steps; do
              run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
              run "UI library lint" python3 -B tests/maintenance/ui-library-lint.py
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
+             run "module closure (every global read is loaded on its path)" module_closure
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
              run "release version mirrors" python3 -B scripts/release-version.py --check
