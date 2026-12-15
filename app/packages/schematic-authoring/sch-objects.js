@@ -1226,6 +1226,8 @@ globalThis.WaffleSchObjects = (() => {
   // Object kind names, as the inspector, Place menu and review rows show them.
   const LABELS = {netlabel:"Net label", power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
     harnessconnector:"Harness connector", signalharness:"Signal harness", noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image", compilemask:"Compile mask", blanket:"Blanket"};
+  // A kind's name from LABELS in the case its place wants: "title" for menu headings, "lower" inside a sentence.
+  const kindLabel = (kind, style) => { const l = LABELS[kind] || ""; return style === "title" ? l.replace(/\b\w/g, c => c.toUpperCase()) : style === "lower" ? l.toLowerCase() : l; };
   function addControls(parent, build, info) {
     if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
     else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
@@ -1245,7 +1247,7 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
+  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,

@@ -440,9 +440,19 @@ globalThis.WaffleHierarchy = (() => {
     for (const d of sheetsOf(project)) for (const s of symbolsOf(d)) if (s.sheet === docId && d.id !== docId) return {doc: d, symbol: s};
     return null;
   }
-  // host: the editor, so its uncommitted drag is never cached (Waffle.sheetEntry).
-  function sheetNets(project, doc, defs, host) {
-    try { const m = compileCached(project, {defs, host}).byDoc.get(doc.id); if (m) return m; } catch {}
+  // A sheet's nets by their compiled names: instanceId's (the instance a view shows, WaffleNavCommon.paletteInstance),
+  // or the sheet's own on a sheet placed once. A sheet placed more than once, with no instance, reads its sheet-local
+  // nets: one channel's names would be wrong on every other. host: the editor, so its uncommitted drag is never cached.
+  const placements = new WeakMap();
+  function sheetNets(project, doc, defs, host, instanceId) {
+    try {
+      const c = compileCached(project, {defs, host}), inst = instanceId && c.byInstance.get(instanceId);
+      if (inst?.instance.doc.id === doc.id) return inst;
+      let counts = placements.get(c);
+      if (!counts) { placements.set(c, counts = new Map()); for (const i of c.instances) counts.set(i.doc.id, (counts.get(i.doc.id) || 0) + 1); }
+      const own = counts.get(doc.id) === 1 && c.byDoc.get(doc.id);
+      if (own) return own;
+    } catch {}
     return A.sheetNets(project, doc, defs, host);
   }
   // ------------------------------------------------------------------ channel designators

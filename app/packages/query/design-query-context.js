@@ -292,10 +292,8 @@ globalThis.WaffleDesignQueryContext = (() => {
       if (!derivedNets || row.kind === "net") return fallback;
       const item = row.item || row;
       if (row.kind !== "pin" && item.kind !== "wire" && item.kind !== "junction" && !G.Waffle.isNetTag(item)) return fallback;
-      if (schematicNets === undefined) {
-        schematicNets = occurrence ? G.WaffleHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(occurrence.id) : null;
-        schematicNets ??= G.Waffle?.sheetNets?.(project,doc,defs) ?? null;
-      }
+      // The compiled names (WaffleHierarchy.sheetNets), as the List, the tooltip and the board read them: the occurrence's.
+      if (schematicNets === undefined) schematicNets = (G.WaffleHierarchy ? G.WaffleHierarchy.sheetNets(project,doc,defs,undefined,occurrence?.id) : G.Waffle?.sheetNets?.(project,doc,defs)) ?? null;
       return (row.kind === "pin" ? schematicNets?.byPin.get(row.ownerId+"/"+row.pin) : G.Waffle.itemNet(doc,item,() => schematicNets)) || fallback;
     }
     function classMembers(name) {

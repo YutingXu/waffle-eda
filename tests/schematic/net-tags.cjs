@@ -4,7 +4,7 @@
 // gives the net each tag and junction is on, and Waffle.itemNet the net of one object. Links anchor a net on any tag.
 // node tests/schematic/net-tags.cjs
 const assert = require("node:assert/strict");
-for (const name of ["model", "sch-objects", "hierarchy", "uuid-v7", "link-record", "calculation-records", "links"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["model", "sch-objects", "hierarchy", "uuid-v7", "link-record", "calculation-records", "links", "history-panel", "diff"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = Waffle, S = WaffleSchObjects;
 
 const project = A.project("Net tags", []), [sheet, board] = project.documents;
@@ -47,4 +47,13 @@ for (const item of [power, port, offsheet]) {
   const index = WaffleLinks.fromProject(project), resolved = WaffleLinks.resolve(project, {projectId: project.id, objectId: plan.anchor.id}, index);
   assert.equal(resolved.target?.net, "CLK", item.kind + " link resolves to its net");
 }
-console.log("PASS net tags: isNetTag, netTagName, connectivity byTag, itemNet, and net links on power ports, ports and off-sheet connectors");
+// Kind names: the history panel and the design diff name a net tag as the schematic does (WaffleSchObjects.LABELS).
+{
+  const tags = ["A", "B"].map(text => ({...S.make("offsheet", [0, 0], {text}), id: A.id()}));
+  assert.equal(WaffleHistoryPanel.summarize([{path: "items", added: [], removed: tags, modified: [], doc: {id: sheet.id}}]).label, "Delete 2 off sheet connectors");
+  const before = A.project("Kinds", []), after = JSON.parse(JSON.stringify(before));
+  after.documents[0].items.push(tags[0]);
+  assert.equal(WaffleDiff.compare(before, after).changes.find(c => c.target.id === tags[0].id)?.target.label, "Off sheet connector A");
+  assert.equal(S.kindLabel("offsheet", "title"), "Off Sheet Connector");
+}
+console.log("PASS net tags: isNetTag, netTagName, connectivity byTag, itemNet, net links on power ports, ports and off-sheet connectors, and their kind names");

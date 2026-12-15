@@ -82,10 +82,11 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (u === "in" || u === "inch") return trim(mm / 25.4, d + 1) + " in";
     return trim(mm, d) + " mm";
   }
-  const KIND_WORDS = {track: "Track", arc: "Arc", via: "Via", pad: "Pad", wire: "Wire", bus: "Bus", netlabel: "Net label", polygon: "Pour", power: "Power port",
-    port: "Port", offsheet: "Off sheet connector", fill: "Fill", region: "Region", keepout: "Keepout", text: "Text", label: "Text", textframe: "Text frame",
+  const KIND_WORDS = {track: "Track", arc: "Arc", via: "Via", pad: "Pad", wire: "Wire", bus: "Bus", polygon: "Pour",
+    fill: "Fill", region: "Region", keepout: "Keepout", text: "Text", label: "Text", textframe: "Text frame",
     junction: "Junction", line: "Line"};
-  function kindWord(item) { return tx(KIND_WORDS[item.kind]) || (item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : tx("Object")); }
+  // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
+  function kindWord(item) { return tx(KIND_WORDS[item.kind] || globalThis.WaffleSchObjects?.kindLabel?.(item.kind)) || (item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : tx("Object")); }
   // One line per object: what it is, its size, its net.
   function describe(item, net, unit) {
     const k = item.kind, parts = [kindWord(item)];

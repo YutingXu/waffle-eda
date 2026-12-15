@@ -69,8 +69,10 @@ globalThis.WaffleDiff = (() => {
   const SCH_DRAWN = new Set(["wire", "bus", "busentry", "junction", "noerc"]);
   const COSMETIC_KINDS = new Set(["label", "graphic", "textframe", "image"]);
   const TYPE_NAMES = {part: "Component", track: "Track", arc: "Arc", via: "Via", pad: "Pad", polygon: "Pour", pour: "Pour", wire: "Wire",
-    bus: "Bus", busentry: "Bus entry", junction: "Junction", netlabel: "Net label", power: "Power port", port: "Port", offsheet: "Off-sheet connector",
+    bus: "Bus", busentry: "Bus entry", junction: "Junction",
     sheetsymbol: "Sheet symbol", noerc: "No-ERC marker", label: "Text", graphic: "Graphic", textframe: "Text frame", image: "Image"};
+  // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
+  const typeName = t => TYPE_NAMES[t] || globalThis.WaffleSchObjects?.kindLabel?.(t);
 
   // ------------------------------------------------------------------ small helpers
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -1525,7 +1527,7 @@ globalThis.WaffleDiff = (() => {
     const areaOf = d => d.kind === "pcb" ? "pcb" : "schematic";
     const typeOf = i => i.kind === "track" && i.arc ? "arc" : i.kind === "polygon" ? "pour" : i.kind;
     function describe(ix, i, d) {
-      const t = TYPE_NAMES[typeOf(i)] || i.kind;
+      const t = typeName(typeOf(i)) || i.kind;
       if (i.kind === "part") {
         const def = ix.defs.get(i.def), name = d.kind === "pcb" ? def?.footprint?.name || def?.name : def?.name;
         return (i.ref || "Component") + " (" + [i.value, name].filter(Boolean).map(v => short(v, 40)).join(", ") + ")";
@@ -1665,7 +1667,7 @@ globalThis.WaffleDiff = (() => {
         }
         return;
       }
-      const type = typeOf(b), name = TYPE_NAMES[type] || b.kind;
+      const type = typeOf(b), name = typeName(type) || b.kind;
       const where = (b.net ? " on " + b.net : "") + (b.layer ? " (" + b.layer + ")" : "");
       const copper = kind === "pcb" && COPPER_KINDS.has(b.kind);
       const geoSev = copper ? "mechanical" : (kind === "pcb" && b.kind === "graphic" && /^(Top|Bottom|Inner)/.test(b.layer || "")) ? "mechanical" : "cosmetic";

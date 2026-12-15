@@ -74,11 +74,12 @@ globalThis.WafflePCBList = (() => {
     return !((field === "w" || field === "h") && item.kind === "blanket" && Array.isArray(item.points));
   }
 
-  function rows(doc, defs, {kinds = null, ids = null, conn = null, project = null} = {}) {
+  function rows(doc, defs, {kinds = null, ids = null, conn = null, project = null, instanceId = null} = {}) {
     const want = ids ? new Set(ids) : null, ks = kinds ? new Set(kinds) : null, out = [];
-    // The sheet's nets by their compiled names (WaffleHierarchy.sheetNets), read on the first row that needs one.
+    // The sheet's nets by their compiled names (WaffleHierarchy.sheetNets: instanceId's on a repeated sheet), read
+    // on the first row that needs one.
     let c = conn || undefined;
-    const ctx = {defs, nets: () => c ??= (() => { try { return globalThis.WaffleHierarchy.sheetNets(project, doc, defs || new Map()); } catch { return null; } })()};
+    const ctx = {defs, nets: () => c ??= (() => { try { return globalThis.WaffleHierarchy.sheetNets(project, doc, defs || new Map(), undefined, instanceId); } catch { return null; } })()};
     for (const i of doc.items) {
       if (want && !want.has(i.id)) continue;
       const k = itemKind(doc, i);
@@ -256,14 +257,15 @@ globalThis.WafflePCBList = (() => {
     if (d.kind !== "pcb" && d.kind !== "schematic") { list = []; rawCache = null; return; }
     const proj = host.project?.() || null, rev = typeof host.revision === "function" ? host.revision() : null;
     const sel = state.scope === "selection" ? host.selection() : null, selSig = sel ? [...sel].join(",") : "";
+    const instanceId = d.kind === "schematic" ? globalThis.WaffleNavCommon?.paletteInstance?.(host, d.id) || null : null;
     let base;
     if (rawCache && rev != null && rawCache.project === proj && rawCache.doc === d && rawCache.rev === rev &&
-        rawCache.scope === state.scope && rawCache.kind === state.kind && rawCache.selSig === selSig) base = rawCache.rows;
+        rawCache.scope === state.scope && rawCache.kind === state.kind && rawCache.selSig === selSig && rawCache.instanceId === instanceId) base = rawCache.rows;
     else {
       base = d.kind === "schematic" && state.scope === "all-sheets" && proj
         ? projectRows(proj, host.defs(), {kinds: state.kind ? [state.kind] : null})
-        : rows(d, host.defs(), {kinds: state.kind ? [state.kind] : null, ids: sel, project: proj});
-      rawCache = rev != null ? {project: proj, doc: d, rev, scope: state.scope, kind: state.kind, selSig, rows: base} : null;
+        : rows(d, host.defs(), {kinds: state.kind ? [state.kind] : null, ids: sel, project: proj, instanceId});
+      rawCache = rev != null ? {project: proj, doc: d, rev, scope: state.scope, kind: state.kind, selSig, instanceId, rows: base} : null;
     }
     activeCols = columns();
     const rawQ = state.query.trim();

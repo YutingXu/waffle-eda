@@ -1,7 +1,7 @@
 "use strict";
 // Net tags in the editor (Waffle.isNetTag, Waffle.itemNet): a power port, port or off-sheet connector names its
 // net wherever a net label does. The context menu gives each the net menu under its own heading, the Signals
-// panel makes a signal from a selected off-sheet connector, a problem card names an off-sheet connector, an
+// panel makes a signal from a selected off-sheet connector, the query helper offers their nets, a problem card names an off-sheet connector, an
 // object card keeps clear of a power port on the hovered wire's net, and Space turns a selected text or net
 // label (Altium: Space rotates the selected object) while it still pans with nothing turnable selected.
 // node tests/schematic/browser-net-tags.cjs
@@ -54,6 +54,13 @@ async function netTags(browser) {
       "a selected off-sheet connector gives the Signals panel its net");
     await page.evaluate(() => { WaffleSignalsPanel.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
 
+    // Query helper: InNet offers every net the sheet has, named by power ports, ports and off-sheet connectors too.
+    await page.evaluate(() => WaffleNavHost.act("query-panel"));
+    const helper = page.locator('select[aria-label="Query helper value"]');
+    await helper.waitFor({state:"attached"});
+    assert.deepEqual(await helper.evaluate(s => [...s.options].map(o => o.value)), ["A", "CLK", "DATA", "GND"], "the query helper offers each net tag's net");
+    await page.evaluate(() => WaffleNavHost.act("query-panel"));
+
     // Problem card: an unconnected off-sheet connector's marker names it.
     const names = await page.evaluate(async () => {
       const h = WaffleNavHost, d = h.doc();
@@ -103,8 +110,34 @@ async function netTags(browser) {
     await page.keyboard.down("Space");
     assert.equal(await page.evaluate(() => WaffleNavHost.allowsHover(WaffleNavHost.canvas())), false, "Space with nothing selected holds the pan");
     await page.keyboard.up("Space");
+
+    // A sheet placed twice, instance 2 on view: the Signals panel and the object card read instance 2's net
+    // (WaffleHierarchy.sheetNets with WaffleNavCommon.paletteInstance), not instance 1's.
+    await page.evaluate(async () => {
+      const host = WaffleNavHost, S = WaffleSchObjects, project = Waffle.project("Channels", []), [top] = project.documents;
+      const sheet = {...Waffle.sheet("schematic", "Channel"), id:"channel"};
+      sheet.items.push({id:"wire-sig", kind:"wire", points:[[0, 0], [60, 0]]}, {id:"label-sig", kind:"netlabel", x:0, y:0, text:"SIG"});
+      project.documents.splice(1, 0, sheet);
+      top.items.push({...S.make("sheetsymbol", [100, 0], {name:"Repeat(CH,1,2)", sheet:"channel"}), id:"symbol"});
+      await host.replaceProject(project, {copy:true, force:true});
+      await WaffleLazy.need(["WaffleChannelTabs", "WaffleMultichannel"]);
+      host.selectDocument("channel");
+      const two = WaffleHierarchy.compileCached(host.project(), {defs:host.defs()}).instances.filter(i => i.doc.id === "channel")[1];
+      WaffleChannelTabs.setActiveInstance(host, "channel", two.id);
+      host.zoomTo([-10, -20, 80, 60]);
+    });
+    await page.evaluate(() => { WaffleNavHost.select(["label-sig"], "label-sig"); WaffleSignalsPanel.toggle(WaffleNavHost, true); });
+    await page.locator(".sig-btn", {hasText:/^New$/}).first().click();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().signals?.signals?.map(s => s.legs[0].nets) ?? null), [["SIG_CH2"]],
+      "the Signals panel takes the net of the instance on view");
+    await page.evaluate(() => { WaffleSignalsPanel.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
+    await page.mouse.move(...await screen([40, 30]));
+    await page.mouse.move(...await screen([30, 0]), {steps:3});
+    await page.locator("#waffle-tooltip.is-card").waitFor({state:"visible"});
+    const card = await page.locator("#waffle-tooltip").textContent();
+    assert.ok(card.includes("SIG_CH2") && !card.includes("SIG_CH1"), "the object card names the net of the instance on view: " + card);
     assert.deepEqual(errors, []);
-    console.log("PASS net tags: net menu and heading, Signals panel, problem card name, object card clearance, Space rotates text and net labels and pans otherwise");
+    console.log("PASS net tags: net menu and heading, Signals panel, query helper nets, problem card name, object card clearance, Space rotates text and net labels and pans otherwise, instance 2 nets in the Signals panel and object card");
   } finally {await page.close();}
 }
 

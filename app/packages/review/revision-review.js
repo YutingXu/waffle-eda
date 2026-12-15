@@ -3,7 +3,7 @@
 globalThis.WaffleRevisionReview = (() => {
   const missing = Symbol("absent");
   const none = new Set();
-  const kinds = {part:"Component", track:"Track", wire:"Wire", via:"Via", pad:"Pad", netlabel:"Net label", label:"Text", junction:"Junction", graphic:"Graphic"};
+  const kinds = {part:"Component", track:"Track", wire:"Wire", via:"Via", pad:"Pad", label:"Text", junction:"Junction", graphic:"Graphic"};
   const titles = {ref:"Designator", value:"Value", angle:"Rotation", def:"Library definition", link:"Component link", text:"Text", name:"Name", net:"Net", layer:"Layer", fromLayer:"Start layer", toLayer:"End layer", width:"Width", diameter:"Diameter", drill:"Drill", w:"Width", h:"Height", grid:"Grid", size:"Size", shape:"Shape", footprint:"Footprint", symbol:"Symbol", prefix:"Designator prefix", clearance:"Copper clearance", trackWidth:"Track width", viaDrill:"Via drill", defaults:"Board defaults", nets:"Net overrides", sourceName:"Source file", min:"Minimum", max:"Maximum"};
   const lengths = new Set(["diameter","drill","w","h","width","grid","clearance","trackWidth","viaDrill","thickness","r"]);
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
