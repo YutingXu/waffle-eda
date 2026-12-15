@@ -623,5 +623,58 @@ class ScriptSandboxTests(unittest.TestCase):
                 self.assertEqual(safe_which("python3.12"), os.path.abspath(os.path.join(second, "python3.12.EXE")))
 
 
+class SandboxEnvTests(unittest.TestCase):
+    """A sandboxed child gets none of the server's variables, except what Windows needs to start a process."""
+    PARENT = {"SystemRoot": "C:\\Windows", "windir": "C:\\Windows", "SystemDrive": "C:", "PATH": "C:\\Tools",
+              "USERPROFILE": "C:\\Users\\someone", "TEMP": "C:\\Users\\someone\\Temp", "GITHUB_TOKEN": "secret",
+              "ATRIUM_ALLOW_NODE_SCRIPTS": "1"}
+    WINDOWS = {"SYSTEMROOT": "C:\\Windows", "SYSTEMDRIVE": "C:", "WINDIR": "C:\\Windows"}
+
+    def test_sandbox_env_per_platform(self):
+        from board_runner import sandbox_env
+        with patch.dict(os.environ, self.PARENT, clear=True):
+            with patch.object(os, "name", "nt"):
+                self.assertEqual(sandbox_env(), self.WINDOWS)
+                self.assertEqual(sandbox_env({"EXTRA": "1"}), dict(self.WINDOWS, EXTRA="1"))
+            with patch.object(os, "name", "posix"):
+                self.assertEqual(sandbox_env(), {})
+
+    def test_extension_host_and_pdf_reader_start_with_the_sandbox_env(self):
+        import butter_datasheets
+        from board_runner import sandbox_env
+        import extensions
+        started = {}
+
+        def on_windows(extra=()):
+            with patch.object(os, "name", "nt"):
+                return sandbox_env(extra)
+
+        def run_child(command, parts, timeout, **options):
+            started["extension"] = options["env"]
+            return '{"ok":true,"result":{"extensions":[]}}\n'
+
+        def run(command, **options):
+            started["pdf"] = options["env"]
+            return subprocess.CompletedProcess(command, 0, b"{}", b"")
+
+        class Automation:
+            server = type("Server", (), {"read_only": True})()
+            def runner(self):
+                return type("Runner", (), {"node": "node"})()
+            def limits(self, op):
+                return 10, 1 << 28
+
+        with patch.dict(os.environ, self.PARENT, clear=True), \
+                patch("extensions.sandbox_env", on_windows, create=True), patch("board_runner.sandbox_env", on_windows), \
+                patch.object(extensions, "_node_major", return_value=24), \
+                patch.object(extensions, "_node_sandbox_flags", return_value=[]), \
+                patch.object(extensions, "_run_child", run_child), \
+                patch("board_runner.safe_which", return_value="node"), \
+                patch.object(butter_datasheets.subprocess, "run", run):
+            extensions.run_host(Automation(), "list", {}, b"")
+            butter_datasheets.extract("text", {}, b"")
+        self.assertEqual(started, {"extension": self.WINDOWS, "pdf": self.WINDOWS})
+
+
 if __name__ == "__main__":
     unittest.main()

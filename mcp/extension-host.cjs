@@ -27,6 +27,8 @@ function createWorkerProcess(source, config) {
   const permFlag = major >= 22 ? "--permission" : "--experimental-permission";
   const child = spawn(process.execPath, [permFlag, "--allow-fs-read=" + WORKER_PATH, WORKER_PATH], {
     stdio: ["pipe", "pipe", "ignore"],
+    // On Windows libuv adds SYSTEMROOT and the other variables a process needs to start from this host's
+    // environment, which board_runner.sandbox_env already reduced to exactly those.
     env: {},
   });
   activeWorkers.add(child);
