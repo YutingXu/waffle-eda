@@ -39,7 +39,7 @@ function assertArrayChunkReuse(p, beforeStore, a, b, editedIds) {
   assert.ok(added.every(hash => containsEdit(afterStore[hash])), "only edited array chunks are added");
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ------------------------------------------------------------ hashing and letters
   assert.equal(RV.sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   assert.equal(RV.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -293,4 +293,4 @@ globalThis.__testDone = (async () => {
     assert.ok(text.split("\n").some(l => /^    "[0-9a-f]{32}": "/.test(l)), "one chunk per line");
   }
   console.log("variants-revisions: ok");
-})();
+});

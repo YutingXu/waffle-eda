@@ -391,6 +391,7 @@ function shapes() {
 // A read that throws (an owner failing for one item; a duplicate id found by a rebuild after the items
 // before it): the store is as it was, at the same revision, and a receiver of it is unaffected. Once the
 // cause is undone, the next read goes on from there and a receiver's delta brings it to a fresh snapshot.
+// A write that throws drops the store instead.
 function failed() {
   const {project, board: doc} = demo();
   U.reset(); U.touch(project); U.sync(project);
@@ -441,7 +442,23 @@ function failed() {
   const d = store.delta(m.revision);
   follow(m, posted(d));
   assert.deepEqual(m, mirror(posted(store.snapshot())), "a receiver of the store before the failures follows it to a fresh snapshot");
+  // A write that throws: the log (2,048 values, 1,024 rows) cannot double partway through writing a paste
+  // of 1,100 vias. The store is dropped, the next read builds a new one, and its receiver is told to take
+  // a snapshot.
+  const flood = Array.from({length: 1100}, (_, k) => ({...Waffle.clone(via), id: "flood-" + k, x: via.x + .01 * k}));
+  doc.items.push(...flood); U.record(project, {doc, items: flood});
+  starved(Uint32Array, 4096, () => assert.throws(() => S.read(project, doc), /allocation failed/, "the allocation's error reaches the reader"));
+  const rebuilt = S.read(project, doc);
+  assert.ok(rebuilt && rebuilt !== store && rebuilt.counts.rebuilds === 1, "after a write threw, the next read builds a new store");
+  equivalent(rebuilt, project, doc, "demo, after a write threw");
+  assert.equal(rebuilt.delta(m.revision), null, "a receiver of the dropped store is told to take a snapshot");
   U.reset();
+}
+// Runs fn while allocating a typed array of type T with n or more elements fails, as when memory runs out.
+function starved(T, n, fn) {
+  const real = globalThis[T.name];
+  globalThis[T.name] = class extends real { constructor(...a) { if (a[0] >= n) throw RangeError("Array buffer allocation failed"); super(...a); } };
+  try { return fn(); } finally { globalThis[T.name] = real; }
 }
 
 // Lengths beyond the Int32 nanometre range (2.147 m) are ones the model accepts: the store still builds,
@@ -571,7 +588,7 @@ async function released() {
   assert.equal(held.deref(), undefined, "the store of a closed project is collected");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const boards = [["demo", demo]];
   if (!quick) for (const file of BOARDS) {
     const at = path.join(corpus, file);
@@ -593,4 +610,4 @@ async function released() {
   }
   await released();
   console.log("PASS the packed store equals its owners after every edit, costs what an edit changed, and is collected with its project");
-})().catch(error => { console.error(error); process.exit(1); });
+});

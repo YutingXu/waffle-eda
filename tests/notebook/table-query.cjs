@@ -10,7 +10,7 @@ require(serviceFile("design-query.js"));
 if (flag >= 0 || fs.existsSync(serviceFile("butter-query-service.js")))
   require(serviceFile("butter-query-service.js"));
 const T=WaffleTableData,Q=WaffleTableQuery,M=WaffleFormat2Model,F=WaffleFormat2;
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   let counter=0,s=T.create(1,3,()=>String(++counter));
   const p=Waffle.project("Parts"),src=Waffle.sheet("schematic","Sources"),dest=Waffle.sheet("schematic","Table");
   p.documents=[src,dest];src.items=[
@@ -68,7 +68,7 @@ const T=WaffleTableData,Q=WaffleTableQuery,M=WaffleFormat2Model,F=WaffleFormat2;
     console.log("Saved query service: exact scope, stable row identity, retained local edits, source revision, opt-in and denied access.");
   }
   if(flag<0)await mergeAndQuantities();
-})().catch(e=>{console.error(e);process.exitCode=1;});
+});
 
 async function mergeAndQuantities(){
   const R=WaffleTableFormulas, project=Waffle.project("Live data"),

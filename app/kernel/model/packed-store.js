@@ -61,7 +61,8 @@
 // floor, a board field, the project or its parameters); a drag reads nothing (WaffleUndoStore.liveDrag). A
 // rebuild derives every item again but keeps each id's slot and logs only the rows that came out
 // different, so a follower's delta still holds across it. An item's features are derived with its row. A
-// read derives every row it will write before it writes any, so when an owner throws the store is as it was.
+// read derives every row it will write before it writes any, so when an owner throws the store is as it
+// was; when a write throws (an allocation failing) the store is dropped, and the next read returns a new one.
 //
 // Revisions. A read that changes a row is one revision. Revisions are counted across all stores, so a
 // revision one store handed out is never another's: delta(r) answers null for a revision this store did
@@ -449,11 +450,18 @@ globalThis.WafflePackedStore = (() => {
     const rows = p.ops.map(([item]) => item && derive(p.resolve, item)), added = fresh(s, rows);
     for (const name of INTERNED) if (s.tables[name].list.length + added[name].size > BOUND[name])
       throw RangeError("Too many distinct values of " + name + " for the packed store");
-    // Every row derived: now write.
-    s.resolve = p.resolve; s.v = v; s.next = clock + 1;
-    if (p.rebuild) { s.counts.rebuilds++; if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length); }
+    // Every row derived: now write. A throw here (an allocation failing) leaves rows half written, so the
+    // store is dropped: the next read builds a new one, whose floor no follower holds (they take a snapshot).
+    s.next = clock + 1;
     const logged = s.logged;
-    p.ops.forEach(([item, slot], k) => { if (item) { s.counts.derived++; write(s, item, rows[k]); } else remove(s, slot); });
+    try {
+      if (p.rebuild) { s.counts.rebuilds++; if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length); }
+      p.ops.forEach(([item, slot], k) => { if (item) { s.counts.derived++; write(s, item, rows[k]); } else remove(s, slot); });
+    } catch (error) {
+      stores.delete(doc);
+      throw error;
+    }
+    s.resolve = p.resolve; s.v = v;
     if (s.logged !== logged || !was) clock = s.revision = s.next;
     // The first build is where followers start: it has no changes to report.
     if (!was) { s.logged = 0; s.floor = s.revision; }

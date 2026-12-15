@@ -181,9 +181,17 @@ namespace Waffle.Windows
             ui.Background(() =>
             {
                 FolderProject project = null;
+                Map conflict = null;
                 try
                 {
                     if (newManifest == null) CheckProjectSelection(selection);
+                    else
+                    {
+                        // The chosen folder names the project: a drive root or a name that is not portable is refused, as on Linux.
+                        string folderName = newManifest.Substring(0, newManifest.Length - ".waffle".Length);
+                        if (folderName.StartsWith(".", StringComparison.Ordinal) || FolderFormat.PathName(folderName).Contains("/")) throw FolderFormat.InvalidPath(folderName);
+                        FolderFormat.PathName(newManifest);
+                    }
                     bool directory = Directory.Exists(selection);
                     string root = directory ? selection : Path.GetDirectoryName(selection);
                     string name = newManifest ?? (directory ? FolderProject.SelectedManifest(native, root) : Path.GetFileName(selection));
@@ -204,8 +212,9 @@ namespace Waffle.Windows
                         if (!detected && File.Exists(Path.Combine(root, name))) throw new HostError("Choose a Waffle folder-format project manifest.");
                         if (selectedDocument == null)
                         {
+                            // The grant also serves the explicit conflict review, which the page opens from status.
                             try { project.Recover(); }
-                            catch (FolderConflict) { /* The grant also serves the explicit conflict review. */ }
+                            catch (FolderConflict) { conflict = (Map)project.Status(); }
                         }
                         if (!detected && !project.Detect()) throw new HostError("Select a folder containing a format 2 project.");
                     }
@@ -218,10 +227,12 @@ namespace Waffle.Windows
                         try
                         {
                             Register(opened, generation);
+                            var info = opened.Info;
+                            if (conflict != null) info["status"] = conflict;
                             var file = new Map { ["name"] = selectedDocument == null ? opened.Manifest : Path.GetFileName(selectedDocument),
-                                                 ["folderProject"] = opened.Info };
+                                                 ["folderProject"] = info };
                             if (memberPath != null) file["memberPath"] = memberPath;
-                            Reply(id, asFile ? (object)new List<object> { file } : opened.Info);
+                            Reply(id, asFile ? (object)new List<object> { file } : info);
                         }
                         catch (Exception e) { opened.Dispose(); if (asFile) ClearOpening(); Reply(id, null, Message(e)); }
                     });
@@ -238,16 +249,14 @@ namespace Waffle.Windows
         {
             if (!(ui is IFolderUi dialogs) || !(fs is IFolderPlatform native)) throw new HostError("Folder projects are unavailable here.");
             string mode = Str(request, "mode"); if (mode != "open" && mode != "create") throw FolderFormat.Invalid("chooser mode");
-            string hint = Str(request, "name");
-            if (hint != null) FolderFormat.PathName(hint);
             int generation = pageGeneration;
             dialogs.PickFolder(mode == "create", root =>
             {
                 if (generation != pageGeneration) return;
                 if (root == null) { Reply(id, false); return; }
-                string suggested = hint ?? new DirectoryInfo(root).Name;
-                if (!suggested.EndsWith(".waffle", StringComparison.OrdinalIgnoreCase)) suggested += ".waffle";
-                OfferFolder(root, id, false, mode == "create" ? suggested : null);
+                // A new project's manifest is named after the folder the user chose, as on macOS and Linux;
+                // the page names an untitled project after it.
+                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null);
             });
         }
         void FolderAction(int id, string action, Map r)

@@ -240,7 +240,7 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
   assert.ok(Math.abs(got["jlcpcb-4l"]["jlc-se50 Top"] - .356) < .02);
 }
 // ---- the new-project step: File › New / start page templates that start with a preset
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   require("../../app/packages/editor-tools/templates.js"); require("../../app/packages/fab-outputs/fab-presets-start.js");
   const T = WaffleTemplates;
   for (const [id, layers] of [["jlcpcb-2l", 2], ["jlcpcb-4l", 4], ["jlcpcb-6l", 6]]) {
@@ -250,6 +250,5 @@ globalThis.__testDone = (async () => {
     assert.equal(FP.plan(p, doc, id, {defs: defsOf(p)}).noop, true, "a new board is already on its preset");
   }
   console.log("fab-presets: ok");
-})();
-globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
+});
 

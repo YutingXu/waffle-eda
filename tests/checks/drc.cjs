@@ -10,7 +10,7 @@ globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
 }};
 require("../../app/packages/drc/rules.js");
 globalThis.WaffleGeometry = geometry;
-require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");require("../../app/packages/drc/parallel-segment.js");
 const R=WaffleRules, scope=WaffleDesignQueryRecord.selector, defs=new Map();
 const base=R.create();
 const withRules=(f,set=base)=>{const c=JSON.parse(JSON.stringify(set));f(c);R.validate(c);return c;};
@@ -164,6 +164,248 @@ out=run([part("U1",0,0),part("U2",0,1.15)],base,{defs:lib});
 assert.deepEqual(of(out,"silkToSilk").map(v=>[v.id,v.otherId].sort()),[["U1","U2"]]);
 close(of(out,"silkToSilk")[0].actual,.05);
 assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],width:.1},{kind:"graphic",id:"g2",layer:"Silk",points:[[1,0],[1,1]],width:.1}]),"silkToSilk").length,0,"free lines may touch");
+{
+  // A filled overlay graphic is ink over its whole area, convex or not; an exact region's cutout is not ink.
+  const ink=(points,extra)=>({kind:"graphic",id:"ink",layer:"Silk",fill:true,closed:true,width:0,points,...extra});
+  const inside=(graphic,x=2,y=2)=>of(run([pad("p","N",x,y),graphic],base,{types:["silkToMask"]}),"silkToMask");
+  const square=[[0,0],[10,0],[10,10],[0,10]],ell=[[0,0],[10,0],[10,4],[4,4],[4,10],[0,10]];
+  assert.equal(inside(ink(square)).length,1,"a pad under a filled square");
+  assert.deepEqual(inside(ink(ell)).map(v=>v.actual),[0],"a pad deep inside a filled L");
+  assert.equal(inside(ink(ell),7,7).length,0,"a pad in the L's notch");
+  const hole=[[7,7],[3,7],[3,3],[7,3]],contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
+  const ring=ink(square,{regionShape:{version:1,sig:WaffleBoardShape.signature(square),contour:contour(square),cutouts:[contour(hole)]}});
+  assert.equal(inside(ring,5,5).length,0,"a pad in an open cutout of the region");
+  assert.deepEqual(inside(ring,1.2,5).map(v=>v.actual),[0],"a pad under the region's rim");
+  const silk=out=>of(out,"silkToSilk").map(v=>[v.id,v.otherId,v.actual]);
+  assert.deepEqual(silk(run([part("U1",2,2),part("U2",1,8),ink(ell)],base,{defs:lib,types:["silkToSilk"]})),
+    [["U1","ink",0],["U1","ink",0],["U2","ink",0],["U2","ink",0]],"parts' overlay deep inside each arm of a free filled L");
+  // A custom pad's mask opening is its expanded outline, not its land's pieces.
+  const openings=withRules(c=>{Object.assign(c.list.find(r=>r.type==="silkToMask"),{gap:.1,exposedCopper:false});});
+  const custom={...pad("c","N",0,0,2,2,"custom"),poly:[[-1,-1],[1,-1],[1,0],[0,0],[0,1],[-1,1]],maskExpansion:.5};
+  const cross={kind:"graphic",id:"cross",layer:"Silk",points:[[.5,-1.3],[.5,-1.8]],width:0};
+  assert.deepEqual(of(run([custom,cross],openings,{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay across a custom pad's mask opening");
+  // A non-convex opening is measured as its convex pieces, in every mode: overlay wholly inside an arm
+  // of an L-shaped opening touches it, and overlay in its notch does not.
+  const L={...pad("L","N",0,0,2,2,"custom"),poly:[[-1,-1],[1,-1],[1,0],[0,0],[0,1],[-1,1]],maskExpansion:.05};
+  const mode=exposedCopper=>withRules(c=>{const r=c.list.find(r=>r.type==="silkToMask");r.gap=.1;if(exposedCopper==null)delete r.exposedCopper;else r.exposedCopper=exposedCopper;});
+  const line=(id,a,b)=>({kind:"graphic",id,layer:"Silk",points:[a,b],width:0});
+  for(const m of [false,true,null]){
+    assert.deepEqual(of(run([L,line("arm",[-.5,.6],[-.5,.4])],mode(m),{types:["silkToMask"]}),"silkToMask").map(v=>v.actual),[0],"overlay inside an arm, exposedCopper "+m);
+    assert.deepEqual(of(run([L,line("notch",[.7,.7],[.8,.8])],mode(m),{types:["silkToMask"]}),"silkToMask"),[],"overlay in the notch, exposedCopper "+m);
+  }
+  // A placed custom pad's opening is mirrored, turned and flipped as the land and the fabricated mask
+  // are. Overlay in the arm of a mirrored part's L is found; the other side of the pad is the notch.
+  // J: an L with arms of unequal width, so no mirror or turn of it equals another.
+  const J=[[-1,-1],[1,-1],[1,-.5],[0,-.5],[0,1],[-1,1]],landOf=(poly,angle=0)=>({pads:[{number:"1",x:.4,y:.2,angle,w:2,h:2,shape:"custom",drill:0,poly,maskExpansion:.05}],shapes:[]});
+  const lFp=new Map([["LFP",{id:"LFP",footprint:landOf(L.poly)}],["JFP",{id:"JFP",footprint:landOf(J,20)}]]);
+  const lPart=extra=>({kind:"part",id:"P",ref:"P",def:"LFP",x:0,y:0,angle:0,pinNets:{"1":"N"},...extra});
+  const dot=(id,[x,y],layer="Silk")=>({kind:"graphic",id,layer,points:[[x-.0002,y],[x+.0002,y]],width:0});
+  const lHits=(part,at,layer)=>of(run([part,dot("d",at,layer)],mode(false),{types:["silkToMask"],defs:lFp}),"silkToMask").length;
+  assert.deepEqual([lHits(lPart({mirror:true}),[.5,.5]),lHits(lPart({mirror:true}),[-.6,.6])],[1,0],"a mirrored part: the arm is on the right, the notch on the left");
+  const flipped=lPart({layer:"Bottom",mirror:true});
+  assert.deepEqual([lHits(flipped,[.5,.5],"Bottom silk"),lHits(flipped,[-.6,.6],"Bottom silk"),lHits(flipped,[.5,.5])],[1,0,0],"a part flipped to the bottom: its opening is on the bottom mask, mirrored");
+  assert.deepEqual([lHits(lPart({mirror:true,angle:90}),[.5,-.5]),lHits(lPart({mirror:true,angle:90}),[-.6,-.6])],[1,0],"mirrored, then turned");
+  // The invariant: for custom pads in each placement, the DRC opening (overlay found at a gap of 0.001)
+  // and the fabricated mask flash (WaffleMaskOpenings.collect) agree at sampled points away from the edge.
+  if(!globalThis.WaffleMaskOpenings)require("../../app/kernel/geometry/mask-openings.js");
+  const inRing=(q,ring)=>{let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [xi,yi]=ring[i],[xj,yj]=ring[j];if((yi>q[1])!==(yj>q[1])&&q[0]<(xj-xi)*(q[1]-yi)/(yj-yi)+xi)c=!c;}return c;};
+  const toEdge=(q,ring)=>Math.min(...ring.map((a,i)=>{const b=ring[(i+1)%ring.length],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((q[0]-a[0])*dx+(q[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(q[0]-a[0]-t*dx,q[1]-a[1]-t*dy);}));
+  const fine=withRules(c=>{const r=c.list.find(r=>r.type==="silkToMask");r.gap=.001;r.exposedCopper=false;});
+  let seed=12345;const rnd=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
+  const U=[[-1,-1],[1,-1],[1,1],[.5,1],[.5,-.5],[-.5,-.5],[-.5,1],[-1,1]];
+  const placements=[["free pad",{...L,id:"F"}],["free pad turned 30",{...L,id:"F",angle:30}],["free bottom pad",{...L,id:"F",layer:"Bottom"}],["free U",{...L,id:"F",poly:U,maskExpansion:.1}],["free J turned 30",{...L,id:"F",poly:J,angle:30}],
+    ...[["",{}],["turned 45",{angle:45}],["flipped, turned 30",{angle:30,layer:"Bottom",mirror:true}],["mirrored",{mirror:true}],["mirrored, turned 45",{mirror:true,angle:45}],["mirrored, turned 120",{mirror:true,angle:120}]]
+      .map(([how,extra])=>["J part "+how,lPart({def:"JFP",x:3,y:-2,...extra})])];
+  for(const [name,item] of placements){
+    const flashes=[];
+    WaffleMaskOpenings.collect({item,doc:board([item]),project:null,defs:lFp,defaults:{},layers:[{kind:"copper",name:"Top"},{kind:"copper",name:"Bottom"}],nominal(){},emit(m,role,layer,f){if(role==="mask")flashes.push([layer,f]);}});
+    assert.equal(flashes.length,1,name);
+    const [maskLayer,f]=flashes[0],silkLayer=maskLayer==="Top mask"?"Silk":"Bottom silk";
+    const rings=f.aperture.map(a=>WaffleGeometryCurves.flatten(a.outer,.0002).slice(0,-1).map(q=>Waffle.world(q,{x:f.at[0],y:f.at[1],angle:f.clockwiseDegrees,mirror:f.mirrorLocalX})));
+    const xs=rings.flat().map(q=>q[0]),ys=rings.flat().map(q=>q[1]),dots=[],inside=[];
+    while(dots.length<300){
+      const q=[Math.min(...xs)-.05+rnd()*(Math.max(...xs)-Math.min(...xs)+.1),Math.min(...ys)-.05+rnd()*(Math.max(...ys)-Math.min(...ys)+.1)];
+      if(Math.min(...rings.map(r=>toEdge(q,r)))<.003)continue;
+      dots.push(dot("d"+dots.length,q,silkLayer));if(rings.some(r=>inRing(q,r)))inside.push("d"+(dots.length-1));
+    }
+    const found=of(run([item,...dots],fine,{types:["silkToMask"],defs:lFp}),"silkToMask").map(v=>v.id);
+    assert.ok(inside.length>50&&inside.length<250,name+": both sides sampled");
+    assert.deepEqual(found.sort(),inside.sort(),name+": the DRC opening is the fabricated mask opening");
+  }
+  // The legacy measurement offsets the land by the expansion: the search reaches gap + expansion.
+  const wide={...L,maskExpansion:.3};
+  const legacy=of(run([wide,line("below",[-.5,-1.35],[.5,-1.35])],mode(null),{types:["silkToMask"]}),"silkToMask");
+  assert.equal(legacy.length,1,"legacy: 0.35 from the copper, 0.05 past the expanded outline");close(legacy[0].actual,.05);
+  // An exact overlay region's outer edges are grown by half its width; its cutouts are placed by the part.
+  const sq=[[0,0],[10,0],[10,10],[0,10]],hl=[[7,7],[3,7],[3,3],[7,3]],cont=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
+  const regionShape={version:1,sig:WaffleBoardShape.signature(sq),contour:cont(sq),cutouts:[cont(hl)]};
+  const near=of(run([{...pad("q","N",-.75,5),maskExpansion:0},{kind:"graphic",id:"rim",layer:"Silk",fill:true,closed:true,width:.4,points:sq,regionShape}],mode(false),{types:["silkToMask"]}),"silkToMask");
+  assert.equal(near.length,1,"a pad 0.25 from the region, whose 0.4 mm outline reaches 0.2 toward it");close(near[0].actual,.05);
+  const ringLib=new Map([["RING",{id:"RING",footprint:{pads:[],shapes:[{kind:"path",points:sq,fill:true,closed:true,width:0,style:"silk",regionShape}]}}]]);
+  const placed={kind:"part",id:"R1",ref:"R1",def:"RING",x:20,y:0,angle:0,pinNets:{}};
+  assert.deepEqual(of(run([placed,{...pad("h","N",25,5),maskExpansion:0}],mode(false),{types:["silkToMask"],defs:ringLib}),"silkToMask"),[],"a pad in the placed part's cutout");
+  assert.equal(of(run([placed,{...pad("h","N",21.2,5),maskExpansion:0}],mode(false),{types:["silkToMask"],defs:ringLib}),"silkToMask").length,1,"a pad under the placed part's rim");
+}
+{
+  // The broad phase visits only pairs a check can measure: never two of one role or of one owner.
+  const comb=(id,x,y)=>({kind:"graphic",id,layer:"Silk",width:.1,points:Array.from({length:11},(_,k)=>[x+k*.2,y+k%2*.1])});
+  let out=run([pad("p","N",1,0),comb("a",0,.65),comb("b",0,-1.2)],base,{types:["silkToMask"]});
+  assert.deepEqual(of(out,"silkToMask").map(v=>v.id),["a"]);
+  assert.ok(out.stats.candidates>0&&out.stats.candidates<=20,"silk to mask: overlay segments against the one opening, "+out.stats.candidates);
+  const outline={id:"O",footprint:{pads:[],shapes:[{kind:"path",points:Array.from({length:11},(_,k)=>[k*.2,k%2*.1]),width:.1,style:"silk"}]}};
+  out=run([{kind:"part",id:"U1",ref:"U1",def:"O",x:0,y:0,angle:0},{kind:"part",id:"U2",ref:"U2",def:"O",x:0,y:5,angle:0}],base,{defs:new Map([["O",outline]]),types:["silkToSilk"]});
+  assert.equal(out.stats.candidates,0,"silk to silk: no pair within one part's overlay");
+  const edge=withRules(c=>{c.list.push(rule("boardOutlineClearance","Edge",{gap:.3}));});
+  out=run([track("t","A",[[1,.2],[3,.2]]),track("u","B",[[1,.5],[3,.5]])],edge,{types:["boardOutlineClearance"]},{outline:[[0,0],[10,0],[10,10],[0,10]]});
+  assert.deepEqual(of(out,"boardOutlineClearance").map(v=>v.id),["t"]);
+  assert.ok(out.stats.candidates>0&&out.stats.candidates<=8,"board edge: copper against the outline's four edges, "+out.stats.candidates);
+  const holes=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"track-hole":.4};});
+  out=run([via("v","A",0,0),track("w","B",[[-1,.45],[1,.45]]),track("x","C",[[-1,.75],[1,.75]])],holes,{types:["clearance"]});
+  assert.deepEqual(of(out,"clearance").filter(v=>v.what==="Hole clearance").map(v=>v.otherId),["w"]);
+}
+{
+  // A rule type whose scopes read only what a subject key holds (net, class, kind, layer, component
+  // class) answers once per pair of keys; a scope that reads anything else is asked every time.
+  const counted=compiled=>{let calls=0;for(const r of Object.values(compiled.byType).flat())for(const k of ["m1","m2"])if(r[k]){const f=r[k];r[k]=o=>(calls++,f(o));}return ()=>calls;};
+  const keyed=withRules(c=>{c.netClasses={HV:["A","B"]};c.list.find(r=>r.type==="clearance").priority=2;c.list.push(rule("clearance","HV",{gap:.5,scope:scope("netclass","HV"),scope2:{languageVersion:1,source:"track on layer 'Top'"}}));});
+  let C=R.kit.compile(R.migrate(keyed),{doc:board([])}),calls=counted(C);
+  const at=(id,net,layer="Top",width=.2)=>({kind:"track",id,net,layer,span:layer==="Top"?[0,0]:[127,127],width,item:{kind:"track",id,net,layer,width}});
+  for(let i=0;i<50;i++){
+    assert.equal(C.clearanceRule(at("a"+i,"A"),at("c"+i,"C")).name,"HV");
+    assert.equal(C.clearanceRule(at("c"+i,"C"),at("a"+i,"B")).name,"HV","either way round");
+    assert.equal(C.clearanceRule(at("a"+i,"A"),at("c"+i,"C","Bottom")).name,"Clearance","the layer is in the key");
+    assert.equal(C.first("clearance",at("d"+i,"D")).name,"Clearance");
+  }
+  assert.ok(calls()<=24,"the keyed scopes ran "+calls()+" times for 200 answers");
+  const measured=withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source:"track where width < 0.3 mm"};});
+  C=R.kit.compile(R.migrate(measured),{doc:board([])});calls=counted(C);
+  for(let i=0;i<20;i++){
+    assert.equal(C.first("width",at("t"+i,"A","Top",.2))?.name,"Width","a thin track");
+    assert.equal(C.first("width",at("u"+i,"A","Top",.4)),null,"a wide track of the same net and layer");
+  }
+  assert.equal(calls(),40,"a scope that reads a track's width is asked for each track");
+  // Scopes that read nothing (All) are not keyed: a key would cost more than the matcher it saves.
+  C=R.kit.compile(R.migrate(base),{doc:board([])});calls=counted(C);
+  for(let i=0;i<50;i++){assert.equal(C.first("width",at("t"+i,"A")).name,"Width");assert.equal(C.clearanceRule(at("a"+i,"A"),at("b"+i,"B")).name,"Clearance");}
+  assert.equal(calls(),150,"All scopes are asked each time, as without the cache");
+  // Subjects that share a key but differ in what an uncached scope reads: each is answered for itself.
+  const lib=new Map([["res",{id:"res",kind:"part",name:"R",generic:{family:"resistor"},footprint:{pads:[]}}],["ic",{id:"ic",kind:"part",name:"IC",footprint:{pads:[]}}]]);
+  for(const [source,yes,no] of [
+    ["net where length > 50 mm",{kind:"net",name:"A",net:"A",length:60},{kind:"net",name:"A",net:"A",length:10}],
+    ["pad on layer 'Bottom'",{kind:"pad",id:"p",net:"A",layer:"Top",drill:.3},{kind:"pad",id:"q",net:"A",layer:"Top",drill:0}],
+    ["object on layer 'Silk'",{kind:"track",net:"A",layer:"Silk",span:[0,0]},{kind:"track",net:"A",layer:"Top",span:[0,0]}],
+    ["via on layer 'Bottom'",{kind:"via",net:"A",layer:"Multi",span:[0,127]},{kind:"via",net:"A",layer:"Multi",span:[0,0]}],
+    ["resistor",{kind:"part",def:"res",layer:"Top",span:[0,0]},{kind:"part",def:"ic",layer:"Top",span:[0,0]}]]){
+    C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source};})),{doc:board([]),defs:lib});
+    assert.deepEqual([yes,no,yes].map(o=>C.first("width",o)?.name??null),["Width",null,"Width"],source);
+  }
+  // first(), either() and pair() keep separate answers: one pair key can answer differently to each.
+  // Power↔Fast: a track of P against a track of P matches the first scope either way round (either),
+  // but not the second scope (pair).
+  const twoWays=withRules(c=>{c.netClasses={Power:["P"],Fast:["F"]};const t=c.list.find(r=>r.type==="clearance");
+    c.list=[{...t,id:"fast-power",name:"fast-power",priority:1,scope:scope("netclass","Power"),scope2:scope("netclass","Fast"),gap:.4},{...t,id:"all",name:"all",priority:2}];});
+  for(const order of [["pair","either"],["either","pair"]]){
+    C=R.kit.compile(R.migrate(twoWays),{doc:board([])});
+    const got=Object.fromEntries(order.map(q=>[q,C[q]("clearance",at("p1","P"),at("p2","P"))?.name]));
+    assert.deepEqual(got,{pair:"all",either:"fast-power"},order.join(" then "));
+  }
+  // The key reads each net field as its reader does: a subject whose own net is unset (its item's is
+  // set) is not the subject whose own net is set, for the netclass relation reads the subject's own.
+  const own={kind:"track",id:"o",net:"A",layer:"Top",span:[0,0],item:{kind:"track",id:"o",net:"A",layer:"Top"}};
+  const inherited={kind:"track",id:"i",layer:"Top",span:[0,0],item:{kind:"track",id:"i",net:"A",layer:"Top"}};
+  const alone=o=>R.kit.compile(R.migrate(keyed),{doc:board([])}).first("clearance",o)?.name;
+  assert.notEqual(alone(own),alone(inherited),"the two subjects have different answers");
+  C=R.kit.compile(R.migrate(keyed),{doc:board([])});
+  assert.deepEqual([C.first("clearance",own)?.name,C.first("clearance",inherited)?.name],[alone(own),alone(inherited)],"each is answered for itself on one compile");
+  // An empty net is not an absent one: `net.name != "GND"` holds for "" and the query context reads an
+  // absent net from the item. Each is answered for itself, whichever is asked first.
+  const notGnd=withRules(c=>{const t=c.list.find(r=>r.type==="clearance");c.list=[{...t,id:"not-gnd",name:"not-gnd",priority:1,scope:{languageVersion:1,source:'object where net.name != "GND"'},scope2:{languageVersion:1,source:"object"},gap:.5},{...t,id:"all",name:"all",priority:2}];});
+  const blank={net:"",layer:"Top",span:[0,0]},none={net:undefined,layer:"Top",span:[0,0]},ruleOf=o=>R.kit.compile(R.migrate(notGnd),{doc:board([])}).clearanceRule(o,o)?.name;
+  assert.notEqual(ruleOf(blank),ruleOf(none),"an empty net and an absent one have different answers");
+  for(const order of [[blank,none],[none,blank]]){
+    C=R.kit.compile(R.migrate(notGnd),{doc:board([])});
+    assert.deepEqual(order.map(o=>C.clearanceRule(o,o)?.name),order.map(ruleOf),"an empty and an absent net on one compile");
+  }
+  // A hasNet scope (the planner's field:hasNet) is cached: 50 answers ask its matcher once.
+  C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.type==="width").scope={languageVersion:1,source:"track where hasNet"};})),{doc:board([])});calls=counted(C);
+  for(let i=0;i<50;i++)assert.equal(C.first("width",at("h"+i,"A")).name,"Width");
+  assert.equal(calls(),1,"hasNet is a keyed read");
+  // A footprint's own pad pairs are skipped per pair, after the cached rule.
+  C=R.kit.compile(R.migrate(withRules(c=>{c.list.find(r=>r.name==="Clearance").ignoreFootprintPadPairs=true;},keyed)),{doc:board([])});
+  const pin=id=>({kind:"pad",ck:"pad",id,net:"A",layer:"Top",span:[0,0],component:"U1"});
+  assert.equal(C.clearanceRule(pin("1"),pin("1")),null,"one pad of one footprint");
+  assert.equal(C.clearanceRule(pin("1"),pin("2"))?.name,"Clearance","two pads of one footprint");
+}
+{
+  // Every rule type declares what it reads (RULE_READS): object kinds ("*": any) and the features
+  // beyond copper. Overlay features are extracted only when an active type or scope coverage reads them.
+  for(const t of Object.keys(R.types))assert.ok(Array.isArray(R.types[t].reads)&&R.types[t].reads.length&&R.RULE_READS[t]===R.RULE_READS[t]&&R.RULE_READS[t].length,t+" declares its reads");
+  assert.deepEqual(Object.keys(R.RULE_READS).sort(),Object.keys(R.types).sort());
+  assert.deepEqual(Object.keys(R.types).filter(t=>R.RULE_READS[t].includes("silk")).sort(),["silkToMask","silkToSilk"]);
+  const ink=(id,y)=>({kind:"graphic",id,layer:"Silk",width:.1,points:[[0,y],[3,y]]});
+  const items=[ink("s1",5),track("t","A",[[0,0],[3,0]]),{kind:"graphic",id:"s2",layer:"Silk",width:.1,fill:true,points:[[5,5],[7,5],[7,7],[5,7]]},track("u","B",[[0,.5],[3,.5]]),via("v","A",5,0)];
+  const full=R.kit.extract(board(items),defs),bare=R.kit.extract(board(items),defs,{silk:false});
+  assert.equal(bare.silk.length,0);assert.ok(full.silk.length>0);
+  assert.deepEqual(bare.copper.map(f=>[f.id,f.obj]),full.copper.map(f=>[f.id,f.obj]),"skipped overlay keeps every object number");
+  assert.equal(bare.objects,full.objects);
+  assert.equal(run(items,base,{types:["clearance"]}).stats.silk,0,"no active type reads overlay");
+  assert.ok(run(items,base,{types:["silkToSilk"]}).stats.silk>0,"Silk To Silk reads it");
+  const noSilkRules=withRules(c=>{for(const r of c.list)if(r.type==="silkToMask"||r.type==="silkToSilk")r.enabled=false;});
+  assert.ok(run(items,noSilkRules).stats.silk>0,"a full run's scope coverage reads it");
+  // Scope coverage: a rule whose scope matches only overlay matches something on a full run.
+  const overlayOnly=withRules(c=>{c.list.push(rule("clearance","OverlayOnly",{priority:1,gap:.2,scope:{languageVersion:1,source:"object on layer 'Silk'"}}));},noSilkRules);
+  const notes=run(items,overlayOnly).notes.filter(n=>/OverlayOnly/.test(n));
+  assert.deepEqual(notes,[],"an overlay-only scope matches the overlay");
+}
+{
+  // The local pass runs a type when the edited objects produce (now or before the edit) a feature it
+  // reads: featuresOf names the overlay ink, legend ink and pad mask openings those objects produce.
+  const F=items=>[...R.featuresOf(board(items),defs,items)].sort();
+  const ink={kind:"graphic",id:"s",layer:"Silk",width:.1,points:[[0,0],[3,0]]};
+  assert.deepEqual(F([track("t","A",[[0,0],[3,0]])]),[],"a track produces no overlay, legend or opening");
+  assert.deepEqual(F([{...via("v","A",0,0),tent:{top:false,bottom:false}}]),[],"no check measures a via's mask opening");
+  assert.deepEqual(F([ink]),["legend","silk"]);
+  assert.deepEqual(F([{...ink,layer:"Mechanical 1"}]),[],"the same graphic on a mechanical layer");
+  assert.deepEqual(F([pad("p","A",0,0)]),["openings"]);
+  assert.deepEqual(F([{kind:"label",id:"l",x:0,y:0,text:"R1",size:1}]),["legend"],"a label is on the top overlay unless it names a layer");
+  const types=["silkToMask","silkToSilk","clearance","acuteAngle"];
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["track"]),new Set()),["clearance","acuteAngle"],"a track edit runs neither overlay type");
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["via"]),new Set(["openings"])),["silkToMask","clearance"]);
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["graphic"]),new Set(["silk"])),["silkToMask","silkToSilk","clearance"]);
+  assert.deepEqual(R.rulesReadingKinds(types,new Set(["graphic"]),null),["silkToMask","silkToSilk","clearance"],"unknown features: every overlay type");
+}
+{
+  // An engine built before split and owner (no pairSides) returns every pair: pairs() then runs its
+  // own loop for a two-sided or owned broad phase, and it checks an engine's pairs before visiting any.
+  const F=Array.from({length:600},(_,k)=>({k,box:[k%30*.3,Math.floor(k/30)*.3,k%30*.3+.4,Math.floor(k/30)*.3+.4]}));
+  const owner=Uint32Array.from(F,f=>f.k>>2),visits=(split,own)=>{const out=[];R.kit.pairs(F,.1,(a,b)=>out.push(a.k,b.k),split,own);return out;};
+  const saved=globalThis.WaffleEngine;
+  const every=boxes=>{const n=boxes.length/4,out=[];for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)if(!(boxes[4*j]-boxes[4*i+2]>.1||boxes[4*i]-boxes[4*j+2]>.1||boxes[4*j+1]-boxes[4*i+3]>.1||boxes[4*i+1]-boxes[4*j+3]>.1))out.push(i,j);return Uint32Array.from(out);};
+  try{
+    globalThis.WaffleEngine=null;
+    const split=visits(250),owned=visits(null,owner),plain=visits();
+    assert.ok(split.length&&split.every((k,n)=>n%2?k>=250:k<250)&&owned.length<plain.length);
+    const asked=[];
+    globalThis.WaffleEngine={gridPairs:(...args)=>{asked.push(args.length);return every(args[0]);}};
+    assert.deepEqual(visits(250),split,"an engine without pairSides is not asked for two sides");
+    assert.deepEqual(visits(null,owner),owned,"nor for owners");
+    assert.deepEqual(asked,[],"the old engine is not called for them");
+    visits();assert.deepEqual(asked,[3],"it still runs the one-list broad phase, with three arguments");
+    globalThis.WaffleEngine={pairSides:true,gridPairs:boxes=>every(boxes)};
+    assert.deepEqual(visits(250),split,"pairs across neither side are refused, and the loop runs");
+    assert.deepEqual(visits(null,owner),owned,"pairs of one owner are refused");
+  }finally{globalThis.WaffleEngine=saved;}
+}
+
+{
+  // Parallel Segment takes the highest-priority rule whose scopes match, as every two-scope rule does;
+  // that rule's layer setting then says whether the pair is checked (Altium: one rule per pair).
+  const P=WaffleParallelSegment,b=board([track("Z","N1",[[0,5],[10,5]]),track("W","N2",[[0,5.1],[10,5.1]],.2,"Bottom"),track("P","N1",[[0,0],[10,0]]),track("Q","N2",[[0,.35],[10,.35]])]);
+  const set=withRules(c=>{c.list.push(rule("parallelSegment","Same",{priority:1,gap:.25,limit:5,layers:"same",accumulate:false}),rule("parallelSegment","Broadside",{priority:2,gap:.25,limit:5,layers:"adjacent",accumulate:false}));});
+  const hits=of(R.drc(b,defs,set,{types:["parallelSegment"]}),"parallelSegment");
+  assert.deepEqual(hits.map(v=>[v.ruleName,v.relation]),[["Same","same"]],"the broadside pair's rule is Same, which checks one layer only");
+  assert.ok(P.drc);
+}
 
 // Differential pairs: width, gap and uncoupled length; layer rows override.
 const pairRules=(f=()=>{})=>withRules(c=>{

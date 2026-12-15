@@ -20,6 +20,7 @@
 //  - clearance is not checked between the tie's own pads and bridge.
 // Each net keeps its own ratsnest: the tie never makes net A count as routed
 // through net B.
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleNetTies = (() => {
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const COPPER = /^(Top|Bottom|Multi|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
@@ -199,31 +200,8 @@ globalThis.WaffleNetTies = (() => {
     }
     return {skip, touch, resolve, ties};
   }
-  // Sparse disjoint sets for contacts, with path compression and union by size.
-  function islands() {
-    const parent = new Map(), size = new Map();
-    function root(n) {
-      let r = n;
-      while (parent.has(r)) r = parent.get(r);
-      while (n !== r) {
-        const next = parent.get(n);
-        parent.set(n, r);
-        n = next;
-      }
-      return r;
-    }
-    function join(a, b) {
-      a = root(a); b = root(b);
-      if (a === b) return false;
-      const sa = size.get(a) || 1, sb = size.get(b) || 1;
-      if (sa < sb) [a, b] = [b, a];
-      parent.set(b, a);
-      size.set(a, sa + sb);
-      size.delete(b);
-      return true;
-    }
-    return {root, join};
-  }
+  // Disjoint sets over the contacts' entities (union by size: the first entity's root wins a tie).
+  const islands = () => WaffleGeometry.keyedUnionFind();
   // The ties' answer from the contacts through their copper ([a, b] pairs of entities carrying their
   // roles), given each entity's ordinary copper island (rootOf: any value naming the island) and the
   // named nets of an island (netsOf: a Set, or undefined for an island of no named net). Returns

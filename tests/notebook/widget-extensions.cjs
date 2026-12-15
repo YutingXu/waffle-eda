@@ -140,4 +140,4 @@ async function run(){
   await queuedInteractions(E);
   X.shutdown();console.log("widget-extensions: two actual packages, owner and grant checks, bounded output, slow-worker budget and independent interaction passed");
 }
-globalThis.__testDone=run().catch(e=>{console.error(e.stack || e);globalThis.WaffleExtensions?.shutdown();if(globalThis.process)process.exitCode=1;throw e;});
+require("../support/async-suite.cjs")(()=>run().catch(e=>{globalThis.WaffleExtensions?.shutdown();throw e;}));

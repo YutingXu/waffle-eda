@@ -188,6 +188,4 @@ async function run() {
   assert.equal(mem.H.pin(pins[3].id, true)?.pinned ?? true, true, "and frees room for another pin");
   console.log("PASS clipboard history records, de-duplicates, recopies (system and in-app), checks kinds, pins, renames, deletes, trims to its limit and budget, persists pins per user and refuses untrusted saved entries.");
 }
-// The JSC shim waits for __testDone and fails on its rejection; Node sets the exit code.
-globalThis.__testDone = run();
-globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(run);

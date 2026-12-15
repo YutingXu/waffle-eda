@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
+if (!globalThis.WaffleSchCurves) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/schematic-authoring/sch-curves.js"); else if (typeof require === "function") require("../schematic-authoring/sch-curves.js"); }
 // KiCad 6–9 importer: .kicad_pcb boards, .kicad_sch sheets and .kicad_pro project
 // settings, read from the publicly documented S-expression file format.
 // Coordinates are millimetres with Y down in both programs, so points carry over
@@ -128,25 +129,33 @@ globalThis.WaffleKiCadImport = (() => {
   // Board Shape convention: degrees counter-clockwise on screen) and the polyline projection that
   // polygon-only tools read. Collinear points are a straight track.
   function trackArc(a, m, b) {
-    const k = G().circle3(a, m, b);
-    if (!k || !(k.r > 0 && k.r < 1e8) || k.c.some(v => !(Math.abs(v) < 1e8)))
-      return {points: [P(a), P(b)]};
-    const angle = p => -Math.atan2(p[1] - k.c[1], p[0] - k.c[0]) * 180 / Math.PI;
-    const start = angle(a), end = angle(b), ccw = n360(angle(m) - start) < n360(end - start);
-    const arc = {kind: /** @type {"arc"} */ ("arc"), c: P(k.c), r: k.r, start, end, ccw};
+    const arc = G().arcFrom3(a, m, b);
+    if (!arc) return {points: [P(a), P(b)]};
     const points = A.arcProjection(arc);
     F().spend(points.length);
     points[0] = P(a);
     points[points.length - 1] = P(b);
     return {points, arc};
   }
+  // A drawn arc keeps the importer's sampled points and gains the exact arc they follow (model.js pathArc).
+  // An arc given by its centre and angle (KiCad 5) brings the exact arc; three points are fitted.
+  const drawnArc = through => {
+    const arc = through && (through.exact || G().arcFrom3(through.a, through.m, through.b));
+    return arc ? {arc} : {};
+  };
+  // A symbol arc as the symbol editor holds it (sch-curves.js arc): screen degrees, clockwise from start to end.
+  function symbolArc(points, g) {
+    if (!g) return {points};
+    const start = -(g.ccw ? g.end : g.start);
+    return {points, arc: {x: g.c[0], y: g.c[1], r: g.r, start, end: start + Math.abs(A.arcSweep(g))}};
+  }
   // ------------------------------------------------------------ shared geometry
-  function bezier(c) {
-    if (c.length !== 4) return c;
-    return Array.from({length: 17}, (_, i) => {
-      const t = i / 16, u = 1 - t;
-      return [0, 1].map(k => u * u * u * c[0][k] + 3 * u * u * t * c[1][k] + 3 * u * t * t * c[2][k] + t * t * t * c[3][k]);
-    });
+  // A cubic Bézier as 16 even steps beside its control points relative to the first, sampled by
+  // the schematic curve owner so the points always match the curve it recovers (sch-curves.js).
+  const bezier = c => c.length === 4 ? WaffleSchCurves.bezierPoints(c, 16) : c;
+  function bezierPath(c) {
+    if (c.length !== 4) return {points: c};
+    return {points: bezier(c).map(P), bezier: {controlPoints: c.map(q => P([q[0] - c[0][0], q[1] - c[0][1]]))}};
   }
   // (pts (xy x y) ... (arc (start) (mid) (end))) -> points.
   function pts(n) {
@@ -185,7 +194,9 @@ globalThis.WaffleKiCadImport = (() => {
       if (!angle) return null;
       const r = Math.hypot(e[0] - s[0], e[1] - s[1]), a0 = Math.atan2(e[1] - s[1], e[0] - s[0]) * 180 / Math.PI;
       const points = G().arcPoints(s, r, a0, angle);
-      return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1)}};
+      // The board's angles are on screen (Y down) and clockwise for a positive angle; the native arc's are counter-clockwise.
+      const exact = {kind: "arc", c: P(s), r, start: -a0, end: -(a0 + angle), ccw: angle < 0};
+      return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1), exact}};
     }
     if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill: fillOn(n)} : null; }
     if (kind === "curve" || kind === "bezier") { const p = pts(n); return p.length ? {points: bezier(p), closed: false} : null; }
@@ -431,7 +442,7 @@ globalThis.WaffleKiCadImport = (() => {
           const width = strokeWidth(k), style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
           const layer = style === "package" ? {} : {layer: l};
           if (prim.circle) shapes.push({kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})});
-          else shapes.push({kind: "path", points: prim.points.map(P), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
+          else shapes.push({kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
             ...(prim.fill && prim.closed && width > 0 ? {strokeOutline:true} : {})});
         } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1]) && !hidden(k) && one(k, "at") && k[2]) {
           const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
@@ -536,7 +547,7 @@ globalThis.WaffleKiCadImport = (() => {
             }
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
-            const reason = reasons(curved(k) ? tessellated : "", dashed(k) ? solidLine : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
+            const reason = reasons(curved(k) && !target.arc ? tessellated : "", dashed(k) ? solidLine : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
             audit.record(target.kind === "text" ? "label" : "graphic", reason ? "approximated" : "kept", k, target, reason);
           }
         }
@@ -575,8 +586,8 @@ globalThis.WaffleKiCadImport = (() => {
         const width = strokeWidth(k), net = netOf(one(k, "net"));
         const points = prim.circle ? G().circlePoints(prim.circle.c, prim.circle.r) : prim.points.map(P);
         const closed = !!prim.closed || !!prim.circle;
-        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, layer: l, width: width || .2, net, ...lockFields(k)});
-        else doc.items.push({id: A.id(), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points,
+        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)});
+        else doc.items.push({id: A.id(), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
           layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)});
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
@@ -949,9 +960,8 @@ globalThis.WaffleKiCadImport = (() => {
       const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(alternate && style > 0 ? {alt: style === 2} : {})};
       const head = k[0], width = strokeWidth(k), fill = fillOn(k);
       if (head === "polyline" || head === "bezier") {
-        let p = pts(k);
-        if (head === "bezier") p = bezier(p);
-        if (p.length >= 2) shapes.push({kind: "path", style: "body", points: p.map(map), closed: false, fill, width, ...tag});
+        const p = head === "bezier" ? bezierPath(pts(k).map(map)) : {points: pts(k).map(map)};
+        if (p.points.length >= 2) shapes.push({kind: "path", style: "body", ...p, closed: false, fill, width, ...tag});
       } else if (head === "rectangle") {
         const a = xy(k, "start"), b = xy(k, "end");
         if (a && b) shapes.push({kind: "path", style: "body", points: [a, [b[0], a[1]], b, [a[0], b[1]], a].map(map), closed: true, fill, width, ...tag});
@@ -959,14 +969,20 @@ globalThis.WaffleKiCadImport = (() => {
         const c = xy(k, "center");
         if (c) shapes.push({kind: "circle", style: "body", ...pointXY(map(c)), r: num(val(k, "radius"), 1), width, ...(fill ? {fill: true} : {}), ...tag});
       } else if (head === "arc") {
-        const s = xy(k, "start"), m = xy(k, "mid"), e = xy(k, "end");
-        let p = null;
-        if (s && m && e) p = G().arc3(s, m, e);
-        else {
+        const through = [xy(k, "start"), xy(k, "mid"), xy(k, "end")];
+        let drawn = null;
+        if (through.every(Boolean)) {
+          const [a, m, b] = through.map(map);
+          drawn = symbolArc(G().arc3(a, m, b), G().arcFrom3(a, m, b));
+        } else {
+          // The radius form (KiCad 5): the exact centre and counter-clockwise angles, Y up.
           const rad = one(k, "radius"), c = xy(rad, "at"), r = num(val(rad, "length")), ang = one(rad, "angles");
-          if (c && r && ang) { const a0 = num(ang[1]), a1 = num(ang[2]); p = G().arcPoints(c, r, a0, ((a1 - a0) % 360 + 360) % 360 || 360); }
+          if (c && r && ang) {
+            const a0 = num(ang[1]), sweep = ((num(ang[2]) - a0) % 360 + 360) % 360 || 360, at = map(c);
+            drawn = symbolArc(G().arcPoints(at, r, -a0, -sweep), {kind: "arc", c: at, r, start: a0, end: a0 + sweep, ccw: true});
+          }
         }
-        if (p) shapes.push({kind: "path", style: "body", points: p.map(map), closed: false, fill, width, ...tag});
+        if (drawn) shapes.push({kind: "path", style: "body", ...drawn, closed: false, fill, width, ...tag});
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text is omitted."); continue; }
@@ -1006,7 +1022,7 @@ globalThis.WaffleKiCadImport = (() => {
       }
       if (audit && head !== "pin") {
         const shape = shapes[shapeIndex], kind = head === "text" ? "label" : ["polyline", "bezier", "rectangle", "circle", "arc"].includes(head) ? "graphic" : "unknown";
-        const reason = !shape ? kind === "unknown" ? unsupported : malformed : curved(k) ? tessellated : undefined;
+        const reason = !shape ? kind === "unknown" ? unsupported : malformed : curved(k) && !shape.arc && !shape.bezier ? tessellated : undefined;
         audit.record(kind, !shape ? "dropped" : reason ? "approximated" : "kept", k, shape, reason);
       }
     }
@@ -1182,13 +1198,13 @@ globalThis.WaffleKiCadImport = (() => {
         const at = xy(k, "at") || xy(k, "start"), size = xy(k, "size");
         if (at && size && size[0] > 0 && size[1] > 0) doc.items.push({id: A.id(), kind: "textframe", x: at[0], y: at[1], w: size[0], h: size[1], text: plain(k[1])});
       } else if (["polyline", "rectangle", "circle", "arc", "bezier"].includes(head)) {
-        let p;
+        let p, exact = {};
         if (head === "polyline") p = pts(k);
-        else if (head === "bezier") p = bezier(pts(k));
+        else if (head === "bezier") ({points: p, ...exact} = bezierPath(pts(k)));
         else if (head === "rectangle") { const a = xy(k, "start"), b = xy(k, "end"); p = [a, [b[0], a[1]], b, [a[0], b[1]], a]; }
         else if (head === "circle") p = G().circlePoints(xy(k, "center"), num(val(k, "radius"), 1));
-        else p = G().arc3(xy(k, "start"), xy(k, "mid"), xy(k, "end"));
-        if (p?.length >= 2) doc.items.push({id: A.id(), kind: "graphic", points: p.map(P), width: strokeWidth(k)});
+        else { const through = {a: xy(k, "start"), m: xy(k, "mid"), b: xy(k, "end")}; p = G().arc3(through.a, through.m, through.b); exact = drawnArc(through); }
+        if (p?.length >= 2) doc.items.push({id: A.id(), kind: "graphic", points: p.map(P), ...exact, width: strokeWidth(k)});
       } else if (head === "sheet") {
         const at = xy(k, "at"), size = xy(k, "size");
         if (!at || !size) return;
@@ -1233,7 +1249,7 @@ globalThis.WaffleKiCadImport = (() => {
         const item = doc.items[first], head = k[0];
         kind ||= item?.kind || SCHEMATIC_KINDS.get(head) || "unknown";
         if (!reason && item) {
-          if (curved(k) || head === "circle") reason = tessellated;
+          if (curved(k) && !item.arc && !item.bezier || head === "circle") reason = tessellated;
           else if (head === "global_label") reason = globalShapeLoss(val(k, "shape"));
           else if (head === "hierarchical_label" && ioApprox(val(k, "shape"))) reason = "The source label's electrical shape is simplified.";
           else if (head === "symbol" && doc.items.length > first + 1) reason = "Hidden power pins use generated named wires to retain their connectivity.";

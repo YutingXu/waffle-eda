@@ -122,4 +122,4 @@ async function workerTopology() {
     console.log("ok - shared worker topology and ERC parity through repeated sheet instances");
   } finally {H.compileCached = compile; N.summary = summary; U.reset();}
 }
-globalThis.__testDone = workerTopology().catch(error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(workerTopology);

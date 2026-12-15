@@ -205,4 +205,4 @@ async function test() {
   console.log("PASS native slide rows, single Undo, source/empty/partial behavior and bounded presentation state");
   console.log("Presenter 128 slides: 10,000 polls in " + ms.toFixed(1) + " ms; no source geometry reads");
 }
-test().catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(test);

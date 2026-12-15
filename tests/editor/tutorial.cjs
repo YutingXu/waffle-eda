@@ -142,4 +142,4 @@ const run = async () => {
   c4.dispose();
   console.log("SHIM-OK tutorial");
 };
-run().catch(e => { console.log("SHIM-FAIL " + e.message + "\n" + e.stack); });
+require("../support/async-suite.cjs")(run);

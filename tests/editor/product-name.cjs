@@ -5,7 +5,7 @@ const root = path.join(__dirname, "../.."), read = file => fs.readFileSync(path.
 for (const mod of ["i18n","model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model",
   "io","io-browser","parts","folder-project-ui"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const project = Waffle.project("Sensor");
   const converted = WaffleFormat2Model.fromEditor(project);
   const bytes = WaffleFormat2.serialize(converted.manifest);
@@ -44,4 +44,4 @@ globalThis.__testDone = (async () => {
     assert.doesNotMatch(read(file), /\bAtrium\b(?!\.)/, "old display name in " + file);
   }
   console.log("Waffle identity, 2.0 manifest and folder-picker defaults passed");
-})();
+});
