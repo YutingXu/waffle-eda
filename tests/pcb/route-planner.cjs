@@ -15,7 +15,7 @@ require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");
 require("../../app/packages/thermal/ipc2152.js");
-require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (index.html WaffleAutoplace deps)
+require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (the editor loads them in WafflePlanePlanner.ready)
 const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
 const RP = globalThis.WaffleRoutePlanner, PL = globalThis.WafflePlanePlanner, AP = globalThis.WaffleAutoplace;
 

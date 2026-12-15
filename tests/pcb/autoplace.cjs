@@ -15,7 +15,7 @@ require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");
 require("../../app/packages/thermal/ipc2152.js");
-require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (index.html WaffleAutoplace deps)
+require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (the editor loads them in WafflePlanePlanner.ready)
 require("../../app/kernel/transactions/proposal.js");
 require("../../app/kernel/runtime/atrium-api.js");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
@@ -264,6 +264,25 @@ test("needs a board outline", () => {
   const {doc, defs, project} = design({ics: 1});
   doc.outline = [];
   assert.throws(() => P.propose(project, doc, defs, {}), /board outline/);
+});
+
+test("ready() loads WaffleCalc through the lazy loader before the first plan, and fails with the reason", async () => {
+  const calc = globalThis.WaffleCalc, lazy = globalThis.WaffleLazy;
+  try {
+    await globalThis.WafflePlanePlanner.ready(); // already loaded: nothing to do
+    delete globalThis.WaffleCalc;
+    await assert.rejects(globalThis.WafflePlanePlanner.ready(), /calculators module \(calculators\.js\), which is not loaded/, "no loader, no calculators");
+    const asked = [];
+    globalThis.WaffleLazy = {need: name => { asked.push(name); globalThis.WaffleCalc = calc; return Promise.resolve(calc); }};
+    await globalThis.WafflePlanePlanner.ready();
+    assert.deepEqual(asked, ["WaffleCalc"]);
+    delete globalThis.WaffleCalc;
+    globalThis.WaffleLazy = {need: () => Promise.reject(Error("offline"))};
+    await assert.rejects(globalThis.WafflePlanePlanner.ready(), /could not be loaded: offline/);
+  } finally {
+    globalThis.WaffleCalc = calc;
+    if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
+  }
 });
 
 test("WaffleAPI (AI Assistant): dryRun reports, propose:edits hands back a guarded proposal, write:edits applies", async () => {

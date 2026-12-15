@@ -77,8 +77,9 @@ globalThis.WafflePlanePlanner = (() => {
   }
   // IPC-2152 width through WaffleCalc (Brooks & Adam). A missing calculator or IPC-2152 module is an error: an
   // IPC-2221 fallback once hid that MCP never loaded IPC-2152 and returned wider tracks (#239).
+  const MISSING = "Track widths need the calculators module (calculators.js), which is not loaded.";
   function trackWidth(current, rise, copperMm, internal) {
-    const C = globalThis.WaffleCalc || fail("Track widths need the calculators module (calculators.js), which is not loaded.");
+    const C = globalThis.WaffleCalc || fail(MISSING);
     const r = C.calculate("track_width", {current, rise, copper: Math.max(0.25, Math.min(6, copperMm / OZ)), layer: internal ? "internal" : "external"});
     return {width: r.values.width, method: "IPC-2152 (Brooks & Adam, WaffleCalc)"};
   }
@@ -267,5 +268,12 @@ globalThis.WafflePlanePlanner = (() => {
     if (!planOnly) { made = apply(doc, defs, planned, {select: a.assignments}); if (made.polygons.length || made.cutouts?.length) h.touched(); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(planned, made)};
   }
-  return Object.freeze({plan, apply, summary, headless, trackWidth, isGround, isSupply});
+  // The editor loads the calculators (and IPC-2152 with them) here, before the first plan, rather than with the
+  // placement bundle that holds this file. Headless hosts load them as this module's dependencies (mcp/commands.py).
+  async function ready() {
+    if (globalThis.WaffleCalc && globalThis.WaffleIPC2152) return;
+    if (!globalThis.WaffleLazy?.need) fail(MISSING);
+    try { await globalThis.WaffleLazy.need("WaffleCalc"); } catch (e) { fail("Track widths need the calculators module (calculators.js), which could not be loaded: " + (e?.message || e)); }
+  }
+  return Object.freeze({ready, plan, apply, summary, headless, trackWidth, isGround, isSupply});
 })();
