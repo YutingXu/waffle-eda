@@ -327,6 +327,25 @@ const done=(async()=>{
     if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
     if(hadLazy)globalThis.WaffleLazy=hadLazy;else delete globalThis.WaffleLazy;
   }
+  // A folder project: a call that reads or edits the project waits until every member and definition is
+  // loaded; settings and slides (which load their own source) do not; a permission revoked meanwhile refuses.
+  {
+    const p=A.clone(base),board2=p.documents.pop(),loads=[];let complete=false,release,perms={"read:project":true};
+    const folder={completeFor:purpose=>complete,requireClosure:o=>{loads.push(o.purpose);return new Promise(r=>release=()=>{p.documents.push(board2);complete=true;r();});}};
+    const fh={project:()=>p,documentId:()=>p.documents[0].id,revision:()=>0,edit:f=>f(),folderProject:()=>folder};
+    const core=API.create(fh,{extension:{id:"x",get permissions(){return perms;}}});
+    assert.equal(typeof core.call("units.get"),"string","a setting needs no member");
+    const listed=core.call("documents.list");
+    assert.equal(typeof listed.then,"function");assert.deepEqual(loads,["extension"]);
+    release();
+    assert.deepEqual((await listed).map(d=>d.id),base.documents.map(d=>d.id),"the board loaded meanwhile is listed");
+    assert.equal(core.call("documents.list").length,2,"once loaded, calls answer at once");
+    complete=false;const denied=core.call("items.list",[{kind:"part"}]);perms={};release();
+    await assert.rejects(denied,/read:project/);
+    perms={"read:project":true};complete=false;
+    await Promise.resolve(core.call("slides.list")).catch(()=>{});
+    assert.deepEqual(loads,["extension","extension"],"slides load their own source");
+  }
   // Security regressions: own fields only, no code-bearing proposals.
   {
     const s2=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;
