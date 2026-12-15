@@ -268,4 +268,9 @@ try {
   globalThis.WaffleGeometryReceipts = receipts;
 }
 
+// The legend pass pairs ink with openings only (its split): two texts over each other and two
+// pads side by side are never measured against each other.
+assert.deepEqual(hits(findings(board([ink("one", "O H"), ink("two", "O H"), pad("near", -.33, -3), pad("beside", -.33, -3.25)]))),
+  [["one", "beside"], ["one", "near"], ["two", "beside"], ["two", "near"]]);
+
 console.log("PASS silk-to-mask uses plotted legend ink and authored per-face apertures");

@@ -246,6 +246,45 @@ assert.equal(of(run([{kind:"graphic",id:"g1",layer:"Silk",points:[[0,0],[1,0]],w
   assert.deepEqual(of(run([placed,{...pad("h","N",25,5),maskExpansion:0}],mode(false),{types:["silkToMask"],defs:ringLib}),"silkToMask"),[],"a pad in the placed part's cutout");
   assert.equal(of(run([placed,{...pad("h","N",21.2,5),maskExpansion:0}],mode(false),{types:["silkToMask"],defs:ringLib}),"silkToMask").length,1,"a pad under the placed part's rim");
 }
+{
+  // The broad phase visits only pairs a check can measure: never two of one role or of one owner.
+  const comb=(id,x,y)=>({kind:"graphic",id,layer:"Silk",width:.1,points:Array.from({length:11},(_,k)=>[x+k*.2,y+k%2*.1])});
+  let out=run([pad("p","N",1,0),comb("a",0,.65),comb("b",0,-1.2)],base,{types:["silkToMask"]});
+  assert.deepEqual(of(out,"silkToMask").map(v=>v.id),["a"]);
+  assert.ok(out.stats.candidates>0&&out.stats.candidates<=20,"silk to mask: overlay segments against the one opening, "+out.stats.candidates);
+  const outline={id:"O",footprint:{pads:[],shapes:[{kind:"path",points:Array.from({length:11},(_,k)=>[k*.2,k%2*.1]),width:.1,style:"silk"}]}};
+  out=run([{kind:"part",id:"U1",ref:"U1",def:"O",x:0,y:0,angle:0},{kind:"part",id:"U2",ref:"U2",def:"O",x:0,y:5,angle:0}],base,{defs:new Map([["O",outline]]),types:["silkToSilk"]});
+  assert.equal(out.stats.candidates,0,"silk to silk: no pair within one part's overlay");
+  const edge=withRules(c=>{c.list.push(rule("boardOutlineClearance","Edge",{gap:.3}));});
+  out=run([track("t","A",[[1,.2],[3,.2]]),track("u","B",[[1,.5],[3,.5]])],edge,{types:["boardOutlineClearance"]},{outline:[[0,0],[10,0],[10,10],[0,10]]});
+  assert.deepEqual(of(out,"boardOutlineClearance").map(v=>v.id),["t"]);
+  assert.ok(out.stats.candidates>0&&out.stats.candidates<=8,"board edge: copper against the outline's four edges, "+out.stats.candidates);
+  const holes=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"track-hole":.4};});
+  out=run([via("v","A",0,0),track("w","B",[[-1,.45],[1,.45]]),track("x","C",[[-1,.75],[1,.75]])],holes,{types:["clearance"]});
+  assert.deepEqual(of(out,"clearance").filter(v=>v.what==="Hole clearance").map(v=>v.otherId),["w"]);
+}
+{
+  // An engine built before split and owner (no pairSides) returns every pair: pairs() then runs its
+  // own loop for a two-sided or owned broad phase, and it checks an engine's pairs before visiting any.
+  const F=Array.from({length:600},(_,k)=>({k,box:[k%30*.3,Math.floor(k/30)*.3,k%30*.3+.4,Math.floor(k/30)*.3+.4]}));
+  const owner=Uint32Array.from(F,f=>f.k>>2),visits=(split,own)=>{const out=[];R.kit.pairs(F,.1,(a,b)=>out.push(a.k,b.k),split,own);return out;};
+  const saved=globalThis.WaffleEngine;
+  const every=boxes=>{const n=boxes.length/4,out=[];for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)if(!(boxes[4*j]-boxes[4*i+2]>.1||boxes[4*i]-boxes[4*j+2]>.1||boxes[4*j+1]-boxes[4*i+3]>.1||boxes[4*i+1]-boxes[4*j+3]>.1))out.push(i,j);return Uint32Array.from(out);};
+  try{
+    globalThis.WaffleEngine=null;
+    const split=visits(250),owned=visits(null,owner),plain=visits();
+    assert.ok(split.length&&split.every((k,n)=>n%2?k>=250:k<250)&&owned.length<plain.length);
+    const asked=[];
+    globalThis.WaffleEngine={gridPairs:(...args)=>{asked.push(args.length);return every(args[0]);}};
+    assert.deepEqual(visits(250),split,"an engine without pairSides is not asked for two sides");
+    assert.deepEqual(visits(null,owner),owned,"nor for owners");
+    assert.deepEqual(asked,[],"the old engine is not called for them");
+    visits();assert.deepEqual(asked,[3],"it still runs the one-list broad phase, with three arguments");
+    globalThis.WaffleEngine={pairSides:true,gridPairs:boxes=>every(boxes)};
+    assert.deepEqual(visits(250),split,"pairs across neither side are refused, and the loop runs");
+    assert.deepEqual(visits(null,owner),owned,"pairs of one owner are refused");
+  }finally{globalThis.WaffleEngine=saved;}
+}
 
 {
   // Parallel Segment takes the highest-priority rule whose scopes match, as every two-scope rule does;
