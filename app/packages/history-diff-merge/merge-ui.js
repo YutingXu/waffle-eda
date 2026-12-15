@@ -271,11 +271,8 @@ globalThis.WaffleMergeUI = (() => {
     const GIT = G.WaffleGit;
     const decode = data => Uint8Array.fromBase64 ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), c => c.charCodeAt(0));
     const explain = (text, versions, verifyStages, resolveRemoved) => {
-      const d = el("dialog", null, "work-dialog ui-dialog gp-confirm"); d.setAttribute("aria-label", "Resolve merge conflicts");
-      const foot = el("div", null, "work-actions ui-dialog-actions"), close = btn("Close", () => d.close(), "is-primary");
-      if (!versions) foot.append(btn("Merge Three Files…", () => { d.close(); openFiles(host).catch(e => host.info(e.message)); }));
-      foot.append(close);
-      const title = el("h2", "Resolve merge conflicts"), body = el("div");
+      let d = null;
+      const body = el("div");
       body.append(el("p", text));
       if (versions) {
         const list = el("ul"), labels = {base:"Base", ours:"Ours", theirs:"Theirs"};
@@ -323,8 +320,9 @@ globalThis.WaffleMergeUI = (() => {
         }
         body.append(list);
       }
-      d.append(title, body, foot);
-      G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: close});
+      const merge = {label: "Merge Three Files…", run: dialog => { dialog.close(); openFiles(host).catch(e => host.info(e.message)); }};
+      d = G.WaffleShell.dialog({title: "Resolve merge conflicts", label: "Resolve merge conflicts", className: "gp-confirm", body: [body],
+        actions: [...versions ? [] : [merge], {label: "Close", primary: true, focus: true}]});
       return null;
     };
     if (!GIT?.available()) return explain("Merge conflicts are read from Git: open a project saved in a Git repository in the desktop app while a merge is in progress. Merge Three Files… merges any base, ours and theirs files.");

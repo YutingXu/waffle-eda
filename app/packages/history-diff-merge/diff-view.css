@@ -144,7 +144,7 @@
 .dv-pick-side span{font-size:var(--fs-11);color:var(--muted)}
 .dv-pick-side select{height:var(--ctl-h-lg);min-width:0}
 .dv-pick-doc{margin-top:var(--s-12)}
-.dv-pick-status{margin:0 auto 0 0;color:var(--muted);font-size:var(--fs-11);align-self:center}
+.dv-pick-status{flex:0 1 auto;margin:0 auto 0 0;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose);white-space:normal;align-self:center}
 .dv-recents{display:grid;gap:var(--s-2);margin-top:var(--s-12)}
 .dv-recents h3{margin:0}
 .dv-recent{text-align:left;font-family:var(--mono);font-size:var(--fs-11)}

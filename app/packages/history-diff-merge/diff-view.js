@@ -257,8 +257,6 @@ globalThis.WaffleDiffView = (() => {
     return picker(o);
   }
   function picker(o) {
-    const d = el("dialog", null, "work-dialog ui-dialog dv-picker"); d.setAttribute("aria-label", "Compare");
-    const title = el("h2", o.doc ? T("diff.view.compare_doc", {name: host.docById?.(o.doc)?.name || "document"}) : "Compare: choose revisions");
     const body = el("div");
     body.append(el("p", "Show what changed between two versions of the design: side by side, overlaid, swiped or blinked, with every change listed and explained.", "dv-intro"));
     const grid = el("div", null, "dv-pick-grid");
@@ -328,7 +326,7 @@ globalThis.WaffleDiffView = (() => {
     async function go(b, a) {
       if (busy) return;
       if (JSON.stringify(b) === JSON.stringify(a) && b.type !== "file") { status.textContent = "Choose two different revisions."; return; }
-      busy = true; run.disabled = true;
+      busy = true; run.button.disabled = true;
       try {
         const B = await readSpec(b, "before", t => { status.textContent = t; }, active); if (!B || !active()) return;
         const Aa = await readSpec(a, "after", t => { status.textContent = t; }, active); if (!Aa || !active()) return;
@@ -336,13 +334,14 @@ globalThis.WaffleDiffView = (() => {
         d.close();
         await start(B, Aa, {doc: docSel.value || o.doc || null});
       } catch (e) { if (alive) status.textContent = e.message; }
-      finally { busy = false; run.disabled = false; }
+      finally { busy = false; run.button.disabled = false; }
     }
-    const run = btn("Compare", () => go(specs.get(sides.b.value), specs.get(sides.a.value)), "is-primary");
-    const foot = el("div", null, "work-actions ui-dialog-actions"); foot.append(status, btn("Cancel", () => d.close()), run);
+    // Compare closes the picker itself once both sides are read; until then it stays open with the status.
+    const run = {label: "Compare", primary: true, run: () => go(specs.get(sides.b.value), specs.get(sides.a.value)).then(() => false)};
     body.append(grid, docRow, recents);
-    d.append(title, body, foot);
-    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: sides.b, beforeRemove() { alive = false; }});
+    const d = G.WaffleShell.dialog({title: o.doc ? T("diff.view.compare_doc", {name: host.docById?.(o.doc)?.name || "document"}) : "Compare: choose revisions",
+      label: "Compare", className: "dv-picker", body: [body], status, initialFocus: sides.b, actions: [{label: "Cancel"}, run],
+      onClose() { alive = false; }});
     return d;
   }
 
@@ -452,20 +451,18 @@ globalThis.WaffleDiffView = (() => {
     if (!S || !(S.a.working || S.b.working)) return;
     const {a, b, doc} = S;
     close(true);
-    const d = el("dialog", null, "work-dialog ui-dialog dv-outdated");
-    const title = el("h2", "The working design changed");
-    d.setAttribute("aria-label", title.textContent);
-    const refresh = btn("Refresh comparison", async () => {
-      refresh.disabled = true;
+    // Refresh stays open: the new comparison's start() closes this dialog through close().
+    const refresh = async d => {
       try {
         const side = s => s.working ? {...s, project: host.project()} : s;
         if (outdated === d) await start(side(b), side(a), {doc});
       } catch (e) { say(e.message); }
-    }, "is-primary");
-    const foot = el("div", null, "work-actions ui-dialog-actions");
-    foot.append(btn("Close", () => d.close()), refresh); d.append(title, foot);
+      return false;
+    };
+    const d = G.WaffleShell.dialog({title: "The working design changed", label: "The working design changed", className: "dv-outdated",
+      actions: [{label: "Close"}, {label: "Refresh comparison", primary: true, focus: true, run: refresh}],
+      onClose() { if (outdated === d) outdated = null; }});
     outdated = d;
-    G.WaffleShell.openDialog(d, {title, actions: foot, initialFocus: refresh, beforeRemove() { if (outdated === d) outdated = null; }});
   }
   function say(t) { if (S?.live) S.live.textContent = t; host?.info?.(t); }
   function announce(t) { if (S?.live) { S.live.textContent = ""; setTimeout(() => { if (S?.live) S.live.textContent = t; }, 30); } }
