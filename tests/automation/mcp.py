@@ -511,6 +511,8 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(routing["routed"] + routing["unrouted_count"], routing["connections"])
         planes = self.tool("propose_planes", {"mode": "plan"}, timeout=60)
         self.assertTrue(planes["copper"] and "untrusted_design_text" in planes)
+        # Track widths come from IPC-2152 (calculators.js through ipc2152.js), not the IPC-2221 fallback (#239).
+        self.assertTrue(planes["nets"] and all(n["method"].startswith("IPC-2152") for n in planes["nets"]), [n["method"] for n in planes["nets"]])
         self.assertIn("allow-write", self.tool("propose_planes", {"mode": "write"}, error=True))
         self.assertIn("unknown field", self.tool("propose_placement", {"constraints": {"magic": 1}}, error=True))
         support = self.tool("place_support_components", {"mode": "plan", "scope": "all"}, timeout=60)  # sync-placement
