@@ -298,8 +298,6 @@ interface WaffleModelAPI {
   /** Whether `item` may take designator `nextRef` on `doc` (distinct gates of one multi-gate definition share a ref), and the link to share. */
   canShareDesignator(doc: {items?: Item[]} | null | undefined, item: PartItem, nextRef: unknown, defs?: Map<string, Definition> | null): {ok: boolean; link: string | null};
   gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null, count?: number | Definition | null): G;
-  /** A host without a change journal project (the MCP worker) calls this as each command starts: gate views last one command. */
-  beginOperation(): void;
   unitOf(item?: {unit?: unknown; part?: unknown} | null): number | null;
   unitCount(def?: {unitCount?: unknown; symbol?: {parts?: number} | null} | null): number | null;
   designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;

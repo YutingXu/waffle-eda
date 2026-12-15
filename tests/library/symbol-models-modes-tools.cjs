@@ -374,28 +374,39 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
 
   // Waffle.gate & Waffle.pins & WaffleSymbolEditor.filterGate
   {
-    // Without a change journal holding a project (headless), a symbol edited in place is gated afresh.
+    // Without a change journal holding a project, or while an edit is unrecorded, a symbol edited in place is gated afresh.
     const sym = {parts: 2, pins: [{number: "1", part: 1, x: 0, y: 0}], shapes: []}, had = globalThis.WaffleUndoStore;
-    for (const store of [undefined, {libraryVersion: () => 0, unrecorded: () => false, root: () => null}]) {
+    for (const store of [undefined, {libraryVersion: () => 0, unrecorded: () => false, root: () => null}, {libraryVersion: () => 0, unrecorded: () => true, root: () => ({})}]) {
       globalThis.WaffleUndoStore = store; sym.pins[0].part = 1;
       assert.equal(A.gate(sym, {unit: 1}).pins.length, 1);
       sym.pins[0].part = 2;
       assert.equal(A.gate(sym, {unit: 1}).pins.length, 0, "the moved pin leaves gate 1");
     }
+    // With a journal that holds a project and nothing unrecorded, views are kept until the library version moves.
+    let version = 1; globalThis.WaffleUndoStore = {libraryVersion: () => version, unrecorded: () => false, root: () => ({})};
+    sym.pins[0].part = 1; A.gate(sym, {unit: 1}); sym.pins[0].part = 2;
+    assert.equal(A.gate(sym, {unit: 1}).pins.length, 1, "kept until the edit is recorded");
+    version++; assert.equal(A.gate(sym, {unit: 1}).pins.length, 0);
     if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore;
   }
-  const g0 = A.gate(def.symbol, {displayMode: 0});
-  const g1Legacy = A.gate(def.symbol, {alt: true});
-  const g1Mode = A.gate(def.symbol, {displayMode: 1});
-  const g2 = A.gate(def.symbol, {displayMode: 2});
-  assert.equal(g0.pins.length, 2);
-  assert.equal(g0.pins.find(p => p.number === "2").name, "Y");
-  assert.equal(g1Legacy.pins.find(p => p.number === "2").inverted, true, "legacy {alt: true} resolves mode 1");
-  assert.equal(g1Mode.shapes.some(s => s.kind === "circle" && s.r === 2.54), true);
-  assert.equal(g2.pins.find(p => p.number === "2").name, "Y_IEEE", "mode 2 resolves IEEE pin");
-  assert.equal(g2.shapes.some(s => s.kind === "path" && s.points?.length === 3), true, "mode 2 resolves IEEE triangle");
-  assert.equal(SE.filterGate(def.symbol, 1, 2).pins.find(p => p.number === "2").name, "Y_IEEE");
-  assert.equal(SE.filterGate(def.symbol, 1, true).pins.find(p => p.number === "2").inverted, true);
+  // The display modes, gated afresh and through kept views.
+  for (const journal of [false, true]) {
+    const had = globalThis.WaffleUndoStore;
+    if (journal) globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => false, root: () => ({})};
+    const g0 = A.gate(def.symbol, {displayMode: 0});
+    const g1Legacy = A.gate(def.symbol, {alt: true});
+    const g1Mode = A.gate(def.symbol, {displayMode: 1});
+    const g2 = A.gate(def.symbol, {displayMode: 2});
+    assert.equal(g0.pins.length, 2);
+    assert.equal(g0.pins.find(p => p.number === "2").name, "Y");
+    assert.equal(g1Legacy.pins.find(p => p.number === "2").inverted, true, "legacy {alt: true} resolves mode 1");
+    assert.equal(g1Mode.shapes.some(s => s.kind === "circle" && s.r === 2.54), true);
+    assert.equal(g2.pins.find(p => p.number === "2").name, "Y_IEEE", "mode 2 resolves IEEE pin");
+    assert.equal(g2.shapes.some(s => s.kind === "path" && s.points?.length === 3), true, "mode 2 resolves IEEE triangle");
+    assert.equal(SE.filterGate(def.symbol, 1, 2).pins.find(p => p.number === "2").name, "Y_IEEE");
+    assert.equal(SE.filterGate(def.symbol, 1, true).pins.find(p => p.number === "2").inverted, true);
+    if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore;
+  }
 
   // Validate full project + ECO with placed 3-mode part in displayMode 2
   const defWithFp = {
