@@ -50,6 +50,7 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
       assert.ok(sag(pts, [0, 0], r) <= .005 + 2e-6, name + " r " + r + " chord error " + sag(pts, [0, 0], r));
   }
   assert.equal(g.circlePoints([0, 0], 5e4).length, 3601, "a 50 m circle stops at the 3600-segment budget");
+  assert.equal(g.arc3([100, 0], [100 * Math.SQRT1_2, 100 * Math.SQRT1_2], [0, 100]).length, 80, "a quarter arc of r 100 needs 79 segments at 0.005 mm, no more");
 }
 
 // ------------------------------------------------------------------ curved wires keep their arc
