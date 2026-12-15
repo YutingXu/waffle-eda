@@ -67,7 +67,7 @@ globalThis.WaffleSVGCanvas = (() => {
     function replay(p) {
       const saved = [path, open];
       path = []; open = false;
-      for (const [name, args] of p.ops) ops[name](...args);
+      for (const [name, args] of p.ops || globalThis.WafflePathRecord?.ops(p) || []) ops[name](...args); // path-record.js may own Path2D
       const d = path.join("");
       [path, open] = saved;
       return d;

@@ -402,6 +402,7 @@ globalThis.WaffleFabPresets = (() => {
   }
   function headless(op, a = {}, env = {}) {
     if (op === "fab_presets_list") {
+      if (a.id && list().length && !list().some(p => p.id === a.id)) fail("id " + a.id + " names no fab preset. list_fab_presets without id lists them with their IDs.");
       const rows = list().filter(p => !a.vendor || p.vendor === a.vendor).filter(p => !a.layers || p.layers === a.layers);
       const doc = env.project ? (env.project().documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id)) : null;
       if (env.project && a.document_id && !doc) fail("No board layout " + a.document_id + ". list_documents lists the documents with their IDs and kinds.");

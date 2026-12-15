@@ -57,7 +57,6 @@ apply_proposal	C7.type	file limit offset proposal_sha256 source_sha256	# does no
 autoroute	C7.count	components layers nets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 autoroute	C7.enum	engine mode strategy	# does not quote what was received ("zz-not-an-option")
 autoroute	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-autoroute	C7.id	document_id	# does not name the argument document_id
 autoroute	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 autoroute	C7.range	time_limit_ms	# does not quote what was received (99); does not state what is accepted (100); does not state what is accepted (600000)
 autoroute	C7.type	components document_id layers nets source_sha256 time_limit_ms	# does not quote what was received (7)
@@ -66,7 +65,6 @@ board_connectivity	C7.enum	section	# does not quote what was received ("zz-not-a
 board_connectivity	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 board_connectivity	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 board_connectivity	C7.type	document_id limit offset	# does not quote what was received (7)
-calculate	C6.id	document_id	# accepts an unknown ID
 calculate	C7.enum	calculator	# does not quote what was received ("zz-not-an-option")
 calculate	C7.length	block_id document_id expression instance_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 calculate	C7.type	block_id document_id expression inputs instance_id	# does not quote what was received (7)
@@ -74,7 +72,6 @@ check	C7.count	checks documents	# does not quote what was received (["a0", "a1",
 check	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 check	C7.type	checks documents domains fab hints include_waived limit merge offset severity	# does not quote what was received ("zz")
 check	C8.examined	-	# the check result does not state what it examined
-check	C8.scope	checks	# an unknown ID turns a failing check into a pass
 check_board_rules	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 check_board_rules	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 check_board_rules	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
@@ -93,11 +90,9 @@ connect	C7.required	net pins	# does not state what is accepted (string)
 connect	C7.type	allow_join net pins pins[0].designator pins[0].pin sheet source_sha256 stub	# does not quote what was received (7)
 constraints	C6.bound	action	# refuses the enum value set, which the declaration allows
 constraints	C6.crash-full	-	# an internal error reaches the caller
-constraints	C6.id	document_id	# accepts a schematic ID; the description names pcb
 constraints	C7.count	changes	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (200)
 constraints	C7.enum	action changes[0].scope1.kind changes[0].scope2.kind changes[0].tab changes[0].type mode scope1.kind scope2.kind settings.measure settings.sides tab type	# does not quote what was received ("zz-not-an-option")
 constraints	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-constraints	C7.id	document_id	# does not name the argument document_id
 constraints	C7.length	changes[0].key changes[0].name changes[0].other changes[0].ruleId changes[0].scope1.value changes[0].scope2.value changes[0].value create_from.net create_from.pair document_id filter key name other ruleId scope1.value scope2.value template value	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 constraints	C7.range	limit offset settings.defaultGap	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (100)
 constraints	C7.required	action	# does not state what is accepted (list or set or apply_template)
@@ -127,7 +122,6 @@ create_symbol_from_table	C7.required	table	# does not state what is accepted (st
 create_symbol_from_table	C7.type	columns columns.alternates columns.description columns.gate columns.hidden columns.name columns.number columns.side columns.type def_id description footprint_def_id header name parameters prefix smart_typing source_sha256 split_names table value	# does not quote what was received (7)
 current_capacity_check	C7.count	nets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 current_capacity_check	C7.enum	method source	# does not quote what was received ("zz-not-an-option")
-current_capacity_check	C7.id	document_id	# does not name the argument document_id
 current_capacity_check	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 current_capacity_check	C7.range	k max_rise max_rows plating_um	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (100)
 current_capacity_check	C7.type	currents document_id ignore_rules k max_rise max_rows nets only_failing plating_um	# does not quote what was received (7)
@@ -146,7 +140,6 @@ dfm_check	C7.length	document_id preset	# does not quote what was received ("aaaa
 dfm_check	C7.range	limit	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 dfm_check	C7.type	checks document_id limit preset	# does not quote what was received (7)
 dfm_check	C8.examined	-	# the check result does not state what it examined
-dfm_check	C8.scope	checks	# an empty selection turns a failing check into a pass
 diff_designs	C7.count	options.ignoreFields options.ignoreKinds options.match	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (64)
 diff_designs	C7.enum	category format options.schematicNets section severity	# does not quote what was received ("zz-not-an-option")
 diff_designs	C7.length	after before document_id net path query	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (1024)
@@ -154,7 +147,6 @@ diff_designs	C7.minimal	-	# the refusal of the minimal call names no argument th
 diff_designs	C7.range	limit offset options.angleTolerance options.copperTolerance options.matchTolerance options.tolerance	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (10)
 diff_designs	C7.required	before	# does not state what is accepted (string)
 diff_designs	C7.type	after before document_id limit net offset options options.angleTolerance options.copperTolerance options.drc options.groupBoardMoves options.ignoreAutoNetNames options.ignoreComments options.ignoreFields options.ignoreKinds options.ignoreMetadata options.ignoreOrder options.ignorePourFill options.match options.matchTolerance options.tolerance path query	# does not quote what was received (7)
-drc_waivers	C7.id	document_id	# does not name the argument document_id
 drc_waivers	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 drc_waivers	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 drc_waivers	C7.type	document_id limit offset	# does not quote what was received (7)
@@ -188,14 +180,12 @@ export_drawing	C7.type	date drawings output_dir sheet variant	# does not quote w
 export_idx	C6.bound	kind	# refuses the enum value changes, which the declaration allows
 export_idx	C7.enum	kind mode	# does not quote what was received ("zz-not-an-option")
 export_idx	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-export_idx	C7.id	document_id	# does not name the argument document_id
 export_idx	C7.length	batch date document_id output_dir	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 export_idx	C7.required	kind	# does not state what is accepted (baseline or changes or response or idf)
 export_idx	C7.type	batch date document_id output_dir pin_holes record source_sha256 vias	# does not quote what was received (7)
 export_kicad	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 export_kicad	C7.length	document_id output_dir	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 export_kicad	C7.type	document_id output_dir	# does not quote what was received (7)
-export_netlist	C6.id	document_id	# accepts a schematic ID; the description names pcb
 export_netlist	C7.enum	format source	# does not quote what was received ("zz-not-an-option")
 export_netlist	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 export_netlist	C7.length	date document_id output_dir	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
@@ -223,10 +213,8 @@ extract_layout_block	C7.type	anchor_component components document_id include_sch
 fanout	C7.count	components	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 fanout	C7.enum	direction engine mode style via_placement	# does not quote what was received ("zz-not-an-option")
 fanout	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-fanout	C7.id	document_id	# does not name the argument document_id
 fanout	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 fanout	C7.type	components document_id source_sha256	# does not quote what was received (7)
-field_solve	C6.id	document_id	# accepts an unknown ID
 field_solve	C7.enum	dispersion quality vary	# does not quote what was received ("zz-not-an-option")
 field_solve	C7.length	document_id layer	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 field_solve	C7.range	f_ghz target	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (200)
@@ -241,7 +229,6 @@ footprint_wizard	C7.type	csv dims pads preset	# does not quote what was received
 generate_bom	C6.bound	board columns sort	# refuses the optional argument alone without naming the argument
 generate_bom	C7.count	columns group_by	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (64)
 generate_bom	C7.enum	source	# does not quote what was received ("zz-not-an-option")
-generate_bom	C7.id	board	# does not name the argument board
 generate_bom	C7.length	board date output_dir sort.key variant view	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 generate_bom	C7.range	min_run preview	# does not quote what was received (1); does not state what is accepted (2); does not state what is accepted (1000)
 generate_bom	C7.type	board columns date formats group_by min_run output_dir preview sort sort.descending sort.key title_block variant view	# does not quote what was received ("zz")
@@ -253,7 +240,6 @@ generate_fabrication	C7.length	date document_id file_stem output_dir pnp_rotatio
 generate_fabrication	C7.range	mask_expansion paste_expansion	# does not quote what was received (-3); does not state what is accepted (-2); does not state what is accepted (2)
 generate_fabrication	C7.type	assembly_bottom assembly_top date document_id drill_drawing drill_report file_stem include ipc356 layers mask_expansion output_dir paste_expansion pnp pnp_provenance pnp_rotation_overrides profile_width readme tent_vias variant zip	# does not quote what was received (7)
 get_rule	C6.bound	rule_id	# refuses the optional argument alone without naming the argument
-get_rule	C7.id	document_id	# does not name the argument document_id
 get_rule	C7.length	document_id rule_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 get_rule	C7.type	document_id rule_id	# does not quote what was received (7)
 impedance_plan	C6.minimal	profile+signal+spec+tag	# refused for want of an argument the declaration calls optional
@@ -311,7 +297,6 @@ list_comments	C7.type	document_id limit offset query	# does not quote what was r
 list_components	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 list_components	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 list_components	C7.type	document_id limit offset	# does not quote what was received (7)
-list_fab_presets	C6.id	id	# accepts an unknown ID
 list_fab_presets	C7.id	document_id	# does not name the argument document_id
 list_fab_presets	C7.length	document_id id vendor	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 list_fab_presets	C7.range	layers	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (64)
@@ -326,8 +311,6 @@ list_insights	C7.id	document_id	# does not name the argument document_id
 list_insights	C7.length	check document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 list_insights	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 list_insights	C7.type	all_signals check document_id include_dismissed limit offset	# does not quote what was received (7)
-list_insights	C8.examined	-	# the check result does not state what it examined
-list_insights	C8.scope	document_id	# a schematic ID turns a failing check into a pass
 list_items	C7.count	kinds	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (40)
 list_items	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 list_items	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
@@ -337,18 +320,14 @@ list_library	C7.type	limit offset	# does not quote what was received ("zz")
 list_nets	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 list_nets	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 list_nets	C7.type	document_id limit offset	# does not quote what was received (7)
-list_notebook	C6.id	item_id	# accepts an unknown ID
-list_notebook	C7.id	document_id	# does not name the argument document_id
 list_notebook	C7.length	document_id item_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 list_notebook	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 list_notebook	C7.type	document_id item_id limit offset	# does not quote what was received (7)
 list_releases	C7.range	limit	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (200)
 list_releases	C7.type	limit	# does not quote what was received ("zz")
-list_rule_sets	C7.id	document_id	# does not name the argument document_id
 list_rule_sets	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 list_rule_sets	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 list_rule_sets	C7.type	document_id limit offset	# does not quote what was received (7)
-list_rules	C7.id	document_id	# does not name the argument document_id
 list_rules	C7.length	document_id type	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 list_rules	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 list_rules	C7.type	document_id limit offset type	# does not quote what was received (7)
@@ -359,7 +338,6 @@ list_source_rules	C7.type	document_id limit offset priority	# does not quote wha
 list_translators	C7.enum	direction	# does not quote what was received ("zz-not-an-option")
 list_workspace_projects	C7.range	max_depth	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (6)
 list_workspace_projects	C7.type	max_depth query	# does not quote what was received ("zz")
-matched_length_report	C7.id	document_id	# does not name the argument document_id
 matched_length_report	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 matched_length_report	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 matched_length_report	C7.type	document_id limit offset via_heights	# does not quote what was received (7)
@@ -367,7 +345,6 @@ matched_length_report	C8.examined	-	# the check result does not state what it ex
 mcad_status	C6.bound	enclosure	# refuses the optional argument alone without naming the argument
 mcad_status	C7.count	offset	# does not quote what was received (["a0", "a1", "a2", "a3"]); does not state what is accepted (3)
 mcad_status	C7.enum	derive.mode	# does not quote what was received ("zz-not-an-option")
-mcad_status	C7.id	document_id	# does not name the argument document_id
 mcad_status	C7.length	document_id enclosure	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 mcad_status	C7.range	derive.inset derive.z gap rz	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (100)
 mcad_status	C7.type	derive derive.inset derive.up derive.z document_id enclosure gap list offset rz	# does not quote what was received (7)
@@ -387,12 +364,10 @@ multi_route	C7.range	gap time_limit_ms width	# does not quote what was received 
 multi_route	C7.required	starts	# does not state what is accepted (array)
 multi_route	C7.type	document_id ends gap layer nets require_all source_sha256 starts starts[0].component starts[0].layer starts[0].pad starts[0].x starts[0].y time_limit_ms to width	# does not quote what was received (7)
 net_lengths	C7.count	nets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-net_lengths	C7.id	document_id	# does not name the argument document_id
 net_lengths	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 net_lengths	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 net_lengths	C7.type	document_id limit nets offset via_heights	# does not quote what was received (7)
 notebook_widgets	C6.bound	action	# refuses the enum value get, which the declaration allows
-notebook_widgets	C6.id	document_id part	# accepts an unknown ID
 notebook_widgets	C7.count	columns items rows sources	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (256)
 notebook_widgets	C7.enum	action channel event_type mode	# does not quote what was received ("zz-not-an-option")
 notebook_widgets	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
@@ -408,21 +383,18 @@ optimise_bom	C6.bound	board	# refuses the optional argument alone without naming
 optimise_bom	C7.count	proposals	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 optimise_bom	C7.enum	mode source	# does not quote what was received ("zz-not-an-option")
 optimise_bom	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-optimise_bom	C7.id	board	# does not name the argument board
 optimise_bom	C7.length	board	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 optimise_bom	C7.range	limit	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (200)
 optimise_bom	C7.type	board checks limit proposals source_sha256	# does not quote what was received (7)
 panelize	C6.bound	panel_id	# refuses the optional argument alone without naming the argument
 panelize	C7.enum	mode rotation separation	# does not quote what was received ("zz-not-an-option")
 panelize	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-panelize	C7.id	document_id	# does not name the argument document_id
 panelize	C7.length	date document_id fab_profile name output_dir panel_id revision	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 panelize	C7.range	cols hole hole_offset pitch rails.width rows spacing tab_width tabs_per_edge	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (30)
 panelize	C7.type	cells cols cuts date document_id fab_profile fiducials generate hole hole_offset name output_dir panel_id pitch rails rails.bottom rails.left rails.right rails.top rails.width revision rows source_sha256 spacing tab_width tabs_per_edge text tooling	# does not quote what was received (7)
 pdn_analyze	C6.minimal	net+setups	# refused for want of an argument the declaration calls optional
 pdn_analyze	C7.count	setups setups[0].loads setups[0].loads[0].pins setups[0].source.pins	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (8)
 pdn_analyze	C7.enum	setups[0].loads[0].mode	# does not quote what was received ("zz-not-an-option")
-pdn_analyze	C7.id	document_id	# does not name the argument document_id
 pdn_analyze	C7.length	document_id net setups[0].loads[0].ref setups[0].net setups[0].return_net setups[0].source.ref	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 pdn_analyze	C7.range	max_cells max_vias pitch plating_um setups[0].loads[0].current setups[0].max_density setups[0].max_drop_pct setups[0].via_current setups[0].voltage temperature	# does not quote what was received (-1001); does not state what is accepted (-1000); does not state what is accepted (1000)
 pdn_analyze	C7.type	document_id max_cells max_vias net pitch plating_um setups setups[0].loads setups[0].loads[0].current setups[0].loads[0].pins setups[0].loads[0].ref setups[0].max_density setups[0].max_drop_pct setups[0].net setups[0].return_net setups[0].source setups[0].source.pins setups[0].source.ref setups[0].voltage temperature	# does not quote what was received (7)
@@ -434,14 +406,13 @@ pipeline	C7.minimal	-	# the refusal of the minimal call names no argument the to
 pipeline	C7.required	steps	# does not state what is accepted (array)
 pipeline	C7.type	source_sha256 steps steps[0].args steps[0].id	# does not quote what was received ("zz")
 place_generic_part	C6.bound	x y	# refuses the unbounded value 1000000000000, which the declaration allows
-place_generic_part	C6.id	part_id	# accepts an unknown ID
 place_generic_part	C7.enum	angle family gender mode mount numbering orientation style subtype type	# does not quote what was received ("zz-not-an-option")
 place_generic_part	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
 place_generic_part	C7.id	document_id	# does not name the argument document_id
-place_generic_part	C7.length	designator document_id package part_id value	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
+place_generic_part	C7.length	designator document_id package value	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 place_generic_part	C7.range	cols pitch rows split	# does not quote what was received (-0.5); does not state what is accepted (0.5); does not state what is accepted (10)
 place_generic_part	C7.required	family	# does not state what is accepted (resistor or capacitor or polarised or electrolytic or inductor or ferrite or dio)
-place_generic_part	C7.type	cols designator document_id key package parameters params part_id pegs pitch rows shrouded source_sha256 split split_wire value x y	# does not quote what was received (7)
+place_generic_part	C7.type	cols designator document_id key package parameters params pegs pitch rows shrouded source_sha256 split split_wire value x y	# does not quote what was received (7)
 place_part	C5.add_items	part	# add_items {"kind": "part", "def": "std-r", "x": 0, "y": 0, "ref": "R3", "value": "10 k\u03a9"} differs from place_part at .angle: 0 against null
 place_part	C6.bound	unit x y	# refuses the unbounded value 1000000000000, which the declaration allows
 place_part	C6.minimal	def+match+query	# refused for want of an argument the declaration calls optional
@@ -453,11 +424,9 @@ place_part	C7.length	def designator link match.category match.footprint match.mp
 place_part	C7.range	match.pins unit	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (64)
 place_part	C7.required	x y	# does not state what is accepted (number)
 place_part	C7.type	def designator link match match.category match.footprint match.mpn match.pins match.prefix match.value mirror parameters query ref_at sheet snap source_sha256 split_wire unit value value_at x y	# does not quote what was received (7)
-place_support_components	C6.id	components	# accepts an unknown ID
 place_support_components	C7.count	components	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 place_support_components	C7.enum	mode scope set side termination	# does not quote what was received ("zz-not-an-option")
 place_support_components	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-place_support_components	C7.id	document_id	# does not name the argument document_id
 place_support_components	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 place_support_components	C7.range	gap_mm max_distance_mm	# does not quote what was received (-0.5); does not state what is accepted (0.5); does not state what is accepted (50)
 place_support_components	C7.type	components connectors document_id gap_mm kinds max_distance_mm source_sha256 vias	# does not quote what was received (7)
@@ -465,7 +434,6 @@ pour_polygons	C6.bound	action polygon_ids settings.arc_approximation settings.cl
 pour_polygons	C7.count	polygon_ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 pour_polygons	C7.enum	action mode settings.connect_style settings.fill	# does not quote what was received ("zz-not-an-option")
 pour_polygons	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-pour_polygons	C7.id	document_id	# does not name the argument document_id
 pour_polygons	C7.length	document_id settings.layer settings.name settings.net	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 pour_polygons	C7.range	settings.arc_approximation settings.clearance settings.island_area settings.min_prim_length settings.neck_width	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (1000)
 pour_polygons	C7.type	document_id polygon_ids settings settings.arc_approximation settings.island_area settings.layer settings.locked settings.min_prim_length settings.name settings.net settings.remove_dead_copper settings.shelved source_sha256	# does not quote what was received (7)
@@ -482,14 +450,12 @@ propose_placement	C6.bound	alternative scope	# refuses the maximum 3, which the 
 propose_placement	C7.count	components constraints.groups constraints.keepouts constraints.region	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 propose_placement	C7.enum	mode scope strategy	# does not quote what was received ("zz-not-an-option")
 propose_placement	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-propose_placement	C7.id	document_id	# does not name the argument document_id
 propose_placement	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 propose_placement	C7.range	alternative alternatives constraints.grid constraints.iterations constraints.margin constraints.passes constraints.spacing limit offset seed time_limit_ms	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (2147483647)
 propose_placement	C7.type	alternative alternatives components constraints constraints.edges constraints.grid constraints.groups constraints.iterations constraints.keepouts constraints.margin constraints.passes constraints.place constraints.region constraints.restart constraints.rip_up constraints.rotate constraints.spacing document_id limit offset seed source_sha256 time_limit_ms	# does not quote what was received (7)
 propose_planes	C7.count	assignments keepouts keepouts[0].layers keepouts[0].points nets region	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 propose_planes	C7.enum	mode	# does not quote what was received ("zz-not-an-option")
 propose_planes	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-propose_planes	C7.id	document_id	# does not name the argument document_id
 propose_planes	C7.length	document_id keepouts[0].layer	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 propose_planes	C7.range	rise	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (100)
 propose_planes	C7.type	assignments currents document_id keepouts keepouts[0].layer keepouts[0].layers keepouts[0].points nets outer_ground region rise source_sha256 stackup	# does not quote what was received (7)
@@ -497,16 +463,13 @@ propose_routing	C6.bound	classes	# refuses the optional argument alone without n
 propose_routing	C7.count	classes critical layers nets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 propose_routing	C7.enum	mode strategy	# does not quote what was received ("zz-not-an-option")
 propose_routing	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-propose_routing	C7.id	document_id	# does not name the argument document_id
 propose_routing	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 propose_routing	C7.range	time_limit_ms	# does not quote what was received (499); does not state what is accepted (500); does not state what is accepted (600000)
 propose_routing	C7.type	classes critical document_id fanout joint layers nets source_sha256 time_limit_ms	# does not quote what was received (7)
-propose_rule_change	C6.crash	-	# an internal error reaches the caller
 propose_rule_change	C7.count	changes	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (100)
 propose_rule_change	C7.enum	changes[0].action mode target	# does not quote what was received ("zz-not-an-option")
 propose_rule_change	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
 propose_rule_change	C7.length	changes[0].name changes[0].negative changes[0].positive changes[0].rule_id changes[0].type document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
-propose_rule_change	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 propose_rule_change	C7.required	changes	# does not state what is accepted (array)
 propose_rule_change	C7.type	changes changes[0].name changes[0].negative changes[0].nets changes[0].positive changes[0].rule_id changes[0].set changes[0].type document_id source_sha256	# does not quote what was received (7)
 query	C6.minimal	action+query+saved_query_id	# refused for want of an argument the declaration calls optional
@@ -525,11 +488,9 @@ release	C7.count	overrides	# does not quote what was received (["a0", "a1", "a2"
 release	C7.enum	mode overrides[0].check package vendor	# does not quote what was received ("zz-not-an-option")
 release	C7.length	board date job notes output_dir overrides[0].reason revision	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (80)
 release	C7.type	board date definition job notes output_dir overrides overrides[0].reason revision	# does not quote what was received (7)
-render	C6.crash	-	# an internal error reaches the caller
 render	C7.count	hidden_layers highlight region	# does not quote what was received (["a0", "a1", "a2", "a3", "a4"]); does not state what is accepted (4)
 render	C7.enum	format side style	# does not quote what was received ("zz-not-an-option")
 render	C7.length	date document_id output_dir variant	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
-render	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 render	C7.range	width	# does not quote what was received (199); does not state what is accepted (200); does not state what is accepted (4000)
 render	C7.type	airwires date document_id hidden_layers highlight inline output_dir region variant width	# does not quote what was received (7)
 replicate_layout	C7.count	targets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (1024)
@@ -596,7 +557,6 @@ run_command:align	C7.type	designators document_id expect_count ids include_locke
 run_command:align_to_grid	C6.bound	expect_count	# refuses the minimum 1, which the declaration allows
 run_command:align_to_grid	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:align_to_grid	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:align_to_grid	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:align_to_grid	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:align_to_grid	C7.range	expect_count grid	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:align_to_grid	C7.type	designators document_id expect_count grid ids include_locked where	# does not quote what was received (7)
@@ -604,7 +564,6 @@ run_command:board_rule_sets	C6.bound	op	# refuses the enum value create, which t
 run_command:board_rule_sets	C6.crash-full	-	# an internal error reaches the caller
 run_command:board_rule_sets	C7.count	names rules	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:board_rule_sets	C7.enum	op	# does not quote what was received ("zz-not-an-option")
-run_command:board_rule_sets	C7.id	document_id	# does not name the argument document_id
 run_command:board_rule_sets	C7.length	description document_id file_name name new_name text	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:board_rule_sets	C7.required	op	# does not state what is accepted (list or create or duplicate or enable or disable or rename or delete or assign o)
 run_command:board_rule_sets	C7.type	description document_id enabled file_name keep_rules name names new_name rules text	# does not quote what was received (7)
@@ -934,7 +893,6 @@ run_command:component_classes	C7.id	designators document_id	# does not name the 
 run_command:component_classes	C7.length	document_id name new_name	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:component_classes	C7.required	name op	# does not state what is accepted (set or add or remove_members or delete or rename)
 run_command:component_classes	C7.type	designators document_id name new_name	# does not quote what was received (7)
-run_command:delete_document	C7.id	document_id	# does not name the argument document_id
 run_command:delete_document	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:delete_document	C7.required	document_id	# does not state what is accepted (string)
 run_command:delete_document	C7.type	document_id	# does not quote what was received (7)
@@ -942,7 +900,6 @@ run_command:diffpair_gloss	C6.bound	document_id expect_count ids	# refuses the o
 run_command:diffpair_gloss	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:diffpair_gloss	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:diffpair_gloss	C7.enum	transition	# does not quote what was received ("zz-not-an-option")
-run_command:diffpair_gloss	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:diffpair_gloss	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:diffpair_gloss	C7.range	expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:diffpair_gloss	C7.type	designators document_id expect_count ids where	# does not quote what was received (7)
@@ -962,12 +919,10 @@ run_command:distribute	C7.type	designators document_id expect_count gap ids incl
 run_command:duplicate	C6.bound	expect_count	# refuses the minimum 1, which the declaration allows
 run_command:duplicate	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:duplicate	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:duplicate	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:duplicate	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:duplicate	C7.range	count dx dy expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:duplicate	C7.type	count designators document_id dx dy expect_count ids where	# does not quote what was received (7)
 run_command:dynamic_symbol	C6.bound	op	# refuses the enum value rename, which the declaration allows
-run_command:dynamic_symbol	C6.id	def_id designator	# accepts an unknown ID
 run_command:dynamic_symbol	C7.count	order	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (400)
 run_command:dynamic_symbol	C7.enum	op rows	# does not quote what was received ("zz-not-an-option")
 run_command:dynamic_symbol	C7.id	document_id	# does not name the argument document_id
@@ -982,46 +937,39 @@ run_command:edit_components	C7.range	changes[0].angle changes[0].expect_count ch
 run_command:edit_components	C7.required	changes	# does not state what is accepted (array)
 run_command:edit_components	C7.type	changes changes[0].angle changes[0].component_id changes[0].designator changes[0].dnp changes[0].expect_count changes[0].link changes[0].mirror changes[0].parameters changes[0].ref changes[0].refAt changes[0].value changes[0].valueAt changes[0].where changes[0].x changes[0].y document_id include_locked split_wire	# does not quote what was received (7)
 run_command:export_dxf	C6.bound	document_id	# refuses the optional argument alone without naming the argument
-run_command:export_dxf	C6.id	document_id	# refuses the name of the pcb it accepts by ID; the description says ID or name
 run_command:export_dxf	C7.count	layers	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (64)
 run_command:export_dxf	C7.enum	origin units	# does not quote what was received ("zz-not-an-option")
 run_command:export_dxf	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 run_command:export_dxf	C7.length	document_id output_dir	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:export_dxf	C7.type	document_id holes layers outline output_dir	# does not quote what was received (7)
 run_command:find_replace	C6.bound	scope	# refuses the enum value selection, which the declaration allows
-run_command:find_replace	C6.id	document_id ids	# accepts an unknown ID
 run_command:find_replace	C7.count	ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:find_replace	C7.enum	scope	# does not quote what was received ("zz-not-an-option")
 run_command:find_replace	C7.length	document_id query replacement	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (1000)
 run_command:find_replace	C7.required	query	# does not state what is accepted (string)
 run_command:find_replace	C7.type	document_id fields fields.comments fields.designators fields.labels fields.parameters fields.text ids match_case query regex replacement whole_word	# does not quote what was received (7)
-run_command:find_similar	C6.id	within_ids	# accepts an unknown ID
 run_command:find_similar	C7.count	within_ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:find_similar	C7.id	document_id id	# does not name the argument document_id
+run_command:find_similar	C7.id	id	# does not name the argument document_id
 run_command:find_similar	C7.length	document_id id pin	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:find_similar	C7.required	id	# does not state what is accepted (string)
 run_command:find_similar	C7.type	criteria document_id id pin within_ids	# does not quote what was received (7)
 run_command:flip_side	C6.bound	document_id expect_count ids	# refuses the optional argument alone without naming the argument
 run_command:flip_side	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:flip_side	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:flip_side	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:flip_side	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:flip_side	C7.range	expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:flip_side	C7.type	designators document_id expect_count ids include_locked where	# does not quote what was received (7)
 run_command:hdi_report	C6.bound	document_id	# refuses the optional argument alone without naming the argument
-run_command:hdi_report	C7.id	document_id	# does not name the argument document_id
 run_command:hdi_report	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:hdi_report	C7.type	document_id	# does not quote what was received (7)
 run_command:hdi_setup	C6.bound	build_up document_id	# refuses the optional argument alone without naming the argument
 run_command:hdi_setup	C7.enum	build_up microvia.ipc4761 stacking	# does not quote what was received ("zz-not-an-option")
-run_command:hdi_setup	C7.id	document_id	# does not name the argument document_id
 run_command:hdi_setup	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:hdi_setup	C7.range	bottom microvia.diameter microvia.drill top	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (63)
 run_command:hdi_setup	C7.required	build_up	# does not state what is accepted (none or 1 or 2 or 3 or any or custom)
 run_command:hdi_setup	C7.type	bottom document_id microvia microvia.diameter microvia.drill pairs rules skip top	# does not quote what was received (7)
 run_command:length_tune	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 run_command:length_tune	C7.count	groups	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (1000)
-run_command:length_tune	C7.id	document_id	# does not name the argument document_id
 run_command:length_tune	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:length_tune	C7.range	distance rounding tolerance	# does not quote what was received (-0.999); does not state what is accepted (0.001); does not state what is accepted (10)
 run_command:length_tune	C7.type	distance document_id groups phase rounding tolerance	# does not quote what was received (7)
@@ -1040,7 +988,6 @@ run_command:mirror	C6.bound	expect_count	# refuses the minimum 1, which the decl
 run_command:mirror	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:mirror	C7.count	designators ids pivot	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:mirror	C7.enum	axis	# does not quote what was received ("zz-not-an-option")
-run_command:mirror	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:mirror	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:mirror	C7.range	expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:mirror	C7.required	axis	# does not state what is accepted (x or y)
@@ -1063,7 +1010,6 @@ run_command:panel_setup	C7.range	params.cols params.fiducials.diameter params.fi
 run_command:panel_setup	C7.type	date document_id fill name new panel_id params params.cells params.cols params.cuts params.fab_profile params.fiducials params.fiducials.diameter params.fiducials.enabled params.fiducials.opening params.mill params.mill.radius params.rails params.rails.bottom params.rails.left params.rails.right params.rails.top params.rails.width params.rows params.spacing params.spacing_y params.tabs params.tabs.hole params.tabs.manual params.tabs.offset params.tabs.perEdge params.tabs.pitch params.tabs.width params.text params.text.date params.text.enabled params.text.revision params.text.size params.thieving params.thieving.clearance params.thieving.enabled params.thieving.pitch params.thieving.size params.tooling params.tooling.diameter params.tooling.enabled params.tooling.inset	# does not quote what was received (7)
 run_command:place_designators	C6.bound	document_id expect_count ids	# refuses the optional argument alone without naming the argument
 run_command:place_designators	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:place_designators	C7.id	document_id ids	# does not name the argument document_id
 run_command:place_designators	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:place_designators	C7.range	expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:place_designators	C7.type	designators document_id expect_count ids where	# does not quote what was received (7)
@@ -1084,7 +1030,6 @@ run_command:release_revision	C7.count	overrides	# does not quote what was receiv
 run_command:release_revision	C7.enum	overrides[0].check variants	# does not quote what was received ("zz-not-an-option")
 run_command:release_revision	C7.length	job letter notes overrides[0].reason	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (4000)
 run_command:release_revision	C7.type	job letter notes overrides overrides[0].reason	# does not quote what was received (7)
-run_command:rename_document	C7.id	document_id	# does not name the argument document_id
 run_command:rename_document	C7.length	document_id name	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:rename_document	C7.required	document_id name	# does not state what is accepted (string)
 run_command:rename_document	C7.type	document_id name	# does not quote what was received (7)
@@ -1100,7 +1045,6 @@ run_command:room	C7.required	action	# does not state what is accepted (add or de
 run_command:room	C7.type	channel component_class designators document_id empty expect_count gap ids name points room_id room_ids where	# does not quote what was received (7)
 run_command:rooms_fit	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 run_command:rooms_fit	C7.count	room_ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:rooms_fit	C7.id	document_id	# does not name the argument document_id
 run_command:rooms_fit	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:rooms_fit	C7.range	margin	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (100)
 run_command:rooms_fit	C7.type	document_id margin room_ids	# does not quote what was received (7)
@@ -1112,7 +1056,6 @@ run_command:rooms_lock	C7.type	document_id locked room_ids	# does not quote what
 run_command:rotate	C6.bound	expect_count	# refuses the minimum 1, which the declaration allows
 run_command:rotate	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:rotate	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:rotate	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:rotate	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:rotate	C7.range	angle expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:rotate	C7.type	angle designators document_id expect_count ids include_locked split_wire where	# does not quote what was received (7)
@@ -1120,7 +1063,6 @@ run_command:route_gloss	C6.bound	document_id expect_count ids	# refuses the opti
 run_command:route_gloss	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:route_gloss	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:route_gloss	C7.enum	effort	# does not quote what was received ("zz-not-an-option")
-run_command:route_gloss	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:route_gloss	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:route_gloss	C7.range	expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:route_gloss	C7.type	designators document_id expect_count ids where	# does not quote what was received (7)
@@ -1128,7 +1070,6 @@ run_command:route_retrace	C6.bound	document_id expect_count ids	# refuses the op
 run_command:route_retrace	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:route_retrace	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:route_retrace	C7.enum	mode	# does not quote what was received ("zz-not-an-option")
-run_command:route_retrace	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:route_retrace	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:route_retrace	C7.range	expect_count width	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:route_retrace	C7.type	designators document_id expect_count ids push_vias where width	# does not quote what was received (7)
@@ -1136,28 +1077,23 @@ run_command:route_tabs	C6.bound	document_id expect_count ids	# refuses the optio
 run_command:route_tabs	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:route_tabs	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:route_tabs	C7.enum	shape side	# does not quote what was received ("zz-not-an-option")
-run_command:route_tabs	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:route_tabs	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:route_tabs	C7.range	expect_count pitch tab_length tab_width	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:route_tabs	C7.type	designators document_id expect_count ids pitch tab_length tab_width where	# does not quote what was received (7)
 run_command:select	C7.count	kinds within	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (40)
-run_command:select	C7.id	document_id	# does not name the argument document_id
 run_command:select	C7.length	document_id layer net	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:select	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 run_command:select	C7.type	document_id kinds layer limit locked net offset within	# does not quote what was received (7)
-run_command:set_grid	C7.id	document_id	# does not name the argument document_id
 run_command:set_grid	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:set_grid	C7.range	grid	# does not quote what was received (-0.999); does not state what is accepted (0.001); does not state what is accepted (100)
 run_command:set_grid	C7.required	grid	# does not state what is accepted (number)
 run_command:set_grid	C7.type	document_id grid	# does not quote what was received (7)
-run_command:set_hop_overs	C7.id	document_id	# does not name the argument document_id
 run_command:set_hop_overs	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:set_hop_overs	C7.required	on	# does not state what is accepted (boolean)
 run_command:set_hop_overs	C7.type	document_id on	# does not quote what was received (7)
 run_command:set_locked	C6.bound	expect_count	# refuses the minimum 1, which the declaration allows
 run_command:set_locked	C6.minimal	designators+ids	# refused for want of an argument the declaration calls optional
 run_command:set_locked	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_command:set_locked	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:set_locked	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:set_locked	C7.range	expect_count	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:set_locked	C7.required	locked	# does not state what is accepted (boolean)
@@ -1199,7 +1135,6 @@ run_command:sync_sheet_entries	C7.type	document_id id	# does not quote what was 
 run_command:teardrops	C6.bound	document_id expect_count ids	# refuses the optional argument alone without naming the argument
 run_command:teardrops	C7.count	designators ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:teardrops	C7.enum	action style	# does not quote what was received ("zz-not-an-option")
-run_command:teardrops	C7.id	designators document_id ids	# does not name the argument document_id
 run_command:teardrops	C7.length	document_id where	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_command:teardrops	C7.range	expect_count length width	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (5000)
 run_command:teardrops	C7.required	action	# does not state what is accepted (add or remove)
@@ -1214,10 +1149,8 @@ run_command:union	C7.type	designators document_id expect_count ids primary where
 run_command:variant_bom	C7.length	revision variant	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (300)
 run_command:variant_bom	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 run_command:variant_bom	C7.type	limit offset revision variant	# does not quote what was received (7)
-run_command:variant_bom	C9.truncation	limit	# limit 1 shortens the rows and the result does not say so
 run_command:variant_edit	C6.bound	op	# refuses the enum value rename, which the declaration allows
 run_command:variant_edit	C6.crash-full	-	# an internal error reaches the caller
-run_command:variant_edit	C6.id	designators	# accepts an unknown ID
 run_command:variant_edit	C7.count	designators	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 run_command:variant_edit	C7.enum	op	# does not quote what was received ("zz-not-an-option")
 run_command:variant_edit	C7.length	alternate.def alternate.value description name variant	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (300)
@@ -1232,17 +1165,13 @@ run_command:via_fence	C7.required	action	# does not state what is accepted (plac
 run_command:via_fence	C7.type	designators document_id expect_count fence_ids ids name net params repour source source.cutouts source.net source.netClass source.nets source.outline source.pair source.polygonId source.poured source.regionId source.trackIds stale_only where	# does not quote what was received (7)
 run_drc	C6.bound	rule_set	# refuses the optional argument alone without naming the argument
 run_drc	C7.count	rules	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (100)
-run_drc	C7.id	document_id	# does not name the argument document_id
 run_drc	C7.length	document_id rule_set	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_drc	C7.range	limit max_per_rule offset	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (100000)
 run_drc	C7.type	all_checks document_id limit max_per_rule offset rule_set rules	# does not quote what was received (7)
-run_drc	C8.scope	rules	# a filter matching nothing turns a failing check into a pass
 run_erc	C7.count	checks	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-run_erc	C7.id	document_id	# does not name the argument document_id
 run_erc	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 run_erc	C7.range	limit	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (500)
 run_erc	C7.type	checks classes document_id limit	# does not quote what was received (7)
-run_erc	C9.truncation	limit	# limit 0 shortens the rows and the result does not say so
 run_extension_command	C7.enum	mode	# does not quote what was received ("zz-not-an-option")
 run_extension_command	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
 run_extension_command	C7.length	command document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (128)
@@ -1267,30 +1196,24 @@ set_board_outline	C7.length	document_id	# does not quote what was received ("aaa
 set_board_outline	C7.range	corners[0].contour corners[0].size corners[0].vertex	# does not quote what was received (1001); does not state what is accepted (1000)
 set_board_outline	C7.type	contour contour[0].a contour[0].b contour[0].c contour[0].ccw contour[0].end contour[0].r contour[0].start corners corners[0].at corners[0].contour corners[0].size corners[0].vertex cutouts document_id points rect replace_cutouts source_sha256	# does not quote what was received (7)
 si_analysis	C7.count	nets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-si_analysis	C7.id	document_id	# does not name the argument document_id
 si_analysis	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 si_analysis	C7.range	cap_radius diff_target limit max_crosstalk_pct max_gap offset return_radius rise_time_ns target tolerance	# does not quote what was received (0); does not state what is accepted (1); does not state what is accepted (1000)
 si_analysis	C7.type	cap_radius detail document_id failing_only limit max_crosstalk_pct max_gap nets offset return_radius rise_time_ns tolerance violations	# does not quote what was received (7)
-si_analysis	C9.totals	limit	# limit 1 changes the totals stats.context
 si_simulate	C6.bound	analysis driver loss mate_net	# refuses the optional argument alone without naming the argument
 si_simulate	C6.minimal	net	# refused for want of an argument the declaration calls optional
 si_simulate	C7.enum	analysis stimulus sweep	# does not quote what was received ("zz-not-an-option")
-si_simulate	C7.id	document_id	# does not name the argument document_id
 si_simulate	C7.length	bits document_id driver layer mate_net net topology	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 si_simulate	C7.range	bit_count bit_rate_gbps f_max_ghz f_min_mhz f_points frequency_mhz gap_mm length_mm r_diff rise_ps width_mm z_ref	# does not quote what was received (-0.999); does not state what is accepted (0.001); does not state what is accepted (20000)
 si_simulate	C7.type	advise_termination bit_count bit_rate_gbps bits corners crosstalk document_id driver eye f_max_ghz f_min_mhz f_points frequency_mhz gap_mm layer length_mm loss mate_net net r_diff rise_ps sparam topology touchstone waves width_mm z_ref	# does not quote what was received (7)
 signals	C6.bound	action mode	# refuses the enum value get, which the declaration allows
 signals	C6.crash-full	-	# an internal error reaches the caller
-signals	C6.id	part	# accepts an unknown ID
 signals	C7.count	add_tags exclude legs legs[0].nets names nets remove_tags tags through	# does not quote what was received (["a0", "a1", "a2"]); does not state what is accepted (2)
 signals	C7.enum	action kind legs[0].polarity mode name_kind	# does not quote what was received ("zz-not-an-option")
 signals	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-signals	C7.id	document_id	# does not name the argument document_id
 signals	C7.length	document_id filter key name net new_name part tag	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 signals	C7.range	limit offset	# does not quote what was received (-1); does not state what is accepted (0)
 signals	C7.required	action	# does not state what is accepted (list or get or suggest or legacy or conventions or complete or declare or create)
 signals	C7.type	add_tags cross document_id exclude filter key legs legs[0].nets limit name names net nets new_name offset part remove_tags source_sha256 span tag tags through	# does not quote what was received (7)
-stackup_get	C7.id	document_id	# does not name the argument document_id
 stackup_get	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 stackup_get	C7.type	document_id	# does not quote what was received (7)
 stackup_propose	C6.bound	layers	# refuses the optional argument alone without naming the argument
@@ -1298,7 +1221,6 @@ stackup_propose	C6.minimal	preset	# refused for want of an argument the declarat
 stackup_propose	C7.count	drill_pairs layers	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (200)
 stackup_propose	C7.enum	layers[0].dielectric layers[0].type mode preset	# does not quote what was received ("zz-not-an-option")
 stackup_propose	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-stackup_propose	C7.id	document_id	# does not name the argument document_id
 stackup_propose	C7.length	document_id drill_pairs[0].from drill_pairs[0].to layers[0].key layers[0].material layers[0].name layers[0].source	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 stackup_propose	C7.range	layers[0].df layers[0].dk layers[0].thickness	# does not quote what was received (-1); does not state what is accepted (10)
 stackup_propose	C7.type	document_id drill_pairs drill_pairs[0].from drill_pairs[0].to layers layers[0].df layers[0].dk layers[0].key layers[0].material layers[0].name layers[0].source layers[0].thickness moves source_sha256	# does not quote what was received (7)
@@ -1307,7 +1229,6 @@ stress_check	C7.length	variant	# does not quote what was received ("aaaaaaaaaaaa
 stress_check	C7.range	ambient derating.class1 derating.class2 derating.electrolytic derating.film derating.other derating.tantalum limit offset resistor_margin supply_margin	# does not quote what was received (-61); does not state what is accepted (-60); does not state what is accepted (250)
 stress_check	C7.type	ambient derating derating.class1 derating.class2 derating.electrolytic derating.film derating.other derating.tantalum failing_only limit node_voltages offset refs resistor_margin supply_margin variant voltages worst_case	# does not quote what was received (7)
 stress_check	C8.examined	-	# the check result does not state what it examined
-stress_check	C8.scope	refs	# a filter matching nothing turns a failing check into a pass
 suggest_route	C7.length	document_id from.component from.layer from.pad layer net to.component to.layer to.pad	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 suggest_route	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 suggest_route	C7.range	alternatives time_limit_ms	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (4)
@@ -1315,7 +1236,6 @@ suggest_route	C7.required	from to	# does not state what is accepted (object)
 suggest_route	C7.type	alternatives document_id from from.component from.layer from.pad from.x from.y habits layer net shove time_limit_ms to to.component to.layer to.pad to.x to.y	# does not quote what was received (7)
 thermal_map	C7.count	heatsinks heatsinks[0].box	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (32)
 thermal_map	C7.enum	air edge heatsinks[0].mode heatsinks[0].side	# does not quote what was received ("zz-not-an-option")
-thermal_map	C7.id	document_id	# does not name the argument document_id
 thermal_map	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 thermal_map	C7.range	ambient h_bottom h_top heatsinks[0].h heatsinks[0].rise max_hotspots max_nodes max_parts pitch	# does not quote what was received (-56); does not state what is accepted (-55); does not state what is accepted (200)
 thermal_map	C7.type	ambient document_id h_bottom h_top heatsinks heatsinks[0].box heatsinks[0].h heatsinks[0].rise include_pdn max_hotspots max_nodes max_parts pitch power	# does not quote what was received (7)
@@ -1323,7 +1243,6 @@ topology	C6.minimal	net+nets	# refused for want of an argument the declaration c
 topology	C7.count	nets order	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
 topology	C7.enum	action mode topology	# does not quote what was received ("zz-not-an-option")
 topology	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-topology	C7.id	document_id	# does not name the argument document_id
 topology	C7.length	document_id key net source	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 topology	C7.range	branch_tolerance max_stub	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (1000)
 topology	C7.type	branch_tolerance document_id key max_stub net nets order source source_sha256	# does not quote what was received (7)
@@ -1358,7 +1277,6 @@ validate_netlist	C7.required	text	# does not state what is accepted (string)
 validate_netlist	C7.type	text	# does not quote what was received (7)
 validate_netlist	C8.examined	-	# the check result does not state what it examined
 via_stub_report	C7.count	nets	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (5000)
-via_stub_report	C7.id	document_id	# does not name the argument document_id
 via_stub_report	C7.length	document_id	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 via_stub_report	C7.range	limit max_stub offset	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (10)
 via_stub_report	C7.type	document_id limit max_stub nets offset only_flagged	# does not quote what was received (7)
@@ -1368,7 +1286,6 @@ waive	C7.length	author note violation_key	# does not quote what was received ("a
 waive	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 waive	C7.required	violation_key	# does not state what is accepted (string)
 waive	C7.type	author note source_sha256 violation_key	# does not quote what was received (7)
-waivers	C6.id	ids	# accepts an unknown ID
 waivers	C7.count	ids	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (500)
 waivers	C7.enum	action mode	# does not quote what was received ("zz-not-an-option")
 waivers	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
@@ -1379,7 +1296,6 @@ xsignals	C6.crash-full	-	# an internal error reaches the caller
 xsignals	C7.count	names to xsignals xsignals[0].nets xsignals[0].through	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (64)
 xsignals	C7.enum	action mode preset	# does not quote what was received ("zz-not-an-option")
 xsignals	C7.format	source_sha256	# does not quote what was received ("zz zz"); does not state what is accepted (^[0-9a-f]{64}$ or hex or UUID or SHA-256 or colour or color)
-xsignals	C7.id	document_id	# does not name the argument document_id
 xsignals	C7.length	class class_prefix csv document_id filter from prefix xsignals[0].class xsignals[0].from.pin xsignals[0].from.ref xsignals[0].name xsignals[0].to.pin xsignals[0].to.ref	# does not quote what was received ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); does not state what is accepted (256)
 xsignals	C7.range	depth limit offset	# does not quote what was received (-1); does not state what is accepted (0); does not state what is accepted (4)
 xsignals	C7.required	action	# does not state what is accepted (list or plan or wizard or add or remove or set_class or discover or import_pin_d)

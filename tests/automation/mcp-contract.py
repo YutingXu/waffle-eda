@@ -495,7 +495,7 @@ def leaves(value, path=()):
     """(path, number) for every number in a result outside lists."""
     if isinstance(value, dict):
         for k, v in value.items():
-            if isinstance(v, bool) or k in NOT_TOTALS:
+            if isinstance(v, bool) or k in NOT_TOTALS or k.endswith("_ms"):  # timings
                 continue
             if isinstance(v, (int, float)):
                 yield path + (k,), v
@@ -521,7 +521,8 @@ def dicts(value, path=()):
 
 
 def truncation_stated(value):
-    return isinstance(value, dict) and (any(value.get(k) not in (None, False, 0, "") for k in TRUNCATED)
+    # next_offset 0 (limit 0) still says there is more.
+    return isinstance(value, dict) and (any(value.get(k) not in (None, False, 0, "") or k == "next_offset" and type(value.get(k)) is int for k in TRUNCATED)
                                         or any(truncation_stated(v) for v in value.values()))
 
 
@@ -541,8 +542,11 @@ def verdict(result):
     return total == 0 and not result.get("total")
 
 
-def states_examined(result):
-    return any(EXAMINED.match(k) and type(v) in (int, dict) for _, d in dicts(result) for k, v in d.items())
+def states_examined(result, something=False):
+    """The result says what it examined (with something: a count above zero)."""
+    def count(v):
+        return v > 0 if type(v) is int else isinstance(v, dict) and any(type(x) is int and x > 0 for x in v.values())
+    return any(EXAMINED.match(k) and type(v) in (int, dict) and (not something or count(v)) for _, d in dicts(result) for k, v in d.items())
 
 
 STAMPS = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}|\d{4}-\d\d-\d\dT[\d:.]+Z?")
@@ -551,7 +555,7 @@ STAMPS = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 def normal(value):
     """A result without receipts, ids, hashes, times and paths, for comparing twins."""
     if isinstance(value, dict):
-        return {STAMPS.sub("<id>", k): normal(v) for k, v in value.items() if k not in VOLATILE}
+        return {STAMPS.sub("<id>", k): normal(v) for k, v in value.items() if k not in VOLATILE and not k.endswith("_ms")}
     if isinstance(value, list):
         return [normal(v) for v in value]
     if isinstance(value, str):
@@ -828,7 +832,8 @@ class Contract:
         """A plain value for an item field, by its name."""
         return {"x": 10.16, "y": 10.16, "points": [[10.16, 10.16], [20.32, 10.16], [20.32, 20.32]], "w": 5.08, "h": 5.08, "width": 0.25,
                 "diameter": 0.6, "drill": 0.3, "layer": "Top", "def": self.fx.ids["definition"], "ref": "R99", "value": "1k",
-                "text": "GND", "net": "GND", "name": "Sheet", "sheet": self.fx.ids["schematic"], "angle": 0}.get(name, "a")
+                "text": "GND", "net": "GND", "name": "Sheet", "sheet": self.fx.ids["schematic"], "angle": 0,
+                "src": "data:image/png;base64,iVBORw0KGgo="}.get(name, "a")
 
     # ---- C6 id: unknown IDs, IDs of other kinds, names
     def probe_ids(self, decl):
@@ -853,9 +858,12 @@ class Contract:
                 continue
             categories = {CATEGORIES[k] for k in said}
             took = set()
+            longest = ((schema.get("items") if "array" in types_of(schema) else schema) or {}).get("maxLength", 1 << 30)
             for kind, value in self.fx.ids.items():
                 if (kind in said or ignored) and decl.name not in self.checks and CATEGORIES[kind] != "document":
                     continue
+                if len(value) > longest:
+                    continue  # longer than the declaration allows: C7.length judges that refusal
                 args = dict(base, **{key: wrap(value)})
                 out = args == base and self.base[decl.name][1] or self.run(decl, args)
                 if out.refusal() is None:
@@ -863,7 +871,7 @@ class Contract:
                     if kind not in said and not ignored and (CATEGORIES[kind] not in categories or CATEGORIES[kind] == "document"):
                         self.flag(decl, "C6.id", key, "accepts a %s ID; the description names %s" % (kind, " or ".join(sorted(said))), args, out)
                     if decl.name in self.checks:
-                        self.scope(decl, key, args, out, "a %s ID" % kind)
+                        self.scope(decl, key, args, out, "a %s ID" % kind, real=True)
                 elif kind not in said:
                     self.judge(decl, "id", (key,), out, args, value, accepted)
             if re.search(r"\bor (its )?name\b", schema.get("description") or "", re.I):
@@ -882,8 +890,11 @@ class Contract:
                 if not states_examined(out.result):
                     self.flag(decl, "C8.examined", "-", "the check result does not state what it examined", args, out)
 
-    def scope(self, decl, key, args, out, what):
-        """A scoped or filtered run of a failing check must not pass."""
+    def scope(self, decl, key, args, out, what, real=False):
+        """A scoped or filtered run of a failing check must not pass, unless it is scoped to a real object
+        (real) and says it examined something there: that object can be clean."""
+        if real and states_examined(out.result, something=True):
+            return
         if verdict(self.checks[decl.name]) is False and out.refusal() is None and verdict(out.result) is True:
             self.flag(decl, "C8.scope", key, "%s turns a failing check into a pass" % what, args, out)
 
