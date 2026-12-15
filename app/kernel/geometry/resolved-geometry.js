@@ -469,12 +469,13 @@ globalThis.WaffleResolvedGeometry = (() => {
       const {doc, realDoc = doc, instancePath, transform, panelProfile} = input;
       const geometry = sourceBoard(binding.project, doc, binding, transform, instancePath, panelProfile);
       const board = rowFor(geometry, null), occurrence = occurrenceKey(board.owner);
-      const group = {geometry, board, input, doc: realDoc, rows: new Map(), byDefinition: new Map()};
+      const group = {geometry, board, input, doc: realDoc, rows: new Map(), byDefinition: new Map(), byShownName: new Map()};
       for (const item of doc.items) {
         if (group.rows.has(item.id)) {
           if (!binding.inputProject) throw Error("A board has duplicate authored item IDs");
           group.rows.clear();
           group.byDefinition.clear();
+          group.byShownName.clear();
           for (const localized of snapshotOccurrences(binding, doc)) indexItem(group, rowFor(geometry, localized, "own"));
           break;
         }
@@ -487,13 +488,25 @@ globalThis.WaffleResolvedGeometry = (() => {
     binding.activePlan = plan;
     binding.layers = immutable([...new Map([...groups.values()].flatMap(g => g.geometry.layers.map(l => [l.name, l]))).values()]);
   }
+  // byDefinition: the parts of each definition. byShownName: the texts that show a field of an object
+  // of that name (WaffleNoteFields.referencedNames), resolved again when such an object changes.
+  const shownNames = item => item.kind === "label" && G.WaffleNoteFields ? G.WaffleNoteFields.referencedNames(item.text) : [];
   function indexItem(group, row) {
     const {item} = row;
     group.rows.set(item.id, row);
+    for (const name of shownNames(item)) {
+      let texts = group.byShownName.get(name);
+      if (!texts) group.byShownName.set(name, texts = new Set());
+      texts.add(item.id);
+    }
     if (item.kind !== "part") return;
     let linked = group.byDefinition.get(item.def);
     if (!linked) group.byDefinition.set(item.def, linked = new Set());
     linked.add(item.id);
+  }
+  function unindexItem(group, item) {
+    group.byDefinition.get(item.def)?.delete(item.id);
+    for (const name of shownNames(item)) group.byShownName.get(name)?.delete(item.id);
   }
   // A panel places a board by its outline, or by its items' extent when it has none.
   function changedPlacement(doc, old, next) {
@@ -687,10 +700,13 @@ globalThis.WaffleResolvedGeometry = (() => {
       }
       if (!delta) continue;
       const {change, append, reorder} = delta;
+      // The names the edited objects answered to and answer to now: the texts that show their fields.
+      const named = new Set(), name = item => { if (item && G.WaffleNoteFields) for (const n of G.WaffleNoteFields.namesOf(item)) named.add(n); };
       for (const id of change.ids) {
         const before = group.rows.get(id), item = change.items.get(id);
+        name(before?.item); name(item);
         if (before) {
-          group.byDefinition.get(before.item.def)?.delete(id);
+          unindexItem(group, before.item);
           if (!item) {
             remember(changed, before, undefined);
             group.rows.delete(id);
@@ -710,6 +726,13 @@ globalThis.WaffleResolvedGeometry = (() => {
         const row = rowFor(group.geometry, item, "share");
         indexItem(group, row);
         remember(changed, undefined, row);
+      }
+      for (const n of named) for (const id of group.byShownName.get(n) || []) {
+        const before = rows.get(id);
+        if (change.ids.has(id) || !before) continue;
+        const after = rowFor(group.geometry, before.item, before.shared ? "share" : "own");
+        rows.set(id, after);
+        remember(changed, before, after);
       }
       // A genuine Undo can reinsert a deleted item in the middle. The journal still owns membership;
       // only the order of the rows follows the document's list, and it is read when the rows are
