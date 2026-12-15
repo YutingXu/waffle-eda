@@ -450,8 +450,8 @@ globalThis.WaffleWireEdit = (() => {
     for(const item of doc.items)if(!drop.has(item))doc.items[next++]=item;
     doc.items.length=next;
   }
-  // Removing junction j from the sheet would split a net: two or more wires pass through its point and
-  // nothing else there joins them (a wire vertex, a terminal, another dot), as A.connectivity joins wires.
+  // Removing junction j from the sheet would split a net: two or more wires pass through its point, nothing
+  // else there joins them (a wire vertex, a terminal, another dot), and nothing elsewhere on the sheet does.
   function loadBearing(doc,defs,j){
     const p=[j.x,j.y],wires=[];
     for(const w of doc.items){
@@ -465,7 +465,8 @@ globalThis.WaffleWireEdit = (() => {
       if(i===j||masked?.has(i.id))continue;
       if(i.kind==="wire"?A.wireVertices(i.points||[]).some(q=>same(q,p)):A.terminalContacts(i,defMap).some(q=>same(q,p)))return false;
     }
-    return true;
+    const nets=A.connectivity({...doc,items:doc.items.filter(i=>i!==j)},defMap).byWire;
+    return new Set(wires.map(w=>nets.get(w.id))).size>1;
   }
   // Automatic junctions for any touched schematic wires (route commit, wire drag, part move/rotate/mirror,
   // paste), at the wire vertices on or along them where needsJunction holds.

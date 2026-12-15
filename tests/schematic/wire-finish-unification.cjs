@@ -418,6 +418,14 @@ function rAt(p, x, y, angle = 0) {
     WafflePastePlan.finish(s2.sch, {defs: () => s2.defs}, ES.prepare(s2.p, s2.sch, clip, s2.defs).commit([2 * g + dx, dy]));
     assert.deepEqual(s2.sch.items.filter(i => i.kind === "junction"), [s2.dot], "an automatic dot pasted onto " + where + " is removed");
   }
+  {
+    // A crossing whose wires are joined elsewhere: the dot would join nothing new, so it goes too.
+    const s = sheet(), loop = wire([12 * g, 0], [12 * g, 2 * g], [10 * g, 2 * g]);
+    s.sch.items.push(loop); WE.finish(s.sch, s.defs, [loop]);
+    assert.ok(s.joined());
+    move(s, [s.dot], 8 * g, 0);
+    assert.deepEqual([dotsAt(s, [10 * g, 0]).length, s.joined()], [0, true], "an automatic dot moved onto a crossing of one net is removed");
+  }
   // In collaboration a peer's concurrent edit may prune the automatic dot; the merge lets that delete win over
   // an edit, so the user's manual junction has its own id and survives it, in either order.
   {
