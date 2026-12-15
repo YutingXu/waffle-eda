@@ -797,7 +797,11 @@ globalThis.WaffleLibrary = (() => {
         changed?.push(...rewired);
       }
       // Not inside changed?.push(...): with no undo hints the optional call would skip the finish itself.
-      if (WE && (rewired.length || beforePolys.length)) { const finished = WE.finish(d, defsById(), rewired, {beforePolys}); changed?.push(...finished); }
+      // The updated parts go too: a pin that moved onto a wire's interior joins it and gets its dot.
+      if (WE && (rewired.length || beforePolys.length)) {
+        const finished = WE.finish(d, defsById(), [...rewired, ...parts.filter(i => touched.has(i.id))], {beforePolys});
+        changed?.push(...finished);
+      }
       if (changed?.length) o.touched.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());

@@ -61,4 +61,22 @@ function orphanDot(p, sch, part, number = "1") {
   DS.headless(p, {op: "freeze", designator: part.ref});
   gone("freezing a dynamic connector");
 }
+{
+  // Wires passing over a pin end are joined to it and get its dot (#456). A library edit (here as the MCP
+  // edits make it, with no undo hints) that moves the pin along one of them takes the dot along: the old one
+  // goes, as the crossing left behind is bare, and the pin's new end on the wire gets one.
+  const R = WaffleParts.catalogue.find(d => d.id === "std-r"), def = {...A.clone(R), id: "lib-r"};
+  const p = A.project("Pass over", [def]), sch = p.documents.find(d => d.kind === "schematic");
+  const part = A.instantiate(p, def, [20 * g, 20 * g]); sch.items.push(part);
+  const [x, y] = [20 * g - 5.08, 20 * g], H = {id: A.id(), kind: "wire", points: [[x - 2 * g, y], [x + g, y]]}, V = {id: A.id(), kind: "wire", points: [[x, y - 2 * g], [x, y + 2 * g]]};
+  sch.items.push(H, V);
+  WE.finish(sch, defsOf(p), [H, V]);
+  const dots = () => sch.items.filter(i => i.kind === "junction").map(j => [j.x, j.y, j.auto]);
+  assert.deepEqual(dots(), [[x, y, true]]);
+  const moved = A.clone(def);
+  moved.symbol.pins[0].x = -7.62; moved.symbol.shapes[0].points[0] = [-7.62, 0];
+  L.replaceDef(p, moved);
+  const nets = A.connectivity(sch, defsOf(p)).byWire;
+  assert.deepEqual([dots(), nets.get(H.id) === nets.get(V.id)], [[[x - g, y, true]], false], "the dot follows the pin; the crossing it left is bare");
+}
 console.log("PASS library edits finish the wires of the parts they update, with or without undo hints");

@@ -589,6 +589,27 @@ function rAt(p, x, y, angle = 0) {
     assert.deepEqual(out.filter(i => i.kind === "junction").map(j => [A.same([j.x, j.y], [at[0] + 2 * g, at[1]]), j.auto]), [[true, true]], "the moved pin on the wire gets a dot");
     assert.equal(nets(sch, defs), after, "and no net changes");
   }
+  for (const [name, make] of cases.slice(0, 2)) {
+    // A compile mask hides a terminal from connectivity: a wire over it is not joined to it and gets no dot.
+    const {p, sch, defs} = makeSheet("PassMasked"), {items, at} = make(p);
+    const w = wire([at[0], at[1] - 3 * g], [at[0], at[1] + 3 * g]);
+    sch.items.push(...items, SO.make("compilemask", [at[0] - 7 * g, at[1] - 2 * g], {w: 14 * g, h: 4 * g}), w);
+    assert.ok(items.every(i => SO.maskedIds(sch, defs).has(i.id)) && !SO.maskedIds(sch, defs).has(w.id));
+    assert.deepEqual(WE.finish(sch, defs, [w]), [], "a wire over a masked " + name.replace(/^an? /, "") + " gets no dot");
+  }
+  {
+    // Without the view's spatial query (MCP, channels, sheet sync) a finish reads the sheet's terminals once.
+    const {p, sch, defs} = makeSheet("Count"), bar = wire([0, 0], [4 * g, 0]), stem = wire([2 * g, 0], [2 * g, 2 * g]);
+    const parts = Array.from({length: 32}, (_, k) => rAt(p, (10 + 6 * (k % 8)) * g, (10 + 4 * Math.floor(k / 8)) * g));
+    sch.items.push(...parts, bar, stem);
+    WE.finish(sch, defs, [stem]);
+    assert.equal(dots(sch).length, 1);
+    const snap = WE.wireSnapshot(sch, defs, [stem]), read = A.terminalContacts;
+    let calls = 0;
+    A.terminalContacts = (...args) => (calls++, read(...args));
+    try { stem.points = [[3 * g, 1 * g], [3 * g, 2 * g]]; WE.finish(sch, defs, [stem], {beforePolys: snap}); } finally { A.terminalContacts = read; }
+    assert.deepEqual([dots(sch).length, calls], [0, parts.length], "one read of each part's terminals");
+  }
 }
 
 console.log("PASS wire-finish-unification: collinear crossings, delete pruning, and all secondary schematic finish paths");
