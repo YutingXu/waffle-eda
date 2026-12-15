@@ -382,5 +382,25 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     const closed=WafflePCB.polygon({...rec(),VX4:"0mil",VY4:"0mil",...end},{toLayer:()=>"Top"});
     assert.deepEqual([closed.points,closed.regionShape.contour],[open.points,open.regionShape.contour],"closing vertex "+JSON.stringify(end));
   }
+  // Repoured, that pour is one region inside its own outline, as Altium stored it (on main it reached
+  // out to x -0.6 mm and y +3.1 mm).
+  const arcEnd={...rec(),VX4:"0mil",VY4:"0mil",KIND4:"1",CX4:"200mil",CY4:"100mil",SA4:"63",EA4:"0",R4:"500mil"};
+  const zone={id:"z",kind:"zone",...WafflePCB.polygon(arcEnd,{toLayer:()=>"Top",netName:()=>"GND"}),removeDeadCopper:false,clearance:0};
+  const copper=WafflePolygonPour.pour({kind:"pcb",outline:rect(-60,-60,120,120),items:[zone]},new Map(),zone);
+  assert.equal(copper.length,1);
+  const [x0,y0,x1,y1]=copper[0].bounds;
+  assert(x0>-1e-6&&y0>-25.4-1e-6&&x1<38.1+1e-6&&y1<1e-6,"repoured copper stays inside the pour: "+copper[0].bounds);
+  // An unreadable vertex is left out of the pour, as before, and the import report says so.
+  const counts=new Map(),report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+  for(const bad of [{VX3:"wide"},{VY3:""},{VX3:"1e999"}]){
+    counts.clear();
+    const q=WafflePCB.polygon({...rec(),...bad},{toLayer:()=>"Top",report});
+    assert.deepEqual(q.points,WafflePCB.outline({...rec(),VX3:undefined,VY3:undefined,KIND3:undefined},false,true).points,"left out: "+JSON.stringify(bad));
+    assert.deepEqual([...counts],[["Unreadable polygon vertices left out of their pour",1]]);
+  }
+  // An unreadable arc centre leaves the straight edge to the next vertex.
+  const chord=WafflePCB.polygon({...rec(),CX1:"far"},{toLayer:()=>"Top"});
+  assert.deepEqual([chord.points.length,chord.regionShape],[4,undefined]);
+  assert.throws(()=>WafflePCB.outline({...rec(),VX3:"wide"}),/Unrecognised PCB dimension/,"the board outline still refuses it");
 }
 console.log("PASS binary and ASCII regions, source twins, curved manufacturing artwork, scoped keepouts and footprint polygon cutouts.");
