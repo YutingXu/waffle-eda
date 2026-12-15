@@ -19,6 +19,27 @@ const pad = (number, x, y) => ({number, x, y, w:.8, h:.8, shape:"rect", layer:"T
 const defs = new Map([["d2", {id:"d2", footprint:{pads:[pad("1", -1, 0), pad("2", 1, 0)]}}]]);
 const clone = o => JSON.parse(JSON.stringify(o));
 
+test("each re-routed connection of a drag move keeps to the per-connection budget", () => {
+  // Eight connections leave a column of pads through a wall of ten other-net tracks. Measured over six moves: 6.63 ms of
+  // work with the default 4 ms budget and 2.99 ms with 0.5 ms; every connection routes either way.
+  const pads = Array.from({length:8}, (_, k) => ({number:String(k + 1), x:0, y:k * .6, w:.4, h:.4, shape:"rect", layer:"Top"}));
+  const cdefs = new Map([["col", {id:"col", footprint:{pads}}]]);
+  const work = budgetMs => {
+    const items = [{id:"U1", kind:"part", def:"col", x:0, y:0, angle:0, pinNets:Object.fromEntries(pads.map(p => [p.number, "N" + p.number]))}];
+    for (const p of pads) items.push({id:"t" + p.number, kind:"track", net:"N" + p.number, layer:"Top", width:.15, points:[[0, p.y], [12, p.y]]});
+    for (let k = 0; k < 10; k++) items.push({id:"w" + k, kind:"track", net:"W" + k, layer:"Top", width:.15, points:[[3 + k * .3, -1.2], [3 + k * .3, 5.4]]});
+    const s = R.dragSession({kind:"pcb", items, outline:[[-10, -10], [20, -10], [20, 15], [-10, 15]]}, cdefs, ["U1"], {revision:"budget" + budgetMs, budgetMs});
+    try {
+      const c = R.core.clock(); let r;
+      for (let i = 1; i <= 6; i++) r = s.move([0, -.4 * i]);
+      assert.equal(r.routed, 8);
+      return R.core.clock() - c;
+    } finally { s.cancel(); }
+  };
+  const wide = work(4), tight = work(.5);
+  assert.ok(wide > 1.8 * tight, "4 ms budget " + wide.toFixed(2) + ", 0.5 ms budget " + tight.toFixed(2) + " ms of work");
+});
+
 test("dragging a part re-routes its connection around obstacles to the first fixed anchor", () => {
   const board = {kind:"pcb", items:[
     {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
@@ -183,15 +204,17 @@ test("dense 25k-object board: drag re-route of 16 connections stays within the f
   const t1 = timer(); const s = R.dragSession(d, bd, ids, {revision:"drag", maxConnections:16}); const start = timer() - t1;
   let routed = 0;
   for (let i = 1; i <= 60; i++) {
-    const t = timer(); const r = s.move([0.05 * i, 0.03 * i]); times.push(timer() - t); routed += r.routed;
+    const c = R.core.clock(), r = s.move([0.05 * i, 0.03 * i]); times.push(R.core.clock() - c); routed += r.routed;
   }
   assert.equal(s.state.connections, 16);
   s.cancel();
   times.sort((a, b) => a - b);
   const median = times[times.length >> 1], p95 = times[Math.floor(times.length * .95)], max = times.at(-1);
-  console.log("  drag bench: world build " + build.toFixed(1) + " ms, session start " + start.toFixed(2) + " ms; move median " + median.toFixed(2) + " ms, p95 " + p95.toFixed(2) + " ms, max " + max.toFixed(2) + " ms; " + (routed / 60).toFixed(1) + " of 16 connections routed per move");
-  assert.ok(median < 4.5, "median move " + median);
-  assert.ok(max < 12, "worst move " + max);
+  console.log("  drag bench: world build " + build.toFixed(1) + " ms, session start " + start.toFixed(2) + " ms; move median " + median.toFixed(2) + " ms of work, p95 " + p95.toFixed(2) + ", max " + max.toFixed(2) + "; " + (routed / 60).toFixed(1) + " of 16 connections routed per move");
+  // Work is counted, not timed, so these repeat on every machine: a band of 1.5x either side of the measured value fails
+  // when the budgets stop holding (more work) and when the work clock stops counting (none).
+  for (const [got, measured, what] of [[median, .97, "median move"], [max, 1.27, "worst move"]])
+    assert.ok(got > measured / 1.5 && got < measured * 1.5, what + " " + got.toFixed(3) + " ms of work, measured " + measured);
 });
 
 let failed = 0;

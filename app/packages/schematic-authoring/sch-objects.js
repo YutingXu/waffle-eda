@@ -288,6 +288,82 @@ globalThis.WaffleSchObjects = (() => {
     }
     return cache(out);
   }
+  // Compile masks for a format that has none (KiCad, EAGLE, EasyEDA; Altium writes its own record).
+  // The objects a mask covers are written so the target compiles what Waffle does: wires, buses, bus
+  // entries, labels, ports, power ports and off-sheet connectors as plain drawing (graphic and label
+  // items), junctions and No ERC markers not at all, and parts without the pins of their masked units.
+  // A masked sheet symbol's entries do not connect, but its child sheet is still compiled
+  // (hierarchy.js): a format with sheets ({sheets: true}) writes it without entries and draws them, and
+  // a format without draws the whole symbol. The mask is a dashed outline with its caption, which says
+  // when the mask is off, as the editor does (maskCaption).
+  // maskedExport(docs, defs) is one export's plan for every document of the project, so that the units of
+  // one reference agree across sheets and each sheet's mask is found once; of(doc) gives a sheet's part
+  // of it: ids, plan(item) (null for an object written as usual), partDef and offBoard.
+  const MASK_DRAWN = new Set(["wire", "bus", "busentry", "netlabel", "power", "port", "offsheet"]);
+  const MASK_DROPPED = new Set(["junction", "noerc"]);
+  const MASK_REASON = {
+    drawn: "Inside a compile mask, which this format does not have: written as drawing without connections.",
+    pinless: "Inside a compile mask, which this format does not have: written without pins or connections.",
+    dropped: "Inside a compile mask, which this format does not have: not written.",
+    sheet: "Inside a compile mask, which this format does not have: written without its entries, which are drawn and not connected. Its child sheet is still compiled, as in Waffle.",
+    flatSheet: "Inside a compile mask, which this format does not have: drawn, with its entries as text. This format has no sheet symbols: the child sheet's ports join nets by name, as they do without a mask.",
+    mask: "This format has no compile mask: written as a dashed outline with its caption."};
+  const maskCaption = i => (i.text || "Compile Mask") + (i.enabled === false ? " (off)" : "");
+  function maskedExport(docs, defs, {sheets = false} = {}) {
+    // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
+    const masked = new Map(docs.filter(d => d.kind === "schematic").map(d => [d, d.items.some(i => i.kind === "compilemask") ? maskedIds(d, defs) : EMPTY_MASK]));
+    const line = (id, points, extra) => ({id, kind: "graphic", points: points.map(p => [...p]), ...extra});
+    const caption = (id, text, x, y) => ({id, kind: "label", text: String(text), x, y});
+    const rect = i => { const [x0, y0, x1, y1] = frameBounds(i); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]; };
+    // The units of a multi-unit reference are one part; any other part stands alone.
+    const keyOf = (d, i) => (A.unitCount(defs.get(i.def)) || 1) > 1 && i.ref && !i.ref.includes("?") ? "ref " + i.ref : "item " + d.id + "/" + i.id;
+    const refs = new Map();
+    for (const [d, ids] of masked) for (const i of d.items) if (i.kind === "part") {
+      const k = keyOf(d, i), r = refs.get(k) || {masked: new Set(), live: false};
+      if (ids.has(i.id)) r.masked.add(A.unitOf(i) || 1); else r.live = true;
+      refs.set(k, r);
+    }
+    function drawing(i) {
+      if (i.points) return [line(i.id, i.points)];
+      if (i.kind === "busentry") return [line(i.id, [[i.x, i.y], busEntryEnd(i)])];
+      return i.text ? [caption(i.id, i.text, i.x, i.y)] : [];
+    }
+    function sheetSymbol(i) {
+      const entries = (i.entries || []).map(e => caption(i.id + "/" + e.id, e.name, ...entryPoint(i, e)));
+      return sheets ? {as: "sheet", reason: MASK_REASON.sheet, items: entries} : {as: "drawn", reason: MASK_REASON.flatSheet,
+        items: [line(i.id, rect(i), {closed: true}), caption(i.id + "/name", i.name || "Sheet", i.x, frameBounds(i)[1] - .7), ...entries]};
+    }
+    // The definition every unit of a part is written with, under its own id so a writer keeps it apart
+    // from the full one: without the pins of its masked units, and with the pins every unit shares
+    // (part 0) given to each live unit instead, so a masked unit has no pin at all. Waffle compiles the
+    // shared pins through the live units only. With no live unit the part has no pins. One per definition
+    // and set of masked units, for this export.
+    const partDefs = new Map();
+    function partDef(r, def) {
+      if (!r?.masked.size || !def?.symbol) return def;
+      const n = A.unitCount(def) || 1, units = [...r.masked].sort((a, b) => a - b), key = def.id + "/masked" + (r.live ? ":" + units.join(",") : "");
+      const live = Array.from({length: n}, (_, k) => k + 1).filter(u => !r.masked.has(u));
+      if (!partDefs.has(key)) partDefs.set(key, {...def, id: key,
+        symbol: {...def.symbol, pins: r.live ? def.symbol.pins.flatMap(p => !(p.part > 0) && n > 1 ? live.map(u => ({...p, part: u})) : r.masked.has(p.part) ? [] : [p]) : []}});
+      return partDefs.get(key);
+    }
+    function of(doc) {
+      const ids = masked.get(doc);
+      function plan(i) {
+        if (i.kind === "compilemask") return {as: "drawn", reason: MASK_REASON.mask,
+          items: [line(i.id, rect(i), {closed: true, dash: true}), caption(i.id + "/name", maskCaption(i), frameBounds(i)[0], frameBounds(i)[1] - .7)]};
+        if (!ids.has(i.id)) return null;
+        if (i.kind === "part") return {as: "pinless", reason: MASK_REASON.pinless};
+        if (i.kind === "sheetsymbol") return sheetSymbol(i);
+        if (MASK_DROPPED.has(i.kind)) return {as: "dropped", reason: MASK_REASON.dropped};
+        return MASK_DRAWN.has(i.kind) ? {as: "drawn", reason: MASK_REASON.drawn, items: drawing(i)} : null;
+      }
+      return {ids, plan, partDef: (i, def) => partDef(refs.get(keyOf(doc, i)), def),
+        // Every unit of the part is masked: the formats that can keep it off the BOM and board do.
+        offBoard: i => refs.get(keyOf(doc, i))?.live === false};
+    }
+    return {of};
+  }
   function pointInRing(pt, poly) {
     let hit = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -758,7 +834,7 @@ globalThis.WaffleSchObjects = (() => {
         ctx.strokeStyle = ink(on ? "#b45309" : "#94a3b8"); ctx.lineWidth = Math.max(.22, 1.1 / scale);
         ctx.setLineDash(on ? [4 / scale, 2.5 / scale] : [2 / scale, 3 / scale]);
         ctx.strokeRect(x0, y0, w, h); ctx.setLineDash([]);
-        const caption = (i.text || "Compile Mask") + (on ? "" : " (off)");
+        const caption = maskCaption(i);
         if (w > 4 && h > 2.4) text(ctx, caption, x0 + 1.2, y0 + 1.4, {size:SIZE * .82, baseline:"top", ink:ink(on ? "#92400e" : "#64748b"), bold:true}, scale);
         ctx.restore();
         break;
@@ -970,12 +1046,29 @@ globalThis.WaffleSchObjects = (() => {
     }
   }
 
+  // The power-port glyph a net name implies (Altium's convention): returns -> ground styles, negative
+  // rails -> arrow, other supplies -> bar. null when the name says nothing. The one owner of the rule:
+  // make("power") applies it when no style is given, and the editor keeps the current style on null.
+  function powerStyleFor(name) {
+    const n = String(name ?? "").trim().toUpperCase().replace(/\u2212/g, "-").replace(/[\s_]+/g, "");
+    if (!n) return null;
+    if (/^(EARTH|PE|FG|PROTECTIVEEARTH)$|^(CHASSIS|CHGND|SHIELD|FRAME)/.test(n)) return "earth";
+    if (/^(AGND|GNDA|SGND|GNDS|ANALOGGROUND|SIGNALGROUND)$/.test(n)) return "signal";
+    if (/^(GND|VSS|0V$|COM$|GROUND|DGND|PGND)/.test(n)) return "gnd";
+    if (/^-|^VEE|^VNEG|^VBB/.test(n)) return "arrow";
+    if (/^\+|^\d+(\.\d+)?V|^\d+V\d|^V(CC|DD|BAT|BUS|IN|OUT|REF|SYS|IO|PP|CORE|MOT|AUX|\d)/.test(n)) return "bar";
+    return null;
+  }
+
   // ------------------------------------------------------------------ factories
   function make(kind, at, o = {}) {
     const base = {id:A.id(), kind};
     const xy = {x:at[0], y:at[1]};
     switch (kind) {
-      case "power": return {...base, ...xy, text:o.text || "GND", style:o.style || "gnd", direction:o.direction ?? (["gnd", "signal", "earth"].includes(o.style || "gnd") ? 3 : 1), showName:o.showName ?? true};
+      case "power": {
+        const text = o.text || "GND", style = o.style || powerStyleFor(text) || "bar";
+        return {...base, ...xy, text, style, direction:o.direction ?? (["gnd", "signal", "earth"].includes(style) ? 3 : 1), showName:o.showName ?? true};
+      }
       case "port": return {...base, ...xy, text:o.text || "PORT", io:o.io || "unspecified", angle:o.angle || 0, ...(o.width ? {width:o.width} : {}), ...(o.harnessType ? {harnessType:o.harnessType} : {})};
       case "offsheet": {
         const io = A.offsheetIO(o.io);
@@ -1152,8 +1245,8 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
-    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, isPort, portsOf, layoutEntries,
+    isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();

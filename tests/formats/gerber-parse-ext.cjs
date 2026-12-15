@@ -230,6 +230,12 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   }
   assert.equal(P.hitInspect({name: "block.gbr", kind: "gerber", parsed: block, shapes: block.shapes}, [15 - c45, c45], 0.01)?.kind, "Flash", "the flashed block's arc is hit exactly");
   assert.equal(P.hitInspect({name: "block.gbr", kind: "gerber", parsed: block, shapes: block.shapes}, [15 - .5, .5], 0.01), null, "inside the arc's circle is empty");
+  // A zero-sweep G74 arc mirrored so it starts exactly on the +X axis: only its round ends paint.
+  const zero = P.parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ABD20*%\n%ADD10C,0.1*%\nD10*\nG74*\nX1000000Y0D02*\nG02X1000000Y0I1000000J0D01*\n%AB*%\n%LMX*%\nD20*\nX0Y0D03*\nM02*");
+  assert.deepEqual([zero.shapes[0].a0, zero.shapes[0].da], [0, 0]);
+  assert.deepEqual(zero.bbox.map(v => +v.toFixed(9)), [-1.05, -0.05, -0.95, 0.05], "a zero sweep adds no circle extreme to the box");
+  assert.equal(at(zero.shapes, -1, 0), 1);
+  assert.equal(at(zero.shapes, -3, 0), 0, "nor paints the far side of its circle");
   assert.equal(P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1000000I-1000000J0D01*\nM02*", {chord: .05}).shapes[0].k, "arc");
   // A radius mismatch beyond the chord keeps the chord-by-chord sweep of the authored spiral.
   assert.ok(P.parseGerber(H + "X1000000Y0D02*\nG03X0Y1100000I-1000000J0D01*\nM02*").shapes.every(s => s.k === "capsule"));

@@ -367,4 +367,101 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
   d.panel.cells={"0,1":{board:"b5"}};
   const m=P.analyse(p,d,{date});assert.equal(m.layers.get("Mechanical 5")?.length,1);
 }
+// ---- panel check cost: one layout and one analysis per board, copper read through the spatial grid ----
+{
+  const real=globalThis.WaffleFabOutputs;let analysed=0;
+  globalThis.WaffleFabOutputs={...real,analyse:(...a)=>(analysed++,real.analyse(...a))};
+  const near=A.nearSegment,segment=WaffleGeometry.segmentDistance;
+  try{
+    // Mouse bites: every bite against all the copper of the flattened panel was 2,162,472 nearSegment calls here.
+    const {p,b,d}=withPanel({rows:4,cols:4,separation:"mousebite",spacing:2});rectangular(b);
+    // The second track's capsule is 0.375 mm from the bites beside it, nearer than the clearance plus the hole radius;
+    // the third's centreline is 1 mm from the bites on the board's left edge, its capsule 0.4 mm
+    // (main's all-pairs search gives the same message).
+    b.items.push({id:"edge-track",kind:"track",layer:"Top",net:"GND",width:.25,points:[[35.7,5],[35.7,15]]},{id:"near-track",kind:"track",layer:"Bottom",net:"GND",width:.25,points:[[35.5,1],[35.5,21]]},
+      {id:"wide-track",kind:"track",layer:"Bottom",net:"GND",width:1.2,points:[[1,1],[1,21]]});
+    const G=P.layout(p,d),bites=new Set(G.bites.map(x=>x.at.join(",")));let calls=0;
+    A.nearSegment=(...a)=>{if(bites.has(a[0].join(",")))calls++;return near(...a);};
+    const c=(analysed=0,P.check(p,d,{date}));
+    analysed=0;calls=0;const again=P.check(p,d,{date});
+    assert.deepEqual(again,c);
+    const bc=c.items.find(i=>i.code==="bite-copper");
+    assert.deepEqual([bc?.message.split(". ")[0],bc?.at],["144 mouse-bite holes are closer than 0.2 mm to copper (closest 0 mm)",[36,13.3833]]);
+    assert.equal(analysed,1,"the one board is analysed once");
+    assert.ok(G.bites.length>300&&calls<=2*G.bites.length,calls+" nearSegment calls for "+G.bites.length+" bites");
+    A.nearSegment=near;
+    // V-score: every line against all the copper was 24,282 segmentDistance calls here.
+    const v=withPanel({rows:3,cols:3,separation:"vscore"});rectangular(v.b);
+    v.b.items.push({id:"edge-track",kind:"track",layer:"Top",net:"GND",width:.25,points:[[35.7,5],[35.7,15]]},{id:"wide-track",kind:"track",layer:"Bottom",net:"GND",width:1.4,points:[[5,21],[30,21]]});
+    let dist=0;WaffleGeometry.segmentDistance=(...a)=>(dist++,segment(...a));
+    analysed=0;const vc=P.check(v.p,v.d,{date});
+    assert.equal(analysed,1);
+    assert.deepEqual(vc.items.filter(i=>i.code==="vscore-copper").map(i=>i.message.match(/^Copper ([\d.]+) mm .* at ([XY] [\d.]+)/).slice(1).join(" ")+" at "+i.at),
+      ["0.175 X 36 at 36,10","0.175 X 72 at 72,10","0.3 Y 49 at 5,27","0.3 Y 27 at 5,49","0.3 Y 5 at 5,71"]);
+    assert.ok(dist<=50,dist+" segmentDistance calls for "+vc.vlines+" V-score lines");
+  }finally{globalThis.WaffleFabOutputs=real;A.nearSegment=near;WaffleGeometry.segmentDistance=segment;}
+}
+// ---- the copper grid holds each track by its capsule, not its centreline ----
+{
+  // One 1.2 mm track beside a single bite, left of it, above the top bite of a run and below the bottom one:
+  // the centreline is outside the bite's query box, the copper edge inside it.
+  for (const [name, by, pts] of [["left", 7.333333, [[35.35, 7.283333], [35.35, 7.383333]]], ["above", 8.283333, [[35.9, 8.933333], [36, 8.933333]]],
+    ["below", 6.383333, [[35.9, 5.733333], [36, 5.733333]]]]) {
+    const {p, b, d} = withPanel({rows: 1, cols: 2, separation: "mousebite", spacing: 2}); rectangular(b);
+    const G = P.layout(p, d), bite = G.bites.find(x => x.at[0] === 36 && Math.abs(x.at[1] - G.instances[0].box[1] - by) < 1e-6);
+    assert.ok(bite, name + ": the bite");
+    b.items.push({id: "t", kind: "track", layer: "Top", net: "GND", width: 1.2, points: pts});
+    const found = P.check(p, d, {date}).items.find(i => i.code === "bite-copper");
+    assert.deepEqual(found?.at, bite.at.map(v => Math.round(v * 1e4) / 1e4), name + ": the track's edge is nearer the bite than the clearance");
+  }
+  // 2e-6 mm either side of the clearance: a 1.2 mm track parallel to the cut, beside a bite and beside a V-score line.
+  for (const [sep, code, gap] of [["mousebite", "bite-copper", r => r.edgeClearance + .3], ["vscore", "vscore-copper", r => r.vScoreClearance]]) {
+    for (const off of [-2e-6, 2e-6]) {
+      const {p, b, d} = withPanel({rows: 1, cols: 2, separation: sep, spacing: sep === "vscore" ? 0 : 2}); rectangular(b);
+      const x = 36 - .6 - gap(P.profileFor(p, d).rules) - off, y = sep === "vscore" ? 11 : P.layout(p, d).bites[0].at[1] - 7;
+      b.items.push({id: "t", kind: "track", layer: "Top", net: "GND", width: 1.2, points: [[x, y - .05], [x, y + .05]]});
+      const found = P.check(p, d, {date}).items.filter(i => i.code === code);
+      assert.equal(found.length, off < 0 ? 1 : 0, sep + ": copper " + off + " mm from the clearance");
+    }
+  }
+}
+// ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
+{
+  const node=()=>({children:[],append(...c){this.children.push(...c);},replaceChildren(){this.children=[];},dataset:{},classList:{add(){}}});
+  globalThis.document={createElement:node};globalThis.WaffleNavCommon={actionButton:()=>node()};
+  require(require("../support/app-source-paths.cjs").appFile("panel-ui.js"));
+  const {p,d}=withPanel({rows:2,cols:2});let revision=1,checks=0;
+  const lines=[];
+  const host={doc:()=>d,project:()=>p,revision:()=>revision,ui:{section:n=>n,row:(s,label,value)=>lines.push(label+": "+value)}};
+  globalThis.WafflePanel={...P,check:(...a)=>(checks++,P.check(...a))};
+  try{
+    const inspect=()=>{lines.length=0;WafflePanelUI.inspect(node(),host);return lines.find(l=>l.startsWith("Check"));};
+    const first=inspect();inspect();
+    assert.equal(checks,1,"an unchanged panel is checked once");
+    revision++;inspect();assert.equal(checks,2,"a project edit checks again");
+    d.panel={...d.panel,rows:3};assert.notEqual(inspect(),undefined);assert.equal(checks,3,"a panel edit checks again");
+    WaffleFabProfiles.saveUser({name:"Shop",track:.1,space:.1,viaDrill:.2,viaDiameter:.4,annularRing:.1});inspect();
+    assert.equal(checks,4,"a fab profile edit checks again");
+    revision=undefined;inspect();inspect();assert.equal(checks,6,"a host without a revision keeps nothing");
+    // A profile stored without a valid id is given a new one on every read; the key is the stored text.
+    revision=5;localStorage.setItem("atrium.fabProfiles.v1",JSON.stringify([{name:"No id",track:.1,space:.1,viaDrill:.2,viaDiameter:.4,annularRing:.1}]));
+    inspect();inspect();assert.equal(checks,7,"a stored profile without an id still keeps the check");
+    assert.ok(first.startsWith("Check: "));
+    // Another panel with the same parameters, and the same panel in another project, are checked again.
+    const twin={...d,id:"twin"};host.doc=()=>twin;inspect();assert.equal(checks,8,"another panel document checks again");
+    const copy=JSON.parse(JSON.stringify(p));host.project=()=>copy;inspect();assert.equal(checks,9,"another project checks again");
+    // A check that could not analyse the boards is not kept: the pour engine loads later without a revision change.
+    host.project=()=>p;host.doc=()=>d;
+    const board=boardOf(p),items=board.items;
+    board.items=[...items,{id:"pour1",kind:"polygon",net:"GND",layer:"Bottom",points:[[0,0],[36,0],[36,22],[0,22]],clearance:.2}];
+    let shown=null;globalThis.WafflePanel={...P,check:(...a)=>(checks++,shown=P.check(...a))};
+    const codes=()=>shown.items.filter(i=>i.level!=="info").map(i=>i.code).join(",");
+    const engine=globalThis.WafflePolygonPour;assert.ok(engine,"the pour engine is loaded here");delete globalThis.WafflePolygonPour;
+    revision++;inspect();assert.equal(codes(),"analyse","without the pour engine the boards cannot be analysed");
+    globalThis.WafflePolygonPour=engine;inspect();
+    assert.deepEqual([checks,codes()],[11,"bite-copper"],"with the engine loaded, at the same revision, the check runs again and finds the pour at the bites");
+    inspect();assert.equal(checks,11,"and that check is kept");
+    board.items=items;
+  }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
+}
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");

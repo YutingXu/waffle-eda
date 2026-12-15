@@ -1,4 +1,5 @@
 """Lazy first-party Butter command routing for one bound workspace."""
+from functools import lru_cache
 import importlib
 import json
 import re
@@ -178,6 +179,13 @@ def preflight(automation, a):
     return data, spec, mode
 
 
+@lru_cache(maxsize=None)
+def _register(name, entry):
+    """Register a Butter engine module on the first command that needs it. Later commands repeat the same call;
+    any other entry for the name, here or in another table, raises (board_runner.ModuleTable)."""
+    MODULES[name] = entry
+
+
 def module_plan(data, spec, *, load_adapter=True):
     feature = data["feature"]
     module = f"butter-{feature}"
@@ -186,13 +194,13 @@ def module_plan(data, spec, *, load_adapter=True):
         snake = re.sub(r"[A-Z]", lambda t: "_" + t[0].lower(), feature)
         adapter = importlib.import_module(f"butter_{snake}")
         for name, entry in getattr(adapter, "MODULES", {}).items():
-            MODULES.setdefault(name, entry)
+            _register(name, entry)
     broker = APP / ("shell/commands-keymap/command-broker.js" if APP == INSTALLED_APP else "butter.js")
     binding = feature_paths(APP, feature)
     if binding is None:
         return adapter, None
-    MODULES.setdefault("butter", (broker, ("headless", "proposal"), False))
-    MODULES.setdefault(module, (binding[1], ("butter",), False))
+    _register("butter", (broker, ("headless", "proposal"), False))
+    _register(module, (binding[1], ("butter",), False))
     deps = (*data.get("modules", {}).get("mcp", ()), *spec.get("modules", {}).get("mcp", ()))
     return adapter, (*deps, module) if all(name in MODULES for name in deps) else None
 
