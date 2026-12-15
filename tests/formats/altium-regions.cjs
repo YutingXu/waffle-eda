@@ -402,5 +402,9 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   const chord=WafflePCB.polygon({...rec(),CX1:"far"},{toLayer:()=>"Top"});
   assert.deepEqual([chord.points.length,chord.regionShape],[4,undefined]);
   assert.throws(()=>WafflePCB.outline({...rec(),VX3:"wide"}),/Unrecognised PCB dimension/,"the board outline still refuses it");
+  // Lengths are read tick-exact (3 mil is 0.0762 mm, not 3 × 0.0254) and in any unit Altium writes.
+  const units=WafflePCB.polygon({...rec(),VX1:"25400um",VX2:"25.4mm",VY2:"1in",VX3:"3mil",MINPRIMLENGTH:"3mil",TRACKWIDTH:"7mil",GRIDSIZE:"1270µm",HATCHSTYLE:"45Degree"},{toLayer:()=>"Top"});
+  assert.deepEqual([units.points[0],units.points.at(-1),units.points.at(-2)],[[0,-0],[.0762,-25.4],[25.4,-25.4]]);
+  assert.deepEqual([units.minPrimLength,units.hatchWidth,units.hatchPitch],[.0762,.1778,1.27]);
 }
 console.log("PASS binary and ASCII regions, source twins, curved manufacturing artwork, scoped keepouts and footprint polygon cutouts.");
