@@ -285,6 +285,10 @@ interface WaffleModelAPI {
   footprintsOf(def: Definition | undefined | null): FootprintDef[];
   /** The footprint a part uses: its `footprintName` (or the name given) among the definition's footprints, else the active one. */
   resolveFootprint(def: Definition | undefined | null, item?: string | {footprintName?: unknown} | null): FootprintDef | null;
+  /** The footprint a placed part uses (resolveFootprint), a legacy-saved mirror definition's pads read corrected. */
+  placedFootprint(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): FootprintDef | null;
+  /** The definition a mirror definition was derived from, when its stored geometry is still that derivation. */
+  retainedMirrorSource(def: Definition | undefined | null): string | null;
   /** The symbol, or on a board the footprint `item` resolves to (resolveFootprint). */
   geometries(def: Definition | undefined | null, kind: DocumentKind, item?: string | {footprintName?: unknown} | null): Geometry | undefined;
   /** A symbol's display mode names ("Normal", "De Morgan", ...). */

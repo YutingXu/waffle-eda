@@ -197,7 +197,7 @@ globalThis.WaffleAltiumExport = (() => {
         const boardFpName = footprint && Atr.placedFootprint(defs, footprint)?.name;
         const wantSchFp = String(i.footprintName || "").trim();
         const schResolved = Atr.placedFootprint(defs, i);
-        const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? schResolved.name.trim() : wantSchFp;
+        const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? String(schResolved.name).trim() : wantSchFp;
         const fpName = String(boardFpName || matchedSchFp || schResolved?.name || def.footprintName || "").trim();
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", parts + 1],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],

@@ -386,7 +386,7 @@ globalThis.WafflePDNView = (() => {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const pad of fp?.pads || []) {
         const wx = it.x + pad.x * co - pad.y * si, wy = it.y + pad.x * si + pad.y * co;
-        const rw = (pad.w || pad.size || 0.8) / 2, rh = (pad.h || pad.size || 0.8) / 2;
+        const rw = +(pad.w || pad.size || 0.8) / 2, rh = +(pad.h || pad.size || 0.8) / 2;
         if (wx - rw < x0) x0 = wx - rw; if (wy - rh < y0) y0 = wy - rh;
         if (wx + rw > x1) x1 = wx + rw; if (wy + rh > y1) y1 = wy + rh;
       }
