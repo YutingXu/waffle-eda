@@ -832,31 +832,38 @@ globalThis.WaffleRules = (() => {
     // kind, raw and layerRange): the kind the scopes see, the net, the pair, the layer and span, the
     // designator, the xSignal and the fanout package. A pad or via without a span is asked each time
     // (its layers come from its hole or its layer pair).
+    // Each question (first, either, pair) keeps its own answers: either() tries both scopes both ways
+    // round and pair() the scopes in order, so one pair key can have a different answer for each.
     const answers=new Map();
-    function keyed(type){
+    function keyed(type,question){
       let m=answers.get(type);
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
         const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
-        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?new Map():null);
+        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
       }
-      return m;
+      return m&&m[question];
     }
+    // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
+    // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
+    // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
+    // held as it is, never one in place of another. Subjects with one key are one subject to them all.
     function subjectKey(o){
       const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
       if(!span&&(k==="pad"||k==="via"))return null;
-      const net=o.net&&typeof o.net==="object"?"\u0003"+o.net.name:o.net??item.net,ref=o.component&&typeof o.component==="object"?o.component.ref:o.component;
-      return [queryContext?queryContext.kindOf(o):k,k,o.name,net,o.pair,o.layer??item.layer,span?.[0],span?.[1],ref,(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package].join("\u0001");
+      const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
+      return [queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
+        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package].join("\u0001");
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
-    function remember(type,key,ask){
-      const m=key!=null&&keyed(type);
+    function remember(type,question,key,ask){
+      const m=key!=null&&keyed(type,question);
       if(!m)return ask();
       let r=m.get(key);
       if(r===undefined)m.set(key,r=ask());
       return r;
     }
-    function first(type,o){return remember(type,keyed(type)&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
+    function first(type,o){return remember(type,"first",keyed(type,"first")&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
     // Preferences, land limits and hole limits each take the first matching
     // rule that supplies them. Keep the limit's own rule for DRC attribution.
     function viaStyle(o){
@@ -872,7 +879,7 @@ globalThis.WaffleRules = (() => {
       return {first,land,hole,diameter,drill};
     }
     // Both scopes of a rule are tried both ways round, so a pair's answer is that of its two keys in either order.
-    function either(type,a,b){return remember(type,keyed(type)&&pairKey(a,b),()=>eitherRule(type,a,b));}
+    function either(type,a,b){return remember(type,"either",keyed(type,"either")&&pairKey(a,b),()=>eitherRule(type,a,b));}
     function eitherRule(type,a,b){
       for(const r of byType[type]){
         if(!r.measured){if(r.m1(a)||r.m1(b))return r;continue;}
@@ -894,7 +901,7 @@ globalThis.WaffleRules = (() => {
       return false;
     }
     function pair(type,a,b){
-      const r=remember(type,keyed(type)&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      const r=remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
       return r;
     }
@@ -2044,7 +2051,8 @@ globalThis.WaffleRules = (() => {
     const size=Math.max(sample[Math.floor(sample.length*.75)]||0,reach,.05),OFF=1048576,SPAN=2097152;
     // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order. Two
     // sides or owners go to it only when it takes them (pairSides): an engine built before them
-    // would return every pair. Its pairs are checked against both before any is visited.
+    // would return every pair. Its pairs are checked against both before any is visited (linear in
+    // the pairs), which also guards a hand-edited or partly rebuilt engine whose flag and module disagree.
     const E=globalThis.WaffleEngine;
     if(n>=512&&E?.gridPairs&&(!two&&!owner||E.pairSides===true)){
       const boxes=new Float64Array(4*n);
@@ -2512,7 +2520,9 @@ globalThis.WaffleRules = (() => {
           const tent=p.item.tent?.[top?"top":"bottom"]??(Number.isFinite(p.item.maskExpansion)?false:mask?.[top?"tentTop":"tentBottom"]);
           const expansion=p.item.maskExpansion??mask?.expansion??DEFAULT_SOLDER;
           if(tent)continue;
-          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,p.at,(p.item.angle||0)+(p.parent?.angle||0),expansion);
+          // Placed as the land itself and the fabricated mask are (WaffleMaskOpenings): a mirrored part's pad is mirrored.
+          const placed=p.maskOnly?null:WaffleResolvedLand.place(p.item,p.parent);
+          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,placed.at,placed.angle,expansion,placed.mirror);
           if(!shape)continue;
           const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
           if(!aperture)continue;
@@ -3298,7 +3308,7 @@ globalThis.WaffleRules = (() => {
     const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
     const editorProject=globalThis.WaffleNavHost?.project?.()===project?()=>globalThis.WaffleNavHost.project():null;
     let openedSources=sourceView().sourceRules||emptySources, sources=openedSources, pickedRuleFile;
-    let unit=initialUnit(ctx),sel=subject?{kind:"for"}:{kind:"root"},sourceQuery="",classChoice={net:null,pair:null},candidates=null;
+    let unit=initialUnit(ctx),sel=subject?{kind:"for"}:{kind:"root"},sourceQuery="";
     const components=[...new Set(doc.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
     const componentClassNames=globalThis.WaffleComponentClasses?[...WaffleComponentClasses.map(doc,project).keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})):[];
     // Signal and tag names for the Signal and Tag scopes (signals.js; the legacy model without a store).
@@ -4011,136 +4021,6 @@ globalThis.WaffleRules = (() => {
       wrap.append(table);
       const box=el("div",null,"rules-layer-box");box.append(el("span",f.label,"rules-field-label"),el("small","Leave a cell empty to use the rule value shown in grey.","rules-note"),wrap);
       return box;
-    }
-
-    function usesPickerName(scope,kind,name){
-      const simple=globalThis.WaffleDesignQueryRecord.toSelector(scope);
-      return simple?.kind===kind&&simple.value===name;
-    }
-    function renamePickerScope(kind,from,to){
-      for(const rule of working.list)for(const key of ["scope","scope2"])
-        if(usesPickerName(rule[key],kind,from))rule[key]=globalThis.WaffleDesignQueryRecord.selector(kind,to);
-    }
-    // Net classes and differential pair classes share one editor.
-    function classesView(what){
-      const key=what==="net"?"netClasses":"diffPairClasses",scopeKind=what==="net"?"netclass":"diffpairclass";
-      const classes=working[key]||(working[key]={}),names=Object.keys(classes);
-      const members=what==="net"?netList():(working.diffPairs||[]).map(p=>p.name);
-      let chosen=classChoice[what];if(!own(classes,chosen||""))chosen=classChoice[what]=names[0]||null;
-      pane.append(el("h3",what==="net"?"Net Classes":"Differential Pair Classes"),
-        el("p",what==="net"?"Named groups of nets. Rules use them with the Net class scope (InNetClass).":"Named groups of differential pairs. Rules use them with the Differential pair class scope.","rules-help"));
-      const tools=el("div",null,"rules-toolbar");
-      tools.append(button("New class",()=>{
-        const name=uniqueName(what==="net"?"NetClass":"PairClass",names);setOwn(classes,name,[]);classChoice[what]=name;paintTree();paintPane();
-      }));
-      if(chosen)tools.append(button("Delete class",()=>{
-        const users=working.list.filter(r=>[r.scope,r.scope2].some(s=>usesPickerName(s,scopeKind,chosen)));
-        if(users.length)return report(Error("Rules use "+chosen+": "+users.map(r=>r.name).join(", ")+". Change their scope first."));
-        delete classes[chosen];if(what==="net"&&working.classCurrents)delete working.classCurrents[chosen];classChoice[what]=null;paintTree();paintPane();
-      }));
-      pane.append(tools);
-      if(!chosen){pane.append(el("p","No classes yet.","rules-help"));return;}
-      const split=el("div",null,"rules-split"),list=el("div",null,"ui-list rules-list"),editor=el("div",null,"rules-class");
-      list.setAttribute("role","listbox");list.setAttribute("aria-label","Classes");
-      for(const name of names){
-        // A library list row: the class and its member count as the meta.
-        const b=el("button",null,"ui-row rules-list-item"),text=el("span",null,"ui-row-text");b.type="button";b.onclick=()=>{classChoice[what]=name;paintPane();};
-        text.append(el("span",name,"ui-row-title"));b.append(text,el("span",String(classes[name].length),"ui-row-meta"));
-        b.setAttribute("role","option");b.setAttribute("aria-selected",String(name===chosen));list.append(b);
-      }
-      const rename=el("input");rename.value=chosen;rename.maxLength=128;rename.setAttribute("aria-label","Class name");
-      rename.onchange=()=>{
-        const v=rename.value.trim();
-        if(!v||v!==chosen&&own(classes,v)){rename.value=chosen;return report(Error(v?"A class named "+v+" already exists.":"A class needs a name."));}
-        const renamed={};for(const [k,m] of Object.entries(classes))setOwn(renamed,k===chosen?v:k,m);working[key]=renamed;
-        if(what==="net"&&working.classCurrents&&own(working.classCurrents,chosen)){setOwn(working.classCurrents,v,working.classCurrents[chosen]);delete working.classCurrents[chosen];}
-        renamePickerScope(scopeKind,chosen,v);
-        classChoice[what]=v;feedback.textContent="";paintTree();paintPane();
-      };
-      const search=el("input"),count=el("p",null,"rules-help"),checks=el("div",null,"rules-checks rules-members");
-      search.type="search";search.placeholder=what==="net"?"Find nets":"Find pairs";search.setAttribute("aria-label",search.placeholder);
-      function paintMembers(){
-        const set=new Set(classes[chosen]),rawQ=search.value.trim(),q=rawQ.toLowerCase();
-        const qf=rawQ&&what==="net"?globalThis.WaffleQueryFilter?.compile?.(rawQ,project,doc,{defs:ctx.defs,domain:"nets"}):null;
-        const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
-        const shown=members.filter(n=>useQuery?qf.matchesNet(n):n.toLowerCase().includes(q));
-        count.textContent=set.size+" of "+members.length+(what==="net"?" nets":" pairs")+" in "+chosen+(shown.length>500?". Showing 500 matches.":"");
-        checks.replaceChildren();
-        for(const name of shown.slice(0,500)){
-          const c=el("input"),l=el("label",null,"rules-check");c.type="checkbox";c.checked=set.has(name);
-          c.onchange=()=>{const m=classes[chosen];if(c.checked){if(!m.includes(name))m.push(name);}else m.splice(m.indexOf(name),1);
-            count.textContent=m.length+" of "+members.length+(what==="net"?" nets":" pairs")+" in "+chosen;list.querySelector('[aria-selected="true"]').textContent=chosen+" ("+m.length+")";};
-          l.append(c,el("span",name));checks.append(l);
-        }
-        if(!members.length)checks.append(el("p",what==="net"?"This board has no named nets.":"Define differential pairs first.","rules-help"));
-      }
-      search.oninput=paintMembers;editor.append(field("Class name",rename));
-      if(what==="net"){
-        const amps=el("input"),cc=working.classCurrents||(working.classCurrents={});amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.placeholder="Not set";
-        amps.value=own(cc,chosen)?String(cc[chosen]):"";amps.setAttribute("aria-label","Current of "+chosen+" in amperes");
-        amps.onchange=()=>{const t=amps.value.trim(),v=Number(t);if(!t){delete cc[chosen];return;}
-          if(!(v>0)||v>10000){amps.value=own(cc,chosen)?String(cc[chosen]):"";return report(Error("Enter a current between 0 and 10000 A."));}setOwn(cc,chosen,v);feedback.textContent="";};
-        const row=el("span",null,"rules-length");row.append(amps,el("span","A","rules-unit"));
-        editor.append(field("Current per net",row,"Used by Polygon Connect Style Auto. A class named Power marks power nets."));
-      }
-      editor.append(WaffleUI.searchField(search,{cls:"rules-find",type:true}),count,checks);
-      if(what==="net")globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:()=>project,doc:()=>doc,onReady:paintMembers,onAccept:paintMembers});
-      paintMembers();
-      split.append(list,editor);pane.append(split);
-    }
-    function pairsView(){
-      const pairs=working.diffPairs||(working.diffPairs=[]);
-      pane.append(el("h3","Differential Pairs"),el("p","Each pair joins a positive and a negative net. Rules scope them with Differential pair or Differential pair class.","rules-help"));
-      const tools=el("div",null,"rules-toolbar");
-      tools.append(button("Create from nets…",()=>{candidates=detectDiffPairs(netList(),pairs);paintPane();
-        if(!candidates.length)status.textContent="No unpaired nets end in _P/_N, _DP/_DN, +/- or P/N.";}));
-      pane.append(tools);
-      if(candidates?.length){
-        const box=el("fieldset",null,"rules-candidates"),checks=[];box.append(el("legend","Candidate pairs from net names"));
-        for(const c of candidates){const cb=el("input"),l=el("label",null,"rules-check");cb.type="checkbox";cb.checked=true;checks.push([cb,c]);
-          l.append(cb,el("span",c.name+": "+c.positive+" / "+c.negative));box.append(l);}
-        const row=el("div",null,"rules-toolbar");
-        row.append(button("Create selected pairs",()=>{
-          const chosen=checks.filter(([cb])=>cb.checked).map(([,c])=>c);pairs.push(...chosen);candidates=null;
-          status.textContent=chosen.length+" differential pair"+(chosen.length===1?"":"s")+" created.";paintTree();paintPane();
-        }),button("Cancel",()=>{candidates=null;paintPane();}));
-        box.append(row);pane.append(box);
-      }
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
-      for(const h of ["Name","Positive net","Negative net","Classes",""])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
-      const classOf=name=>Object.entries(working.diffPairClasses||{}).filter(([,m])=>m.includes(name)).map(([k])=>k).join(", ");
-      for(const p of pairs){
-        const tr=el("tr"),name=el("input");name.value=p.name;name.maxLength=128;name.setAttribute("aria-label","Name of pair "+p.name);
-        name.onchange=()=>{
-          const v=name.value.trim();
-          if(!v||v!==p.name&&pairs.some(x=>x.name===v)){name.value=p.name;return report(Error(v?"A pair named "+v+" already exists.":"A pair needs a name."));}
-          for(const m of Object.values(working.diffPairClasses||{})){const i=m.indexOf(p.name);if(i>=0)m[i]=v;}
-          renamePickerScope("diffpair",p.name,v);
-          p.name=v;feedback.textContent="";
-        };
-        const td=n=>{const c=el("td");c.append(n);tr.append(c);};
-        td(name);td(p.positive);td(p.negative);td(classOf(p.name));
-        const remove=button("Delete",()=>{
-          const users=working.list.filter(r=>[r.scope,r.scope2].some(s=>usesPickerName(s,"diffpair",p.name)));
-          if(users.length)return report(Error("Rules use "+p.name+": "+users.map(r=>r.name).join(", ")+". Change their scope first."));
-          pairs.splice(pairs.indexOf(p),1);for(const m of Object.values(working.diffPairClasses||{})){const i=m.indexOf(p.name);if(i>=0)m.splice(i,1);}
-          paintTree();paintPane();
-        });remove.setAttribute("aria-label","Delete pair "+p.name);td(remove);tbody.append(tr);
-      }
-      wrap.append(table);pane.append(pairs.length?wrap:el("p","No differential pairs yet.","rules-help"));
-      const add=el("fieldset",null,"rules-scope"),pname=el("input"),pos=el("select"),neg=el("select");
-      add.append(el("legend","Add a pair"));pname.setAttribute("aria-label","New pair name");pos.setAttribute("aria-label","Positive net");neg.setAttribute("aria-label","Negative net");
-      const free=netList().filter(n=>!pairs.some(p=>p.positive===n||p.negative===n));
-      for(const s of [pos,neg])for(const n of free)s.add(new Option(n,n));if(free.length>1)neg.value=free[1];
-      const row=el("div",null,"rules-form");
-      row.append(field("Name",pname),field("Positive net",pos),field("Negative net",neg));
-      add.append(row,button("Add pair",()=>{
-        const name=pname.value.trim();
-        if(!name)return report(Error("Name the pair."));if(pairs.some(p=>p.name===name))return report(Error("A pair named "+name+" already exists."));
-        if(!pos.value||pos.value===neg.value)return report(Error("Choose two different nets."));
-        pairs.push({name,positive:pos.value,negative:neg.value});feedback.textContent="";paintTree();paintPane();
-      }));
-      pane.append(add);
     }
 
     // Altium source rules: browse, copy a minimum, or convert whole records.

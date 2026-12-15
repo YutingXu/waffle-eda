@@ -464,6 +464,38 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad locks: " + want.length + " locked objects round trip, and an unlock is saved");
 }
 
+// ------------------------------------------------------------------ 3b2. drawn arcs stay arcs
+// A footprint's fp_arc, a silkscreen gr_arc and a copper gr_arc read from KiCad are saved back as the
+// same three points, not as the lines they were sampled into.
+{
+  const source = `(kicad_pcb (version 20221018) (generator test)
+ (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user))
+ (net 0 "")
+ (footprint "X:ARCY" (layer "F.Cu") (at 20 20 90)
+  (property "Reference" "U1" (at 0 -3) (layer "F.SilkS") (effects (font (size 1 1))))
+  (fp_arc (start -2 0) (mid 0 -2) (end 2 0) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))
+ (gr_arc (start 5 30) (mid 10 25) (end 15 30) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+ (gr_arc (start 40 10) (mid 32.9289 7.0711) (end 30 0) (stroke (width 0.2) (type solid)) (layer "F.Cu"))
+ (gr_rect (start 0 0) (end 50 40) (stroke (width 0.05) (type solid)) (layer "Edge.Cuts")))`;
+  const [read] = I.readSet([file("arcs.kicad_pcb", source)]), board = read.documents.find(d => d.kind === "pcb");
+  const project = {...A.project("Arcs"), library: read.library, documents: [board]};
+  const out = parse(K.exportBoard(project, board).content), src = parse(source);
+  const through = v => ["start", "mid", "end"].map(k => kids(v, k)[0].slice(1).map(Number));
+  // An arc-shaped outline that is closed or filled is a shape with its chord, not an arc.
+  const silk = board.items.find(i => i.kind === "graphic" && A.pathArc(i));
+  const shapes = {...board, items: [...board.items, {...silk, id: "closed", closed: true}, {...silk, id: "filled", fill: true}]};
+  const outShapes = parse(K.exportBoard({...project, documents: [shapes]}, shapes).content);
+  assert.deepEqual([kids(outShapes, "gr_arc").length, kids(outShapes, "gr_poly").length], [1, 2], "a closed or filled arc outline saves as a polygon");
+  const footprintOf = t => kids(t, "footprint")[0];
+  assert.deepEqual(kids(footprintOf(out), "fp_arc").map(through), kids(footprintOf(src), "fp_arc").map(through), "the footprint's arc");
+  assert.equal(kids(footprintOf(out), "fp_line").length, 0);
+  assert.deepEqual(kids(out, "gr_arc").map(through), [through(kids(src, "gr_arc")[0])], "the silkscreen arc");
+  assert.deepEqual(kids(out, "arc").map(through), [through(kids(src, "gr_arc")[1])], "the copper arc, a track");
+  assert.equal(kids(out, "gr_line").length, 4, "only the board edge is lines");
+  console.log("PASS KiCad drawn arcs on a footprint, the silkscreen and copper save back as arcs");
+}
+
 // ------------------------------------------------------------------ 3c. what a KiCad board says about its footprints, text and keep-outs
 // Read from KiCad, saved back and read again: the footprint's library identity, description, keywords,
 // sheet path and attributes, a text's style, and a rule area's restrictions on the layers it names.

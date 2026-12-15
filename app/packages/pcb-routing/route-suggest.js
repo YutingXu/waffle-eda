@@ -67,7 +67,7 @@ globalThis.WaffleRouteSuggest = (() => {
     };
     const w = make();
     if (!w) { S.workerState = "broken"; return null; }
-    S.worker = w; S.workerState = "starting"; S.sentDefs = new Map();
+    S.worker = w; S.workerState = "starting";
     w.onmessage = e => { if (S.worker === w) onWorker(e.data || {}); };
     w.onerror = e => {
       e.preventDefault?.(); if (S.worker !== w) return;
@@ -81,7 +81,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function stopWorker(preserveRequest = false) {
     const worker = S.worker; S.worker = null;
     if (worker && !preserveRequest) finishTrace("cancelled");
-    clearTimeout(S.idleStop); S.pendingSince = 0; S.sentDefs = new Map(); S.sentStamp = null;
+    clearTimeout(S.idleStop); S.pendingSince = 0; S.sentStamp = null; // the next post sends the board and definitions again
     if (S.workerState !== "broken") S.workerState = "none";
     try { worker?.terminate(); } catch { /* gone */ }
   }
@@ -348,16 +348,17 @@ globalThis.WaffleRouteSuggest = (() => {
         if (plan?.add?.length) items = items.concat(plan.add.filter(i => i.kind === "via"));
       } catch { /* keep the board as is */ }
     }
-    const meta = {};
-    for (const k of Object.keys(doc)) if (k !== "items") meta[k] = doc[k];
-    meta.items = items;
-    // The worker reads a board copy outside the project: it carries the board's rules (project-rules.js).
-    const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) meta.rules = rules;
+    // The board's other fields (drawing, stack-up) change only with its revision: send() posts them once
+    // per revision. Nothing the worker loads reads the 3D bodies (bodyModels), the larger part of a board.
+    // The worker reads a board copy outside the project, so it carries the board's rules (project-rules.js).
+    const board = {};
+    for (const k of Object.keys(doc)) if (k !== "items" && k !== "bodyModels") board[k] = doc[k];
+    const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, defs, q.net, q, project);
     const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
       budgetMs: 90, alternatives: true, shove: !q.session, margin: margin - 2};
-    return {meta, defs, ids, query, project};
+    return {board, items, defs, ids, query, project};
   }
   function send(q) {
     if (S.query !== q || !sameBoard(q) || !routeTool() || !enabled() || !onscreen() || efficient()) {
@@ -377,12 +378,13 @@ globalThis.WaffleRouteSuggest = (() => {
     clearTimeout(S.idleStop); if (w) S.idleStop = setTimeout(() => { if (!S.pendingSince && S.worker) stopWorker(); }, efficient() ? 60000 : IDLE_STOP);
     const options = {project: b.project ? {name: b.project.name} : null, locked: []};
     if (w) {
-      if (!sameBoard(S.sentStamp)) { S.sentDefs.clear(); S.sentStamp = boardStamp(); }
+      const revised = !sameBoard(S.sentStamp);
+      if (revised) { S.sentDefs.clear(); S.sentStamp = boardStamp(); }
       const fresh = [], defIds = [...b.ids];
       for (const id2 of defIds) { const d = b.defs.get(id2); if (d && S.sentDefs.get(id2) !== d) { fresh.push(d); S.sentDefs.set(id2, d); } }
       if (!S.pendingSince) S.pendingSince = now();
       if (current) current.attempt = current.recorder.begin("routing", "compute");
-      try { (S.worker || w).postMessage({type: "suggest", id, board: b.meta, defs: fresh, defIds, query: b.query, options}); recordMainMs("post", now() - t0); return; }
+      try { (S.worker || w).postMessage({type: "suggest", id, board: revised ? b.board : null, items: b.items, defs: fresh, defIds, query: b.query, options}); recordMainMs("post", now() - t0); return; }
       catch { current?.attempt?.end("failed"); stopWorker(true); S.workerState = "broken"; }
     }
     // No worker (tests, locked-down webviews): run here after the frame, with a small budget.
@@ -391,7 +393,7 @@ globalThis.WaffleRouteSuggest = (() => {
       if (id !== S.wantSeq) { finishTrace("cancelled", false, current); return; }
       let r;
       current?.attempt?.start();
-      try { r = E().suggest(b.meta, b.defs, {...b.query, budgetMs: 40}, options); }
+      try { r = E().suggest({...b.board, items: b.items}, b.defs, {...b.query, budgetMs: 40}, options); }
       catch (error) { finishTrace("failed", false, current); throw error; }
       finishTrace("completed", true, current);
       show(r, id, false);
