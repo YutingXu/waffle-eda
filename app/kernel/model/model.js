@@ -424,22 +424,30 @@ globalThis.Waffle = (() => {
       list.slice(0, 20).map(i => (i.ref || "?") + " (ID " + i.id + ")").join(", ") + (list.length > 20 ? ", …" : "") + ". Use one ID.");
     return list[0];
   }
-  // The schematic sheets a board implements: board.sync.scope, a list of sheet IDs that Update PCB stores
-  // (WaffleECO.execute), each with the sheets below it (WaffleHierarchy.subtree). Without it the board
-  // implements every sheet, as every board did before the scope was stored. IDs of deleted sheets are
-  // ignored, and a board left with none implements every sheet again. Altium gives each board of a
-  // multi-board design its own PCB project, compiled, checked and updated alone; a stored scope is that.
-  //   boardScope(project, board)  -> "*" | [sheet IDs]
-  //   boardSheets(project, board) -> Set of the sheet IDs the board implements
-  //   scopeSheets(project, scope) -> the same for a scope ("*" or sheet IDs)
+  // The schematic sheets a board implements. A board's stored scope (board.sync.scope, the sheet IDs Update
+  // PCB stores in WaffleECO.execute) names them, each with the sheets below it (WaffleHierarchy.subtree). A
+  // board with no stored scope implements every sheet that no other board's stored scope claims: with no
+  // scopes anywhere that is every sheet, as before scopes were stored. IDs of deleted sheets are ignored, and
+  // a scope left with none is no scope. Altium gives each board of a multi-board design its own PCB project,
+  // compiled, checked and updated alone; a stored scope is that.
+  //   boardScope(project, board)         -> "*" (no stored scope) | [sheet IDs]
+  //   boardSheets(project, board)        -> Set of the sheet IDs the board implements
+  //   scopeSheets(project, scope, board) -> the same for a scope the board would have ("*" or sheet IDs)
   function boardScope(project, board) {
     const ids = board?.sync?.scope, live = Array.isArray(ids) ? ids.filter(id => project.documents.some(d => d.kind === "schematic" && d.id === id)) : [];
     return live.length ? live : "*";
   }
-  function scopeSheets(project, scope) {
-    return scope === "*" ? new Set(project.documents.filter(d => d.kind === "schematic").map(d => d.id)) : WaffleHierarchy.subtree(project, scope);
+  function scopeSheets(project, scope, board) {
+    if (scope !== "*") return WaffleHierarchy.subtree(project, scope);
+    const claimed = new Set();
+    for (const other of project.documents) {
+      if (other.kind !== "pcb" || other === board || other.id === board?.id) continue;
+      const ids = boardScope(project, other);
+      if (ids !== "*") for (const id of WaffleHierarchy.subtree(project, ids)) claimed.add(id);
+    }
+    return new Set(project.documents.filter(d => d.kind === "schematic" && !claimed.has(d.id)).map(d => d.id));
   }
-  const boardSheets = (project, board) => scopeSheets(project, boardScope(project, board));
+  const boardSheets = (project, board) => scopeSheets(project, boardScope(project, board), board);
   function childSheet(project, doc, symbol) {
     return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }

@@ -110,15 +110,16 @@ globalThis.WaffleSplitFollow = (() => {
         }
       }
     }
-    // 3. A schematic's board: the first whose stored scope holds the sheet (Waffle.boardScope), else the one
-    // with most of the sheet's parts. A board's sheet: the first it implements (every sheet without a scope).
+    // 3. A schematic's board: of the boards that implement the sheet (Waffle.boardSheets), the one whose stored
+    // scope names it, else the one with most of the sheet's parts. A board's sheet: the first it implements.
     const A = G.Waffle;
     if (kind === "pcb") {
-      const own = docs.find(d => A.boardScope(project, d) !== "*" && A.boardSheets(project, d).has(from.id));
-      if (own) return own.id;
+      const own = docs.filter(d => A.boardSheets(project, d).has(from.id)), pool = own.length ? own : docs;
+      const named = own.find(d => A.boardScope(project, d) !== "*");
+      if (named) return named.id;
       const all = partKeys(from, null, channels);
       let best = null, bestN = 0;
-      for (const d of docs) {const n = score(d, all, channels); if (n > bestN) {best = d; bestN = n;}}
+      for (const d of pool) {const n = score(d, all, channels); if (n > bestN) {best = d; bestN = n;}}
       if (best) return best.id;
       return (G.Waffle?.preferredDocument?.(project, "pcb", null) || docs[0]).id;
     }

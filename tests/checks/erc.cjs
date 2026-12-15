@@ -428,6 +428,10 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.deepEqual(mismatches(), ["Board component R5 has no schematic component", "Component R5 is not on Board layout"], "a scoped board compares with its own sheets");
   pcb2.items.length = 0;
   assert.deepEqual(mismatches(), ["Component R5 is not on Board layout"], "an empty board expects nothing");
+  // A sheet no board implements: every board's stored scope names other sheets.
+  pcb.sync = {scope:[sch.id]};
+  const spare = A.sheet("schematic", "Spare"); p.documents.push(spare); place(p, spare, R, "R7", 0, 0);
+  assert.deepEqual(mismatches(), ["Component R5 is not on Board layout", "Component R7 is not on any board"], "a part no board implements is on no board");
 }
 
 if (typeof print === "function") print("erc: ok"); else console.log("erc: ok");

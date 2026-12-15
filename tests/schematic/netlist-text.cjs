@@ -65,6 +65,7 @@ assert.equal(T.validate("netlist 1\n"+"net A = [BAD.1]\n".repeat(110)).diagnosti
   const own=T.compile(q,{board:board2.id});
   assert.deepEqual(own.scope,[cart.id]);assert.equal(own.counts.parts,1);
   assert.deepEqual(own.text.split("\n").filter(l=>l.startsWith("net ")),["net CART_1 = [R9.1]","net CART_2 = [R9.2]"],"only the nets of the sheets it implements");
-  assert.equal(T.compile(q,{board:board.id}).counts.parts,8,"the board without a scope still lists every sheet");
+  const rest=T.compile(q,{board:board.id});
+  assert.deepEqual([rest.scope,rest.sheets,rest.counts.parts],["*",[sheet.id],7],"a board without a scope lists the sheets no other board claims");
 }
 console.log("netlist-text ok");

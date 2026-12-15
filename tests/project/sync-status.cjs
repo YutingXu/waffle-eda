@@ -296,6 +296,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(scoped.count, 0, "the board's stored scope is compared");
   assertStatus(two, cartBoard, scoped);
   delete cartBoard.sync; revision++;
-  assert.ok((await S.refresh(true)).count > 0, "without a scope the board is compared with every sheet");
+  assert.equal((await S.refresh(true)).count, 0, "an unscoped board leaves out the sheets another board's stored scope claims");
+  delete mainBoard.sync; revision++;
+  assert.ok((await S.refresh(true)).count > 0, "with no stored scope anywhere the board is compared with every sheet");
   console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes, and each board's stored scope");
 });

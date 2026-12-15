@@ -1999,14 +1999,20 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(checked["total"], 0)
         netlist = self.tool("read_netlist", {"document_id": board2}, timeout=30)
         self.assertEqual((netlist["scope"], netlist["counts"]["parts"]), ([cart], 3))
+        self.assertEqual(netlist["sheets"], [cart])
+        # The main board has no stored scope: it implements every sheet no other board's stored scope claims.
         main = self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)
-        self.assertEqual((main["scope"], main["counts"]["parts"]), ("*", 10), "a board without a stored scope lists every sheet")
+        self.assertEqual((main["scope"], main["sheets"], main["counts"]["parts"]), ("*", [sheet], 7), "a board without a stored scope leaves out claimed sheets")
+        unscoped = self.tool("update_pcb", {"document_id": self.pcb, "dry_run": True}, timeout=30)
+        self.assertEqual((unscoped["scope"], unscoped["changes"]), ("*", 0), "the main board does not ask for the Cartridge parts")
+        self.assertEqual(self.tool("check", {"checks": ["cross.sync"], "limit": 500}, timeout=60)["total"], 0)
         self.assertEqual(self.tool("update_pcb", {"document_id": board2, "dry_run": True}, timeout=30)["scope"], [cart], "the default is the stored scope")
-        # Choosing every sheet on a write removes the stored scope.
+        # A sheet stores the scope; * on a write removes it again, and the board goes back to the unclaimed sheets.
         self.tool("update_pcb", {"document_id": self.pcb, "scope": sheet, "mode": "write"}, timeout=30)
-        self.assertEqual(self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)["counts"]["parts"], 7)
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["sync"]["scope"], [sheet])
         self.tool("update_pcb", {"document_id": self.pcb, "scope": "*", "only": [], "mode": "write"}, timeout=30)
         self.assertNotIn("scope", next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb).get("sync") or {})
+        self.assertEqual(self.tool("read_netlist", {"document_id": self.pcb}, timeout=30)["counts"]["parts"], 7)
 
     def test_design_authoring_tools(self):
         self.start()

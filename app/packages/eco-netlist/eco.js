@@ -235,12 +235,13 @@ globalThis.WaffleECO = (() => {
     let board=boardId!=null?project.documents.find(d=>d.kind==="pcb"&&d.id===boardId):project.documents.find(d=>d.kind==="pcb");
     const all=project.documents.filter(d=>d.kind==="schematic");
     if(boardId!=null&&!board)board=project.documents.find(d=>d.kind==="pcb"&&up(d.name)===up(boardId));
-    // Sheets by ID or name, like the authoring tools; no scope is the board's stored one.
+    // Sheets by ID or name, like the authoring tools; no scope is the board's stored one. "*" is no stored
+    // scope: every sheet no other board's stored scope claims (Waffle.scopeSheets).
     if(scope===undefined)scope=A.boardScope(project,board);
     else if(scope!=="*")scope=[...new Set((Array.isArray(scope)?scope:[scope]).map(x=>(all.find(d=>d.id===x)||all.find(d=>up(d.name)===up(x))||
       fail("No schematic sheet is called "+x+". Sheets: "+all.map(d=>d.name).join(", ")+".")).id))];
-    const inScope=A.scopeSheets(project,scope),sheets=all.filter(d=>inScope.has(d.id));
-    if(!board||!sheets.length)throw Error("Choose a schematic and a board from this project.");
+    if(!board||!all.length)throw Error("Choose a schematic and a board from this project.");
+    const inScope=A.scopeSheets(project,scope,board),sheets=all.filter(d=>inScope.has(d.id));
     const defs=new Map(project.library.map(d=>[d.id,d])),issues=new Set();
     let hier=null;
     // Manual and background plans reuse the shared, journal-certified sheet graphs.
@@ -330,13 +331,13 @@ globalThis.WaffleECO = (() => {
       right.push(C.describe(p,d,{unit:1,sheet:loc.sheet,channel:loc.channel,room:loc.room,plane:loc.source?.sheet||"",
         x:loc.source?.x,y:loc.source?.y,boardAt:[p.x,p.y],pins:()=>C.boardPins(p,d)}));
     }
-    const version=opts.background&&matchingVersion(project,board,all,scope),previous=version&&assignmentCache.get(board);
+    const version=opts.background&&matchingVersion(project,board,all,[...inScope].sort()),previous=version&&assignmentCache.get(board);
     let result;
     if(previous&&previous.version===version&&previous.hierarchy===globalThis.WaffleHierarchy&&previous.channels===globalThis.WaffleMultichannel&&previous.objects===globalThis.WaffleSchObjects)result=previous.result;
     else{
       result=yield* C.steps(left,right,{strictSheet:true,background:!!opts.background});
       // A different task may have edited the project while the worker was scoring candidates.
-      if(version&&version===matchingVersion(project,board,all,scope))assignmentCache.set(board,{version,result,
+      if(version&&version===matchingVersion(project,board,all,[...inScope].sort()))assignmentCache.set(board,{version,result,
         hierarchy:globalThis.WaffleHierarchy,channels:globalThis.WaffleMultichannel,objects:globalThis.WaffleSchObjects});
     }
     const matched=new Map(),taken=new Set(),reserved=new Set(result.reviewTargets);
@@ -699,7 +700,7 @@ globalThis.WaffleECO = (() => {
     for(const i of M?.issues||[])if(i.kind==="pair"||i.kind==="polarity"||i.kind==="double")cx.issues.add(i.text);
     if(!add)return;
     // Placed `kind: "directive"` items in scope -> explicit ECO changes.
-    const placed=records.filter(r=>r.placed&&(cx.scope==="*"||cx.inScope.has(r.sheet)));
+    const placed=records.filter(r=>r.placed&&cx.inScope.has(r.sheet));
     const curClasses=M?.netClasses?.()||{},curPairClasses=M?.diffPairClasses?.()||{};
     const curPairByName=new Map((M?.diffPairs?.()||[]).map(p=>[p.name.toLowerCase(),p]));
     const classNets=new Map(),pairGroups=new Map(),ruleItems=new Map();
@@ -791,7 +792,8 @@ globalThis.WaffleECO = (() => {
     // Remove orphaned PCB rules whose source schematic directive was deleted.
     for(const [key,cur] of [...existingDirRules.entries()].sort((a,b)=>cmp(a[0],b[0]))){
       if(desiredKeys.has(key))continue;
-      if(cx.scope!=="*"&&cur.origin?.doc&&!cx.inScope.has(cur.origin.doc))continue;
+      // A rule from a sheet the board does not implement is the other board's ("*" also removes deleted sheets' rules).
+      if(cur.origin?.doc&&!cx.inScope.has(cur.origin.doc)&&(cx.scope!=="*"||cx.all.some(s=>s.id===cur.origin.doc)))continue;
       add({action:"pcbRule",op:"remove",id:changeId("pcbRule","rm:"+key),object:cur.name,document:cx.board.name,
         ruleId:cur.id,before:directiveRuleSummary(cur),after:""});
     }
@@ -1554,9 +1556,18 @@ globalThis.WaffleECO = (() => {
     const dialog=sctx?null:node("dialog",null,"work-dialog ui-dialog ui-split-dialog eco-dialog");
     if(dialog){dialog.setAttribute("aria-label","Engineering change order");dialog.dataset.docked="true";}
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
-    // The Schematics choice for a plan scope: All schematics or one sheet (a stored scope of several sheets has no choice).
-    const choiceOf=scope=>scope==="*"||scope.length!==1?"*":scope[0];
-    const storedChoice=id=>choiceOf(A.boardScope(proj(),proj().documents.find(d=>d.id===id)));
+    // The Schematics choices: All schematics ("*", no stored scope), each sheet, and, when the board's stored
+    // scope is several sheets, that scope itself (STORED), so executing keeps it.
+    const STORED="stored",storedOf=id=>{const b=proj().documents.find(d=>d.id===id);return b?A.boardScope(proj(),b):"*";};
+    const choiceOf=(scope,id)=>scope==="*"?"*":scope.length===1?scope[0]:JSON.stringify(scope)===JSON.stringify(storedOf(id))?STORED:"*";
+    const storedChoice=id=>choiceOf(storedOf(id),id);
+    const planScopeOf=choice=>choice===STORED?storedOf(boardId):choice;
+    // Sheet names for a label: as many as fit in about 40 characters, then "and N more".
+    const sheetNames=ids=>{
+      const names=ids.map(id=>proj().documents.find(d=>d.id===id)?.name||id);let k=0,len=0;
+      while(k<names.length&&(k===0||len+names[k].length<=40))len+=names[k++].length+2;
+      return k===names.length?names.join(", "):names.slice(0,k).join(", ")+" and "+(names.length-k)+" more";
+    };
     let boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Waffle?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
     // Each board opens with the sheets it implements (its stored scope); Altium's default is the whole project.
     let scope=storedChoice(boardId);
@@ -1594,10 +1605,12 @@ globalThis.WaffleECO = (() => {
     const populateDocs=()=>{
       const p=proj();
       sheets=p.documents.filter(d=>d.kind==="schematic");boards=p.documents.filter(d=>d.kind==="pcb");
-      source.replaceChildren(opt("All schematics","*"),...sheets.map(s=>opt(s.name,s.id)));
       target.replaceChildren(...boards.map(b=>opt(b.name,b.id)));
-      if(scope!=="*"&&!sheets.some(s=>s.id===scope))scope="*";
       if(!boards.some(b=>b.id===boardId))boardId=boards[0]?.id||"";
+      const stored=storedOf(boardId),several=stored!=="*"&&stored.length>1;
+      source.replaceChildren(opt("All schematics","*"),...(several?[opt(sheetNames(stored),STORED)]:[]),...sheets.map(s=>opt(s.name,s.id)));
+      if(scope===STORED&&!several)scope=storedChoice(boardId);
+      if(scope!=="*"&&scope!==STORED&&!sheets.some(s=>s.id===scope))scope="*";
       source.value=scope;target.value=boardId;
     };
     populateDocs();
@@ -1654,7 +1667,7 @@ globalThis.WaffleECO = (() => {
       try{
         const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
         const r=reopen(proj(),JSON.parse(await f.text()));
-        direction=r.plan.direction;scope=choiceOf(r.plan.scope);boardId=r.plan.board;dir.value=direction;source.value=scope;target.value=boardId;
+        direction=r.plan.direction;boardId=r.plan.board;scope=choiceOf(r.plan.scope,boardId);dir.value=direction;populateDocs();
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;
         result=checked=diff=warned=null;executed=false;stale=false;render();
@@ -1779,7 +1792,7 @@ globalThis.WaffleECO = (() => {
             if(targetFocus){targetFocus.tabIndex=-1;targetFocus.focus({preventScroll:true});}
           }
         }
-        const names=p.scope==="*"?"all schematics":p.scope.map(id=>proj().documents.find(d=>d.id===id)?.name||id).join(", ");
+        const now=[...A.boardSheets(proj(),board())],names=now.length===sheets.length?"all schematics":now.length?sheetNames(now):"no sheet";
         const msg=[r.applied||r.failed||!r.scopeChanged?r.applied+" change"+(r.applied===1?"":"s")+" executed"+(r.failed?", "+r.failed+" failed":""):"",
           arranged?.moved?arranged.moved+" arranged inside the board"+(arranged.failed.length?" ("+arranged.failed.length+" did not fit)":""):"",
           r.scopeChanged?p.boardName+" now updates from "+names:""].filter(Boolean).join(" · ");
@@ -1806,7 +1819,7 @@ globalThis.WaffleECO = (() => {
       say("Comparing components…");
       shown.clear();
       try{
-        const next=await planAsync(proj(),{board:boardId,scope,direction,removeExtras:removeBox.checked,rooms:roomsBox.checked,matchDecisions},active);
+        const next=await planAsync(proj(),{board:boardId,scope:planScopeOf(scope),direction,removeExtras:removeBox.checked,rooms:roomsBox.checked,matchDecisions},active);
         if(!active()||!next)return;
         current=next;if(current.review.pending)matchBox.open=true;
         const off=memo();for(const c of current.changes)if(off.has(c.id)&&!c.conflict)c.selected=false;
@@ -2129,7 +2142,8 @@ globalThis.WaffleECO = (() => {
       else render();
     };
     dir.onchange=source.onchange=removeBox.onchange=compare;
-    target.onchange=()=>{source.value=storedChoice(target.value);compare();};
+    // Another board opens on its own stored scope.
+    target.onchange=()=>{boardId=target.value;scope=storedChoice(boardId);populateDocs();compare();};
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};
     arrangeBox.onchange=()=>setPref("arrange",arrangeBox.checked);
     run2.dataset.uiDefault="false";
@@ -2191,7 +2205,7 @@ globalThis.WaffleECO = (() => {
           if(nextDir!==direction){direction=nextDir;dir.value=direction;executed=false;needCompare=true;}
         }
         if(args?.docId&&boards.some(b=>b.id===args.docId)&&args.docId!==boardId){
-          boardId=args.docId;target.value=boardId;source.value=storedChoice(boardId);executed=false;needCompare=true;
+          boardId=args.docId;scope=storedChoice(boardId);populateDocs();executed=false;needCompare=true;
         }
         if(settings){settings=false;needRender=true;}
         if(needCompare||stale||executed)compare();

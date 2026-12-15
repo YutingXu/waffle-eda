@@ -23,7 +23,7 @@ globalThis.WaffleNetlistText = (() => {
       if (!origins.has(physical)) origins.set(physical, []);
       origins.get(physical).push({doc, part});
     };
-    // A board's netlist lists the sheets it implements (n.scope, Waffle.boardScope).
+    // A board's netlist lists the sheets it implements (n.sheets, Waffle.boardSheets; n.scope its stored scope).
     const n = board || schematic ? G.WaffleNetlist.extract(project,{source:schematic ? "schematic" : "pcb", board:board?.id, defs, hierarchy:hier, onPart}) :
       {components:[], nets:[], source:"schematic", scope:"*", issues:[]};
     const groups = [["netlist 1"]], components = n.components.slice().sort((a,b) => compare(a.ref,b.ref));
@@ -62,7 +62,7 @@ globalThis.WaffleNetlistText = (() => {
     groups.push([...tags.values()].sort((a,b) => compare(a.name,b.name)).map(t =>
       "tag " + atom(t.name) + " nets " + nameList(t.nets) + " signals " + nameList(t.signals)));
     const text = groups.filter(g => g.length).map(g => g.join("\n")).join("\n\n") + "\n";
-    return {text, source:n.source, board:board?.id ?? null, scope:n.scope, counts:{parts:components.length, nets:nets.size, signals:M.signals.length, tags:tags.size},
+    return {text, source:n.source, board:board?.id ?? null, scope:n.scope, sheets:n.sheets ?? null, counts:{parts:components.length, nets:nets.size, signals:M.signals.length, tags:tags.size},
       issues:n.issues, ...(options.navigation ? {origins, hierarchy:hier, signals:M} : {})};
   }
 

@@ -510,7 +510,15 @@ console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse u
   assert.deepEqual(A.boardScope(p,pcb2),[cart.id]);assert.deepEqual([...A.boardSheets(p,pcb2)].sort(),[cart.id,power.id].sort());
   const stored=E.plan(p,{board:pcb2.id});
   assert.deepEqual(stored.scope,[cart.id],"a plan without a scope compares the stored one");assert.equal(stored.changes.length,0);
-  assert.ok(byAction(E.plan(p,{board:pcb2.id,scope:"*"}),"addComponent").length===3,"* still compares every sheet");
+  // No stored scope ("*") is every sheet no other board's stored scope claims, so the boards never ask for each other's parts.
+  assert.equal(byAction(E.plan(p,{board:pcb2.id,scope:"*"}),"addComponent").length,0,"* leaves out the sheets Board layout claims");
+  delete pcb.sync.scope;
+  assert.deepEqual([...A.boardSheets(p,pcb)],[sch.id]);
+  const unscoped=E.plan(p,{board:pcb.id});
+  assert.equal(unscoped.scope,"*");assert.equal(unscoped.changes.filter(c=>c.selected).length,0,"an unscoped board leaves out the sheets Cartridge board claims");
+  pcb2.sync.scope=[cart.id,sch.id];
+  assert.equal(A.boardSheets(p,pcb).size,0);assert.equal(byAction(E.plan(p,{board:pcb.id}),"addComponent").length,0,"a board left with no sheet plans nothing to add");
+  pcb2.sync.scope=[cart.id];pcb.sync.scope=[sch.id];
   // Executing stores a new scope even with nothing to change: how a board already in sync gets one.
   delete pcb2.sync.scope;
   const again=E.execute(p,E.plan(p,{board:pcb2.id,scope:cart.id}));

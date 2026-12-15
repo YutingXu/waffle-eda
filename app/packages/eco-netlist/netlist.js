@@ -5,8 +5,8 @@
 //   WaffleNetlist.extract(project, {source, board})  -> {source, document, scope, sheets, components, nets, issues}
 //       source "schematic" (compiled sheets, hierarchy-aware), "pcb" (pad nets of a board) or "auto". A schematic
 //       netlist for a board lists the parts of the sheets the board implements: scope is its stored scope
-//       (Waffle.boardScope: "*" or sheet IDs) and sheets the IDs of those sheets and the sheets below them
-//       (Waffle.boardSheets), null for every sheet. A board's pad nets have neither.
+//       (Waffle.boardScope: "*" for none) and sheets the IDs of the sheets it implements (Waffle.boardSheets);
+//       without a board, scope "*" and sheets null (every sheet). A board's pad nets have neither.
 //   WaffleNetlist.kicad(netlist, {name, date})       -> KiCad netlist text (.net, s-expression, version "E")
 //   WaffleNetlist.protel(netlist)                    -> Protel-style netlist text ([ component ] and ( net ) blocks)
 //   WaffleNetlist.csv(netlist)                       -> "Net,Designator,Pin,Pin Name" CSV
@@ -59,7 +59,7 @@ globalThis.WaffleNetlist = (() => {
       if (!sheets.length) fail("The project has no schematic sheet.");
       const board = o.board != null ? boardOf() : null;
       scope = board ? A.boardScope(p, board) : "*";
-      if (scope !== "*") own = A.boardSheets(p, board);
+      if (board) own = A.boardSheets(p, board);
       let hier = o.hierarchy || null;
       if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {

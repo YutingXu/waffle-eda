@@ -1992,7 +1992,7 @@ globalThis.WaffleHeadless = (() => {
     const lines = d.text.split("\n"); lines.pop();
     const start = Math.min(a.line_offset || 0,lines.length), end = Math.min(start+(a.line_limit ?? lines.length),lines.length);
     const raw = start === 0 && end === lines.length ? d.text : start < end ? lines.slice(start,end).join("\n")+"\n" : "";
-    return [{source:d.source, document_id:d.board, scope:d.scope, counts:d.counts, total_lines:lines.length, next_offset:end < lines.length ? end : null,
+    return [{source:d.source, document_id:d.board, scope:d.scope, sheets:d.sheets, counts:d.counts, total_lines:lines.length, next_offset:end < lines.length ? end : null,
       untrusted_design_text:{issues:d.issues.slice(0,100)}}, raw];
   };
   OPS.validate_netlist = (a, body) => {

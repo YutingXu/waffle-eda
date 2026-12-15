@@ -141,6 +141,8 @@ assert.deepEqual(B.collect(p2).mismatches.map(m=>[m.ref,m.kind,m.schematic,m.boa
   board.sync={scope:[main.id]};board2.sync={scope:[cart.id]};
   assert.deepEqual(differences(board),[],"each board is compared with its own sheet");
   assert.deepEqual(differences(board2),[]);
+  delete board.sync;
+  assert.deepEqual(differences(board),[],"an unscoped board leaves out the sheet the other board claims");
 }
 p2.library.find(d=>d.id==="std-r").description="Chip resistor";
 c=B.collect(p2,{source:"pcb"});rows=B.build(c);

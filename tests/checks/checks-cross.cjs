@@ -96,6 +96,8 @@ test("two boards, each implementing its own sheet: neither reports the other's c
     "Board out of sync: 1 component on Sheet 2 not on the board (U3)", "Board out of sync: 1 net not on the board (OUT2)"], "without a scope each board compares every sheet");
   p.documents[1].sync = {scope: ["s"]}; board2.sync = {scope: ["s2"]};
   assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "each board compares the sheet it implements (OUT2 is the design's own difference)");
+  delete p.documents[1].sync;
+  assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "an unscoped board leaves out the sheet Board 2 claims");
 });
 
 test("intent: the adapter seam for impedance checks and other modules", () => {
