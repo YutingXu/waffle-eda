@@ -352,6 +352,249 @@ globalThis.WaffleAltiumRecords = (() => {
     return 0;
   }
 
+  // ---------------------------------------------------------------- binary PCB primitive records
+  // One encoder per Arcs6, Pads6, Vias6, Tracks6, Texts6, Fills6 and Regions6 record, shared by the
+  // PcbLib writer and the PcbDoc patch, in the layout Altium Designer writes: on 39 real PcbDoc and
+  // PcbLib files the geometry blocks are track 45 or 49 bytes, arc 56 or 60, fill 46 or 50, via 209 to
+  // 613, text 230 to 252, pad 120 with 0, 596, 628 or 651 bytes of details, each with its V7 layer id.
+  // `u(mm, positive)` gives internal units: the PcbDoc patch rejects a value it cannot write, the
+  // library clamps (ticks). `head` fills the shared header: owner, net, polygon, lock, keep-out, tenting.
+  const NO_INDEX = 0xffff;
+  function typedRecord(type, ...blocks) {
+    return concatBytes([new Uint8Array([type]), ...blocks.map(b => binaryFrame(b, 0))]);
+  }
+  function primitiveHeader(buf, layerByte, {net = NO_INDEX, poly = NO_INDEX, owner = NO_INDEX, locked = false, keepout = false, tentTop = false, tentBottom = false, testTop = false, testBottom = false} = {}) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    buf[0] = layerByte & 0xff;
+    // Flags: bit 2 unlocked, bits 5 and 6 tented top and bottom, bit 7 top test point.
+    buf[1] = (locked ? 0 : 4) | (tentTop ? 32 : 0) | (tentBottom ? 64 : 0) | (testTop ? 0x80 : 0);
+    buf[2] = (keepout ? 2 : 0) | (testBottom ? 1 : 0);
+    dv.setUint16(3, net, true);
+    dv.setUint16(5, poly, true);
+    dv.setUint16(7, owner, true);
+    dv.setUint16(9, NO_INDEX, true);
+    dv.setUint16(11, NO_INDEX, true);
+    return dv;
+  }
+  const setV7 = (dv, at, layerByte) => {
+    const v7 = v7LayerId(layerByte);
+    if (v7) dv.setUint32(at, v7, true);
+  };
+  const keepMask = head => head.keepout && head.keepoutRestrictions != null ? head.keepoutRestrictions & 0xff : null;
+  function trackRecord(a, b, layerByte, width, head = {}, u = ticks) {
+    const geom = new Uint8Array(49), dv = primitiveHeader(geom, layerByte, head), mask = keepMask(head);
+    dv.setInt32(13, u(a[0]), true);
+    dv.setInt32(17, u(-a[1]), true);
+    dv.setInt32(21, u(b[0]), true);
+    dv.setInt32(25, u(-b[1]), true);
+    dv.setInt32(29, Math.max(1, u(width)), true);
+    setV7(dv, 41, layerByte);
+    if (mask != null) geom[45] = mask;
+    return typedRecord(4, geom);
+  }
+  function arcRecord(c, r, startDeg, endDeg, layerByte, width, head = {}, u = ticks) {
+    const mask = keepMask(head), geom = new Uint8Array(mask != null ? 60 : 56), dv = primitiveHeader(geom, layerByte, head);
+    dv.setInt32(13, u(c[0]), true);
+    dv.setInt32(17, u(-c[1]), true);
+    dv.setInt32(21, Math.max(1, u(r)), true);
+    dv.setFloat64(25, startDeg, true);
+    dv.setFloat64(33, endDeg, true);
+    dv.setInt32(41, Math.max(1, u(width)), true);
+    setV7(dv, 52, layerByte);
+    if (mask != null) geom[56] = mask;
+    return typedRecord(1, geom);
+  }
+  function fillRecord(x1, y1, x2, y2, angleDeg, layerByte, head = {}, u = ticks) {
+    const geom = new Uint8Array(50), dv = primitiveHeader(geom, layerByte, head), mask = keepMask(head);
+    dv.setInt32(13, u(x1), true);
+    dv.setInt32(17, u(-y1), true);
+    dv.setInt32(21, u(x2), true);
+    dv.setInt32(25, u(-y2), true);
+    dv.setFloat64(29, mod(-(angleDeg || 0), 360), true);
+    setV7(dv, 42, layerByte);
+    if (mask != null) geom[46] = mask;
+    return typedRecord(6, geom);
+  }
+  const testHead = o => ({tentTop: !!o.tent?.top, tentBottom: !!o.tent?.bottom, testTop: !!o.fabTestpoint && o.fabTestpoint !== "Bottom", testBottom: !!o.fabTestpoint && o.fabTestpoint !== "Top"});
+  // A via with one diameter on every layer (geom[74] 0 = simple stack, 32 per-layer diameters from 75).
+  function viaRecord(o, pos, head = {}, u = ticks) {
+    const geom = new Uint8Array(316), dv = primitiveHeader(geom, 74, {...head, ...testHead(o)});
+    const dia = u(o.diameter, true), drill = u(o.drill, true);
+    dv.setInt32(13, u(pos[0]), true);
+    dv.setInt32(17, u(-pos[1]), true);
+    dv.setInt32(21, dia, true);
+    dv.setInt32(25, drill, true);
+    geom[29] = pcbLayerToByte(o.fromLayer || "Top") || 1;
+    geom[30] = pcbLayerToByte(o.toLayer || "Bottom") || 32;
+    if (Number.isFinite(o.maskExpansion)) {
+      dv.setInt32(54, u(o.maskExpansion), true);
+      geom[66] = 2;
+    }
+    for (let i = 0; i < 32; i++) dv.setInt32(75 + i * 4, dia, true);
+    return typedRecord(3, geom);
+  }
+  // Rounded-rectangle corner as Altium's percentage of the short side's half.
+  function padCornerPercent(pad, row) {
+    const ratio = globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad);
+    return Math.min(100, Math.max(0, Math.round(ratio * 200)));
+  }
+  const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
+  // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is a
+  // rect there, with its shape and corner in the details block (532 + layer, 564 + layer).
+  const legacyPadShape = shape => {
+    const b = PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] || 2;
+    return b === 9 ? 2 : b;
+  };
+  // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}); `tmb` sets Top-Middle-Bottom mode.
+  function padRecord(o, {top, mid = top, bottom = top, tmb = false}, layerByte, head = {}, u = ticks) {
+    const drill = o.drill > 0 ? o.drill : 0, geom = new Uint8Array(120), dv = primitiveHeader(geom, layerByte, {...head, ...testHead(o)});
+    dv.setInt32(13, u(o.x), true);
+    dv.setInt32(17, u(-o.y), true);
+    dv.setInt32(21, u(top.w), true);
+    dv.setInt32(25, u(top.h), true);
+    dv.setInt32(29, u(mid.w), true);
+    dv.setInt32(33, u(mid.h), true);
+    dv.setInt32(37, u(bottom.w), true);
+    dv.setInt32(41, u(bottom.h), true);
+    dv.setInt32(45, u(drill), true);
+    geom[49] = legacyPadShape(top.shape);
+    geom[50] = legacyPadShape(mid.shape);
+    geom[51] = legacyPadShape(bottom.shape);
+    dv.setFloat64(52, mod(-(o.angle || 0), 360), true);
+    geom[60] = o.plated === false ? 0 : 1;
+    geom[62] = tmb ? 1 : 0;
+    if (Number.isFinite(o.pasteExpansion) && !drill) {
+      dv.setInt32(86, u(o.pasteExpansion), true);
+      geom[101] = 2;
+    }
+    if (Number.isFinite(o.maskExpansion)) {
+      dv.setInt32(90, u(o.maskExpansion), true);
+      geom[102] = 2;
+    }
+    setV7(dv, 114, layerByte);
+    const slot = drill > 0 && Number.isFinite(o.slotLength) && o.slotLength > drill, rounded = [top, mid, bottom].some(r => isRoundRectShape(r.shape));
+    let details = new Uint8Array(0);
+    if (slot || rounded) {
+      details = new Uint8Array(596);
+      const ddv = new DataView(details.buffer);
+      if (slot) {
+        details[262] = 2;
+        ddv.setInt32(263, u(o.slotLength, true), true);
+        ddv.setFloat64(267, mod(-(o.slotAngle || 0), 360), true);
+      }
+      const corner = (k, row) => {
+        if (isRoundRectShape(row.shape)) {
+          details[532 + k] = 9;
+          details[564 + k] = padCornerPercent(o, row);
+        }
+      };
+      corner(0, top);
+      for (let k = 1; k <= 30; k++) corner(k, mid);
+      corner(31, bottom);
+    }
+    // Blocks 1 to 3 are short strings ("", "|&|0", "").
+    const none = shortStringBytes("");
+    return typedRecord(2, shortStringBytes(o.number ?? ""), none, shortStringBytes("|&|0"), none, geom, details);
+  }
+  const TEXT_JUSTIFICATIONS = ["top-left", "middle-left", "bottom-left", "top-center", "center", "bottom-center", "top-right", "middle-right", "bottom-right"];
+  // A text; `role` "designator" or "comment" marks a component's own strings.
+  function textRecord(o, layerByte, wideIdx, role = null, head = {}, u = ticks) {
+    const size = o.size > 0 ? o.size : 1, width = o.width > 0 ? o.width : Math.min(.25, size / 8);
+    const ttf = o.font === "truetype", mirrored = !!o.mirrored, angle = o.angle || 0;
+    const geom = new Uint8Array(252), dv = primitiveHeader(geom, layerByte, head);
+    let bx = o.x, by = o.y;
+    const justify = o.justify ? TEXT_JUSTIFICATIONS.indexOf(o.justify) : -1, box = o.sourceTextBox;
+    if (justify >= 0) {
+      geom[132] = justify + 1;
+      geom[240] = 1;
+      dv.setInt32(244, u(o.x), true);
+      dv.setInt32(248, u(-o.y), true);
+      if (Array.isArray(box?.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) {
+        const v = globalThis.Waffle.rotate([mirrored ? -box.writingOffset[0] : box.writingOffset[0], box.writingOffset[1]], angle);
+        bx = o.x + v[0];
+        by = o.y + v[1];
+      }
+    }
+    dv.setInt32(13, u(bx), true);
+    dv.setInt32(17, u(-by), true);
+    dv.setInt32(21, u(size), true);
+    dv.setUint16(25, o.strokeFont === "sans" ? 2 : o.strokeFont === "serif" ? 3 : 1, true);
+    dv.setFloat64(27, mod(-angle, 360), true);
+    geom[35] = mirrored ? 1 : 0;
+    dv.setInt32(36, u(width), true);
+    geom[40] = role === "comment" ? 1 : 0;
+    geom[41] = role === "designator" ? 1 : 0;
+    if (ttf) {
+      geom[43] = 1;
+      geom[44] = o.bold ? 1 : 0;
+      geom[45] = o.italic ? 1 : 0;
+      const family = String(o.family || "Arial").slice(0, 31);
+      for (let i = 0; i < family.length; i++) dv.setUint16(46 + i * 2, family.charCodeAt(i), true);
+      if (o.inverted) {
+        geom[110] = 1;
+        if (Number.isFinite(o.margin)) dv.setInt32(111, u(o.margin), true);
+      }
+    }
+    dv.setUint32(115, wideIdx >>> 0, true);
+    if (box && box.width > 0 && box.height > 0) {
+      const pen = ttf ? 0 : (o.width || 0);
+      dv.setInt32(124, u(box.width + pen), true);
+      dv.setInt32(128, u(box.height + pen), true);
+      if (box.mode === "frame") {
+        geom[230] = 1;
+        if (box.margin > 0) {
+          geom[231] = 1;
+          dv.setInt32(133, u(box.margin), true);
+        }
+      }
+    }
+    setV7(dv, 226, layerByte);
+    return typedRecord(5, geom, shortStringBytes(o.text ?? ""));
+  }
+  // A region (11) or 3D body (12): the header, its properties, then the rings as pairs of doubles. An
+  // extended (shape-based) record stores the outer contour as 37-byte edges that may be arcs.
+  function contourRecord(type, layerByte, rings, contourSegs, propsStr, extended, head = {}, u = ticks) {
+    const clean = rings.map(r => r.length > 3 && Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 1e-8 ? r.slice(0, -1) : r).filter(r => r.length >= 3);
+    if (!clean.length) return null;
+    const props = concatBytes([encodeCp1252(propsStr, true), new Uint8Array([0])]), header = new Uint8Array(22);
+    const hdv = primitiveHeader(header, layerByte, head);
+    hdv.setUint16(14, Math.max(0, clean.length - 1), true);
+    hdv.setUint32(18, props.length, true);
+    const chunks = [header, props];
+    if (extended) {
+      const segs = contourSegs?.length ? contourSegs : clean[0].map((a, i) => ({kind: "line", a, b: clean[0][(i + 1) % clean[0].length]}));
+      const buf = new Uint8Array(4 + 37 * (segs.length + 1)), bv = new DataView(buf.buffer);
+      bv.setUint32(0, segs.length, true);
+      const startOf = seg => seg.kind === "arc" ? globalThis.Waffle.arcPoint(seg, seg.start) : seg.a;
+      segs.forEach((seg, i) => {
+        const at = 4 + 37 * i, p = startOf(seg);
+        bv.setInt32(at + 1, u(p[0]), true);
+        bv.setInt32(at + 5, u(-p[1]), true);
+        if (seg.kind !== "arc") return;
+        buf[at] = 1;
+        bv.setInt32(at + 9, u(seg.c[0]), true);
+        bv.setInt32(at + 13, u(-seg.c[1]), true);
+        bv.setInt32(at + 17, Math.max(1, u(seg.r)), true);
+        bv.setFloat64(at + 21, mod(seg.ccw ? seg.start : seg.end, 360), true);
+        bv.setFloat64(at + 29, mod(seg.ccw ? seg.end : seg.start, 360), true);
+      });
+      const first = startOf(segs[0]), close = 4 + 37 * segs.length;
+      bv.setInt32(close + 1, u(first[0]), true);
+      bv.setInt32(close + 5, u(-first[1]), true);
+      chunks.push(buf);
+    }
+    for (const ring of clean.slice(extended ? 1 : 0)) {
+      const rb = new Uint8Array(4 + 16 * ring.length), rdv = new DataView(rb.buffer);
+      rdv.setUint32(0, ring.length, true);
+      ring.forEach(([x, y], k) => {
+        rdv.setFloat64(4 + 16 * k, x / TICK, true);
+        rdv.setFloat64(4 + 16 * k + 8, -y / TICK, true);
+      });
+      chunks.push(rb);
+    }
+    return typedRecord(type, concatBytes(chunks));
+  }
+
   function pcbLayerFromAltium(n) {
     if ((typeof n === "number" && Number.isInteger(n)) || (typeof n === "string" && /^\d+$/.test(n))) {
       const k = Number(n);
@@ -523,7 +766,8 @@ globalThis.WaffleAltiumRecords = (() => {
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
-    inscribedPadSize, resolveStepModel
+    inscribedPadSize, resolveStepModel,
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, legacyPadShape, isRoundRectShape, textRecord, contourRecord
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;
