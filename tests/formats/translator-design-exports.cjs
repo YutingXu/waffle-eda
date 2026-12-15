@@ -183,4 +183,218 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
   assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
 }
-console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, and attributed portable library.");
+{
+  // #380: compile masks in every schematic writer. KiCad, EAGLE and EasyEDA have none: each writes what a
+  // mask covers as WaffleSchObjects.maskedExport plans it and reports it so; Altium writes its own mask.
+  // A re-import gives Waffle's nets back, and netlists leave masked parts out, as the BOM does.
+  const M = require("../support/compile-mask.cjs"), m = M.maskedSheet(), want = M.nets(m.project, m.doc);
+  const reimport = (id, files) => {
+    const sources = ["translator-adapters.js", ...WaffleTranslatorRegistry.get(id).modules.import.flatMap(root => WaffleTranslatorWorkerModules[root])];
+    for (const name of sources) require(require("../support/app-source-paths.cjs").appFile(name));
+    return WaffleTranslatorAdapters[id].import(files, {}, {add() {}, note() {}, track() {}, produced() {}}).model;
+  };
+  const reasons = {R3: /without pins or connections/, w3: /as drawing/, l3: /as drawing/, g3: /as drawing/, c3: /as drawing/, o3: /as drawing/,
+    b3: /as drawing/, e3: /as drawing/, j3: /not written/, n3: /not written/, m: /dashed outline/};
+  const status = Object.fromEntries(Object.keys(reasons).map(k => [k, /^[jn]3$/.test(k) ? "dropped" : "approximated"]));
+  // Each format's own dashed line: the mask's outline, four sides or one closed shape.
+  const dashed = {
+    kicad: files => (files[0].text.match(/\(polyline \(pts(?: \(xy [^)]*\)){5}\) \(stroke \(width [^)]*\) \(type dash\)\)/g) || []).length,
+    eagle: files => (files.find(f => /\.sch$/.test(f.name)).text.match(/<wire [^>]*style="shortdash"\/>/g) || []).length / 4,
+    easyeda: files => (files[0].text.match(/"PG~[^~"]*~#[0-9a-f]+~[^~"]*~1~/gi) || []).length,
+    "easyeda pro": files => { const rows = proRows(files); return rows.some(r => r[0] === "LINESTYLE" && r[1] === "st3" && r[3] === 1) ? rows.filter(r => r[0] === "POLY" && r[4] === "st3").length : 0; }};
+  const proRows = (files, kind = /\.esch$/) => { const z = WaffleImportFormats.unzip(files[0].bytes);
+    return [...z.keys()].filter(k => kind.test(k)).flatMap(k => WaffleImportFormats.utf8(z.get(k)).split("\n").filter(Boolean).map(l => JSON.parse(l))); };
+  for (const [id, options, kinds] of [["kicad", {scope: "document", documentId: m.doc.id}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}], ["altium", {scope: "document", documentId: m.doc.id}]]) {
+    const out = run(id, "export", m.project, options), label = id + (options.edition ? " " + options.edition : "");
+    const back = reimport(id, out.files.map(f => ({name: f.name, bytes: f.bytes ?? Buffer.from(f.text)})));
+    const sheet = back.documents.find(d => d.kind === "schematic");
+    assert.deepEqual(M.nets(back, sheet), want, label + ": the re-imported nets are Waffle's");
+    const rows = new Map(out.rows.filter(r => r.kind === m.doc.items.find(i => i.id === r.source.object.split("/").pop())?.kind)
+      .map(r => [r.source.object.split("/").pop(), r]));
+    // R3 has no live unit: KiCad takes it off the BOM and board, the other formats cannot and say so.
+    if (id !== "altium") assert.match(rows.get("R3")?.reason || "", id === "kicad" ? /KiCad leaves it off the BOM, board and simulation\./ : /stays on the BOM/, label + ": what is true of R3");
+    if (id === "altium") {
+      // The writer moves the sheet onto Altium's page, so compare the mask with R3.
+      const from = (doc, mask) => { const r3 = doc.items.find(i => i.ref === "R3"); return [mask.x - r3.x, mask.y - r3.y, mask.w, mask.h].map(v => +v.toFixed(2) + 0); };
+      assert.deepEqual(sheet.items.filter(i => i.kind === "compilemask").map(i => from(sheet, i)), [from(m.doc, m.mask)], "Altium keeps the compile mask");
+      assert.deepEqual([...WaffleSchObjects.maskedIds(sheet, new Map(back.library.map(d => [d.id, d])))].map(i => sheet.items.find(x => x.id === i)).map(i => i.ref || i.text || i.kind).sort(),
+        ["GND", "NET_A", "NET_A", "NET_C", "R3", "bus", "busentry", "junction", "junction", "noerc", "wire"], "and the objects under it stay as they are");
+      // Altium's own record (corpus garganturam): IndexInSheet counts the sheet's objects before it, the owner
+      // part is -1, LOCATION is the lower left and CORNER the upper right.
+      const lines = WaffleAltiumExport.exportSchematic(m.project, m.doc).content.split("\r\n"), at = lines.findIndex(l => /^\|RECORD=211\|/.test(l)), record = lines[at];
+      const field = k => Number(new RegExp("\\|" + k + "=(-?\\d+)").exec(record)?.[1]);
+      const before = lines.slice(0, at).filter(l => /^\|RECORD=/.test(l) && !/^\|RECORD=31\|/.test(l) && !/\|OWNERINDEX=/.test(l)).length;
+      assert.deepEqual([/^\|RECORD=211\|INDEXINSHEET=\d+\|OWNERPARTID=-1\|UNIQUEID=/.test(record), field("INDEXINSHEET"), field("LOCATION.X") < field("CORNER.X"),
+        field("LOCATION.Y") < field("CORNER.Y"), /\|COLOR=128\|AREACOLOR=16448250(\||$)/.test(record)], [true, before, true, true, true], record);
+      assert.match(rows.get("m").reason || "", /no caption; the caption was dropped/, "Altium says that the caption is dropped");
+      const off = A.clone(m.project), offSheet = off.documents.find(d => d.kind === "schematic");
+      offSheet.items.find(i => i.kind === "compilemask").enabled = false;
+      assert.match(WaffleAltiumExport.exportSchematic(off, offSheet).content, /\|RECORD=211\|[^\r]*\|COLLAPSED=T(\||\r)/, "a mask that is off is collapsed");
+      assert.equal(rows.get("R3").status, "kept");
+      continue;
+    }
+    assert.equal(dashed[label](out.files), 1, label + ": the mask is one dashed outline");
+    if (id === "eagle") {
+      const sch = out.files.find(f => /\.sch$/.test(f.name)).text;
+      assert.deepEqual([...sch.matchAll(/<part name="([^"]*)"/g)].map(p => p[1]).sort(), ["R1", "R2", "R3", "R4", "R5", "R6", "SUPPLY"], "EAGLE: one supply part, for the live GND port");
+      assert.deepEqual([...sch.matchAll(/<text [^>]*layer="(\d+)"[^>]*>(GND|NET_A|NET_C|Not fitted)<\/text>/g)].map(t => t[1] + " " + t[2]).sort(),
+        ["97 GND", "97 NET_A", "97 NET_A", "97 NET_C", "97 Not fitted"], "EAGLE: masked labels and the caption are text on the Info layer");
+    }
+    for (const [object, want] of Object.entries(status))
+      assert.deepEqual([rows.get(object)?.status, reasons[object].test(rows.get(object)?.reason || "")], [want, true], label + " reports " + object + " " + JSON.stringify(rows.get(object)));
+  }
+  {
+    // A switched-off mask covers nothing: what lies under it is written as usual, and the outline is drawn
+    // with the caption the editor shows. A sheet without a mask is written without a dashed line style.
+    const off = A.clone(m.project), offSheet = off.documents.find(d => d.kind === "schematic");
+    offSheet.items.find(i => i.kind === "compilemask").enabled = false;
+    const bare = A.clone(m.project), bareSheet = bare.documents.find(d => d.kind === "schematic");
+    bareSheet.items = bareSheet.items.filter(i => i.kind !== "compilemask");
+    for (const [id, options] of [["kicad", {scope: "document", documentId: offSheet.id}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}]]) {
+      const out = run(id, "export", off, options), label = id + (options.edition ? " " + options.edition : "") + ", mask off";
+      const text = options.edition ? JSON.stringify(proRows(out.files)) : out.files.map(f => f.text ?? "").join("\n");
+      assert.deepEqual([dashed[id + (options.edition ? " " + options.edition : "")](out.files), text.includes("Not fitted (off)")], [1, true], label + ": the outline, captioned as off");
+      const back = reimport(id, out.files.map(f => ({name: f.name, bytes: f.bytes ?? Buffer.from(f.text)})));
+      assert.deepEqual(M.nets(back, back.documents.find(d => d.kind === "schematic")), M.nets(off, offSheet), label + ": the objects under it are live");
+    }
+    const bareRows = proRows(run("easyeda", "export", bare, {edition: "pro"}).files);
+    assert.ok(!bareRows.some(r => r[0] === "LINESTYLE" && r[1] === "st3"), "EasyEDA Pro writes the dashed style only for a mask");
+  }
+  {
+    // EasyEDA Pro names a wire's net with an ATTR row on it. A masked label must not take that name from
+    // the live wire that ends where it sits (l3 on w4), and no attribute may name an unwritten object.
+    const out = run("easyeda", "export", m.project, {edition: "pro"}), files = WaffleImportFormats.unzip(out.files[0].bytes);
+    const rows = [...files.keys()].filter(k => /\.esch$/.test(k)).flatMap(k => WaffleImportFormats.utf8(files.get(k)).split("\n").filter(Boolean).map(l => JSON.parse(l)));
+    const written = new Set(rows.filter(r => r[0] !== "ATTR").map(r => r[1]));
+    assert.deepEqual(rows.filter(r => r[0] === "ATTR" && r[2] && !written.has(r[2])).map(r => r[3] + "=" + r[4]), [], "every Pro attribute names a written object");
+    const nets = new Set(rows.filter(r => r[0] === "ATTR" && r[3] === "NET").map(r => r[2]));
+    assert.deepEqual(rows.filter(r => r[0] === "WIRE" && !nets.has(r[1])).length, 0, "every Pro wire has its net");
+  }
+  for (const format of ["netlist-kicad", "netlist-protel", "netlist-csv"]) {
+    const out = run(format, "export", m.project, {source: "schematic"});
+    assert.deepEqual(out.rows.filter(r => r.kind === "Component" && r.status === "dropped").map(r => r.source.object.split("/").pop() + ": " + r.reason),
+      ["R3: The component is inside a compile mask, which leaves it out of the compiled design."], format + " leaves out the masked part and says why");
+    assert.ok(!/\bR3\b/.test(out.files.map(f => f.text ?? Buffer.from(f.bytes).toString()).join("\n")), format + " does not list R3");
+  }
+  {
+    // A sheet symbol inside a mask: Waffle still compiles its child sheet and cuts only the entries. A
+    // two-unit part with one unit masked, on one sheet or two: every unit is written from one definition
+    // without that unit's pins.
+    // shared: U1 has hidden power pins every unit shares, which stay connected through unit A. gone: every unit
+    // of U1 masked, on two sheets, so U1 has no pins at all.
+    const H = M.maskedHierarchy(), U = M.maskedUnits(), split = M.maskedUnits({split: true}).project;
+    const shared = M.maskedUnits({shared: true}).project, gone = M.maskedUnits({split: true, shared: true, all: true}).project;
+    split.name = "Units on two sheets"; shared.name = "Shared pins"; gone.name = "No live unit";
+    const files = out => out.files.map(f => ({name: f.name, bytes: f.bytes ?? Buffer.from(f.text)}));
+    const writers = [["kicad", {scope: "project"}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}], ["altium", {scope: "project"}]];
+    for (const project of [H.project, U.project, split, shared, gone]) for (const [id, options] of writers) {
+      const out = run(id, "export", project, options), label = project.name + " " + id + (options.edition ? " " + options.edition : "");
+      const back = M.projectNets(reimport(id, files(out)));
+      // EasyEDA Standard reads a unit on a sheet of its own back as a part U1.1, without a mask as well.
+      if ((project === split || project === gone) && id === "easyeda" && !options.edition) assert.deepEqual(back.filter(n => /\bU1(\.\d)?\.[34]\b/.test(n)), [], label + ": unit B's pins are on no net");
+      else assert.deepEqual(back, M.projectNets(project), label + ": the re-imported netlist is Waffle's");
+      const row = object => out.rows.find(r => ["part", "sheetsymbol"].includes(r.kind) && r.source?.object?.split("/").pop() === object);
+      // Only the mask is dashed: the masked sheet symbol's outline is closed, not dashed.
+      if (project === H.project && (id === "eagle" || options.edition)) assert.equal(dashed[id + (options.edition ? " pro" : "")](out.files), 1, label + ": one dashed outline");
+      if (project === H.project) assert.match(row("S1")?.reason || "", {kicad: /without its entries.*child sheet is still compiled/, altium: /^$/}[id] || /drawn, with its entries as text\. This format has no sheet symbols: the child sheet's ports join nets by name/, label + " reports S1");
+      if (project !== H.project && id !== "altium") assert.match(row("u1b")?.reason || "", /without pins or connections/, label + " reports the masked unit");
+      // U1 has a live unit on the other sheet, so it is on the BOM and board.
+      if (project === split && id !== "altium") assert.doesNotMatch(row("u1b")?.reason || "", /BOM/, label + ": U1 is still on the BOM");
+      if (project === gone && id !== "altium") for (const unit of ["u1a", "u1b"])
+        assert.match(row(unit)?.reason || "", id === "kicad" ? /KiCad leaves it off the BOM, board and simulation/ : /stays on the BOM/, label + ": what is true of " + unit);
+      if (project === gone && id === "kicad") for (const f of out.files.filter(f => /\.kicad_sch$/.test(f.name)))
+        assert.deepEqual([...f.text.matchAll(/\(lib_id "[^"]*Dual[^"]*"\)[\s\S]*?\(in_bom (\w+)\)\s*\(on_board (\w+)\)/g)].map(x => x[1] + " " + x[2]), ["no no"], label + " " + f.name + ": U1 is off the BOM and board");
+      // The units of U1 are one EAGLE part and one Pro device on either sheet.
+      if (project === split && id === "eagle") assert.deepEqual([...out.files.find(f => /\.sch$/.test(f.name)).text.matchAll(/<part name="(U[^"]*)"/g)].map(p => p[1]), ["U1"], label + ": one part U1");
+      // A part with a live unit keeps its board link: one device on both sides; one with none is not linked.
+      if (project !== H.project && options.edition) {
+        // A schematic ATTR row is [ATTR, id, owner, key, value]; a board one [ATTR, id, 0, owner, layer, x, y, key, value].
+        const devices = kind => { const rows = proRows(out.files, kind), board = kind.test(".epcb");
+          const attr = (k, name) => { const r = rows.find(r => r[0] === "ATTR" && (board ? r[3] === k && r[7] === name : r[2] === k && r[3] === name)); return r?.[board ? 8 : 4]; };
+          return rows.filter(r => r[0] === "COMPONENT" && attr(r[1], "Designator") === "U1").map(r => attr(r[1], "Device")); };
+        const sch = devices(/\.esch$/), [board] = devices(/\.epcb$/);
+        assert.deepEqual([sch.length, new Set(sch).size, sch[0] === board], [2, 1, project !== gone], label + ": both units of U1 from one device, " + (project === gone ? "not" : "") + " the board's");
+      }
+      // Two masks on one Altium sheet are two objects.
+      if (project === gone && id === "altium") {
+        const both = M.maskedUnits({shared: true, all: true}), lines = WaffleAltiumExport.exportSchematic(both.project, both.doc).content.split("\r\n");
+        const ids = lines.filter(l => /^\|RECORD=211\|/.test(l)).map(l => /\|UNIQUEID=(\w+)/.exec(l)[1]);
+        assert.deepEqual([ids.length, new Set(ids).size], [2, 2], "Altium: each mask its own UniqueID");
+      }
+    }
+    // EAGLE writes U1 as one part, both gates from one device, and reports what it changed besides the mask.
+    const turned = A.clone(U.project);
+    turned.documents.find(d => d.kind === "schematic").items.find(i => i.id === "u1b").angle = 1;
+    const out = run("eagle", "export", turned, {}), sch = out.files.find(f => /\.sch$/.test(f.name)).text;
+    assert.deepEqual([...sch.matchAll(/<instance part="([^"]*)" gate="([^"]*)"/g)].map(i => i[1] + " " + i[2]).filter(i => /^U/.test(i)), ["U1 G$1", "U1 G$2"], "EAGLE: one part U1");
+    assert.match(out.rows.find(r => r.kind === "part" && r.source?.object?.endsWith("u1b")).reason, /without pins or connections.*90-degree steps/, "EAGLE gives both reasons");
+  }
+  {
+    // The pins each unit of the KiCad library symbol a reference is written with: {unit: [pin numbers]}.
+    const kicadUnits = (project, ref) => {
+      const text = run("kicad", "export", project, {scope: "project"}).files.filter(f => /\.kicad_sch$/.test(f.name)).map(f => f.text).join("\n");
+      const id = new RegExp('\\(lib_id "([^"]+)"\\)(?:(?!\\(lib_id )[^])*?\\(property "Reference" "' + ref + '"').exec(text)?.[1], name = id.split(":")[1], out = {};
+      const lib = text.slice(text.indexOf('(symbol "' + id + '"'));
+      for (const m of lib.matchAll(new RegExp('\\(symbol "' + name + '_(\\d+)_\\d+"([^]*?)(?=\\(symbol "|$)', "g"))) {
+        const pins = [...m[2].matchAll(/\(number "([^"]+)"/g)].map(x => x[1]).sort();
+        if (pins.length) out[m[1]] = pins;
+        if (m[2].includes("(symbol \"" + id)) break;
+      }
+      return out;
+    };
+    // A three-unit part with visible shared pins (no part number) and unit 2 masked: units 1 and 3 each get the
+    // shared pins. U2, a second reference of the same definition, has unit 3 masked and is placed without a
+    // unit number on unit 1, which is unit 1; U3, placed without a unit number, is masked; U4 is masked on the
+    // unit placed without a number and live on unit 2.
+    const p = A.project("Three units", WaffleParts.catalogue), doc = p.documents.find(d => d.kind === "schematic");
+    const res = p.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || "")), [p1, p2] = res.symbol.pins;
+    const tri = {...structuredClone(res), id: "tri", name: "Tri", prefix: "U", unitCount: 3};
+    tri.symbol.pins = [1, 2, 3].flatMap(u => [{...p1, number: String(2 * u - 1), part: u}, {...p2, number: String(2 * u), part: u}])
+      .concat([{...p1, y: (p1.y || 0) - 5.08, number: "7", name: "VCC"}, {...p2, y: (p2.y || 0) - 5.08, number: "8", name: "GND"}]);
+    tri.symbol.shapes = (tri.symbol.shapes || []).flatMap(g => [1, 2, 3].map(part => ({...g, part})));
+    p.library.push(tri);
+    const put = (id, ref, x, y, unit) => doc.items.push({id, kind: "part", def: "tri", ref, value: "v", x, y, angle: 0, ...(unit ? {unit} : {})});
+    put("a1", "U1", 25.4, 25.4, 1); put("a2", "U1", 25.4, 50.8, 2); put("a3", "U1", 25.4, 76.2, 3);
+    put("b1", "U2", 76.2, 25.4); put("b3", "U2", 76.2, 76.2, 3); put("c1", "U3", 127, 25.4); put("d1", "U4", 177.8, 25.4); put("d2", "U4", 177.8, 50.8, 2);
+    const box = (id, x, y) => doc.items.push({id, kind: "compilemask", x: x - 10, y: y - 6, w: 20, h: 12});
+    box("m2", 25.4, 50.8); box("m3", 76.2, 76.2); box("m4", 127, 25.4); box("m5", 177.8, 25.4);
+    assert.deepEqual([...WaffleSchObjects.maskedIds(doc, new Map(p.library.map(d => [d.id, d])))].sort(), ["a2", "b3", "c1", "d1"], "the masks cover U1 unit 2, U2 unit 3, U3 and U4 unit 1");
+    assert.deepEqual(kicadUnits(p, "U1"), {1: ["1", "2", "7", "8"], 3: ["5", "6", "7", "8"]}, "U1: the shared pins on both live units");
+    assert.deepEqual(kicadUnits(p, "U2"), {1: ["1", "2", "7", "8"], 2: ["3", "4", "7", "8"]}, "U2: its own masked unit, unit 3, and the unit placed without a number is unit 1");
+    assert.deepEqual(kicadUnits(p, "U3"), {}, "U3: masked, placed without a unit number, so no pins at all");
+    assert.deepEqual(kicadUnits(p, "U4"), {2: ["3", "4", "7", "8"], 3: ["5", "6", "7", "8"]}, "U4: the unit placed without a number is the masked unit 1");
+    // The plan belongs to one export: a definition whose pins change in place is written as it is now.
+    tri.symbol.pins.find(q => q.number === "1").number = "9";
+    assert.deepEqual(kicadUnits(p, "U1")[1], ["2", "7", "8", "9"], "the next export takes the changed pin");
+  }
+  {
+    // A netlist leaves out an unannotated part for being unannotated, on a sheet with a mask as well.
+    const q = A.clone(m.project), sheet = q.documents.find(d => d.kind === "schematic");
+    sheet.items.push({...sheet.items.find(i => i.ref === "R1"), id: "loose", ref: "R?", y: -40});
+    const rows = run("netlist-kicad", "export", q, {source: "schematic"}).rows.filter(r => r.kind === "Component" && r.status === "dropped");
+    assert.deepEqual(rows.map(r => r.source.object.split("/").pop() + ": " + /compile mask/.test(r.reason)).sort(), ["R3: true", "loose: false"], "the compile-mask reason is the masked part's only");
+  }
+  {
+    // One plan per export: each writer searches a sheet with a mask once, and a sheet without one never, at 20
+    // and 40 sheets. maskedIds asks the undo store for the sheet's version once per run.
+    const had = globalThis.WaffleUndoStore;
+    let runs = 0;
+    globalThis.WaffleUndoStore = {documentVersions(d) { if (d.kind === "schematic") runs++; return null; }};
+    const sheets = (n, mask) => {
+      const q = A.project("Sheets", WaffleParts.catalogue), res = q.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || ""));
+      for (let k = 0; k < n; k++) {
+        const d = k ? A.sheet("schematic", "S" + k) : q.documents.find(x => x.kind === "schematic");
+        if (k) q.documents.push(d);
+        d.items.push({id: "r" + k, kind: "part", def: res.id, ref: "R" + (k + 1), value: "1k", x: 50, y: 50, angle: 0});
+        if (mask) d.items.push({id: "m" + k, kind: "compilemask", x: 40, y: 40, w: 20, h: 12});
+      }
+      return q;
+    };
+    const count = (id, options, q) => { runs = 0; run(id, "export", q, options); return runs; };
+    try {
+      for (const [id, options] of [["kicad", {scope: "project"}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}]]) for (const n of [20, 40])
+        assert.equal(count(id, options, sheets(n, true)) - count(id, options, sheets(n, false)), n, id + (options.edition ? " pro" : "") + ", " + n + " sheets: one search per masked sheet");
+    } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
+  }
+}
+console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, attributed portable library, and compile masks in every schematic writer.");

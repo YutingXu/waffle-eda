@@ -100,4 +100,19 @@ for (const size of [.5, 3]) {
   assert.equal(ordered, d.items.length, "the dense switch reads each ordered item once");
   assert.deepEqual(hits, d.items.filter(i => overlaps(boxes.get(i), all)));
 }
+// A cell bound past 2^53 or infinite would walk for ever (#408's 1e16 hang): the grid refuses to walk it,
+// a query tests the stored cells instead, a NaN bound walks no cell, and the self-join meets such a box directly.
+{
+  const grid = boxGrid(1), seen = [];
+  grid.insert(0, 1, 1, 2, 2);
+  assert.throws(() => grid.insert(1, 1e17, 0, 1e17 + 1, 1), RangeError);
+  assert.throws(() => grid.walk(0, 0, Infinity, 1, () => {}), RangeError);
+  grid.query(-1e300, -1e300, 1e300, 1e300, id => { seen.push(id); });
+  grid.query(NaN, 0, 3, 3, id => { seen.push(id); });
+  grid.query(1e17, 0, 1e17, 1, id => { seen.push(id); });
+  assert.deepEqual(seen, [0], "a wide far query finds the stored box; a NaN or narrow far one finds nothing");
+  const far = Float64Array.of(0, 0, 1, 1, 1e17, 0, 1e17, 1, .5, .5, 2, 2, 1e17, .5, 1e17, 2), got = [];
+  boxPairs(far, 1, .1, (i, j) => got.push(i + ">" + j));
+  assert.deepEqual(got, ["0>2", "1>3"], "far boxes meet each other directly");
+}
 console.log("ok   box grid self-join, queries and WaffleSpatial lookups");

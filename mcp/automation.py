@@ -165,6 +165,14 @@ def _butter_value(value):
     return (type(value), value)
 
 
+def _bounds(low, high, unit=""):
+    """The declared bounds, as an error names them: "1 to 200", "at least 0" or "at most 500"."""
+    text = lambda v: ("%g" % v if isinstance(v, float) else str(v)) + unit
+    if low is not None and high is not None:
+        return text(low) + " to " + text(high)
+    return "at least " + text(low) if low is not None else "at most " + text(high)
+
+
 def validate(schema, value, where="arguments", *, butter=False):
     """Check `value` against the JSON Schema subset used by these tools."""
     kinds = schema.get("type")
@@ -190,7 +198,8 @@ def validate(schema, value, where="arguments", *, butter=False):
             raise ToolError(where + " must be one of " + ", ".join(map(str, schema["enum"])) + ".", "invalid_arguments")
     if isinstance(value, str):
         if len(value) > schema.get("maxLength", 1 << 30) or len(value) < schema.get("minLength", 0):
-            raise ToolError(where + " has an invalid length.", "invalid_arguments")
+            raise ToolError(where + " has an invalid length (" + _bounds(schema.get("minLength"), schema.get("maxLength"), " characters") + ").",
+                            "invalid_arguments")
         pattern = schema.get("pattern")
         # ECMAScript's unflagged terminal anchor requires the absolute end of the string.
         if butter and pattern and pattern.endswith("$") and not pattern.endswith(r"\$"):
@@ -199,10 +208,11 @@ def validate(schema, value, where="arguments", *, butter=False):
             raise ToolError(where + " is not in the expected format.", "invalid_arguments")
     if type(value) in (int, float) and type(value) is not bool:
         if value < schema.get("minimum", float("-inf")) or value > schema.get("maximum", float("inf")):
-            raise ToolError(where + " is out of range.", "invalid_arguments")
+            raise ToolError(where + " is out of range (" + _bounds(schema.get("minimum"), schema.get("maximum")) + ").", "invalid_arguments")
     if isinstance(value, list):
         if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 1 << 30):
-            raise ToolError(where + " has the wrong number of entries.", "invalid_arguments")
+            raise ToolError(where + " has the wrong number of entries (" + _bounds(schema.get("minItems"), schema.get("maxItems")) + ").",
+                            "invalid_arguments")
         if schema.get("uniqueItems"):
             key = _butter_value if butter else lambda v: json.dumps(v, sort_keys=True)
             if len({key(v) for v in value}) != len(value):
@@ -335,7 +345,9 @@ class Automation:
               "proposal_sha256": dict(SHA, description="SHA-256 of the exact proposal file reviewed."),
               "source_sha256": SHA, **page}, ["file"], "edit")
         tool("run_erc", "Compile the schematics and run the electrical rules check. Messages are grouped by class (Fatal, Error, Warning, Info) with counts per check." + UNTRUSTED_NOTE,
-             {"document_id": DOC, "classes": {"type": "array", "items": {"enum": ERC_CLASSES}, "minItems": 1, "uniqueItems": True},
+             {"document_id": {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name: list only that sheet's findings (the whole project is "
+                              "still compiled). A PCB layout is refused. Omit for the whole project."},
+              "classes": {"type": "array", "items": {"enum": ERC_CLASSES}, "minItems": 1, "uniqueItems": True},
               "checks": NAMES, "limit": {"type": "integer", "minimum": 0, "maximum": 500, "description": "Messages listed per class (default 50)."}})
         tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID." + UNTRUSTED_NOTE,
              dict(document_id=DOC, rules={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100},
@@ -515,7 +527,8 @@ class Automation:
              "rings and copper at the minimum. Schematic: likely net-name typos, power pins without decoupling, I2C nets without pull-ups, wire ends near pins, "
              "single-pin nets, floating inputs. Each has a key, check, severity (tip or advice), message, why, object IDs, location (mm) and the editor's fix "
              "label when one exists. Insights dismissed in the project (project.insights) are left out unless include_dismissed.",
-             dict(document_id=DOC, check={"type": "string", "maxLength": 40}, severity={"enum": ["tip", "advice"]}, include_dismissed=BOOL,
+             dict(document_id={"type": "string", "maxLength": 256, "description": "A PCB layout or schematic sheet ID. Omit for every board and sheet."},
+                  check={"type": "string", "maxLength": 40}, severity={"enum": ["tip", "advice"]}, include_dismissed=BOOL,
                   sensitivity={"enum": ["low", "normal", "high"]}, all_signals=BOOL, **page))
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
@@ -922,7 +935,8 @@ class Automation:
                     " so chain authoring steps with pipeline." + UNTRUSTED_NOTE)
         tool("place_part", "Place a component on a schematic sheet from the project library (definition ID or name) or the built-in starter parts "
              "(std-r, std-c, std-opamp, std-j2, std-j3, std-tp). Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator places its next gate. "
-             "Returns the designator and every pin's position." + ids_note,
+             "ref_at and value_at are [dx, dy] in mm from the part's origin in the part's own frame, before rotation and mirror (+X right, +Y down); "
+             "the designator's or comment's left end sits there and turns with the part. Returns the designator and every pin's position." + ids_note,
              dict(sheet=SHEET, **{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, x=NUMBER, y=NUMBER, rotation={"enum": [0, 90, 180, 270]},
                   mirror=BOOL, ref_at=XY, value_at=XY, link={"type": "string", "maxLength": 256},
                   designator={"type": "string", "maxLength": 64}, value={"type": "string", "maxLength": 256}, unit={"type": "integer", "minimum": 1, "maximum": 64},
@@ -941,7 +955,8 @@ class Automation:
              dict(sheet=SHEET, text={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF, rotation={"enum": [0, 90, 180, 270]},
                   net_class={"type": "string", "maxLength": 128}, diff_pair={"type": "string", "maxLength": 128}, signal={"type": "string", "maxLength": 256},
                   polarity={"enum": [1, -1]}, tags={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 64}, snap=SNAP, **author), ["text"], "edit")
-        tool("add_power_port", "Place a power port (GND, +3V3, ...) at a point or on a pin. Ground-like names get the ground symbol." + ids_note,
+        tool("add_power_port", "Place a power port (GND, +3V3, ...) at a point or on a pin. Without style the net name picks the symbol: "
+             "ground names get gnd (AGND and other signal grounds signal, EARTH and CHASSIS earth), negative rails arrow, other names bar." + ids_note,
              dict(sheet=SHEET, net={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF,
                   style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=SNAP, **author), ["net"], "edit")
         seg_item = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
@@ -1063,7 +1078,10 @@ class Automation:
         tool("create_symbol", "Create a schematic symbol from a pin list and add it to the project library. Pins are grouped automatically: power on top, "
              "ground at the bottom, inputs left, outputs right, buses together; or supply explicit x, y, orientation, length, hideName, hideNumber, inverted, clock and custom shapes. "
              "gates > 1 makes a multi-part symbol (pin part 0 is shared by every gate). "
-             "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint; footprint_name sets footprintName without cloning.",
+             "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint; footprint_name sets footprintName without cloning. "
+             "Pin and shape coordinates are mm in the symbol's own frame: the origin is the point the part is placed by, +X right, +Y down (up is negative Y). "
+             "A pin's x, y is its connection end; orientation is the way it points out of the body (a pin on the left side points left), and the pin runs "
+             "length mm from there back to the body.",
              dict(name={"type": "string", "maxLength": 200}, prefix={"type": "string", "maxLength": 16}, value={"type": "string", "maxLength": 200},
                   pins={"type": ["string", "array"], "maxLength": 200000, "minItems": 1, "maxItems": 4096, "items": pin},
                   shapes={"type": "array", "maxItems": 2000, "items": symbol_shape},
@@ -2013,7 +2031,7 @@ class Automation:
     def tool_calculate(self, a):
         if sum(key in a for key in ("calculator", "expression", "block_id")) != 1:
             raise ToolError("Choose one calculator, expression or block_id.", "invalid_arguments")
-        modules = ("calculations",) if "calculator" not in a else ("stackup", "impedance", "ipc2152", "calculators")
+        modules = ("calculations",) if "calculator" not in a else ("calculators",)
         if a.get("calculator") == "eseries":
             modules += ("generic-parts",)
         head, _ = self.js("calculate", a, modules=modules)

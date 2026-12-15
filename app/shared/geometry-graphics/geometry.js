@@ -120,8 +120,20 @@ globalThis.WaffleGeometry = (() => {
       let ids = new Int32Array(16), next = new Int32Array(16), nodes = 0, spare = -1;
       let stamp = new Int32Array(0), mark = 0, idTop = 0;
       const cell = v => Math.floor(v / size);
+      // A cell walk steps by one, which never ends past 2^53 or at an infinite bound (a NaN bound walks no
+      // cell). insert, remove and walk refuse such a range (WaffleSpatial coarsens until it is safe); query
+      // then tests the stored cells instead.
+      const stalls = c => c === c && !Number.isSafeInteger(c);
+      const walkable = (cx0, cy0, cx1, cy1) => Number.isSafeInteger(cx0) && Number.isSafeInteger(cy0) && Number.isSafeInteger(cx1) && Number.isSafeInteger(cy1);
+      function cellRange(x0, y0, x1, y1) {
+        const r = [cell(x0), cell(y0), cell(x1), cell(y1)];
+        if (r.some(stalls)) throw RangeError("boxGrid: a cell bound is past 2^53 or infinite");
+        return r;
+      }
       // Each coordinate is spread by its own odd multiplier (the MurmurHash3 fmix32 constants) before the
-      // golden-ratio multiplicative hash takes the top bits (Knuth, TAOCP vol. 3, 6.4).
+      // golden-ratio multiplicative hash takes the top bits (Knuth, TAOCP vol. 3, 6.4). x | 0 keeps the low
+      // 32 bits, so cells 2^32 apart share a home slot; they stay distinct cells (lookup compares the whole
+      // coordinate) and only probe further.
       function home(x, y) {
         const h = Math.imul(x | 0, 0x85ebca6b) ^ Math.imul(y | 0, 0xc2b2ae35);
         return Math.imul(h ^ h >>> 16, 0x9e3779b1) >>> shift;
@@ -179,8 +191,9 @@ globalThis.WaffleGeometry = (() => {
         cells--;
       }
       function insert(id, x0, y0, x1, y1) {
+        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
         if (id >= idTop) idTop = id + 1;
-        for (let y = cell(y0), yn = cell(y1), xn = cell(x1); y <= yn; y++) for (let x = cell(x0); x <= xn; x++) {
+        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
           const s = slots[slotOf(x, y)], c = s ? s - 1 : addCell(x, y);
           let node = spare;
           if (node >= 0) spare = next[node];
@@ -198,7 +211,8 @@ globalThis.WaffleGeometry = (() => {
       }
       // The box must be the one the id was inserted with.
       function remove(id, x0, y0, x1, y1) {
-        for (let y = cell(y0), yn = cell(y1), xn = cell(x1); y <= yn; y++) for (let x = cell(x0); x <= xn; x++) {
+        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
           const s = slotOf(x, y), c = slots[s] - 1;
           let prior = -1, node = c < 0 ? -1 : head[c];
           while (node >= 0 && ids[node] !== id) {
@@ -221,7 +235,8 @@ globalThis.WaffleGeometry = (() => {
       // Every id of every stored cell the box covers, rows then columns, repeats included. After each
       // stored cell, done() may stop the walk; so may visit() by returning true.
       function walk(x0, y0, x1, y1, visit, done) {
-        for (let y = cell(y0), yn = cell(y1), xn = cell(x1); y <= yn; y++) for (let x = cell(x0); x <= xn; x++) {
+        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
           const c = slots[slotOf(x, y)] - 1;
           if (c >= 0 && (list(c, visit) || done?.() === true)) return true;
         }
@@ -240,7 +255,7 @@ globalThis.WaffleGeometry = (() => {
           return visit(id);
         };
         const cx0 = cell(x0), cy0 = cell(y0), cx1 = cell(x1), cy1 = cell(y1);
-        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 3 * cells) return walk(x0, y0, x1, y1, once, done);
+        if (walkable(cx0, cy0, cx1, cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 3 * cells) return walk(x0, y0, x1, y1, once, done);
         for (let c = oldest; c >= 0; c = newer[c]) {
           if (cellX[c] >= cx0 && cellX[c] <= cx1 && cellY[c] >= cy0 && cellY[c] <= cy1 && list(c, once)) return true;
         }
@@ -250,15 +265,21 @@ globalThis.WaffleGeometry = (() => {
     }
     // The broad phase of the DRC (rules.js pairs(), with its twin engine/src/pairs.rs): visit(i, j) for
     // each pair of boxes (x0, y0, x1, y1 at 4 i) within reach, in the order those visit them while their
-    // cell keys stay exact (below 2^53). A box over more than 4096 cells meets every other box directly.
+    // cell keys stay exact (below 2^53). A box over more than 4096 cells, or whose reach has a cell bound
+    // past 2^53, meets every other box directly.
     function boxPairs(boxes, size, reach, visit) {
       const n = boxes.length >> 2, grid = boxGrid(size), big = [], isBig = new Uint8Array(n), stamp = new Int32Array(n).fill(-1);
       const cell = v => Math.floor(v / size);
+      const stalls = v => {
+        const c = cell(v);
+        return c === c && !Number.isSafeInteger(c);
+      };
       const near = (i, j) => !(boxes[4 * j] - boxes[4 * i + 2] > reach || boxes[4 * i] - boxes[4 * j + 2] > reach ||
         boxes[4 * j + 1] - boxes[4 * i + 3] > reach || boxes[4 * i + 1] - boxes[4 * j + 3] > reach);
       for (let i = 0; i < n; i++) {
         const x0 = boxes[4 * i], y0 = boxes[4 * i + 1], x1 = boxes[4 * i + 2], y1 = boxes[4 * i + 3];
-        if ((cell(x1) - cell(x0) + 1) * (cell(y1) - cell(y0) + 1) > 4096) {
+        const far = stalls(x0 - reach) || stalls(y0 - reach) || stalls(x1 + reach) || stalls(y1 + reach);
+        if (far || (cell(x1) - cell(x0) + 1) * (cell(y1) - cell(y0) + 1) > 4096) {
           big.push(i);
           isBig[i] = 1;
         } else grid.insert(i, x0, y0, x1, y1);

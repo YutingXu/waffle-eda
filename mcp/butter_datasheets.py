@@ -12,10 +12,6 @@ import tempfile
 
 from board_runner import APP
 
-MODULES = {
-    "datasheet-record": (APP / "kernel/records/datasheet-record.js", (), False),
-    "link-record": (APP / "kernel/records/link-record.js", (), False),
-}
 LIMIT = 128 << 20
 CACHE_LIMIT = 512 << 20
 HASH = re.compile(r"[0-9a-f]{64}\Z")

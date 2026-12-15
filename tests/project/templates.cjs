@@ -7,7 +7,7 @@
 // sheet symbols sized to their entries.
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules",
-  "rigid-flex", "flex-drc", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "flex-drc", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "labs", "prefs", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTemplates, R = WaffleRules, E = WaffleERC, S = WaffleStackup, RF = WaffleRigidFlex, SP = WaffleSchPlace, SO = WaffleSchObjects, A = Waffle;
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const problems = p => E.run(p).messages.filter(m => m.class !== "Info");
@@ -26,11 +26,20 @@ const run = async () => {
     if (!starter) built[id] = p;
   }
 
-  // ---- New-sheet preferences reach every template's schematic sheet (base()).
-  const tuned = await T.build("blank", {name: "G", prefs: {"schematic.grid": 2.54, "schematic.visibleGrid": 5.08, "schematic.visibleGridStyle": "dots",
-    "schematic.electricalGrid": 2.032, "schematic.electricalGridOn": false, "schematic.hopOvers": true}});
-  const ts = tuned.documents.find(d => d.kind === "schematic");
-  assert.deepEqual([ts.grid, ts.visibleGrid, ts.visibleGridStyle, ts.electricalGrid, ts.electricalGridOn, ts.hopOvers], [2.54, 5.08, "dots", 2.032, false, true]);
+  // ---- New-sheet preferences reach every template's sheets (base()) through WafflePrefs.sheetDefaults,
+  // the same mapping as Add schematic sheet / Add PCB layout.
+  const tunedPrefs = {"schematic.grid": 2.54, "schematic.visibleGrid": 5.08, "schematic.visibleGridStyle": "dots", "schematic.electricalGrid": 2.032,
+    "schematic.electricalGridOn": false, "schematic.hopOvers": true, "schematic.sheetSize": "A3", "schematic.orientation": "portrait", "schematic.titleBlock": "iso", "pcb.grid": .5};
+  const tuned = await T.build("blank", {name: "G", prefs: tunedPrefs});
+  const ts = tuned.documents.find(d => d.kind === "schematic"), tp = tuned.documents.find(d => d.kind === "pcb");
+  assert.deepEqual([ts.grid, ts.visibleGrid, ts.visibleGridStyle, ts.electricalGrid, ts.electricalGridOn, ts.hopOvers, ts.sheet, tp.grid],
+    [2.54, 5.08, "dots", 2.032, false, true, {size: "A3", orientation: "portrait", titleBlock: "iso"}, .5]);
+  // A sheet added with the same live preferences (Add schematic sheet) gets the same settings.
+  const keys = ["grid", "visibleGrid", "visibleGridStyle", "electricalGrid", "electricalGridOn", "hopOvers", "sheet"], pick = d => keys.map(k => d[k]);
+  WafflePrefs.set(tunedPrefs);
+  const added = WafflePrefs.sheetDefaults(A.sheet("schematic", "S"));
+  WafflePrefs.reset();
+  assert.deepEqual(pick(ts), pick(added), "a template sheet and an added sheet take the same settings");
   A.validate(JSON.parse(JSON.stringify(tuned)));
 
   // ---- Rigid-flex: the bend meets the IPC-2223 minimum for its flex build-up (bug 5: 1.5 < 1.95 mm).
@@ -56,6 +65,9 @@ const run = async () => {
 
   // Every card, including the three fab presets, matches the geometry of the actual project.
   require("../../app/packages/fab-outputs/fab-presets-start.js");
+  // The fab preset boards start from the same base, preferences included.
+  const jlc = await T.build("jlcpcb-2l", {name: "J", prefs: tunedPrefs});
+  assert.deepEqual([...pick(jlc.documents.find(d => d.kind === "schematic")), jlc.documents.find(d => d.kind === "pcb").grid], [...pick(ts), .5], "fab preset boards take the new-sheet preferences");
   for (const t of T.list()) {
     const p = built[t.id] || await T.build(t.id), pcb = p.documents.find(d => d.kind === "pcb"), st = pcb.stackup;
     const flexStacks = new Set(st?.substacks?.filter(s => s.flex).map(s => s.id));
@@ -77,8 +89,8 @@ const run = async () => {
   registration.dispose();
   assert.equal(await T.preview("contributed"), null, "disposed templates have no stale thumbnail");
 
-  // ---- Power-port glyph from the net name (the MCP add_power_port convention).
-  const f = SP.powerStyleFor;
+  // ---- Power-port glyph from the net name (sch-objects owns the rule; make("power") and add_power_port apply it).
+  const f = WaffleSchObjects.powerStyleFor;
   for (const [n, s] of [["GND", "gnd"], ["gnd", "gnd"], ["VSS", "gnd"], ["DGND", "gnd"], ["PGND", "gnd"], ["AGND", "signal"], ["GNDA", "signal"], ["EARTH", "earth"],
     ["CHASSIS", "earth"], ["+3V3", "bar"], ["+5V", "bar"], ["+12V", "bar"], ["VCC", "bar"], ["VDD", "bar"], ["VBUS", "bar"], ["3V3", "bar"], ["VIN", "bar"],
     ["-5V", "arrow"], ["−12V", "arrow"], ["VEE", "arrow"], ["USB_DP", null], ["", null]]) assert.equal(f(n), s, n);
