@@ -275,5 +275,4 @@ async function main(){
   PP.reuse.journal(null);
   console.log("repour-incremental: "+steps+" steps byte-identical to a full repour; edits "+J(kinds)+"; reuse "+J(PP.reuse.stats));
 }
-globalThis.__testDone=main();
-globalThis.__testDone.catch(e=>{console.error(e);if(typeof process!=="undefined")process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

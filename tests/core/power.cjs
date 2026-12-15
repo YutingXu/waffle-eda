@@ -145,7 +145,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
 }
 
 // ---- collaboration: the poll backs off while nothing changes and nobody else is here -------------
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   require("../../app/packages/collab-ui/collab-lock.js");
   const delays = [], st = globalThis.setTimeout, ct = globalThis.clearTimeout;
   let t = 1e6;
@@ -164,4 +164,4 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
   await mgr.stop();
   globalThis.__powerTestDone = true;
   console.log("power ok");
-})().catch(e => { console.error(e); throw e; });
+});

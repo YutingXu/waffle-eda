@@ -228,4 +228,4 @@ async function tableAttachments() {
     "the accepted native edit advances its dependency index without rereading the owner");
 }
 
-globalThis.__testDone=folder().then(tableAttachments).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(()=>folder().then(tableAttachments));

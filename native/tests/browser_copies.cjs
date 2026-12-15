@@ -24,4 +24,4 @@ async function test(){
   assert.deepEqual(native,["custom.PcbDoc",bytes,source]);
   console.log("Passed browser binary copy naming, byte preservation, extension checks, native handoff and cancel.");
 }
-test().catch(e=>{console.error(e);process.exitCode=1;});
+require("../../tests/support/async-suite.cjs")(test);

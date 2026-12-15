@@ -119,7 +119,7 @@
   let activePane=paneHost.activePane();
   view.onRepaint?.(cameraMoving=>paneRepaint(panes[0],cameraMoving));
   let starter=true;
-  if(!project)project=A.project("Untitled",WaffleParts.catalogue);
+  if(!project)project=A.project(globalThis.WaffleProjectSession.untitledName(),WaffleParts.catalogue);
   current=starter?project.documents[0].id:A.preferredDocument(project,"pcb")?.id||project.documents[0].id;
   // Multi-project workspace (app/shell/workbench/workspace.js + project-session.js).
   const PS=globalThis.WaffleProjectSession;
@@ -1071,7 +1071,9 @@
   function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
+    // The project's name, in the header and the window title at once (showDirty says nothing when nothing changed).
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
+    showDirty();
     if(kind&&kind.textContent!==kindLabel)kind.textContent=kindLabel;
     renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();
     syncChannelTabs();
@@ -1561,7 +1563,7 @@
       info(count+" placed");return;
     }
     if(tool==="split-wire"||tool==="junction"){
-      const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds));
+      const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds),defs);
       let made;if(plan.changed)edit(()=>{made=plan.apply();},undefined,()=>made);info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}

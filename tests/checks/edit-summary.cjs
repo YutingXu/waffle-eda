@@ -630,5 +630,4 @@ else await test("the design worker's mirror gives the same summary as the editor
 
 console.log(passed + " tests passed");
 };
-globalThis.__testDone = main();
-globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(main);

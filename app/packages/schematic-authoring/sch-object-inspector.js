@@ -222,7 +222,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     switch (item.kind) {
       case "power":
         complete(field(s, "Net", item.text, v => v.trim() && edit(() => {
-          const f = globalThis.WaffleSchPlace?.powerStyleFor, was = f?.(item.text) || "gnd", now = f?.(v);
+          const f = WaffleSchObjects.powerStyleFor, was = f(item.text) || "gnd", now = f(v);
           item.text = v.trim();
           if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
         })), "power", c);
@@ -284,9 +284,9 @@ globalThis.WaffleSchObjectInspector = (() => {
           });
           name.maxLength = 300;
           len("Width", "w"); len("Height", "h");
-          const chOwn = globalThis.WaffleSchChannels?.findOwner?.(c.doc(), item.id);
-          if (chOwn) s.append(button("Manage channel group…", () => globalThis.WaffleSchChannels.openGroupPopover(chOwn.group.id, chOwn.channel.id)));
-          else s.append(button("Repeat frame as channels…", () => globalThis.WaffleNavHost?.act?.("sch-repeat-channels")));
+          // A channel's own frame gets "Manage channel group…" in its Channel section (channels.js inspectItem).
+          const CH = globalThis.WaffleSchChannels;
+          if (!CH?.findOwner?.(c.doc(), item.id)) s.append(button(CH?.managesGroup?.(c.doc(), c.defs?.(), [item.id]) ? "Manage channel group…" : "Repeat frame as channels…", () => globalThis.WaffleNavHost?.act?.("sch-repeat-channels")));
           s.append(el("p", "Drag the border to move the frame and its contents. Ctrl-drag (⌘-drag on Mac) moves just the frame.", "side-note"));
           break;
         }

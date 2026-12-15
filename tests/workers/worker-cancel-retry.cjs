@@ -103,7 +103,7 @@ require("../../app/shell/navigation/nets-table.js");
 require("../../app/shell/navigation/navigator-panel.js");
 WaffleNavigatorPanel.attach(host);
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- 1. WaffleNetsTable: worker-initiated AbortError retries and populates rows ----
   workerCalls = [];
   infos.length = 0;
@@ -269,4 +269,4 @@ globalThis.__testDone = (async () => {
   WaffleNavigatorPanel.toggle(false);
 
   console.log("PASS worker-cancel-retry: nets-table and navigator-panel retry worker and live-schematic AbortErrors with bounds");
-})();
+});

@@ -144,9 +144,9 @@ for(const g of [{structure:"microstrip",w:.15,h:.1,t:.035,er:4,tanD:.02,freq:5},
   assert.ok(one.ms<1000,"single-ended "+one.ms+" ms");assert.ok(two.ms<2500,"differential "+two.ms+" ms");
 }
 // async & synthesizeAsync: Promises in every environment (no Worker under JSC: synchronous fallback).
-globalThis.__testDone=Promise.all([
+require("../support/async-suite.cjs")(()=>Promise.all([
   F.async({structure:"microstrip",w:.3,h:.2,er:4.3}).then(r=>{assert.ok(r.ok);near(r.z,F.solve({structure:"microstrip",w:.3,h:.2,er:4.3}).z,1e-12);}),
   F.synthesizeAsync({structure:"microstrip",h:.2,t:.035,er:4.2,tanD:.02},{target:50,quality:"fast",fGHz:1}).then(s=>{
     assert.ok(s.ok);near(s.result.z,50,.002);assert.ok(s.result.loss&&s.result.loss.total>0);
   })
-]);
+]));

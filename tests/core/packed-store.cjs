@@ -449,7 +449,7 @@ async function released() {
   assert.equal(held.deref(), undefined, "the store of a closed project is collected");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const boards = [["demo", demo]];
   if (!quick) for (const file of BOARDS) {
     const at = path.join(corpus, file);
@@ -469,4 +469,4 @@ async function released() {
   }
   await released();
   console.log("PASS the packed store equals its owners after every edit, costs what an edit changed, and is collected with its project");
-})().catch(error => { console.error(error); process.exit(1); });
+});

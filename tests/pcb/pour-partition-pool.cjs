@@ -103,7 +103,7 @@ function serial(copy) {
   return c;
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const one = board([["Bottom", "GND", small, 1]]);
   const reference = serial(one);
   assert.equal(JSON.stringify(PP.failures?.(reference.d) || {}), "{}", "the serial fill succeeds");
@@ -190,4 +190,4 @@ function serial(copy) {
     assert.equal(most, 1, "only one large pour partitions at a time (" + plans + " plans)");
   }
   console.log("pour-partition-pool: ok");
-})().catch(e => { console.error(e); process.exit(1); });
+});

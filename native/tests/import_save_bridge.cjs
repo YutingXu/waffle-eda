@@ -67,4 +67,4 @@ async function main() {
   const synthetic=new File(["x"],"Board.kicad_pcb");assert.equal(host.bindImportSave({file:synthetic}),null);
   console.log("PASS imported-file grants, choice, cancellation, complete output and exact draft reselect");
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../../tests/support/async-suite.cjs")(main);

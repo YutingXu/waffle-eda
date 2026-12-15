@@ -516,5 +516,4 @@ async function main() {
   assert.equal(storage.has(legacy), false);
   console.log("diagnostics: fixed schema, privacy, bounded persistence and opt-in elapsed performance recorder OK");
 }
-globalThis.__testDone = main();
-globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
+require("../support/async-suite.cjs")(main);

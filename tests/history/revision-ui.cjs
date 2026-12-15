@@ -250,5 +250,5 @@ async function run(){
   try {await check(workers);}
   finally {await Promise.all(workers.map(worker=>worker.terminate()));}
 }
-if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)require("../support/async-suite.cjs")(run);
 module.exports={run};

@@ -77,4 +77,7 @@ async function run() {
   assert.deepEqual(plan(),[]);
 }
 const restore=require("../support/import-worker.cjs")();
-run().finally(restore).then(()=>console.log("import-open-project: ok"),error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(async()=>{
+  try{await run();}finally{await restore();}
+  console.log("import-open-project: ok");
+});

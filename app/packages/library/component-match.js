@@ -2,6 +2,7 @@
 // Physical component correspondence for Update PCB and design comparison. Inputs are compact
 // records (see describe). Only equal coordinate spaces are compared: sheet mm are never PCB mm.
 // steps() yields during candidate scoring and assignment for cancellable idle/UI consumers.
+// assign() is the Hungarian solver itself (maximum weight); run it to the end with finish().
 globalThis.WaffleComponentMatch = (() => {
   const norm = s => String(s ?? "").trim().toUpperCase();
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -790,5 +791,5 @@ globalThis.WaffleComponentMatch = (() => {
     }
     return null;
   }
-  return {describe, boardPins, boardLocations, steps, finish, inSlices};
+  return {describe, boardPins, boardLocations, steps, assign, finish, inSlices};
 })();

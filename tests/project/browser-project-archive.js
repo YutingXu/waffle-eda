@@ -57,8 +57,10 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
           firstSaveChoices++;
           return "waffle";
         case "create": {
+          // As every host: the project file is named after the folder the user creates, whatever the page suggests.
+          assert.equal(q.mode,"create");
           const target=path.join(tmp,"new-project");fs.mkdirSync(target);
-          return offer(path.join(target,q.name)).folderProject;
+          return offer(path.join(target,"new-project.waffle")).folderProject;
         }
         case "convert": converted=native("convert",{...q,parent:repo}).manifest;return offer(converted);
         case "install": extracted=native("install",{...q,parent:outside}).manifest;return offer(extracted);
