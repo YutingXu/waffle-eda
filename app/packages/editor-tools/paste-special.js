@@ -196,7 +196,7 @@ globalThis.WafflePasteSpecial = (() => {
         const y = +(k * pitch).toFixed(6), at = [0, y];
         if (target === "netlabel") items.push({id: A.id(), kind: "netlabel", x: 0, y, text: e.name});
         else if (target === "port" || target === "offsheet") items.push(S.make(target, at, {text: e.name, io: o.io || e.io}));
-        else if (target === "power") items.push(S.make("power", at, {text: e.name, style: o.powerStyle || globalThis.WaffleSchPlace?.powerStyleFor?.(e.name) || "bar"}));
+        else if (target === "power") items.push(S.make("power", at, {text: e.name, style: o.powerStyle}));
         if (withWires) items.push({id: A.id(), kind: "wire", points: [at, [+(-wireLen).toFixed(6), y]]});
       });
     }

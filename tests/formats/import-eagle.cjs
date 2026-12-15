@@ -39,6 +39,20 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   for (const turn of [360, -360, 800]) assert.equal(g.arcFromChord([0, 0], [1, 0], turn), null, "no arc turns a full circle or more");
 }
 
+// ------------------------------------------------------------------ arcs keep the 0.005 mm chord tolerance
+// KiCad, Eagle and EasyEDA arcs are sampled so that no chord strays more than 0.005 mm from the
+// true arc (sagitta r(1 - cos(step / 2))), at any radius up to 10 m.
+{
+  const g = I.geom, sag = (pts, c, r) => Math.max(...pts.slice(1).map((p, i) => r - Math.hypot((p[0] + pts[i][0]) / 2 - c[0], (p[1] + pts[i][1]) / 2 - c[1])));
+  for (const r of [1, 10, 32, 33, 100, 1000, 10000]) {
+    const quarter = g.arc3([r, 0], [r * Math.SQRT1_2, r * Math.SQRT1_2], [0, r]), circle = g.circlePoints([0, 0], r), turn = g.arcByAngle([r, 0], [-r, 0], 180);
+    for (const [name, pts] of [["arc3", quarter], ["circlePoints", circle], ["arcByAngle", turn]])
+      assert.ok(sag(pts, [0, 0], r) <= .005 + 2e-6, name + " r " + r + " chord error " + sag(pts, [0, 0], r));
+  }
+  assert.equal(g.circlePoints([0, 0], 5e4).length, 3601, "a 50 m circle stops at the 3600-segment budget");
+  assert.equal(g.arc3([100, 0], [100 * Math.SQRT1_2, 100 * Math.SQRT1_2], [0, 100]).length, 80, "a quarter arc of r 100 needs 79 segments at 0.005 mm, no more");
+}
+
 // ------------------------------------------------------------------ curved wires keep their arc
 // A curved package wire (also on a mirrored element) and a curved board drawing keep the exact arc
 // beside the sampled points, through the same ends and middle as Eagle's curve.

@@ -95,6 +95,25 @@ test("locked copper and fixed nets are never touched", () => {
   assert.ok(b.items.includes(locked));
   assert.deepEqual(r.violations, []); assert.equal(r.shorts, 0);
 });
+// The post-routing checker reads the keep-out restrictions the router does (Waffle.keepoutBlocks): under a
+// via-only keep-out the tracks gloss and shorten as on a bare board, and none of the copper is in a keep-out
+// (WafflePCBDraw.keepoutViolations).
+test("post-processing honours keep-out restrictions", () => {
+  for (const m of ["spatial", "pcb-appearance", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = restrictions => {
+    const {p, b, defs} = sample();
+    b.items = b.items.filter(i => !(i.kind === "track" || i.kind === "via"));
+    const [x0, y0, x1, y1] = A.bounds(b.outline);
+    if (restrictions !== undefined) b.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], keepoutRestrictions: restrictions});
+    const plan = V2.routeBoard(b, defs, {project: p}), before = new Set(b.items.map(i => i.id));
+    V2.applyPlan(b, plan);
+    assert.deepEqual(WafflePCBDraw.keepoutViolations(b, defs, {limit: Infinity}).filter(v => !before.has(v.id)), []);
+    return plan.report;
+  };
+  const bare = run(), vias = run(A.keepoutBits.via);
+  assert.ok(bare.gloss.changed > 0 && bare.directConnections.changed > 0, "the bare board is glossed and shortened");
+  assert.deepEqual([vias.routed, vias.gloss, vias.directConnections], [bare.routed, bare.gloss, bare.directConnections], "a via-only keep-out stops no track change");
+});
 test("vias keep the hole-to-hole clearance (v1 and v2)", () => {
   for (const engine of ["v1", "v2"]) {
     const {d, defs} = H.routingBoard({seed: 2, ics: 6, passives: 50});
