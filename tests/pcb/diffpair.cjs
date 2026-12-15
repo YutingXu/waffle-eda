@@ -216,18 +216,19 @@ test("a pair move that runs out of work stops short of the cursor", () => {
 function withCap(fn) {
   const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now};
   let t = 0;
-  cap.browser = true; cap.now = () => t += R.core.LIVE_CAP_MS;
+  cap.browser = true; cap.now = () => t += R.core.CAPS.move;
   try { return fn(); } finally { Object.assign(cap, saved); }
 }
 
-test("the real-time backstop stops an interactive pair move with status timeout; a headless one ignores it", () => {
+test("the real-time backstop stops an interactive pair move and says so; a headless one ignores it", () => {
   const go = (o, capped) => {
     const board = crossedBusSession().board;
     const s = DP.begin(board, new Map(), {pair:{name:"D", positive:"D_P", negative:"D_N"}, layer:"Top", start:[5.7, -2], gap:GAP, width:W, mode:"push", rules:{clearance:.2}, ...o});
-    try { return capped ? withCap(() => s.move([6, 2.8]).status) : s.move([6, 2.8]).status; } finally { s.cancel(); }
+    const said = r => r.timeout ? "timeout: " + r.statusText.split(":")[0] : r.status;
+    try { return capped ? withCap(() => said(s.move([6, 2.8]))) : said(s.move([6, 2.8])); } finally { s.cancel(); }
   };
   const trips = R.core.cap.trips;
-  assert.equal(go({interactive:true}, true), "timeout");
+  assert.equal(go({interactive:true}, true), "timeout: Stopped at the time limit (200 ms)");
   assert.equal(R.core.cap.trips, trips + 1);
   assert.equal(go({}, true), "pushed");
   assert.equal(go({interactive:true}, false), "pushed");

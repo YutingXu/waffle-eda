@@ -839,9 +839,10 @@ globalThis.WaffleHeadless = (() => {
   }
   // time_limit_ms is an effort budget: milliseconds of routing work on a reference machine (WaffleRouter.core.clock), so a
   // result repeats on any machine. Only at this boundary does real time also stop a call, at ten times the budget; the call
-  // then fails with the router's "timeout" text rather than returning what a spent budget would.
-  function effort(R, a, fallbackMs, fn) {
-    const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * (a.time_limit_ms ?? fallbackMs)});
+  // then fails with the router's time-limit text rather than returning what a spent budget would. times: how many
+  // times the call spends the budget (multi_route: once for each member).
+  function effort(R, a, fallbackMs, fn, times = 1) {
+    const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * times * (a.time_limit_ms ?? fallbackMs)});
     if (r?.timeout) fail(r.statusText + ".");
     return r;
   }

@@ -123,7 +123,7 @@ def tools(T, edit, author, page):
                      to=xy, ends={"type": "array", "items": {"oneOf": [xy, point], "description": "Destination [x, y] in mm, {x, y}, or {component, pad}."}, "minItems": 2, "maxItems": 32}, layer={"type": "string", "maxLength": 64},
                      width={"type": "number", "exclusiveMinimum": 0, "maximum": 10}, gap={"type": "number", "minimum": 0, "maximum": 10},
                      require_all={"type": "boolean", "description": "Refuse unless every member routes (default false: keep the routed ones)."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for each member's walk (default 400)."}, **author), ["starts"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for each member's walk (default 400); the real-time stop counts it once for each member."}, **author), ["starts"], "edit"))
     out.append(("route_bus", "Interactive Bus Routing, headless: route a whole bus (a DDR byte lane, an address/command group) as one ribbon with the "
                 "editor's engine. Members run parallel at the rule pitch (width + clearance; diff pairs at their pair gap), are walked round obstacles "
                 "(or push other nets, conflict push) as a group, change layer through a via array (staggered or inline) after the waypoint index given "

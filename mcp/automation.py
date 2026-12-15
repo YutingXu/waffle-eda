@@ -52,7 +52,7 @@ STRING = {"type": "string", "maxLength": 512}
 DOC = {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."}
 SHA = {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Refuse unless the saved file still has this SHA-256 (file_revision)."}
 EFFORT_MS = ("Effort budget in milliseconds of routing work on a reference machine, so a result is the same on any machine. "
-             "A call still running after ten times this in real time stops with the router's timeout status")
+             "A call still running after ten times this in real time stops with a time-limit error")
 OFFSET = {"type": "integer", "minimum": 0}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 200}
 OUTPUT = {"type": "string", "maxLength": 1024, "description": "Relative subdirectory inside <project>-outputs/ (defaults to <kind>, e.g. fabrication, bom, render). Must be a relative path with no '..' or leading '.'."}

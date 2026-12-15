@@ -32,17 +32,20 @@ globalThis.WaffleRouter = (() => {
   // expansion 1.8 heap pushes and 1.7 pops (counted on the audit's suggestion probe), a pop sifting about 15 levels.
   const GRID_WORK = 3 / 4;
   let work = 0;
-  // Real-time backstop. Work budgets stay the limit everywhere; this cap only ends a move whose work runs far
+  // Real-time backstop. Work budgets stay the limit everywhere; this cap only ends a call whose work runs far
   // slower than the reference rate (a slow or loaded machine), so a pointer move or a tool call cannot hang.
   // realtime() is its one owner. The interactive entry points run under it: router and pair moves and
   // auto-complete of editor sessions (`interactive` option), bus moves of the bus tool, slides, drag re-route
-  // moves, frame slices and drops, and live suggestions. There it caps at LIVE_CAP_MS in a browser page or worker
-  // (a "Mozilla/" user agent) and not at all elsewhere, so tests and the CLI repeat exactly; the MCP boundary
-  // passes its own cap. The autorouter and the one-shot calls never run under it. Once the cap trips, every
-  // clock read is past any budget, so the move stops at its next budget check (the walks, the pusher scans, the
-  // shove queue, shortcuts, the grid A*, the drag slices) and returns marked status "timeout" (see stopped()).
-  // A trip counts in cap.trips and ends the move's performance span "cancelled".
-  const FRAME_MS = 1000 / 60, LIVE_CAP_MS = 12 * FRAME_MS, SPENT_MS = 1e9;
+  // moves, frame slices and drops, and live suggestions. In a browser page or worker (a "Mozilla/" user agent)
+  // it caps at CAPS.move for a preview that follows the pointer and at CAPS.action for a committed action (a drop,
+  // auto-complete, a slide's commit), whose work budgets are larger (a drop's two passes are 350 ms of work);
+  // elsewhere it does not cap, so tests and the CLI repeat exactly. The MCP boundary passes its own cap. The
+  // autorouter and the one-shot calls never run under it. Once the cap trips, every clock read is past any
+  // budget, so the call stops at its next budget check (the walks, the pusher scans, the shove queue, shortcuts,
+  // the grid A*, the drag slices) and its result is marked (see stopped()). A trip counts in cap.trips and ends
+  // the call's performance span "cancelled".
+  const FRAME_MS = 1000 / 60, SPENT_MS = 1e9;
+  const CAPS = Object.freeze({move:12 * FRAME_MS, action:2000});
   const cap = {browser:/^Mozilla\//.test(globalThis.navigator?.userAgent || ""), now, trips:0};
   let capEnd = Infinity, capOut = false, spent = 0;
   const clock = () => {
@@ -52,9 +55,10 @@ globalThis.WaffleRouter = (() => {
     }
     return work / WORK_PER_MS + spent;
   };
-  // Runs fn() under the cap: ms real milliseconds (default LIVE_CAP_MS in a browser, none elsewhere; Infinity
-  // for none). A nested call runs under the outer cap. span: a performance span or null.
-  function realtime(fn, {span = null, ms = cap.browser ? LIVE_CAP_MS : Infinity} = {}) {
+  // Runs fn() under the cap: ms real milliseconds (default CAPS.move, or CAPS.action with action:true, in a
+  // browser; none elsewhere; Infinity for none). A nested call runs under the outer cap and never re-arms it.
+  // span: a performance span or null.
+  function realtime(fn, {span = null, action = false, ms = cap.browser ? (action ? CAPS.action : CAPS.move) : Infinity} = {}) {
     const outer = capEnd === Infinity && ms < Infinity;
     if (outer) capEnd = cap.now() + ms;
     span?.start();
@@ -67,11 +71,17 @@ globalThis.WaffleRouter = (() => {
     }
     return out && outer ? stopped(r, ms) : r;
   }
-  // A move the backstop ended: status "timeout" and timeout:true, never a budget result.
+  // What a stopped call tells the user, in every routing tool's status text.
+  const STOPPED = "stopped at the time limit";
+  // A call the backstop ended. The time-out is a separate fact from the result's legality: its status (a head's
+  // "violation", "blocked" or "ok") stays, so the click guards still refuse an illegal head; timeout:true and the
+  // status text say it stopped, and a failed result's message (auto-complete) or reason (a suggestion) says so
+  // instead of why routing failed.
   function stopped(r, ms) {
     if (!r || typeof r !== "object") return r;
-    r.status = "timeout"; r.timeout = true;
-    r.statusText = "Stopped after " + Math.round(ms) + " ms: this machine is too slow for the work this needs";
+    r.timeout = true;
+    r.statusText = "Stopped at the time limit (" + Math.round(ms) + " ms): this machine is too slow for the work this needs";
+    if (r.ok === false) { r.message = r.statusText; if ("reason" in r) r.reason = r.statusText; }
     return r;
   }
   const newId = () => (globalThis.Waffle?.id ? globalThis.Waffle.id() : "r" + Math.random().toString(36).slice(2));
@@ -2557,7 +2567,7 @@ globalThis.WaffleRouter = (() => {
         length:length + startNeckLength + headLength + neckLength, headLength:startNeckLength + headLength + neckLength, neck:r && (r.neck?.width ?? r.startNeck?.width) || null, mode:st.mode, modeName:MODE_NAMES[st.mode], corner:st.corner, cornerName:CORNER_NAMES[st.corner],
         layer:leg.layer, width:st.width, via:{...st.via}, ms:r ? r.ms : 0,
         halo:{points:haloPts, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[], ...corridor ? {corridor:r && r.status === "violation" && leavesCorridor(corridor, head) ? "outside" : true} : {},
-        ...st.follow ? {follow:true} : {}, ...st.glossEffort === "strong" && (st.follow || st.legs.some(l => l.followed)) ? {glossCapped:true} : {}};
+        ...r?.timeout ? {timeout:true, statusText:r.statusText} : {}, ...st.follow ? {follow:true} : {}, ...st.glossEffort === "strong" && (st.follow || st.legs.some(l => l.followed)) ? {glossCapped:true} : {}};
       if (st.halos && st.cursor) out.boundaries = boundaries(c, out.end, Math.max(1.5, 8 * c.hw));
       return out;
     }
@@ -2752,7 +2762,7 @@ globalThis.WaffleRouter = (() => {
       },
       // Ctrl+Click auto-complete: routes from the current end to `target` (walkaround
       // with a generous budget, then grid search) and anchors it. Single layer.
-      complete(target, opt = {}) { return realtime(() => api.completeTo(target, opt), {ms:st.interactive ? undefined : Infinity}); },
+      complete(target, opt = {}) { return realtime(() => api.completeTo(target, opt), {action:true, ms:st.interactive ? undefined : Infinity}); },
       completeTo(target, opt) {
         const anchored = st.last && st.last.path.length > 1 && st.mode !== "ignore" ? api.click().anchored : false;
         const leg = st.legs[st.legs.length - 1], from = legEnd(), saveMode = st.mode, saveMs = st.moveMs;
@@ -4488,7 +4498,7 @@ globalThis.WaffleRouter = (() => {
       // Pointer moves and the commit run under the real-time backstop (realtime()): capped in a browser.
       move:x => realtime(() => move(x)),
       preview:() => last ? last.out : move(0),
-      commit(x) { return realtime(() => api.commitAt(x)); },
+      commit(x) { return realtime(() => api.commitAt(x), {action:true}); },
       commitAt(x) {
         const out = x !== undefined ? move(x) : last ? last.out : move(0), r = last.r;
         const tracks = glossEffort !== "off" ? glossed(r) : r.g.tracks;
@@ -4651,7 +4661,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {clock, work:() => work, realtime, cap, capped:() => capOut, LIVE_CAP_MS, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,

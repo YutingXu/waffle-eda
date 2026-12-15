@@ -234,7 +234,7 @@ globalThis.WaffleAuthorV2 = (() => {
       }
       return ep.at;
     }) : a.ends;
-    const r = ctx.effort(null, a, 400, () => M.plan(doc, defs, {starts, to: a.to, ends, layer: a.layer, width: a.width, gap: a.gap, budgetMs: a.time_limit_ms, project: p}));
+    const r = ctx.effort(null, a, 400, () => M.plan(doc, defs, {starts, to: a.to, ends, layer: a.layer, width: a.width, gap: a.gap, budgetMs: a.time_limit_ms, project: p}), Math.max(1, starts.length));
     if (!r.routed) fail("No member of the bus could be routed (" + (r.members[0]?.status || "blocked") + ").");
     if (!r.ok && a.require_all) fail("Only " + r.routed + " of " + r.members.length + " members could be routed; nothing was changed (require_all).");
     const counts = ctx.applyPlan(doc, r.plan);
