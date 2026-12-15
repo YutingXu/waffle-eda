@@ -2907,7 +2907,7 @@ globalThis.WaffleRouter = (() => {
     const edge = rules.edgeClearance(net), max = rules.maxClearance?.() ?? Math.max(0,...W.netNames.map(n=>rules.clearance(net,n,layerName(lo))));
     const m = candidates(W, q[0], q[1], q[0], q[1], r + Math.max(edge,max), lo, hi, "via"), qb = W.qb;
     const via = {kind:"via", ck:"via", net, layer:"Multi", span:[lo,hi], diameter:2*r, at:q, box:[q[0]-r,q[1]-r,q[0]+r,q[1]+r]};
-    const list = Array.from(qb.subarray(0, m));
+    const list = qb.slice(0, m);
     for (const f of list) {
       if (W.own[f] === selfOwner) continue;
       const n = W.net[f]; if (n >= 0 && n === netId) continue;
@@ -3181,7 +3181,7 @@ globalThis.WaffleRouter = (() => {
     const branched = o => {
       const rec = W.owners[o], p = rec.item.points, li = layerIndex(rec.item.layer), hw = (rec.item.width || 0) / 2;
       for (let k = 1; k < p.length; k++) {
-        const m = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], hw + 1e-4, li, li), list = Array.from(W.qb.subarray(0, m));
+        const m = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], hw + 1e-4, li, li), list = W.qb.slice(0, m);
         for (const f of list) {
           const o2 = W.own[f];
           if (o2 < 0 || o2 === o || W.net[f] !== netId) continue;
@@ -3240,7 +3240,7 @@ globalThis.WaffleRouter = (() => {
         for (let f = rec.first; f < rec.first + rec.count; f++) {
           if (W.dead[f]) continue;
           const cx = (W.x0[f] + W.x1[f]) / 2, cy = (W.y0[f] + W.y1[f]) / 2, rad = Math.hypot(W.x1[f] - W.x0[f], W.y1[f] - W.y0[f]) / 2;
-          const m = candidates(W, cx, cy, cx, cy, rad + 1e-4, W.lo[f], W.hi[f]), list = Array.from(W.qb.subarray(0, m));
+          const m = candidates(W, cx, cy, cx, cy, rad + 1e-4, W.lo[f], W.hi[f]), list = W.qb.slice(0, m);
           for (const g of list) {
             const o2 = W.own[g];
             if (o2 < 0 || met.has(o2) || drop.has(o2) || W.net[g] !== netId || !touch(f, g)) continue;
@@ -3270,7 +3270,7 @@ globalThis.WaffleRouter = (() => {
       const li = layerIndex(t.layer);
       for (let i = 1; i < t.points.length; i++) {
         const a = t.points[i - 1], b = t.points[i], m = candidates(W, a[0], a[1], b[0], b[1], 1e-4, li, li), qb = W.qb;
-        const list = Array.from(qb.subarray(0, m));
+        const list = qb.slice(0, m);
         for (const f of list) {
           const o = W.own[f]; if (o < 0 || seen.has(o) || W.net[f] !== netId) continue; seen.add(o);
           if (!usable(o)) continue;
@@ -3289,7 +3289,7 @@ globalThis.WaffleRouter = (() => {
   // Same-net owners (other than `self`) whose copper comes within r of p on layers lo..hi. The contact
   // query of loops() and drag-reroute.js (chainFrom) and the joints of slideSession().
   function touching(W, p, r, lo, hi, net, self = -1) {
-    const m = candidates(W, p[0], p[1], p[0], p[1], r + 1e-3, lo, hi), list = Array.from(W.qb.subarray(0, m)), found = [];
+    const m = candidates(W, p[0], p[1], p[0], p[1], r + 1e-3, lo, hi), list = W.qb.slice(0, m), found = [];
     for (const f of list) { const o = W.own[f]; if (o >= 0 && o !== self && W.net[f] === net && !found.includes(o) && fdist(W, f, p[0], p[1], p[0], p[1]) <= r + 1e-4) found.push(o); }
     return found;
   }
@@ -3773,7 +3773,7 @@ globalThis.WaffleRouter = (() => {
     const at = [];
     if (net < 0) return {pts, pinned:[]};
     for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], 1e-3, li, li), list = Array.from(W.qb.subarray(0, m));
+      const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], 1e-3, li, li), list = W.qb.slice(0, m);
       for (const f of list) {
         const o = W.own[f]; if (o < 0 || o === self || W.net[f] !== net) continue;
         const g = W.scene.geometry(o); if (!g) continue;
@@ -3866,7 +3866,7 @@ globalThis.WaffleRouter = (() => {
     let worst = Infinity, at = null;
     for (let i = 1; i < line.points.length; i++) {
       const a = line.points[i - 1], b = line.points[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, c.li, c.li, line.target);
-      const list = Array.from(W.qb.subarray(0, m));
+      const list = W.qb.slice(0, m);
       querySegment(c,a[0],a[1],b[0],b[1]);
       for (const f of list) {
         const req = required(c, f); if (req < 0 || W.own[f] < 0 || (line.selfOwner >= 0 && W.own[f] === line.selfOwner)) continue;
@@ -3905,7 +3905,7 @@ globalThis.WaffleRouter = (() => {
       if ((rec.kind !== "pad" && rec.kind !== "via") || rec.net < 0) continue;
       for (let f = rec.first; f < rec.first + rec.count; f++) {
         const cx = (W.x0[f] + W.x1[f]) / 2, cy = (W.y0[f] + W.y1[f]) / 2, rad = Math.hypot(W.x1[f] - W.x0[f], W.y1[f] - W.y0[f]) / 2 + 0.01;
-        const m = candidates(W, cx, cy, cx, cy, rad, W.lo[f], W.hi[f]), list = Array.from(W.qb.subarray(0, m));
+        const m = candidates(W, cx, cy, cx, cy, rad, W.lo[f], W.hi[f]), list = W.qb.slice(0, m);
         for (const g of list) {
           const to = W.own[g]; if (to < 0 || movingSet.has(to)) continue;
           const tr = W.owners[to]; if (!tr || tr.kind !== "track" || tr.net !== rec.net || W.net[f] !== rec.net) continue;
@@ -4195,7 +4195,7 @@ globalThis.WaffleRouter = (() => {
     const tees = [];
     {
       // Copper at an end of the segment is that end's joint, pad or branch.
-      const m = candidates(W, A[0], A[1], B[0], B[1], 1e-3, li, li), list = Array.from(W.qb.subarray(0, m)), seen = new Set([...touching(W, A, 0, li, li, net, own), ...touching(W, B, 0, li, li, net, own)]);
+      const m = candidates(W, A[0], A[1], B[0], B[1], 1e-3, li, li), list = W.qb.slice(0, m), seen = new Set([...touching(W, A, 0, li, li, net, own), ...touching(W, B, 0, li, li, net, own)]);
       for (const f of list) {
         const ow = W.own[f];
         if (ow < 0 || ow === own || W.net[f] !== net || seen.has(ow) || fdist(W, f, A[0], A[1], B[0], B[1]) > 1e-4) continue;
@@ -4218,7 +4218,7 @@ globalThis.WaffleRouter = (() => {
       for (const [ow, pts] of tracks) {
         const hw = (items.get(ow).item.width || 0) / 2;
         for (let i = 1; i < pts.length; i++) {
-          const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], hw + 1e-3, li, li), list = Array.from(W.qb.subarray(0, m));
+          const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], hw + 1e-3, li, li), list = W.qb.slice(0, m);
           for (const f of list) {
             const o2 = W.own[f];
             if (o2 < 0 || items.has(o2) || W.net[f] !== net || found.has(o2) || only && !only.has(o2) || W.owners[o2].item?.teardrop) continue;
@@ -4320,7 +4320,7 @@ globalThis.WaffleRouter = (() => {
       if (c) return c;
       c = makeContext(W, rules, {layer:it.layer, hw:width / 2, net, netName, base, dirs:{"45":8, "90":4, any:16}[base]});
       for (const t of items.values()) for (let i = 1; i < t.pts.length; i++) {
-        const a = t.pts[i - 1], b = t.pts[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, li, li), list = Array.from(W.qb.subarray(0, m));
+        const a = t.pts[i - 1], b = t.pts[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, li, li), list = W.qb.slice(0, m);
         for (const f of list) { const req = required(c, f); if (req >= 0 && fdist(W, f, a[0], a[1], b[0], b[1]) < req - TOL) c.exempt.add(f); }
       }
       ctxs.set(width, c);
@@ -4329,7 +4329,7 @@ globalThis.WaffleRouter = (() => {
     const hard = f => { const q = W.net[f], ow = W.own[f]; return q === OUTLINE || q === KEEPOUT || ow >= 0 && (!!W.owners[ow].item?.locked || lockedIds.has(W.owners[ow].id)); };
     function hardHit(c, pts) {
       for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, li, li), list = Array.from(W.qb.subarray(0, m));
+        const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, li, li), list = W.qb.slice(0, m);
         for (const f of list) { if (!hard(f) || c.exempt.has(f)) continue; const req = required(c, f); if (req >= 0 && fdist(W, f, a[0], a[1], b[0], b[1]) < req - TOL) return {seg:i - 1, f}; }
       }
       return null;
