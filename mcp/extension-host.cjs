@@ -19,14 +19,19 @@ const {__enc, __dec} = new Function(CODEC + ";return {__enc,__dec};")();
 
 const activeWorkers = new Set();
 
+// The worker uses the permission flag this host was started with; board_runner._node_permission_flag
+// chose the spelling this Node accepts.
+function permissionFlag(execArgv) {
+  const flag = execArgv.find(arg => arg === "--permission" || arg === "--experimental-permission");
+  if (!flag) throw Error("The extension host was started without Node's permission model.");
+  return flag;
+}
+
 function createWorkerProcess(source, config) {
-  const major = Number(String(process.versions.node || "0").split(".")[0]) || 0;
-  if (major < 20) {
-    throw Error("Node >= 20 with --permission is required for sandboxed extension workers.");
-  }
-  const permFlag = major >= 22 ? "--permission" : "--experimental-permission";
-  const child = spawn(process.execPath, [permFlag, "--allow-fs-read=" + WORKER_PATH, WORKER_PATH], {
+  const child = spawn(process.execPath, [permissionFlag(process.execArgv), "--allow-fs-read=" + WORKER_PATH, WORKER_PATH], {
     stdio: ["pipe", "pipe", "ignore"],
+    // On Windows libuv adds SYSTEMROOT and the other variables a process needs to start from this host's
+    // environment, which board_runner.sandbox_env already reduced to exactly those.
     env: {},
   });
   activeWorkers.add(child);
@@ -634,12 +639,16 @@ async function run() {
   }
 }
 
-run().then(
-  reply => {
-    const head = JSON.stringify({ok: reply.ok, ...(reply.ok ? {result: reply.result} : {code: reply.code || "tool_failed", error: reply.error})});
-    writeExact([head, "\n", reply.projectJson || ""]);
-  },
-  err => {
-    writeExact([JSON.stringify({ok: false, code: err?.code || "tool_failed", error: err?.message || String(err)}), "\n"]);
-  }
-);
+if (require.main === module) {
+  run().then(
+    reply => {
+      const head = JSON.stringify({ok: reply.ok, ...(reply.ok ? {result: reply.result} : {code: reply.code || "tool_failed", error: reply.error})});
+      writeExact([head, "\n", reply.projectJson || ""]);
+    },
+    err => {
+      writeExact([JSON.stringify({ok: false, code: err?.code || "tool_failed", error: err?.message || String(err)}), "\n"]);
+    }
+  );
+} else {
+  module.exports = {permissionFlag};
+}

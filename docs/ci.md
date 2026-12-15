@@ -192,7 +192,8 @@ throwaway container built from `scripts/ci/linux.Dockerfile`:
 - `browser` image: Debian trixie (pinned by digest) with Chromium, Python 3 and Git. The `browser` step runs reachability, click-through, performance probes, `integration-browser` and `browser-format-2-git`. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
 
 **Windows** (`[self-hosted, Windows, X64, atrium]`). When `WINDOWS_RUNNER` is `true`, CI sets up .NET 8,
-runs the core tests, builds the portable package with `-t:WafflePackage`, and uploads the ZIP.
+runs the core tests, builds the portable package with `-t:WafflePackage`, uploads the ZIP, and starts the
+MCP server's extension host from the source tree with the runner's Node 24.
 
 For an interactive GPU timing run, open **Actions › CI › Run workflow** and select **Measure PCB pan and
 zoom on the unlocked Windows test desktop**. This runs the packaged WebView2 app on the public
