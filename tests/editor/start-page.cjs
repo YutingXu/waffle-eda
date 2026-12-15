@@ -100,4 +100,4 @@ const run=async()=>{
   assert.deepEqual(await WaffleStartPage.recent(),[]);
   console.log("SHIM-OK start-page");
 };
-run().catch(e=>{console.log("SHIM-FAIL "+e.message+"\n"+e.stack);});
+require("../support/async-suite.cjs")(run);

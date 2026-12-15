@@ -268,4 +268,21 @@ let saved;
   assert.ok(sp.w >= sp.slotLength && sp.angle === 90 && sp.slotAngle === 0, "rotated rect with slotAngle rotates copper with slot");
 }
 
+// ---- an unchanged round board or cutout (an EDMDCircleCenter) proposes nothing, r 1 to 500 mm --------
+{
+  const BS = WaffleBoardShape, square = s => [BS.line([0, 0], [s, 0]), BS.line([s, 0], [s, s]), BS.line([s, s], [0, s]), BS.line([0, s], [0, 0])];
+  for (const r of [1, 2, 5, 10, 17, 20, 33, 40, 60, 100, 500]) for (const round of ["cutout", "outline"]) {
+    const p = mcadBoard(), d = p.documents[0];
+    d.items = d.items.filter(i => !["part", "graphic", "pad"].includes(i.kind));
+    const circle = [BS.arc([600, 600], round === "cutout" ? r : r + 30, 0, 360, true)];
+    BS.apply(d, round === "cutout" ? {contour: square(1200), cutouts: [circle]} : {contour: circle, cutouts: []}, "test");
+    const text = I.baseline(p, d, {date: DATE}).text;
+    assert.match(text, /EDMDCircleCenter/, "a full circle is written as a circle");
+    const des = I.read(text), ring = round === "cutout" ? des.board.cutouts[0] : des.board.outline;
+    const gaps = ring.map((q, i) => Math.hypot(ring[(i + 1) % ring.length][0] - q[0], ring[(i + 1) % ring.length][1] - q[1]));
+    near(Math.max(...gaps), Math.min(...gaps), 1e-6, "round " + round + " r " + r + ": evenly spaced, no vertex lost");
+    assert.deepEqual(MC.compare(p, d, des).map(x => x.label), [], "round " + round + " r " + r + " round trip");
+  }
+}
+
 console.log("SHIM-OK");
