@@ -84,4 +84,21 @@ test("hostile parameters are refused, not trusted", () => {
   assert.deepEqual([...E.gridPairs(two, 1, .2, null, new Uint32Array([7, 7]))], [], "one owner");
 });
 
+// The loader forwards the kernel's pairSides flag: rules.js pairs() passes two sides and owners only to an
+// engine that takes them, so a kernel without the flag (an engine built before it) must read false.
+if (typeof process === "object" && process.versions?.node) {
+  const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
+  const loader = fs.readFileSync(path.join(__dirname, "../../engine/loader.js"), "utf8");
+  const facade = flag => {
+    const context = vm.createContext({});
+    const kernel = () => ({available: true, ...(flag === undefined ? null : {pairSides: flag})});
+    return vm.runInContext(loader, context)(kernel);
+  };
+  assert.equal(facade(true).pairSides, true, "a kernel that takes two sides and owners");
+  assert.equal(facade(undefined).pairSides, false, "a kernel built before pairSides");
+  assert.equal(facade("yes").pairSides, false, "only true counts");
+  assert.equal(E.pairSides, true, "this build's kernel takes them");
+  passed++; console.log("ok - the loader forwards pairSides");
+}
+
 console.log(passed + " engine broad-phase tests passed");

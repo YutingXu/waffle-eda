@@ -92,11 +92,15 @@ globalThis.WaffleAltiumExport = (() => {
     // this spelling. An import may have changed their case; any other name is written as it is.
     const linkName = k => String(k).replace(/^componentlink(\d+)(url|description)$/i, (_, n, f) => "ComponentLink" + n + (f.length === 3 ? "URL" : "Description"))
       .replace(/^helpurl$/i, "HelpURL");
+    // The sheet's snap, visible and electrical grids (Altium Document Options). Altium writes a metric
+    // grid with _FRAC (1 mm: 3, 93701); an unset electrical grid keeps Altium's default range, 4 (1.016 mm).
+    // Altium writes a grid flag only when it is on (none of 159,018 corpus records has one =F).
+    const snapGrid = doc.grid > 0 ? doc.grid : 2.54, paper = doc.schDrawing || doc.schRestored?.sheet, flag = (key, on) => on ? [[key, "T"]] : [];
     // Header, then the sheet record (index 0). Child records name their owner by OWNERINDEX,
     // the owner's position among the records after the header.
-    push([["RECORD", 31], ["FONTIDCOUNT", 1], ["SIZE1", 10], ["FONTNAME1", "Times New Roman"], ["USEMBCS", "T"], ["ISBOC", "T"], ["HOTSPOTGRIDON", "T"], ["HOTSPOTGRIDSIZE", 4],
-      ["SHEETSTYLE", sheet ? sheet[2] : 0], ["SYSTEMFONT", 1], ["BORDERON", "T"], ["SHEETNUMBERSPACESIZE", 4], ["AREACOLOR", 16317695], ["SNAPGRIDON", "T"], ["SNAPGRIDSIZE", 10],
-      ["VISIBLEGRIDON", "T"], ["VISIBLEGRIDSIZE", 10], ...(sheet ? [] : [["USECUSTOMSHEET", "T"], ...dxp("CUSTOMX", layout?.width ?? Math.ceil((width + 50.8)/DXP)*DXP), ...dxp("CUSTOMY", layout?.height ?? Math.ceil(sheetH/DXP)*DXP), ["CUSTOMXZONES", 6], ["CUSTOMYZONES", 4], ["CUSTOMMARGINWIDTH", 20]]),
+    push([["RECORD", 31], ["FONTIDCOUNT", 1], ["SIZE1", 10], ["FONTNAME1", "Times New Roman"], ["USEMBCS", "T"], ["ISBOC", "T"], ...flag("HOTSPOTGRIDON", doc.electricalGridOn !== false), ...dxp("HOTSPOTGRIDSIZE", doc.electricalGrid > 0 ? doc.electricalGrid : 4 * DXP),
+      ["SHEETSTYLE", sheet ? sheet[2] : 0], ["SYSTEMFONT", 1], ["BORDERON", "T"], ["SHEETNUMBERSPACESIZE", 4], ["AREACOLOR", 16317695], ...flag("SNAPGRIDON", Atr.snapStep(doc) > 0), ...dxp("SNAPGRIDSIZE", snapGrid),
+      ...flag("VISIBLEGRIDON", paper?.showGrid !== false), ...dxp("VISIBLEGRIDSIZE", WaffleSchAppearance.visibleGrid(doc)), ...(sheet ? [] : [["USECUSTOMSHEET", "T"], ...dxp("CUSTOMX", layout?.width ?? Math.ceil((width + 50.8)/DXP)*DXP), ...dxp("CUSTOMY", layout?.height ?? Math.ceil(sheetH/DXP)*DXP), ["CUSTOMXZONES", 6], ["CUSTOMYZONES", 4], ["CUSTOMMARGINWIDTH", 20]]),
       ["DISPLAY_UNIT", 4]]);
     const owned = (owner, part, fields, mode = 0) => push(owner < 0 ? [...fields.slice(0, 1), ["OWNERPARTID", -1], ...fields.slice(1)] : [...fields.slice(0, 1), ["OWNERINDEX", owner], ["ISNOTACCESIBLE", "T"], ["OWNERPARTID", part], ...(mode ? [["OWNERPARTDISPLAYMODE", mode]] : []), ...fields.slice(1)]);
     // Exact curves (model.js pathArc, sch-curves.js) as Altium arcs, ellipses, elliptical arcs and

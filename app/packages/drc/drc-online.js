@@ -751,7 +751,7 @@ globalThis.WaffleDRCOnline = (() => {
         const polygons = new Set(), owners = new Set(), items = [];
         for (const i of doc.items) {
           if (i.kind === "polygon") { polygons.add(i.id); items.push(i); }
-          else if (D.isKeepout(i) || i.kind === "part" && defs.get(i.def)?.footprint?.shapes?.some(s => D.isKeepout(s))) { owners.add(i.id); items.push(i); }
+          else if (D.isKeepout(i) || i.kind === "part" && globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint?.shapes?.some(s => D.isKeepout(s))) { owners.add(i.id); items.push(i); }
         }
         const mine = v => v.type === "clearance" && v.what === "Keep-out" && polygons.has(v.id) && owners.has(v.otherId), kept = violations.filter(v => !mine(v));
         return polygons.size && owners.size ? kept.concat(runDrc({...doc, items}, defs, rules, state.compiled, hint?.project, ["clearance"], {scopeDoc: doc}).violations.filter(mine)) : kept;

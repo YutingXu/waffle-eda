@@ -301,10 +301,13 @@ globalThis.WafflePalette = (() => {
     return Math.min(110, base + ctxBonus);
   }
   let commandCache = null;
-  globalThis.WaffleKeymap?.onChange?.(() => {
+  // The command list reads the keymap and the menu wording: a change to either rebuilds it, and the open
+  // palette's results with it.
+  function invalidateCommands() {
     commandCache = null; legacyDirty = true;
     if (session && IX) queueMicrotask(() => {if (session && query) {refreshSources(); update(false);}});
-  });
+  }
+  globalThis.WaffleKeymap?.onChange?.(invalidateCommands);
   function kind() {return host?.doc()?.kind || globalThis.document?.body?.dataset.kind || "schematic";}
   // Menu path of each data-action in the menu bar: "Tools › Design Rule Check…".
   function menuActions() {
@@ -1137,8 +1140,8 @@ globalThis.WafflePalette = (() => {
     // Existing slots retain both order and identity on async source/shortcut updates.
     // Refresh their labels and callbacks in place; additions follow the existing rows of their section.
     const fresh = new Map(next.map(e => [e.key,e])), groups = results.groups, selected = results[active]?.key;
-    // A library family can stop matching or an extension contribution can retire.
-    // Remove their rows while keeping the other results in place.
+    // A library family can stop matching, an extension contribution can retire, and a command can be
+    // unregistered (a Butter feature turned off). Remove their rows while keeping the other results in place.
     for (let g = groups.length - 1; g >= 0; g--) {
       const group = groups[g];
       let removed = 0;
@@ -1147,7 +1150,7 @@ globalThis.WafflePalette = (() => {
         const retiredStream = e.stream && !IX.has(e.key);
         const retiredFamily = e.kind === "library" && e.family && !fresh.has(e.key) && IX.get(e.key)?.family !== e.family;
         const retiredDesign = !e.provider && !e.stream && !fresh.has(e.key) && !IX.has(e.key) &&
-          ["component","net","netclass","port","pin","document","notebook"].includes(e.kind);
+          ["command","component","net","netclass","port","pin","document","notebook"].includes(e.kind);
         if (!retiredStream && !retiredFamily && !retiredDesign) continue;
         results.splice(i,1); removed++;
       }
@@ -1722,7 +1725,7 @@ globalThis.WafflePalette = (() => {
   }
   C?.ready(attach);
   if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
-  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
+  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,invalidateCommands,toolGroup,
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach, registerAdaptive,
     searchAll(q,mode="") {

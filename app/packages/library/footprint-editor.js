@@ -1101,7 +1101,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const t = Math.min(w, h) * .25;
       local = [[-x + t, -y], [x - t, -y], [x, -y + t], [x, y - t], [x - t, y], [-x + t, y], [-x, y - t], [-x, -y + t]];
     } else if (shape === "roundrect") {
-      const r = Math.min(w, h) * (A.padCornerRatio ? A.padCornerRatio(eff) : (eff.roundrectRadiusRatio ?? .25));
+      const r = Math.min(w, h) * A.padCornerRatio(eff);
       local = r <= 1e-4 ? [[-x, -y], [x, -y], [x, y], [-x, y]] : [
         [x - r, -y + r, -Math.PI / 2], [x - r, y - r, 0], [-x + r, y - r, Math.PI / 2], [-x + r, -y + r, Math.PI]
       ].flatMap(([cx, cy, a0]) => sampleArc(cx, cy, r, a0, Math.PI / 2, 3));
@@ -2077,7 +2077,7 @@ globalThis.WaffleFootprintEditor = (() => {
       }), {values: [["", "—"], ...PAD_SHAPE_OPTIONS]});
       if (pads.every(p => p.shape === "roundrect")) {
         const curRatio = same("roundrectRadiusRatio");
-        field(parent, "Corner radius %", curRatio != null ? r6(curRatio * 200) : r6((A.padCornerRatio ? A.padCornerRatio(pads[0]) : .25) * 200),
+        field(parent, "Corner radius %", curRatio != null ? r6(curRatio * 200) : r6(A.padCornerRatio(pads[0]) * 200),
           v => apply(p => { const r = r6(clamp(v / 200, 0, .5)); p.roundrectRadiusRatio = r; if (p.padStack?.Top) p.padStack.Top.roundrectRadiusRatio = r; }),
           {number: true, min: 0, unit: "%", title: "Corner radius as a percentage of half the shorter side (0–100%)."});
       }
@@ -2172,7 +2172,7 @@ globalThis.WaffleFootprintEditor = (() => {
             field(off, "Off X", ox, v => apply(p => setPadStackLayer(p, lk, {offsetX: v})), {number: true});
             field(off, "Off Y", oy, v => apply(p => setPadStackLayer(p, lk, {offsetY: v})), {number: true});
             if (normalizeShapeName(st.shape) === "roundrect") {
-              field(grp, "Corner %", r6((st.roundrectRadiusRatio ?? (A.padCornerRatio ? A.padCornerRatio(p0) : .25)) * 200),
+              field(grp, "Corner %", r6((st.roundrectRadiusRatio ?? A.padCornerRatio(p0)) * 200),
                 v => apply(p => setPadStackLayer(p, lk, {roundrectRadiusRatio: clamp(v / 200, 0, .5)})), {number: true, min: 0, unit: "%"});
             }
           }
