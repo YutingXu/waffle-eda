@@ -228,6 +228,7 @@ module.exports = async function homeProjects(browser) {
     for (const selector of [".appbar .brand", ".quick-access .command-link", "#status", "#inspector", "#tools", ".editor-tabbar"]) {
       assert.deepEqual(await rightClick(selector), [true], selector + ": no browser menu");
       await page.keyboard.press("Escape");
+      await page.locator(".nav-menu-portal").waitFor({state: "detached"});
     }
     for (const [selector, where, want] of [
       [".project-tree > summary", null, ["Validate Project", "Add New to Project", "Add Existing to Project…", "Save Project", "Save Project As…", "Close Project", "Open Project…", "Project Options…"]],
@@ -266,6 +267,20 @@ module.exports = async function homeProjects(browser) {
       await shown("Validate Project");
       return [opened, H.project() === original, menus];
     }), [true, true, [true, true]], "ordinary project replacement stays undoable, and the project's menus open before the panel follows it");
+    // A redo while the project's menu is open replaces the project object again: the chosen command still acts.
+    assert.deepEqual(await page.evaluate(async () => {
+      const H = WaffleNavHost, act = H.act, acted = [], modules = WaffleLazy.forAction("erc", H.doc().kind);
+      if (modules) await WaffleLazy.need(modules);
+      const summary = document.querySelector(".project-tree > summary"), box = summary.getBoundingClientRect();
+      summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+      await WaffleLazy.need("WaffleContextMenu");
+      const item = [...document.querySelectorAll(".nav-menu-portal .nav-menu-item")].find(row => row.textContent.startsWith("Project Options…"));
+      H.historyGo(1);
+      H.act = action => { acted.push(action); };
+      try { item.click(); } finally { H.act = act; }
+      H.historyGo(-1);
+      return acted;
+    }), ["erc"], "a project menu command chosen after its project object was replaced still acts");
 
     const before = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.id));
     const addExisting = async () => {
