@@ -1,7 +1,7 @@
 "use strict";
 // One live hierarchy per editor generation; restores worker results to live document references.
 globalThis.WaffleLiveSchematic = (() => {
-  const G = globalThis, states = new WeakMap();
+  const G = globalThis, states = new WeakMap(), bound = new WeakSet(); // bound: the hosts listened to
   const cancelled = () => Object.assign(Error("The schematic request was superseded."), {name: "AbortError"});
   const epoch = () => G.WaffleUndoStore?.reconciledVersion?.();
   const visible = () => G.WafflePower?.visible?.() !== false;
@@ -12,7 +12,9 @@ globalThis.WaffleLiveSchematic = (() => {
     let state = states.get(host);
     if (state && current(host, state)) return state;
     state?.controller.abort();
-    if (!state) {
+    // Once per host: a switch drops the state (invalidate), and the next one reuses these listeners.
+    if (!bound.has(host)) {
+      bound.add(host);
       const invalidate = () => { const cur = states.get(host); if (cur && !matches(host, cur)) { cur.controller.abort(); states.delete(host); } };
       for (const name of ["change", "replace", "folder-owner", "document"]) host.on?.(name, invalidate);
     }
