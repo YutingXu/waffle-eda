@@ -141,7 +141,7 @@ globalThis.WaffleIDF = (() => {
     for (const [label, recs] of by) {
       if (recs.length === 2 && Math.abs(Math.abs(recs[1].ang) - 360) < 1e-6) {
         const c = recs[0].p, end = recs[1].p, r = Math.hypot(end[0] - c[0], end[1] - c[1]);
-        const pts = r ? [[c[0] + r, c[1]], ...project(c, r, 0, 360, 64, 64)] : [c];
+        const pts = r ? [[c[0] + r, c[1]], ...project(c, r, 0, 360, 16, 1024)] : [c];
         out.push({label, pts, circle: {c, d: 2 * r}}); continue;
       }
       let slot = null;
