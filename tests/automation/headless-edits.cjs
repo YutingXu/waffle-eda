@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "wire-edit"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -82,6 +82,19 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(H.run(project, "hdi_setup", {...args, rules: false}).build_up, "2+2+2");
   assert.equal(H.run(project, "hdi_setup", {...args, build_up: "none"}).build_up, null);
   assert.equal(pcb.hdi, undefined);
+}
+
+// A junction read back from a sheet carries its automatic mark, and add_items takes it as read; the model
+// still refuses any mark other than true.
+{
+  const project = A.project("Junction round trip"), sch = project.documents.find(doc => doc.kind === "schematic");
+  sch.items.push({id: "bar", kind: "wire", points: [[0, 0], [10.16, 0]]}, {id: "stem", kind: "wire", points: [[5.08, 0], [5.08, 5.08]]});
+  WaffleWireEdit.finish(sch, new Map(), sch.items.slice(), {});
+  const read = JSON.parse(JSON.stringify(sch.items.find(i => i.kind === "junction")));
+  assert.equal(read.auto, true);
+  const [id] = H.run(project, "add_items", {document_id: sch.id, items: [{...read, id: undefined, x: 2.54}]}).added;
+  assert.deepEqual(sch.items.find(i => i.id === id), {...read, id, x: 2.54});
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{...read, id: undefined, auto: "yes"}]}));
 }
 
 async function sheetSyncRegression() {

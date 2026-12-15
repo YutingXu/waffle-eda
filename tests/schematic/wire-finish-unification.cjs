@@ -360,11 +360,12 @@ function rAt(p, x, y, angle = 0) {
   SA.deleteItems(p, {document: sch.id, ids: [stem.id]});
   assert.ok(!sch.items.includes(copy), "deleting the pasted T wire prunes the pasted junction");
   assert.ok(sch.items.includes(dot), "the original T keeps its junction");
-  // A junction placed by hand on an automatic one makes it manual, in one step and without a second dot.
-  const made = WE.place(sch, "junction", [5.08, 0], .2).apply();
-  assert.deepEqual([made.length, made[0] === dot, dot.auto, sch.items.filter(i => i.kind === "junction" && A.same([i.x, i.y], [5.08, 0])).length], [1, true, undefined, 1]);
+  // A junction placed by hand on an automatic one replaces it with a manual one under a new id, in one
+  // step and without a second dot.
+  const [made, gone] = WE.place(sch, "junction", [5.08, 0], .2).apply();
+  assert.deepEqual([gone === dot, sch.items.includes(dot), made.id !== dot.id, made.auto, sch.items.filter(i => i.kind === "junction" && A.same([i.x, i.y], [5.08, 0])).length], [true, false, true, undefined, 1]);
   SA.deleteItems(p, {document: sch.id, ids: [v.id]});
-  assert.ok(sch.items.includes(dot), "the junction made manual stays when its T wire goes");
+  assert.ok(sch.items.includes(made), "the manual junction stays when its T wire goes");
 }
 {
   // A junction the user's edit moved or pasted where the rule places none (a bare crossing) is their choice:
@@ -385,23 +386,59 @@ function rAt(p, x, y, angle = 0) {
     return WE.finish(s.sch, s.defs, t.affected, {allowSplit: objects.length === 1, beforePolys: before});
   };
   const stretch = (s, w, points) => { const before = WE.wireSnapshot(s.sch, s.defs, [w]); w.points = points; WE.finish(s.sch, s.defs, [w], {beforePolys: before}); };
+  const dotsAt = (s, p) => s.sch.items.filter(i => i.kind === "junction" && A.same([i.x, i.y], p));
   {
     const s = sheet();
     assert.equal(s.joined(), false, "the crossing is bare");
-    assert.ok(move(s, [s.dot], 8 * g, 0).includes(s.dot), "finish reports the junction it marked");
-    assert.deepEqual([s.dot.x, s.dot.y, s.dot.auto, s.joined()], [10 * g, 0, undefined, true], "a dot moved onto a bare crossing is manual and joins it");
+    const out = move(s, [s.dot], 8 * g, 0), [made] = dotsAt(s, [10 * g, 0]);
+    assert.ok(out.includes(made) && out.includes(s.dot), "finish reports the junction it made and the one it replaced");
+    assert.deepEqual([s.sch.items.includes(s.dot), made.id !== s.dot.id, made.auto, s.joined()], [false, true, undefined, true],
+      "an automatic dot moved onto a bare crossing becomes a manual one under a new id and joins it");
     stretch(s, s.V, [[10 * g, -2 * g], [10 * g, 3 * g]]);
-    assert.ok(s.sch.items.includes(s.dot) && s.joined(), "stretching a crossing wire keeps the moved dot and the net");
+    assert.ok(s.sch.items.includes(made) && s.joined(), "stretching a crossing wire keeps the moved dot and the net");
   }
   {
     const s = sheet(), clip = ES.capture(s.sch, s.defs, new Set([s.dot.id]), false, null, s.p);
     const ids = ES.prepare(s.p, s.sch, clip, s.defs).commit([10 * g, 0]);
     WafflePastePlan.finish(s.sch, {defs: () => s.defs}, ids);
-    const copy = s.sch.items.find(i => i.id === ids[0]);
-    assert.deepEqual([copy.kind, copy.x, copy.y, copy.auto, s.joined()], ["junction", 10 * g, 0, undefined, true], "a dot pasted onto a bare crossing is manual");
+    const [copy] = dotsAt(s, [10 * g, 0]);
+    assert.deepEqual([copy.auto, s.joined()], [undefined, true], "a dot pasted onto a bare crossing is manual");
     stretch(s, s.H, [[7 * g, 0], [12 * g, 0]]);
     assert.ok(s.sch.items.includes(copy) && s.joined(), "stretching a crossing wire keeps the pasted dot and the net");
     assert.equal(s.dot.auto, true, "the T's own dot is untouched");
+  }
+  // Moved or pasted where it joins nothing (a wire's end, a wire's interior, open space), an automatic dot is
+  // removed as any dot that no longer marks a T: no stray dots, and no net changes.
+  for (const [dx, dy, where] of [[10 * g, 0, "a wire end"], [7 * g, 0, "a wire's interior"], [0, -4 * g, "open space"]]) {
+    const s = sheet(), nets = JSON.stringify([...A.connectivity(s.sch, s.defs).byWire.values()].sort());
+    assert.ok(move(s, [s.dot], dx, dy).includes(s.dot));
+    assert.deepEqual([s.sch.items.filter(i => i.kind === "junction").length, JSON.stringify([...A.connectivity(s.sch, s.defs).byWire.values()].sort())],
+      [0, nets], "an automatic dot moved onto " + where + " is removed");
+    const s2 = sheet(), clip = ES.capture(s2.sch, s2.defs, new Set([s2.dot.id]), false, null, s2.p);
+    WafflePastePlan.finish(s2.sch, {defs: () => s2.defs}, ES.prepare(s2.p, s2.sch, clip, s2.defs).commit([2 * g + dx, dy]));
+    assert.deepEqual(s2.sch.items.filter(i => i.kind === "junction"), [s2.dot], "an automatic dot pasted onto " + where + " is removed");
+  }
+  // In collaboration a peer's concurrent edit may prune the automatic dot; the merge lets that delete win over
+  // an edit, so the user's manual junction has its own id and survives it, in either order.
+  {
+    const R = WaffleCollabCRDT, clone = x => JSON.parse(JSON.stringify(x));
+    const find = (q, id) => q.documents[0].items.find(i => i.id === id);
+    const ops = {
+      stemThrough(q, s) { const d = q.documents[0], w = find(q, s.stem.id), before = WE.wireSnapshot(d, s.defs, [w]); w.points = [[2 * g, -2 * g], [2 * g, 2 * g]]; WE.finish(d, s.defs, [w], {beforePolys: before}); },
+      handDot(q) { WE.place(q.documents[0], "junction", [2 * g, 0], .1).apply(); },
+      dotToCrossing(q, s) { const d = q.documents[0], t = ES.translation(d, s.defs, [find(q, s.dot.id)]), before = WE.wireSnapshot(d, s.defs, t.affected); t.apply(8 * g, 0); t.finish(); WE.finish(d, s.defs, t.affected, {allowSplit: true, beforePolys: before}); },
+    };
+    for (const [x, y, at] of [["stemThrough", "handDot", [2 * g, 0]], ["handDot", "stemThrough", [2 * g, 0]], ["stemThrough", "dotToCrossing", [10 * g, 0]], ["dotToCrossing", "stemThrough", [10 * g, 0]]]) {
+      const s = sheet(), a = R.create({replica: "a", project: clone(s.p)}), b = R.create({replica: "b", project: clone(s.p)});
+      const pa = clone(a.project()), pb = clone(b.project());
+      ops[x](pa, s); ops[y](pb, s);
+      const ca = clone(a.commit(pa)), cb = clone(b.commit(pb));
+      a.receive(cb); b.receive(ca);
+      for (const r of [a, b]) {
+        const dots = r.project().documents[0].items.filter(i => i.kind === "junction" && A.same([i.x, i.y], at));
+        assert.deepEqual(dots.map(j => j.auto), [undefined], x + " then " + y + ": the manual junction survives the merge");
+      }
+    }
   }
   {
     const s = sheet();
