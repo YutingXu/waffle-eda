@@ -97,7 +97,7 @@ async function credentialCancellation(manifest,provider) {
   assert.deepEqual(await WaffleAIProvidersDesktop.credential(id,"forget"),{available:true,configured:false,maxBytes:4096});
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const manifest = JSON.parse(pkg["waffle-extension.json"]);
   assert.throws(() => X.validateManifest({...manifest,permissions:[]},pkg), /ai:provider/);
   const provider = manifest.contributes.aiProviders[0];
@@ -170,4 +170,4 @@ async function credentialCancellation(manifest,provider) {
   if (typeof AbortController === "function") await credentialCancellation(manifest,provider);
   console.log("AI provider consent, scoped citations, stale/refused calls, redaction and idle termination passed.");
   console.log("Local off install/check " + offMs.toFixed(1) + " ms; isolated two-turn tool request " + callMs.toFixed(1) + " ms.");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

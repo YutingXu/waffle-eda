@@ -168,4 +168,4 @@ async function main(){
   const ab=new AbortController();ab.abort();await assert.rejects(Z.archive(closed,{signal:ab.signal}));
   console.log("Portable project ZIP, retained source scope, exact portable bytes, transitive release assets and coherent identity passed.");
 }
-globalThis.__testDone=main().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

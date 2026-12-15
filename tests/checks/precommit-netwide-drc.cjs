@@ -774,9 +774,9 @@ test("preview uses opts.query without scanning doc.items, reuses field:layer com
   assert.deepEqual([...closure.checkedNets].sort(), ["DP_N", "DP_P"], "withRefs expandNetClosure returns checkedNets + evalNets in one call");
 }));
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const t of asyncTests) {
     await t.fn(); passed++; console.log("ok - " + t.name);
   }
   console.log(passed + " precommit-netwide-drc tests passed");
-})().catch(err => { console.error(err); process.exit(1); });
+});

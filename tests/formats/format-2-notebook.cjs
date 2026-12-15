@@ -99,4 +99,4 @@ async function main() {
   console.log("format-2-notebook: immutable project and assets, bare projection, scoped Save and future opacity passed");
 }
 
-globalThis.__testDone = main().catch(error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(main);

@@ -116,7 +116,7 @@ console.log("PASS fracture: " + cases.length + " ring sets identical to the refe
 // ------------------------------------------------------------------ 2. parallel repour
 // repourParallel (solves on a pool, in any finishing order) stores the same copper, byte for byte,
 // as the serial Repour All. The mock pools answer in shuffled order, as workers would.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const board = (size, polys) => {
     const {d, defs} = makeWaffleBenchmarkBoard(size), p = A.project("Pours"); p.documents = [d]; p.library = [...defs.values()];
     let k = 0;
@@ -227,4 +227,4 @@ console.log("PASS fracture: " + cases.length + " ring sets identical to the refe
     }
     console.log("PASS parallel repour on workers that keep caches: no worker given two solves; keys move only when that is sooner");
   }
-})().catch(e => { console.log("FAIL " + (e && e.stack || e)); throw e; });
+});

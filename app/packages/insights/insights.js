@@ -1061,7 +1061,8 @@ globalThis.WaffleInsights = (() => {
     const project = typeof env.project === "function" ? env.project() : env.project;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const docs = a.document_id ? project.documents.filter(d => d.id === a.document_id) : project.documents.filter(d => KINDS.includes(d.kind));
-    if (a.document_id && !docs.length) throw Error("Unknown document " + a.document_id + ".");
+    if (a.document_id && !docs.length) throw Error("Unknown document " + a.document_id + ". list_documents lists the documents with their IDs.");
+    if (docs.length === 1 && !KINDS.includes(docs[0].kind)) throw Error("Document " + docs[0].name + " is not a schematic sheet or PCB layout; Design Insights read only those.");
     if (a.check && !CHECKS.has(a.check)) throw Error("Unknown insight check " + a.check + ". Checks: " + [...CHECKS.keys()].join(", ") + ".");
     let items = [], notes = [], ms = 0;
     for (const d of docs) {

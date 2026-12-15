@@ -86,7 +86,7 @@ globalThis.WaffleFanout = (() => {
     AU.eachCopper(doc, defs, o => {
       const lm = AU.copperMask(o.layers, layers, bit, all);
       if (!lm) return;
-      index.add({k: o.shape.k, c: o.shape.c, r: o.shape.r, lm, net: o.kind === "keepout" || o.kind === "hole" ? "" : o.net, kind: o.kind, keepout: o.kind === "keepout"});
+      index.add({k: o.shape.k, c: o.shape.c, r: o.shape.r, lm, net: o.kind === "keepout" || o.kind === "hole" ? "" : o.net, kind: o.kind, keepout: o.kind === "keepout", item: o.item});
     });
     const outline = AU.outlineOf(doc, defs);
     const edge = Number.isFinite(options.edgeClearance) ? options.edgeClearance : Math.max(style.baseClr, 0.25);
@@ -94,8 +94,10 @@ globalThis.WaffleFanout = (() => {
     const cuts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat());
     for (const f of cuts) for (let i = 0, n = f.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [f[2 * i], f[2 * i + 1], f[2 * j], f[2 * j + 1]], r: 0}); }
     const flat = outline ? outline.flat() : null;
-    // Does a new shape of `net` on layers `lm` keep clearance from everything?
+    // Does a new shape of `net` on layers `lm` keep clearance from everything? A circle is a via, any
+    // other shape a track: a keep-out stops it only when it restricts that kind (Waffle.keepoutBlocks).
     function clear(S, net, lm) {
+      const kind = S.k === 0 ? "via" : "track";
       S.bb = G.box(S);
       if (flat) {
         for (let i = 0; i < S.c.length; i += 2) if (!G.inside(S.c[i], S.c[i + 1], flat)) return false;
@@ -103,7 +105,7 @@ globalThis.WaffleFanout = (() => {
         for (const f of cuts) for (let i = 0; i < S.c.length; i += 2) if (G.inside(S.c[i], S.c[i + 1], f)) return false;
       }
       return !index.query(S.bb, 2, o => {
-        if (!(o.lm & lm)) return false;
+        if (!(o.lm & lm) || o.keepout && !A().keepoutBlocks(o.item, kind)) return false;
         if (net && o.net === net && !o.keepout) return false;
         return G.shapeDist(S, o) < clr(net, o.net) - EPS;
       });

@@ -522,5 +522,4 @@ async function runAsyncTests() {
   console.log("electro-thermal tests passed");
 }
 
-globalThis.__testDone = runAsyncTests();
-globalThis.__testDone.catch(error => { console.error(error); if (globalThis.process) process.exitCode = 1; });
+require("../support/async-suite.cjs")(runAsyncTests);

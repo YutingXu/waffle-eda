@@ -1300,9 +1300,10 @@ globalThis.WaffleLibrarySources = (() => {
         }
       }
       const reports = [], added = [];
+      let read = 0;
       const want = Array.isArray(a.components) && a.components.length ? new Set(a.components.map(String)) : null;
       for (const r of [kicad.length && KI().pair(kicad, {existing: p.library}), altium.length && globalThis.WaffleLibraryImportAltium.pair(altium, {existing: p.library}), ...direct].filter(Boolean)) {
-        reports.push(r.report);
+        reports.push(r.report); read += r.library.length;
         const keptIds = new Set();
         for (const def of r.library) if (!want || want.has(def.name)) {
           const src = def.source, fp = src?.kind === "kicad-footprint" ? src : src?.footprint;
@@ -1320,9 +1321,22 @@ globalThis.WaffleLibrarySources = (() => {
       }
       host.touched();
       const sum = k => reports.reduce((n, r) => n + (Array.isArray(r[k]) ? r[k].length : r[k] || 0), 0);
-      return {added: added.length, paired: sum("paired"), symbol_only: sum("symbolOnly"), footprint_only: sum("footprintOnly"), already_in_project: sum("skipped"),
-        pin_pad_mismatches: sum("mismatches"), unmatched_footprints: sum("unmatched"), ambiguous_footprints: sum("ambiguous"),
-        untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes: reports.flatMap(r => r.notes).slice(0, 50)}};
+      const totals = {paired: sum("paired"), symbol_only: sum("symbolOnly"), footprint_only: sum("footprintOnly"), already_in_project: sum("skipped"),
+        pin_pad_mismatches: sum("mismatches"), unmatched_footprints: sum("unmatched"), ambiguous_footprints: sum("ambiguous")};
+      const notes = reports.flatMap(r => r.notes).slice(0, 50);
+      if (!want) return {added: added.length, ...totals, untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes}};
+      // With components, the pairing still reads every component in the files (a derived symbol needs its
+      // parent), so the totals describe what was imported and `scanned` what was read.
+      const rows = k => reports.flatMap(r => r[k] || []).filter(x => want.has(x.symbol ?? x.name));
+      const unmatched = rows("unmatched"), ambiguous = rows("ambiguous"), mismatches = rows("mismatches"), list = xs => xs.slice(0, 8).join("; ") + (xs.length > 8 ? "…" : "");
+      return {added: added.length, paired: added.filter(d => d.symbol && d.footprint).length, symbol_only: added.filter(d => d.symbol && !d.footprint).length,
+        footprint_only: added.filter(d => !d.symbol && d.footprint).length, pin_pad_mismatches: mismatches.length, unmatched_footprints: unmatched.length,
+        ambiguous_footprints: ambiguous.length, scanned: {components: read, ...totals},
+        untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes: [
+          ...(unmatched.length ? ["Footprints not in the given files: " + list(unmatched.map(u => u.symbol + " → " + u.footprint)) + "."] : []),
+          ...(ambiguous.length ? ["Ambiguous footprints (same name, different pads in several files): " + list(ambiguous.map(x => x.symbol + " → " + x.footprint)) + "."] : []),
+          ...(mismatches.length ? ["Pins and pads that do not match: " + list(mismatches.map(m => m.name)) + "."] : [])],
+          scanned_notes: notes}};
     }
     throw Error("Unknown library operation " + op + ".");
   }

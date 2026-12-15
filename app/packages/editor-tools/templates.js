@@ -5,6 +5,7 @@
 //   WaffleTemplates.build(id, {name, prefs, starter}) -> Promise<project>
 //   WaffleTemplates.register(spec)          -> adds a template (extensions and contributions)
 //   WaffleTemplates.preview(id)             -> Promise<declared thumbnail geometry, or null>
+//   WaffleTemplates.base(ctx)               -> {project, sch, pcb}: the starting project a build() extends
 //
 // A template is plain data plus a build(ctx) function that returns an ordinary Waffle project,
 // so a contribution is one register() call. build() runs after the modules it lists in `needs`
@@ -42,20 +43,8 @@ globalThis.WaffleTemplates = (() => {
     const pref = k => ctx.prefs?.[k];
     if (pref("general.units") === "mil") p.units = "mil";
     const [sch, pcb] = p.documents;
-    if (pref("schematic.grid") > 0) sch.grid = pref("schematic.grid");
-    if (pref("schematic.visibleGrid") > 0) sch.visibleGrid = pref("schematic.visibleGrid");
-    if (pref("schematic.visibleGridStyle") === "dots") sch.visibleGridStyle = "dots";
-    if (pref("schematic.electricalGrid") > 0) sch.electricalGrid = pref("schematic.electricalGrid");
-    if (pref("schematic.electricalGridOn") === false) sch.electricalGridOn = false;
-    if (pref("schematic.hopOvers")) sch.hopOvers = true;
-    if (pref("pcb.grid") > 0) pcb.grid = pref("pcb.grid");
-    const size = pref("schematic.sheetSize"), block = pref("schematic.titleBlock"), orient = pref("schematic.orientation");
-    if (size || block || orient) {
-      sch.sheet = {};
-      if (size) sch.sheet.size = size;
-      if (orient === "portrait") sch.sheet.orientation = "portrait";
-      if (block) sch.sheet.titleBlock = block;
-    }
+    // The new-sheet preferences, mapped by their owner, as for a sheet added to a project.
+    if (ctx.prefs && Object.keys(ctx.prefs).length) for (const d of [sch, pcb]) WafflePrefs.sheetDefaults(d, ctx.prefs);
     if (ctx.starter) for (const d of ctx.starter) if (!p.library.some(x => x.id === d.id)) p.library.push(d);
     return {project: p, sch, pcb};
   }
@@ -180,5 +169,5 @@ globalThis.WaffleTemplates = (() => {
     return project;
   }
   async function preview(id) { return TEMPLATES.find(t => t.id === id)?.thumbnail ?? null; }
-  return Object.freeze({list, build, register, preview});
+  return Object.freeze({list, build, register, preview, base});
 })();

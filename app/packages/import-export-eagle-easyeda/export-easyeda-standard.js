@@ -5,7 +5,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
   const U=.254, electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
-  function documentFile(c,d) {
+  // maskPlan: the export's compile-mask plan (WaffleSchObjects.maskedExport).
+  function documentFile(c,d,maskPlan) {
     const pcb=d.kind==="pcb", source=c.source(d), old=source?.data;
     const canvas=old?.canvas || (pcb ? "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~visible~0.5~0~0~0~yes" : "CA~1000~1000~#FFFFFF~yes~#CCCCCC~10~1000~1000~line~10~pixel~5~0~0");
     const fields=canvas.split("~"),ox=pcb ? Number(fields[16])||0 : 0,oy=pcb ? Number(fields[17])||0 : 0;
@@ -28,7 +29,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return l;
     }
     const sheetText=(role,at,angle,value,size=1.27,show=true)=>row("T",role,...pt(at),angle,"#000080","Arial",c.round(size/.35)+"pt","","","","comment",clean(value),show?1:0,"start",id(),0);
-    const poly=(ps,closed,fill,width)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),0,fill?"#FFFFFF":"none",id(),0);
+    // strokeStyle 1 is dashed (EasyEDA Standard schematic file format).
+    const poly=(ps,closed,fill,width,dash=false)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),+dash,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
       const geo=Waffle.gate(def?.symbol,item,def); if(!geo)return null;
       const abs=p=>Waffle.world(p,item), unit=geo!==def.symbol && (Waffle.unitOf(item) || 1);
@@ -67,7 +69,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
         return row("BE",0,...pt(loc(i)),...pt([i.x+v[0],i.y+v[1]]),id(),0);
       }
       if(i.kind==="label" || i.kind==="text")return sheetText("L",loc(i),i.angle || 0,i.text,i.size);
-      if(i.kind==="graphic" && i.points?.length>1)return poly(i.points,i.closed,i.fill,i.width);
+      if(i.kind==="graphic" && i.points?.length>1)return poly(i.points,i.closed,i.fill,i.width,!!i.dash);
       if(["power","offsheet","offsheetconnector","port"].includes(i.kind)) {
         const isPower=i.kind==="power", gnd=/gnd|earth/.test(i.style || ""), kind=isPower?(gnd?"part_netLabel_gnD":"part_netLabel_vcc"):"part_netLabel_netPort";
         const angle=isPower?((gnd?3:1)-(i.direction ?? (gnd?3:1)))*90:i.angle || 0;
@@ -135,8 +137,18 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(["track","graphic","circle","label","text"].includes(i.kind))return boardGraphic(i,p=>p,null);
       return null;
     }
+    // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
+    const masks=pcb?null:maskPlan.of(d);
     for(const item of d.items) {
       c.check(); owner=item;
+      const masked=masks?.plan(item);
+      if(masked){
+        if(masked.as==="pinless")out.push(sheetItem(item,masks.partDef(item,c.defs.get(item.def))));
+        else for(const g of masked.items || [])out.push(sheetItem(g,null));
+        const offBoard=masked.as==="pinless" && masks.offBoard(item)?" It stays on the BOM and board: this writer has no way to leave it out.":"";
+        add(item.kind,masked.as==="dropped"?"dropped":"approximated",masked.reason+offBoard);
+        continue;
+      }
       const raw=source?.record(item);
       if (raw) {
         out.push(raw);add(item.kind,"kept","Verified unchanged native object. Original EasyEDA primitive retained.");
@@ -197,5 +209,5 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     c.add(pcb?"PCB document":"Schematic document","kept",d);
     return {name:c.stems.get(d.id)+".json",text:JSON.stringify(data,null,2)+"\n"};
   }
-  return Object.freeze({write:c=>c.docs.map(d=>documentFile(c,d))});
+  return Object.freeze({write:c=>{const maskPlan=WaffleSchObjects.maskedExport(c.project.documents,c.defs);return c.docs.map(d=>documentFile(c,d,maskPlan));}});
 })();
