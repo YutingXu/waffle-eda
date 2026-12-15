@@ -123,7 +123,9 @@ globalThis.WaffleKiCadSchematic = (() => {
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
-  function exportSheet(project, requested, observer, hierarchy, snapshot) {
+  // masks: the export's compile-mask plan (WaffleSchObjects.maskedExport with sheets), shared by the
+  // sheets of one project export; a sheet exported on its own makes its own.
+  function exportSheet(project, requested, observer, hierarchy, snapshot, masks) {
     const doc = typeof requested === "string" ? project.documents.find(d=>d.id===requested) : requested;
     if (doc?.kind !== "schematic") throw Error("Choose a schematic sheet to export.");
     const defs = new Map(project.library.map(d=>[d.id,d])), diagnostics = new Set(doc.notes || []);
@@ -192,7 +194,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const refs=new Set();
     // KiCad has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it,
     // so KiCad compiles the nets Waffle does. A part with no live unit is also left off the BOM, board and simulation.
-    const masks=WaffleSchObjects.maskedExport(doc,defs,{docs:project.documents,sheets:true}),masked=masks.ids;
+    const mask=(masks||WaffleSchObjects.maskedExport(project.documents,defs,{sheets:true})).of(doc),masked=mask.ids;
     const drawn=g=>{
       if(g.kind==="label")objects.push("(text "+q(g.text)+" "+pos(page([g.x,g.y]),0)+" "+effects(1.27,"left bottom")+" "+stamp(g.id)+")");
       else objects.push("(polyline "+pts(g.points.map(page))+" "+KR.stroke(0,g.dash?"dash":"default",{precision:4})+" "+stamp(g.id)+")");
@@ -219,7 +221,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         }
         counts.graphics++;continue;
       }
-      const plan=masks.plan(i);
+      const plan=mask.plan(i);
       if(plan&&(plan.as==="drawn"||plan.as==="dropped")){
         plan.items?.forEach(drawn);
         // The observer gives a row only to what items() yields while it is written; a wire is written in
@@ -252,7 +254,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         refs.add(i.ref+"\u0000"+unit);
         // Every unit of a part with masked units shares one symbol without their pins; a part with no live
         // unit is also kept off the BOM, board and simulation.
-        const origin=page([i.x,i.y]),symbolDef=masks.partDef(i,def),off=masks.offBoard(i);
+        const origin=page([i.x,i.y]),symbolDef=mask.partDef(i,def),off=mask.offBoard(i);
         if(plan)report(plan.reason+(off?" KiCad leaves it off the BOM, board and simulation.":""));
         const local=p=>{const r=A.rotate(i.mirror?[-p[0],p[1]]:p,bake);return [rounded(r[0]),rounded(-r[1])];};
         for(const pin of A.pins(i,symbolDef,"schematic"))if(pin.number){const p=page(pin.at);anchor(p);pinsAt.set(point(p),(pinsAt.get(point(p))||0)+1);}

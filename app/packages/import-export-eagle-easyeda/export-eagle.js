@@ -707,8 +707,8 @@ globalThis.WaffleEagleExport = (() => {
     // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     // EAGLE has no compile mask: every gate of a part with masked gates is written from one device
-    // without their pins (WaffleSchObjects.maskedExport).
-    const masks = new Map(docs.map(doc=>[doc,WaffleSchObjects.maskedExport(doc,defs,{docs})]));
+    // without their pins (WaffleSchObjects.maskedExport: one plan for the export).
+    const maskPlan = WaffleSchObjects.maskedExport(docs,defs), masks = new Map(docs.map(doc=>[doc,maskPlan.of(doc)]));
     const defOf = (item,doc) => masks.get(doc).partDef(item,defs.get(item.def));
     const matches = new Map(), partSlots = new Map(), slotOf = new Map();
     for (const doc of docs) for (const item of doc.items) {

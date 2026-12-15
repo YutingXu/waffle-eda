@@ -5,7 +5,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
   const U=.254, electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
-  function documentFile(c,d) {
+  // maskPlan: the export's compile-mask plan (WaffleSchObjects.maskedExport).
+  function documentFile(c,d,maskPlan) {
     const pcb=d.kind==="pcb", source=c.source(d), old=source?.data;
     const canvas=old?.canvas || (pcb ? "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~visible~0.5~0~0~0~yes" : "CA~1000~1000~#FFFFFF~yes~#CCCCCC~10~1000~1000~line~10~pixel~5~0~0");
     const fields=canvas.split("~"),ox=pcb ? Number(fields[16])||0 : 0,oy=pcb ? Number(fields[17])||0 : 0;
@@ -137,7 +138,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return null;
     }
     // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
-    const masks=pcb?null:WaffleSchObjects.maskedExport(d,c.defs,{docs:c.project.documents});
+    const masks=pcb?null:maskPlan.of(d);
     for(const item of d.items) {
       c.check(); owner=item;
       const masked=masks?.plan(item);
@@ -208,5 +209,5 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     c.add(pcb?"PCB document":"Schematic document","kept",d);
     return {name:c.stems.get(d.id)+".json",text:JSON.stringify(data,null,2)+"\n"};
   }
-  return Object.freeze({write:c=>c.docs.map(d=>documentFile(c,d))});
+  return Object.freeze({write:c=>{const maskPlan=WaffleSchObjects.maskedExport(c.project.documents,c.defs);return c.docs.map(d=>documentFile(c,d,maskPlan));}});
 })();

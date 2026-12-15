@@ -816,8 +816,10 @@ globalThis.WaffleKiCad = (() => {
     if(sheets.length&&!S)diagnostics.push("Schematic sheets were not exported: the KiCad schematic writer is not loaded.");
     counts.sheets=0;
     const evaluated=globalThis.WaffleCalculationRecords?.frozenProject(project),fidelity=[];
+    // One compile-mask plan for every sheet of the export (WaffleSchObjects.maskedExport).
+    const masks=S&&sheets.length?WaffleSchObjects.maskedExport(project.documents,new Map(project.library.map(d=>[d.id,d])),{sheets:true}):null;
     for(const sheet of S?sheets:[]){
-      const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated),name=sheet===root?base+".kicad_sch":r.name;
+      const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,masks),name=sheet===root?base+".kicad_sch":r.name;
       if(files.some(f=>f.name===name)){diagnostics.push(sheet.name+": a sheet with the same file name was already exported; skipped.");continue;}
       if (r.fidelity) fidelity.push(...r.fidelity.map(f=>({documentId:sheet.id,...f})));
       observer?.written(sheet,name,r);files.push({name,content:r.content});counts.sheets++;

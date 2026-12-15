@@ -294,7 +294,9 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
       if ((project === split || project === gone) && id === "easyeda" && !options.edition) assert.deepEqual(back.filter(n => /\bU1(\.\d)?\.[34]\b/.test(n)), [], label + ": unit B's pins are on no net");
       else assert.deepEqual(back, M.projectNets(project), label + ": the re-imported netlist is Waffle's");
       const row = object => out.rows.find(r => ["part", "sheetsymbol"].includes(r.kind) && r.source?.object?.split("/").pop() === object);
-      if (project === H.project) assert.match(row("S1")?.reason || "", {kicad: /without its entries.*child sheet is still compiled/, altium: /^$/}[id] || /as drawing/, label + " reports S1");
+      // Only the mask is dashed: the masked sheet symbol's outline is closed, not dashed.
+      if (project === H.project && (id === "eagle" || options.edition)) assert.equal(dashed[id + (options.edition ? " pro" : "")](out.files), 1, label + ": one dashed outline");
+      if (project === H.project) assert.match(row("S1")?.reason || "", {kicad: /without its entries.*child sheet is still compiled/, altium: /^$/}[id] || /drawn, with its entries as text\. This format has no sheet symbols: the child sheet's ports join nets by name/, label + " reports S1");
       if (project !== H.project && id !== "altium") assert.match(row("u1b")?.reason || "", /without pins or connections/, label + " reports the masked unit");
       // U1 has a live unit on the other sheet, so it is on the BOM and board.
       if (project === split && id !== "altium") assert.doesNotMatch(row("u1b")?.reason || "", /BOM/, label + ": U1 is still on the BOM");
@@ -326,6 +328,73 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
     const out = run("eagle", "export", turned, {}), sch = out.files.find(f => /\.sch$/.test(f.name)).text;
     assert.deepEqual([...sch.matchAll(/<instance part="([^"]*)" gate="([^"]*)"/g)].map(i => i[1] + " " + i[2]).filter(i => /^U/.test(i)), ["U1 G$1", "U1 G$2"], "EAGLE: one part U1");
     assert.match(out.rows.find(r => r.kind === "part" && r.source?.object?.endsWith("u1b")).reason, /without pins or connections.*90-degree steps/, "EAGLE gives both reasons");
+  }
+  {
+    // The pins each unit of the KiCad library symbol a reference is written with: {unit: [pin numbers]}.
+    const kicadUnits = (project, ref) => {
+      const text = run("kicad", "export", project, {scope: "project"}).files.filter(f => /\.kicad_sch$/.test(f.name)).map(f => f.text).join("\n");
+      const id = new RegExp('\\(lib_id "([^"]+)"\\)(?:(?!\\(lib_id )[^])*?\\(property "Reference" "' + ref + '"').exec(text)?.[1], name = id.split(":")[1], out = {};
+      const lib = text.slice(text.indexOf('(symbol "' + id + '"'));
+      for (const m of lib.matchAll(new RegExp('\\(symbol "' + name + '_(\\d+)_\\d+"([^]*?)(?=\\(symbol "|$)', "g"))) {
+        const pins = [...m[2].matchAll(/\(number "([^"]+)"/g)].map(x => x[1]).sort();
+        if (pins.length) out[m[1]] = pins;
+        if (m[2].includes("(symbol \"" + id)) break;
+      }
+      return out;
+    };
+    // A three-unit part with visible shared pins (no part number) and unit 2 masked: units 1 and 3 each get the
+    // shared pins. U2, a second reference of the same definition, has unit 3 masked and is placed without a
+    // unit number on unit 1, which is unit 1; U3, placed without a unit number, is masked; U4 is masked on the
+    // unit placed without a number and live on unit 2.
+    const p = A.project("Three units", WaffleParts.catalogue), doc = p.documents.find(d => d.kind === "schematic");
+    const res = p.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || "")), [p1, p2] = res.symbol.pins;
+    const tri = {...structuredClone(res), id: "tri", name: "Tri", prefix: "U", unitCount: 3};
+    tri.symbol.pins = [1, 2, 3].flatMap(u => [{...p1, number: String(2 * u - 1), part: u}, {...p2, number: String(2 * u), part: u}])
+      .concat([{...p1, y: (p1.y || 0) - 5.08, number: "7", name: "VCC"}, {...p2, y: (p2.y || 0) - 5.08, number: "8", name: "GND"}]);
+    tri.symbol.shapes = (tri.symbol.shapes || []).flatMap(g => [1, 2, 3].map(part => ({...g, part})));
+    p.library.push(tri);
+    const put = (id, ref, x, y, unit) => doc.items.push({id, kind: "part", def: "tri", ref, value: "v", x, y, angle: 0, ...(unit ? {unit} : {})});
+    put("a1", "U1", 25.4, 25.4, 1); put("a2", "U1", 25.4, 50.8, 2); put("a3", "U1", 25.4, 76.2, 3);
+    put("b1", "U2", 76.2, 25.4); put("b3", "U2", 76.2, 76.2, 3); put("c1", "U3", 127, 25.4); put("d1", "U4", 177.8, 25.4); put("d2", "U4", 177.8, 50.8, 2);
+    const box = (id, x, y) => doc.items.push({id, kind: "compilemask", x: x - 10, y: y - 6, w: 20, h: 12});
+    box("m2", 25.4, 50.8); box("m3", 76.2, 76.2); box("m4", 127, 25.4); box("m5", 177.8, 25.4);
+    assert.deepEqual([...WaffleSchObjects.maskedIds(doc, new Map(p.library.map(d => [d.id, d])))].sort(), ["a2", "b3", "c1", "d1"], "the masks cover U1 unit 2, U2 unit 3, U3 and U4 unit 1");
+    assert.deepEqual(kicadUnits(p, "U1"), {1: ["1", "2", "7", "8"], 3: ["5", "6", "7", "8"]}, "U1: the shared pins on both live units");
+    assert.deepEqual(kicadUnits(p, "U2"), {1: ["1", "2", "7", "8"], 2: ["3", "4", "7", "8"]}, "U2: its own masked unit, unit 3, and the unit placed without a number is unit 1");
+    assert.deepEqual(kicadUnits(p, "U3"), {}, "U3: masked, placed without a unit number, so no pins at all");
+    assert.deepEqual(kicadUnits(p, "U4"), {2: ["3", "4", "7", "8"], 3: ["5", "6", "7", "8"]}, "U4: the unit placed without a number is the masked unit 1");
+    // The plan belongs to one export: a definition whose pins change in place is written as it is now.
+    tri.symbol.pins.find(q => q.number === "1").number = "9";
+    assert.deepEqual(kicadUnits(p, "U1")[1], ["2", "7", "8", "9"], "the next export takes the changed pin");
+  }
+  {
+    // A netlist leaves out an unannotated part for being unannotated, on a sheet with a mask as well.
+    const q = A.clone(m.project), sheet = q.documents.find(d => d.kind === "schematic");
+    sheet.items.push({...sheet.items.find(i => i.ref === "R1"), id: "loose", ref: "R?", y: -40});
+    const rows = run("netlist-kicad", "export", q, {source: "schematic"}).rows.filter(r => r.kind === "Component" && r.status === "dropped");
+    assert.deepEqual(rows.map(r => r.source.object.split("/").pop() + ": " + /compile mask/.test(r.reason)).sort(), ["R3: true", "loose: false"], "the compile-mask reason is the masked part's only");
+  }
+  {
+    // One plan per export: each writer searches a sheet with a mask once, and a sheet without one never, at 20
+    // and 40 sheets. maskedIds asks the undo store for the sheet's version once per run.
+    const had = globalThis.WaffleUndoStore;
+    let runs = 0;
+    globalThis.WaffleUndoStore = {documentVersions(d) { if (d.kind === "schematic") runs++; return null; }};
+    const sheets = (n, mask) => {
+      const q = A.project("Sheets", WaffleParts.catalogue), res = q.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || ""));
+      for (let k = 0; k < n; k++) {
+        const d = k ? A.sheet("schematic", "S" + k) : q.documents.find(x => x.kind === "schematic");
+        if (k) q.documents.push(d);
+        d.items.push({id: "r" + k, kind: "part", def: res.id, ref: "R" + (k + 1), value: "1k", x: 50, y: 50, angle: 0});
+        if (mask) d.items.push({id: "m" + k, kind: "compilemask", x: 40, y: 40, w: 20, h: 12});
+      }
+      return q;
+    };
+    const count = (id, options, q) => { runs = 0; run(id, "export", q, options); return runs; };
+    try {
+      for (const [id, options] of [["kicad", {scope: "project"}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}]]) for (const n of [20, 40])
+        assert.equal(count(id, options, sheets(n, true)) - count(id, options, sheets(n, false)), n, id + (options.edition ? " pro" : "") + ", " + n + " sheets: one search per masked sheet");
+    } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
   }
 }
 console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, attributed portable library, and compile masks in every schematic writer.");

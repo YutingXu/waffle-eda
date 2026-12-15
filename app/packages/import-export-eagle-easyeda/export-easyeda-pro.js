@@ -19,11 +19,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     const projects=new Map(), links=new Map();
     // What a compile mask covers on each sheet (WaffleSchObjects.maskedExport). A linked symbol is the
     // masked definition, on the schematic and the board alike; a part with no live unit is not linked.
-    const maskPlans=new Map(), masksOf=d=>{
-      if(!maskPlans.has(d))maskPlans.set(d,WaffleSchObjects.maskedExport(d,c.defs,{docs:c.project.documents}));
-      return maskPlans.get(d);
-    };
+    const maskPlan=WaffleSchObjects.maskedExport(c.project.documents,c.defs);
     for(const d of docs){
+      const masks=d.kind==="schematic"?maskPlan.of(d):null;
       const src=c.source(d), projectKey=src?.manifest || c.project;
       if(!projects.has(projectKey))projects.set(projectKey,new Map());
       const manifest=src?.manifest, member=src?.path || "", pcb=/(?:^|\/)PCB\/([^/]+)\.epcb$/i.exec(member);
@@ -35,7 +33,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         if(!groups.has(key))groups.set(key,{key:uuid("instance/"+d.id+"/"+i.id)});
         const pair=groups.get(key);links.set(i.id,pair);
         if(d.kind==="schematic"){
-          const masks=masksOf(d), sym=masks.partDef(i,def);
+          const sym=masks.partDef(i,def);
           if(pair.sym && pair.sym!==sym)pair.ambiguous=true;
           pair.sym=sym;if(masks.offBoard(i))pair.off=true;
         }
@@ -147,7 +145,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     }
     function schematic(d) {
       // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
-      const masks=masksOf(d), dashed=d.items.some(i=>i.kind==="compilemask");
+      const masks=maskPlan.of(d), dashed=d.items.some(i=>i.kind==="compilemask");
       const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,...(dashed?[dashStyle]:[]),font];
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
       const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
