@@ -318,6 +318,11 @@ if (!isMainThread) {
       assert.deepEqual(constrained.rules.list.filter(rule => rule.diameterMin != null).map(rule => rule.diameterMin), [.7,.15]);
       assert.equal(constrained.sourcePourSignature, WafflePCBPours.signature(constrained, ruleDefs),
         "the worker preserves KiCad's fill after linking board and custom via limits");
+      // The KiCad importer samples Béziers through sch-curves.js, which each worker must carry.
+      const [curved] = await api.readSet([{name:"curve.kicad_sch",bytes:Buffer.from(`(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
+  (bezier (pts (xy 30 30) (xy 31 28) (xy 33 28) (xy 34 30)) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "33333333-3333-3333-3333-333333333333")))`)}]);
+      const bezier = curved.documents[0].items.find(item => item.kind === "graphic");
+      assert.deepEqual([bezier.points.length, bezier.bezier?.controlPoints.length], [17, 4], "the worker imports a KiCad Bézier with its control points");
     }
     for(const bundle of [true,false]) {
       const {api,stats,enableOdb,disableOdb} = host({bundle});
@@ -501,5 +506,7 @@ if (!isMainThread) {
     assert.ok(callbacks>0);assert.equal(stats.sourceFallback,0);
     console.log("Real-worker verified source copy: "+durations.sort((a,b)=>a-b)[1].toFixed(1)+" ms median over three edited copies, "+callbacks+" foreground timer callbacks across copies and one reopen, largest observed callback gap "+largestGap.toFixed(1)+" ms.");
   }
-  main().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>Promise.all(workers.map(w=>w.terminate())));
+  require("../support/async-suite.cjs")(async()=>{
+    try{await main();}finally{await Promise.all(workers.map(w=>w.terminate()));}
+  });
 }

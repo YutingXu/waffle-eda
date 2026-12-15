@@ -442,4 +442,4 @@ async function workerBindings() {
     }
   }
 }
-if (process.argv.includes("--workers")) workerBindings().catch(error => { console.error(error); process.exitCode = 1; });
+if (process.argv.includes("--workers")) require("../support/async-suite.cjs")(workerBindings);

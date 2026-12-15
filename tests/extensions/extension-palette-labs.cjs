@@ -32,4 +32,4 @@ async function run() {
   assert.equal(K.exportJSON(),stored);await X.shutdown();
   console.log("PASS mixed extensions, validation, shortcut storage and ordinary SPICE");
 }
-run().catch(error=>{console.error(error);throw error;});
+require("../support/async-suite.cjs")(run);

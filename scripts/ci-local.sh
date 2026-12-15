@@ -190,6 +190,7 @@ for step in $steps; do
              run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
              run "UI library lint" python3 -B tests/maintenance/ui-library-lint.py
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
+             run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
              run "release version mirrors" python3 -B scripts/release-version.py --check

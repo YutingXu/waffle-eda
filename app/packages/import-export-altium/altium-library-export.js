@@ -13,12 +13,12 @@ if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" &
 globalThis.WaffleAltiumLibraryExport = (() => {
   const A = () => globalThis.Waffle;
   const AR = globalThis.WaffleAltiumRecords;
-  const MIL = AR.MIL, DXP = AR.DXP, TICK = AR.TICK, TICK_SCALE = 1 / TICK;
+  const MIL = AR.MIL, DXP = AR.DXP, TICK = AR.TICK;
   const encode = AR.encodeCp1252, clean = AR.cleanField, record = AR.record;
   const T = AR.T, TRUE = AR.TRUE, n4 = AR.n4, uniqueId = AR.uniqueId, guid = AR.guid, mod = AR.mod;
-  const dxp = AR.dxp, mil = AR.mil, ticks = AR.ticks;
+  const dxp = AR.dxp, mil = AR.mil;
   const concatBytes = AR.concatBytes, u32Bytes = AR.u32Bytes, binaryFrame = AR.binaryFrame;
-  const textBlock = AR.textBlock, shortStringBytes = AR.shortStringBytes, shortStringBlock = AR.shortStringBlock;
+  const textBlock = AR.textBlock, shortStringBlock = AR.shortStringBlock;
   function safeBaseName(s, fallback = "Document") {
     const leaf = String(s || "").split(/[\\/]/).pop() || "";
     let cleanName = leaf.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").replace(/^[.\s]+|[.\s]+$/g, "");
@@ -642,198 +642,24 @@ globalThis.WaffleAltiumLibraryExport = (() => {
   // ---------------------------------------------------------------- .PcbLib binary writer
   const pcbLayerByte = AR.pcbLayerToByte;
   const pcbLayerName = AR.pcbLayerToName;
-  const padShapeByte = s => AR.PAD_SHAPE_TO_BYTE[String(s || "round").toLowerCase()] || 2;
-  // Legacy compatibility shape byte in Pads6 geom[49..51] uses 1=Round, 2=Rect, 3=Octagonal;
-  // roundrect (9) and its corner percentage live in block 5 details[532+k]/[564+k].
-  const legacyPadShapeByte = s => { const b = padShapeByte(s); return b === 9 ? 2 : b; };
-  const v7LayerId = AR.v7LayerId;
-
-  function wrapTyped(type, ...blocks) {
-    const parts = [new Uint8Array([type])];
-    for (const b of blocks) parts.push(binaryFrame(b, 0));
-    return concatBytes(parts);
-  }
-  function initHeader(buf, layerByte, {keepout = false, tentTop = false, tentBottom = false, testTop = false, testBottom = false} = {}) {
-    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    buf[0] = layerByte & 0xff;
-    buf[1] = 4 | (tentTop ? 32 : 0) | (tentBottom ? 64 : 0) | (testTop ? 0x80 : 0); // bit 2 = unlocked
-    buf[2] = (keepout ? 2 : 0) | (testBottom ? 1 : 0);
-    dv.setUint16(3, 0xffff, true); // Net = none
-    dv.setUint16(5, 0xffff, true); // Polygon = none
-    dv.setUint16(7, 0xffff, true); // Component = none
-    dv.setUint16(9, 0xffff, true); // Coordinate = none
-    dv.setUint16(11, 0xffff, true); // Dimension = none
-    return dv;
-  }
-  function binTrack(a, b, layerByte, width, opts = {}) {
-    const hasKeep = !!(opts.keepout && opts.keepoutRestrictions != null);
-    const geom = new Uint8Array(hasKeep ? 46 : 36), dv = initHeader(geom, layerByte, opts);
-    dv.setInt32(13, ticks(a[0]), true); dv.setInt32(17, ticks(-a[1]), true);
-    dv.setInt32(21, ticks(b[0]), true); dv.setInt32(25, ticks(-b[1]), true);
-    dv.setInt32(29, Math.max(1, ticks(width)), true);
-    if (hasKeep) {
-      dv.setUint32(41, v7LayerId(layerByte), true);
-      geom[45] = opts.keepoutRestrictions & 0xff;
-    }
-    return wrapTyped(4, geom);
-  }
-  function binArc(c, r, startDeg, endDeg, layerByte, width, opts = {}) {
-    const hasKeep = !!(opts.keepout && opts.keepoutRestrictions != null);
-    const geom = new Uint8Array(hasKeep ? 57 : 45), dv = initHeader(geom, layerByte, opts);
-    dv.setInt32(13, ticks(c[0]), true); dv.setInt32(17, ticks(-c[1]), true);
-    dv.setInt32(21, Math.max(1, ticks(r)), true);
-    dv.setFloat64(25, startDeg, true);
-    dv.setFloat64(33, endDeg, true);
-    dv.setInt32(41, Math.max(1, ticks(width)), true);
-    if (hasKeep) {
-      dv.setUint32(52, v7LayerId(layerByte), true);
-      geom[56] = opts.keepoutRestrictions & 0xff;
-    }
-    return wrapTyped(1, geom);
-  }
-  function binFill(x1, y1, x2, y2, angleDeg, layerByte, opts = {}) {
-    const hasKeep = !!(opts.keepout && opts.keepoutRestrictions != null);
-    const geom = new Uint8Array(hasKeep ? 47 : 37), dv = initHeader(geom, layerByte, opts);
-    dv.setInt32(13, ticks(x1), true); dv.setInt32(17, ticks(-y1), true);
-    dv.setInt32(21, ticks(x2), true); dv.setInt32(25, ticks(-y2), true);
-    dv.setFloat64(29, mod(-(angleDeg || 0), 360), true);
-    if (hasKeep) {
-      dv.setUint32(42, v7LayerId(layerByte), true);
-      geom[46] = opts.keepoutRestrictions & 0xff;
-    }
-    return wrapTyped(6, geom);
-  }
-  function binVia(o, report) {
-    const geom = new Uint8Array(74);
-    const dv = initHeader(geom, 74, {
-      tentTop: !!o.tent?.top, tentBottom: !!o.tent?.bottom,
-      testTop: !!o.fabTestpoint && o.fabTestpoint !== "Bottom",
-      testBottom: !!o.fabTestpoint && o.fabTestpoint !== "Top"
-    });
-    dv.setInt32(13, ticks(o.x), true); dv.setInt32(17, ticks(-o.y), true);
-    dv.setInt32(21, ticks(o.diameter), true); dv.setInt32(25, ticks(o.drill), true);
-    geom[29] = pcbLayerByte(o.fromLayer || "Top") || 1;
-    geom[30] = pcbLayerByte(o.toLayer || "Bottom") || 32;
-    if (Number.isFinite(o.maskExpansion)) {
-      dv.setInt32(54, ticks(o.maskExpansion), true);
-      geom[66] = 2;
-    }
-    if ((o.stackMode && o.stackMode !== "simple") || o.backdrill || (o.shape && o.shape !== "round")) {
-      report?.("Footprint via stack, shape or backdrill settings were simplified in the binary .PcbLib record.");
-    }
-    return wrapTyped(3, geom);
-  }
-  function binPad(o, Atr, overrideSize = null, report = null) {
+  // Footprint primitives use the shared Altium record encoders (altium-records.js), the layout the
+  // PcbDoc patch writes and Altium itself writes; values out of range are clamped to the tick range.
+  // A pad: full per-layer stacks become Top / first inner / Bottom; `anchor` writes a round pad of
+  // that size under a custom pad's region.
+  function binPad(o, anchor, report) {
     const drill = o.drill || 0;
     const layerByte = drill > 0 ? 74 : (pcbLayerByte(o.layer || "Top") || 1);
-    const rawShape = String(o.shape || "round").toLowerCase();
-    const isTmb = overrideSize == null && o.stackMode === "tmb" && ["Top", "Mid", "Bottom"].every(k => o.padStack?.[k]);
-    if (overrideSize == null && o.stackMode === "full") {
-      report?.("Full per-layer pad stacks export as Top/Middle/Bottom stacks in binary .PcbLib.");
-    }
-    const isFullAsTmb = !isTmb && overrideSize == null && o.stackMode === "full" && o.padStack?.Top && o.padStack?.Bottom;
-    const midFromFull = isFullAsTmb ? (Object.entries(o.padStack).find(([k]) => /^Inner /.test(k))?.[1] || o.padStack.Top) : null;
-    const useTmb = isTmb || isFullAsTmb;
-    const topR = isTmb ? o.padStack.Top : isFullAsTmb ? o.padStack.Top : {w: o.holeOnly ? 0 : (overrideSize ?? o.w), h: o.holeOnly ? 0 : (overrideSize ?? o.h), shape: overrideSize != null ? "round" : rawShape};
-    const midR = isTmb ? o.padStack.Mid : isFullAsTmb ? midFromFull : topR;
-    const botR = isTmb ? o.padStack.Bottom : isFullAsTmb ? o.padStack.Bottom : topR;
-    const geom = new Uint8Array(120);
-    const dv = initHeader(geom, layerByte, {
-      tentTop: !!o.tent?.top, tentBottom: !!o.tent?.bottom,
-      testTop: !!o.fabTestpoint && o.fabTestpoint !== "Bottom",
-      testBottom: !!o.fabTestpoint && o.fabTestpoint !== "Top"
-    });
-    dv.setInt32(13, ticks(o.x), true); dv.setInt32(17, ticks(-o.y), true);
-    dv.setInt32(21, ticks(topR.w), true); dv.setInt32(25, ticks(topR.h), true);
-    dv.setInt32(29, ticks(midR.w), true); dv.setInt32(33, ticks(midR.h), true);
-    dv.setInt32(37, ticks(botR.w), true); dv.setInt32(41, ticks(botR.h), true);
-    dv.setInt32(45, ticks(drill), true);
-    geom[49] = legacyPadShapeByte(topR.shape);
-    geom[50] = legacyPadShapeByte(midR.shape);
-    geom[51] = legacyPadShapeByte(botR.shape);
-    dv.setFloat64(52, mod(-(o.angle || 0), 360), true);
-    geom[60] = o.plated === false ? 0 : 1;
-    geom[62] = useTmb ? 1 : 0; // PadMode: 0 Simple, 1 TopMiddleBottom
-    if (Number.isFinite(o.pasteExpansion) && !drill) {
-      dv.setInt32(86, ticks(o.pasteExpansion), true);
-      geom[101] = 2;
-    }
-    if (Number.isFinite(o.maskExpansion)) {
-      dv.setInt32(90, ticks(o.maskExpansion), true);
-      geom[102] = 2;
-    }
-    const details = new Uint8Array(596);
-    const ddv = new DataView(details.buffer);
-    if (o.slotLength > drill && drill > 0) {
-      details[262] = 2; // Slot
-      ddv.setInt32(263, ticks(o.slotLength), true);
-      ddv.setFloat64(267, mod(-(o.slotAngle || 0), 360), true);
-    }
-    const setRoundRect = (layerIdx, row) => {
-      if (overrideSize != null) return;
-      if (padShapeByte(row.shape) === 9) {
-        const pct = Math.min(100, Math.max(0, Math.round(Atr.padCornerRatio({...o, ...row}) * 200)));
-        details[532 + layerIdx] = 9;
-        details[564 + layerIdx] = pct;
-      }
-    };
-    if (useTmb) {
-      setRoundRect(0, topR);
-      for (let k = 1; k <= 30; k++) setRoundRect(k, midR);
-      setRoundRect(31, botR);
-    } else if (padShapeByte(rawShape) === 9) {
-      for (let k = 0; k < 32; k++) setRoundRect(k, topR);
-    }
-    // Altium binary Pad blocks 1..3 are shortStrings ("", "|&|0", "").
-    const nulStr = shortStringBytes(""), padSig = shortStringBytes("|&|0");
-    return wrapTyped(2, shortStringBytes(o.number ?? ""), nulStr, padSig, nulStr, geom, details);
+    const stack = o.padStack;
+    let rows;
+    if (anchor != null) rows = {top: {w: anchor, h: anchor, shape: "round"}};
+    else if (o.stackMode === "tmb" && ["Top", "Mid", "Bottom"].every(k => stack?.[k])) rows = {top: stack.Top, mid: stack.Mid, bottom: stack.Bottom, tmb: true};
+    else if (o.stackMode === "full" && stack?.Top && stack?.Bottom) rows = {top: stack.Top, mid: Object.entries(stack).find(([k]) => /^Inner /.test(k))?.[1] || stack.Top, bottom: stack.Bottom, tmb: true};
+    else rows = {top: {w: o.holeOnly ? 0 : o.w, h: o.holeOnly ? 0 : o.h, shape: String(o.shape || "round").toLowerCase()}};
+    if (anchor == null && o.stackMode === "full") report?.("Full per-layer pad stacks export as Top/Middle/Bottom stacks in binary .PcbLib.");
+    return AR.padRecord(o, rows, layerByte);
   }
-  function binText(o, layerByte, wideIdx) {
-    const size = o.size > 0 ? o.size : 1, width = o.width > 0 ? o.width : Math.min(.25, size / 8);
-    const geom = new Uint8Array(123), dv = initHeader(geom, layerByte);
-    dv.setInt32(13, ticks(o.x), true); dv.setInt32(17, ticks(-o.y), true);
-    dv.setInt32(21, ticks(size), true);
-    dv.setUint16(25, o.strokeFont === "sans" ? 2 : o.strokeFont === "serif" ? 3 : 1, true);
-    dv.setFloat64(27, mod(-(o.angle || 0), 360), true);
-    geom[35] = o.mirrored ? 1 : 0;
-    dv.setInt32(36, ticks(width), true);
-    geom[40] = 0;
-    geom[41] = 0;
-    if (o.font === "truetype") {
-      geom[43] = 1;
-      geom[44] = o.bold ? 1 : 0;
-      geom[45] = o.italic ? 1 : 0;
-      const fam = String(o.family || "Arial").slice(0, 31);
-      for (let i = 0; i < fam.length; i++) dv.setUint16(46 + i * 2, fam.charCodeAt(i), true);
-      if (o.inverted) {
-        geom[110] = 1;
-        if (Number.isFinite(o.margin)) dv.setInt32(111, ticks(o.margin), true);
-      }
-    }
-    dv.setUint32(115, wideIdx >>> 0, true);
-    return wrapTyped(5, geom, shortStringBytes(o.text || ""));
-  }
-  function binPolyBody(type, layerByte, rings, propsFields, report, {keepout = false} = {}) {
-    const cleanRings = rings.map(ring => ring.length > 3 && Math.hypot(ring[0][0] - ring.at(-1)[0], ring[0][1] - ring.at(-1)[1]) < 1e-8 ? ring.slice(0, -1) : ring).filter(r => r.length >= 3);
-    if (!cleanRings.length) return null;
-    const propStr = record(propsFields, report).slice(1); // Binary region/body props omit leading '|'
-    const propBytes = concatBytes([AR.encodeCp1252(propStr, true), new Uint8Array([0])]);
-    const header = new Uint8Array(22);
-    const hdv = initHeader(header, layerByte, {keepout});
-    hdv.setUint16(14, Math.max(0, cleanRings.length - 1), true);
-    hdv.setUint32(18, propBytes.length, true);
-    const ringChunks = [];
-    for (const ring of cleanRings) {
-      const rb = new Uint8Array(4 + ring.length * 16), rdv = new DataView(rb.buffer);
-      rdv.setUint32(0, ring.length, true);
-      ring.forEach(([x, y], k) => {
-        rdv.setFloat64(4 + k * 16, x * TICK_SCALE, true);
-        rdv.setFloat64(4 + k * 16 + 8, -y * TICK_SCALE, true);
-      });
-      ringChunks.push(rb);
-    }
-    return wrapTyped(type, concatBytes([header, propBytes, ...ringChunks]));
-  }
+  const regionRecord = (type, layerByte, rings, propsFields, report, {keepout = false} = {}) =>
+    AR.contourRecord(type, layerByte, rings, null, record(propsFields, report).slice(1), false, {keepout}); // binary props omit the leading '|'
   function pcbLibFileHeader(libName) {
     const title = "PCB 6.0 Binary Library File", uid = uniqueId("pcblib/" + libName);
     const out = new Uint8Array(4 + 1 + title.length + 8 + 4 + 1 + uid.length);
@@ -928,7 +754,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (s.kind === "text" || s.kind === "label") {
           if (!s.text && s.kind === "text") continue;
           const wIdx = addWide(s.text || "");
-          primitives.push(binText(s, layerByte, wIdx));
+          primitives.push(AR.textRecord(s, layerByte, wIdx));
           counts.texts++;
           continue;
         }
@@ -939,7 +765,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               const a = (k / 32) * Math.PI * 2;
               ring.push([s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a)]);
             }
-            const rec = binPolyBody(11, layerByte, [ring], [
+            const rec = regionRecord(11, layerByte, [ring], [
               ["V7_LAYER", layerName], ["KIND", 0], ["SUBPOLYINDEX", -1],
               ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ...(keep ? [["KEEPOUT", "TRUE"], ...(s.keepoutRestrictions != null ? [["KEEPOUTRESTRICTIONS", s.keepoutRestrictions]] : [])] : []),
@@ -948,7 +774,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
             ], report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
           } else {
-            primitives.push(binArc([s.x, s.y], s.r, 0, 360, layerByte, s.width || .12, keepOpts));
+            primitives.push(AR.arcRecord([s.x, s.y], s.r, 0, 360, layerByte, s.width || .12, keepOpts));
             counts.arcs++;
           }
           continue;
@@ -958,7 +784,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const start = mod(arc.ccw ? arc.start : arc.end, 360);
           const full = Math.abs(Atr.arcSweep(arc)) === 360;
           const end = full ? start + 360 : mod(arc.ccw ? arc.end : arc.start, 360);
-          primitives.push(binArc(arc.c, arc.r, start, end, layerByte, s.width > 0 ? s.width : .1, keepOpts));
+          primitives.push(AR.arcRecord(arc.c, arc.r, start, end, layerByte, s.width > 0 ? s.width : .1, keepOpts));
           counts.arcs++;
           continue;
         }
@@ -976,7 +802,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               const rw = Math.hypot(...u), rh = Math.hypot(...v);
               if (rw > 0 && rh > 0 && Math.abs(u[0] * v[0] + u[1] * v[1]) <= 1e-7 * rw * rh && Math.hypot(c[0] - u[0] - d[0], c[1] - u[1] - d[1]) <= 1e-6) {
                 const cx = (a[0] + c[0]) / 2, cy = (a[1] + c[1]) / 2, ang = Math.atan2(u[1], u[0]) * 180 / Math.PI;
-                primitives.push(binFill(cx - rw / 2, cy + rh / 2, cx + rw / 2, cy - rh / 2, ang, layerByte, keepOpts));
+                primitives.push(AR.fillRecord(cx - rw / 2, cy + rh / 2, cx + rw / 2, cy - rh / 2, ang, layerByte, keepOpts));
                 counts.fills++;
                 handledFill = true;
               }
@@ -993,7 +819,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               ...(Number.isFinite(s.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(s.maskExpansion)]] : []),
               ...(Number.isFinite(s.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(s.pasteExpansion)]] : [])
             ];
-            const rec = binPolyBody(11, layerByte, rings, propsFields, report, keepOpts);
+            const rec = regionRecord(11, layerByte, rings, propsFields, report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
           }
           continue;
@@ -1001,7 +827,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const closed = (s.closed || s.fill) && pts.length >= 3 && !Atr.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
         for (let k = 1; k < closed.length; k++) {
           if (Atr.same(closed[k - 1], closed[k])) continue;
-          primitives.push(binTrack(closed[k - 1], closed[k], layerByte, s.width > 0 ? s.width : .1, keepOpts));
+          primitives.push(AR.trackRecord(closed[k - 1], closed[k], layerByte, s.width > 0 ? s.width : .1, keepOpts));
           counts.tracks++;
         }
       }
@@ -1014,8 +840,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (p.kind === "via") {
           if (!(p.diameter > 0 && p.drill > 0)) { counts.skippedVias++; onFeature?.("Via", "dropped", padRef, "Footprint via has invalid diameter or drill."); continue; }
           const simplified = (p.stackMode && p.stackMode !== "simple") || p.backdrill || (p.shape && p.shape !== "round");
-          if (simplified) counts.simplifiedVias++;
-          primitives.push(binVia(p, report));
+          if (simplified) {
+            counts.simplifiedVias++;
+            report("Footprint via stack, shape or backdrill settings were simplified in the binary .PcbLib record.");
+          }
+          primitives.push(AR.viaRecord(p, [p.x, p.y]));
           counts.vias++;
           fpPadIdx++;
           onFeature?.("Via", simplified ? "approximated" : "kept", padRef, simplified ? "Footprint via stack, shape or backdrill simplified in binary .PcbLib." : undefined);
@@ -1033,7 +862,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (customPoly) {
           // Ensure at least 1 tick (2.54 nm) anchor in binary PcbLib so the binary pad parser never drops it before the companion region merges.
           const anchor = Math.max(drill > 0 ? drill : TICK, AR.inscribedPadSize(customPoly, pw, ph, drill));
-          primitives.push(binPad(p, Atr, anchor, report));
+          primitives.push(binPad(p, anchor, report));
           const localPadIdx = fpPadIdx++;
           fpEmittedPads++;
           counts.pads++;
@@ -1045,7 +874,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const targetLayers = drill > 0 ? ["Top", "Bottom"] : [p.layer || "Top"];
           for (const tl of targetLayers) {
             const lb = pcbLayerByte(tl) || 1, ln = pcbLayerName(tl) || "TOP";
-            const rec = binPolyBody(11, lb, [ring], [
+            const rec = regionRecord(11, lb, [ring], [
               ["V7_LAYER", ln], ["KIND", 0], ["SUBPOLYINDEX", -1], ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ["WAFFLE.CUSTOMPAD", tag], ["WAFFLE.CUSTOMPADINDEX", localPadIdx],
               ["WAFFLE.CUSTOMPADW", mil(pw)], ["WAFFLE.CUSTOMPADH", mil(ph)],
@@ -1057,7 +886,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         } else {
           const isFull = p.stackMode === "full";
           if (isFull) counts.fullStackPads++;
-          primitives.push(binPad(p, Atr, null, report));
+          primitives.push(binPad(p, null, report));
           fpPadIdx++;
           fpEmittedPads++;
           counts.pads++;
@@ -1090,7 +919,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (embedded) fields.push(["MODEL.CHECKSUM", embedded.checksum], ["MODEL.NAME", embedded.file]);
           else if (b.file) fields.push(["MODEL.NAME", sanitizeModelFile(b.file)]);
         }
-        const rec = binPolyBody(12, lb, b.rings || [], fields, report);
+        const rec = regionRecord(12, lb, b.rings || [], fields, report);
         if (rec) {
           primitives.push(rec); counts.bodies3d++;
           if (b.type === "step" && !embedded) {

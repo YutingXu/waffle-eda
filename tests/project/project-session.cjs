@@ -9,7 +9,7 @@ function loadScript(ctx, rel) {
   vm.runInContext(fs.readFileSync(full, "utf8"), ctx, {filename: full});
 }
 
-const done = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const loggedErrors = [];
   const ctx = vm.createContext({
     console: {...console, error: (...args) => loggedErrors.push(args)},
@@ -243,6 +243,4 @@ const done = (async () => {
   }
 
   console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore");
-})();
-globalThis.__testDone = done;
-done.catch(err => { console.error(err); if (typeof process !== "undefined") process.exitCode = 1; });
+});

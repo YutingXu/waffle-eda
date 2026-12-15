@@ -141,7 +141,7 @@ globalThis.WaffleMCAD = (() => {
     const parts = [], holes = [], keepouts = [], bends = [];
     for (const i of doc.items || []) {
       if (i.kind === "part") {
-        const def = defs.get(i.def);
+        const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
         if (!def?.footprint) continue;
         parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(i.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
           side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(i, def, project), package: String(def.footprint.name || def.name || def.id), def: def.id,

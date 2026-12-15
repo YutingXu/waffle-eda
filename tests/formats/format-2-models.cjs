@@ -63,7 +63,7 @@ assert.throws(() => decode(gzip.subarray(0, -1), ref));
 assert.throws(() => encode(step, {signal: {aborted: true}}), /cancelled/);
 assert.throws(() => decode(gzip, {...ref, signal: {aborted: true}}), /cancelled/);
 assert.equal(hex(gzip), originalStored);
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const crc = gzip.slice(); crc[crc.length-8] ^= 1;
   assert.deepEqual(await verify(gzip, ref), {length:step.length, sha256:ref.sha256});
   await assert.rejects(verify(gzip, {...ref, sha256:"0".repeat(64)}), /SHA-256/);
@@ -71,4 +71,4 @@ globalThis.__testDone = (async () => {
   await assert.rejects(verify(surplus, ref), /trailing/);
   await assert.rejects(verify(gzip, {...ref, signal:{aborted:true}}), /cancelled/);
   console.log("ok - canonical model gzip, bounded single-member decoding and exact source bytes");
-})().catch(error => {console.error(error);process.exitCode=1;});
+});

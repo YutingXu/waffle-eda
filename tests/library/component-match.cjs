@@ -174,6 +174,7 @@ function recorded(project, fn) {
   assert.ok(polar.polarized&&!polar.reversible);
   assert.ok(C.describe({...part("r","R1","",0),pinNets:{}},{id:"res",prefix:"R",symbol:pins,parameters:{Resistance:"10k"}}).reversible);
 }
+let sliced;
 // Optimal total weight: the locally best A-X would leave B without an alternative. The
 // Hungarian assignment instead selects A-Y + B-X; both uncertain pairs remain reviewable.
 {
@@ -184,7 +185,7 @@ function recorded(project, fn) {
   const pairs=C.finish(C.steps(l,r)).pairs;assert.equal(pairs.get("a").target,"y");assert.equal(pairs.get("b").target,"x");
   const many=Array.from({length:160},(_,i)=>rec("s"+i,"R?",{1:"GND"}));
   const iter=C.steps(many,many.map(x=>({...x,key:"t"+x.key,ids:[]})));assert.equal(iter.next().done,false);
-  globalThis.__testDone=C.inSlices(iter,()=>false).then(r=>assert.equal(r,null));
+  sliced=C.inSlices(iter,()=>false).then(r=>assert.equal(r,null));
 }
 // Large boards: thousands of interchangeable parts on shared nets keep a bounded candidate list
 // per part and are assigned in chunks, so memory and time stay far from cubic. Re-annotated
@@ -205,7 +206,7 @@ function recorded(project, fn) {
 }
 // Reviewing a second row on the same committed project reuses the global solution. A real
 // journaled edit invalidates it, and direct validation remains independent of this cache.
-globalThis.__testDone=globalThis.__testDone.then(async()=>{
+require("../support/async-suite.cjs")(()=>sliced.then(async()=>{
   const {p,s}=fixture(), solve=C.steps;let calls=0;
   U.reset();U.mark(p);
   C.steps=function*(...args){calls++;return yield* solve(...args);};
@@ -217,5 +218,5 @@ globalThis.__testDone=globalThis.__testDone.then(async()=>{
     await E.planAsync(p,{reconcile:false});assert.equal(calls,2,"changed evidence is rescored");
     E.validate(p,q);assert.ok(calls>=3,"validation checks the live model");
   }finally{C.steps=solve;U.reset();}
-});
+}));
 console.log("PASS smart correspondence in ECO and Compare, reannotation in place, reviewed copies and replacements, package swaps, scoped net renames, repeated channels, global assignment, cancellation and undo");
