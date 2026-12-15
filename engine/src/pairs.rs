@@ -162,3 +162,59 @@ pub fn grid(boxes: &[f64], size: f64, reach: f64, split: Option<usize>, owner: &
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs_of(out: &[u32]) -> Vec<(usize, usize)> { out.chunks(2).map(|p| (p[0] as usize, p[1] as usize)).collect() }
+    fn run(boxes: &[f64], split: Option<usize>, owner: &[u32]) -> Vec<(usize, usize)> {
+        match grid(boxes, 1.0, 0.2, split, owner) { Ok(out) => pairs_of(&out), Err(_) => panic!("grid failed") }
+    }
+    /// A row of overlapping unit boxes, every third one spanning the whole row (a big feature).
+    fn boxes(n: usize, big: bool) -> Vec<f64> {
+        (0..n).flat_map(|i| {
+            let x = i as f64 * 0.5;
+            if big && i % 3 == 0 { vec![-100.0, 0.0, 6000.0, 1.0] } else { vec![x, 0.0, x + 1.0, 1.0] }
+        }).collect()
+    }
+
+    #[test]
+    fn split_visits_the_cross_pairs_in_the_whole_lists_order() {
+        let b = boxes(12, false);
+        let all = run(&b, None, &[]);
+        let cross: Vec<_> = all.iter().copied().filter(|&(i, j)| i < 5 && j >= 5).collect();
+        assert!(!cross.is_empty());
+        assert_eq!(run(&b, Some(5), &[]), cross);
+    }
+
+    #[test]
+    fn split_with_big_features_orients_each_pair_first_side_first() {
+        let b = boxes(12, true);
+        let mut want: Vec<_> = run(&b, None, &[]).into_iter().filter_map(|(i, j)| {
+            let (a, c) = (i.min(j), i.max(j));
+            (a < 5 && c >= 5).then_some((a, c))
+        }).collect();
+        let mut got = run(&b, Some(5), &[]);
+        assert!(got.iter().all(|&(i, j)| i < 5 && j >= 5));
+        want.sort(); got.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn owner_drops_the_pairs_of_one_owner() {
+        let b = boxes(12, true);
+        let owner: Vec<u32> = (0..12).map(|i| (i / 2) as u32).collect();
+        let want: Vec<_> = run(&b, None, &[]).into_iter().filter(|&(i, j)| owner[i] != owner[j]).collect();
+        assert_eq!(run(&b, None, &owner), want);
+        assert!(run(&b, None, &owner).len() < run(&b, None, &[]).len());
+    }
+
+    #[test]
+    fn invalid_owner_length_and_empty_sides() {
+        let b = boxes(4, false);
+        assert!(matches!(grid(&b, 1.0, 0.2, None, &[1, 2]), Err(Error::Invalid)));
+        assert!(run(&b, Some(0), &[]).is_empty());
+        assert!(run(&b, Some(4), &[]).is_empty());
+    }
+}
