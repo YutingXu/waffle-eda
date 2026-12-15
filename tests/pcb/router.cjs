@@ -1426,6 +1426,44 @@ test("walkaround runs a fixed-turn walk only when it would differ from one alrea
   assert.deepEqual(cluster.path, [[0, 0], [5.5683, 0], [6.709, -1.1407], [8.8593, -1.1407], [10, 0]]);
 });
 
+test("offArea marks exactly the grid points insideArea rejects, edges and vertices on grid points included", () => {
+  const star = Array.from({length:14}, (_, i) => [5 + (i % 2 ? 2 : 4.5) * Math.cos(Math.PI * i / 7), 5 + (i % 2 ? 2 : 4.5) * Math.sin(Math.PI * i / 7)]);
+  const rings = [
+    [[1, 1], [8, 1], [8, 6], [1, 6]],                                      // edges and corners on grid points
+    [[0, 0], [9, 0], [9, 2], [4, 2], [4, 7], [9, 7], [9, 9], [0, 9]],      // concave, horizontal edges on rows
+    [[2, 1], [8.05, 4.5], [2, 8], [2, 8], [3.3, 4.5]],                     // repeated vertex, slanted edges
+    star, Array.from({length:512}, (_, i) => [5 + 6 * Math.cos(2 * Math.PI * i / 512), 5 + 6 * Math.sin(2 * Math.PI * i / 512)]),
+    // Vertical edges one rounding step either side of 0.1 mm grid points (3 * .1, 0.9 + ulp, ...): x / pitch rounds the wrong way.
+    [[.30000000000000004, .55], [2.4000000000000004, .55], [2.4000000000000004, 2.55], [.30000000000000004, 2.55]],
+    [[.9000000000000001, .55], [1.8000000000000003, .55], [1.8000000000000003, 2.55], [.9000000000000001, 2.55]]
+  ];
+  const areas = [{}, {outline:rings[4]}, {outline:rings[1], cutouts:[rings[0], rings[3]]}, {cutouts:[rings[2]]}, {outline:rings[4], corridor:rings[3]}, {corridor:rings[0]}, {outline:rings[5]}, {outline:rings[6]}];
+  for (const [x0, y0, pitch] of [[0, 0, .5], [-.3, .2, .1], [1, 1, 1 / 3], [0, 0, .1]]) {
+    const nx = Math.ceil((10 - x0) / pitch) + 1, ny = Math.ceil((10 - y0) / pitch) + 1;
+    for (const {outline, cutouts, corridor} of areas) {
+      const W = {outline, cutouts}, off = R.core.offArea(W, corridor || null, x0, y0, pitch, nx, ny);
+      if (!outline && !cutouts && !corridor) { assert.equal(off, null); continue; }
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const x = x0 + i * pitch, y = y0 + j * pitch, inside = R.core.insideOutline(W, x, y) && (!corridor || globalThis.WaffleGeometry.inRingAt(x, y, corridor));
+        assert.equal(off[j * nx + i], inside ? 0 : 1, "point " + i + "," + j);
+      }
+    }
+  }
+});
+
+test("grid routing reads the board outline per row, not per cell", () => {
+  const V = 64, outline = Array.from({length:V}, (_, i) => [10 + 9 * Math.cos(2 * Math.PI * i / V), 10 + 9 * Math.sin(2 * Math.PI * i / V)]);
+  const board = {kind:"pcb", outline, items:[{id:"v", kind:"via", x:10, y:10, diameter:1, drill:.5, layer:"Multi", net:"B"}]};
+  const W = R.world(board, new Map(), {revision:1});
+  let reads = 0;
+  W.outline = new Proxy(W.outline, {get(t, k) { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return t[k]; }});
+  const r = R.route(board, new Map(), {net:"S", from:[6, 10], to:[14, 10], layers:["Top"], method:"grid", budgetMs:1e6, world:W, width:.2, rules:{clearance:.2}});
+  assert.equal(r.method, "grid");
+  assert.deepEqual(r.legs[0].points.map(p => p.map(v => +v.toFixed(3))), [[6, 10], [6.9, 9.1], [13.1, 9.1], [14, 10]]);
+  // 161 x 81 cells at 0.1 mm: two reads per edge per row (10,368) where each cell used to test the ring (1,669,248).
+  assert.ok(reads <= 81 * 2 * V, "outline reads " + reads);
+});
+
 test("addVia checks Bottom layer clearance (span 0..127)", () => {
   const board = {kind:"pcb", items:[
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
