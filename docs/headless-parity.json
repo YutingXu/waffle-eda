@@ -8871,7 +8871,7 @@
    "menus": [
     "design"
    ],
-   "reason": "chooses a schematic sheet template and edits its title block in a dialog. No headless tool applies a sheet template; render draws the sheet with its title block.",
+   "reason": "applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block.",
    "sources": [
     "packages/schematic-authoring/sch-objects.js menuItem",
     "packages/schematic-authoring/sch-templates.js registerAction"
@@ -11555,6 +11555,7 @@
   "set_units",
   "set_variant",
   "sheet_cross_refs",
+  "sheet_setup",
   "slide_track",
   "swap_components",
   "swap_footprint",
