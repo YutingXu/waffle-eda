@@ -81,4 +81,4 @@ async function run(){
   assert.deepEqual((await save()).documents[0],state,"a second restoration applies to the current Undo revision");
   console.log("PASS saved project Import Report appearance picker, cancel, source verification, retained edits, saved appearance, undo and redo");
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

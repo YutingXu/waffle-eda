@@ -11,7 +11,7 @@ if (ric) globalThis.requestIdleCallback = ric;
 const I = globalThis.WaffleIdle, now = () => globalThis.performance?.now?.() ?? Date.now();
 const spin = ms => { const t = now(); while (now() - t < ms); };
 const next = fn => new Promise(r => I.idle(d => { fn(d); r(); }, {timeout: 5000}));
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.equal(I.native, false);
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const diagnostics = globalThis.WaffleDiagnostics;
@@ -71,5 +71,4 @@ globalThis.__testDone = (async () => {
   await new Promise(r => { I.idle(() => spin(30), {timeout: 5000}); I.idle(d => { left = d.didTimeout ? null : d.timeRemaining(); r(); }, {timeout: 5000}); });
   if (left != null) assert.ok(left <= 21, "the second callback's deadline counts the first: " + left);
   console.log("ok - callbacks in one slice share its deadline");
-})();
-globalThis.__testDone.catch(e => { console.error(e); if (globalThis.process) process.exitCode = 1; });
+});

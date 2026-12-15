@@ -118,7 +118,7 @@ async function sharedDocumentSettings() {
   console.log("desktop and MCP share sheet/header/metadata and table writes, with exact LF/CRLF recovery");
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const definition = {id:"definition", name:"Library",
     footprint:{name:"Fixture", pads:[{id:"pad-a", number:"1", x:1.2, y:0, w:1, h:1, shape:"rect"},
       {id:"pad-b", number:"2", x:2.4, y:0, w:1, h:1, shape:"rect"}]}};
@@ -185,4 +185,4 @@ globalThis.__testDone = (async () => {
     console.log(kind + ": 1 encoded row, 0 decoded saved rows, " + planned.metrics.transferBytes + " bytes of splice text for " + file.byteLength + " authored bytes");
   }
   await sharedDocumentSettings();
-})().catch(error => { console.error(error); process.exitCode = 1; throw error; });
+});

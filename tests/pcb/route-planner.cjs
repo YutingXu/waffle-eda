@@ -11,6 +11,8 @@ require("../../app/packages/pcb-pours/pcb-pours.js");
 require("../../app/packages/pcb-pours/polygon-pour.js");
 require("../../app/packages/dfm-dfa/dfa.js");
 require("../../app/packages/pcb-editing/rooms.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs for auto placement
 require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");

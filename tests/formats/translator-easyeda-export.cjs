@@ -272,4 +272,4 @@ async function usedRulesInFirstSave() {
     console.log("PASS actual first Save counts only sourced or authored EasyEDA rule dimensions, using typed scopes, historical source and native storage reopens");
   }finally{C.cancel();cleanup();}
 }
-usedRulesInFirstSave().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(usedRulesInFirstSave);

@@ -122,7 +122,8 @@ globalThis.WaffleGeometry = (() => {
       const cell = v => Math.floor(v / size);
       // A cell walk steps by one, which never ends past 2^53 or at an infinite bound (a NaN bound walks no
       // cell). insert, remove and walk refuse such a range (WaffleSpatial coarsens until it is safe); query
-      // then tests the stored cells instead.
+      // then tests the stored cells instead. A safe range is still walked cell by cell, so the caller bounds
+      // how many cells a box may cover (WaffleSpatial: 24; boxPairs sends a box over 4096 cells to its big list).
       const stalls = c => c === c && !Number.isSafeInteger(c);
       const walkable = (cx0, cy0, cx1, cy1) => Number.isSafeInteger(cx0) && Number.isSafeInteger(cy0) && Number.isSafeInteger(cx1) && Number.isSafeInteger(cy1);
       function cellRange(x0, y0, x1, y1) {

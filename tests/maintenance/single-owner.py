@@ -482,6 +482,7 @@ KIT_FAMILIES = {
         "packages/import-export-eagle-easyeda/import-eagle.js": 2, "packages/insights/insights-pcb.js": 2, "packages/pcb-autorouter/autorouter.js": 2,
         "packages/pcb-pours/polygon-pour.js": 2, "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 2,
         "packages/pdn/pdn.js": 2, "packages/schematic-authoring/sch-clusters.js": 2, "packages/schematic-authoring/sch-objects.js": 2,
+        "packages/schematic-authoring/wire-edit.js": 1,
         "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
     }),
     "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {

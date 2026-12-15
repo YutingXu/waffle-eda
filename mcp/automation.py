@@ -51,6 +51,8 @@ def _encode_png(width, height, rgba_bytes):
 STRING = {"type": "string", "maxLength": 512}
 DOC = {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."}
 SHA = {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Refuse unless the saved file still has this SHA-256 (file_revision)."}
+EFFORT_MS = ("Effort budget in milliseconds of routing work on a reference machine, so a result is the same on any machine. "
+             "A call still running after ten times this in real time stops with a time-limit error")
 OFFSET = {"type": "integer", "minimum": 0}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 200}
 OUTPUT = {"type": "string", "maxLength": 1024, "description": "Relative subdirectory inside <project>-outputs/ (defaults to <kind>, e.g. fabrication, bom, render). Must be a relative path with no '..' or leading '.'."}
@@ -754,7 +756,7 @@ class Automation:
                   corridor={"type": "array", "minItems": 3, "maxItems": 4096, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
                             "description": "Keep the route's centreline inside this closed polygon of [x, y] points in mm (a route corridor). Both ends must lie inside it. Not with room."},
                   room={"type": "string", "maxLength": 512, "description": "Keep the route inside the room with this name (or id), as Route in Corridor does. Not with corridor."},
-                  time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000}, **edit), ["from", "to"], "edit")
+                  time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000, "description": EFFORT_MS + " (default 2000)."}, **edit), ["from", "to"], "edit")
         tool("suggest_route", "Suggest how to route one connection (Route Suggestions): the best legal completion between two pads (or points) and up to three alternatives "
              "(fewer vias, shorter, another layer, push aside), each with length, vias, layers, the reasons it looks that way, and its edit plan as a proposal. "
              "Read-only: nothing is written; apply a plan with route_connection or in the editor (Tab).",
@@ -762,7 +764,7 @@ class Automation:
                   alternatives={"type": "integer", "minimum": 0, "maximum": 4, "description": "How many suggestions to return (default 4; 0 or 1 = best only)."},
                   habits={"type": "boolean", "description": "Weigh by the board's own routing conventions (default true). Rules always win."},
                   shove={"type": "boolean", "description": "Allow a push-and-shove alternative (default true)."},
-                  time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000}), ["from", "to"], "read")
+                  time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000, "description": EFFORT_MS + " (default 1500)."}), ["from", "to"], "read")
         tool("autoroute", "Autoroute unrouted connections (all, or the given nets or components) and propose the result with a summary of routed and failed connections.",
              dict(document_id=DOC, nets=NAMES, components=NAMES, layers={"type": "array", "items": {"type": "string", "maxLength": 32}, "minItems": 1, "maxItems": 32, "uniqueItems": True},
                   strategy={"enum": ["default2", "multi", "orthogonal", "dense", "single"]},

@@ -288,7 +288,23 @@ globalThis.WafflePlaceholders = (() => {
     }
     return out;
   }
-  function candidatePins(def, family) {
+  // A definition's pins with their functions, per family, kept by Waffle.gate's rule: while the change
+  // journal holds the project (here, the project being read) and nothing is unrecorded, every edit of a
+  // definition moves WaffleUndoStore.libraryVersion, which clears them. Otherwise nothing is kept.
+  // The limit: a definition changed in place and asked about before the change reaches the journal
+  // (the editor's touch, or headless touched()) reads the kept pins.
+  let pinViews = new WeakMap(), pinVersion;
+  function candidatePins(project, def, family) {
+    const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
+    if (version !== pinVersion) { pinVersion = version; pinViews = new WeakMap(); }
+    const keep = store?.root?.() === project && !store.unrecorded?.();
+    let views = keep ? pinViews.get(def) : null;
+    if (views?.has(family)) return views.get(family);
+    const pool = functionPins(def, family);
+    if (keep) { if (!views) pinViews.set(def, views = new Map()); views.set(family, pool); }
+    return pool;
+  }
+  function functionPins(def, family) {
     const multi = (def.symbol?.parts || 1) > 1;
     return (def.symbol?.pins || []).map(p => {
       const got = p.fn ? {fn: p.fn, unit: 0} : infer(p.name, family) || (family === "switch" ? {fn: "", unit: 0} : null);
@@ -303,8 +319,11 @@ globalThis.WafflePlaceholders = (() => {
   function mapping(project, part, def, o = {}) {
     const ph = project.library.find(d => d.id === part.def);
     if (!isPlaceholder(ph)) fail("That part is not a placeholder.");
+    return mapTo(project, part, ph, def, o);
+  }
+  function mapTo(project, part, ph, def, o) {
     const family = ph.generic.family, conn = o.connected || connected(project, part, ph);
-    const pool = candidatePins(def, family), used = new Set(), map = {}, inferred = new Set();
+    const pool = candidatePins(project, def, family), used = new Set(), map = {}, inferred = new Set();
     const pins = (ph.symbol?.pins || []).filter(p => p.fn).sort((a, b) => conn.has(String(b.number)) - conn.has(String(a.number)));
     for (const p of pins) {
       const fn = norm(p.fn), u = (ph.symbol.parts || 1) > 1 ? (p.part || 0) : 1, ok = SAME[fn] || [fn];
@@ -329,18 +348,19 @@ globalThis.WafflePlaceholders = (() => {
   const prefixOf = def => String(def.prefix || "").toUpperCase();
   // Existing library components (project library, library sources, extra pools) that cover every
   // connected function, best first: complete coverage, then fewer spare functions, then a footprint.
-  function candidates(project, part, o = {}) {
+  // keep (optional): only the definitions it accepts are mapped and ranked.
+  function candidates(project, part, o = {}, keep = null) {
     const ph = project.library.find(d => d.id === part?.def);
     if (!isPlaceholder(ph)) fail("That part is not a placeholder.");
     const F = FAMILIES[ph.generic.family], conn = connected(project, part, ph);
     const pools = [{name: "Project library", defs: project.library}];
-    if (o.sources !== false) try { for (const lib of L()?.sourceStore?.list?.() || []) pools.push({name: lib.name, library: lib.id, defs: lib.defs, lib}); } catch { /* storage unavailable */ }
+    if (o.sources !== false) try { for (const lib of L()?.sourceStore?.sources?.() || []) pools.push({name: lib.name, library: lib.id, defs: lib.defs, lib}); } catch { /* storage unavailable */ }
     for (const extra of o.pools || []) pools.push(extra);
     const out = [];
     for (const pool of pools) for (const d of pool.defs || []) {
-      if (!d?.symbol || obj(d.generic) || d.mirrorOf) continue;
+      if (!d?.symbol || obj(d.generic) || d.mirrorOf || (keep && !keep(d))) continue;
       if (prefixOf(d) && F.prefix && prefixOf(d)[0] !== F.prefix[0] && !(F.prefix === "U" && /^(IC|U)/.test(prefixOf(d)))) continue;
-      const m = mapping(project, part, d, {connected: conn});
+      const m = mapTo(project, part, ph, d, {connected: conn});
       const covered = conn.size - m.missing.length;
       if (!Object.keys(m.map).length || (o.complete !== false && m.missing.length)) continue;
       const params = obj(d.parameters) ? d.parameters : {};
@@ -417,7 +437,7 @@ globalThis.WafflePlaceholders = (() => {
     if (op === "resolve") {
       let id = a.resolve_def_id;
       if (!p.library.some(d => d.id === id)) {
-        const c = candidates(p, part).find(x => x.def_id === id && x.lib) || fail("That component is not a candidate for " + part.ref + ".");
+        const c = candidates(p, part, {}, d => d.id === id).find(x => x.lib) || fail("That component is not a candidate for " + part.ref + ".");
         id = L().addFromLibrary(c.lib, c.def, p).id;
       }
       const {library, ...r} = resolve(p, part, id, {mapping: a.pin_map, force: a.force});

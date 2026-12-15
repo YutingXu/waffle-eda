@@ -197,6 +197,17 @@ class IndependentReader(unittest.TestCase):
         recorded = next(row["sha256"] for row in index if row["directory"] == folder.name)
         self.assertEqual(hashlib.sha256(digest_frame).hexdigest(), recorded)
 
+    def test_automatic_junction_field(self):
+        # The optional junction field auto (#382) reads as a plain value; a junction without it is manual.
+        folder = ROOT / "auto-junctions"
+        _, _, project, issues = read_file(folder / "Auto Junctions.waffle")
+        self.assertFalse(issues)
+        ref = next(record for record, _ in project.values() if record["kind"] == "document")
+        header, _, records, diagnostics = read_file(folder / ref["path"])
+        self.assertEqual((header["formatVersion"], header["requires"], diagnostics), ("2.0", [], {}))
+        junctions = [(record, raw) for record, raw in records.values() if record["kind"] == "junction"]
+        self.assertEqual([record.get("auto") for record, _ in junctions], [True, None])
+
     def test_capabilities_are_checked_before_body(self):
         header = b'{"kind":"pcb","formatVersion":"2.0","id":"p","requires":["continuation-parts-v1"]}\n'
         stream = io.BytesIO(header + b"\xff")
