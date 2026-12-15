@@ -13,6 +13,7 @@ require("../support/async-suite.cjs")(async () => {
   const ctx = vm.createContext({
     console,
     AbortController,
+    crypto: globalThis.crypto, __waffleUUIDSeed: globalThis.__waffleUUIDSeed, // JavaScriptCore has only the seed
     setTimeout,
     clearTimeout,
     Promise,
@@ -21,6 +22,7 @@ require("../support/async-suite.cjs")(async () => {
     WeakMap
   });
   ctx.globalThis = ctx;
+  loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
   loadScript(ctx, "app/shell/workbench/project-session.js");
   loadScript(ctx, "app/shell/workbench/workspace.js");
   loadScript(ctx, "app/shell/workbench/pane-host.js");

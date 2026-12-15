@@ -7,7 +7,6 @@
 // belongs to a ProjectSession and is released cleanly on dispose().
 globalThis.WaffleProjectSession = (() => {
   const G = globalThis;
-  let seq = 0;
 
   // The name a new project has until the user names it (the starter, New Project, Close Project), in the
   // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
@@ -87,7 +86,8 @@ globalThis.WaffleProjectSession = (() => {
   }
 
   function create(project, currentId, o = {}) {
-    const id = o.id || (G.WaffleUUIDv7?.next ? G.WaffleUUIDv7.next() : "proj-" + (++seq));
+    // The open project's key in this window (explorer rows, activateProject); not saved and not shared.
+    const id = o.id || G.WaffleUUID.next();
     const finalizers = new Set();
     return {
       id,

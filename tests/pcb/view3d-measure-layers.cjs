@@ -1277,4 +1277,19 @@ function make4LayerProject() {
   }
 }
 
+// The document builder (no ResolvedGeometry) draws a pad on an inner layer with its pad stack's Mid row, as
+// WaffleResolvedLand.effective resolves it, not with the outer-layer size. It called
+// WafflePCBAppearance.effectivePad, which that module never exported, so every pad took its outer size.
+{
+  const proj = A.project("PadStack3D"), doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  doc.stackup = ST.preset("4");
+  doc.items.push({id: "ps", kind: "pad", x: 20, y: 15, w: 1.0, h: 1.0, drill: 0.4, plated: true, layer: "Multi", shape: "round",
+    stackMode: "tmb", padStack: {Mid: {w: 3.0, h: 3.0, shape: "round"}}});
+  const part = ML.buildInnerCopperMeshes(proj, doc, {layerKeys: ["Inner 1"], includeVias: false, includePours: false}).parts.find(x => x.layerKey === "Inner 1");
+  assert.ok(part, "the inner layer has a mesh for the pad");
+  const b = meshBounds(part);
+  near(b[3] - b[0], 3.0, 1e-3, "the pad on Inner 1 is drawn with its pad stack's Mid row (3 mm), not its outer size (1 mm)");
+}
+
 console.log("PASS view3d-measure-layers: stackup Z elevations, inner copper layers, plated/blind/buried/backdrilled/slotted barrels, NPTH exclusion, 3D snapping, viewer integration and all PR review regressions.");

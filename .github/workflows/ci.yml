@@ -63,6 +63,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # the static step compares the check baselines with origin/main
       - name: Install the pinned Rust toolchain for application assets
         run: scripts/ci/install-rust.sh
       # Every step below runs even when an earlier one failed, so one run reports everything.

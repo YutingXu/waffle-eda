@@ -7,8 +7,7 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 //   WaffleStartPage.open({focus: "templates"|"recent", launch, welcome})  WaffleStartPage.close()
 //   WaffleStartPage.recent() -> Promise<[{name, path, when, timeKind, kind, badge, badgeKind, thumbnail, open()}]>
 //
-// Recent projects come from WaffleRecent when a module provides it (list()/entries() and open()),
-// otherwise from WaffleAutosave's recent slots, plus the native host's recent files.
+// Recent projects come from WaffleAutosave's recent slots and the native host's recent files.
 //
 // The first run offers a starting keyboard and mouse profile alongside the templates.
 // The Start Page’s Customise Waffle button opens the detailed walkthrough in this page.
@@ -144,10 +143,8 @@ globalThis.WaffleStartPage = (() => {
   }
   async function loadRecent() {
     const local = async () => {
-      const R = globalThis.WaffleRecent, AS = globalThis.WaffleAutosave;
-      if (R) {
-        return {rows:await (R.list?.() ?? R.entries?.() ?? R.recent?.()), source:"registry", open:e => (R.open || R.openRecent).call(R,e)};
-      } else if (AS?.recent) {
+      const AS = globalThis.WaffleAutosave;
+      if (AS?.recent) {
         await AS.refreshRecent?.();
         return {rows:AS.recent(),source:"autosave",open:e => AS.openRecent(e.slot ?? e)};
       }
