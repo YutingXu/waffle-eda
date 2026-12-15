@@ -399,8 +399,12 @@ globalThis.WaffleWireEdit = (() => {
   // The one rule for an automatic junction at p, which placing and pruning both ask (#382): wire corners
   // or ends meet there in three or more directions, or a wire ends or bends there on another wire's
   // interior, off its line (a T). Two wires that only pass through cross unconnected and get no dot.
-  // wires: at least the wires near p; with via, only a T that wire takes part in counts (what an edit touched).
-  function needsJunction(p,wires,via=null){
+  // A wire passing over a pin end, or over a power port, port, off-sheet connector or sheet entry, is joined
+  // to it as connectivity joins them, and gets a dot too (Altium's compiler-generated junction). A net label
+  // names the wire under it and gets none.
+  // items: at least the wires and terminals near p; with via, only a T or a pass-over that item takes part
+  // in counts (what an edit touched). defs: the library, for pins.
+  function needsJunction(p,items,via=null,defs=new Map()){
     const dirs=[],at=[];
     const ray=(v,q)=>{
       if(!q||same(v,q))return;
@@ -408,8 +412,9 @@ globalThis.WaffleWireEdit = (() => {
       const ux=dx/len,uy=dy/len;
       if(!dirs.some(([vx,vy])=>Math.abs(ux*vy-uy*vx)<=1e-6&&ux*vx+uy*vy>0))dirs.push([ux,uy]);
     };
-    const runs=[];
-    for(const w of wires){
+    const runs=[],terms=[];
+    for(const w of items){
+      if(passesOver(w)){terms.push(w);continue;}
       if(w.kind!=="wire"||A.isImplicitWire?.(w)||!(w.points?.length>=2))continue;
       const pts=A.wireVertices(w.points);runs.push([w,pts]);
       for(let i=0;i<pts.length;i++)if(same(pts[i],p)){ray(pts[i],pts[i-1]);ray(pts[i],pts[i+1]);at.push([w,pts,i]);}
@@ -433,7 +438,30 @@ globalThis.WaffleWireEdit = (() => {
         if(A.nearSegment(pts[i],a,b)<contact&&!same(pts[i],a)&&!same(pts[i],b)&&offLine(pts,i,a,b))return true;
       }
     }
+    for(const t of terms){
+      if(!A.terminalContacts(t,defs).some(q=>same(q,p)))continue;
+      for(const [w,pts] of runs)if((!via||w===via||t===via)&&!pts.some(q=>same(q,p))&&pts.some((q,n)=>n&&A.nearSegment(p,pts[n-1],q)<contact))return true;
+    }
     return false;
+  }
+  // The objects whose terminals a wire may pass over and join (needsJunction).
+  const passesOver=i=>i.kind==="part"||!!globalThis.WaffleSchObjects?.KINDS?.has(i.kind);
+  // Those terminals by point, skipping what a compile mask hides from connectivity: from the view's spatial
+  // query when there is one, else read from the whole sheet once (one per finish, shared by its steps).
+  // within(box): a map of point key -> {p, items}, at least the terminals in box; at(p): the items at p.
+  function passOverIndex(doc,defs,query){
+    const masked=globalThis.WaffleSchObjects?.maskedIds?.(doc,defs),live=query&&new Set(doc.items);
+    const over=t=>passesOver(t)&&!masked?.has(t.id)&&(!live||live.has(t));
+    const index=items=>{
+      const m=new Map();
+      for(const t of items)if(over(t))for(const q of A.terminalContacts(t,defs)){
+        const k=A.pointKey(q);let e=m.get(k);if(!e)m.set(k,e={p:q,items:[]});if(!e.items.includes(t))e.items.push(t);
+      }
+      return m;
+    };
+    let sheet=null;
+    const within=box=>query?index(query(box)):sheet??=index(doc.items);
+    return {over,within,at:p=>within(around(p,p,contact)).get(A.pointKey(p))?.items||[]};
   }
   // Replace an automatic junction with a manual one under a new id, in its place in the list. A new id, not
   // the mark cleared on the old one: when a peer's concurrent edit prunes the automatic dot, the collaboration
@@ -474,22 +502,27 @@ globalThis.WaffleWireEdit = (() => {
   // paste), at the wire vertices on or along them where needsJunction holds.
   // Each is marked auto: pruning removes only those (#382), so it applies after a paste, a channel copy or
   // a reload too. A junction placed by hand or imported has no mark and stays.
+  // opts.defs: the library, so pins count; opts.terminals: objects the edit moved, whose terminals may now
+  // sit on a wire; opts.query: the view's spatial query, to find terminals near the wires; opts.passOver: a
+  // passOverIndex to share.
   function autoJunctions(doc,wires=null,opts={}){
     const out=[];
     if(doc?.kind!=="schematic")return out;
     if(!opts.force && globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return out;
+    const {defs=new Map(),query=null}=opts,passOver=opts.passOver||passOverIndex(doc,defs,query),terminals=(opts.terminals||[]).filter(passOver.over);
     const rawAll=doc.items.filter(i=>i.kind==="wire" && !A.isImplicitWire?.(i) && i.points?.length>=2);
-    if(rawAll.length<2)return out;
+    if(!rawAll.length)return out;
+    const termPoints=terminals.flatMap(t=>A.terminalContacts(t,defs));
     // When finishing a subset of wires, pre-filter doc wires to those whose raw bounding box
     // overlaps the dirty wires' union bounding box so untouched wires on large sheets are skipped.
     let all=rawAll,targetList=null;
     if(wires!=null){
       const rawSet=new Set(rawAll);
       targetList=listOf(wires).filter(w=>rawSet.has(w));
-      if(!targetList.length)return out;
+      if(!targetList.length&&!termPoints.length)return out;
       if(targetList.length*4<rawAll.length){
         let tx0=Infinity,ty0=Infinity,tx1=-Infinity,ty1=-Infinity;
-        for(const w of targetList)for(const p of w.points){
+        for(const p of [...targetList.flatMap(w=>w.points),...termPoints]){
           if(p[0]<tx0)tx0=p[0];if(p[0]>tx1)tx1=p[0];if(p[1]<ty0)ty0=p[1];if(p[1]>ty1)ty1=p[1];
         }
         tx0-=contact;ty0-=contact;tx1+=contact;ty1+=contact;
@@ -499,7 +532,7 @@ globalThis.WaffleWireEdit = (() => {
           for(const p of w.points){if(p[0]<x0)x0=p[0];if(p[0]>x1)x1=p[0];if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1];}
           if(x1>=tx0&&x0<=tx1&&y1>=ty0&&y0<=ty1)all.push(w);
         }
-        if(all.length<2)return out;
+        if(!all.length)return out;
       }
     }
     const onWire=(p,pts,b)=>{
@@ -511,7 +544,7 @@ globalThis.WaffleWireEdit = (() => {
     const add=(p,via)=>{
       const k=A.pointKey(p);if(at.has(k))return;
       const cell=buckets.get(Math.floor(p[0]/CELL)+","+Math.floor(p[1]/CELL))||[];
-      if(!needsJunction(p,[...cell,...large].map(i=>all[i]),via))return;
+      if(!needsJunction(p,[...cell.map(i=>all[i]),...large.map(i=>all[i]),...(termAt().get(k)?.items||[])],via,defs))return;
       at.add(k);
       const j={id:A.id(),kind:"junction",x:p[0],y:p[1],auto:true};
       doc.items.push(j);out.push(j);
@@ -536,14 +569,30 @@ globalThis.WaffleWireEdit = (() => {
       const b=boxes[idx]=[x0-contact,y0-contact,x1+contact,y1+contact];
       if(!forCells(b,ck=>{let arr=buckets.get(ck);if(!arr)buckets.set(ck,arr=[]);arr.push(idx);}))large.push(idx);
     }
+    // The terminals near the wires, by point: the objects a wire may pass over (needsJunction).
+    let terms=null;
+    const termAt=()=>{
+      if(terms)return terms;
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(const b of boxes){if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
+      terms=new Map([...passOver.within([x0,y0,x1,y1])].map(([k,e])=>[k,{p:e.p,items:e.items.slice()}]));
+      for(const t of terminals)for(const q of A.terminalContacts(t,defs)){
+        const k=A.pointKey(q);let e=terms.get(k);if(!e)terms.set(k,e={p:q,items:[]});if(!e.items.includes(t))e.items.push(t);
+      }
+      return terms;
+    };
+    // A moved object's terminal that now sits on a wire.
+    for(const t of terminals)for(const q of A.terminalContacts(t,defs))add(q,t);
     const list=targetList?targetList.filter(w=>indexOf.has(w)):all;
     if(!list.length)return out;
     const seen=new Uint32Array(all.length);
     let stamp=0;
     for(const wire of new Set(list)){
       const wi=indexOf.get(wire),bw=boxes[wi],wPts=verts[wi];
-      // The candidates: the touched wire's own vertices, and the vertices of nearby wires that lie on it.
+      // The candidates: the touched wire's own vertices, the vertices of nearby wires that lie on it, and
+      // the terminals it passes over.
       for(const p of wPts)add(p,wire);
+      for(const {p} of termAt().values())if(onWire(p,wPts,bw))add(p,wire);
       seen[wi]=++stamp;
       const testPair=oi=>{
         if(seen[oi]===stamp)return;
@@ -562,25 +611,26 @@ globalThis.WaffleWireEdit = (() => {
     return out;
   }
   // The items near a point that needsJunction should see: from the view's spatial query plus the items
-  // this edit touched (the index may not hold them yet), else every wire on the sheet whose box is near.
-  function nearWires(doc,query,extra=[]){
+  // this edit touched (the index may not hold them yet), else the sheet's wires whose box is near and its
+  // terminals at the point. passOver: the edit's passOverIndex.
+  function nearItems(doc,query,passOver,extra=[]){
     if(!query){
       const all=doc.items.filter(i=>i.kind==="wire"&&!A.isImplicitWire?.(i)&&i.points?.length>=2),boxes=all.map(w=>A.bounds(w.points));
-      return p=>all.filter((w,idx)=>{
+      return p=>[...all.filter((w,idx)=>{
         const b=boxes[idx];
         return !(p[0]<b[0]-contact||p[0]>b[2]+contact||p[1]<b[1]-contact||p[1]>b[3]+contact);
-      });
+      }),...passOver.at(p)];
     }
     const live=new Set(doc.items.map(i=>i.id));
     return p=>{
       const seen=new Set(),list=[];
-      for(const i of [...query(around(p,p,contact)),...extra])if(i&&live.has(i.id)&&!seen.has(i)){seen.add(i);list.push(i);}
+      for(const i of [...query(around(p,p,contact)),...extra])if(i&&live.has(i.id)&&!seen.has(i)&&(!passesOver(i)||passOver.over(i))){seen.add(i);list.push(i);}
       return list;
     };
   }
   // Remove the auto junctions on touched wire paths that needsJunction no longer holds for, so a sheet
   // keeps exactly the automatic dots it would place.
-  function pruneJunctions(doc,wires,extraPolys=[],opts={}){
+  function pruneJunctions(doc,defs,wires,extraPolys=[],opts={}){
     const removed=[];
     if(doc?.kind!=="schematic")return removed;
     if(globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return removed;
@@ -602,11 +652,11 @@ globalThis.WaffleWireEdit = (() => {
       if(onTouched([item.x,item.y]))candidates.push(item);
     }
     if(!candidates.length)return removed;
-    const near=nearWires(doc,opts.query,opts.extraItems||wires||[]);
+    const near=nearItems(doc,opts.query,opts.passOver,opts.extraItems||wires||[]);
     const drop=new Set();
     for(const item of candidates){
       const p=[item.x,item.y];
-      if(needsJunction(p,near(p)))continue;
+      if(needsJunction(p,near(p),null,defs))continue;
       drop.add(item);removed.push(item);
     }
     removeItems(doc,drop);
@@ -656,12 +706,12 @@ globalThis.WaffleWireEdit = (() => {
     const out=[];
     if(doc?.kind!=="schematic")return out;
     const list=listOf(items);
-    const {allowSplit=false,beforePolys=[],query,invalidate,forceSplit=false}=opts;
+    const {allowSplit=false,beforePolys=[],query,invalidate,forceSplit=false}=opts,defMap=defMapOf(defs);
     if(list.length)invalidate?.(list);
     const ws=list.filter(x=>x?.kind==="wire");
     const parts=list.filter(x=>x?.kind==="part");
     if(allowSplit&&parts.length===1){
-      const def=defMapOf(defs).get(parts[0].def);
+      const def=defMap.get(parts[0].def);
       const pinKeys=new Set(A.pins(parts[0],def,"schematic").map(p=>A.pointKey(p.at)));
       const isCarriedTag=x=>{
         if(x?.kind==="netlabel")return pinKeys.has(A.pointKey([x.x,x.y]));
@@ -673,8 +723,9 @@ globalThis.WaffleWireEdit = (() => {
         if(sp.changed){out.push(...sp.touched);invalidate?.(sp.touched);}
       }
     }
-    const postWs=[...ws,...out.filter(x=>x?.kind==="wire")];
-    if(postWs.length)out.push(...autoJunctions(doc,postWs));
+    const postWs=[...ws,...out.filter(x=>x?.kind==="wire")],terminals=list.filter(x=>x&&x.kind!=="wire");
+    const passOver=passOverIndex(doc,defMap,query);
+    if(postWs.length||terminals.length)out.push(...autoJunctions(doc,postWs,{defs:defMap,query,terminals,passOver}));
     // A junction this edit moved, pasted or added: where the rule holds it is (or becomes) automatic, as a
     // dot moved with its wires. Where it does not, an automatic one is removed like any other, unless it joins
     // wires that would otherwise be apart (a dot dropped on a bare crossing, joining): then it becomes manual,
@@ -682,19 +733,19 @@ globalThis.WaffleWireEdit = (() => {
     // record of an Altium source (as pruning leaves it), which that copy could not write otherwise.
     const dots=list.filter(x=>x?.kind==="junction"&&!x.schSource);
     if(dots.length){
-      const kept=new Set(doc.items),near=nearWires(doc,query,[...list,...out]),loose=[];
+      const kept=new Set(doc.items),near=nearItems(doc,query,passOver,[...list,...out]),loose=[];
       for(const j of dots){
-        if(!kept.has(j)||!!j.auto===needsJunction([j.x,j.y],near([j.x,j.y])))continue;
+        if(!kept.has(j)||!!j.auto===needsJunction([j.x,j.y],near([j.x,j.y]),null,defMap))continue;
         if(j.auto)loose.push(j);else{j.auto=true;out.push(j);}
       }
       if(loose.length){
-        const keep=joining(doc,defs,loose);
+        const keep=joining(doc,defMap,loose);
         for(const j of loose)out.push(...keep.has(j)?[manualFor(doc,j),j]:[j]);
         removeItems(doc,new Set(loose.filter(j=>!keep.has(j))));
       }
     }
     if(postWs.length||beforePolys.length){
-      out.push(...pruneJunctions(doc,postWs,beforePolys,{query,extraItems:[...list,...out]}));
+      out.push(...pruneJunctions(doc,defMap,postWs,beforePolys,{query,passOver,extraItems:[...list,...out]}));
     }
     return out;
   }
