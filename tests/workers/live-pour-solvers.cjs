@@ -7,4 +7,3 @@
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 process.env.POUR_SOLVERS = "1";
 require("./live-pour-worker.cjs");
-globalThis.__testDone.catch(e => {console.error(e);process.exitCode = 1;});

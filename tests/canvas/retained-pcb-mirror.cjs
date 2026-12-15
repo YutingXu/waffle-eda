@@ -110,7 +110,7 @@ assert.equal(PCB.readDefinition(new Map([[saved.id,changedSaved],[source.id,sour
   }
 }
 
-globalThis.__testDone=(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const fixture=path.join(__dirname,"../fixtures/cad-native/saved-mirror");
   const load=member=>new Uint8Array(fs.readFileSync(path.join(fixture,member)));
   const manifest=WaffleFormat2Model.manifest(WaffleFormat2Model.parse(load("Project.waffle")));
@@ -147,4 +147,4 @@ globalThis.__testDone=(async()=>{
     } finally {await session.close();}
   }
   console.log("PASS retained Format 2 PCB mirror: first paint, fabrication and DFM mask parity, 3D, clipboard, scoped folder hydration and zero writes");
-})();
+});

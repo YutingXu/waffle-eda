@@ -181,6 +181,7 @@ namespace Waffle.Windows
             ui.Background(() =>
             {
                 FolderProject project = null;
+                Map conflict = null;
                 try
                 {
                     if (newManifest == null) CheckProjectSelection(selection);
@@ -188,7 +189,7 @@ namespace Waffle.Windows
                     {
                         // The chosen folder names the project: a drive root or a name that is not portable is refused, as on Linux.
                         string folderName = newManifest.Substring(0, newManifest.Length - ".waffle".Length);
-                        if (folderName.StartsWith(".", StringComparison.Ordinal) || FolderFormat.PathName(folderName).Contains("/")) throw FolderFormat.Invalid("path");
+                        if (folderName.StartsWith(".", StringComparison.Ordinal) || FolderFormat.PathName(folderName).Contains("/")) throw FolderFormat.InvalidPath(folderName);
                         FolderFormat.PathName(newManifest);
                     }
                     bool directory = Directory.Exists(selection);
@@ -211,8 +212,9 @@ namespace Waffle.Windows
                         if (!detected && File.Exists(Path.Combine(root, name))) throw new HostError("Choose a Waffle folder-format project manifest.");
                         if (selectedDocument == null)
                         {
+                            // The grant also serves the explicit conflict review, which the page opens from status.
                             try { project.Recover(); }
-                            catch (FolderConflict) { /* The grant also serves the explicit conflict review. */ }
+                            catch (FolderConflict) { conflict = (Map)project.Status(); }
                         }
                         if (!detected && !project.Detect()) throw new HostError("Select a folder containing a format 2 project.");
                     }
@@ -225,10 +227,12 @@ namespace Waffle.Windows
                         try
                         {
                             Register(opened, generation);
+                            var info = opened.Info;
+                            if (conflict != null) info["status"] = conflict;
                             var file = new Map { ["name"] = selectedDocument == null ? opened.Manifest : Path.GetFileName(selectedDocument),
-                                                 ["folderProject"] = opened.Info };
+                                                 ["folderProject"] = info };
                             if (memberPath != null) file["memberPath"] = memberPath;
-                            Reply(id, asFile ? (object)new List<object> { file } : opened.Info);
+                            Reply(id, asFile ? (object)new List<object> { file } : info);
                         }
                         catch (Exception e) { opened.Dispose(); if (asFile) ClearOpening(); Reply(id, null, Message(e)); }
                     });

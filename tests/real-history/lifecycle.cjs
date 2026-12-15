@@ -7,7 +7,7 @@ require("../../app/packages/history-diff-merge/git-picker.js");
 const signal = () => new AbortController();
 const pause = () => new Promise(resolve=>setTimeout(resolve,0));
 
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const data = WaffleProjectHistoryData;
   const waiting = [];
   const call = (op,args)=>new Promise(yes=>waiting.push(()=>yes({blobs:Object.fromEntries(args.revisions.map(r=>[r,r]))})));
@@ -84,4 +84,4 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(await superseded, null, "the new Review Changes request closes an older retry");
 
   console.log("PASS bounded reads, pending cancellation, refreshed rename aliases and comparison retry ownership");
-})().catch(e=>{console.error(e);process.exitCode=1;});
+});

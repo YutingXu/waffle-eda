@@ -96,7 +96,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
   assert.throws(() => X.createFrom(p, {kind: "diff", nets: []}), /Choose the nets/);
 });
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   let parseHTML;
   try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP naming DOM: linkedom is not installed"); console.log("naming: " + passed + " tests passed"); return; }
   const {document, window} = parseHTML('<html><body><aside id="properties"></aside></body></html>');
@@ -270,4 +270,4 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     WaffleSignalsPanel.toggle(host, false);
   });
   console.log("naming: " + passed + " tests passed");
-})().catch(e => { console.error(e); process.exit(1); });
+});

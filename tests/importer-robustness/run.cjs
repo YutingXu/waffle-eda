@@ -22,7 +22,7 @@ if (!isMainThread) {
   }, 20);
   parentPort.postMessage("ready");
 } else if (require.main === module) {
-  (async () => {
+  require("../support/async-suite.cjs")(async () => {
     const spec = JSON.parse(process.argv[2]), limits = spec.source ? publicLimits : generatedLimits;
     const guard = new Worker(__filename, {workerData: {rss: limits.rss}});
     try {
@@ -34,7 +34,7 @@ if (!isMainThread) {
     } finally {
       await guard.terminate();
     }
-  })().catch(err => { console.error(err); process.exitCode = 1; });
+  });
 }
 
 function supervise(spec, replay) {

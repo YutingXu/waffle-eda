@@ -25,7 +25,7 @@ function project(side) {
   }
   return projects.get(side.blob);
 }
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   for await (const line of readline.createInterface({input: process.stdin, crlfDelay: Infinity})) {
     try {
       const {before, after, comparison} = JSON.parse(line);
@@ -45,4 +45,4 @@ function project(side) {
       process.stdout.write(JSON.stringify(result) + "\n");
     } catch (e) { process.stdout.write(JSON.stringify({error: e.message}) + "\n"); }
   }
-})();
+});

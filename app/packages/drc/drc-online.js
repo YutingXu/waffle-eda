@@ -66,10 +66,22 @@ globalThis.WaffleDRCOnline = (() => {
   const runPairWide = ({doc, scopeDoc = doc, defs, rules, compiled, project, items, limit = Infinity}) =>
     items.length && compiled.pairs?.size ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc, project, types: [PAIRS], checkMode: "online", limit}).violations.filter(pairWideFinding) : [];
   // Shared local-neighborhood rule evaluation for BOTH incremental committed updates and pre-commit drag previews.
-  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, hasDeletion = false, limit = Infinity}) {
+  // The features the edited objects produce now or produced before the edit (rules.js featuresOf), or
+  // null when an object's state on either side is unknown (every feature).
+  function editFeatures(doc, defs, ids, sides) {
+    if (!R().featuresOf) return null;
+    const items = [];
+    for (const id of ids) {
+      const side = sides(id);
+      if (!side?.some(Boolean)) return null;
+      for (const item of side) if (item) items.push(item);
+    }
+    return R().featuresOf(doc, defs, items);
+  }
+  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, hasDeletion = false, features = null, limit = Infinity}) {
     if (!partIds.size || !runTypes.length) return {fresh: [], runSet: new Set(), touches: () => false};
     const kinds = !hasDeletion && R().rulesReadingKinds && items.length ? new Set(items.map(i => i?.kind).filter(Boolean)) : null;
-    const effective = kinds?.size ? R().rulesReadingKinds(runTypes, kinds) : runTypes;
+    const effective = R().rulesReadingKinds && (kinds?.size || features) ? R().rulesReadingKinds(runTypes, kinds?.size ? kinds : null, features) : runTypes;
     const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
     const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit}) : {violations: []};
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
@@ -173,8 +185,11 @@ globalThis.WaffleDRCOnline = (() => {
     const items = previewNeighbors(doc, defs, regionBoxes(nearBoxes, 2 * reachOf(rulesObj)), partIds, overlayMap, hiddenSet, {
       boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink
     });
+    let byId = null;
+    const placed = id => opts.order?.get?.(id) ?? (byId ??= new Map(doc.items.map(i => [i.id, i]))).get(id);
+    const features = editFeatures(doc, defs, partIds, id => [placed(id) ?? null, overlayMap.get(id) ?? null]);
     const ev = evaluateLocalRegion({doc, defs, rules: rulesObj, compiled, project, nearBoxes, partIds, items, runTypes: allTypes.filter(t => t !== PAIRS),
-      hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), limit: opts.limit ?? Infinity});
+      hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity});
     let pairViolations = [], touchedPairs = null, netIdx = opts.netIndex || null;
     if (allTypes.includes(PAIRS) && !opts.capped?.has?.(PAIRS) && compiled.pairs?.size) {
       touchedPairs = new Set();
@@ -862,9 +877,15 @@ globalThis.WaffleDRCOnline = (() => {
         if ([...part].some(id => boxes.has(id) && !boxes.get(id))) items = state.order.pick(new Set([...items.map(i => i.id), ...part]));
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
+        const features = editFeatures(doc, defs, part, id => {
+          const o = S.objects?.get?.(id);
+          if (o) return [o.was?.item ?? null, o.now?.item ?? null];
+          const item = changedItems?.get?.(id);
+          return item ? [item] : null;
+        });
         const ev = evaluateLocalRegion({
           doc, defs, rules, compiled: state.compiled, project: hint?.project, nearBoxes: near, partIds: part, items,
-          runTypes: skip ? noClear : local, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), limit: LIMIT
+          runTypes: skip ? noClear : local, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT
         });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
@@ -1121,7 +1142,8 @@ globalThis.WaffleDRCOnline = (() => {
       : rulesApi.compiled(doc, {rules: rawRules, defs, project});
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
     const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
-    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, orderedTypes.includes("sameNetClearance") ? {padSlots: true} : undefined) : undefined;
+    const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
     const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
 

@@ -259,5 +259,4 @@ async function checkAutosave() {
   assert.throws(() => P.importSettings('{"format":"atrium-settings","version":9}'), /newer/);
   assert.equal(P.scrub({tokens:{a:"#fff"}}).tokens.a, "#fff", "theme tokens are not secrets");
 }
-globalThis.__testDone = checkAutosave().then(() => console.log("Preferences wiring and native private draft scheduling passed"));
-globalThis.__testDone.catch(e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });
+require("../support/async-suite.cjs")(() => checkAutosave().then(() => console.log("Preferences wiring and native private draft scheduling passed")));

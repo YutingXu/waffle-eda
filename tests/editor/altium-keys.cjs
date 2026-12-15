@@ -54,6 +54,10 @@ assert.match(K.unroute(board,defs,"room",{point:[50,50]}).message,/inside a room
   // Two tracks meeting EPS/2 outside a pad's radius still meet inside the pad (radius + EPS): the pad stops them.
   const stop={id:"g3",kind:"pcb",items:[{id:"P",kind:"pad",x:10,y:0,w:2,h:2,net:"T",layer:"Top"},thin("in",[[0,0],[8.99995,0]]),thin("up",[[8.99995,0],[8.99995,5]])]};
   assert.deepEqual(ids(K.unroute(stop,defs,"connection",{ids:["in"]})),["in"],"the pad's edge at the tolerance");
+  // A via is its net's widest copper: a 0.2 mm track ending 0.45 mm from a 1 mm via's centre is beyond the
+  // track's reach of the via's box (a point) but inside the via's, so both go from either.
+  const via={id:"g4",kind:"pcb",items:[{id:"v",kind:"via",net:"T",x:0,y:0,diameter:1,drill:.5},thin("t",[[.45,0],[3,0]])]};
+  for(const s of ["v","t"])assert.deepEqual(ids(K.unroute(via,defs,"connection",{ids:[s]})),["t","v"],"from "+s);
 }
 { // Component scope builds each net's grids once, for its seeds and its flood together; copper with no finite
   // coordinates is left out of the grid and joins nothing.

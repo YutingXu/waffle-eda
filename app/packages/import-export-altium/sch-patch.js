@@ -173,8 +173,9 @@ globalThis.WaffleSchPatch = (() => {
       }
     }
     for(const item of additions){
-      const w=item.kind==="wire",allowed=w?["id","kind","points","schPaint"]:["id","kind","x","y","schPaint"];
-      if(!templates[item.kind] || Object.keys(item).some(k=>!allowed.includes(k)))throw Error("New "+item.kind+" has a field that cannot be written to this Altium sheet.");
+      // A junction's auto mark (true) has no Altium field: the dot is written as an ordinary Altium Junction record.
+      const w=item.kind==="wire",allowed=w?["id","kind","points","schPaint"]:["id","kind","x","y","schPaint","auto"];
+      if(!templates[item.kind] || Object.keys(item).some(k=>!allowed.includes(k)) || "auto" in item && item.auto!==true)throw Error("New "+item.kind+" has a field that cannot be written to this Altium sheet.");
       const template=templates[item.kind].find(t=>!item.schPaint || same(t.paint,item.schPaint));
       if(!template)throw Error("No compatible native "+item.kind+" template exists on this sheet.");
       const r=new Record(template.r.bytes,0);

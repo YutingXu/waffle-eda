@@ -90,7 +90,7 @@ function mock({formatVersion="2.0"} = {}) {
   return {host,paths,reads,writes,manifest,doc,staged,open: {grant:"root", manifest, name:"Fixture"},
     hold(p) { gate=p; }};
 }
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   {
     const view = mock(), panel = {kind:"document",docKind:"panel",id:"panel",name:"Assembly",path:"Assembly.wpanel"};
     const original = codec.parse(view.paths.get(view.manifest));
@@ -321,4 +321,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(WaffleDiagnostics.performanceSnapshot(),stopped,"a Save after recording stops adds no diagnostic sample");
   } finally { await temporary.close(); recording.stop(); }
   console.log("PASS visible-only folder open, six boards, coherent leases, document scope, Undo, concurrent Save, atomic asset and Save All");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});
