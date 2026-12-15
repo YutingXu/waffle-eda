@@ -59,5 +59,4 @@ require("../support/async-suite.cjs")(async () => {
 
   Live.leave(true);
   console.log("Passed Add Existing to Project in a live session: no replace, session kept, views, hidden layers and messages kept.");
-  process.exit(0);
-});
+}, {exit: true});

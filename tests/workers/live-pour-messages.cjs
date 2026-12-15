@@ -104,5 +104,4 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(parts > 0, "a run larger than a message went in parts");
   P.live.reset();
   console.log("PASS live-pour-messages: worker replies stay within 128 KB a message, copper exact");
-  process.exit(0);
-});
+}, {exit: true});

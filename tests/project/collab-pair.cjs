@@ -94,5 +94,4 @@ require("../support/async-suite.cjs")(async () => {
   hub.close();
   for (const t of [host, g1, g2, bad]) t.close?.();
   console.log("collab-pair: ok (codes compressed and whitespace-tolerant, damaged codes refused, hub joins, host and guest messages, large bodies in pieces, the keepalive answered to its sender, wrong key refused, leaving)");
-  process.exit(0);
-});
+}, {exit: true});

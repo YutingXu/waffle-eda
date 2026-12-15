@@ -499,5 +499,4 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(!sent.some(message => message.kind === "ops"));
   Live.leave(true); store.reset(); host.derive = originalDerive;
   console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks)");
-  process.exit(0);
-});
+}, {exit: true});

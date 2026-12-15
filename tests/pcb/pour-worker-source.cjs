@@ -80,5 +80,4 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(step.value, "the partitioned solve finished");
   assert.equal(rings(step.value), expected, "the worker's partitioned solve equals the main thread's");
   console.log("pour-worker-source: ok (" + vertices + " vertices, " + planned.value.length + " batches)");
-  process.exit(0);
-});
+}, {exit: true});
