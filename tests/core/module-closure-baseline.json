@@ -182,8 +182,6 @@
   "shell/workbench/editor.js|WaffleWireEdit": 4,
   "shell/workbench/inspector-host.js|WaffleNumericFields": 1,
   "shell/workbench/nav-common.js|WaffleContextMenu": 2,
-  "shell/workbench/project-session.js|WaffleUUIDv7": 2,
-  "shell/workbench/start-page.js|WaffleRecent": 1,
   "shell/workbench/workspace-tools.js|WaffleButter": 2,
   "shell/workbench/workspace-tools.js|WaffleProposal": 1,
   "shell/workbench/workspace-tools.js|WaffleUIKit": 1
