@@ -950,6 +950,12 @@ globalThis.WaffleRouter = (() => {
     W.kind[f] = 0; W.ax[f] = ax; W.ay[f] = ay; W.bx[f] = bx; W.by[f] = by; W.r[f] = r; W.lo[f] = lo; W.hi[f] = hi; W.net[f] = net; W.own[f] = o; W.dead[f] = 0; W.stamp[f] = 0;
     featureBox(W, f); return f;
   }
+  // A copy of feature f moved by (dx, dy), same owner, layers, net and clearance radius: a dragged part's copper.
+  function copyFeature(W, f, dx, dy) {
+    if (W.kind[f] === 0) return addCapsule(W, W.own[f], W.ax[f] + dx, W.ay[f] + dy, W.bx[f] + dx, W.by[f] + dy, W.r[f], W.lo[f], W.hi[f], W.net[f]);
+    const pts = []; for (let i = 0, off = W.poff[f]; i < W.plen[f]; i++) pts.push([W.pv[off + 2 * i] + dx, W.pv[off + 2 * i + 1] + dy]);
+    return addPolygon(W, W.own[f], pts, W.r[f], W.lo[f], W.hi[f], W.net[f]);
+  }
   function addPolygon(W, o, pts, r, lo, hi, net) {
     if (W.n >= W.cap) W.grow();
     while (W.pn + pts.length * 2 > W.pcap) { const a = new Float64Array(W.pcap * 2); a.set(W.pv); W.pv = a; W.pcap *= 2; }
@@ -3938,13 +3944,6 @@ globalThis.WaffleRouter = (() => {
     for (const k of shiftOwners) for (let f = W.owners[k].first, e = f + W.owners[k].count; f < e; f++) if (!(W.dead[f] & 1)) { W.dead[f] |= 4; killed.push(f); }
     const shiftFeats = killed.filter(f => movingSet.has(W.own[f]) || rigid.includes(W.own[f]));
     function resetTransient() { W.scene.reset(); W.n = W.nPersist; W.pn = pn0; }
-    function copyFeature(f, dx, dy) {
-      if (W.kind[f] === 0) addCapsule(W, W.own[f], W.ax[f] + dx, W.ay[f] + dy, W.bx[f] + dx, W.by[f] + dy, W.r[f], W.lo[f], W.hi[f], W.net[f]);
-      else {
-        const pts = []; for (let i = 0, off = W.poff[f]; i < W.plen[f]; i++) pts.push([W.pv[off + 2 * i] + dx, W.pv[off + 2 * i + 1] + dy]);
-        addPolygon(W, W.own[f], pts, W.r[f], W.lo[f], W.hi[f], W.net[f]);
-      }
-    }
     const setupMs = now() - t0;
     let last = null, alive = true;
     function anchorOf(c, reach) {
@@ -3960,7 +3959,7 @@ globalThis.WaffleRouter = (() => {
     function computeDrag(dx, dy) {
       const t1 = now();
       resetTransient();
-      for (const f of shiftFeats) copyFeature(f, dx, dy);
+      for (const f of shiftFeats) copyFeature(W, f, dx, dy);
       W.scene.dirty = true;
       const reach = Math.max(reach0, 1.5 * Math.hypot(dx, dy)), sc = W.scene;
       // Every connection starts rubber-banded; the nearest ones (up to the limit) are routed.
@@ -4661,7 +4660,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {clock, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, copyFeature, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
