@@ -38,6 +38,7 @@ globalThis.WaffleEditSelection = (() => {
     const needed=[];
     if(!planner())needed.push("WafflePastePlan");
     if(!globalThis.WaffleNotebook && clip.items.some(i=>i.richText))needed.push("WaffleNotebook");
+    if(!globalThis.WaffleCalculations && clip.items.some(i=>i.calculation))needed.push("WaffleCalculations");
     return needed.length?globalThis.WaffleLazy?.need(needed):null;
   }
   const prepare=(project,doc,clip,defs)=>planner().prepare(project,doc,clip,defs);

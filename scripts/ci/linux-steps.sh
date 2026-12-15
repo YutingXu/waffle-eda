@@ -5,7 +5,7 @@
 # Usage (in the container): linux-steps.sh STEP
 #   node       Node suites that do not need the Chromium image (known failures filtered)
 #   mcp        MCP tests, headless parity and the ECO end-to-end flow (JavaScriptCore-GTK and Node)
-#   static     design tokens, shortcuts doc, eager-JS budget, generated bundles, VS Code schema,
+#   static     design tokens, module closure, silent fallbacks, shortcuts doc, eager-JS budget, generated bundles, VS Code schema,
 #              type check (scripts/typecheck.sh, TypeScript from the image's lockfile install)
 #   native     Python syntax of the Linux host, MCP and scripts; native/tests/*.py
 #   webkitgtk  WebKitGTK web view boots the editor; native/linux/waffle.py starts and stays up;
@@ -97,6 +97,7 @@ case $step in
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
     run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+    run "module closure and silent fallbacks (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check
