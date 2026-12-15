@@ -242,7 +242,8 @@ globalThis.WaffleDocTabs = (() => {
     if (host === h) return;
     host = h;
     h.on?.("dirty", v => { captureGen++; cancelCapture(); if (!v) later(); });
-    h.on?.("change", d => { if (d?.source !== "pours") { pendingImports.delete(h.project()); captureGen++; cancelCapture(); } });
+    // (A project shown is no edit: the saved moment its "replace" asked for is still to take.)
+    h.onEdit?.(d => { if (d?.source !== "pours") { pendingImports.delete(h.project()); captureGen++; cancelCapture(); } });
     h.on?.("replace", () => {
       captureGen++; cancelCapture();
       const p = h.project();

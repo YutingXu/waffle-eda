@@ -6,6 +6,7 @@
 // first use through lazy.js and read the records from here.
 //   WafflePathRecord.REC     WeakMap Path2D -> [op, args..., op, args...]
 //   WafflePathRecord.NAMES   op index -> method name; NARGS: op index -> argument count
+//   WafflePathRecord.ops(path) -> [[method, args], ...]
 globalThis.WafflePathRecord = (() => {
   const NAMES = ["moveTo", "lineTo", "bezierCurveTo", "closePath", "quadraticCurveTo", "arc", "ellipse", "rect", "roundRect", "arcTo"];
   const NARGS = [2, 2, 6, 0, 4, 6, 8, 4, 5, 5];
@@ -35,5 +36,11 @@ globalThis.WafflePathRecord = (() => {
     instrument(P, typeof N === "function");
     P.waffleRecorded = true; globalThis.Path2D = P;
   })();
-  return Object.freeze({REC, NAMES, NARGS, radius});
+  // A recorded path as [[method, args], ...], for the headless canvases (mcp/svg-canvas.js, raster-canvas.js).
+  function ops(path) {
+    const o = REC.get(path) || [], out = [];
+    for (let i = 0; i < o.length;) { const k = o[i++]; out.push([NAMES[k], o.slice(i, i += NARGS[k])]); }
+    return out;
+  }
+  return Object.freeze({REC, NAMES, NARGS, radius, ops});
 })();

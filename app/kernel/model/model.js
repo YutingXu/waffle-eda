@@ -414,12 +414,13 @@ globalThis.Waffle = (() => {
       choices.find(d=>!pristineImportPlaceholder(d))||active||choices[0]||null;
   }
   // One placed component on doc, given by ID or by designator (case-insensitive; an ID wins). A miss or a
-  // designator several components share throws, naming what was looked for, where, and the candidates.
-  function findPart(doc, key) {
+  // designator several components share throws, naming what was looked for, where, and the candidates
+  // (and arg, the argument that named it, when given).
+  function findPart(doc, key, arg) {
     const up = s => String(s ?? "").trim().toUpperCase(), parts = doc.items.filter(i => i.kind === "part");
     const byId = parts.filter(i => i.id === key), list = byId.length ? byId : parts.filter(i => up(i.ref) === up(key));
-    if (!list.length) throw new Error("No component " + key + " is on " + doc.name + " (by ID or designator). List the components to see their IDs and designators.");
-    if (list.length > 1) throw new Error("Several components on " + doc.name + " are called " + key + ": " +
+    if (!list.length) throw new Error((arg ? arg + ": " : "") + "No component " + key + " is on " + doc.name + " (by ID or designator). List the components to see their IDs and designators.");
+    if (list.length > 1) throw new Error((arg ? arg + ": " : "") + "Several components on " + doc.name + " are called " + key + ": " +
       list.slice(0, 20).map(i => (i.ref || "?") + " (ID " + i.id + ")").join(", ") + (list.length > 20 ? ", …" : "") + ". Use one ID.");
     return list[0];
   }

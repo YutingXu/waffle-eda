@@ -61,7 +61,7 @@ globalThis.document = {querySelector: () => null};
 try {
   S.install({project: () => activeProject, doc: () => activeBoard, defs: () => activeDefs, revision: () => revision,
     stageEdit: (...args) => pipeline?.stage(...args),
-    on: (event, fn) => hostListeners.set(event, fn), addRenderer() {}});
+    on: (event, fn) => hostListeners.set(event, fn), onEdit: fn => hostListeners.set("edit", fn), addRenderer() {}});
 } finally { globalThis.setTimeout = timer; delete globalThis.document; }
 
 require("../support/async-suite.cjs")(async () => {
@@ -181,16 +181,16 @@ require("../support/async-suite.cjs")(async () => {
     const beforeGeometry = plans;
     for (let i = 0; i < 8; i++) {
       edit(() => { route.points[1][1] += 1; });
-      hostListeners.get("change")();
+      hostListeners.get("edit")();
       assert.equal(timers.size + idle.size, 0, "committed copper geometry does not start a check");
     }
     hostListeners.get("document")();
-    cover(); edit(() => { route.points[1][1] += 1; }); hostListeners.get("change")(); uncover();
+    cover(); edit(() => { route.points[1][1] += 1; }); hostListeners.get("edit")(); uncover();
     assert.equal(timers.size + idle.size, 0, "an unchanged comparison does not restart on show");
     assert.equal(plans, beforeGeometry);
     assertStatus(project, board, S.state());
     edit(() => { shared.symbol.pins[0].x = 2; });
-    hostListeners.get("change")();
+    hostListeners.get("edit")();
     const oldTimer = timers.values().next().value;
     assert.equal(oldTimer.delay, 1800, "visible automatic checks respect the Efficiency debounce");
     cover();
@@ -198,7 +198,7 @@ require("../support/async-suite.cjs")(async () => {
     oldTimer();
     assert.equal(idle.size, 0, "a stale timer cannot enqueue an ECO check");
     edit(() => { shared.symbol.pins[0].x = 2; });
-    hostListeners.get("change")(); hostListeners.get("change")();
+    hostListeners.get("edit")(); hostListeners.get("edit")();
     assert.equal(timers.size, 0, "hidden edits only mark the status stale");
     uncover(); runOne(timers);
     const oldIdle = idle.values().next().value;
@@ -235,7 +235,7 @@ require("../support/async-suite.cjs")(async () => {
       () => power.visible(), fn => frame.push(fn));
     globalThis.WaffleECO = engine;
     edit(() => { route.net = "ALTERNATE"; });
-    hostListeners.get("change")();
+    hostListeners.get("edit")();
     runOne(timers);
     assert.equal(idle.size, 0, "the shared scheduler waits until the editor's frame");
     const retired = frame.shift();
@@ -266,6 +266,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(plans, previous + 1, "an explicit refresh starts immediately, without the debounce or editor frame");
     assertStatus(activeProject, activeBoard, await explicit);
     assert.equal(timers.size + idle.size + frame.length, 0, "the explicit check retires the background replacement job");
+    // A project shown is checked 300 ms after its "replace"; the "change" that announces it (SHOWN) does not put
+    // that off to an edit's 900 ms.
+    hostListeners.get("replace")();
+    const replaced = [...timers.values()].map(t => t.delay);
+    hostListeners.get("change")?.(Object.freeze({shown: true}));
+    assert.deepEqual([...timers.values()].map(t => t.delay), replaced, "a project shown keeps its replacement check");
+    assert.equal(replaced.length, 1);
+    timers.clear();
   } finally {
     globalThis.setTimeout = timer;
     globalThis.clearTimeout = nativeClearTimeout;

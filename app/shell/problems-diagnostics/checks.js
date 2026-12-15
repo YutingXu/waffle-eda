@@ -1186,12 +1186,26 @@ globalThis.WaffleChecks = (() => {
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : v;
   const matchesCheck = (checks, check, alias) => !checks?.length ||
     checks.some(id => id === check || id === alias || mergedId(id) === check || check.startsWith(id + "."));
+  // A checks entry is a check id, a merged check's old id, or a namespace of ids (layout, layout.fab ...).
+  // Returns the refusal for the entries that are none of these, listing the checks under the namespace used.
+  function unknownChecks(list) {
+    if (!list?.length) return null;
+    syncInsights();
+    const ids = [...REG.keys()], bad = list.filter(c => !MERGED_INTO.has(c) && !ids.some(id => id === c || id.startsWith(c + ".")));
+    if (!bad.length) return null;
+    const ns = String(bad[0]).split(".")[0], under = ids.filter(id => id.startsWith(ns + ".")).sort();
+    return "checks has no check called " + bad.join(", ") + ". " + (under.length ? "The checks under " + ns + " are " + under.join(", ") + "." :
+      "Check ids start with schematic., layout. or cross.") + " A namespace such as layout.fab selects all its checks.";
+  }
   function collect(p, a, env) {
     const defs = new Map((p.library || []).map(d => [d.id, d])), notes = [], diagnostics = [], out = [];
     const wantDoc = d => !a.documents?.length || a.documents.includes(d.id) || a.documents.includes(d.name);
     // A document that names nothing checkable is refused, never reported as "no problems".
     const unknown = (a.documents || []).filter(id => !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && (d.id === id || d.name === id)));
     if (unknown.length) throw Error("No schematic sheet or PCB layout is called " + unknown.join(", ") + ". list_documents lists the documents with their IDs and kinds.");
+    // So is a check id that names no check: a filter that matches nothing would read as a pass.
+    const badChecks = unknownChecks(a.checks);
+    if (badChecks) throw Error(badChecks);
     const domains = a.domains?.length ? a.domains : DOMAINS, wantCheck = prefix => !a.checks?.length || a.checks.some(c => c.startsWith(prefix) || prefix.startsWith(c.split(".").slice(0, 2).join(".")) || mergedId(c).startsWith(prefix));
     const sheets = p.documents.filter(d => d.kind === "schematic" && wantDoc(d)), boards = p.documents.filter(d => d.kind === "pcb" && wantDoc(d));
     if (domains.includes("schematic") && sheets.length && G.WaffleERC && wantCheck("schematic.")) {
@@ -1282,6 +1296,9 @@ globalThis.WaffleChecks = (() => {
     }
     if (op === "waivers") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })(), action = a.action || "list";
+      // ids name waivers: one that names none is refused, so a remove or a list never quietly does nothing.
+      const known = a.ids?.length ? new Set(W.records(env.project()).map(x => x.id)) : null, bad = known ? a.ids.filter(id => !known.has(id)) : [];
+      if (bad.length) throw Error("ids has no waiver " + bad.join(", ") + ". The waivers tool with action list gives each waiver's ID.");
       if (action === "remove" || action === "remove_stale") {
         const p = env.mutable();
         let n;
@@ -1294,6 +1311,7 @@ globalThis.WaffleChecks = (() => {
       let recs = m.records.map(x => ({id: x.id, store: x.store, check: x.check, key: x.key, holds: x.holds, state: m.states.get(x.id), note: x.note, author: x.author || null,
         created: x.created || null, objects: x.objects.map(o => o.id), document_id: x.doc, measure: x.measure || null}));
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
+      if (a.ids?.length) recs = recs.filter(x => a.ids.includes(x.id));
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
       return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null};
     }

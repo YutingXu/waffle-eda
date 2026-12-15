@@ -969,7 +969,7 @@ globalThis.WaffleConstraints = (() => {
   function headless(a, H) {
     const p = a.action === "list" ? H.project() : H.mutable(), defs = H.defsOf(p);
     const target = a.document_id != null
-      ? (p.documents.find(d => d.id === a.document_id) || fail("The project has no document " + a.document_id + "."))
+      ? H.documentFor(p, a.document_id, null) // by ID or name (mcp/headless.js)
       : (p.documents.find(d => d.kind === "pcb") || p.documents.find(d => d.kind === "schematic") || fail("Open a schematic or PCB layout to manage constraints."));
     if (target.kind !== "pcb" && target.kind !== "schematic") fail("Choose a schematic or PCB document ID.");
     const doc = target.kind === "pcb" ? target : null, docId = target.id;
@@ -1411,11 +1411,13 @@ globalThis.WaffleConstraints = (() => {
       td.replaceChildren(input); editor = input; input.focus();
       if (input.select && seedChar == null) input.select();
       let done = false;
-      const finish = (ok, move = null) => {
+      // leaving: the project is being left and the manager closes with it (input.leave): a value that does not
+      // read is dropped, as on blur, with no error on a closing card.
+      const finish = (ok, move = null, leaving = false) => {
         if (done) return; done = true;
         if (ok) {
           let val;
-          try { val = parseValue(c, input.value, unit()); } catch (e) { say(e.message, true); closeEditor(); grid.refresh(); wrap.focus(); return; }
+          try { val = parseValue(c, input.value, unit()); } catch (e) { closeEditor(); if (!leaving) { say(e.message, true); grid.refresh(); wrap.focus(); } return; }
           if (useMulti) {
             commit("Edit " + multiTargets.length + " cells", (set, M2) => {
               const res = setCells(set, state.tab, multiTargets.map(t => ({row: t.row, key: t.col.key, value: val})), M2);
@@ -1440,6 +1442,7 @@ globalThis.WaffleConstraints = (() => {
         else if (e.key === "Tab") { e.preventDefault(); finish(true, e.shiftKey ? "prev" : "next"); }
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
       };
+      input.leave = () => finish(!isSelect, null, true); // (a select's choice is committed as it changes)
       input.onblur = () => {
         if (isSelect) {
           const P = globalThis.WaffleSelectPopup;
@@ -1788,9 +1791,14 @@ globalThis.WaffleConstraints = (() => {
     };
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !hasEditor()) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools
+    // The manager belongs to the project it was opened on: it closes when another project is shown (leaving the
+    // project first commits a cell being edited, as its blur would), or when its board is deleted.
     let rt = 0;
-    const off = [host?.on?.("change", () => { clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
-      host?.on?.("document", () => { if (boardId && host.currentId?.() !== boardId && !project().documents.some(x => x.id === boardId)) d.close(); })];
+    const gone = () => boardId && !project().documents.some(x => x.id === boardId);
+    const off = [host?.on?.("change", () => { if (gone()) { d.close(); return; } clearTimeout(rt); rt = setTimeout(() => { if (d.isConnected && !hasEditor()) { if (!side.hidden) side.dataset.kind === "templates" ? paintTemplates() : null; repaint(); } }, 150); }),
+      host?.on?.("document", () => { if (gone()) d.close(); }),
+      host?.on?.("replace", detail => { if (!detail?.sameProject) d.close(); }),
+      globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.leave?.(); return true; }})];
     document.body.append(d);
     openDialog = d;
     globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
