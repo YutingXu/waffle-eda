@@ -12,35 +12,33 @@ globalThis.WaffleSheetInspector = (() => {
     custom:[["Title","Title"],["DocumentNumber","Number"],["Revision","Revision"],["DrawnBy","Drawn by"],["CompanyName","Company"]]
   };
   function fill(container,doc,apply,project,{plain,count,inch}){
-    const {sheetOf, sheetSizes, resolveSpecialStrings} = globalThis.WaffleSchAppearance;
+    const {sheetOf, sheetSizes, setSheetSetup, resolveSpecialStrings} = globalThis.WaffleSchAppearance;
     const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     const source=doc.schDrawing||doc.schRestored?.sheet;
     const current=sheetOf(doc);
     // Every control writes the sheet's template, which is what the edit declares to the undo journal.
-    const change=fn=>apply(()=>{if(!plain(doc.sheet))doc.sheet={};fn(doc.sheet);},[{doc,items:[],fields:["sheet"]}]);
+    // Size and orientation go through the sheet setup's one writer.
+    const edit=fn=>apply(fn,[{doc,items:[],fields:["sheet"]}]);
+    const change=fn=>edit(()=>{if(!plain(doc.sheet))doc.sheet={};fn(doc.sheet);}),setup=c=>edit(()=>{setSheetSetup(doc,c);});
     function row(label,input){const l=node("label",null,"ui-prop-row");input.classList.add("ui-field");l.append(node("span",label),input);input.setAttribute("aria-label",label);container.append(l);return input;}
-    function choice(label,options,value,update){
+    function choice(label,options,value,pick){
       const s=node("select");
       for(const [group,rows] of options){
         const parent=group?node("optgroup"):s;if(group){parent.label=group;s.append(parent);}
         for(const [v,t] of rows)parent.append(new Option(t,v));
       }
-      s.value=value;s.onchange=()=>change(sheet=>update(sheet,s.value));return row(label,s);
+      s.value=value;s.onchange=()=>pick(s.value);return row(label,s);
     }
     const measure=s=>s.family==="ISO"?s.width+" × "+s.height+" mm":+(s.width/inch).toFixed(2)+" × "+(+(s.height/inch).toFixed(2))+" in";
     const families=["ISO","ANSI","Altium","OrCAD"].map(f=>[f==="Altium"||f==="OrCAD"?f+"®-style legacy sizes":f,sheetSizes.filter(s=>s.family===f).map(s=>[s.name,(s.name.startsWith(f+" ")?s.label+" ("+f+" legacy size)":s.name)+" · "+measure(s)])]);
     const infiniteChoice=[null,[["none","None (infinite)"]]];
     const sizes=source?[[null,[["source","Source sheet · "+Number(source.width.toFixed(2))+" × "+Number(source.height.toFixed(2))+" mm"]]],infiniteChoice]:[...families,infiniteChoice];
-    choice("Sheet size",sizes,source&&current.size!=="none"?"source":current.size,(sheet,v)=>{
-      if(v==="none"){sheet.infinite=true;return;}
-      delete sheet.infinite;
-      if(v!=="source"){sheet.size=v;delete sheet.zones;}
-    });
+    choice("Sheet size",sizes,source&&current.size!=="none"?"source":current.size,size=>setup({size}));
     if(source&&current.size!=="none"){
       container.append(node("p","This sheet keeps the frame and title block of its source document.","side-note"));return;
     }
-    if(current.size!=="none")choice("Orientation",[[null,[["landscape","Landscape"],["portrait","Portrait"]]]],current.orientation,(sheet,v)=>{sheet.orientation=v;delete sheet.zones;});
-    choice("Title block",[[null,[["standard","Standard (Altium®-style)"],["ansi","ANSI (ASME Y14.1)"],["iso","ISO 7200"],["custom","Custom"],["none","None"]]]],current.titleBlock,(sheet,v)=>{sheet.titleBlock=v;});
+    if(current.size!=="none")choice("Orientation",[[null,[["landscape","Landscape"],["portrait","Portrait"]]]],current.orientation,orientation=>setup({orientation}));
+    choice("Title block",[[null,[["standard","Standard (Altium®-style)"],["ansi","ANSI (ASME Y14.1)"],["iso","ISO 7200"],["custom","Custom"],["none","None"]]]],current.titleBlock,v=>change(sheet=>{sheet.titleBlock=v;}));
     if(current.size!=="none"){
       WaffleNavCommon.appendSwitchRow(container,"Sheet border",current.border,on=>change(sheet=>{if(on)delete sheet.border;else sheet.border=false;}));
       if(current.border)WaffleNavCommon.appendSwitchRow(container,"Reference zones",current.showZones,on=>change(sheet=>{if(on)delete sheet.showZones;else sheet.showZones=false;}));

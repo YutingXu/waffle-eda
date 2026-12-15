@@ -274,7 +274,7 @@ globalThis.WaffleSchAppearance = (() => {
   ].map(([name,family,label,width,height,margin,zonesX,zonesY])=>({name,family,label,width,height,margin,zonesX,zonesY}));
   const sizeByName=new Map(SIZES.map(s=>[s.name,s]));
   // Sheets saved before templates existed are Altium A4 with the Standard title block.
-  const DEFAULT_SIZE="Altium A4",TITLE_BLOCKS=["standard","ansi","iso","custom","none"];
+  const DEFAULT_SIZE="Altium A4",TITLE_BLOCKS=["standard","ansi","iso","custom","none"],ORIENTATIONS=["landscape","portrait"];
   const plain=v=>v&&typeof v==="object"&&!Array.isArray(v);
   const count=(v,max)=>Number.isInteger(v)&&v>=1&&v<=max?v:null;
   function sheetOf(doc){
@@ -296,7 +296,7 @@ globalThis.WaffleSchAppearance = (() => {
     const one=(v,ok)=>ok||lenient&&typeof v==="string"&&v.length<=64;
     if(!plain(s)||s.infinite!==undefined&&typeof s.infinite!=="boolean")bad();
     if(s.size!=null&&!one(s.size,sizeByName.has(s.size)))bad();
-    if(s.orientation!=null&&!one(s.orientation,["landscape","portrait"].includes(s.orientation)))bad();
+    if(s.orientation!=null&&!one(s.orientation,ORIENTATIONS.includes(s.orientation)))bad();
     if(s.titleBlock!=null&&!one(s.titleBlock,TITLE_BLOCKS.includes(s.titleBlock)))bad();
     if(s.border!=null&&typeof s.border!=="boolean")bad();
     if(s.showZones!=null&&typeof s.showZones!=="boolean")bad();
@@ -307,6 +307,38 @@ globalThis.WaffleSchAppearance = (() => {
     }
     if(s.zones!=null&&(!plain(s.zones)||s.zones.x!=null&&!count(s.zones.x,32)||s.zones.y!=null&&!count(s.zones.y,26)))bad();
     if(s.params!=null&&(!plain(s.params)||Object.values(s.params).some(v=>typeof v!=="string")))bad();
+  }
+  // Sheet setup: a schematic's paper size and orientation, the choices of Properties › Document
+  // settings. size is a sheetSizes name or "none" (an infinite sheet); a sheet that keeps the frame of
+  // its imported source document has only "source" (that frame) and "none", and no orientation.
+  // sheetSetup reads the setup; setSheetSetup is the one writer (the inspector, run_command
+  // sheet_setup and add_document, the script API's setDocument). It refuses a choice the sheet does not
+  // offer, naming the argument and the choices, before changing anything, and replaces doc.sheet
+  // rather than changing it in place. A new size or orientation drops the zone counts set for the old one.
+  const sourceFrame=doc=>doc.schDrawing||doc.schRestored?.sheet;
+  function sheetSetup(doc){
+    const s=sheetOf(doc),p=sourceFrame(doc);
+    return s.size==="none"?{size:"none"}:p?{size:"source",width:p.width,height:p.height}:{size:s.size,orientation:s.orientation,width:s.width,height:s.height};
+  }
+  function setSheetSetup(doc,{size,orientation}={}){
+    if(doc?.kind!=="schematic")throw Error("The sheet setup belongs to a schematic; this document is a "+doc?.kind+".");
+    const quote=v=>JSON.stringify(v)??String(v),now=sheetSetup(doc),framed=!!sourceFrame(doc),papers=[...sizeByName.keys()];
+    const sizes=framed?["source","none"]:[...papers,"none"];
+    if(size!=null&&!sizes.includes(size))throw Error("size "+quote(size)+" is not a size this sheet offers"+
+      (framed?" (it keeps the frame of its source document)":"")+"; it is one of "+sizes.join(", ")+" (none: an infinite sheet).");
+    if(orientation!=null&&!ORIENTATIONS.includes(orientation))throw Error("orientation "+quote(orientation)+" is not an orientation; it is one of "+ORIENTATIONS.join(", ")+".");
+    if(orientation!=null&&framed)throw Error("orientation "+quote(orientation)+" does not apply: this sheet keeps the frame of its source document, whose sizes are source and none.");
+    if(orientation!=null&&(size??now.size)==="none")throw Error("orientation "+quote(orientation)+" needs a paper size, and this sheet is infinite; give size too, one of "+papers.join(", ")+".");
+    const next={...(plain(doc.sheet)?doc.sheet:{})};
+    let changed=false;
+    if(size!=null&&size!==now.size){
+      changed=true;
+      if(size==="none")next.infinite=true;
+      else{delete next.infinite;if(size!=="source"){next.size=size;delete next.zones;}}
+    }
+    if(orientation!=null&&orientation!==sheetOf({...doc,sheet:next}).orientation){changed=true;next.orientation=orientation;delete next.zones;}
+    if(changed)doc.sheet=next;
+    return sheetSetup(doc);
   }
   // Altium special strings: "=Name" resolves from the sheet's parameters, then the
   // project's, then built-in document values. Names are case-insensitive. A name that
@@ -827,5 +859,5 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

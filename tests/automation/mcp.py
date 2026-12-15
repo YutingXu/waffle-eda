@@ -517,7 +517,7 @@ class HeadlessToolTests(HeadlessFixture):
         sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
         self.start("--allow-write")
         # B4: a value out of range states the bounds tools/list publishes.
-        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is out of range (0 to 500).")
+        self.assertEqual(self.tool("run_erc", {"limit": 501}, error=True), "arguments.limit is 501, out of range (0 to 500).")
         # B6: components by designator; a designator on the sheet and the board is ambiguous; a miss says what lists them.
         self.assertEqual(self.tool("inspect_component", {"component_id": "j1", "document_id": sheet["name"]})["component"]["ref"], "J1")
         both = self.tool("inspect_component", {"component_id": "J1"}, error=True)
@@ -3019,6 +3019,54 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             self.tool("run_command", {"command": "delete_document", "mode": "write", "args": {"document_id": doc_id}})
         self.assertIn("last remaining", self.tool("run_command", {"command": "delete_document", "mode": "write",
                                                                   "args": {"document_id": remaining[-1]}}, error=True))
+
+    def test_schematic_sheet_size_and_orientation(self):
+        # A sheet's paper: sheet_setup changes an existing sheet's, add_document sets a new one's, through the Properties
+        # inspector's writer. Both survive the Format 2.0 folder and a fresh server, and the PDF pages follow them.
+        self.start_server("--allow-write")
+        self.initialize()
+        docs = self.tool("list_documents")["documents"]
+        sch, pcb = next(d for d in docs if d["kind"] == "schematic"), next(d for d in docs if d["kind"] == "pcb")
+        command = lambda name, args, mode="write", **kw: self.tool("run_command", dict({"command": name, "args": args}, **({"mode": mode} if mode else {})),  # noqa: E731
+                                                                   timeout=60, **kw)
+        added = command("add_document", {"kind": "schematic", "name": "Power", "size": "A3"})
+        self.assertEqual(added["untrusted_design_text"]["sheet"], {"size": "A3", "orientation": "landscape", "width": 420, "height": 297})
+        changed = command("sheet_setup", {"document_id": sch["id"], "size": "ANSI B", "orientation": "portrait"})
+        self.assertEqual((changed["document_id"], changed["width"], changed["height"]), (sch["id"], 279.4, 431.8))
+        self.assertEqual(changed["untrusted_design_text"]["before"], {"size": "Altium A4", "orientation": "landscape", "width": 292.1, "height": 193.04})
+        self.assertEqual(changed["untrusted_design_text"]["orientation"], "portrait")
+        # Each refusal names the argument and what it takes, and changes nothing.
+        refusals = [
+            ("sheet_setup", {"document_id": sch["id"], "size": "B5"}, ["args.size", "A4", "ANSI B", "none"]),
+            ("sheet_setup", {"document_id": sch["id"], "orientation": "upright"}, ["args.orientation", "landscape", "portrait"]),
+            ("sheet_setup", {"document_id": pcb["id"], "size": "A3"}, ["document_id", "is a PCB layout", "schematic sheet"]),
+            ("sheet_setup", {"document_id": "Nowhere", "size": "A3"}, ["no document Nowhere"]),
+            ("add_document", {"kind": "pcb", "name": "Board 2", "size": "A3"}, ["size sets up a schematic sheet", 'kind is "pcb"']),
+        ]
+        for name, args, words in refusals:
+            message = command(name, args, error=True)
+            for word in words:
+                self.assertIn(word, message, (name, args))
+        command("sheet_setup", {"document_id": added["document_id"], "size": "none"})
+        message = command("sheet_setup", {"document_id": added["document_id"], "orientation": "portrait"}, error=True)
+        self.assertIn('orientation "portrait" needs a paper size, and this sheet is infinite; give size too, one of A4, A3', message)
+        command("sheet_setup", {"document_id": added["document_id"], "size": "A3"})
+        self.assertEqual([d["name"] for d in self.tool("list_documents")["documents"]].count("Board 2"), 0)
+        # A fresh server reads the saved folder; without size and orientation sheet_setup reads the setup, and the KiCad export takes the sheets' paper.
+        self.start_server()
+        self.initialize()
+        read = lambda doc: command("sheet_setup", {"document_id": doc}, mode=None)  # noqa: E731
+        self.assertEqual(read(sch["id"])["untrusted_design_text"], {"size": "ANSI B", "orientation": "portrait"})
+        self.assertEqual((read("Power")["width"], read("Power")["height"]), (420, 297))
+        for doc, paper in ((sch["id"], '(paper "B" portrait)'), (added["document_id"], '(paper "A3")')):
+            exported = self.tool("export_kicad", {"document_id": doc, "output_dir": "kicad-" + doc}, timeout=60)
+            sheet, = [Path(f["path"]) for f in exported["files"] if f["path"].endswith(".kicad_sch")]
+            self.assertIn(paper, sheet.read_text(encoding="utf-8"))
+        # list_commands gives an editor action without a headless path its recorded reason.
+        found = self.tool("list_commands", {"action": "Sheet Template"})
+        self.assertEqual([(a["action"], a["status"]) for a in found["actions"]], [("sch-sheet-template", "interactive")])
+        self.assertIn("Headless sheet_setup sets a sheet's size and orientation", found["actions"][0]["reason"])
+        self.assertEqual(self.tool("list_commands", {"action": "sch-sheet-symbol"})["actions"], [{"action": "sch-sheet-symbol", "status": "command", "target": "add_items"}])
 
     def test_board_cutouts_arc_tracks_symbol_rules_and_pipeline(self):
         self.start_server("--allow-write")
