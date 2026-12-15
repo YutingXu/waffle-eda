@@ -29,8 +29,29 @@ def _app(name, *deps, optional=False):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
 
-# name -> (file, dependencies, optional)
-MODULES = {
+class ModuleTable(dict):
+    """The engine module table: name -> (file, dependencies, optional). Each name is registered once, by any route
+    (item assignment, update, |=): a second entry raises instead of replacing the first or being dropped (#218, #239)."""
+
+    def __setitem__(self, name, entry):
+        if name in self:
+            raise KeyError(f"Engine module {name!r} is registered twice.")
+        super().__setitem__(name, entry)
+
+    def update(self, *tables, **entries):
+        for table in (*tables, entries):
+            for name, entry in dict(table).items():
+                self[name] = entry
+
+    def __ior__(self, table):
+        self.update(table)
+        return self
+
+    def setdefault(self, name, entry):
+        raise TypeError(f"Register engine module {name!r} with MODULES[name] = entry; setdefault would hide a second entry.")
+
+
+MODULES = ModuleTable({
     "headless": (HERE / "headless.js", (), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
@@ -67,7 +88,8 @@ MODULES = {
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),
     "electrical-material": _app("shared/engineering-constants/electrical-material"),
-    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material"),
+    # As the editor's WaffleCalc (index.html): track width, via current and impedance need these solvers.
+    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material", "stackup", "impedance", "ipc2152"),
     "calculation-records": _app("kernel/records/calculation-records", "note-fields"),
     "calculation-display": _app("packages/calculations/calculation-display", "calculation-records", "calculation-core"),
     "calculation-intent": _app("packages/calculations/calculation-intent"),
@@ -299,6 +321,8 @@ MODULES = {
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "waivers": _app("kernel/records/waivers", "model", optional=True),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
+    # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
+    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
@@ -319,7 +343,7 @@ MODULES = {
     # registered after the schematic checks, as the editor loads them.
     "net-intent-index": _app("packages/insights/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
     "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
-    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", "ipc2152", optional=True),
+    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", optional=True),
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
@@ -355,7 +379,7 @@ MODULES = {
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),
-}
+})
 
 
 def resolve(names):
