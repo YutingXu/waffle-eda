@@ -90,7 +90,7 @@ globalThis.WaffleLazy = (() => {
     WaffleNetsTable: {scripts: ["shell/navigation/nets-table.js"], deps: ["WaffleCrossProbe", "WaffleWindowedTable", "WaffleDesignQueryRecord", "WaffleLiveSchematic"]},
     WafflePartInspector: {scripts: ["packages/library/part-inspector.js"]},
     WaffleFrameConversion: {scripts: ["packages/translator-worker/frame-conversion.js"], deps: ["WaffleERC"]},
-    WaffleMath: {scripts: ["shared/pdf-fonts/vendor/stix-two-math.js", "packages/notebook-authoring/math-font.js", "packages/notebook-authoring/math-tex.js", "packages/notebook-authoring/math.js", "packages/notebook-authoring/math-pdf.js"], deps: ["WaffleBase64"]},
+    WaffleMath: {scripts: ["shared/pdf-fonts/vendor/stix-two-math.js", "shared/pdf-fonts/truetype.js", "packages/notebook-authoring/math-font.js", "packages/notebook-authoring/math-tex.js", "packages/notebook-authoring/math.js", "packages/notebook-authoring/math-pdf.js"], deps: ["WaffleBase64"]},
     WaffleMathEditor: {scripts: ["packages/notebook-authoring/math-editor.js"], css: ["packages/notebook-authoring/math-editor.css"], deps: ["WaffleMath"]},
     WaffleSchObjectForms: {scripts: ["packages/schematic-authoring/sch-object-forms.js"]},
     WaffleTableData: {scripts:["kernel/records/table-data.js"],deps:["WaffleSourceFile"]},
@@ -147,7 +147,7 @@ globalThis.WaffleLazy = (() => {
     WaffleBase64: {scripts:["shared/encoding-crypto/base64.js"]},
     WaffleSHA256: {scripts:["shared/encoding-crypto/sha256.js"]},
     WaffleSourceFile: {scripts:["kernel/format2/source-file.js"],deps:["WaffleSHA256"]},
-    WaffleImport: {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/parsers/altium-records.js", "shared/parsers/altium-ids.js", "packages/import-export-altium/sch-import.js", "shared/parsers/sexpr.js", "shared/pdf-fonts/pdf-fonts.js", "shared/parsers/altium-typefaces.js", "packages/import-export-altium/pcb-import.js", "packages/import-export-altium/sch-patch.js", "packages/import-export-altium/pcb-patch.js",
+    WaffleImport: {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/parsers/altium-records.js", "shared/parsers/altium-ids.js", "packages/import-export-altium/sch-import.js", "shared/parsers/sexpr.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js", "shared/parsers/altium-typefaces.js", "packages/import-export-altium/pcb-import.js", "packages/import-export-altium/sch-patch.js", "packages/import-export-altium/pcb-patch.js",
       "packages/translator-worker/source-copy.js", "packages/import-export-altium/library-import-altium.js"], deps: ["WaffleBase64", "WaffleTranslatorClient", "WaffleImportLink", "WaffleAltiumRules", "WaffleBoardShapeSources", "WaffleSourceFile", "WafflePCBPours", "WafflePourMarker", "WaffleLibraryPairing"]},
     WaffleImportFormats: {scripts: ["shared/parsers/sexpr.js", "shared/parsers/kicad-records.js", "packages/import-export-kicad/import-kicad.js", "packages/import-export-eagle-easyeda/import-eagle.js", "packages/import-export-eagle-easyeda/import-easyeda.js", "packages/import-export-kicad/library-import-kicad.js"], deps:["WaffleBase64", "WaffleSchCurves", "WaffleBoardShapeSources", "WafflePCBPours", "WaffleLibraryPairing", "WaffleComponentFamilies"]},
     // Folder libraries and library import (Library panel).
@@ -246,7 +246,7 @@ globalThis.WaffleLazy = (() => {
     WaffleNotebookOutput: {scripts:["packages/fab-outputs/notebook-output.js"]},
     // Embedded Unicode font for PDF output (vendored DejaVu Sans subset) and drawing documents
     // (Project › Add New Drawing…: fabrication and assembly drawings, drawing-views.js + drawing.js).
-    WafflePDFFonts: {scripts: ["shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/pdf-fonts.js"], deps: ["WaffleBase64", "WafflePDF"]},
+    WafflePDFFonts: {scripts: ["shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js"], deps: ["WaffleBase64", "WafflePDF"]},
     WaffleDrawing: {scripts: ["packages/drawings/drawing-fab.js", "packages/drawings/drawing-templates.js", "packages/drawings/drawing-views.js", "packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing.js"], css: ["packages/drawings/drawing.css"], deps: ["WafflePrint", "WaffleStackup", "WaffleViaStack", "WaffleImpedance", "WaffleZip"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     WaffleComponentClasses: {scripts: ["packages/pcb-editing/component-classes.js"]},
@@ -389,7 +389,7 @@ globalThis.WaffleLazy = (() => {
     "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "shell/extension-host/extension-palette.js": "WaffleExtensionPalette", "shell/extension-host/extensions.js": "WaffleExtensions", "shell/commands-keymap/scripting.js": "WaffleScripting",
     "packages/library/library-panel.js": "WaffleLibrary", "packages/library/footprint-wizard.js": "WaffleFootprintWizard", "packages/library/footprint-editor.js": "WaffleFootprintEditor", "packages/library/symbol-editor.js": "WaffleSymbolEditor", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex"};
   for (const [name, m] of Object.entries(MODULES)) if (m.scripts.length === 1) DEFINES[m.scripts[0]] ??= name;
-  Object.assign(DEFINES, {"shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
+  Object.assign(DEFINES, {"shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
   Object.assign(ALIAS, {WaffleDrawingFab: "WaffleDrawing", WaffleDrawingTemplates: "WaffleDrawing", WaffleDrawingViews: "WaffleDrawing", WaffleDrawingTitleBlockUI: "WaffleDrawing", WaffleFontDejaVuSans: "WafflePDFFonts"});
 
   // Editor action -> modules it needs. {pcb:[...]} limits the need to one document kind.
@@ -910,6 +910,8 @@ globalThis.WaffleLazy = (() => {
     if (project?.multichannel != null || hierarchical(project)) out.push("WaffleMultichannel");
     if (documents.some(d => d?.kind === "schematic" && d.channelGroups?.length)) out.push("WaffleSchChannels");
     if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "harnessconnector" || i?.kind === "signalharness" || i?.harnessType || i?.entries?.some?.(e => e?.harnessType)))) out.push("WaffleSchHarness");
+    // A restored Altium appearance paints a symbol only while its fingerprint (a SHA-256) still matches.
+    if (documents.some(d => d?.kind === "schematic" && Object.keys(d.schRestored?.definitions || {}).length)) out.push("WaffleSourceFile");
     // Rule sets are validated by WaffleRules; boards also want the rest of the board core.
     if (project?.rules != null || documents.some(d => d?.kind === "pcb" || d?.rules != null)) out.push("WaffleRules");
     if (WaffleRuleScopeDemand(project?.rules) || documents.some(d=>WaffleRuleScopeDemand(d?.rules))) out.push("WaffleDesignQuery");

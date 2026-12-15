@@ -300,7 +300,14 @@ globalThis.WaffleStress = (() => {
       spice: a.node_voltages ? {nodes: a.node_voltages} : undefined});
     let rows = rep.rows;
     if (a.failing_only) rows = rows.filter(r => r.status === "fail" || r.status === "warn" || r.status === "missing");
-    if (a.refs?.length) { const s = new Set(a.refs.map(x => String(x).toUpperCase())); rows = rows.filter(r => s.has(r.ref.toUpperCase())); }
+    if (a.refs?.length) {
+      // A ref that names no part is refused: a filter that matches nothing would read as a pass.
+      const up = x => String(x ?? "").trim().toUpperCase(), parts = (p.documents || []).flatMap(d => (d.items || []).filter(i => i.kind === "part"));
+      const hit = x => parts.find(i => i.id === x) || parts.find(i => up(i.ref) === up(x)), bad = a.refs.filter(x => !hit(x));
+      if (bad.length) throw Error("refs has no part " + bad.join(", ") + " in the project (by designator or ID). list_components lists the components with their designators.");
+      const s = new Set(a.refs.map(x => up(hit(x).ref)));
+      rows = rows.filter(r => s.has(up(r.ref)));
+    }
     const items = rows.map(r => ({ref: r.ref, id: r.id, document_id: r.docId, kind: r.kind, value: r.value, check: r.check, applied: r.applied, rating: r.rating, limit: r.limit,
       usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
     const page = host.page || (x => ({items: x}));

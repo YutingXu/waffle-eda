@@ -34,7 +34,7 @@ assert.equal(P.search(entries,"",{recent:["cmd:nets"]})[0].key,"cmd:nets","recen
 assert.equal(P.search(entries,"design",{recent:["cmd:rules"]})[0].key,"cmd:rules","recent boosts ranking");
 // Every keymap command is offered, extension commands included.
 WaffleKeymap.registerCommand({id:"ext.hello",title:"Say hello",run(){}});
-P.attach({doc:()=>pcb,registerAction(){},on(){}});
+P.attach({doc:()=>pcb,registerAction(){},on(){},onEdit(){}});
 const cmds=P.entries(">");
 assert.ok(cmds.some(e=>e.label==="Say hello"),"registered commands appear automatically");
 assert.ok(cmds.some(e=>e.key==="cmd:drc"&&e.detail),"built-in commands carry a category");
@@ -215,7 +215,7 @@ if(KM.describeWhen){
   const definitions=new Map(p.library.map(def=>[def.id,def])), custom=new Map(definitions);
   const names=["B","A","Pad fallback","Missing"], h=[], f=[];
   let drag=null, live=p;
-  X.attach({project:()=>live,doc:()=>board,defs:()=>definitions,revision:()=>1,drag:()=>drag,registerAction(){},on(){},addRenderer(){}});
+  X.attach({project:()=>live,doc:()=>board,defs:()=>definitions,revision:()=>1,drag:()=>drag,registerAction(){},on(){},onEdit(){},addRenderer(){}});
   U.reset(p); U.mark(p);
   const scan=doc=>new Map(names.map(name=>[name,X.netObjects(doc,custom,name)]));
   const batch=doc=>X.netObjectsBatch(doc,definitions,names);

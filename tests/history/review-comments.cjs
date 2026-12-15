@@ -166,7 +166,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
     registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleReviewComments", "WaffleNoteFields", "WaffleMentions", "__pwned"];
+  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleShell", "WaffleReviewComments", "WaffleNoteFields", "WaffleMentions", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     globalThis.document = fakeDocument;
@@ -192,9 +192,12 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     assert.ok(!rendered.includes("x".repeat(C.MAX_TEXT + 1)), "text is capped");
     assert.ok(rendered.includes("@admin"), "mentions stay plain text");
     assert.deepEqual(acted.filter(a => !a.startsWith("register")), [], "rendering and opening comments dispatch no editor action");
-    // The composer takes hostile anchor labels as option text only.
+    // The composer takes hostile anchor labels as option text only. Its dialog is the shared one (recorded here).
+    const composed = [];
+    globalThis.WaffleShell = {dialog: spec => { composed.push(spec); return {done: Promise.resolve(null)}; }};
     UI.compose(hp.documents[0], [{kind: "point", at: [0, 0], label: HOSTILE[0]}]);
     assert.deepEqual(violations, []);
+    assert.deepEqual(composed.map(spec => spec.title), ["Add Comment"]);
 
     // With WaffleMentions loaded: resolved design @mentions render as <button class="ui-mention rc-mention">
     // via textContent + JS .onclick only, while hostile @admin remains an inert <span>.

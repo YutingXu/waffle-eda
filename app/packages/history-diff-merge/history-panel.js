@@ -401,23 +401,10 @@ globalThis.WaffleHistoryPanel = (() => {
   }
   // A small modal confirmation (no hover pop-ups; Escape or Cancel keeps things as they are).
   function confirmDialog(title, text, action, run) {
-    const d = el("dialog", "work-dialog ui-dialog"), heading = el("h2", null, title);
-    d.setAttribute("aria-label", title);
-    const cancel = btn("Cancel", null, () => d.close()), ok = btn(action, "is-primary", () => { d.close(); run(); });
-    const actions = el("div", "work-actions ui-dialog-actions"), body = el("div");
-    body.append(el("p", null, text));
-    actions.append(cancel, ok); d.append(heading, body, actions);
-    markConfirmation(d, heading, body, actions, cancel, ok, "primary");
-    return d;
+    return G.WaffleShell.dialog({title, label: title, body: [paragraph(text)],
+      actions: [{label: "Cancel", focus: true}, {label: action, primary: true, default: false, run: d => { d.close(); run(); }}]});
   }
-  function markConfirmation(d, heading, body, actions, cancel, confirm, variant) {
-    heading.classList.add("ui-dialog-title"); body.classList.add("ui-dialog-body");
-    cancel.classList.add("ui-button");
-    confirm.classList.add("ui-button"); confirm.dataset.variant = variant; confirm.dataset.uiDefault = "false";
-    G.WaffleShell?.adoptDialog?.(d, {title: heading, body, actions, initialFocus: cancel});
-    d.addEventListener("close", () => d.remove(), {once: true});
-    document.body.append(d); d.showModal(); cancel.focus();
-  }
+  function paragraph(text) { const body = el("div"); body.append(el("p", null, text)); return body; }
   // An alternate branch is a private whole-project state: leave the live session first, after asking.
   function openPrivately(tip, label) {
     return confirmDialog("Leave the live session?", "Opening " + label + " privately leaves the live session in this window. Others keep editing the shared project, and your copy stops receiving their changes.",
@@ -454,12 +441,11 @@ globalThis.WaffleHistoryPanel = (() => {
     });
   }
   function confirmRestore(review, title) {
-    const d = el("dialog", "work-dialog ui-dialog"), heading = el("h2", null, "Restore for everyone?");
-    d.setAttribute("aria-label", heading.textContent);
-    const status = el("p", null, "Restore the whole project, including its settings, to " + title + " for everyone? The current shared version will be saved in your timeline first.");
+    const body = paragraph("Restore the whole project, including its settings, to " + title + " for everyone? The current shared version will be saved in your timeline first."), status = body.firstChild;
     status.setAttribute("role", "status");
-    const cancel = btn("Cancel", null, () => d.close()), confirm = btn("Restore for everyone", "is-primary", async () => {
-      confirm.disabled = cancel.disabled = true;
+    // While it restores the action row is busy; Cancel or Escape closes, and the restore runs to its end.
+    // A failure stays open with the error and only Close, or goes to the status line if the dialog has closed.
+    const restore = async d => {
       status.textContent = "Saving the current version and checking for pending edits…";
       try {
         const comparison = G.WaffleDiffView?.session();
@@ -467,14 +453,15 @@ globalThis.WaffleHistoryPanel = (() => {
         if (comparison && G.WaffleDiffView.session() === comparison) G.WaffleDiffView.close();
         say("Restored the shared project. The previous version is in Timeline."); loadTimeline();
       } catch (err) {
-        status.textContent = err.message; confirm.hidden = true; cancel.disabled = false; cancel.textContent = "Close"; cancel.focus();
+        if (!d.open) throw err; // closed while restoring: the shared dialog puts the failure on the status line
+        status.textContent = err.message; confirm.hidden = true; cancel.textContent = "Close"; cancel.focus();
+        return false;
       }
-    });
-    d.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
-    const actions = el("div", "work-actions ui-dialog-actions"), body = el("div");
-    body.append(status);
-    actions.append(cancel, confirm); d.append(heading, body, actions);
-    markConfirmation(d, heading, body, actions, cancel, confirm, "danger");
+    };
+    const actions = [{label: "Cancel", focus: true}, {label: "Restore for everyone", variant: "danger", default: false, run: restore}];
+    const heading = "Restore for everyone?";
+    G.WaffleShell.dialog({title: heading, label: heading, body: [body], actions});
+    const [{button: cancel}, {button: confirm}] = actions;
   }
   // Git tab: WaffleFileHistory.mount (lazy) with Compare with Previous / Working and Restore as Copy per commit.
   let gitView = null, gitProject = null, gitSession = null, gitRequest = 0;

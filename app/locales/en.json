@@ -2051,6 +2051,7 @@
   "import_save.folder.changed_before_open": "The design changed before opening the saved folder.",
   "import_save.folder.changed_before_save": "The design changed during preparation. Save again to include those edits.",
   "import_save.folder.prepare": "Preparing the new project folder…",
+  "import_save.folder.reading": "Reading every document and definition…",
   "import_save.folder.saved": "Saved Waffle project {name}",
   "import_save.folder.saved_snapshot": "Saved a project snapshot. Newer changes remain open.",
   "import_save.kept": "Kept",

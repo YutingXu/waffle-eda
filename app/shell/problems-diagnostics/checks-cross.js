@@ -146,7 +146,7 @@ globalThis.WaffleChecksCross = (() => {
     const schByRef = new Map(), refs = boardRefs(p);
     for (const s of sheets) for (const i of partsOf(s)) for (const r of refs(s, i)) if (!schByRef.has(r)) schByRef.set(r, {i, s});
     for (const b of p.documents.filter(d => d.kind === "pcb")) for (const part of partsOf(b)) {
-      const fd = defs.get(part.def), fp = G.Waffle?.resolveFootprint ? G.Waffle.resolveFootprint(fd, part) : fd?.footprint;
+      const fd = defs.get(part.def), fp = G.Waffle.placedFootprint(defs, part, b);
       const sc = schByRef.get(up(part.ref)), sd = defs.get(sc?.i.def);
       if (!fp || !sd?.symbol || G.WaffleSchObjects?.notElectrical?.(sc.i, sd)) continue;
       const k = sd.id + "|" + fd.id + "|" + (part.footprintName || "");

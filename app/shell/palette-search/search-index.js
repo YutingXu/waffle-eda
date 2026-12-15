@@ -784,7 +784,7 @@ globalThis.WaffleSearchIndex = (() => {
             if (!i.ref) continue;
             key = "obj:" + d.id + ":" + i.id;
             // The record reads the definition's name and footprint name too (a renamed library part).
-            const def = getDef(i.def), foot = i.footprint || def?.footprint?.name || "";
+            const def = getDef(i.def), foot = i.footprint || Waffle.placedFootprint(defs, i, d)?.name || "";
             yield* syncPins(ix,ds,d,i,def,key,geoCache);
             fp = i.ref + SEP + (i.value ?? "") + SEP + (i.comment ?? "") + SEP + (i.def ?? "") + SEP + foot + SEP + (def?.name ?? "");
             seen.add(key);

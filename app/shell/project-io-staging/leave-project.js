@@ -1,7 +1,8 @@
 "use strict";
 // Leave project: the one transaction behind every switch to another project (open, import, new, close, restore,
 // join). Every place that holds unsaved work registers a participant with an explicit order, and the switch asks
-// each in turn: editor tabs, review-note drafts, notebook editors, foreign drafts, then the project's own save prompt.
+// each in turn: fields being edited (committed, as their blur would), editor tabs, review-note drafts, notebook
+// editors, foreign drafts, then the project's own save prompt.
 //
 //   const t = WaffleLeaveProject.begin(host, {reason, settled, confirmClean, prompt})
 //   if (!await t.ask()) return false;      // the user kept the project (every participant was told: keep)
@@ -27,10 +28,10 @@
 //     ask returns true, false or a promise of one. Asked again with nothing changed, it answers at once (no promise).
 //   WaffleLeaveProject.draft(name, order, {state(t), message, discard?(t)}): a participant for one piece of unsaved
 //     input. state() is a token for it, or null; confirm(message) asks once per token; discard runs at commit.
-//   WaffleLeaveProject.order: {tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
+//   WaffleLeaveProject.order: {input, tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
 globalThis.WaffleLeaveProject = (() => {
   const G = globalThis, participants = new Map();
-  const order = Object.freeze({tabs: 10, notes: 20, notebook: 30, foreign: 40, project: 50});
+  const order = Object.freeze({input: 0, tabs: 10, notes: 20, notebook: 30, foreign: 40, project: 50});
   const SAME = new Set(["branch", "mirror", "save-reopen"]);
   const same = reason => SAME.has(reason);
   const ordered = () => [...participants.entries()].sort((a, b) => a[1].order - b[1].order || (a[0] < b[0] ? -1 : 1)).map(e => e[1]);

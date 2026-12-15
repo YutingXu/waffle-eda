@@ -718,36 +718,26 @@ globalThis.WaffleReviewComments = (() => {
   }
   // The composer: where the comment attaches and the text. The author comes from author().
   function compose(doc, options, extra = {}) {
-    const d = el("dialog", null, "work-dialog ui-dialog rc-dialog"); d.setAttribute("aria-label", "Add Comment");
-    const title = el("h2", "Add Comment", "ui-dialog-title");
-    const form = el("div", null, "rc-form ui-dialog-body");
+    const form = el("div", null, "rc-form");
     const where = el("select", null, "ui-field"); where.setAttribute("aria-label", "Attach to");
     options.forEach((o, n) => where.add(new Option(o.label, String(n))));
     const text = el("textarea", null, "rc-input ui-field"); text.rows = 4; text.maxLength = MAX_TEXT; text.placeholder = "Comment (@name to mention)"; text.setAttribute("aria-label", "Comment");
     const lab = (t, c) => { const l = el("label", null, "work-row"); l.append(el("span", t), c); return l; };
     form.append(lab("Attach to", where), lab("Comment", text));
     const status = el("p", null, "rc-status"); status.setAttribute("role", "status");
-    const foot = el("div", null, "work-actions ui-dialog-actions");
-    const ok = btn("Add Comment", () => {
-      if (!clean(text.value).trim()) { status.textContent = "Write a comment first."; text.focus(); return; }
+    // An empty comment or a failed edit stays open with the reason.
+    const ok = {label: "Add Comment", primary: true, default: false, run: d => {
+      if (!clean(text.value).trim()) { status.textContent = "Write a comment first."; text.focus(); return false; }
       let made = null;
       try { host.edit(() => { made = add(host.project(), {doc: doc.id, anchor: options[+where.value], text: text.value, author: author(), diff: extra.diff}); }, undefined, REVIEW); }
-      catch (e) { status.textContent = e.message; return; }
+      catch (e) { status.textContent = e.message; return false; }
       d.close(); host.info("Comment added");
       if (made) focus(made.id, false);
-    }, "is-primary");
-    const cancel = btn("Cancel", () => d.close(), "ui-button");
-    ok.dataset.uiDefault = "false";
-    foot.append(cancel, ok);
-    d.append(title, form, status, foot);
-    const adoptDialog = globalThis.WaffleShell?.adoptDialog;
-    adoptDialog?.(d, {title, body: form, actions: foot, initialFocus: text});
+    }};
     const detach = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
-    for (const f of [text]) f.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.click(); } };
-    d.onclose = () => { detach?.(); d.remove(); host.canvas?.()?.focus?.(); };
-    document.body.append(d); d.showModal();
-    if (!adoptDialog) text.focus();
-    return d;
+    for (const f of [text]) f.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.button.click(); } };
+    return globalThis.WaffleShell.dialog({title: "Add Comment", label: "Add Comment", className: "rc-dialog", body: [form, status], initialFocus: text,
+      actions: [{label: "Cancel"}, ok], onClose() { detach?.(); host.canvas?.()?.focus?.(); }});
   }
 
   // ------------------------------------------------------------------ canvas

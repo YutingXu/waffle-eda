@@ -69,15 +69,27 @@ globalThis.WaffleUIGallery = (() => {
       return t;
     };
     const toast = kind => { const t = k.el("div", "ui-toast ui-gallery-static is-shown", kind === "ok" ? "Saved Sensor board" : kind === "warn" ? "3 nets have no copper" : "Copied 4 parts"); t.dataset.kind = kind; return t; };
-    const staticDialog = () => {
-      const d = k.el("div", "ui-dialog ui-gallery-static ui-gallery-dialog"); d.setAttribute("role", "group"); d.setAttribute("aria-label", "Dialog specimen");
+    const staticDialog = (busy = false) => {
+      const d = k.el("div", "ui-dialog ui-gallery-static ui-gallery-dialog"); d.setAttribute("role", "group"); d.setAttribute("aria-label", busy ? "Busy dialog specimen" : "Dialog specimen");
       const h = k.el("h2", "ui-dialog-title", "Rename Net");
       const body = k.el("div", "ui-dialog-body");
       const label = k.el("label", "ui-field-row"); label.append(k.el("span", null, "Name"), k.field({value: "VREF_2V5"}));
       body.append(label);
-      const actions = k.el("div", "ui-dialog-actions");
-      actions.append(k.el("span", "ui-dialog-status", "Used on 3 sheets"), b("Cancel"), b("Rename", {variant: "primary"}));
+      const actions = k.el("div", "ui-dialog-actions"), status = k.statusLine(busy ? "Renaming on 3 sheets…" : "Used on 3 sheets", {busy});
+      status.classList.add("ui-dialog-status");
+      const rename = b("Rename", {variant: "primary"});
+      // A run holds the actions that have one; Cancel stays live.
+      if (busy) { actions.setAttribute("aria-busy", "true"); rename.inert = true; }
+      actions.append(status, b("Cancel"), rename);
       d.append(h, body, actions); return d;
+    };
+    const liveDialog = () => {
+      const name = k.field({value: "VREF", label: "Name"});
+      globalThis.WaffleShell?.dialog({title: "Rename Net", body: [name], status: k.statusLine("Used on 3 sheets"), initialFocus: name,
+        actions: [{label: "Cancel"}, {label: "Rename", primary: true, run: (d, signal) => new Promise(resolve => {
+          const timer = setTimeout(resolve, 600);
+          signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); });
+        })}]});
     };
     const table = () => {
       const t = k.el("table", "ui-table"), head = k.el("thead"), body = k.el("tbody"), tr = k.el("tr");
@@ -338,7 +350,7 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Tooltip", tooltip(false)), specimen("Hover card", tooltip(true)), specimen("Problem card", problemCard()),
         specimen("Popover", (() => { const p = k.el("div", "ui-popover ui-gallery-static ui-gallery-popover"); p.append(k.propRow("Grid", k.field({type: "number", value: "0.1", unit: "mm", label: "Grid"}))); return p; })())),
       family("dialog", "Dialogs and sheets", "WaffleShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
-        specimen("Dialog", staticDialog()), specimen("Open one", b("Open Dialog…", {run: () => globalThis.WaffleShell?.dialog({title: "Rename Net", body: [k.field({value: "VREF", label: "Name"})], actions: [{label: "Cancel"}, {label: "Rename", primary: true}]})}))),
+        specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open Dialog…", {run: liveDialog}))),
       family("toast", "Toasts and status lines", "WaffleToast.show for a brief notice; a status line for state inside a surface.",
         specimen("Toasts", toast("info"), toast("ok"), toast("warn")),
         specimen("Status lines", k.statusLine("Saved 2 minutes ago"), k.statusLine("Counting matches…", {busy: true}), k.statusLine("3 links are broken", {tone: "danger"}))),

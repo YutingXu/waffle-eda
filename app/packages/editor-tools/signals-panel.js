@@ -160,7 +160,7 @@ globalThis.WaffleSignalsPanel = (() => {
     // Stop crossing a series part (exclude) or cross it again.
     split(project, board, {id, part, cross = false}) {
       return S().edit(project, st => {
-        const s = signalIn(st, id), pid = board.items.find(i => i.kind === "part" && (i.id === part || i.ref === part))?.id || fail("No part " + part + " on the board.");
+        const s = signalIn(st, id), pid = G.Waffle.findPart(board, part).id;
         const ex = new Set(s.exclude || []);
         if (cross) ex.delete(pid); else ex.add(pid);
         if (ex.size) s.exclude = [...ex]; else delete s.exclude;
@@ -229,6 +229,7 @@ globalThis.WaffleSignalsPanel = (() => {
     const action = a.action || "list", preview = action === "create_from_nets" && a.mode === "plan";
     const read = preview || ["list", "get", "suggest", "legacy", "conventions", "complete"].includes(action);
     const p = read ? H.project() : H.mutable(), board = H.board(p, a.document_id);
+    if (a.part != null) G.Waffle.findPart(board, a.part, "part"); // refused when not on the board, whatever the action
     S().attach(p);
     const M = () => S().model(p, board);
     const idOf = name => { const s = M().signals.find(x => lower(x.name) === lower(name || "")); if (!s) fail("No signal is named " + name + "."); if (s.derived && !read) fail("Signal " + s.name + " comes from a schematic directive; edit the directive (or detach it in the Signals panel)."); return s.id; };

@@ -607,7 +607,7 @@ globalThis.WafflePCBDraw = (() => {
     } else if (i.kind === "pad") {
       out.push(...padFeatures(i, null, doc, defs));
     } else if (i.kind === "part") {
-      const fp = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i)?.footprint;   // the footprint the part draws
+      const fp = Waffle.placedFootprint(defs, i, doc);   // the footprint the part draws
       for (const p of fp?.pads || []) for (const f of padFeatures(p, i, doc, defs)) {
         out.push({...f, restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
@@ -664,7 +664,7 @@ globalThis.WafflePCBDraw = (() => {
     const keeps = doc.items.filter(i => isKeepout(i) && Array.isArray(i.points)).map(k => ({k, f: itemFeatures(k, defs)[0]})).filter(x => x.f);
     const byFootprint = new Map();
     for (const part of doc.items) if (part.kind === "part") {
-      const fp = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part)?.footprint;
+      const fp = Waffle.placedFootprint(defs, part, doc);
       if (!fp) continue;
       if (!byFootprint.has(fp)) byFootprint.set(fp, (fp.shapes || []).filter(s => isKeepout(s) && s.points?.length));
       const shapes = byFootprint.get(fp);
@@ -1102,7 +1102,7 @@ globalThis.WafflePCBDraw = (() => {
     const q = worldOf(e), layer = regionLayer(), defs = H.defs();
     if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
-    const pads = parent ? globalThis.WafflePCBAppearance.readDefinition(defs, it.def, H.doc(), it)?.footprint?.pads || [] : [it];
+    const pads = parent ? Waffle.placedFootprint(defs, it, H.doc())?.pads || [] : [it];
     for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
       if (!f.drillOnly && layersMeet(f.layers, [layer]) && featureGap(f, {pts:[q], r:0}).d <= 0) return parent?.pinNets?.[p.number] ?? p.net ?? "";
     }
@@ -2443,8 +2443,13 @@ globalThis.WafflePCBDraw = (() => {
     // board the tally last found without one keeps none through an edit that declares its objects and names
     // no dimension among them: the tally then catches up in the frame (dimensionsBehind). An undo or redo
     // restores a state in which the dimensions stood on their objects already: it is followed in the frame
-    // too. (Its declaration names only what the editor changed after the restore.)
+    // too. (Its declaration names only what the editor changed after the restore.) A project opened (an open,
+    // an import, a new project) has them followed in its own change, as an edit does. One a workspace tab brings
+    // back ({switched}) is shown as it was left: its change follows nothing, dirties nothing, adds no Undo step.
+    let switched = false;
+    host.on("replace", detail => { switched = !!detail?.switched; });
     host.on("change", detail => {
+      if (switched) { switched = false; return; }
       try {
         const d = H.doc();
         if (d.kind !== "pcb") return;

@@ -114,7 +114,7 @@ MODULES = ModuleTable({
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
-    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
@@ -200,7 +200,8 @@ MODULES = ModuleTable({
     "pdf": _app("shared/pdf-fonts/pdf", "geometry", "path-record"),
     "notebook-output": _app("packages/fab-outputs/notebook-output"),
     "stix-math-data": _app("shared/pdf-fonts/vendor/stix-two-math"),
-    "math-font": _app("packages/notebook-authoring/math-font", "base64", "stix-math-data"),
+    "truetype": _app("shared/pdf-fonts/truetype"),
+    "math-font": _app("packages/notebook-authoring/math-font", "base64", "truetype", "stix-math-data"),
     "math-tex": _app("packages/notebook-authoring/math-tex"),
     "math-pdf": _app("packages/notebook-authoring/math-pdf"),
     "math": _app("packages/notebook-authoring/math", "math-font", "math-tex", "math-pdf"),
@@ -233,10 +234,11 @@ MODULES = ModuleTable({
     "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),
     "review-notes-model": _app("packages/review/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
                                "sch-note-ink", "sch-note-leader", "sch-note-layer"),
-    "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
+    "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "dejavu", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
-    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "pdf", "dejavu"),
+    # The TrueType reader alone; print loads WafflePDF and DejaVu first, so the font installs on load.
+    "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "truetype"),
     "drawing-fab": _app("packages/drawings/drawing-fab", "stackup", "viastack", "impedance", optional=True),
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
@@ -262,8 +264,7 @@ MODULES = ModuleTable({
     "source-file": _app("kernel/format2/source-file", "sha256"),
     "altium-ids": _app("shared/parsers/altium-ids"),  # stable ids of imported Altium objects
     "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
-    "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "typeface-reader"),
-    "typeface-reader": _app("shared/pdf-fonts/pdf-fonts", "base64"),
+    "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "pdf-fonts"),
     "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
     "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "sexpr", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components

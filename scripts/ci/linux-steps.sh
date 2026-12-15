@@ -5,7 +5,7 @@
 # Usage (in the container): linux-steps.sh STEP
 #   node       Node suites that do not need the Chromium image (known failures filtered)
 #   mcp        MCP tests, headless parity and the ECO end-to-end flow (JavaScriptCore-GTK and Node)
-#   static     design tokens, shortcuts doc, eager-JS budget, generated bundles, VS Code schema,
+#   static     design tokens, module closure, silent fallbacks, shortcuts doc, eager-JS budget, generated bundles, VS Code schema,
 #              type check (scripts/typecheck.sh, TypeScript from the image's lockfile install)
 #   native     Python syntax of the Linux host, MCP and scripts; native/tests/*.py
 #   webkitgtk  WebKitGTK web view boots the editor; native/linux/waffle.py starts and stays up;
@@ -69,7 +69,7 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-board-cutouts browser-pour-cutout browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
+    SKIP="integration-browser palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-board-cutouts browser-pour-cutout browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-folder-outside-change browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance browser-live-equals-cold-open browser-project-name-agrees browser-consumers-wait-for-members ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/node.log ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -97,6 +97,7 @@ case $step in
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
     run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+    run "module closure and silent fallbacks (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check
@@ -208,7 +209,12 @@ case $step in
     run "Foreign import recovery in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-foreign-drafts.js
     run "Leave-project prompts, cancels and recovery copy in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-leave-project.js
     run "Clean opens stay saved; derived folder changes are saved, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-clean-open.js
+    run "Project switches tell change-only views, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-switch.js
     run "First Save and Save As name an untitled project after its folder, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-first-save.cjs
+    run "Outside folder changes install new parts with their definitions; PDFs wait for every member, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-outside-change.cjs
+    run "After outside changes the open window equals a fresh open of the folder, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-live-equals-cold-open.cjs
+    run "Chosen, stored and shown project names agree, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-agrees.cjs
+    run "Whole-project commands wait for every sheet and definition, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-consumers-wait-for-members.cjs
     run "Multi-project window support in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-multi-project.js
     run "A closed project is released in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-close-releases-project.js
     run "Remembered foreign export targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-export-target.cjs

@@ -103,7 +103,7 @@ globalThis.WaffleSupportPlace = (() => {
     const parts = [], byId = new Map(), nets = new Map();
     for (const it of board.items) {
       if (it.kind !== "part") continue;
-      const def = defs.get(it.def), fp = def?.footprint;
+      const def = defs.get(it.def), fp = Waffle.placedFootprint(defs, it, board);
       if (!fp) continue;
       const s = sch.get(baseLink(it.link)) || null, sdef = s ? defs.get(s.item.def) : (def.symbol ? def : defs.get(def.mirrorOf));
       const names = new Map();
@@ -541,11 +541,8 @@ globalThis.WaffleSupportPlace = (() => {
   }
   function headless(a, h) {
     const planOnly = a.mode === "plan", p = planOnly ? h.project() : h.mutable(), board = h.board(p, a.document_id);
-    const ids = [];
-    if (a.components?.length) {
-      const want = new Set(a.components.map(s => String(s).toUpperCase()));
-      for (const i of board.items) if (i.kind === "part" && (want.has(String(i.ref).toUpperCase()) || want.has(i.id))) ids.push(i.id);
-    }
+    // Components by ID or designator (Waffle.findPart): one that is not on the board is refused, not skipped.
+    const ids = [...new Set((a.components || []).map(c => globalThis.Waffle.findPart(board, c, "components").id))];
     const prop = propose(p, board, {set: a.set || "support", kinds: a.kinds, ids, scope: a.scope, side: a.side, termination: a.termination, connectors: a.connectors,
       maxDistance: a.max_distance_mm, gap: a.gap_mm});
     let applied = {moved: 0, vias: 0};

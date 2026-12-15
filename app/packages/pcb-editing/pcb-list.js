@@ -42,7 +42,7 @@ globalThis.WafflePCBList = (() => {
     {key: "value", label: "Comment", read: i => i.kind === "part" ? i.value ?? "" : "", edit: ["part"]},
     {key: "schNet", label: "Net", sch: true, read: schNetOf, edit: ["netlabel", "power", "port", "offsheet", "bus"]},
     {key: "libRef", label: "Symbol", sch: true, read: (i, _d, ctx) => i.kind === "part" ? ctx?.defs?.get?.(i.def)?.name || "" : ""},
-    {key: "footprint", label: "Footprint", sch: true, read: (i, _d, ctx) => { if (i.kind !== "part") return ""; const def = ctx?.defs?.get?.(i.def); return A()?.resolveFootprint?.(def, i)?.name || i.footprintName || def?.footprint?.name || ""; }, edit: ["part"]},
+    {key: "footprint", label: "Footprint", sch: true, read: (i, _d, ctx) => { if (i.kind !== "part") return ""; return A().placedFootprint(ctx?.defs, i, _d)?.name || i.footprintName || ""; }, edit: ["part"]},
     {key: "io", label: "I/O Type", sch: true, read: i => i.kind === "port" || i.kind === "offsheet" ? (A()?.offsheetIO?.(i.io) || i.io || "unspecified") : "", edit: ["port", "offsheet"]},
     {key: "style", label: "Style", sch: true, read: i => i.kind === "power" ? (i.style || "gnd") : i.kind === "noerc" ? (i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross")) : "", edit: ["power", "noerc"]},
     {key: "layer", label: "Layer", pcb: true, read: i => i.layer || (i.kind === "via" ? "Multi" : i.kind === "part" ? "Top" : ""), edit: ["track", "label", "graphic", "polygon", "pad"]},
