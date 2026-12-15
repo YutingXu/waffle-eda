@@ -449,6 +449,23 @@ test("online DRC: the overlay checks run for edits whose objects produce or prod
   }
 });
 
+// A drag preview re-runs the overlay checks from the side each object was on: a finding of the overlay
+// it was is dropped when the overlay leaves, and an object whose state is unknown reads every feature.
+test("online DRC: a drag preview runs the overlay checks from the side before the drag and for unknown objects", () => {
+  const {project, doc, defs, rules} = makeProject([
+    {id: "u1", kind: "part", def: "smd2", ref: "U1", x: 50, y: 20, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "SIG"}},
+    {id: "s1", kind: "graphic", layer: "Silk", width: 0.15, points: [[49, 20], [51, 20]]}
+  ], [makeRule("silkToMask", "SM", {scope: ALL(), priority: 1, gap: 0.1})]);
+  const base = D.batch(doc, defs, rules, {types: ["silkToMask"]}).violations.filter(v => v.type === "silkToMask");
+  assert.ok(base.some(v => v.id === "s1"), "the overlay over the pad is a finding");
+  const mask = r => r.violations.filter(v => v.type === "silkToMask" && v.id === "s1");
+  const moved = O.preview(doc, defs, rules, {items: [{...doc.items[1], layer: "Mechanical 1"}]}, {project, baseViolations: base});
+  assert.deepEqual(mask(moved), [], "the overlay dragged to a mechanical layer leaves no finding of the overlay it was");
+  const box = new Map([["gone", [48, 19, 52, 21]]]), stale = base.map(v => ({...v, id: "gone"}));
+  const unknown = O.preview(doc, defs, rules, {hidden: ["gone"]}, {project, baseViolations: stale, boxes: box});
+  assert.ok(!unknown.violations.some(v => v.id === "gone"), "an object on neither side reads every feature, so its overlay finding is rechecked");
+});
+
 // 6. Design Insights vs DRC parity (single code path) + checks.js deduplication / merging / shadowing
 test("Insights vs DRC parity and checks.js merging & shadowing", () => {
   const {project, doc, defs, rules} = makeProject([
