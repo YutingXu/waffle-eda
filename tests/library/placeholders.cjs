@@ -164,6 +164,53 @@ p.library.push(real);
   console.log("PASS candidate pins kept only for a project the change journal holds; library sources kept and resolved by id");
 }
 {
+  // The kept pins are per family: one regulator's pins read as an LDO's (VIN, VOUT) and as an op-amp's (OUT, V-).
+  const q = clone(p), s = q.documents.find(d => d.kind === "schematic"), amp = s.items.find(i => i.id === ua.id);
+  const reg = GP.place(q, s, [150, 50], {family: "ldo", params: {}, package: null}).part;
+  q.library.push({id: "reg", name: "REG", prefix: "U", symbol: {pins: ["VIN", "VOUT", "GND", "EN"].map((name, k) => ({number: String(k + 1), name, x: 0, y: k * 2.54, len: 2.54, dir: "left"})), shapes: []}});
+  const maps = () => [reg, amp, reg].map(part => JSON.stringify(PH.candidates(q, part, {sources: false, complete: false}).find(c => c.def_id === "reg")?.map));
+  const fresh = maps();
+  assert.notEqual(fresh[0], fresh[1], "the two families map the regulator differently");
+  globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => false, root: () => q};
+  try { assert.deepEqual(maps(), fresh, "each family reads its own kept pins"); } finally { delete globalThis.WaffleUndoStore; }
+  console.log("PASS kept candidate pins are per family");
+}
+{
+  // MCP's worker holds no project in the change journal: Waffle.gate keeps its views for one command, and the
+  // dispatcher starts a command with Waffle.beginOperation, so a symbol edited in place is seen by the next one.
+  const had = globalThis.WaffleUndoStore;
+  globalThis.WaffleUndoStore = {libraryVersion: () => 0, unrecorded: () => false, root: () => null};
+  try {
+    const quad = {id: "quad", name: "QUAD", prefix: "U", symbol: {parts: 4, pins: [], shapes: []}};
+    for (let u = 1; u <= 4; u++) for (let k = 0; k < 3; k++) quad.symbol.pins.push({number: String(u * 3 + k), name: "P" + k, part: u, x: 0, y: k * 2.54, len: 2.54, dir: "left"});
+    let built = 0;
+    const filter = Array.prototype.filter;
+    quad.symbol.pins.filter = function (...a) { built++; return filter.apply(this, a); };
+    const q = A.project("Gates", []), s = q.documents.find(d => d.kind === "schematic"), defs = new Map([["quad", quad]]);
+    q.library.push(quad);
+    for (let i = 0; i < 50; i++) for (let u = 1; u <= 4; u++) s.items.push({id: "q" + i + "-" + u, kind: "part", def: "quad", x: u * 20, y: i * 20, unit: u, ref: "U" + i});
+    const pass = () => { A.connectivity(s, defs); return A.pins(s.items[0], quad, "schematic").map(x => x.number).join(); };
+    A.beginOperation();
+    assert.equal(pass(), "3,4,5");
+    assert.equal(built, 4, "one command builds each of the four gate views once for 200 parts");
+    quad.symbol.pins[0].part = 2;
+    A.beginOperation(); built = 0;
+    assert.equal(pass(), "4,5", "the next command sees the pin moved to gate 2");
+    assert.equal(built, 4);
+    // The dispatcher begins one operation per command.
+    require("../../mcp/headless.js");
+    let begun = 0;
+    const begin = A.beginOperation;
+    A.beginOperation = () => { begun++; begin(); };
+    try {
+      WaffleHeadless(JSON.stringify({op: "load", args: {digest: "gates"}}), JSON.stringify(A.project("Gates load")));
+      WaffleHeadless(JSON.stringify({op: "info"}));
+      assert.equal(begun, 2);
+    } finally { A.beginOperation = begin; }
+  } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
+  console.log("PASS gate views last one headless command");
+}
+{
   const nets = () => { const c = A.connectivity(sch, new Map(p.library.map(d => [d.id, d]))).byPin; return [ua, ub].map(i => [...c].filter(([k]) => k.startsWith(i.id + "/")).map(([k, v]) => k.slice(i.id.length + 1) + "=" + v).sort()); };
   const before = nets(), snapshot = clone(p);
   const r = PH.resolve(p, ua, "opa2333");

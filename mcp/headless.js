@@ -1989,6 +1989,7 @@ globalThis.WaffleHeadless = (() => {
   };
   return function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
+    globalThis.Waffle?.beginOperation?.(); // views of symbols edited in place by an earlier command are not kept
     const before=S.version, out = fn(h.args || {}, body, companion);
     const [head, raw] = Array.isArray(out) ? out : [out];
     const entries=S.work?.numericExpressions;

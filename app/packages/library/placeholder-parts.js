@@ -292,6 +292,8 @@ globalThis.WafflePlaceholders = (() => {
   // holds the project being read (WaffleUndoStore.root()) and nothing is unrecorded: then every edit of a
   // definition, in place or not, moves WaffleUndoStore.libraryVersion, which clears them. A project the
   // journal does not hold (headless, or another project) can be edited in place unseen: nothing is kept.
+  // The limit: a definition changed in place and asked about before the editor touches the journal
+  // (so before unrecorded() turns true) reads the kept pins.
   let pinViews = new WeakMap(), pinVersion;
   function candidatePins(project, def, family) {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
