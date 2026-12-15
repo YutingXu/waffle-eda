@@ -1372,6 +1372,7 @@ globalThis.WaffleSchChannels = (() => {
   let explosion = null;   // active commit explosion animation state
   let rendererOff = null;
   let unbindEvents = null;
+  let followReplace = null; // install's: the UI follows a same-project replace (cancel(replaced))
 
   const lastPrefs = {
     count: 4,
@@ -2270,10 +2271,13 @@ globalThis.WaffleSchChannels = (() => {
     if (!d || d.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
     ensureRenderer();
     picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
-    const pane = activePane();
-    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
+    markPicker();
     HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
+  }
+  function markPicker() {
+    const pane = activePane();
+    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
   }
 
   // ------------------------------------------------------------------ floating cards
@@ -2930,7 +2934,7 @@ globalThis.WaffleSchChannels = (() => {
 
   async function openDialog(seedIdsOverride) {
     if (!HOST) return;
-    const doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
+    let doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
     if (!doc || doc.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
 
     const seedIds = seedIdsOverride || HOST.selection?.() || [];
@@ -3093,7 +3097,20 @@ globalThis.WaffleSchChannels = (() => {
     card.append(body, summary, warnings, actions);
     activeStage().append(card);
 
-    session = {docId: doc.id, card, state, opener, plan: null, prevOffsets: null, morphT: 1, morphTrack: null, issues: null, obstacles: null};
+    session = {docId: doc.id, card, state, opener, plan: null, prevOffsets: null, morphT: 1, morphTrack: null, issues: null, obstacles: null, follow};
+
+    // The same project shown again (cancel(replaced)): the card reads its sheet again, with the objects it repeats
+    // that are still there. Returns false when the sheet or all of them are gone.
+    function follow() {
+      const d = HOST.doc();
+      if (d?.id !== doc.id) return false;
+      const have = new Set(d.items.map(i => i.id)), seeds = state.seedIds.filter(id => have.has(id));
+      if (!seeds.length) return false;
+      doc = d; project = HOST.project(); defs = HOST.defs(); state.seedIds = seeds; session.obstacles = null;
+      renderNets();
+      recompute();
+      return true;
+    }
 
     function showSummary(text, tone) {
       summary.querySelector(".ui-status-text").textContent = text;
@@ -3218,10 +3235,19 @@ globalThis.WaffleSchChannels = (() => {
     }
 
     if (unbindEvents) return;
-    const onDocChange = () => {
-      if (picker) stopPicker(false);
-      if (session) closeSession();
-      closeGroupPopover();
+    // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
+    // group card follow it onto the new project, else they end.
+    const onDocChange = follow => {
+      if (follow) {
+        if (picker && picker.docId !== host.currentId?.()) stopPicker(false);
+        else if (picker) { markPicker(); updatePickerHits(); }
+        if (session && !session.follow()) closeSession();
+        if (groupPopover && groupPopover.docId !== host.currentId?.()) closeGroupPopover(); // (else the change after it reopens it)
+      } else {
+        if (picker) stopPicker(false);
+        if (session) closeSession();
+        closeGroupPopover();
+      }
       hoveredPillKey = null;
       lastPillBoxes = [];
       stopExplosion();
@@ -3250,7 +3276,12 @@ globalThis.WaffleSchChannels = (() => {
     };
     const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
     const offChg = host.on?.("change", info => { onChange(info); syncMenuLabel(); });
-    const offRep = host.on?.("replace", () => { groupBaselines.clear(); onDocChange(); syncMenuLabel(); });
+    // A replace of the same project (a workspace window's refresh after every edit, a History branch switch, Save
+    // As reopening its folder) keeps them, as it keeps Lasso, Annotate and the tool surfaces (#381): the editor's
+    // reset after it calls cancel(replaced) once that project is current (a branch switch announces its replace
+    // before), and they follow it there. Another project ends them here, before that reset.
+    const offRep = host.on?.("replace", replaced => { if (!replaced?.sameProject) { groupBaselines.clear(); onDocChange(); } syncMenuLabel(); });
+    followReplace = () => { groupBaselines.clear(); onDocChange(true); };
     host.on?.("selection", syncMenuLabel);
     onDocChange();
     syncMenuLabel();
@@ -3387,7 +3418,7 @@ globalThis.WaffleSchChannels = (() => {
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("contextmenu", onCtx, true);
       unbindEvents = () => {
-        offDoc?.(); offChg?.(); offRep?.();
+        offDoc?.(); offChg?.(); offRep?.(); followReplace = null;
         window.removeEventListener("pointerdown", onDown, true);
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", onUp, true);
@@ -3397,7 +3428,8 @@ globalThis.WaffleSchChannels = (() => {
     }
   }
 
-  function cancel() {
+  function cancel(replaced) {
+    if (replaced?.sameProject && followReplace) { followReplace(); return; }
     if (picker) stopPicker(false);
     if (session) closeSession();
     closeGroupPopover();

@@ -2443,8 +2443,13 @@ globalThis.WafflePCBDraw = (() => {
     // board the tally last found without one keeps none through an edit that declares its objects and names
     // no dimension among them: the tally then catches up in the frame (dimensionsBehind). An undo or redo
     // restores a state in which the dimensions stood on their objects already: it is followed in the frame
-    // too. (Its declaration names only what the editor changed after the restore.)
+    // too. (Its declaration names only what the editor changed after the restore.) A project opened (an open,
+    // an import, a new project) has them followed in its own change, as an edit does. One a workspace tab brings
+    // back ({switched}) is shown as it was left: its change follows nothing, dirties nothing, adds no Undo step.
+    let switched = false;
+    host.on("replace", detail => { switched = !!detail?.switched; });
     host.on("change", detail => {
+      if (switched) { switched = false; return; }
       try {
         const d = H.doc();
         if (d.kind !== "pcb") return;
