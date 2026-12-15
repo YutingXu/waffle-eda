@@ -694,9 +694,7 @@ globalThis.WafflePickAndPlace = (() => {
     }
 
     if (shape === "roundrect") {
-      const ratio = globalThis.Waffle?.padCornerRatio
-        ? globalThis.Waffle.padCornerRatio(p)
-        : (finite(p.roundrectRadiusRatio) ? Math.max(0, Math.min(0.5, p.roundrectRadiusRatio)) : 0.18);
+      const ratio = globalThis.Waffle.padCornerRatio(p);
       const r = finite(land?.r) ? land.r : Math.min(w, h) * ratio;
       const a = Math.max(0, hw - r), b = Math.max(0, hh - r);
       const hx = a * cos + b * sin + r;
