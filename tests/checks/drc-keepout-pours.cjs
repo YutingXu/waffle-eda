@@ -127,4 +127,36 @@ assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
   const sig3 = WaffleWaivers.signature(padSlot, "pcb");
   assert.notEqual(sig3, sig2, "waiver signature tracks holeOnly");
 }
+// A keep-out in a part's chosen alternate footprint (footprintName): after a refill moves the copper out of
+// it, the persistent engine drops the finding as a full check does.
+{
+  const p3 = Waffle.project("Alt keep-out"), d3 = p3.documents.find(d => d.kind === "pcb"), defs3 = new Map(p3.library.map(d => [d.id, d]));
+  d3.outline = rect(0, 0, 40, 30);
+  const ko = {kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: rect(-2, -2, 2, 2)};
+  const alt = {id: "alt", name: "Alt", footprint: {name: "Default", pads: [], shapes: []}, footprints: [{name: "Default", pads: [], shapes: []}, {name: "Fenced", pads: [], shapes: [ko]}]};
+  defs3.set(alt.id, alt); p3.library.push(alt);
+  const part = {id: "u1", kind: "part", def: "alt", ref: "U1", x: 30, y: 15, angle: 0, layer: "Top", footprintName: "Fenced", pinNets: {}};
+  d3.items.push(part, {id: "v1", kind: "via", x: 5, y: 5, diameter: .6, drill: .3, net: "GND"}, P.make(rect(1, 1, 25, 29), {id: "top", net: "GND", layer: "Top"}));
+  WaffleSignals.attach(p3);
+  P.apply(d3, defs3, {project: p3, reuse: false});
+  U.reset(); U.touch(p3); U.sync(p3);
+  const rules3 = () => R.stored(d3, p3) || R.defaults();
+  const hint3 = engine => {
+    const from = engine.at(), changes = U.recordedChanges(d3, from, 8192), v = U.documentVersions(d3, p3, true);
+    return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
+      library: v.library, pours: v.pours, floor: v.floor, project: p3, journal: U, geometry: WaffleResolvedGeometry.read({kind: "editor", project: p3, root: d3})};
+  };
+  const ids = list => list.filter(v => v.what === "Keep-out").map(v => v.id + " " + v.otherId).sort();
+  const engine = V.online({budget: 30});
+  engine.update(d3, defs3, rules3(), hint3(engine));
+  const poly = d3.items.find(i => i.id === "top"), seen = [];
+  for (const step of ["move the part over the copper", "refill", "shrink the polygon", "refill"]) {
+    if (step === "move the part over the copper") part.x = 12; else if (step === "shrink the polygon") poly.points = rect(1, 1, 8, 29); else P.apply(d3, defs3, {project: p3, reuse: false});
+    U.touch(p3); U.sync(p3);
+    const online = engine.update(d3, defs3, rules3(), hint3(engine)), fresh = V.online({budget: 30}), full = fresh.update(d3, defs3, rules3(), hint3(fresh));
+    assert.deepEqual(ids(online.violations), ids(full.violations), step + ": alternate-footprint keep-out findings match a full check");
+    seen.push(ids(full.violations).length);
+  }
+  assert.deepEqual(seen, [1, 1, 1, 0], "the poured copper enters the alternate footprint's keep-out and leaves it after the last refill");
+}
 console.log("PASS online DRC re-checks poured copper under a moved keep-out and after a refill");

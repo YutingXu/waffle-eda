@@ -335,15 +335,19 @@ globalThis.WaffleNavCommon = (() => {
     return (button.dataset.label || [...button.childNodes]
       .filter(node => !/** @type {Element} */ (node).classList?.contains("ui-shortcut")).map(node => node.textContent).join("")).trim();
   }
-  // Change an installed menu item's label, keeping its shortcut hint (Quick Search reads the menu text).
+  // Change an installed menu item's label, keeping its shortcut hint. Quick Search reads the menu text, so
+  // a label it rewrote rebuilds the palette's command list.
   function setMenuLabel(action, text) {
     if (!hasDOM()) return;
     const label = globalThis.WaffleI18n?.text?.(text, "menu") ?? text; // i18n: menu label
+    let changed = false;
     for (const b of document.querySelectorAll('.work-menu [data-action="' + action + '"]')) {
       if (menuLabel(b) === label) continue;
       const node = [...b.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
       if (node) node.nodeValue = label; else b.prepend(label);
+      changed = true;
     }
+    if (changed) globalThis.WafflePalette?.invalidateCommands?.();
   }
   function setChecked(action, on) {
     if (!hasDOM()) return;
