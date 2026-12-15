@@ -1404,6 +1404,121 @@ test("segmentHit hits a crossing long track before a closer-endpoint via behind 
   assert.equal(W.owners[W.own[hit]]?.item?.id, "long");
 });
 
+test("walkaround runs a fixed-turn walk only when it would differ from one already run", () => {
+  const walkaround = items => {
+    const board = {kind:"pcb", items};
+    const W = R.core.buildWorld(board, new Map(), false), rules = R.core.rulesFor(board, {clearance:.2});
+    const ctx = R.core.makeContext(W, rules, {layer:"Top", hw:.125, net:W.nid("SIG"), netName:"SIG"});
+    const r = R.core.walkaround(ctx, [0, 0], [10, 0], false, {tryAlt:true});
+    return {path:r.path.map(p => p.map(v => +v.toFixed(4))), checks:ctx.checks};
+  };
+  // A clear straight line: no hull is met, so every policy repeats the first walk in each direction.
+  const clear = walkaround([]);
+  assert.deepEqual(clear.path, [[0, 0], [10, 0]]);
+  assert.equal(clear.checks, 2, "one forward and one reverse walk, one segment test each (7 when every walk runs)");
+  // One via just above the line: the walk turns one way only; the result is unchanged.
+  const via = walkaround([{id:"v", kind:"via", x:5, y:.2, diameter:.6, drill:.3, layer:"Multi", net:"B"}]);
+  assert.deepEqual(via.path, [[0, 0], [.4252, -.4252], [9.5748, -.4252], [10, 0]]);
+  assert.equal(via.checks, 54, "the fixed-turn repeats are skipped (78 segment tests when every walk runs)");
+  // A cluster where turning the shorter way at the first hull is wrong: a fixed-turn walk that
+  // differs from it still runs and gives the shortest path.
+  const cluster = walkaround([[6.665, .839, 1.018], [4.845, 1.056, .962], [4.889, -1.224, 1.349], [7.005, -.426, .779]].map(([x, y, diameter], k) => ({id:"v" + k, kind:"via", x, y, diameter, drill:.3, layer:"Multi", net:"B"})));
+  assert.deepEqual(cluster.path, [[0, 0], [5.5683, 0], [6.709, -1.1407], [8.8593, -1.1407], [10, 0]]);
+});
+
+test("offArea marks exactly the grid points insideArea rejects, edges and vertices on grid points included", () => {
+  const star = Array.from({length:14}, (_, i) => [5 + (i % 2 ? 2 : 4.5) * Math.cos(Math.PI * i / 7), 5 + (i % 2 ? 2 : 4.5) * Math.sin(Math.PI * i / 7)]);
+  const rings = [
+    [[1, 1], [8, 1], [8, 6], [1, 6]],                                      // edges and corners on grid points
+    [[0, 0], [9, 0], [9, 2], [4, 2], [4, 7], [9, 7], [9, 9], [0, 9]],      // concave, horizontal edges on rows
+    [[2, 1], [8.05, 4.5], [2, 8], [2, 8], [3.3, 4.5]],                     // repeated vertex, slanted edges
+    star, Array.from({length:512}, (_, i) => [5 + 6 * Math.cos(2 * Math.PI * i / 512), 5 + 6 * Math.sin(2 * Math.PI * i / 512)]),
+    // Vertical edges one rounding step either side of 0.1 mm grid points (3 * .1, 0.9 + ulp, ...): x / pitch rounds the wrong way.
+    [[.30000000000000004, .55], [2.4000000000000004, .55], [2.4000000000000004, 2.55], [.30000000000000004, 2.55]],
+    [[.9000000000000001, .55], [1.8000000000000003, .55], [1.8000000000000003, 2.55], [.9000000000000001, 2.55]]
+  ];
+  const areas = [{}, {outline:rings[4]}, {outline:rings[1], cutouts:[rings[0], rings[3]]}, {cutouts:[rings[2]]}, {outline:rings[4], corridor:rings[3]}, {corridor:rings[0]}, {outline:rings[5]}, {outline:rings[6]}];
+  for (const [x0, y0, pitch] of [[0, 0, .5], [-.3, .2, .1], [1, 1, 1 / 3], [0, 0, .1]]) {
+    const nx = Math.ceil((10 - x0) / pitch) + 1, ny = Math.ceil((10 - y0) / pitch) + 1;
+    for (const {outline, cutouts, corridor} of areas) {
+      const W = {outline, cutouts}, off = R.core.offArea(W, corridor || null, x0, y0, pitch, nx, ny);
+      if (!outline && !cutouts && !corridor) { assert.equal(off, null); continue; }
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const x = x0 + i * pitch, y = y0 + j * pitch, inside = R.core.insideOutline(W, x, y) && (!corridor || globalThis.WaffleGeometry.inRingAt(x, y, corridor));
+        assert.equal(off[j * nx + i], inside ? 0 : 1, "point " + i + "," + j);
+      }
+    }
+  }
+});
+
+test("grid routing reads the board outline per row, not per cell", () => {
+  const V = 64, outline = Array.from({length:V}, (_, i) => [10 + 9 * Math.cos(2 * Math.PI * i / V), 10 + 9 * Math.sin(2 * Math.PI * i / V)]);
+  const board = {kind:"pcb", outline, items:[{id:"v", kind:"via", x:10, y:10, diameter:1, drill:.5, layer:"Multi", net:"B"}]};
+  const W = R.world(board, new Map(), {revision:1});
+  let reads = 0;
+  W.outline = new Proxy(W.outline, {get(t, k) { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return t[k]; }});
+  const r = R.route(board, new Map(), {net:"S", from:[6, 10], to:[14, 10], layers:["Top"], method:"grid", budgetMs:1e6, world:W, width:.2, rules:{clearance:.2}});
+  assert.equal(r.method, "grid");
+  assert.deepEqual(r.legs[0].points.map(p => p.map(v => +v.toFixed(3))), [[6, 10], [6.9, 9.1], [13.1, 9.1], [14, 10]]);
+  // 161 x 81 cells at 0.1 mm: two reads per edge per row (10,368) where each cell used to test the ring (1,669,248).
+  assert.ok(reads <= 81 * 2 * V, "outline reads " + reads);
+});
+
+test("gridSearch: one A* for the grid router and Route Suggestions, costs from P", () => {
+  const nx = 6, ny = 1, N = nx * ny, L = 2, pitch = .5, blocked = new Uint8Array(N * L);
+  const P = (viaOK, turn = [0, 0, 0, 0, 0]) => ({layerMul:new Float64Array(L).fill(1), dirPref:new Int8Array(L), dir:0, near:0, turn, ortho:false, epsilon:1, viaOK, viaCost:() => 3});
+  const G = {nx, ny, N, L, pitch, x0:0, y0:0, blocked, near:null};
+  const straight = R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0]}, Infinity);
+  assert.deepEqual(straight.states, [0, 1, 2, 3, 4, 5]);
+  assert.equal(straight.cost, 2.5);
+  blocked[3] = 1;   // layer 0, cell 3
+  assert.equal(R.core.gridSearch(G, P(null), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}, Infinity).states, null, "no layer change without viaOK");
+  const hop = R.core.gridSearch(G, P(() => true), {cell:0, layers:[0]}, {cell:5, layers:[0, 1]}, Infinity);
+  assert.deepEqual(hop.states.map(s => [s % N, Math.floor(s / N)]), [[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [4, 1], [5, 1]]);
+  assert.equal(hop.cost, 2.5 + 3);
+});
+
+test("grid routes on the dense board keep the router's cost model (an unweighted heuristic, epsilon 1)", () => {
+  // A weighted heuristic (epsilon 1.15) makes three of these four longer: 25.337, 25.736 and 18.184 mm.
+  const {d, defs} = makeWaffleBenchmarkBoard(10), W = R.world(d, defs), got = [];
+  for (const [from, to] of [[[1, .9], [20, 14]], [[.5, 12], [21, 2]], [[2, 6], [16, 7]], [[11, .4], [12, 15]]]) {
+    const r = R.route(d, defs, {net:"SIG", from, to, layers:["Top", "Bottom"], width:.2, method:"grid", budgetMs:1e6, world:W});
+    got.push([+r.length.toFixed(3), r.legs.map(l => l.layer + " " + l.points.length).join(", ")]);
+  }
+  assert.deepEqual(got, [[24.719, "Top 3, Bottom 6"], [24.999, "Top 9"], [14.58, "Top 4, Bottom 4"], [18.043, "Top 4, Bottom 5"]]);
+});
+
+test("the grid raster finds a feature that lies beyond the window's clearance reach but within reach of an edge cell", () => {
+  // A cell is blocked when a feature comes within its clearance plus the slack of half a cell diagonal; the
+  // candidate window must reach that far past the grid's edge cells, not only the clearance.
+  const board = {kind:"pcb", items:[]}, W = R.world(board, new Map()), rules = R.core.rulesFor(board);
+  const ctx = R.core.makeContext(W, rules, {layer:"Top", hw:.1, net:1e9, netName:"SIG"});
+  const pitch = .5, slack = pitch * Math.SQRT1_2, grid = {x0:0, y0:0, x1:10, y1:10, pitch, nx:21, ny:21}, hw = .05;
+  const x = 10 + ctx.reach + slack / 2;   // the edge cells at x = 10 are ctx.reach + slack / 2 - hw from its copper
+  W.scene.addLine([[x, 4], [x, 6]], hw, 0, 0, R.core.NONET);
+  const mask = new Uint8Array(grid.nx * grid.ny);
+  R.core.stampCells(W, ctx, 0, "track", grid, 0, mask, 1);
+  assert.equal(mask[10 * grid.nx + 20], 1, "the edge cell beside the feature is blocked");
+  assert.equal(mask[10 * grid.nx + 19], 0, "the next cell in is clear");
+});
+
+test("a grid route keeps no search arrays once it returns", () => {
+  const gc = (() => {
+    if (typeof globalThis.gc === "function") return globalThis.gc;
+    try { require("v8").setFlagsFromString("--expose-gc"); return require("vm").runInNewContext("gc"); } catch { return null; }
+  })();
+  if (!gc || typeof process?.memoryUsage !== "function") return;
+  const board = {kind:"pcb", outline:[[0, 0], [120, 0], [120, 80], [0, 80]], items:[{id:"v", kind:"via", x:60, y:40, diameter:1, drill:.5, layer:"Multi", net:"B"}]};
+  const W = R.world(board, new Map(), {revision:1}), held = () => { gc(); gc(); return process.memoryUsage().arrayBuffers; };
+  const before = held();
+  const r = R.route(board, new Map(), {net:"S", from:[5, 40], to:[115, 40], layers:["Top", "Bottom"], method:"grid", budgetMs:1e6, world:W, width:.2, rules:{clearance:.2}});
+  assert.equal(r.ok, true);
+  // The search needs 14 bytes for each of about 910,000 (cell, layer) states: 12.7 MB that a module-level buffer kept.
+  // Up to 1.3 MB (the rasters) can stay held for a moment by an optimising compile that is still running.
+  const kept = held() - before;
+  assert.ok(kept < 3e6, "bytes held after the route: " + kept);
+});
+
 test("addVia checks Bottom layer clearance (span 0..127)", () => {
   const board = {kind:"pcb", items:[
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
