@@ -466,7 +466,10 @@ globalThis.WaffleDragReroute = (() => {
       while (qi < queue.length) {
         if (end - clock() <= 0.05 && did) break;
         const u = queue[qi];
-        if (!routeUnit(u, cfg.frameMs, false)) { for (const c of u.conns) c.res = {gen, path:null, status:"rubber"}; u.gen = gen; }
+        // In the browser a unit gets what is left of the frame's slice (at least 0.2 ms of work); headless, the
+        // frame budget in work, so a move repeats exactly. A unit the real-time backstop stopped says so.
+        const unitMs = clock === now ? Math.max(0.2, end - clock()) : cfg.frameMs;
+        if (!routeUnit(u, unitMs, false)) { const timeout = C.capped(); for (const c of u.conns) c.res = {gen, path:null, status:"rubber", timeout}; u.gen = gen; }
         qi++; did = true;
       }
       return did;
@@ -535,7 +538,8 @@ globalThis.WaffleDragReroute = (() => {
       if (!alive || !pending()) return;
       const left = budget() - frameSpent;
       if (left < 0.3) { armTick(); return; }
-      const t = now(), did = advance(left);
+      // A slice is part of an interactive move: under the router's real-time backstop (WaffleRouter.core.realtime).
+      const t = now(), did = C.realtime(() => advance(left), {span:globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute")});
       const sms = now() - t; frameSpent += sms; stats.slices++; stats.sliceMax = Math.max(stats.sliceMax, sms);
       if (probe) try { probe(t, sms); } catch { /* measurement only */ }
       if (did) emit();
@@ -556,7 +560,7 @@ globalThis.WaffleDragReroute = (() => {
     function preview() {
       if (lastPreview) return lastPreview;
       const pushed = [], hidden = [], airwires = [];
-      let routed = 0, rubber = 0, bad = 0, stale = 0, uncoupled = 0;
+      let routed = 0, rubber = 0, bad = 0, stale = 0, uncoupled = 0, stopped = 0;
       const on = enabledNow();
       for (const c of conns) {
         for (const x of c.items) hidden.push(x.item.id);
@@ -575,7 +579,7 @@ globalThis.WaffleDragReroute = (() => {
         } else {
           if (rest.length > 1) pushed.push({id:c.id, kind:"track", points:rest, width:c.width, layer:c.layer, net:c.netName, status:"rest"});
           airwires.push({from:c.start, to:c.cut.at, net:c.netName, live:c.live});
-          rubber++;
+          rubber++; if (c.res?.timeout && c.res.gen === gen) stopped++;
         }
       }
       for (const ch of rigidChains) for (const x of ch.items) {
@@ -589,7 +593,7 @@ globalThis.WaffleDragReroute = (() => {
         hidden.push(it.id);
       }
       const labels = lengthLabels(false);
-      const status = bad ? "violation" : on && (rubber || stale) ? "partial" : "ok";
+      const status = bad ? "violation" : stopped ? "timeout" : on && (rubber || stale) ? "partial" : "ok";
       const parts = [];
       if (!on) parts.push(cfg.mode === "shift" ? "hold Shift to re-route" : "re-route off");
       if (routed) parts.push(routed + " re-routed");
@@ -599,9 +603,10 @@ globalThis.WaffleDragReroute = (() => {
       if (locked.length) parts.push(locked.length + " locked");
       if (shoves.size) parts.push(shoves.size + " shoved");
       if (bad) parts.push(bad + " with violations");
+      if (stopped) parts.push(stopped + " stopped: this machine is too slow for them (time limit)");
       if (uncoupled) parts.push(uncoupled + " pair nets uncoupled");
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
-        statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : "Violation",
+        statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped (time limit)" : "Violation",
         statusText:conns.length || rigidChains.length ? "Drag re-route · " + parts.join(" · ") : "",
         routed, rubber, stale, rigid:rigidChains.length, locked:locked.slice(), connections:conns.length, live:conns.filter(c => c.live).length,
         pending:pending(), shoved:shoves.size, gen, ms:last?.ms || 0, setupMs, enabled:on, delta:[dx, dy], box:box()};
@@ -786,7 +791,7 @@ globalThis.WaffleDragReroute = (() => {
     const api = {
       get state() { return {enabled:enabledNow(), mode:cfg.mode, maxConnections:cap, cap, depth:cfg.depth, frameMs:cfg.frameMs, routeMode, connections:conns.length, live:conns.filter(c => c.live).length,
         rigid:rigidChains.length, locked:locked.length, pairs:units.filter(u => u.kind === "pair").length, buses:bus.records.length, busTracks:bus.conns.size, pending:alive && pending(), stats:{...stats}, setupMs}; },
-      move, flush, commit, setShift,
+      move:delta => C.realtime(() => move(delta)), flush:() => C.realtime(flush), commit:delta => C.realtime(() => commit(delta)), setShift,
       preview:() => preview(),
       setEnabled(v) { cfg.mode = v ? (cfg.mode === "off" ? "on" : cfg.mode) : "off"; last = null; lastPreview = null; return enabledNow(); },
       setMaxConnections(n) { if (finite(n) && n >= 0) { cap = n | 0; assignLive(); last = null; lastPreview = null; } return cap; },

@@ -19,12 +19,61 @@ globalThis.WaffleRouter = (() => {
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
   // Routing budgets run on a work clock, not on time, so the same input routes the same on any machine and under
-  // any load. The clock ticks once per spatial query (candidates()) and reads in milliseconds of work: WORK_PER_MS
-  // queries a millisecond, the least round rate at which the default budgets never cut a move, pair move, drag or
-  // suggestion on the routing audit's dense benchmark board.
+  // any load. The clock ticks once per spatial query (candidates()) and for shove geometry by SHOVE_WORK, and reads
+  // in milliseconds of work: WORK_PER_MS queries a millisecond, the least round rate at which the default budgets
+  // never cut a move, pair move, drag or suggestion on the routing audit's dense benchmark board.
   const WORK_PER_MS = 1000;
+  // Shove geometry runs no spatial query, so it is charged in queries' worth of work. Operation counts on the
+  // audit's boards put a query at about 550 arithmetic operations (10 grid visits, 2 exact distances), a box test
+  // against a pusher segment at 8, an exact segment distance at 120, and a walk step round a pusher's hull
+  // (22 edge tests on average) at about 550.
+  const SHOVE_WORK = {box:1 / 70, exact:1 / 4, step:1};
+  // A grid A* expansion (gridSearch) is charged 3/4 of a query: 8 neighbour steps at about 20 operations, and per
+  // expansion 1.8 heap pushes and 1.7 pops (counted on the audit's suggestion probe), a pop sifting about 15 levels.
+  const GRID_WORK = 3 / 4;
   let work = 0;
-  const clock = () => work / WORK_PER_MS;
+  // Real-time backstop. Work budgets stay the limit everywhere; this cap only ends a move whose work runs far
+  // slower than the reference rate (a slow or loaded machine), so a pointer move or a tool call cannot hang.
+  // realtime() is its one owner. The interactive entry points run under it: router and pair moves and
+  // auto-complete of editor sessions (`interactive` option), bus moves of the bus tool, slides, drag re-route
+  // moves, frame slices and drops, and live suggestions. There it caps at LIVE_CAP_MS in a browser page or worker
+  // (a "Mozilla/" user agent) and not at all elsewhere, so tests and the CLI repeat exactly; the MCP boundary
+  // passes its own cap. The autorouter and the one-shot calls never run under it. Once the cap trips, every
+  // clock read is past any budget, so the move stops at its next budget check (the walks, the pusher scans, the
+  // shove queue, shortcuts, the grid A*, the drag slices) and returns marked status "timeout" (see stopped()).
+  // A trip counts in cap.trips and ends the move's performance span "cancelled".
+  const FRAME_MS = 1000 / 60, LIVE_CAP_MS = 12 * FRAME_MS, SPENT_MS = 1e9;
+  const cap = {browser:/^Mozilla\//.test(globalThis.navigator?.userAgent || ""), now, trips:0};
+  let capEnd = Infinity, capOut = false, spent = 0;
+  const clock = () => {
+    if (capEnd !== Infinity) {
+      if (!capOut && cap.now() > capEnd) { capOut = true; cap.trips++; }
+      if (capOut) spent += SPENT_MS;
+    }
+    return work / WORK_PER_MS + spent;
+  };
+  // Runs fn() under the cap: ms real milliseconds (default LIVE_CAP_MS in a browser, none elsewhere; Infinity
+  // for none). A nested call runs under the outer cap. span: a performance span or null.
+  function realtime(fn, {span = null, ms = cap.browser ? LIVE_CAP_MS : Infinity} = {}) {
+    const outer = capEnd === Infinity && ms < Infinity;
+    if (outer) capEnd = cap.now() + ms;
+    span?.start();
+    let r, ok = false, out = false;
+    try { r = fn(); ok = true; }
+    finally {
+      out = capOut;
+      span?.end(!ok ? "failed" : out ? "cancelled" : "completed");
+      if (outer) { capEnd = Infinity; capOut = false; spent = 0; }
+    }
+    return out && outer ? stopped(r, ms) : r;
+  }
+  // A move the backstop ended: status "timeout" and timeout:true, never a budget result.
+  function stopped(r, ms) {
+    if (!r || typeof r !== "object") return r;
+    r.status = "timeout"; r.timeout = true;
+    r.statusText = "Stopped after " + Math.round(ms) + " ms: this machine is too slow for the work this needs";
+    return r;
+  }
   const newId = () => (globalThis.Waffle?.id ? globalThis.Waffle.id() : "r" + Math.random().toString(36).slice(2));
   const MODES = ["walkaround", "push", "hug", "stop", "ignore"];
   const MODE_NAMES = {walkaround:"Walkaround obstacles", push:"Push obstacles", hug:"Hug and push obstacles", stop:"Stop at first obstacle", ignore:"Ignore obstacles"};
@@ -1565,7 +1614,7 @@ globalThis.WaffleRouter = (() => {
         if (fdist(ctx.W, f, p[0], p[1], p[0], p[1]) >= required(ctx, f) - TOL) { ctx.endExempt.add(f); return true; }
         return false;
       },
-      deadline: () => ctx.until
+      until: () => ctx.until
     };
   }
   // Two k-DOPs over the same directions overlap when their extents overlap on every axis.
@@ -1580,9 +1629,10 @@ globalThis.WaffleRouter = (() => {
   function walk(prov, path, policy, maxIter) {
     let pts = simplify(path), blocked = -1, prevH = null, prevDir = 0, from = 0, turns = 0;
     for (let iter = 0; iter < maxIter; iter++) {
-      if (clock() > prov.deadline()) return {path:pts, ok:false, timeout:true, turns};
+      if (clock() > prov.until()) return {path:pts, ok:false, timeout:true, turns};
       // Segments before the last hit that the detour left untouched are still clear.
       const f = prov.first(pts, from);
+      if (f === -2) return {path:pts, ok:false, timeout:true, turns};
       if (f < 0) return {path:pts, ok:true, turns};
       const H = prov.hull(f);
       if (hullInside(H, pts[0])) { if (prov.onStart(f)) continue; return {path:pts, ok:false, blocked:f, turns}; }
@@ -1619,7 +1669,7 @@ globalThis.WaffleRouter = (() => {
     return shortcut(pts, base, budget, ctx.until, v => pathClear(ctx, v), slide, bend);
   }
   // `slide` bounds the area a shortcut may sweep (Infinity: any).
-  function shortcut(pts, base, budget, deadline, clear, slide = Infinity, bend = false) {
+  function shortcut(pts, base, budget, until, clear, slide = Infinity, bend = false) {
     pts = unloop(simplify(pts));
     let tries = 0, changed = true, pass = 0;
     while (changed && pass++ < 6) {
@@ -1653,7 +1703,7 @@ globalThis.WaffleRouter = (() => {
           if (!p || !q || (q[0] - p[0]) * ux + (q[1] - p[1]) * uy <= 0) continue;
           const v = simplify([left, p, q, right]);
           if (pathLength(v) > orig + 1e-9 || (slide < Infinity && sweptArea(pts, i, j, v) > slide)) continue;
-          if (++tries > budget || clock() > deadline) return pts;
+          if (++tries > budget || clock() > until) return pts;
           if (!clear(v)) continue;
           const next = [...pts.slice(0, i), ...v, ...pts.slice(j + 1)];
           if (crossesNew(next, i, i + v.length - 1)) continue;
@@ -1668,7 +1718,7 @@ globalThis.WaffleRouter = (() => {
             const len = pathLength(v);
             if (len > orig + 1e-9 || (len > orig - 1e-9 && v.length - 1 >= j - i)) continue;
             if (slide < Infinity && sweptArea(pts, i, j, v) > slide) continue;
-            if (++tries > budget || clock() > deadline) return pts;
+            if (++tries > budget || clock() > until) return pts;
             if (clear(v)) { pts = simplify([...pts.slice(0, i), ...v, ...pts.slice(j + 1)]); changed = true; break; }
           }
         }
@@ -1771,7 +1821,7 @@ globalThis.WaffleRouter = (() => {
   }
 
   // ---------------------------------------------------------------- push and shove
-  function segmentProvider(lines, hw, net, clrOf, K, deadline) {
+  function segmentProvider(lines, hw, net, clrOf, K, until) {
     // Obstacles: capsules of the pusher lines, inflated by the shoved copper's clearance + half width.
     const segs = [];
     for (const L of lines) {
@@ -1787,12 +1837,16 @@ globalThis.WaffleRouter = (() => {
     return {
       segs,
       seg: 0,
+      // -1: no pusher in the way; -2: out of work before the scan ended (the walk then times out).
       first(pts, from = 0) {
         for (let i = from + 1; i < pts.length; i++) {
+          work += segs.length * SHOVE_WORK.box;
+          if (clock() > until) return -2;
           const a = pts[i - 1], b = pts[i], xa = Math.min(a[0], b[0]), xb = Math.max(a[0], b[0]), ya = Math.min(a[1], b[1]), yb = Math.max(a[1], b[1]);
           let best = -1, bestD = Infinity;
           for (let s = 0; s < segs.length; s++) {
             if (box[4 * s] > xb || box[4 * s + 2] < xa || box[4 * s + 1] > yb || box[4 * s + 3] < ya) continue;
+            work += SHOVE_WORK.exact;
             const g = segs[s];
             if (Math.sqrt(segSeg2(a[0], a[1], b[0], b[1], g[0], g[1], g[2], g[3])) >= g[4] - TOL) continue;
             const d = Math.sqrt(pt2(a[0], a[1], g[0], g[1], g[2], g[3]));
@@ -1802,8 +1856,8 @@ globalThis.WaffleRouter = (() => {
         }
         return -1;
       },
-      hull: s => { let H = hulls.get(s); if (!H) { const g = segs[s]; H = capsuleHull(g[0], g[1], g[2], g[3], g[4] + PAD, K); hulls.set(s, H); } return H; },
-      onStart: () => false, onEnd: () => false, deadline: () => deadline
+      hull: s => { work += SHOVE_WORK.step; let H = hulls.get(s); if (!H) { const g = segs[s]; H = capsuleHull(g[0], g[1], g[2], g[3], g[4] + PAD, K); hulls.set(s, H); } return H; },
+      onStart: () => false, onEnd: () => false, until: () => until
     };
   }
   // True when p lies inside the region swept between polyline a and polyline b (same end points).
@@ -1842,11 +1896,11 @@ globalThis.WaffleRouter = (() => {
   // Shortcuts a shoved line with 45° (or the line's own angle) connectors: removes the steps the
   // hull corners leave. A shortcut must clear the pushers, fixed copper and copper already shoved
   // (untouched movable copper is shoved next, as the walked line would have done).
-  function tidyShoved(W, sc, pts, hw, net, li, self, prov, clrOf, maxClr, deadline, locked) {
+  function tidyShoved(W, sc, pts, hw, net, li, self, prov, clrOf, maxClr, until, locked) {
     if (pts.length < 4) return pts;
     const reach = hw + maxClr + 0.05;
     const clear = v => {
-      if (prov.first(v) >= 0) return false;
+      if (prov.first(v) !== -1) return false;
       for (let i = 1; i < v.length; i++) {
         const a = v[i - 1], b = v[i], m = candidates(W, a[0], a[1], b[0], b[1], reach, li, li), qb = W.qb;
         for (let j = 0; j < m; j++) {
@@ -1861,7 +1915,7 @@ globalThis.WaffleRouter = (() => {
     };
     // Small shortcuts only: they remove hull-corner steps but never slide a jog along the line or
     // pull a flank away from the pusher it hugs.
-    return shortcut(pts, isOctilinear(pts, 1e-6) ? "45" : "any", 60, deadline, clear, (2 * hw + maxClr) * (2 * hw + maxClr) * 0.5);
+    return shortcut(pts, isOctilinear(pts, 1e-6) ? "45" : "any", 60, until, clear, (2 * hw + maxClr) * (2 * hw + maxClr) * 0.5);
   }
   // Differential pairs on the world's board, by net id (WaffleDiffPair, when loaded): net -> partner.
   function pairsOf(W, o) {
@@ -1890,7 +1944,7 @@ globalThis.WaffleRouter = (() => {
   }
   // Shoves other-net tracks and vias out of the way of `heads`. Mutates the scene.
   function shove(_unused, ctx, heads, budget) {
-    const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.until, clock() + budget.ms);
+    const W = ctx.W, sc = W.scene, rules = ctx.rules, until = Math.min(ctx.until, clock() + budget.ms);
     const ctxLayer = ctx.layer, ctxLayerMap = new Map(), pairCache = new Map([[ctxLayer, ctxLayerMap]]);
     const clrOf = (a, b, layer = ctxLayer) => {
       if (a === b && a >= 0) return 0;
@@ -1929,6 +1983,7 @@ globalThis.WaffleRouter = (() => {
         const rec = W.owners[o];
         for (let f = rec.first; f < rec.first + rec.count; f++) for (const h of heads) {
           const p = h.pts;
+          work += Math.max(1, p.length - 1) * SHOVE_WORK.exact;
           let along = 0;
           for (let i = p.length === 1 ? 0 : 1; i < p.length; i++) {
             const a = p[i === 0 ? 0 : i - 1], b = p[i], L = dist(a, b);
@@ -1990,7 +2045,7 @@ globalThis.WaffleRouter = (() => {
           const g0 = sc.mods.get(o) || null, q = pending.get(o);
           if (!q || q.g !== g0) {
             const cur = sc.geometry(o), li = cur.kind === "track" ? layerIndex(cur.layer) : 0;
-            if (++shoves > budget.shoves || clock() > deadline) return fail("budget", o);
+            if (++shoves > budget.shoves || clock() > until) return fail("budget", o);
             enqueue(cur.kind === "track" ? {pts:cur.points, hw:cur.width / 2, net:rec.net, net2:-99, lo:li, hi:li, owner:o, g:g0}
               : {pts:[[cur.x, cur.y]], hw:cur.shoveRadius ?? cur.diameter / 2, net:rec.net, net2:-99, lo:cur.lo, hi:cur.hi, owner:o, g:g0});
           }
@@ -1998,7 +2053,7 @@ globalThis.WaffleRouter = (() => {
         }
         if (tier === Infinity) tier = rankOf(o) + 0.05;
         else if (rankOf(o) > tier) { deferred = true; continue; }
-        if (++shoves > budget.shoves || clock() > deadline) return fail("budget", o);
+        if (++shoves > budget.shoves || clock() > until) return fail("budget", o);
         const g = sc.geometry(o);
         if (rec.kind === "via") {
           // The shove proposal accounts for the largest land; the scene keeps individual copper rows.
@@ -2067,12 +2122,12 @@ globalThis.WaffleRouter = (() => {
         const layerHeads = heads.filter(h => h.lo <= li && h.hi >= li);
         const lines = P.owner < 0 ? layerHeads : [P, ...layerHeads];
         const layerClr = (a, b) => clrOf(a, b, g.layer);
-        const prov = segmentProvider(lines, g.width / 2, rec.net, layerClr, ctx.dirs === 4 ? 4 : 8, deadline);
+        const prov = segmentProvider(lines, g.width / 2, rec.net, layerClr, ctx.dirs === 4 ? 4 : 8, until);
         const pins = [];
         for (const L of lines) if (L.pts.length > 1) { pins.push(L.pts[0]); if (L.owner >= 0) pins.push(L.pts[L.pts.length - 1]); }
         const r = shoveLine(prov, g.points, pins);
         if (!r.ok) return fail(r.timeout ? "budget" : "stuck", o);
-        const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, layerClr, ctx.maxClr, deadline, budget.locked);
+        const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, layerClr, ctx.maxClr, until, budget.locked);
         const ng = {...g, points:pts};
         noteOrig(o, g);
         sc.set(o, ng);
@@ -2385,8 +2440,7 @@ globalThis.WaffleRouter = (() => {
       st.trail.move(p);
     }
     function compute(p) {
-      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
-      return span ? span.run(computeHead, p) : computeHead(p);
+      return realtime(() => computeHead(p), {span:globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute"), ms:st.interactive ? undefined : Infinity});
     }
     function computeHead(p) {
       const t0 = now(), c = context(), a = legEnd();
@@ -2698,7 +2752,8 @@ globalThis.WaffleRouter = (() => {
       },
       // Ctrl+Click auto-complete: routes from the current end to `target` (walkaround
       // with a generous budget, then grid search) and anchors it. Single layer.
-      complete(target, opt = {}) {
+      complete(target, opt = {}) { return realtime(() => api.completeTo(target, opt), {ms:st.interactive ? undefined : Infinity}); },
+      completeTo(target, opt) {
         const anchored = st.last && st.last.path.length > 1 && st.mode !== "ignore" ? api.click().anchored : false;
         const leg = st.legs[st.legs.length - 1], from = legEnd(), saveMode = st.mode, saveMs = st.moveMs;
         // A preview can already have anchored the endpoint. Finish without another anchor.
@@ -3360,7 +3415,8 @@ globalThis.WaffleRouter = (() => {
   // raster G {nx, ny, N, L, pitch, x0, y0, blocked, near}; the grid router and Route Suggestions differ only in P.
   // Turn costs are approximate: the heading is not part of the state, so a cell keeps the heading of its cheapest
   // arrival. Exact turns need (cell, layer, heading) states: about 5x the expansions and 117 instead of 14 bytes a cell.
-  // It has no budget: it closes each (cell, layer) state at most once, and its callers cap the cells.
+  // It has no work budget: it closes each (cell, layer) state at most once, and its callers cap the cells. Its
+  // expansions count on the work clock, and the real-time backstop stops it ({timeout:true}).
   // P: layerMul and dirPref per layer, dir (cost against the preferred direction), near (per mm next to copper),
   // turn[t] (cost of a turn of t x 45 degrees; Infinity forbids it), ortho, epsilon, exitAxis/exit and
   // fanCentre/fan (start preferences), viaOK(l, k, cell) and viaCost(l, k) (null viaOK: no layer changes).
@@ -3386,7 +3442,7 @@ globalThis.WaffleRouter = (() => {
       if (closed[st]) continue; closed[st] = 1;
       const l = (st / N) | 0, cell = st - l * N;
       if (cell === goalCell && goalLayer[l]) { goal = st; break; }
-      expanded++;
+      if ((++expanded & 255) === 0) { work += 256 * GRID_WORK; clock(); if (capOut) { goal = -2; break; } }
       const cx = cell % nx, cy = (cell - cx) / nx, pd = inDir[st], gs = g[st], mul = layerMul[l], pref = dirPref[l];
       for (let d = 0; d < 8; d++) {
         if (ortho && (d & 1)) continue;
@@ -3411,7 +3467,8 @@ globalThis.WaffleRouter = (() => {
         if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; inDir[ns] = 8; push(cost + h(cell), ns); }
       }
     }
-    if (goal < 0) return {states:null, expanded};
+    work += (expanded & 255) * GRID_WORK;
+    if (goal < 0) return {states:null, expanded, timeout:goal === -2};
     const states = []; for (let s = goal; s >= 0; s = parent[s]) states.push(s);
     states.reverse();
     return {states, cost:g[goal], expanded};
@@ -3887,8 +3944,7 @@ globalThis.WaffleRouter = (() => {
       if (!alive) throw Error("This drag session has ended.");
       const dx = finite(delta?.[0]) ? delta[0] : 0, dy = finite(delta?.[1]) ? delta[1] : 0;
       if (last && last.dx === dx && last.dy === dy) return last.out;
-      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
-      return span ? span.run(computeDrag, dx, dy) : computeDrag(dx, dy);
+      return realtime(() => computeDrag(dx, dy), {span:globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute")});
     }
     function computeDrag(dx, dy) {
       const t1 = now();
@@ -4428,9 +4484,11 @@ globalThis.WaffleRouter = (() => {
     const api = {
       get state() { return {id:it.id, seg:k, mode, corner:base, offset:last ? last.out.offset : 0, involved:[...items.values()].map(t => t.item.id), tees:tees.length, ends:ends.map(e => e.kind), refused:null}; },
       refused:null,
-      move,
+      // Pointer moves and the commit run under the real-time backstop (realtime()): capped in a browser.
+      move:x => realtime(() => move(x)),
       preview:() => last ? last.out : move(0),
-      commit(x) {
+      commit(x) { return realtime(() => api.commitAt(x)); },
+      commitAt(x) {
         const out = x !== undefined ? move(x) : last ? last.out : move(0), r = last.r;
         const tracks = glossEffort !== "off" ? glossed(r) : r.g.tracks;
         // Every same-net contact the touched tracks had must still touch them.
@@ -4592,7 +4650,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {clock, work:() => work, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, work:() => work, realtime, cap, capped:() => capOut, LIVE_CAP_MS, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,

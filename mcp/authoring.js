@@ -1,7 +1,7 @@
 "use strict";
 // MCP authoring v2 and netlists, for mcp/headless.js (tools in mcp/authoring.py).
 //
-//   WaffleAuthorV2.headless(op, args, ctx, body) with ctx {project, mutable, touched, page, board, defsOf, author, endpoint, applyPlan}
+//   WaffleAuthorV2.headless(op, args, ctx, body) with ctx {project, mutable, touched, page, board, defsOf, author, endpoint, applyPlan, effort}
 //   ops: find_parts, place_part, connect, export_netlist, import_netlist, multi_route
 //
 // Parts come from the project library, the starter library (app/packages/library/starter-library.js) and the built-in
@@ -234,7 +234,7 @@ globalThis.WaffleAuthorV2 = (() => {
       }
       return ep.at;
     }) : a.ends;
-    const r = M.plan(doc, defs, {starts, to: a.to, ends, layer: a.layer, width: a.width, gap: a.gap, budgetMs: a.time_limit_ms, project: p});
+    const r = ctx.effort(null, a, 400, () => M.plan(doc, defs, {starts, to: a.to, ends, layer: a.layer, width: a.width, gap: a.gap, budgetMs: a.time_limit_ms, project: p}));
     if (!r.routed) fail("No member of the bus could be routed (" + (r.members[0]?.status || "blocked") + ").");
     if (!r.ok && a.require_all) fail("Only " + r.routed + " of " + r.members.length + " members could be routed; nothing was changed (require_all).");
     const counts = ctx.applyPlan(doc, r.plan);
@@ -249,11 +249,11 @@ globalThis.WaffleAuthorV2 = (() => {
   function routeBus(a, ctx) {
     const B = globalThis.WaffleBusRoute || fail("Bus routing is not available in this build (bus-route.js).");
     const p = ctx.mutable(), doc = ctx.board(p, a.document_id), defs = ctx.defsOf(p);
-    const r = B.route(doc, defs, {nets: a.nets, netClass: a.net_class, query: a.query, from: a.from, waypoints: a.waypoints || [], layer: a.layer,
+    const r = ctx.effort(null, a, 4000, () => B.route(doc, defs, {nets: a.nets, netClass: a.net_class, query: a.query, from: a.from, waypoints: a.waypoints || [], layer: a.layer,
       layers: (a.layer_changes || []).map(c => ({after: c.after, layer: c.layer, pattern: c.pattern})), mode: a.conflict, corner: a.corner,
       arcRadius: a.arc_radius, width: a.width, gap: a.gap, viaPattern: a.via_pattern, order: a.order, neckAt: a.neck_at,
       visits: (a.visits || []).map(v => ({after: v.after, to: v.to})), finish: a.to ? {to: a.to} : null, swap: a.swap_pins !== false,
-      tune: !!a.tune, target: a.target, tolerance: a.tolerance, hopTargets: a.hop_targets, project: p, budgetMs: a.time_limit_ms});
+      tune: !!a.tune, target: a.target, tolerance: a.tolerance, hopTargets: a.hop_targets, project: p, budgetMs: a.time_limit_ms}));
     if (a.require_finish && !r.done) fail("The bus did not reach its destination pads; nothing was changed (require_finish).");
     if (r.swaps?.length) { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans && p.documents.some(d => d.kind === "schematic")) PS.applyPlans(p, doc, defs, r.swaps); else B.applySwaps(doc, r.swaps); }
     const counts = ctx.applyPlan(doc, r.plan);

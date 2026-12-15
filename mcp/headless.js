@@ -831,6 +831,14 @@ globalThis.WaffleHeadless = (() => {
     return {tracks: add.filter(i => i.kind === "track").length, vias: add.filter(i => i.kind === "via").length,
       removed: (plan.remove || []).length, modified: (plan.modify || []).length};
   }
+  // time_limit_ms is an effort budget: milliseconds of routing work on a reference machine (WaffleRouter.core.clock), so a
+  // result repeats on any machine. Only at this boundary does real time also stop a call, at ten times the budget; the call
+  // then fails with the router's "timeout" text rather than returning what a spent budget would.
+  function effort(R, a, fallbackMs, fn) {
+    const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * (a.time_limit_ms ?? fallbackMs)});
+    if (r?.timeout) fail(r.statusText + ".");
+    return r;
+  }
   function route(a) {
     const R = need("WaffleRouter", "packages/pcb-routing/router.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
@@ -845,7 +853,7 @@ globalThis.WaffleHeadless = (() => {
       if (!room) fail("This board has no room " + a.room + ".");
       o.corridor = room.points;
     } else if (a.corridor != null) o.corridor = a.corridor;
-    const r = R.route(doc, defs, o);
+    const r = effort(R, a, 2000, () => R.route(doc, defs, o));
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);
     touched();
@@ -1807,7 +1815,7 @@ globalThis.WaffleHeadless = (() => {
     const net = a.net ?? (from.net || to.net), Hb = globalThis.WaffleRouteHabits;
     let bias = {};
     if (Hb && a.habits !== false) { const rules = WaffleRouter.core.rulesFor(doc, {}, p), layers = E.routingLayers(doc, defs, rules, net), prof = Hb.fromBoard(doc, defs, {project: p}); if (prof.routes >= 3) bias = Hb.bias(prof, Hb.classOf(doc, net, p), layers); }
-    const r = E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer || from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p});
+    const r = effort(WaffleRouter, a, 1500, () => E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer || from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p}));
     if (!r.ok) fail("No legal suggestion (" + (r.reason || "blocked") + ").");
     const list = r.alternatives.slice(0, Math.max(1, a.alternatives ?? 4));
     return {document_id: doc.id, net, read_only: true, ms: Math.round(r.ms), alternatives: list.map((x, i) => {
@@ -1957,7 +1965,7 @@ globalThis.WaffleHeadless = (() => {
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
-    .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan}, body);
+    .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // Materialise affected fields on a detached copy before a working edit can
   // be reported, proposed or saved. Projects without bindings skip this path.
   let numericJob;

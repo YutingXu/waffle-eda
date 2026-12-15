@@ -434,7 +434,7 @@ globalThis.WaffleBusRoute = (() => {
       via: o.viaStyle && finite(o.viaStyle.diameter) ? {...o.viaStyle} : (() => { const v = rules.via(nets); return {diameter: v.diameter, drill: v.drill}; })(),
       order: null, manualOrder: Array.isArray(o.order) ? o.order.slice() : null,
       legs: [], vias: [], undo: [], base: new Map(), last: null, cursor: null, done: false, swaps: [], dests: null, visited: [], hop: 0, arrivals: [], clicks: [],
-      pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || []), pushVias: o.pushVias !== false
+      interactive: !!o.interactive, pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || []), pushVias: o.pushVias !== false
     };
     // Lane configuration for an order: widths, offsets (centred) and the ribbon half width.
     function cfgFor(order, neck, lay) {
@@ -773,8 +773,7 @@ globalThis.WaffleBusRoute = (() => {
       return out;
     }
     function compute(p, pendingJoin = false) {
-      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
-      return span ? span.run(computeHead, p, pendingJoin) : computeHead(p, pendingJoin);
+      return C.realtime(() => computeHead(p, pendingJoin), {span:globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute"), ms:st.interactive ? undefined : Infinity});
     }
     function computeHead(p, pendingJoin = false) {
       const test = lines => firstHit(lines, pendingJoin);
@@ -2054,7 +2053,7 @@ globalThis.WaffleBusRoute = (() => {
   function startSession(d, members, o = {}) {
     clearTunePreview();
     const defs = host.defs();
-    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
+    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), interactive: true, ...o.opts});
     lastNets = members.map(m => m.net);
     ensureRenderer();
     if (!host.startRoute) return false;

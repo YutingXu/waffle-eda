@@ -203,7 +203,7 @@ globalThis.WaffleAutorouterV2 = (() => {
         if (bestCost <= lower + 1e-6 || !vias || count.walks >= 48) continue;
         const ctx = R.core.makeContext(scene(), rules, {layer, net: world.nid(name), netName: name, hw: width / 2, base: "45", dirs: 8});
         for (const bend of [false, true]) {
-          ctx.deadline = now() + 4;
+          ctx.until = R.core.clock() + 4;
           const walk = R.core.walkaround(ctx, a, b, bend, {iterations: 24, budget: 32});
           count.walks++;
           if (walk.ok) consider(walk.path);

@@ -286,7 +286,8 @@ globalThis.WaffleDiffPair = (() => {
       arcRadius:finite(o.arcRadius) ? o.arcRadius : null, maxUncoupled:finite(o.maxUncoupled) ? o.maxUncoupled : dp.maxUncoupled,
       autoShrink:o.autoShrink !== false, transition:TRANSITIONS.includes(o.transition) ? o.transition : "mitered", taperSteps:finite(o.taperSteps) ? Math.max(1, Math.min(8, o.taperSteps | 0)) : 3,
       minWidth:finite(o.minWidth) ? o.minWidth : dp.minWidth, minGap:finite(o.minGap) ? o.minGap : dp.minGap,
-      legs:[], vias:[], undo:[], base:new Map(), last:null, cursor:null, moveMs:o.moveBudgetMs || 4, pushMs:o.pushBudgetMs || 5
+      legs:[], vias:[], undo:[], base:new Map(), last:null, cursor:null, moveMs:o.moveBudgetMs || 4, pushMs:o.pushBudgetMs || 5,
+      interactive:!!o.interactive
     };
     st.width0 = st.width;
     const clrPN = l => rules.clearance(P, N, l);
@@ -619,8 +620,7 @@ globalThis.WaffleDiffPair = (() => {
       return null;
     }
     function compute(p) {
-      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
-      return span ? span.run(computeHead, p) : computeHead(p);
+      return C.realtime(() => computeHead(p), {span:globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute"), ms:st.interactive ? undefined : Infinity});
     }
     function computeHead(p) {
       const t0 = now(), w0 = C.clock(), l = leg(), base = C.baseCorner(st.corner), c = context(), lim = shrinkLimits();

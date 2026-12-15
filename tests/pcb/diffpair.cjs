@@ -211,6 +211,29 @@ test("a pair move that runs out of work stops short of the cursor", () => {
   }
 });
 
+// Runs fn as in a browser, where the interactive entry points arm the router's real-time backstop, with a backstop
+// clock that reads a whole cap later at every call.
+function withCap(fn) {
+  const cap = R.core.cap, saved = {browser:cap.browser, now:cap.now};
+  let t = 0;
+  cap.browser = true; cap.now = () => t += R.core.LIVE_CAP_MS;
+  try { return fn(); } finally { Object.assign(cap, saved); }
+}
+
+test("the real-time backstop stops an interactive pair move with status timeout; a headless one ignores it", () => {
+  const go = (o, capped) => {
+    const board = crossedBusSession().board;
+    const s = DP.begin(board, new Map(), {pair:{name:"D", positive:"D_P", negative:"D_N"}, layer:"Top", start:[5.7, -2], gap:GAP, width:W, mode:"push", rules:{clearance:.2}, ...o});
+    try { return capped ? withCap(() => s.move([6, 2.8]).status) : s.move([6, 2.8]).status; } finally { s.cancel(); }
+  };
+  const trips = R.core.cap.trips;
+  assert.equal(go({interactive:true}, true), "timeout");
+  assert.equal(R.core.cap.trips, trips + 1);
+  assert.equal(go({}, true), "pushed");
+  assert.equal(go({interactive:true}, false), "pushed");
+  assert.equal(R.core.cap.trips, trips + 1);
+});
+
 test("push: a crossed bus rolls back when the deadline expires mid-shove", () => {
   const {board, s} = crossedBusSession();
   const before = JSON.stringify(board.items);
@@ -276,7 +299,8 @@ test("back retracts and the pair session is fast", () => {
   for (let i = 0; i < 200; i++) s.move([9 + i * .05, 4 + (i % 7) * .1]);
   const per = (R.core.clock() - c) / 200;
   console.log("  diff pair move: " + per.toFixed(3) + " ms of work on average");
-  assert.ok(per < 4);
+  // Work is counted, not timed: a band of 1.5x either side of the measured 0.014 ms fails when the clock stops counting too.
+  assert.ok(per > .014 / 1.5 && per < .014 * 1.5, "measured 0.014");
 });
 
 // Exact P/N edge gap over every committed track of the pair.

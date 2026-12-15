@@ -246,6 +246,7 @@ test("each move stays inside its time slice; latest wins and nothing starves", (
   } finally { s.cancel(); }
   // A slice ends after the unit that crosses it, and a unit's own budget is the slice.
   const max = Math.max(...work);
+  console.log("  QFN-40 drag in 1.5 ms slices: worst move " + max.toFixed(2) + " ms of work");
   assert.ok(max <= 2 * 1.5 + .5, "worst drag move " + max.toFixed(2) + " ms of work (slice 1.5 ms)");
 });
 
@@ -462,6 +463,19 @@ function measureDenseDrag() {
   return times;
 }
 
+test("a re-route unit that cannot route spends no more than the frame budget", () => {
+  // A wall of 14 other-net tracks across the east escapes: 13 connections cannot be re-routed. Measured: the drag and the
+  // flush take 37.2 ms of work with 2 ms frames and 9.0 ms with 0.25 ms frames, the routes all the same but one.
+  const work = frameMs => {
+    const extra = Array.from({length:14}, (_, k) => ({id:"w" + k, kind:"track", net:"W" + k, layer:"Top", width:.15, points:[[5.2 + k * .3, -9], [5.2 + k * .3, 9]]}));
+    const {board, defs:qd} = qfnBoard(10, {extra});
+    const s = D.dragSession(board, qd, ["U1"], {revision:"unit" + frameMs, frameMs, cap:40});
+    try { return workMs(() => { for (let i = 1; i <= 10; i++) s.move([.15 * i, .05 * i]); assert.ok(s.flush().routed >= 27); }); } finally { s.cancel(); }
+  };
+  const wide = work(2), tight = work(.25);
+  assert.ok(wide > 3 * tight, "2 ms frames " + wide.toFixed(2) + ", 0.25 ms frames " + tight.toFixed(2) + " ms of work");
+});
+
 test("restart() mid-drag after footprint flip preserves same-layer connections and restores live positions", () => {
   const fdefs = new Map([["f2", {id:"f2", footprint:{pads:[
     {number:"1", x:-1, y:0, w:.6, h:.6, shape:"round", drill:.3, layer:"Multi"},
@@ -544,7 +558,9 @@ test("pairsCached forwards {project, rules} and keys cache by them so project-de
 
 test("dense 25.6k-object board: a QFN-48 with 48 tracks, cap 32, move budget", () => {
   const p95 = sortedTimes(measureDenseDrag())[Math.floor(80 * .95)];
-  assert.ok(p95 < 5.5, "p95 drag move " + p95.toFixed(2) + " ms of work (budget < 5.5 ms)");
+  console.log("  dense QFN-48 drag: p95 move " + p95.toFixed(2) + " ms of work");
+  // Work is counted, not timed: a band of 1.5x either side of the measured 3.62 ms fails when the clock stops counting too.
+  assert.ok(p95 > 3.62 / 1.5 && p95 < 3.62 * 1.5, "p95 drag move " + p95.toFixed(2) + " ms of work, measured 3.62");
 });
 
 let failed = 0;
