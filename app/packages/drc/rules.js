@@ -256,8 +256,8 @@ globalThis.WaffleRules = (() => {
     boardOutlineClearance:{reads:["*","legend"],category:"Manufacturing",title:"Board Outline Clearance",altium:"BoardOutlineClearance",
       help:"Gap to the board edge, including cutouts. Objects outside the board or inside a cutout measure 0. Checks copper by default. Altium board outline rules can also include overlay ink.",
       fields:[L("gap","Board outline clearance",.25),{...B("includeOverlay","Include overlay ink",false),optional:true,omitNull:true,def:null}]},
-    silkToMask:{reads:["*","silk","legend","openings"],category:"Manufacturing",title:"Silk To Solder Mask Clearance",altium:"SilkToSolderMaskClearance",help:"Gap from printed overlay artwork to either the pad mask opening or the exposed pad copper on the same side.",fields:[L("gap","Silk to mask clearance",.1),{...B("exposedCopper","Measure to exposed copper",false),optional:true,omitNull:true,def:null}]},
-    silkToSilk:{reads:["*","silk"],category:"Manufacturing",title:"Silk To Silk Clearance",altium:"SilkToSilkClearance",help:"Gap between overlay lines of different components. Overlay text is not checked.",fields:[L("gap","Silk to silk clearance",.1)]},
+    silkToMask:{reads:["silk","legend","openings"],category:"Manufacturing",title:"Silk To Solder Mask Clearance",altium:"SilkToSolderMaskClearance",help:"Gap from printed overlay artwork to either the pad mask opening or the exposed pad copper on the same side.",fields:[L("gap","Silk to mask clearance",.1),{...B("exposedCopper","Measure to exposed copper",false),optional:true,omitNull:true,def:null}]},
+    silkToSilk:{reads:["silk"],category:"Manufacturing",title:"Silk To Silk Clearance",altium:"SilkToSilkClearance",help:"Gap between overlay lines of different components. Overlay text is not checked.",fields:[L("gap","Silk to silk clearance",.1)]},
     length:{reads:["*"],category:"High Speed",title:"Length",altium:"Length",help:"Routed length of each net: track lengths plus via heights when the board thickness is known.",
       fields:[L("min","Min length",0),L("max","Max length",100,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","max"]]},
     matchedLengths:{reads:["*"],category:"High Speed",title:"Matched Lengths",altium:"MatchedLengths",help:"Nets in scope must be within the tolerance of the longest net in the group. Scope it to a net class or differential pair class.",
@@ -1281,12 +1281,25 @@ globalThis.WaffleRules = (() => {
     if(!Array.isArray(r)||!r.length||r.some(k=>typeof k!=="string"||!k))throw Error("Rule type "+t+" declares no reads.");
   }
   const RULE_READS=Object.freeze(Object.fromEntries(ORDER.map(t=>[t,Object.freeze([...TYPES[t].reads])])));
+  const READ_FEATURES=new Set(["silk","legend","openings"]);
   const readsFeature=(t,f)=>RULE_READS[t]?.includes(f)??true;
   const MORE_RULE_TYPES=ORDER.filter(t=>RULE_MODULES[t]==="WaffleMoreRules");
-  function rulesReadingKinds(ruleTypes,kinds){
-    if(!kinds)return [...ruleTypes];
-    const set=kinds instanceof Set?kinds:new Set(kinds);
-    return [...ruleTypes].filter(t=>!own(RULE_READS,t)||RULE_READS[t].some(k=>k==="*"||set.has(k)));
+  // The features beyond copper these objects produce (the ones RULE_READS names), from one extraction of
+  // them alone that builds no overlay: overlay ink, legend ink (a part's text and footprint, text, or an
+  // object on an overlay layer) and pad mask openings. Vias give no opening: no check measures one.
+  function featuresOf(doc,defs,items){
+    const geo=extract({...doc,items},defs,{silk:false}),out=new Set();
+    if(geo.overlay)out.add("silk");
+    if(items.some(i=>i.kind==="part"||i.kind==="label"||i.kind==="text"||SILK.has(i.layer)))out.add("legend");
+    if(geo.pads.length)out.add("openings");
+    return out;
+  }
+  // The types an edit can change: those reading one of its object kinds (any, with kinds null) or one of
+  // the features its objects produce or produced (featuresOf; every feature, with features null).
+  function rulesReadingKinds(ruleTypes,kinds,features=null){
+    if(!kinds&&!features)return [...ruleTypes];
+    const set=kinds&&(kinds instanceof Set?kinds:new Set(kinds));
+    return [...ruleTypes].filter(t=>!own(RULE_READS,t)||RULE_READS[t].some(k=>READ_FEATURES.has(k)?!features||features.has(k):!set||k==="*"||set.has(k)));
   }
   function modulesFor(rules,doc){
     const lazy=new Set(globalThis.WaffleLazy?.modules?.()||[]),out=new Set();
@@ -1705,7 +1718,7 @@ globalThis.WaffleRules = (() => {
   // One pass over the board: copper features for clearance, tracks, vias,
   // holes, pad mask openings and overlay features. Pour clearance only needs netted copper.
   function extract(doc,defs,options={}){
-    const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,objects:0};
+    const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
     const physical=options.physical===true, nettedCopperOnly=options.nettedCopperOnly===true, holesOnly=options.holesOnly===true, noSilk=nettedCopperOnly||options.silk===false;
     const VS=globalThis.WaffleViaStack;let viaKeys=null;
     function stackLayers(kind){
@@ -1816,7 +1829,7 @@ globalThis.WaffleRules = (() => {
       const source=item.regionShape&&!globalThis.WaffleBoardShape?{...item,regionShape:null}:item;
       C.artworkInk(source,width,(ink,kind)=>{
         if(kind==="outline")return;
-        const obj=geo.objects++;
+        const obj=geo.objects++;geo.overlay++;
         if(noSilk)return;
         const circle=kind==="disk"||kind==="ring";
         let points=item.points;
@@ -4673,7 +4686,7 @@ globalThis.WaffleRules = (() => {
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
-    types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
+    types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
 })();
 // The project rule book (project-rules.js) is the store a board's rules come from, and the signal model

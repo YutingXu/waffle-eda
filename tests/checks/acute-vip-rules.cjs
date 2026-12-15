@@ -396,6 +396,76 @@ test("online DRC: incremental track/via/part/fill edits match batch & respect ki
   }
 });
 
+// The local pass runs the overlay checks when the edited objects produce, or produced before the edit,
+// a feature they read (rules.js RULE_READS, featuresOf): overlay or legend ink, or a pad's mask opening.
+test("online DRC: the overlay checks run for edits whose objects produce or produced what they read", () => {
+  const {project, doc, defs, rules} = makeProject([
+    {id: "u1", kind: "part", def: "smd2", ref: "U1", x: 50, y: 20, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "SIG"}},
+    {id: "s1", kind: "graphic", layer: "Silk", width: 0.15, points: [[5, 5], [12, 5]]},
+    track("SIG", "Top", [[10, 40], [30, 40]], {id: "t1"}),
+    via("GND", 30, 30, {id: "v1", tent: {top: false, bottom: false}})
+  ], [makeRule("silkToMask", "SM", {scope: ALL(), priority: 1, gap: 0.1})]);
+  const OVERLAY = new Set(["silkToMask", "silkToSilk"]);
+  const eng = V.online();
+  U.reset();
+  try {
+    U.mark(project);
+    U.prime();
+    const run = () => {
+      const from = eng.at(), ch = from != null ? U.changed(doc, from) : null;
+      return eng.update(doc, defs, rules, {project, journal: U, ...(ch ? {from, to: ch.seq, ids: ch.ids, items: ch.items} : null)});
+    };
+    const edit = (id, change) => {
+      const at = doc.items.findIndex(i => i.id === id), next = {...doc.items[at], ...change};
+      doc.items[at] = next;
+      U.record(project, {doc, items: [next]});
+    };
+    const mask = list => list.filter(v => v.type === "silkToMask").map(typeKey).sort();
+    const batch = () => mask(D.batch(doc, defs, rules, {types: ["silkToMask"]}).violations);
+    run();
+    const seen = [], origDrc = R.drc;
+    R.drc = (d, df, rl, opts) => { seen.push(opts?.types ? [...opts.types] : ["*"]); return origDrc(d, df, rl, opts); };
+    const step = (id, change, runs, what) => {
+      seen.length = 0;
+      edit(id, change);
+      const r = run();
+      assert.equal(r.mode, "incremental", what);
+      assert.equal(seen.some(ts => ts.some(t => OVERLAY.has(t) || t === "*")), runs, what + (runs ? " runs" : " skips") + " the overlay checks");
+      assert.deepEqual(mask(r.violations), batch(), what + ": online = batch");
+      return mask(r.violations);
+    };
+    try {
+      step("t1", {points: [[10, 41], [30, 41]]}, false, "a track edit");
+      step("v1", {x: 31}, false, "an untented via edit (no check measures a via's mask opening)");
+      assert.ok(step("s1", {points: [[49, 20], [51, 20]]}, true, "overlay moved onto a pad").length, "overlay over the pad's opening");
+      assert.deepEqual(step("s1", {layer: "Mechanical 1"}, true, "the overlay moved to a mechanical layer"), [], "the overlay it was");
+      assert.ok(step("s1", {layer: "Silk"}, true, "and back").length);
+      assert.deepEqual(step("u1", {x: 65}, true, "the part moved away"), [], "the part's openings");
+    } finally {
+      R.drc = origDrc;
+    }
+  } finally {
+    U.reset();
+  }
+});
+
+// A drag preview re-runs the overlay checks from the side each object was on: a finding of the overlay
+// it was is dropped when the overlay leaves, and an object whose state is unknown reads every feature.
+test("online DRC: a drag preview runs the overlay checks from the side before the drag and for unknown objects", () => {
+  const {project, doc, defs, rules} = makeProject([
+    {id: "u1", kind: "part", def: "smd2", ref: "U1", x: 50, y: 20, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "SIG"}},
+    {id: "s1", kind: "graphic", layer: "Silk", width: 0.15, points: [[49, 20], [51, 20]]}
+  ], [makeRule("silkToMask", "SM", {scope: ALL(), priority: 1, gap: 0.1})]);
+  const base = D.batch(doc, defs, rules, {types: ["silkToMask"]}).violations.filter(v => v.type === "silkToMask");
+  assert.ok(base.some(v => v.id === "s1"), "the overlay over the pad is a finding");
+  const mask = r => r.violations.filter(v => v.type === "silkToMask" && v.id === "s1");
+  const moved = O.preview(doc, defs, rules, {items: [{...doc.items[1], layer: "Mechanical 1"}]}, {project, baseViolations: base});
+  assert.deepEqual(mask(moved), [], "the overlay dragged to a mechanical layer leaves no finding of the overlay it was");
+  const box = new Map([["gone", [48, 19, 52, 21]]]), stale = base.map(v => ({...v, id: "gone"}));
+  const unknown = O.preview(doc, defs, rules, {hidden: ["gone"]}, {project, baseViolations: stale, boxes: box});
+  assert.ok(!unknown.violations.some(v => v.id === "gone"), "an object on neither side reads every feature, so its overlay finding is rechecked");
+});
+
 // 6. Design Insights vs DRC parity (single code path) + checks.js deduplication / merging / shadowing
 test("Insights vs DRC parity and checks.js merging & shadowing", () => {
   const {project, doc, defs, rules} = makeProject([
