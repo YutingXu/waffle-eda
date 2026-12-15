@@ -434,7 +434,7 @@ globalThis.WaffleViaFence = (() => {
       if (env.holes.hit(x, y, hr, holeGap, env.maxHole, env.ignore) || env.added.hit(x, y, hr, holeGap, hr, null)) return "hole";
       for (const ix of needIdx) if (!ix.inside(x, y) || !ix.clear(x, y, margin)) return "pour";
       for (const ix of others) if (ix.inside(x, y) || !ix.clear(x, y, r)) return "otherPour";
-      const m = core.candidates(W, x, y, x, y, reach, lo, hi), qb = W.qb;
+      const m = core.candidates(W, x, y, x, y, reach, lo, hi, "via"), qb = W.qb;
       for (let i = 0; i < m; i++) {
         const f = qb[i], n = W.net[f];
         if (n >= 0 && n === netId) continue;
