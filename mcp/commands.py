@@ -81,6 +81,9 @@ MM = lambda lo=0, hi=1000, **k: dict({"type": "number", "minimum": lo, "maximum"
 LOCKED = {"type": "boolean", "description": "Also move locked objects (refused by default, as the editor asks first)."}
 SPLIT_WIRE = {"type": "boolean", "default": False, "description": "cut a wire a pin newly lands on, like dropping a part onto a wire"}  # honoured by one two-pin part
 PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
+# Where a part's designator and comment sit: the frame of refAt / valueAt (model.js world()).
+FIELD_AT = ("(refAt and valueAt are [dx, dy] in mm from the part's origin in the part's own frame, before its rotation and mirror, "
+            "+X right and +Y down; the text's left end sits there and turns with the part)")
 ITEM_KINDS = ["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad", "polygon", "power", "port", "offsheet",
               "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
               "compilemask", "blanket"]  # model.js allowedItems
@@ -155,10 +158,15 @@ COMMANDS = {
                      "polygon {kind:'polygon', points:[[x,y],...], layer, net?, name?, priority?, connectStyle?, viaConnectStyle?, pourOverSameNet?, clearance?, fillMode? ('solid'|'hatched'|'outline'), keepout?, keepoutRestrictions?, "
                      "boardClearance? (board edge clearance; an internal plane's pullback), powerPlane? ({} makes an internal plane on an inner layer of stack type Plane, numbered for its layer; "
                      "pad?, via?: its reliefs {expansion, airGap, width, entries})}; "
-                     "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?, link?, refAt?, valueAt?, boardLabels?, model3d?}; "
+                     "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?, link?, refAt?, valueAt?, boardLabels?, model3d?} " + FIELD_AT + "; "
                      "wire {kind:'wire', points:[[x,y],...]}; junction {kind:'junction', x, y}; "
-                     "netlabel {kind:'netlabel', x, y, text, angle?, size?}; power {kind:'power', x, y, text, style?, direction?}; "
-                     "port {kind:'port', x, y, text, io?, angle?}; "
+                     "netlabel {kind:'netlabel', x, y, text, angle?, size?}; "
+                     "power {kind:'power', x, y, text, style?, direction?} (without style the net name picks it, as add_power_port does); "
+                     "port {kind:'port', x, y, text, io? ('unspecified'|'input'|'output'|'bidirectional', default 'unspecified'), angle?, width?}; "
+                     "offsheet {kind:'offsheet', x, y, text, io?, angle?}; "
+                     "sheetsymbol {kind:'sheetsymbol', x, y, w?, h?, name?, sheet? (the child sheet's document ID), entries?}; "
+                     "bus {kind:'bus', points:[[x,y],...]}; busentry {kind:'busentry', x, y, angle?}; noerc {kind:'noerc', x, y}; "
+                     "textframe {kind:'textframe', x, y, w, h, text}; image {kind:'image', x, y, w, h, src (a data: URL)}; "
                      "directive {kind:'directive', x, y, directiveKind:'netClass'|'diffPair'|'rule', netClass?, diffPair?, rules?}; "
                      "compilemask and blanket {kind, x, y, w, h}; signalharness {kind:'signalharness', points:[[x,y],...]}; "
                      "harnessconnector {kind:'harnessconnector', x, y, w, h, harnessType?, side?, offset?, entries?:[{id, name, side, offset}]}. "
@@ -172,7 +180,8 @@ COMMANDS = {
                             dict(action={"enum": ["update", "clear"]}), ["action"]),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"]),
-    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
+    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). "
+                           "Positions " + FIELD_AT + "; null puts the text back in its default place. Refuses locked parts unless include_locked is true.",
                            "edit", ("pcb-edit", "teardrops"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
