@@ -60,7 +60,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       ? p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id) ||
         p.documents.find(x => String(x.name || "").toLowerCase() === ref)
       : item != null && p.documents.find(x => fits(x) && x.items.some(i => i.id === item)) || p.documents.find(fits) || p.documents[0];
-    if (!d) fail(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no " + (kind === "pcb" ? "PCB layout." : kind === "schematic" ? "schematic." : "documents."));
+    if (!d) fail(a.document_id != null ? "document_id: The project has no document " + a.document_id + ". list_documents lists the documents with their IDs." : "The project has no " + (kind === "pcb" ? "PCB layout." : kind === "schematic" ? "schematic." : "documents."));
     if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document." : "Choose a schematic document.");
     return d;
   }
@@ -77,17 +77,18 @@ globalThis.WaffleCommandsHeadless = (() => {
     return hit.ids;
   }
   // The explicit selection: ids and designators, all of which must exist, or one where query.
-  function targets(doc, a, {required = true, min = 1} = {}) {
+  // idsArg: the argument the ids came in, which a refusal names.
+  function targets(doc, a, {required = true, min = 1, idsArg = "ids"} = {}) {
     if (a.where != null) return where(doc, a, min);
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
     for (const id of a.ids || []) {
-      if (!byId.has(id)) fail("Document " + doc.name + " has no object with ID " + id + "." + (doc.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(id).toUpperCase()) ?
-        " " + id + " is a designator: pass it in designators." : ""));
+      if (!byId.has(id)) fail(idsArg + ": Document " + doc.name + " has no object with ID " + id + "." + (doc.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(id).toUpperCase()) ?
+        " " + id + " is a designator: pass it in designators." : " list_items lists the objects with their IDs."));
       out.add(id);
     }
     for (const ref of a.designators || []) {
       const hit = doc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === String(ref).toUpperCase());
-      if (!hit.length) fail("Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
+      if (!hit.length) fail("designators: Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
       for (const i of hit) out.add(i.id);
     }
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
@@ -139,6 +140,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     find_similar: {run(p, a) {
       const doc = docOf(p, a), defs = defsOf(p);
       const item = doc.items.find(i => i.id === a.id) || fail("Document " + doc.name + " has no object " + a.id + ".");
+      if (a.within_ids) targets(doc, {ids: a.within_ids}, {required: false, min: 0, idsArg: "within_ids"}); // each must be on the document
       if (doc.kind === "schematic") {
         // Schematic Find Similar (sch-similar.js): parts, pins (pin = a part's pin number), wires, labels, ports, power ports.
         const S = need("WaffleSchSimilar", "packages/schematic-authoring/sch-similar.js"), o = {pin: a.pin ?? null};
@@ -159,10 +161,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     find_replace: {readWhen: a => a?.replacement == null, run(p, a) {
       const F = need("WaffleFindReplace", "packages/editor-tools/find-replace.js");
       if (a.regex && a.query.length > 200) fail("Regular expressions are limited to 200 characters.");
-      const scope = a.scope || "project", doc = scope === "project" ? null : docOf(p, a);
-      const o = {query: a.query, scope, docId: doc?.id, selection: a.ids, matchCase: !!a.match_case, wholeWord: !!a.whole_word, regex: !!a.regex, fields: a.fields};
+      // document_id and ids are resolved whatever the scope: a wrong one is refused, never ignored.
+      const scope = a.scope || "project", doc = scope === "project" && a.document_id == null ? null : docOf(p, a);
+      const o = {query: a.query, scope, docId: scope === "project" ? undefined : doc?.id, selection: a.ids, matchCase: !!a.match_case, wholeWord: !!a.whole_word, regex: !!a.regex, fields: a.fields};
       if (o.scope === "selection" && !a.ids?.length) fail("Give ids for scope selection.");
-      if (o.scope === "selection") targets(doc, {ids: a.ids}); // every id must be on the searched document
+      if (a.ids?.length) targets(doc || docOf(p, a), {ids: a.ids}); // every id must be on the searched document
       const hits = F.search(p, o);
       const out = {hits: hits.length, matches: hits.slice(0, 200).map(h => ({document_id: h.docId, id: h.id, kind: h.kind, field: h.field, key: h.key, text: h.text}))};
       if (a.replacement == null) return out;
@@ -324,6 +327,12 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail("via item[" + idx + "]: requires x, y, and diameter > 0.");
         if (i.kind === "pad" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0))
           fail("pad item[" + idx + "]: requires x, y, w > 0, and h > 0.");
+        if (i.kind === "image" && !i.asset) {
+          if (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0)
+            fail("image item[" + idx + "]: requires x, y, w > 0, and h > 0.");
+          if (!/^data:image\/[^,]+,.+/.test(typeof i.src === "string" ? i.src : ""))
+            fail("image item[" + idx + "]: src must be a data:image/... URL (such as data:image/png;base64,...), not " + String(JSON.stringify(i.src ?? null)).slice(0, 40) + ".");
+        }
         if ((i.kind === "label" || i.kind === "netlabel") && (!numOk(i.x) || !numOk(i.y) || !strOk(i.text)))
           fail(i.kind + " item[" + idx + "]: requires x, y, and non-empty text.");
         if (i.kind === "power") {
@@ -555,7 +564,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     // Board revisions and variant edits (revisions.js; mcp/commands.py loads it with every command).
     list_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("list_revisions", p, a); }},
-    variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a); }},
+    variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a, {page}); }},
     compare_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("compare_revisions", p, a); }},
     new_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("new_revision", p, a); }},
     release_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("release_revision", p, a); }},

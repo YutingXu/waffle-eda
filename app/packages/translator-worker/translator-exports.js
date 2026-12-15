@@ -17,8 +17,11 @@ globalThis.WaffleTranslatorExports = (() => {
   function select(p, options) {
     const scope = options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown design export scope.");
-    const doc = options.documentId == null ? null : p.documents.find(d => d.id === options.documentId);
-    if ((options.documentId != null || scope === "document") && (!doc || !isDesign(doc))) throw Error("Choose an existing schematic or PCB document.");
+    // By ID or name (the rule of the MCP document resolver).
+    const id = options.documentId, low = String(id).toLowerCase();
+    const doc = id == null ? null : p.documents.find(d => d.id === id) || p.documents.find(d => d.name === id) || p.documents.find(d => String(d.name).toLowerCase() === low);
+    if ((id != null || scope === "document") && (!doc || !isDesign(doc))) throw Error(id == null ? "Choose an existing schematic or PCB document." :
+      "The project has no schematic sheet or PCB layout " + id + ". list_documents lists the documents with their IDs and kinds.");
     return {scope,doc};
   }
   function skipDocument(fidelity, doc, reason) {
@@ -480,6 +483,8 @@ globalThis.WaffleTranslatorExports = (() => {
         const p = P().toLegacy(model,options.provenance);
         const d = options.documentId == null ? null : select(p,options).doc;
         const source = options.source || (d ? d.kind : "auto");
+        // A document of the other kind would be ignored (pcb would read the first board): refused instead.
+        if (d && source !== "auto" && source !== d.kind) throw Error("Document " + d.name + " is a " + (d.kind === "pcb" ? "PCB layout" : "schematic sheet") + "; source " + source + " reads a " + (source === "pcb" ? "PCB layout" : "schematic sheet") + ".");
         if (!["auto","pcb","schematic"].includes(source)) throw Error("Choose schematic, PCB or automatic netlist extraction.");
         const refSources = new Map(), represented = new Set();
         const n = WaffleNetlist.extract(p,{source,board:d?.kind === "pcb" ? d.id : options.board,onPart(ref,doc,item) {

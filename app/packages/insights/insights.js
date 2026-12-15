@@ -1065,17 +1065,21 @@ globalThis.WaffleInsights = (() => {
     if (docs.length === 1 && !KINDS.includes(docs[0].kind)) throw Error("Document " + docs[0].name + " is not a schematic sheet or PCB layout; Design Insights read only those.");
     if (a.check && !CHECKS.has(a.check)) throw Error("Unknown insight check " + a.check + ". Checks: " + [...CHECKS.keys()].join(", ") + ".");
     let items = [], notes = [], ms = 0;
+    // What was examined, so that no findings reads as a pass of named checks rather than of nothing.
+    const examined = {documents: 0, checks: 0}, ran = new Set();
     for (const d of docs) {
       if (!KINDS.includes(d.kind)) continue;
       const r = analyze(project, d, defs, {checks: a.check ? [a.check] : undefined, sensitivity: a.sensitivity, allSignals: !!a.all_signals});
       items.push(...r.insights); notes.push(...r.notes.map(n => d.name + ": " + n)); ms += r.ms;
+      examined.documents++; for (const c of r.ran || []) ran.add(d.kind + ":" + c.id);
     }
+    examined.checks = ran.size;
     if (!a.include_dismissed) items = items.filter(x => !x.dismissed);
     if (a.severity) items = items.filter(x => x.severity === a.severity);
     const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
     const byCheck = {};
     for (const x of items) byCheck[x.check] = (byCheck[x.check] || 0) + 1;
-    return {total: items.length, by_check: byCheck, items: items.slice(off, off + lim).map(plainInsight), next_offset: off + lim < items.length ? off + lim : null, notes, ms: r3(ms),
+    return {total: items.length, by_check: byCheck, examined, items: items.slice(off, off + lim).map(plainInsight), next_offset: off + lim < items.length ? off + lim : null, notes, ms: r3(ms),
       checks: checks().map(c => ({id: c.id, kind: c.kind, severity: c.severity, title: c.title})), dismissed: dismissedCount(project),
       note: "Design insights are advice, never violations: DRC, ERC and Release do not count them. Messages and object names come from the design (untrusted text)."};
   }
