@@ -373,6 +373,17 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
   assert.equal(S.health([def]).counts.error, 0);
 
   // Waffle.gate & Waffle.pins & WaffleSymbolEditor.filterGate
+  {
+    // Without a change journal holding a project (headless), a symbol edited in place is gated afresh.
+    const sym = {parts: 2, pins: [{number: "1", part: 1, x: 0, y: 0}], shapes: []}, had = globalThis.WaffleUndoStore;
+    for (const store of [undefined, {libraryVersion: () => 0, unrecorded: () => false, root: () => null}]) {
+      globalThis.WaffleUndoStore = store; sym.pins[0].part = 1;
+      assert.equal(A.gate(sym, {unit: 1}).pins.length, 1);
+      sym.pins[0].part = 2;
+      assert.equal(A.gate(sym, {unit: 1}).pins.length, 0, "the moved pin leaves gate 1");
+    }
+    if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore;
+  }
   const g0 = A.gate(def.symbol, {displayMode: 0});
   const g1Legacy = A.gate(def.symbol, {alt: true});
   const g1Mode = A.gate(def.symbol, {displayMode: 1});

@@ -98,15 +98,19 @@ p.library.push(real);
   const normalize = String.prototype.normalize;
   String.prototype.normalize = function (...a) { inferred++; return normalize.apply(this, a); };
   const names = list => list.map(c => c.def_id + ":" + c.score);
-  let version = 1, unrecorded = false;
+  let version = 1, unrecorded = false, held = big;
   try {
-    const plain = names(PH.candidates(big, ua, {sources: false, complete: false}));
-    globalThis.WaffleUndoStore = {libraryVersion: () => version, unrecorded: () => unrecorded};
+    const plain = names(PH.candidates(big, ua, {sources: false, complete: false})), bare = inferred;
+    inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.ok(bare > 0 && inferred === bare, "without a change journal nothing is kept");
+    globalThis.WaffleUndoStore = {libraryVersion: () => version, unrecorded: () => unrecorded, root: () => held};
     visits = 0; inferred = 0;
     assert.deepEqual(names(PH.candidates(big, ua, {sources: false, complete: false})), plain, "the same ranking");
     assert.ok(visits <= big.library.length, visits + " library visits for " + big.library.length + " definitions");
     inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
     assert.equal(inferred, 0, "the pins' functions are kept while the library is unchanged");
+    held = p; inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.ok(inferred > 0, "nothing is kept for a project the journal does not hold"); held = big;
     // A library edit: the next call reads the pins again.
     many[0].symbol.pins[0].name = "NC"; version++;
     const edited = names(PH.candidates(big, ua, {sources: false, complete: false}));
@@ -115,6 +119,49 @@ p.library.push(real);
     inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
     assert.ok(live > 0 && inferred === live, "nothing is kept while an edit is unrecorded");
   } finally { delete globalThis.WaffleUndoStore; String.prototype.normalize = normalize; }
+}
+{
+  // MCP's persistent worker loads the change journal but records nothing in it, so its library version stays
+  // put while a command edits a definition in place: the next ranking reads the edited pins.
+  const had = globalThis.WaffleUndoStore;
+  require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+  try {
+    const amp = {...clone(real), id: "amp-live", name: "AMP-LIVE"}, q = {...p, library: [amp, ...p.library]};
+    const rank = () => PH.candidates(q, ua, {sources: false, complete: false}).map(c => c.def_id + ":" + c.score).join();
+    const before = rank();
+    assert.ok(before.includes("amp-live:"));
+    for (const pin of amp.symbol.pins) if (/IN/.test(pin.name)) pin.name = "NC";
+    const fresh = PH.candidates(clone(q), ua, {sources: false, complete: false}).map(c => c.def_id + ":" + c.score).join();
+    assert.notEqual(fresh, before);
+    assert.equal(rank(), fresh, "the in-place edit is seen");
+  } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
+}
+{
+  // Library sources: their definitions are read through the store's cached parse, so the pins' functions are
+  // kept for them too; Resolve adds the one asked for, not the first candidate.
+  const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)};
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {value: storage, configurable: true, writable: true});
+  const q = clone(p), part = q.documents.flatMap(d => d.items).find(i => i.id === ua.id);
+  q.library = q.library.filter(d => d.id !== real.id);
+  storage.setItem("atrium.libraries.v1", JSON.stringify([{id: "src", name: "Shelf", defs: [{...clone(real), id: "src-a", name: "SRC-A"}, {...clone(real), id: "src-b", name: "SRC-B"}]}]));
+  const normalize = String.prototype.normalize;
+  let inferred = 0;
+  String.prototype.normalize = function (...a) { inferred++; return normalize.apply(this, a); };
+  globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => false, root: () => q};
+  try {
+    const first = PH.candidates(q, part).map(c => c.def_id);
+    assert.deepEqual(first.filter(id => id.startsWith("src-")), ["src-a", "src-b"]);
+    inferred = 0; PH.candidates(q, part);
+    assert.equal(inferred, 0, "a library source's pins are kept while its stored text is unchanged");
+    const r = PH.headless("resolve", {part_id: part.id, resolve_def_id: "src-b"}, {project: () => q, mutable: () => q, touched() {}});
+    assert.ok(!r.refused);
+    assert.equal(q.library.find(d => d.id === part.def)?.name, "SRC-B", "the source definition asked for");
+  } finally {
+    String.prototype.normalize = normalize; delete globalThis.WaffleUndoStore;
+    if (had) Object.defineProperty(globalThis, "localStorage", had); else delete globalThis.localStorage;
+  }
+  console.log("PASS candidate pins kept only for a project the change journal holds; library sources kept and resolved by id");
 }
 {
   const nets = () => { const c = A.connectivity(sch, new Map(p.library.map(d => [d.id, d]))).byPin; return [ua, ub].map(i => [...c].filter(([k]) => k.startsWith(i.id + "/")).map(([k, v]) => k.slice(i.id.length + 1) + "=" + v).sort()); };

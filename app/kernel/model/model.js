@@ -480,7 +480,8 @@ globalThis.Waffle = (() => {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
     const part = unitOf(item) || 1, mode = partDisplayMode(item), key = parts + ":" + part + ":" + mode;
-    let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
+    // Kept only while the change journal holds a project and nothing is unrecorded: an in-place edit is then seen.
+    let views = store?.root?.() && !store.unrecorded?.() ? gateViews.get(g) : new Map();
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {

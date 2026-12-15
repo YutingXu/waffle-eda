@@ -288,13 +288,15 @@ globalThis.WafflePlaceholders = (() => {
     }
     return out;
   }
-  // A definition's pins with their functions, per family: kept until the library changes
-  // (WaffleUndoStore.libraryVersion, as Waffle.gate keeps its views), and not while an edit is unrecorded.
+  // A definition's pins with their functions, per family. They are kept only while the change journal
+  // holds the project being read (WaffleUndoStore.root()) and nothing is unrecorded: then every edit of a
+  // definition, in place or not, moves WaffleUndoStore.libraryVersion, which clears them. A project the
+  // journal does not hold (headless, or another project) can be edited in place unseen: nothing is kept.
   let pinViews = new WeakMap(), pinVersion;
-  function candidatePins(def, family) {
+  function candidatePins(project, def, family) {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== pinVersion) { pinVersion = version; pinViews = new WeakMap(); }
-    const keep = version != null && !store.unrecorded?.();
+    const keep = version != null && store.root?.() === project && !store.unrecorded?.();
     let views = keep ? pinViews.get(def) : null;
     if (views?.has(family)) return views.get(family);
     const pool = functionPins(def, family);
@@ -320,7 +322,7 @@ globalThis.WafflePlaceholders = (() => {
   }
   function mapTo(project, part, ph, def, o) {
     const family = ph.generic.family, conn = o.connected || connected(project, part, ph);
-    const pool = candidatePins(def, family), used = new Set(), map = {}, inferred = new Set();
+    const pool = candidatePins(project, def, family), used = new Set(), map = {}, inferred = new Set();
     const pins = (ph.symbol?.pins || []).filter(p => p.fn).sort((a, b) => conn.has(String(b.number)) - conn.has(String(a.number)));
     for (const p of pins) {
       const fn = norm(p.fn), u = (ph.symbol.parts || 1) > 1 ? (p.part || 0) : 1, ok = SAME[fn] || [fn];
@@ -345,14 +347,13 @@ globalThis.WafflePlaceholders = (() => {
   const prefixOf = def => String(def.prefix || "").toUpperCase();
   // Existing library components (project library, library sources, extra pools) that cover every
   // connected function, best first: complete coverage, then fewer spare functions, then a footprint.
-  function candidates(project, part, o = {}) { return ranked(project, part, o); }
   // keep (optional): only the definitions it accepts are mapped and ranked.
-  function ranked(project, part, o, keep = null) {
+  function candidates(project, part, o = {}, keep = null) {
     const ph = project.library.find(d => d.id === part?.def);
     if (!isPlaceholder(ph)) fail("That part is not a placeholder.");
     const F = FAMILIES[ph.generic.family], conn = connected(project, part, ph);
     const pools = [{name: "Project library", defs: project.library}];
-    if (o.sources !== false) try { for (const lib of L()?.sourceStore?.list?.() || []) pools.push({name: lib.name, library: lib.id, defs: lib.defs, lib}); } catch { /* storage unavailable */ }
+    if (o.sources !== false) try { for (const lib of L()?.sourceStore?.sources?.() || []) pools.push({name: lib.name, library: lib.id, defs: lib.defs, lib}); } catch { /* storage unavailable */ }
     for (const extra of o.pools || []) pools.push(extra);
     const out = [];
     for (const pool of pools) for (const d of pool.defs || []) {
@@ -435,7 +436,7 @@ globalThis.WafflePlaceholders = (() => {
     if (op === "resolve") {
       let id = a.resolve_def_id;
       if (!p.library.some(d => d.id === id)) {
-        const c = ranked(p, part, {}, d => d.id === id).find(x => x.lib) || fail("That component is not a candidate for " + part.ref + ".");
+        const c = candidates(p, part, {}, d => d.id === id).find(x => x.lib) || fail("That component is not a candidate for " + part.ref + ".");
         id = L().addFromLibrary(c.lib, c.def, p).id;
       }
       const {library, ...r} = resolve(p, part, id, {mapping: a.pin_map, force: a.force});
