@@ -17,6 +17,7 @@ import subprocess
 import threading
 import tempfile
 import time
+import traceback
 import uuid
 from urllib.parse import unquote, urlsplit
 
@@ -284,6 +285,16 @@ ALTIUM_MANIFEST_CAP = 8 * 1024 * 1024
 
 class HostError(ValueError):
     pass
+
+
+def refusal(error):
+    """The text a failed request reports. A refusal (ValueError, which HostError and FolderError are) or a
+    filesystem error says what went wrong. Anything else is a bug: it is logged, and the page gets the generic
+    message the Windows host gives (Host.Message), not Python's own text."""
+    if isinstance(error, (OSError, ValueError)):
+        return str(error)
+    traceback.print_exception(type(error), error, error.__traceback__)
+    return "The file could not be read or written."
 
 
 def external_url(value):
@@ -1814,7 +1825,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if candidates:
             if len(paths) != 1:
                 raise HostError("Open one Waffle project folder at a time.")
-            root = folder_project.RootFolder.selected(candidates[0])
+            root = folder_project.open_selected(candidates[0])
             selection = grant_folder(root)
             folder_pending = selection["grant"]
             if not background and project_open.opening:
@@ -1933,16 +1944,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return True
 
         def write():
-            try:
-                owner = owning_document_project(path)
-                if owner is not None:
-                    owner[0].close()
-                    raise HostError("A Waffle project now owns this document. Reopen it before saving.")
-                value, error = document.commit(request.get("expected"), payload), None
-            except (OSError, ValueError, TypeError) as failure:
-                value, error = None, str(failure)
-            GLib.idle_add(reply, request["id"], value, error)
-        folder_queue.submit(write)
+            owner = owning_document_project(path)
+            if owner is not None:
+                owner[0].close()
+                raise HostError("A Waffle project now owns this document. Reopen it before saving.")
+            return document.commit(request.get("expected"), payload)
+        folder_queue.submit(answer, request["id"], write)
         return None
 
 
@@ -2029,6 +2036,14 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return
         args = ", ".join(json.dumps(v, ensure_ascii=True) for v in (request_id, value, error))
         editor.run_javascript("window.__waffleReceive(" + args + ")", None, None, None)
+
+    def answer(request_id, work):
+        """Run work() on a worker thread and answer the page on the GTK thread: every request gets a reply."""
+        try:
+            value, error = work(), None
+        except Exception as failure:
+            value, error = None, refusal(failure)
+        GLib.idle_add(reply, request_id, value, error)
 
     def folder_event(grant, record, paths, overflow, status=None):
         if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status):
@@ -2322,12 +2337,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 else:
                     value = root.status()
                 GLib.idle_add(reply, request_id, value)
-            except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+            except Exception as error:
                 if acknowledged:
                     root._set_error(error)
                     GLib.idle_add(folder_event, grant, record, root.paths, False, root.status())
                 else:
-                    GLib.idle_add(reply, request_id, None, str(error))
+                    GLib.idle_add(reply, request_id, None, refusal(error))
             finally:
                 if picked is not None and not claimed:
                     os.close(picked)
@@ -2378,13 +2393,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     reply(request_id, {"cancelled": True} if reservation[1]["cancelled"] else {"denied": True})
                     return
                 external_tools.record_approval(external_store, req, need)
-            def work():
-                try:
-                    value = external_runner.run(path, req, reservation)
-                    GLib.idle_add(reply, request_id, value)
-                except (OSError, ValueError) as error:
-                    GLib.idle_add(reply, request_id, None, str(error))
-            threading.Thread(target=work, daemon=True).start()
+            threading.Thread(target=answer, args=(request_id, lambda: external_runner.run(path, req, reservation)),
+                             daemon=True).start()
         except Exception:
             external_runner.release(reservation)
             raise
@@ -2551,8 +2561,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         reply(request_id, visible)
                     else:
                         reply(request_id, True)
-                except (OSError, ValueError, KeyError, TypeError) as error:
-                    reply(request_id, error=str(error))
+                except Exception as error:
+                    reply(request_id, error=refusal(error))
                 return False
             GLib.idle_add(deliver)
         folder_queue.submit(import_export.command, verb, args).add_done_callback(complete)
@@ -2651,8 +2661,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     reply(request_id, result(job.result()))
                 except project_archive.ParentNotWritable as error:
                     reply(request_id, error=str(error))
-                except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
-                    reply(request_id, error=str(error))
+                except Exception as error:
+                    reply(request_id, error=refusal(error))
                 return False
             GLib.idle_add(deliver)
         folder_queue.submit(work).add_done_callback(completed)
@@ -2739,8 +2749,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 # Encode before crossing onto GTK, including large history listings.
                 script = "window.__waffleReceive(%d,%s,null)" % (request_id, json.dumps(value,ensure_ascii=True))
                 GLib.idle_add(deliver, lambda: editor.run_javascript(script, None, None, None))
-        except (OSError, ValueError, RuntimeError) as error:
-            GLib.idle_add(deliver, reply, request_id, None, str(error))
+        except Exception as error:
+            GLib.idle_add(deliver, reply, request_id, None, refusal(error))
 
     def on_message(_manager, result):
         nonlocal dirty, project_name, foreign_import_id, startup, git_source, picked_history
@@ -2761,14 +2771,14 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if action == "workspaceWindow" and type(request.get("id")) is int:
             try:
                 workspace_request(request)
-            except (ValueError, TypeError) as error:
-                reply(request["id"], error=str(error))
+            except Exception as error:
+                reply(request["id"], error=refusal(error))
             return
         if action == "toolWindow" and type(request.get("id")) is int:
             try:
                 reply(request["id"], tool_window_request(request))
-            except (ValueError, TypeError) as error:
-                reply(request["id"], error=str(error))
+            except Exception as error:
+                reply(request["id"], error=refusal(error))
             return
         if action == "butterDropEnabled":
             butter_drop_enabled = request.get("enabled") is True
@@ -2896,8 +2906,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                                 continue
                     try:
                         reply(request["id"], {"files": read_document_copies(paths)} if paths else {})
-                    except (OSError, ValueError) as error:
-                        reply(request["id"], None, str(error))
+                    except Exception as error:
+                        reply(request["id"], None, refusal(error))
 
                 def received(_clipboard, text, *_user_data):
                     typed = (isinstance(text, str) and text.startswith("Waffle ") and
@@ -2987,8 +2997,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                             if folder_current != grant:
                                 raise HostError("The active Waffle project changed.")
                             reply(request_id, job.result())
-                        except (OSError, ValueError) as error:
-                            reply(request_id, error=str(error))
+                        except Exception as error:
+                            reply(request_id, error=refusal(error))
                         return False
                     GLib.idle_add(deliver)
                 collab_queue.submit(work).add_done_callback(delivered)
@@ -3037,8 +3047,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     def deliver():
                         try:
                             reply(request_id, job.result())
-                        except (OSError, ValueError) as error:
-                            reply(request_id, error=str(error))
+                        except Exception as error:
+                            reply(request_id, error=refusal(error))
                         return False
                     GLib.idle_add(deliver)
                 collab_queue.submit(lan_work).add_done_callback(lan_done)
@@ -3074,8 +3084,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                                 os.close(fd)
                         except (OSError, ValueError):
                             continue
-                    GLib.idle_add(reply, request_id, matches)
-                folder_queue.submit(match_recent)
+                    return matches
+                folder_queue.submit(answer, request_id, match_recent)
                 return
             elif action == "openRecent":
                 value = project_open.recent(recent, request.get("path"), request.get("activate") is True)
@@ -3110,8 +3120,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                             return False
                         try:
                             reply(request_id, job.result())
-                        except (OSError, ValueError) as error:
-                            reply(request_id, error=str(error))
+                        except Exception as error:
+                            reply(request_id, error=refusal(error))
                         return False
                     GLib.idle_add(deliver)
                 job.add_done_callback(completed)
@@ -3125,8 +3135,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             else:
                 raise ValueError("Unknown file action.")
             reply(request["id"], value)
-        except (OSError, ValueError, KeyError) as error:
-            reply(request.get("id"), error=str(error))
+        except Exception as error:
+            reply(request.get("id"), error=refusal(error))
 
     def policy(_editor, decision, kind):
         if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
@@ -3908,8 +3918,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 request, offer["request"] = offer["request"], None
                 try:
                     reply(request,future.result() if current_typed_drop(offer) else None)
-                except (OSError, ValueError, HostError) as error:
-                    reply(request,None,str(error))
+                except Exception as error:
+                    reply(request,None,refusal(error))
                 return False
             GLib.idle_add(finish)
         notebook.media_queue.submit(packet).add_done_callback(complete)

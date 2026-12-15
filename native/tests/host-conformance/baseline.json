@@ -11,32 +11,10 @@
   "macos lacks saveForClose": "sent only when the host asks for a report; WKWebView awaits the returned promise instead (main.swift calls it with report false or none)",
   "macos lacks foreignCloseReviewed": "sent only when the host asks for a report; WKWebView awaits the returned promise instead (main.swift calls it with report false or none)",
   "macos lacks butterDropFinish": "finishTypedDrop answers WebView2's butterDropOffer and the script WebKitGTK injects; WKWebView awaits __waffleNativeDropOffer directly",
-  "macos lacks notebookDrop": "needs a drop token the host issued; WKWebView hands the page the files themselves, so macOS issues none"
+  "macos lacks notebookDrop": "needs a drop token the host issued; WKWebView hands the page the files themselves, so macOS issues none",
+  "windows lacks printPDF": "printPDF prints in-page under WebView2 (`if(webview)` in bridge.js printPDF) and never sends the action"
  },
  "cases": {
-  "open-reports-interrupted-save-conflict": {
-   "windows": {
-    "why": "FolderProject.Info never carries status, so the page cannot offer conflict review",
-    "got": {
-     "ok": true,
-     "result": {
-      "manifest": "Sensor.waffle",
-      "status": null
-     }
-    }
-   },
-   "linux": {
-    "why": "the selection reports recoveryPending: recovery runs at the first read, not at selection",
-    "got": {
-     "ok": true,
-     "result": {
-      "status": {
-       "state": "recoveryPending"
-      }
-     }
-    }
-   }
-  },
   "commit-refuses-device-name-before-space": {
    "macos": {
     "why": "portableParts does not trim the stem before the device check; owner review",
@@ -72,12 +50,6 @@
    }
   },
   "commit-refuses-65-components": {
-   "windows": {
-    "why": "FolderFormat.PathName has no component limit",
-    "got": {
-     "saved": true
-    }
-   },
    "double": {
     "why": "WaffleProjectArchive.portable has no component limit",
     "got": {
@@ -86,12 +58,6 @@
    }
   },
   "commit-refuses-4097-utf8-bytes": {
-   "windows": {
-    "why": "FolderFormat.PathName counts UTF-16 units, not UTF-8 bytes",
-    "got": {
-     "saved": true
-    }
-   },
    "double": {
     "why": "WaffleProjectArchive.portable has no path length limit",
     "got": {
@@ -111,17 +77,6 @@
         "data": null
        }
       ]
-     }
-    }
-   }
-  },
-  "create-refuses-trailing-dot-folder-name": {
-   "macos": {
-    "why": "FolderTransactions.createRoot checks only the manifest name, and `Bench..waffle` is portable",
-    "got": {
-     "ok": true,
-     "result": {
-      "manifest": "Bench..waffle"
      }
     }
    }

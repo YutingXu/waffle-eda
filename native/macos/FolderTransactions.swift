@@ -2208,7 +2208,8 @@ final class FolderTransactions {
 extension FolderTransactions {
     static func createRoot(at selection: URL) throws -> String {
         let name = selection.lastPathComponent
-        guard !name.hasPrefix("."), (try portableParts(name + ".waffle")).count == 1 else { throw folderBad }
+        // The folder names the project, so the folder name itself must be portable (`Bench.` is not), as on Windows and Linux.
+        guard !name.hasPrefix("."), (try portableParts(name)).count == 1, (try portableParts(name + ".waffle")).count == 1 else { throw folderBad }
         let parent = selection.deletingLastPathComponent().resolvingSymlinksInPath()
         let dir = try FD(Darwin.open(parent.path,dirFlags),"Opening the chosen parent folder")
         var volume = statfs()
