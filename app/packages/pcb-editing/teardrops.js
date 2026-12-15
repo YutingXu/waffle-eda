@@ -122,7 +122,7 @@ globalThis.WaffleTeardrops = (() => {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li, "copper");
-      for (const f of Array.from(W.qb.subarray(0, m))) {
+      for (const f of W.qb.slice(0, m)) {
         if (W.own[f] < 0 || C.required(ctx, f) < 0) continue;
         if (inside([W.ax[f], W.ay[f]], pts)) return true;
       }

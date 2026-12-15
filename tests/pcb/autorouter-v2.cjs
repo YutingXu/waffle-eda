@@ -135,6 +135,17 @@ test("v2 uses fewer vias than v1 on a dense QFN board, with the same completion"
   assert.ok(r2.plan.report.vias < r1.plan.report.vias);
   assert.deepEqual(r2.violations, []); assert.ok(r2.shorts <= 0);
 });
+test("connection shortening budgets each walkaround on the router's work clock", () => {
+  const R = globalThis.WaffleRouter, walk = R.core.walkaround, budgets = [];
+  R.core.walkaround = (ctx, ...args) => { budgets.push(ctx.until - R.core.clock()); return walk(ctx, ...args); };
+  try {
+    const b = B.synthetic.qfn48();
+    V2.routeBoard(b.d, b.defs, {layers: b.layers});
+  } finally { R.core.walkaround = walk; }
+  assert.ok(budgets.length > 0, "the QFN board shortens connections round copper");
+  for (const ms of budgets) assert.ok(Math.abs(ms - 4) < 1e-9, "walk budget " + ms + " ms of work");
+});
+
 test("differential pairs stay coupled and clean under v2", () => {
   const {d, defs} = H.pairBoard();
   const plan = V2.routeBoard(d, defs, {});
