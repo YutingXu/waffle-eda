@@ -20,7 +20,6 @@ globalThis.WaffleSchObjectTools = (() => {
     });
   }
   const ask = (title, fields, options = {}) => withForms((forms, host) => forms.ask(host, title, fields, options));
-  const snapTo = (p, g) => p.map(v => A.snap(v, g));
   function begin(mode, opts = {}, prompt) {
     ctx.setTool("sch-place");
     state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
