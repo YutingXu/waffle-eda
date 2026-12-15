@@ -79,4 +79,15 @@ function orphanDot(p, sch, part, number = "1") {
   const nets = A.connectivity(sch, defsOf(p)).byWire;
   assert.deepEqual([dots(), nets.get(H.id) === nets.get(V.id)], [[[x - g, y, true]], false], "the dot follows the pin; the crossing it left is bare");
 }
+{
+  // An edit that moves no pin (here the description) places no dot, though a wire passes over a pin end of
+  // each placed part, as a file opened without them has it.
+  const def = {...A.clone(WaffleParts.catalogue.find(d => d.id === "std-r")), id: "lib-r"}, p = A.project("No-op", [def]), sch = p.documents.find(d => d.kind === "schematic");
+  for (let k = 0; k < 3; k++) {
+    const part = A.instantiate(p, def, [k * 20 * g, 0]), at = A.pins(part, def, "schematic")[0].at;
+    sch.items.push(part, {id: A.id(), kind: "wire", points: [[at[0], at[1] - 3 * g], [at[0], at[1] + 3 * g]]});
+  }
+  L.replaceDef(p, {...A.clone(def), description: "only the description changed"});
+  assert.deepEqual(sch.items.filter(i => i.kind === "junction"), [], "a library edit that moves no pin places no dot");
+}
 console.log("PASS library edits finish the wires of the parts they update, with or without undo hints");

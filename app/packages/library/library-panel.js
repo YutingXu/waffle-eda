@@ -723,7 +723,7 @@ globalThis.WaffleLibrary = (() => {
     for (const d of project.documents) {
       const parts = byDoc.get(d);
       if (!parts) continue;
-      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [];
+      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [], repinned = [];
       const changed = o.touched ? [] : null;
       const targets = parts.some(i => i.def === def.id || sources.has(i.def));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs()) : null;
@@ -743,6 +743,8 @@ globalThis.WaffleLibrary = (() => {
           const byGate = new Map(pins.map(pin => [gateKey(pin), pin.at]));
           const previous = gated(before.symbol, item, before).pins || [];
           const byNumber = uniquePinsByNumber(pins), oldNumbers = uniquePinsByNumber(previous);
+          const now = new Set(pins.map(pin => A.pointKey(pin.at)));
+          if (previous.length !== pins.length || previous.some(p => !now.has(A.pointKey(A.world([p.x, p.y], item))))) repinned.push(item);
           for (const p of previous) {
             const number = String(p.number), at = A.world([p.x, p.y], item);
             const next = byIdentity.get(identity(p)) ?? byGate.get(gateKey(p)) ??
@@ -797,9 +799,9 @@ globalThis.WaffleLibrary = (() => {
         changed?.push(...rewired);
       }
       // Not inside changed?.push(...): with no undo hints the optional call would skip the finish itself.
-      // The updated parts go too: a pin that moved onto a wire's interior joins it and gets its dot.
+      // The parts whose pins moved go too: a pin that moved onto a wire's interior joins it and gets its dot.
       if (WE && (rewired.length || beforePolys.length)) {
-        const finished = WE.finish(d, defsById(), [...rewired, ...parts.filter(i => touched.has(i.id))], {beforePolys});
+        const finished = WE.finish(d, defsById(), [...rewired, ...repinned], {beforePolys});
         changed?.push(...finished);
       }
       if (changed?.length) o.touched.push({doc: d, items: changed});
