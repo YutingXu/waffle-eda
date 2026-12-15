@@ -35,7 +35,8 @@ for (const [args, expected] of [
   [[2, 1, 1, 1, 1, 1], 1],
   [[-0, -0, -0, -0, -0, -0], 0],
   [[1e-160, 1e-160, 0, 0, 1e-160, 0], 1e-320],
-  [[1e8 + 0.1, 1e8 + 0.2, 1e8, 1e8, 1e8 + 0.4, 1e8 + 0.4], 0.005000000894069823],
+  // The exact squared distance of these doubles is 0.0050000008940697115988..., rounded here.
+  [[1e8 + 0.1, 1e8 + 0.2, 1e8, 1e8, 1e8 + 0.4, 1e8 + 0.4], 0.005000000894069712],
   [[NaN, 3, 1, 1, 1, 1], NaN],
   [[1e200, 0, 0, 0, 1e200, 1e200], NaN]
 ]) assert.equal(distance2(...args), expected);

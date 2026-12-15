@@ -5,13 +5,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 // between non-touching copper features of the SAME named net on overlapping copper
 // layers. Connected same-net copper (gap <= EPS) and outgoing segments moving away
 // from a bridged pad/via/arc are excluded; genuine near-misses (EPS < gap < need)
-// are reported. Incremental engine (create()) updates only changed items and their
-// spatial same-net neighbours within `reach`.
+// are reported.
 globalThis.WaffleSameNetClearance = (() => {
   const G = globalThis;
-  const DEFAULT_READS = Object.freeze(["track", "arc", "via", "pad", "part", "graphic"]);
   const kit = () => G.WaffleRules?.kit;
-  const now = () => G.performance?.now?.() ?? Date.now();
   const isTrackLike = k => k === "track" || k === "arc";
   const spansOverlap = (a, b) => a.span[1] >= b.span[0] && b.span[1] >= a.span[0];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
@@ -41,27 +38,11 @@ globalThis.WaffleSameNetClearance = (() => {
     return out;
   }
 
-  function createIndex(initial = []) {
+  // The same-net copper by box, for the outgoing-continuation walk.
+  function createIndex(features) {
     const spatial = G.WaffleSpatial.create([], f => f.box, 2);
-    const byItem = new Map();
-    let nextFid = 1;
-    function add(f) {
-      f._snFid = nextFid++;
-      spatial.insert(f, 0);
-      let list = byItem.get(f.id);
-      if (!list) byItem.set(f.id, list = []);
-      list.push(f);
-      return f;
-    }
-    function removeItem(id) {
-      const old = byItem.get(id);
-      if (!old) return null;
-      for (const f of old) spatial.remove(f);
-      byItem.delete(id);
-      return old;
-    }
-    for (const f of initial) add(f);
-    return {add, removeItem, query: box => spatial.query(box), byItem};
+    for (const f of features) spatial.insert(f, 0);
+    return {query: box => spatial.query(box)};
   }
 
   // True when `seg` moves strictly AWAY from `target` (both immediately and at reach)
@@ -128,14 +109,6 @@ globalThis.WaffleSameNetClearance = (() => {
     };
   }
 
-  function formatViolation(compiled, {r, ...rest}) {
-    return {
-      type: "sameNetClearance", ruleId: r.id, ruleName: r.name, source: r.label || r.name,
-      ...(compiled.set?.ruleSets ? {ruleSet: G.WaffleRules?.ruleSetOf?.(r)} : null),
-      ...rest
-    };
-  }
-
   function drc(doc, defs, ctx) {
     const K = kit(), rules = ctx.R?.byType?.sameNetClearance || [];
     const reach = K && rules.length ? reachOf(K, rules) : 0;
@@ -162,150 +135,6 @@ globalThis.WaffleSameNetClearance = (() => {
     return Rl.drc(doc, defs, rules ?? Rl.effective(doc, opts.project), {...opts, types: ["sameNetClearance"]});
   }
 
-  // ------------------------------------------------------------------ incremental engine
-  function create() {
-    let state = null;
-
-    function makeStore(compiled) {
-      const byPair = new Map(), bestByPair = new Map(), fidRefs = new Map();
-      const fpOf = (a, b) => a._snFid < b._snFid ? a._snFid + ":" + b._snFid : b._snFid + ":" + a._snFid;
-
-      function recomputeBest(pk) {
-        const m = byPair.get(pk);
-        if (!m?.size) { byPair.delete(pk); bestByPair.delete(pk); return; }
-        let best = null;
-        for (const e of m.values()) if (!best || e.v.actual < best.actual) best = e.v;
-        bestByPair.set(pk, formatViolation(compiled, best));
-      }
-
-      function dropEntry(pk, fk, skipFid) {
-        const m = byPair.get(pk), old = m?.get(fk);
-        if (!old) return false;
-        m.delete(fk);
-        const ref = pk + "\u0003" + fk;
-        if (old.fidA !== skipFid) fidRefs.get(old.fidA)?.delete(ref);
-        if (old.fidB !== skipFid) fidRefs.get(old.fidB)?.delete(ref);
-        return true;
-      }
-
-      function setPair(a, b, v) {
-        const pk = pairKey(a, b), fk = fpOf(a, b), ref = pk + "\u0003" + fk;
-        if (!v) { if (dropEntry(pk, fk, -1)) recomputeBest(pk); return; }
-        let m = byPair.get(pk);
-        if (!m) byPair.set(pk, m = new Map());
-        m.set(fk, {v, fidA: a._snFid, fidB: b._snFid});
-        for (const fid of [a._snFid, b._snFid]) {
-          let s = fidRefs.get(fid);
-          if (!s) fidRefs.set(fid, s = new Set());
-          s.add(ref);
-        }
-        recomputeBest(pk);
-      }
-
-      function removeFeature(fid) {
-        const refs = fidRefs.get(fid);
-        if (!refs) return;
-        const dirty = new Set();
-        for (const ref of refs) {
-          const cut = ref.indexOf("\u0003"), pk = ref.slice(0, cut);
-          if (dropEntry(pk, ref.slice(cut + 1), fid)) dirty.add(pk);
-        }
-        fidRefs.delete(fid);
-        for (const pk of dirty) recomputeBest(pk);
-      }
-
-      return {setPair, removeFeature, fpOf, values: () => [...bestByPair.values()]};
-    }
-
-    const isCopperItem = (K, item) => {
-      if (!item) return false;
-      const reads = G.WaffleRules?.RULE_READS?.sameNetClearance || DEFAULT_READS;
-      return reads.includes(item.kind) && (item.kind !== "graphic" || K.copperIndex(item.layer) != null || item.layer === "Multi");
-    };
-
-    function build(doc, defs, rules, opts = {}) {
-      const t0 = now(), K = kit(), Rl = G.WaffleRules;
-      if (!K || !Rl) return {violations: [], mode: "full", checkedItems: 0, checkedNeighbors: 0, ms: 0};
-      const effRules = rules ?? Rl.effective(doc, opts.project);
-      const compiled = opts.compiled ?? Rl.compiled(doc, {rules: effRules, defs, project: opts.project});
-      const reach = reachOf(K, compiled.byType.sameNetClearance);
-      const tagged = tagFeatures(K.extract(doc, defs, {nettedCopperOnly: true, padSlots: true}).copper);
-      const index = createIndex(tagged), store = makeStore(compiled);
-      let checkedNeighbors = 0;
-      if (reach > 0 && tagged.length >= 2) {
-        K.pairs(tagged, reach, (a, b) => {
-          if (a.net !== b.net || !spansOverlap(a, b)) return;
-          checkedNeighbors++;
-          const v = evaluatePair(K, compiled, a, b, index.query);
-          if (v) store.setPair(a, b, v);
-        });
-      }
-      state = {doc, defs, project: opts.project, rulesSig: JSON.stringify(effRules), roomsSig: JSON.stringify(doc.rooms || null), compiled, reach, index, store};
-      return {violations: store.values(), mode: "full", checkedItems: index.byItem.size, checkedNeighbors, ms: now() - t0};
-    }
-
-    function update(doc, defs, rules, changes, opts = {}) {
-      const t0 = now(), K = kit(), Rl = G.WaffleRules;
-      const effRules = rules ?? Rl?.effective?.(doc, opts.project);
-      if (!state || state.doc !== doc || state.defs !== defs || state.rulesSig !== JSON.stringify(effRules) ||
-          state.roomsSig !== JSON.stringify(doc.rooms || null) || !changes ||
-          (opts.compiled && state.compiled !== opts.compiled) || (!opts.compiled && state.project !== opts.project)) {
-        return build(doc, defs, rules, opts);
-      }
-      const rawIds = changes instanceof Set || Array.isArray(changes) ? changes : changes.ids;
-      if (!rawIds) return build(doc, defs, rules, opts);
-      const changedIds = rawIds instanceof Set ? rawIds : new Set(rawIds);
-      if (!changedIds.size) return {violations: state.store.values(), mode: "none", checkedItems: 0, checkedNeighbors: 0, ms: now() - t0};
-
-      const {index, store, compiled, reach} = state;
-      const liveItems = changes.items instanceof Map ? changes.items
-        : new Map((doc.items || []).filter(i => changedIds.has(i.id)).map(i => [i.id, i]));
-
-      const relevantIds = new Set(), toExtract = [];
-      for (const id of changedIds) {
-        const item = liveItems.get(id), copper = isCopperItem(K, item);
-        if (index.byItem.has(id) || copper) { relevantIds.add(id); if (copper) toExtract.push(item); }
-      }
-      if (!relevantIds.size) return {violations: store.values(), mode: "none", checkedItems: 0, checkedNeighbors: 0, ms: now() - t0};
-
-      const bridgeAreas = [], freshFeatures = [];
-      for (const id of relevantIds) {
-        for (const old of index.removeItem(id) || []) {
-          bridgeAreas.push({box: old.box, net: old.net});
-          store.removeFeature(old._snFid);
-        }
-      }
-      if (toExtract.length) {
-        for (const f of tagFeatures(K.extract(doc, defs, {items: toExtract, nettedCopperOnly: true, padSlots: true}).copper)) {
-          index.add(f);
-          freshFeatures.push(f);
-          bridgeAreas.push({box: f.box, net: f.net});
-        }
-      }
-
-      let checkedNeighbors = 0;
-      if (reach > 0) {
-        const seenPairs = new Set();
-        const checkPair = (a, b) => {
-          if (a === b || a.net !== b.net || !spansOverlap(a, b) || boxGapExceeds(a.box, b.box, reach)) return;
-          const fk = store.fpOf(a, b);
-          if (seenPairs.has(fk)) return;
-          seenPairs.add(fk);
-          checkedNeighbors++;
-          store.setPair(a, b, evaluatePair(K, compiled, a, b, index.query));
-        };
-        for (const a of freshFeatures) for (const b of index.query(grow(a.box, reach))) checkPair(a, b);
-        for (const ba of bridgeAreas) {
-          const nearby = index.query(grow(ba.box, reach)).filter(f => f.net === ba.net);
-          for (let p = 0; p < nearby.length; p++) for (let q = p + 1; q < nearby.length; q++) checkPair(nearby[p], nearby[q]);
-        }
-      }
-      return {violations: store.values(), mode: "incremental", checkedItems: relevantIds.size, checkedNeighbors, ms: now() - t0};
-    }
-
-    return Object.freeze({update, reset() { state = null; }, violations: () => state ? state.store.values() : []});
-  }
-
-  return Object.freeze({drc, check, create});
+  return Object.freeze({drc, check});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSameNetClearance;

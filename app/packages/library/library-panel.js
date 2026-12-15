@@ -371,6 +371,18 @@ globalThis.WaffleLibrary = (() => {
     for (let i = 0; i < 4; i++) { d = Math.min(d, A.nearSegment(corners[i], a, b), A.nearSegment(a, corners[i], corners[(i + 1) % 4]), A.nearSegment(b, corners[i], corners[(i + 1) % 4])); }
     return d;
   }
+  // Edge gap between two pads (negative when they overlap). A round pad is its centre grown by its
+  // radius, so its gap to the other pad's land (WaffleResolvedLand) is exact; other pairs are measured
+  // between their boxes, exact for rectangles at right angles.
+  function padGap(a, b, ra, rb) {
+    const L = globalThis.WaffleResolvedLand;
+    for (const [p, q] of [[a, b], [b, a]]) {
+      const g = L?.geometry(p), other = g?.shape === "circle" && L.geometry(q);
+      if (other) return L.distance(other, [p.x, p.y], [q.x, q.y]) - g.w / 2;
+    }
+    const sx = Math.max(ra[0] - rb[2], rb[0] - ra[2]), sy = Math.max(ra[1] - rb[3], rb[1] - ra[3]);
+    return sx > 0 && sy > 0 ? Math.hypot(sx, sy) : Math.max(sx, sy);
+  }
   // A uniform grid over rectangles; query(box) yields the indices whose cells meet the box.
   function rectGrid(rects) {
     let sum = 0;
@@ -470,7 +482,7 @@ globalThis.WaffleLibrary = (() => {
         if (b.thermalVia || String(a.number) === String(b.number)) continue;
         // SMD pads on opposite copper layers (card-edge fingers) cannot short.
         if (!(a.drill > 0) && !(b.drill > 0) && (a.layer || "Top") !== (b.layer || "Top") && /^(Top|Bottom)$/.test(a.layer || "Top") && /^(Top|Bottom)$/.test(b.layer || "Top")) continue;
-        const rb = rects[j], gap = Math.max(ra[0] - rb[2], rb[0] - ra[2], ra[1] - rb[3], rb[1] - ra[3]);
+        const gap = padGap(a, b, ra, rects[j]);
         if (gap <= 1e-9) shorts.push([i, j, gap]);
         else if (gap < minGap - 1e-9) close.push([i, j, gap]);
         else if (!sliver) {
@@ -796,7 +808,8 @@ globalThis.WaffleLibrary = (() => {
         }
         changed?.push(...rewired);
       }
-      if (WE && (rewired.length || beforePolys.length)) changed?.push(...WE.finish(d, defsById(), rewired, {beforePolys}));
+      // Not inside changed?.push(...): with no undo hints the optional call would skip the finish itself.
+      if (WE && (rewired.length || beforePolys.length)) { const finished = WE.finish(d, defsById(), rewired, {beforePolys}); changed?.push(...finished); }
       if (changed?.length) o.touched.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());

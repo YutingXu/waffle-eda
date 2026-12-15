@@ -286,12 +286,13 @@ globalThis.WaffleImportFormats = (() => {
     budget.used += n;
     if (budget.used > BUDGET) throw fatal("The design has more geometry than Waffle imports at once (over " + BUDGET.toLocaleString("en") + " points in arcs, polygons and outlines).");
   }
-  // Retain the importer's two-degree floor and per-command point budget.
+  // Sampled to the chord tolerance with no angle floor. The 3600-segment cap (the Altium board
+  // outline's) keeps that tolerance to r 13 m on a full circle; spend() bounds the whole file.
   function projectArc(c, r, start, sweep, tol = 0.005) {
     if (!(Number.isFinite(r) && Number.isFinite(start) && Number.isFinite(sweep))) return [P(c), P(c)];
     if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
     const edge = {kind: "arc", center: c, radius: Math.abs(r), start: -start + (r < 0 ? 180 : 0), sweep: -sweep};
-    const points = r ? WaffleGeometryCurves.project([edge], tol, {minSegments: 2, maxSegments: 720, minStep: 2, maxStep: r > tol ? 360 : 45}) : [c];
+    const points = r ? WaffleGeometryCurves.project([edge], tol, {minSegments: 2, maxSegments: 3600, maxStep: r > tol ? 360 : 45}) : [c];
     if (points.length === 1) points.push(points[0], points[0]);
     spend(points.length);
     return points.map(P);
