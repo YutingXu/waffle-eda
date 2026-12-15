@@ -705,6 +705,17 @@ globalThis.WaffleRules = (() => {
     "hole","holesize","holediameter","drill","throughhole","smd","hasnet","inpolygon","teardrop","locked","fitted","dnp","diameter","width","height","length","room",
     "sheet","sheet.name"]);
   const needsMeasurement = plan => plan?.dependencies?.some(k=>k.startsWith("geometry:")||k.startsWith("rule:")||k==="field:length");
+  // What a scope reads of its subject, by its plan's dependencies. netRead: the net alone (its name,
+  // class, pair, signal or tag; a bound name, reference:, reads nothing of the subject). keyRead: what
+  // a rule subject's key holds (compile() subjectKey): also its kind, layer, designator and component
+  // class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
+  // value, an xSignal, a room, a pad, a polygon, a sheet, any other field, a part type) reads more.
+  const NET_READS = new Set(["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"]);
+  const KEY_READS = new Set([...NET_READS,"field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
+    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref"]);
+  const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
+  const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
+  const keyRead = k => netRead(k) || KEY_READS.has(k) || k.startsWith("kind:") && !PART_TYPE_KINDS.has(k);
   // Ordinary optional fields may be absent. Only a measurement the evaluated
   // condition actually needed makes a check incomplete.
   function scopeTest(plan,subject) {
@@ -814,7 +825,46 @@ globalThis.WaffleRules = (() => {
     }
     for(const t of ORDER)byType[t].sort((a,b)=>a.priority-b.priority);
     const extra=(r,o)=>r.type!=="fanoutControl"||r.package==="default"||r.package===(o.package||"default");
-    function first(type,o){for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;}
+    // A type whose every scope reads only what a subject key holds (keyRead: never a measurement)
+    // answers once per key, or per pair of keys, for as long as the compile stands: what the scopes
+    // compare a key with (classes, pairs, signals, component classes) was read when it was compiled.
+    // The key holds what the query context reads for those dependencies (design-query-context.js
+    // kind, raw and layerRange): the kind the scopes see, the net, the pair, the layer and span, the
+    // designator, the xSignal and the fanout package. A pad or via without a span is asked each time
+    // (its layers come from its hole or its layer pair).
+    // Each question (first, either, pair) keeps its own answers: either() tries both scopes both ways
+    // round and pair() the scopes in order, so one pair key can have a different answer for each.
+    const answers=new Map();
+    function keyed(type,question){
+      let m=answers.get(type);
+      // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
+      if(m===undefined){
+        const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
+        answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
+      }
+      return m&&m[question];
+    }
+    // The key holds each field a keyed scope reads, as its readers read it: the query context (its raw
+    // fields: o.net, else item.net; the net row's name; a label's text; the layer, else item.layer)
+    // and the relations above (o.net, o.pair, o.component, o.span) read different fields, so each is
+    // held as it is, never one in place of another. Subjects with one key are one subject to them all.
+    function subjectKey(o){
+      const item=o.item||o,k=o.kind||item.kind,span=Array.isArray(o.span)?o.span:null;
+      if(!span&&(k==="pad"||k==="via"))return null;
+      const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
+      // JSON keeps "" apart from an absent field (null and undefined are one: every reader takes both as absent).
+      return JSON.stringify([queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
+        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package]);
+    }
+    const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
+    function remember(type,question,key,ask){
+      const m=key!=null&&keyed(type,question);
+      if(!m)return ask();
+      let r=m.get(key);
+      if(r===undefined)m.set(key,r=ask());
+      return r;
+    }
+    function first(type,o){return remember(type,"first",keyed(type,"first")&&subjectKey(o),()=>{for(const r of byType[type])if(extra(r,o)&&r.m1(o))return r;return null;});}
     // Preferences, land limits and hole limits each take the first matching
     // rule that supplies them. Keep the limit's own rule for DRC attribution.
     function viaStyle(o){
@@ -829,7 +879,9 @@ globalThis.WaffleRules = (() => {
       }
       return {first,land,hole,diameter,drill};
     }
-    function either(type,a,b){
+    // Both scopes of a rule are tried both ways round, so a pair's answer is that of its two keys in either order.
+    function either(type,a,b){return remember(type,"either",keyed(type,"either")&&pairKey(a,b),()=>eitherRule(type,a,b));}
+    function eitherRule(type,a,b){
       for(const r of byType[type]){
         if(!r.measured){if(r.m1(a)||r.m1(b))return r;continue;}
         const p=r.scopePlan, av=scopeTest(p,a),bv=scopeTest(p,b);
@@ -850,11 +902,9 @@ globalThis.WaffleRules = (() => {
       return false;
     }
     function pair(type,a,b){
-      for(const r of byType[type])if(pairMatches(r,a,b)){
-        if(r.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
-        return r;
-      }
-      return null;
+      const r=remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
+      return r;
     }
     const clearanceRule=(a,b)=>pair("clearance",a,b);
     // What an incremental re-check must know about the rules' scopes: the objects they name (anchors,
@@ -1286,7 +1336,7 @@ globalThis.WaffleRules = (() => {
     resolve.clearanceReady=R.clearanceReady;
     resolve.clearanceMax=clearance.reduce((v,r)=>Math.max(v,clearanceMax(r)),0);
     const clearanceDeps = new Set(clearance.flatMap(r=>[...(r.scopePlan.dependencies || []),...(r.scope2Plan?.dependencies || [])]));
-    resolve.typedClearance=clearance.some(r=>r.objects)||[...clearanceDeps].some(k=>!k.startsWith("reference:")&&!["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"].includes(k));
+    resolve.typedClearance=clearance.some(r=>r.objects)||[...clearanceDeps].some(k=>!netRead(k));
     resolve.spatialClearance=[...clearanceDeps].some(k=>k.startsWith("geometry:")||k==="relation:room");
     resolve.holeClearance=clearance.some(r=>Object.keys(r.objects||{}).some(k=>k.endsWith("-hole")));
     // A numeric limit includes zero. Null means the available compiler found no applicable rule.
