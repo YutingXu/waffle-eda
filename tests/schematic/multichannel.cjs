@@ -464,6 +464,24 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
   assert.deepEqual(X.netObjects(child, defs, "VIN", ch3Inst.id, p).ids, [], "occurrence query does not match raw uncompiled text");
   assert.equal(X.schematicNets(child, defs, {project:p, instanceId:ch3Inst.id}).byWire.get(vinWire.id), "VIN_CH3");
   assert.equal(X.schematicNets(child, defs).byWire.get(vinWire.id), "VIN", "2-arg schematicNets stays sheet-local");
+  // The editor probes with the design worker's compiled project (WaffleSchematicWire, as WaffleLiveSchematic restores
+  // it), not a compile on the UI thread: the same answers as compiling here.
+  {
+    require(appFile("schematic-wire.js"));
+    const W = WaffleSchematicWire, restore = W.restoreHierarchy(p, structuredClone(W.hierarchy(H.compile(p, {defs}))));
+    let step; do step = restore.next(); while (!step.done);
+    const worker = step.value;
+    for (const [doc, item, at, extra] of [[child, vinWire], [child, vinLabel, null, {instanceId: ch3Inst.id}], [child, pwr], [board, vinCh2Track],
+      [board, r1Board[1], pad1.at], [child, r1Sch, pin1.at, {instanceId: ch2Inst.id}], [child, r1Sch, pin1.at]]) {
+      const t = {...X.targetAt(doc, defs, item, at), ...extra};
+      assert.deepEqual(X.resolve(p, defs, doc.id, t, worker), X.resolve(p, defs, doc.id, t), t.kind + " " + (t.net || t.ref));
+    }
+    for (const [from, ids, to] of [[child, [vinWire.id, vinLabel.id, pwr.id, r1Sch.id], board], [board, [vinCh2Track.id, r1Board[2].id], child]])
+      assert.deepEqual(X.mirror(p, defs, from.id, ids, to.id, worker), X.mirror(p, defs, from.id, ids, to.id));
+    assert.deepEqual(X.netCandidates(p, defs, child, "VIN", ch3Inst.id, worker), X.netCandidates(p, defs, child, "VIN", ch3Inst.id));
+    const lit = scope => [...scope].map(([docId, occs]) => [docId, [...occs].map(([inst, {ids}]) => [inst, [...ids].sort()])]);
+    assert.deepEqual(lit(X.compiledHighlightScope(p, defs, "VIN_CH2", worker)), lit(X.compiledHighlightScope(p, defs, "VIN_CH2")));
+  }
   // Bus items are excluded from compiled scalar netObjects, while i.net fallback still works when text is absent.
   const busPort = {...S.make("port", [30, 0], {text:"D[0..7]", io:"bidirectional"}), id:"mc-bus-port"};
   const fallbackLabel = {id:"mc-fallback-label", kind:"netlabel", text:"", net:"FALLBACK_NET", x:40, y:0};

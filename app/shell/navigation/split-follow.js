@@ -19,7 +19,8 @@
 // Headless API (pure):
 //   WaffleSplitFollow.counterpartFor(project, defs, docId, ids)       -> docId | null
 //   WaffleSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
-//        opts: {toId, point, highlight}; point picks the pin under a click
+//        opts: {toId, point, highlight, instanceId, hierarchy}; point picks the pin under a click; hierarchy: the
+//        compiled project nets and pins come from (WaffleCrossProbe.resolve), omitted it compiles
 //   WaffleSplitFollow.inView(box, cam, w, h, kind)                    -> true when no camera move is needed
 //   WaffleSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
 //   WaffleSplitFollow.glide(pane, box, {kind, level, force})          -> "moved" | "jumped" | "in-view" | null
@@ -130,7 +131,7 @@ globalThis.WaffleSplitFollow = (() => {
   // ---------------------------------------------------------------- follow target (pure)
   // What the other document shows for a selection in `fromId`: matching parts (link, then designator),
   // a clicked pin's pad, or the copper / wires of the selected nets; else the highlighted net.
-  function followTarget(project, defs, fromId, ids, {toId = null, point = null, highlight = "", instanceId = null} = {}) {
+  function followTarget(project, defs, fromId, ids, {toId = null, point = null, highlight = "", instanceId = null, hierarchy = undefined} = {}) {
     const XP = X(), C = N();
     const from = project?.documents?.find(d => d.id === fromId);
     if (!from || !XP || !C) return null;
@@ -144,7 +145,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (items.length === 1 && items[0].kind === "part" && point) {
       const t = XP.targetAt(from, defs, items[0], point);
       if (t?.kind === "pin") {
-        const res = XP.resolve(project, defs, fromId, instanceId ? {...t, instanceId} : t);
+        const res = XP.resolve(project, defs, fromId, instanceId ? {...t, instanceId} : t, hierarchy);
         if (res) {
           const inPref = pref && docOf(pref, res.ids);
           const r = inPref ? {...res, docId: pref.id} : res;
@@ -154,7 +155,7 @@ globalThis.WaffleSplitFollow = (() => {
     }
     if (items.length) {
       for (const d of docs) {
-        const got = XP.mirror(project, defs, fromId, ids, d.id);
+        const got = XP.mirror(project, defs, fromId, ids, d.id, hierarchy);
         if (!got.length) continue;
         const want = new Set(got);
         let box = null, n = 0;
@@ -167,9 +168,9 @@ globalThis.WaffleSplitFollow = (() => {
       }
     }
     if (highlight) {
-      const candidates = XP.netCandidates ? XP.netCandidates(project, defs, from, highlight, instanceId) : [highlight];
+      const candidates = XP.netCandidates ? XP.netCandidates(project, defs, from, highlight, instanceId, hierarchy) : [highlight];
       for (const d of docs) {
-        const batch = XP.netObjectsBatch?.(d, defs, candidates, {project, compiled: true});
+        const batch = XP.netObjectsBatch?.(d, defs, candidates, {project, compiled: true, hierarchy});
         for (const net of candidates) {
           const found = batch ? batch.get(net) : XP.netObjects(d, defs, net);
           if (found?.box) return {docId: d.id, ids: found.ids, box: found.box, label: "net " + net, kind: "net", net};
@@ -306,14 +307,19 @@ globalThis.WaffleSplitFollow = (() => {
     const hl = ids.length ? "" : host.highlight?.() || "";
     if (!ids.length && !hl) {lastKey = ""; return;}
     const activeInst = P.a.kind === "schematic" ? N()?.paletteInstance?.(host, P.a.id) ?? null : null;
-    const t = followTarget(host.project(), host.defs(), P.a.id, ids, {toId: P.b.id, point, highlight: hl, instanceId: activeInst});
-    if (!t) {lastKey = ""; return;}
-    const key = t.docId + "|" + t.ids.join(",") + "|" + (point ? t.label : "");
-    if (key === lastKey && !fresh) return;
-    lastKey = key;
-    go(t, keyboard);
+    // A pin, wire, track or net follows from the compiled project (WaffleCrossProbe.withHierarchy); parts need none.
+    const want = new Set(ids), nets = !!point || !!hl || P.a.items.some(i => want.has(i.id) && i.kind !== "part");
+    X().withHierarchy("follow", P.a.id, hierarchy => {
+      if (!enabled()) return;
+      const t = followTarget(host.project(), host.defs(), P.a.id, ids, {toId: P.b.id, point, highlight: hl, instanceId: activeInst, hierarchy});
+      if (!t) {lastKey = ""; return;}
+      const key = t.docId + "|" + t.ids.join(",") + "|" + (point ? t.label : "");
+      if (key === lastKey && !fresh) return;
+      lastKey = key;
+      go(t, keyboard, hierarchy);
+    }, nets, host);
   }
-  function go(t, keyboard) {
+  function go(t, keyboard, hierarchy) {
     if (!host.showInOther(t.docId)) return false;
     const other = panes().find(p => !p.active);
     if (!other) return false;
@@ -321,7 +327,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (kind === "schematic") {
       let nextInst = t.instanceId || null;
       if (!nextInst && t.net) {
-        const occs = X()?.compiledHighlightScope?.(host.project(), host.defs(), t.net)?.get(t.docId);
+        const occs = X().compiledHighlightScope(host.project(), host.defs(), t.net, hierarchy)?.get(t.docId);
         const curInst = N()?.paletteInstance?.(host, t.docId) || null;
         if (occs?.size && (!curInst || !occs.has(curInst))) nextInst = occs.keys().next().value;
       }
