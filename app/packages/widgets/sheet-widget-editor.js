@@ -16,7 +16,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
   }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
   function open(itemId,h=G.WaffleNavHost) {
-    const project=h.project(),doc=h.doc(),found=find(h,doc.id,itemId);
+    let project=h.project(),doc=h.doc();const found=find(h,doc.id,itemId);
     if (!W.isWidget(found)) return false;
     session?.close();
     if(found.widget.type==="table" && found.widget.state.tableVersion===1){
@@ -146,17 +146,20 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       body.append(button("Add source",()=>write("Add power source",n=>n.sources.push({id:id(),rail:"VDD",use:"load",input:{kind:"literal",text:"0 mA"}}),true)));
     }
     function render() {
-      const item=get();if(!item){dlg.close();return;}clearMentions();const {type,state:s}=item.widget;body.replaceChildren();
+      const item=get();if(!item){dlg.close();return;}
+      if(item.widget.type==="table" && item.widget.state.tableVersion===1){open(itemId,h);return;}
+      clearMentions();const {type,state:s}=item.widget;body.replaceChildren();
       const put=(k,v,r=false)=>write("Edit "+(W.types[type] || "widget"),n=>{n[k]=v;},r);
       if(type==="todo")todo(item,s);
       else if(type==="table"){
         if(tablesEnabled())body.append(button("Upgrade to full table",async()=>{
           try{
-            const editor=await G.WaffleLazy.need("WaffleTableEditor"),live=get();
+            const live=get();
             if(!tablesEnabled() || !live || h.doc().id!==doc.id || h.folderProject?.()?.canEdit?.(doc.id)===false)return;
             await G.WaffleLazy.need("WaffleButterEditor");
+            // The full table opens in the table editor when it is shown here (render): at once, or in a secondary
+            // window with the refresh that brings the owner's upgrade.
             await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
-            close();editor.open(h,doc.id,itemId);
           }catch(error){status.textContent=error.message;}
         }));table(s);
       }
@@ -200,7 +203,9 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     function close(){if(dlg.open)dlg.close();else cleanup();}
     const offChange=h.on?.("change",schedule);
     const off=h.on?.("document",()=>{if(h.project()!==project || h.doc().id!==doc.id)close();});
-    function cleanup(){detached=true;cancelAnimationFrame(frame);clearMentions();offChange?.();off?.();dlg.remove();if(session?.dialog===dlg)session=null;}
+    // The same project shown again (a secondary window's refresh after each edit) keeps the dialog on it; another closes it.
+    const offProject=h.on?.("replace",detail=>{if(detail?.sameProject && h.doc()?.id===doc.id){project=h.project();doc=h.doc();}else close();});
+    function cleanup(){detached=true;cancelAnimationFrame(frame);clearMentions();offChange?.();off?.();offProject?.();dlg.remove();if(session?.dialog===dlg)session=null;}
     globalThis.WaffleShell?.adoptDialog?.(dlg, {title:head.firstElementChild, body:[body,status], actions, defaultAction:false});
     dlg.addEventListener("close",cleanup,{once:true});session={dialog:dlg,close};dlg.showModal();render();
     Promise.all(["WaffleCalc","WaffleNoteFields","WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].filter(n=>G.WaffleLazy.modules().includes(n) && !G[n] &&
