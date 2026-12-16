@@ -674,10 +674,28 @@
     }
     return folderGitGrant;
   }
+  // A Git request pins a shared snapshot of the folder while git runs beside other folder requests, and the
+  // host refuses a folder write meanwhile ("A project reader or writer is busy"); a write in progress refuses
+  // a Git request's snapshot in turn. So a write waits for this page's Git requests in flight, and a Git
+  // request waits until every write of this page has been answered. With nothing in flight either is sent at once.
+  const gitRequests = new Set(), addGitRequest = gitRequests.add.bind(gitRequests), dropGitRequest = gitRequests.delete.bind(gitRequests);
+  const folderWrites = new Set(), addFolderWrite = folderWrites.add.bind(folderWrites), dropFolderWrite = folderWrites.delete.bind(folderWrites);
+  const settled = requests => Promise.allSettled([...requests]);
+  function afterGitRequests(write) {
+    const writing = gitRequests.size ? (async () => { while (gitRequests.size) await settled(gitRequests); return write(); })() : write();
+    addFolderWrite(writing);
+    const drop = () => { dropFolderWrite(writing); };
+    writing.then(drop, drop);
+    return writing;
+  }
   async function readGit(action, payload={}) {
+    while(folderWrites.size)await settled(folderWrites);
     const token=activeFolderGrant(), generation=projectGeneration;
     if(!token)throw Error("Save or open a Waffle project to compare its Git revision.");
-    const result=await request(action,{...payload,token});
+    const reading=request(action,{...payload,token});
+    addGitRequest(reading);
+    let result;
+    try { result=await reading; } finally { dropGitRequest(reading); }
     if(generation!==projectGeneration || token!==activeFolderGrant())throw Error("The active project changed. Open revision review again.");
     return result;
   }
@@ -722,9 +740,9 @@
     folderRead(payload){return request("folderRead", payload);},
     ...(random ? {folderReadVerified:readVerifiedFolder,isVerifiedFolderRead:isVerified} : {}),
     folderRelease(payload){return request("folderRelease", payload);},
-    folderCommit(payload){return request("folderCommit", payload);},
+    folderCommit(payload){return afterGitRequests(() => request("folderCommit", payload));},
     folderStatus(payload){return request("folderStatus", payload);},
-    folderLocalState(payload){return request("folderLocalState", payload);},
+    folderLocalState(payload){return payload?.localState ? afterGitRequests(() => request("folderLocalState", payload)) : request("folderLocalState", payload);},
     async folderClose(payload){
       if (pendingAdopt?.grant === payload.grant) pendingAdopt = null;
       if(folderGitGrant===payload.grant){watchDropTarget(null);folderGitGrant=null;projectGeneration++;gitBindingChanged();}
@@ -738,7 +756,7 @@
     folderDropAsset(payload){return request("folderDropAsset",payload);},
     folderConflict(payload){return request("folderConflict",payload);},
     folderConflictRead(payload){return request("folderConflictRead",payload);},
-    folderResolve(payload){return request("folderResolve",payload);},
+    folderResolve(payload){return afterGitRequests(() => request("folderResolve",payload));},
     async open(extensions, {into = false} = {}){
       return (await request("open", {...(extensions ? {extensions} : {}), ...(into ? {into:true} : {})})).map(makeFile);
     },
