@@ -132,22 +132,6 @@
     "sch_edit.eagle.sch.model.pins",
     "sch_edit.eagle.sch.model.nets"
    ]
-  },
-  {
-   "project": "census-eagle-edit",
-   "bug": "Not a writer defect: EAGLE joins a pwr pin to the net named after it, so the export writes a power pin that is not on that net as a passive pin (app/packages/import-export-eagle-easyeda/export-eagle.js passiveFor, reported as approximated). tests/fixtures/census/eagle/census.sch wires U1's pwr pin VDD (pad 1) to net VCC; it stays on VCC and is written direction=\"pas\". The oracle reads U1.1 as power in the source and the model and passive in the saved file: one wrong pin electrical at every stage",
-   "checks": [
-    "clean.eagle.sch.untouched.pins",
-    "clean.eagle.sch.model.pins",
-    "slide.eagle.sch.untouched.pins",
-    "slide.eagle.sch.model.pins",
-    "drag.eagle.sch.untouched.pins",
-    "drag.eagle.sch.model.pins",
-    "rework.eagle.sch.untouched.pins",
-    "rework.eagle.sch.model.pins",
-    "sch_edit.eagle.sch.untouched.pins",
-    "sch_edit.eagle.sch.model.pins"
-   ]
   }
  ],
  "limits": {
@@ -360,7 +344,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -373,7 +357,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -410,7 +394,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -423,7 +407,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -460,7 +444,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -473,7 +457,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -506,7 +490,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -519,7 +503,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -552,7 +536,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -565,7 +549,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 1,
+    "wrongElectrical": 0,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0

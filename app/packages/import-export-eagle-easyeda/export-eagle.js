@@ -760,10 +760,10 @@ globalThis.WaffleEagleExport = (() => {
       const approx = !!item.style && item.style !== inferred || inferred === "earth";
       say(sink,doc,item,approx ? "approximated" : "kept",approx ? "The named supply is represented using a standard EAGLE symbol." : undefined);
     }
-    // EAGLE joins a pwr pin to the net named after the pin, whether or not the pin is shown; Waffle
-    // leaves a power pin on whatever net it is wired to. Keep direction="pwr" only where the two agree,
-    // comparing the net name with the pin name as they are written, less the pin's @... suffix, which EAGLE
-    // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
+    // EAGLE joins a pwr pin that no net references to the net named after the pin, whether or not the pin
+    // is shown; a pin reference keeps it on its own net (import-eagle.js powerJoins; EAGLE's own boards
+    // put such a pin's pad on the wired net). Waffle leaves an unwired power pin on no net, so a power pin
+    // without a pin reference is written passive.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     // EAGLE has no compile mask: every gate of a part with masked gates is written from one device
     // without their pins (WaffleSchObjects.maskedExport: one plan for the export).
@@ -789,14 +789,12 @@ globalThis.WaffleEagleExport = (() => {
       const group = slotOf.get(item)?.items || [];
       const {units,shared} = layout(def,pkg,!!item.alt), out = new Set();
       const written = [...units.flatMap(view=>view.groups.map(g=>[g,false])),...shared.map(g=>[g,true])];
-      for (const [{members,name},common] of written) for (const pin of members) {
+      for (const [{members},common] of written) for (const pin of members) {
         if (pin.electrical !== 7) continue;
         const placed = group.filter(g=>!pin.part || pin.part === g.unit);
-        if (!placed.length) { out.add(pin); continue; }
-        // A pin reference is written only on a net the graph keeps, under that net's name.
-        const nets = placed.map(g=>graphs.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
-        const on = net => net != null && net.toUpperCase() === name.replace(/@.*$/,"").toUpperCase();
-        if (!(common ? nets.some(on) && nets.every(net=>net == null || on(net)) : nets.every(on))) out.add(pin);
+        // A pin reference is written only on a net the graph keeps; a shared pin needs one on any gate.
+        const wired = placed.map(g=>graphs.get(g.doc).byPin.get(g.item.id+"/"+pin.number) != null);
+        if (!placed.length || (common ? !wired.some(Boolean) : !wired.every(Boolean))) out.add(pin);
       }
       return out;
     };

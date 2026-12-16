@@ -434,8 +434,9 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   }
 }
 {
-  // EAGLE joins every pwr pin, shown or hidden, to the net named after the pin as it is written in
-  // the file; Waffle keeps a power pin on whatever net it is wired to.
+  // EAGLE joins a pwr pin that no net references, shown or hidden, to the net named after the pin as it
+  // is written in the file; a pin reference keeps a pwr pin on its own net (EAGLE's own boards put such a
+  // pin's pad on the wired net). Waffle keeps a power pin on whatever net it is wired to.
   const POWER = /Power pins not on the net named after the pin/;
   const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
   const build = (def,wired) => {
@@ -468,20 +469,23 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   // U2: every pin on the net named after the pin as it is written, less an @n suffix: both GND pins on GND.
   const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND_2"],
     ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD/IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
-  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pwr",VOUT:"pas",VIN:"pas","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pas"},
-    "hidden or visible power pins off the net named after their written name export as passive; unwired hidden VDD connects implicitly to VDD");
+  assert.deepEqual(dirsOf("U1"),{VCC:"pwr",VDD:"pwr",VOUT:"pas",VIN:"pwr","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
+    "power pins wired to any net stay pwr (the pin reference keeps them there); only the unwired visible VOUT exports as passive; unwired hidden VDD connects implicitly to VDD");
   assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
     "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix; a slash is kept");
   assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && POWER.test(r.reason)),"export report records the demoted power pins on the part");
   assert.ok(!out.rows.some(r=>r.source.object==="u2" && POWER.test(r.reason)),"a part with every power pin on its own net needs no row");
-  for (const n of [3,4]) assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/"+n && r.status==="approximated" && POWER.test(r.reason)),
-    "export report records the demoted visible power pin "+n);
+  assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/3" && r.status==="approximated" && POWER.test(r.reason)),
+    "export report records the demoted visible power pin 3");
+  assert.ok(!out.rows.some(r=>r.source.object==="reg/G$1/pin/4" && POWER.test(r.reason || "")),"VIN, wired to +12V, is not demoted");
   const rt = importPair([file("PowerPins.sch",text)]).model, rtSch = rt.documents[0], rtDefs = new Map(rt.library.map(d=>[d.id,d]));
-  const rtU1 = rtSch.items.find(i=>i.kind==="part" && i.ref==="U1");
-  assert.equal(A.connectivity(rtSch,rtDefs).byPin.get(rtU1.id+"/1"),"+5V","U1 pin 1 stays on +5V without shorting to VCC");
-  // A part with no pads writes its pins under their numbers, so a VCC pin on VCC is written as pin 1, off net 1.
+  const rtU1 = rtSch.items.find(i=>i.kind==="part" && i.ref==="U1"), rtNets = A.connectivity(rtSch,rtDefs).byPin;
+  assert.deepEqual(["1","4","8"].map(n=>rtNets.get(rtU1.id+"/"+n)),["+5V","+12V","GND_2"],"wired power pins stay on their nets without shorting to the pin's name");
+  assert.equal(rtSch.items.filter(i=>i.kind==="part").map(i=>rtDefs.get(i.def)).flatMap(d=>d.symbol.pins).filter(q=>q.electrical === 7).length,15,
+    "every power pin but U1's unwired VOUT reads back as a power pin");
+  // A part with no pads writes its pins under their numbers: wired, a power pin stays pwr on any net.
   const bare = build({...structuredClone(reg),id:"bare",footprint:null},[["u1","1","VCC"],["u2","1","1"]]);
-  assert.equal(bare.dirsOf("U1")["1"],"pas","a pin written under its number is matched against that number");
+  assert.equal(bare.dirsOf("U1")["1"],"pwr","a pin written under its number and wired stays pwr");
   assert.equal(bare.dirsOf("U2")["1"],"pwr","a pin written under its number stays pwr on the net of that number");
 
   // Unplaced gate with power pins: only gate 1 is placed, so gate 2's VCC/GND are disconnected in Waffle
@@ -554,7 +558,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     // Case 2: U? #1 wires shared VCC to VCC; U? #2 wires shared VCC to +5V.
     const diff = runDup("+5V");
     assert.equal(diff.powerDir("U?"),"pwr","first U? is not wrongly demoted when second U? wires VCC to +5V");
-    assert.equal(diff.powerDir("U?_2"),"pas","second U? on +5V demotes VCC to passive");
+    assert.equal(diff.powerDir("U?_2"),"pwr","second U? on +5V keeps VCC pwr: its pin reference keeps it on +5V");
     assert.ok(!diff.out.rows.some(r=>r.source.object==="ua" && POWER.test(r.reason)),"first U? gets no power-pin warning");
     const rtDiff = importPair([file("DupDiff.sch",diff.text)]).model, rtDSch = rtDiff.documents[0], rtDDefs = new Map(rtDiff.library.map(d=>[d.id,d]));
     const rtDC = A.connectivity(rtDSch,rtDDefs);
