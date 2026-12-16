@@ -3189,17 +3189,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let folder = visibleFolder?.grant == active.token ? active.token : nil
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let lease = try folder.flatMap { grant in
-                    try self.folderQueue.sync { () -> AnyObject? in
-                        let store = try self.folderService(grant:grant)
-                        // The passive Open notice is advisory. Explicit status, comparison,
-                        // conflict review and Commit still pin their working-folder snapshot.
-                        if advisoryStatus { try store.confirmSelection(); return nil }
-                        return try store.holdSnapshot()
+                // The snapshot is released before the reply: the page sends a waiting folder write on it.
+                let result: Any
+                do {
+                    let lease = try folder.flatMap { grant in
+                        try self.folderQueue.sync { () -> AnyObject? in
+                            let store = try self.folderService(grant:grant)
+                            // The passive Open notice is advisory. Explicit status, comparison,
+                            // conflict review and Commit still pin their working-folder snapshot.
+                            if advisoryStatus { try store.confirmSelection(); return nil }
+                            return try store.holdSnapshot()
+                        }
                     }
+                    defer { withExtendedLifetime(lease) {} }
+                    result = try Self.gitResult(command, listing: listing, query: query)
                 }
-                defer { withExtendedLifetime(lease) {} }
-                let result = try Self.gitResult(command, listing: listing, query: query)
                 DispatchQueue.main.async {
                     if self.historyProject?.token == active.token || self.gitSource?.token == active.token { self.reply(id, result) }
                     else { self.reply(id, error: "The active project changed. Open revision review again.") }
