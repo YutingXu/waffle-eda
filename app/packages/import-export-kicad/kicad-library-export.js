@@ -557,7 +557,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       report?.("Pads with inconsistent, non-finite or out-of-range dimensions omitted.");
       return null;
     }
-    const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (!o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
+    const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (o.plated !== true && !o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
     const layer = o.layer || (d > 0 ? "Multi" : "Top");
     const l = KR.waffleLayerToKiCad(layer, {technical: false, wildcards: false});
     const type = npth ? "np_thru_hole" : d > 0 ? "thru_hole" : o.kicadPadType === "connect" ? "connect" : "smd";
@@ -588,7 +588,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       ? globalThis.WaffleResolvedLand.shape(rawShape, w, Math.abs(w - h) < 1e-6 ? w : h, true)
       : (rawShape === "round" || rawShape === "circle" ? (Math.abs(w - h) < 1e-6 ? "circle" : "obround") : rawShape === "oval" ? "obround" : rawShape);
     const outline = land === "custom" && Array.isArray(o.poly) && o.poly.length > 2 && o.poly.every(okPt) ? o.poly : null;
-    const native = outline && !turn ? parametricPad(outline) : null;
+    const native = outline && !turn && !o.sourceAnchor ? parametricPad(outline) : null;
 
     let shape, extra = "", size = [w, h];
     if (land === "rect") shape = "rect";

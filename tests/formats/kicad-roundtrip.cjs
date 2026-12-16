@@ -104,9 +104,19 @@ const summary = doc => ({
     const p=A.project("Class widths"), b=A.sheet("pcb","W");p.documents=[b];b.outline=[[0,0],[10,0],[10,10],[0,10]];
     b.items=["VBUS","VSYS"].map((net,i)=>({id:"t"+i,kind:"track",layer:"Top",net,width:.5,points:[[1,1+2*i],[4,1+2*i]]}));
     const own=(type,net,i,f)=>({id:type+i,name:net+" "+type,type,enabled:true,priority:i+1,scope:{kind:"net",value:net},...f});
-    R.store(b,p,R.normalize({list:["VBUS","VSYS"].flatMap((net,i)=>[own("width",net,i,{min:.2,preferred:.5,max:1}),own("clearance",net,i+2,{gap:.3,scope2:{kind:"all"}})]),netClasses:{Power:["VBUS","VSYS"]}}));
+    const list=["VBUS","VSYS"].flatMap((net,i)=>[own("width",net,i,{min:.2,preferred:.5,max:1}),own("clearance",net,i+2,{gap:.3,scope2:{kind:"all"}})]);
+    R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS"]}}));
     const {net_settings:net}=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content), power=net.classes.find(c=>c.name==="Power");
     assert.deepEqual([power.track_width,power.clearance],[.5,.3],"a class takes the width and clearance its nets' rules share");
+    // A schematic net class directive can name a net the board does not have: it has no rule of its own.
+    R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS","VAUX"]}}));
+    const wider=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
+    assert.deepEqual([wider.track_width,wider.clearance,wider.nets],[.5,.3,["VAUX","VBUS","VSYS"]],"a class member not on the board does not reset the class's sizes");
+    // A KiCad import puts the board clearance above a smaller class clearance (rules.js migrate): the
+    // class still writes its nets' own clearance, not the pair clearance the board rule raises.
+    R.store(b,p,R.normalize({list:[own("clearance","Board",9,{priority:1,scope:{kind:"all"},scope2:{kind:"all"},gap:.4}),...list.map(r=>({...r,priority:r.priority+1}))],netClasses:{Power:["VBUS","VSYS"]}}));
+    const thin=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
+    assert.equal(thin.clearance,.3,"a class clearance below the board's is the class's own");
   }
   const imported=reimport(out);
   // Use the real selected-file link path with the custom rules companion included.
@@ -649,6 +659,26 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.match(saved.content, /\(footprint "Lib:Part_A"/, "the library identity is written");
   assert.match(saved.content, /\(keepout \(tracks not_allowed\) \(vias allowed\) \(pads allowed\) \(copperpour not_allowed\) \(footprints allowed\)\)/, "restrictions are written");
   console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
+}
+// A KiCad custom pad whose copper is a plain rectangle stays a custom pad around its own anchor, and an
+// unnumbered plated hole with no ring stays plated (the writers take an unnumbered netless hole for a
+// mechanical one only when the model does not say it is plated).
+{
+  const source = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+   (footprint "Lib:Pads" (layer "F.Cu") (uuid f201) (at 10 10)
+     (property "Reference" "Q1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (pad "" thru_hole circle (at -1.5 1) (size .9 .9) (drill .9) (layers "*.Cu" "*.Mask"))
+     (pad "1" smd custom (at 0 -.3) (size 1.5 .95) (layers "F.Cu" "F.Mask") (options (clearance outline) (anchor rect))
+       (primitives (gr_poly (pts (xy -1.1 -.475) (xy 1.1 -.475) (xy 1.1 .475) (xy -1.1 .475)) (width 0) (fill yes))))))`;
+  const pads = text => kids(kids(parse(text), "footprint")[0], "pad").map(p => p.slice(1, 4).join(" ")).sort();
+  const first = reimport({name: "pads.kicad_pcb", content: source}), saved = K.exportBoard(first.project, first.board), back = reimport(saved);
+  assert.deepEqual(pads(saved.content), [" thru_hole circle", "1 smd custom"], "a plated hole and a custom pad are written as read");
+  assert.deepEqual(pads(K.exportBoard(back.project, back.board).content), pads(saved.content), "and read back, written the same");
+  if (!globalThis.WaffleKiCadLibraryExport) require(require("../support/app-source-paths.cjs").appFile("kicad-library-export.js"));
+  const def = defsOf(first.project).get(first.board.items.find(i => i.ref === "Q1").def);
+  const mod = WaffleKiCadLibraryExport.exportFootprint(def).content;
+  assert.deepEqual(kids(parse(mod), "pad").map(p => p.slice(1, 4).join(" ")).sort(), pads(saved.content), "a library footprint writes them the same");
+  console.log("PASS KiCad custom pads and unnumbered plated holes keep their pad type");
 }
 
 // ------------------------------------------------------------------ 3c2. a board KiCad 8 and later open, saved the same each time
