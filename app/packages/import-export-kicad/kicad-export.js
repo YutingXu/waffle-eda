@@ -587,7 +587,7 @@ globalThis.WaffleKiCad = (() => {
     function pad(o,parent,p,key,source){
       const w=o.w,h=o.h,d=o.drill||0,net=padNet(parent,o);
       if(!(w>0&&h>0)||d<0||d>Math.min(w,h)+.000001){addNote("Pads with inconsistent copper or drill dimensions omitted.");return [];}
-      const npth=d>0&&(o.plated===false||o.layer==="Mechanical"||(!net&&!o.number&&Math.abs(w-d)<1e-6&&Math.abs(h-d)<1e-6));
+      const npth=d>0&&(o.plated===false||o.layer==="Mechanical"||(o.plated!==true&&!net&&!o.number&&Math.abs(w-d)<1e-6&&Math.abs(h-d)<1e-6));
       if(npth&&net){addNote("Mechanical holes with a net omitted. Resolve their plating in the source design.");return [];}
       const layer=o.layer||(d>0?"Multi":parent.layer||"Top"),l=standardLayer(layer);
       const type=npth?"np_thru_hole":d>0?"thru_hole":"smd";

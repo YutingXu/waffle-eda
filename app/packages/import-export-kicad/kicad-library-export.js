@@ -557,7 +557,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       report?.("Pads with inconsistent, non-finite or out-of-range dimensions omitted.");
       return null;
     }
-    const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (!o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
+    const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (o.plated !== true && !o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
     const layer = o.layer || (d > 0 ? "Multi" : "Top");
     const l = KR.waffleLayerToKiCad(layer, {technical: false, wildcards: false});
     const type = npth ? "np_thru_hole" : d > 0 ? "thru_hole" : o.kicadPadType === "connect" ? "connect" : "smd";

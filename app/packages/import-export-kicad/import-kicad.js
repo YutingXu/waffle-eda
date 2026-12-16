@@ -818,7 +818,8 @@ globalThis.WaffleKiCadImport = (() => {
       pad.layer = "Multi";
       if (!(pad.drill > 0)) pad.drill = r4(Math.min(w, h) / 2);
       if (type === "np_thru_hole") { pad.plated = false; pad.number = ""; }
-      else if (pad.slotLength) pad.plated = true;
+      // A slot, and an unnumbered hole the writers would otherwise take for a mechanical one, say they are plated.
+      else if (pad.slotLength || !pad.number) pad.plated = true;
     } else if (copper) {
       const cu = layers.find(l => /\.Cu$/.test(l) && !l.startsWith("*"));
       pad.layer = cu === "B.Cu" ? "Bottom" : /^In(\d+)\.Cu$/.test(cu || "") ? "Inner " + /\d+/.exec(cu)[0] : "Top";
