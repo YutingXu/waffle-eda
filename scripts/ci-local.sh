@@ -206,6 +206,7 @@ for step in $steps; do
              run "UI library lint" python3 -B tests/maintenance/ui-library-lint.py
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
              run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+             run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
              run "module closure and silent fallbacks (tests/support/ratchet.cjs)" app_script_checks
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check

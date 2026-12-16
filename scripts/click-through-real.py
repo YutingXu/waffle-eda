@@ -87,7 +87,7 @@ def main():
     signal.signal(signal.SIGTERM, stopped)
     url = Path(page).resolve().as_uri()
     port_file = Path(profile, "DevToolsActivePort")
-    proc = subprocess.Popen([chrome, "--headless=new", gpu, "--no-first-run",
+    proc = subprocess.Popen([chrome, "--headless=new", gpu, "--no-first-run", "--use-mock-keychain",
                              "--allow-file-access-from-files", "--enable-logging=stderr",
                              "--remote-debugging-port=0", f"--user-data-dir={profile}",
                              "--window-size=1440,900", "about:blank"], start_new_session=True)

@@ -44,7 +44,7 @@ open(tmp + "/ui.html", "w").write(h)
 def run_once():
     s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
     prof = tmp + "/prof"; subprocess.run(["rm", "-rf", prof])
-    proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--allow-file-access-from-files", "--disable-gpu",
+    proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files", "--disable-gpu",
         *(os.environ.get("CHROME_FLAGS", "--disable-frame-rate-limit --disable-gpu-vsync").split()), "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
         "--user-data-dir=" + prof, "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=1",
         "file://" + tmp + "/ui.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

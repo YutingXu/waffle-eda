@@ -84,7 +84,7 @@ def run_chrome(chrome, app, idle):
     try:
         path = os.path.join(tmp, "page.html")
         open(path, "w", encoding="utf-8").write(page)
-        cmd = [chrome, "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--no-first-run", "--no-default-browser-check",
+        cmd = [chrome, "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--no-first-run", "--use-mock-keychain", "--no-default-browser-check",
                "--allow-file-access-from-files", "--user-data-dir=" + os.path.join(tmp, "profile"), "--window-size=1440,900",
                "--enable-precise-memory-info", "--js-flags=--expose-gc"]
         if idle: cmd.append("--virtual-time-budget=6000")
