@@ -3,7 +3,8 @@
 // made in it goes to the owner and comes back as a refresh, a same-project replace
 // (replaceProject(..., {workspaceMirror: true}), as project-window-client.js does), and so does every edit made
 // in another window. A refresh keeps a tool whose state is positions, ids and options (editor.js followTools),
-// the channel cards (channels.js) and the panels that show the project (the table editor, the Testpoint Manager,
+// the channel cards (channels.js) and the panels that show the project (the table editor, the sheet widget editor,
+// whose Upgrade to full table opens the table editor when the owner's upgrade arrives, the Testpoint Manager,
 // the command palette, the netlist view, and the sheet instance and entry the connection preview keeps); another
 // project ends them: a workspace tab switch to a second open project whose sheet has the same id (the reset is
 // handed {switched: true}) and a replace by another project (no detail).
@@ -12,7 +13,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
-// This window becomes a mirror: an edit goes to window.__main (the owner's copy) and returns one task later.
+// This window becomes a mirror: an edit goes to window.__main (the owner's copy) and returns one task later, or
+// window.__latency ms later (the owner's round trip, which ends after the edit's caller has moved on).
 const becomeMirror = page => page.evaluate(() => {
   const H = WaffleNavHost, copy = p => JSON.parse(JSON.stringify(p));
   window.__main = copy(H.project());
@@ -23,7 +25,7 @@ const becomeMirror = page => page.evaluate(() => {
   };
   globalThis.WaffleProjectWindowClient = {
     isMirror: () => true, copyProject: copy,
-    submit(before, after) { window.__main = copy(after); setTimeout(window.__refresh, 0); return Promise.resolve(true); },
+    submit(before, after) { window.__main = copy(after); setTimeout(window.__refresh, window.__latency || 0); return Promise.resolve(true); },
     forward: () => Promise.resolve(true), visibleTabs: t => t, probeHere: () => false, routeProbe: () => false,
   };
 });
@@ -238,6 +240,44 @@ async function tableEditor(page) {
   await anotherProjectCloses(page, open, isOpen, "the table editor");
 }
 
+// The widget editor of a simple table: its upgrade goes to the owner, and the full table arrives with the refresh.
+async function tableUpgrade(page) {
+  const widgetOpen = page => page.evaluate(() => !!document.querySelector("dialog.sw-editor[open]"));
+  const isOpen = page => page.evaluate(() => !!document.querySelector("dialog.table-editor[open]"));
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleSheetWidgets", "WaffleSheetWidgetEditor"]);
+    await WafflePrefs.set("butter.tables", true);
+    const table = WaffleSheetWidgets.make("table", [12, 20]);
+    window.__main.documents.find(d => d.id === WaffleNavHost.currentId()).items.push(table);
+    await window.__refresh();
+    window.__table = table.id;
+  });
+  const open = async page => {
+    await page.evaluate(() => WaffleSheetWidgetEditor.open(window.__table));
+    await page.locator("dialog.sw-editor[open]").waitFor();
+  };
+  await open(page);
+  await otherWindowEdit(page);
+  await page.waitForTimeout(100);
+  assert.equal(await widgetOpen(page), true, "another window's edit keeps the widget editor");
+  const n = await page.evaluate(() => { window.__latency = 300; return window.__refreshes; });
+  await page.locator("dialog.sw-editor[open]").getByRole("button", {name: "Upgrade to full table"}).click();
+  await refreshed(page, n + 1);
+  await page.locator("dialog.table-editor[open]").waitFor();
+  assert.deepEqual([await isOpen(page), await widgetOpen(page)], [true, false], "the upgrade opens the table editor on the refreshed table");
+  assert.equal(await page.evaluate(() => { window.__latency = 0; return WaffleNavHost.doc().items.find(i => i.id === window.__table).widget.state.tableVersion; }), 1, "the table is upgraded");
+  await page.evaluate(() => document.querySelector("dialog.table-editor[open]").close());
+  // Another project closes the widget editor, once its leave prompt is accepted (leave-project.js).
+  page.on("dialog", dialog => dialog.accept());
+  await page.evaluate(async () => {
+    const sheet = window.__main.documents.find(d => d.id === WaffleNavHost.currentId());
+    sheet.items.push({...WaffleSheetWidgets.make("table", [40, 20]), id: "simple-table"});
+    await window.__refresh();
+    window.__table = "simple-table";
+  });
+  await anotherProjectCloses(page, open, widgetOpen, "the widget editor");
+}
+
 async function testpointManager(page) {
   const open = async page => { await page.evaluate(() => WaffleNavHost.act("testpoint-manager")); await page.locator("dialog.tpm-dialog[open]").waitFor(); };
   const isOpen = page => page.evaluate(() => !!document.querySelector("dialog.tpm-dialog[open]"));
@@ -293,7 +333,7 @@ async function connectionLocation(page) {
 }
 
 module.exports = async function mirrorWindowTools(browser, {app = path.join(__dirname, "../../app")} = {}) {
-  for (const scenario of [placement, wire, stamp, repeater, channelCards, tableEditor, testpointManager, palette, netlistView, connectionLocation]) {
+  for (const scenario of [placement, wire, stamp, repeater, channelCards, tableEditor, tableUpgrade, testpointManager, palette, netlistView, connectionLocation]) {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -320,7 +360,7 @@ module.exports = async function mirrorWindowTools(browser, {app = path.join(__di
     } catch (e) { e.message = scenario.name + ": " + e.message; throw e; }
     finally { await page.close(); }
   }
-  console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater, the group card, the table editor, the Testpoint Manager, the command palette, the netlist view and the active sheet instance follow refreshes; a tab switch to another project and a replace by one end them");
+  console.log("PASS secondary window tools: placement, a wire in progress, a rubber stamp, the channel picker, the repeater, the group card, the table editor, the widget editor and its table upgrade, the Testpoint Manager, the command palette, the netlist view and the active sheet instance follow refreshes; a tab switch to another project and a replace by one end them");
 };
 
 if (require.main === module) {

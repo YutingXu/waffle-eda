@@ -393,6 +393,9 @@ async function main() {
     assert.equal(A.stats().backend, "localStorage"); assert.equal(m.name, "Small");
     clock += 5 * MIN; await A.save();
     assert.equal((await A.list()).length, 1, "the fallback keeps only the latest snapshot");
+    const [latest] = await A.list();
+    assert.deepEqual(await A.refreshRecent(), [{slot: latest.slot, name: "Small", updated: latest.ts, size: latest.size, dirty: latest.dirty, latest: latest.id, kind: latest.kind}],
+      "the fallback lists the project with the record the IndexedDB slots store keeps");
     await A.restore((await A.list())[0].id);
     assert.equal(host.replaced.at(-1).q.name, "Small");
     // Too large for the fallback: a warning, not a silent failure.
