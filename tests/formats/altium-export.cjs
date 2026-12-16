@@ -226,6 +226,53 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   }
 }
 
+// A footprint's strokes come back as they were drawn: a dot (a stroke whose ends meet, a polarity mark), a
+// stroke shorter than the connection key and a stroke of width zero, as Altium boards hold them.
+{
+  const project = A.project("Footprint strokes"), board = project.documents.find(d => d.kind === "pcb");
+  const shapes = [
+    {kind: "graphic", layer: "Silk", width: .2, points: [[1, 1], [1, 1]]},
+    {kind: "graphic", layer: "Mechanical 9", width: .0127, points: [[2, 1], [2.0000762, 1.0000508]]},
+    {kind: "graphic", layer: "Mechanical 1", width: 0, points: [[3, 1], [3.7, 1]]}];
+  project.library.push({id: "strokes", name: "Strokes", footprint: {name: "STROKES", pads: [], shapes}});
+  board.items.push({id: "u1", kind: "part", def: "strokes", ref: "U1", value: "Strokes", x: 10, y: -10, angle: 0, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const placed = back.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  const again = back.library.find(d => d.id === placed.def).footprint.shapes;
+  for (const s of shapes) {
+    const copy = again.find(t => t.layer === s.layer);
+    assert.ok(copy && near(copy.width, s.width, 3e-6) && copy.points.length === 2 &&
+      copy.points.every((p, k) => nearP(p, s.points[k], 3e-6)), s.layer + " stroke comes back with its ends and width");
+  }
+  // A last vertex a few nanometres from the first is a vertex of its own in the file: a region keeps it, and a closed
+  // outline keeps the short edge that closes it.
+  const fill = {kind: "graphic", layer: "Bottom paste", fill: true, width: 0, points: [[4, 1], [5, 1], [5, 2], [4, 2], [4.000005, 1.000005]]};
+  const outline = {kind: "graphic", layer: "Mechanical 2", closed: true, width: .1, points: [[6, 1], [7, 1], [7, 2], [6.000005, 1.000005]]};
+  shapes.push(fill, outline);
+  const out2 = X.exportBoard(project, board), back2 = WaffleIO.read(out2.name, out2.bytes);
+  const placed2 = back2.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  const shapes2 = back2.library.find(d => d.id === placed2.def).footprint.shapes;
+  const region = shapes2.find(t => t.layer === "Bottom paste");
+  assert.ok(region?.points.length === 5 && region.points.every((p, k) => nearP(p, fill.points[k], 3e-6)), "the region keeps its last vertex");
+  const edges = shapes2.filter(t => t.layer === "Mechanical 2");
+  assert.equal(edges.length, 4, "the outline keeps its closing edge");
+}
+
+// An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
+// that has only a board, are left out; a project with nothing drawn has nothing to export.
+{
+  const project = A.project("Empty sheet"), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  project.documents.push(A.sheet("schematic", "Block diagram"));
+  project.documents.push(A.sheet("pcb", "Spare board"));
+  assert.throws(() => X.exportProject(project), /no schematic or board to export/);
+  board.items.push({id: "t1", kind: "track", layer: "Top", net: "", width: .25, points: [[1, 1], [5, 1]]});
+  assert.deepEqual(X.exportProject(project).files.map(f => f.name).filter(n => /\.(SchDoc|PcbDoc)$/.test(n)), [board.name + ".PcbDoc"], "a board-only project writes no empty sheet");
+  sheet.items.push({id: "w1", kind: "wire", points: [[0, 0], [10, 0]]});
+  const out = X.exportProject(project), {project: back, manifest} = reimport(out);
+  assert.ok(manifest.paths.includes("Block diagram.SchDoc") && !manifest.paths.some(p => /Spare board/.test(p)), manifest.paths.join(", "));
+  assert.ok(back.documents.some(d => d.kind === "schematic" && d.name === "Block diagram" && !d.items.length));
+}
+
 // ------------------------------------------------------------------ 1. the example project
 {
   const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
@@ -479,6 +526,51 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const imported=WaffleRules.fromAltium(width,decoded).rule;
   assert.deepEqual(imported.layers,rule.layers);
   assert.match(imported.scope.source,/DATA/);
+}
+
+// A retained source rule counts mid layers as its source board did. Here the source's MID1 is the board's second
+// copper layer under a plane: the board is written in stack order, so the rule's per-layer fields follow their
+// layers to the numbers they are written as, and a field for a layer the board does not have is not moved onto one.
+{
+  const p=A.project("Renumbered mids"),board=p.documents.find(d=>d.kind==="pcb");
+  const dielectric={type:"Dielectric",name:"Core",material:"FR-4",thickness:.4,dielectric:"Core",dk:4.6};
+  board.stackup={version:1,source:"Altium",drillPairs:[],layers:[["Top","Signal"],["Inner 1","Plane"],["Inner 2","Signal"],["Bottom","Signal"]]
+    .flatMap(([key,type],k)=>[...k?[dielectric]:[],{key,type,name:key,material:"Copper",thickness:.035}])};
+  board.sourceRuleLayers={"Inner 1":"Inner 2","Inner 2":null};
+  board.sourceRules=["RULEKIND=Width|NAME=Layered|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
+    "MINLIMIT=5mil|PREFEREDWIDTH=6mil|MAXLIMIT=20mil|TOPLAYER_MINWIDTH=5mil|MIDLAYER1_MINWIDTH=4mil|MIDLAYER2_MINWIDTH=9mil|MIDLAYER3_MINWIDTH=15mil",
+    "RULEKIND=RoutingLayers|NAME=Layers|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
+    "TOP LAYER_V5=TRUE|MID LAYER 1_V5=FALSE|MID LAYER 2_V5=TRUE|BOTTOM LAYER_V5=TRUE"];
+  const before=board.sourceRules.map(line=>WaffleRules.fromAltium(line,board).rule);
+  assert.deepEqual(before.map(r=>r.layers||r.excluded),[{Top:{widthMin:.127},"Inner 2":{widthMin:.1016}},["Inner 1","Inner 2"]]);
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const [width,layers]=["Width","RoutingLayers"].map(kind=>decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind===kind));
+  assert.match(width,/\|MIDLAYER2_MINWIDTH=4mil\|MIDLAYER3_MINWIDTH=15mil/,"MID1 moves to MID2, the dropped MID2 frees no number, MID3 stays");
+  assert.doesNotMatch(width,/MIDLAYER1_|9mil/);
+  assert.match(layers,/\|MID LAYER 2_V5=FALSE\|BOTTOM/);
+  assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleRules.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
+}
+
+// Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
+{
+  const p=A.project("Kept classes"),board=p.documents.find(d=>d.kind==="pcb");
+  board.sourceClasses=["RECORD=Class|NAME=Outer GND|KIND=7|SUPERCLASS=FALSE|M0=GND_L01_P000|M1=GND_L04_P001|UNIQUEID=ABCDEFGH",
+    "RECORD=Class|NAME=Test pads|KIND=3|SUPERCLASS=FALSE|M0=U1-1|UNIQUEID=BCDEFGHI","RECORD=Class|NAME=Signal Layers|KIND=4|SUPERCLASS=TRUE|UNIQUEID=CDEFGHIJ",
+    "RECORD=Class|NAME=Power|KIND=0|SUPERCLASS=FALSE|M0=GND|UNIQUEID=DEFGHIJK"];
+  board.sourceRules=["RULEKIND=PolygonConnect|NAME=Outer connect|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InPolygonClass('Outer GND')|SCOPE2EXPRESSION=All|"+
+    "NETSCOPE=AnyNet|LAYERKIND=SameLayer|CONNECTSTYLE=Direct|AIRGAPWIDTH=10mil|RELIEFCONDUCTORWIDTH=10mil|RELIEFENTRIES=4|POLYGONRELIEFANGLE=90 Degree"];
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const kept=line=>(decoded.sourceClasses||[]).filter(l=>l.includes("|NAME="+line+"|"));
+  assert.match(kept("Outer GND")[0]||"",/\|KIND=7\|SUPERCLASS=FALSE\|M0=GND_L01_P000\|M1=GND_L04_P001\|UNIQUEID=ABCDEFGH/);
+  assert.match(kept("Test pads")[0]||"",/\|KIND=3\|.*\|M0=U1-1\|/);
+  assert.equal(kept("Signal Layers").length,1);
+  assert.ok(kept("Power").length<=1,"a net class is written once");
+  const report=b=>WaffleRules.sourceReport(b.sourceRules,b).map(r=>[r.name,r.status,r.reason]);
+  assert.deepEqual(report(decoded),report(board));
+  // Component classes are written in name order with their members in designator order, wherever they came from.
+  board.componentClasses={Zeta:["U10","U2"],Alpha:["R1"]};
+  const kinds=[...X.exportBoard(p,board).content.matchAll(/\|RECORD=Class\|NAME=([^|]*)\|KIND=1\|[^\r\n]*/g)];
+  assert.deepEqual(kinds.map(m=>[m[1],...[...m[0].matchAll(/\|M\d+=([^|]*)/g)].map(x=>x[1])]),[["Alpha","R1"],["Zeta","U2","U10"]]);
 }
 
 // Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
@@ -748,4 +840,5 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   };
   assert.deepEqual(current(part.ref), [["DF40", true]], "a board footprint named after the designator is not a footprint");
   assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
+  assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
 }

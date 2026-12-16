@@ -120,6 +120,21 @@ function sheetProject(res) {
     S.directives(p).records.map(r => [r.net, r.signal ?? null, r.polarity ?? null, r.diffPair ?? null, r.tags, r.netTags]).sort(), "and the fields on each net");
 }
 
+// The export places a wire's directive on that wire only: another wire crossing its middle, earlier in the file, keeps no class.
+{
+  const text = ascii(r => {
+    r({RECORD:27, LOCATIONCOUNT:2, X1:150, Y1:450, X2:150, Y2:550});
+    r({RECORD:27, LOCATIONCOUNT:2, X1:100, Y1:500, X2:200, Y2:500});
+    const owner = r({RECORD:43, OWNERPARTID:-1, "LOCATION.X":120, "LOCATION.Y":500, NAME:"NETCLASS"});
+    r({RECORD:41, OWNERINDEX:owner, OWNERPARTID:-1, "LOCATION.X":120, "LOCATION.Y":490, ISHIDDEN:"T", NAME:"ClassName", TEXT:"Clock"});
+  });
+  const classes = res => res.documents[0].items.filter(i => i.kind === "wire").map(w => [w.points[0][1] === w.points[1][1] ? "across" : "down", w.netClass ?? null]).sort();
+  const res = WaffleSCH.read("Cross.SchDoc", null, text, {fidelity:sink()});
+  assert.deepEqual(classes(res), [["across", "Clock"], ["down", null]]);
+  const out = WaffleAltiumExport.exportSchematic(sheetProject(res), res.documents[0].id);
+  assert.deepEqual(classes(WaffleSCH.read("Cross.SchDoc", null, out.content, {fidelity:sink()})), classes(res));
+}
+
 // KiCad: a net class directive label puts its Netclass on the wire it touches.
 {
   const sch = `(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")

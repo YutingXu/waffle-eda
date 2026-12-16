@@ -491,6 +491,10 @@ assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
   const map = changed => ({results:[{id:"m", pass:false, gating:true, metric:{changed}}]});
   assert.deepEqual(P.newlyRed(map({copper:1, text:0}), map({copper:1, text:2})), ["m"]);
   assert.deepEqual(P.newlyRed(map({copper:2}), map({copper:1})), []);
+  // Rows pair with their nearest match: three short segments 1 um apart, within tolerance of each other, all pair exactly.
+  const seg = (x, y) => ({cat:"mechanical", v:[x, y, x, y + .0004, .0127], tol:[P.TOL.mm, P.TOL.mm, P.TOL.mm, P.TOL.mm, P.TOL.mm]});
+  const near = [seg(1, 1), seg(1, 1.001), seg(1, 1.002)], paired = P.match(near, [near[1], near[0], near[2]].map(r => ({...r})));
+  assert.deepEqual([paired.missing.length, paired.extra.length, paired.pairs.filter(([a, b]) => a.v.some((x, i) => x !== b.v[i])).length], [0, 0, 0]);
 }
 
 // 7. A project that ships several published Gerber sets compares the shallowest one (ties by path

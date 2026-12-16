@@ -41,13 +41,21 @@ globalThis.WaffleAltiumExport = (() => {
   // set there back onto the same net (sch-import.js directives). Each net class is a set of its own, as
   // Altium places them; a differential pair leg is one set with DifferentialPair=True and its pair classes.
   const DIRECTIVE_KINDS = new Set(["netlabel", "power", "port", "offsheet", "wire", "directive"]);
-  function directivePoint(i) {
+  function directivePoint(i, doc) {
     if (i.kind !== "wire") return Number.isFinite(i.x) && Number.isFinite(i.y) ? [i.x, i.y] : null;
-    // The middle of the wire's first segment: on this wire only, clear of the junctions at its ends.
-    const pts = i.points || [];
-    for (let k = 1; k < pts.length; k++) if (pts[k][0] !== pts[k - 1][0] || pts[k][1] !== pts[k - 1][1])
-      return [(pts[k][0] + pts[k - 1][0]) / 2, (pts[k][1] + pts[k - 1][1]) / 2];
-    return null;
+    // A point inside one of the wire's segments, clear of the junctions at its ends, that no other wire passes
+    // through: the import gives a directive to the first wire under it. The middle of the first segment if it can be.
+    const pts = i.points || [], W = A(), others = (doc?.items || []).filter(o => o !== i && o.kind === "wire" && o.points?.length > 1);
+    const crossed = p => W?.nearSegment && others.some(o => o.points.some((q, k) => k > 0 && W.nearSegment(p, o.points[k - 1], q) < .0001));
+    let first = null;
+    for (const t of [1 / 2, 1 / 4, 3 / 4]) for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k];
+      if (a[0] === b[0] && a[1] === b[1]) continue;
+      const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      first ||= p;
+      if (!crossed(p)) return p;
+    }
+    return first;
   }
   function directiveRecords(doc, push, at, text, report) {
     const list = v => (Array.isArray(v) ? v : String(v ?? "").split(",")).map(x => String(x).trim()).filter(Boolean);
@@ -56,7 +64,7 @@ globalThis.WaffleAltiumExport = (() => {
       const classes = [...new Set(list(i.netClass))], tags = [...new Set(list(i.tags))];
       const pair = i.polarity === 1 || i.polarity === -1 || i.directiveKind === "diffPair" || typeof i.diffPair === "string" && !!i.diffPair.trim();
       if (!classes.length && !pair && !tags.length && !(typeof i.signal === "string" && i.signal.trim())) continue;
-      const p = directivePoint(i);
+      const p = directivePoint(i, doc);
       if (!p) { report("Signal directives on an item without a location were not written."); continue; }
       const set = (name, params) => {
         const owner = push([["RECORD", 43], ["OWNERPARTID", -1], ...at("LOCATION", p), ["COLOR", 1930808], ["NAME", name]]);
@@ -215,7 +223,9 @@ globalThis.WaffleAltiumExport = (() => {
         const wantSchFp = String(i.footprintName || "").trim();
         const schResolved = Atr.placedFootprint(defs, i);
         const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? String(schResolved.name).trim() : wantSchFp;
-        const fpName = String(boardFpName || matchedSchFp || schResolved?.name || def.footprintName || "").trim();
+        // Footprint names match without regard to case (as matchedSchFp): the board's footprint keeps the schematic's spelling.
+        const schFp = String(matchedSchFp || schResolved?.name || def.footprintName || "").trim(), boardName = String(boardFpName || "").trim();
+        const fpName = boardName && boardName.toLowerCase() !== schFp.toLowerCase() ? boardName : schFp;
         const kindCode = AR.COMPONENT_KIND_TO_CODE[def.componentKind] || (sym.netTie ? 3 : 0);
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", partCount],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],
@@ -406,9 +416,10 @@ globalThis.WaffleAltiumExport = (() => {
   }
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
-  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems) {
+  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField) {
     const R = globalThis.WaffleRules, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
-    const records = sources.map(line => sourceRuleFields(line));
+    const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, v]] : []; }));
+    const records = sources.map(line => renamed(sourceRuleFields(line)));
     const legacyRows = new Set(records.filter((fields,i)=>fields.has("SCOPE1COUNT") || /(?:^|\|)RECORD=Rule(?:\||$)/i.test(sources[i])));
     const writeSource = fields => write(fields,!fields.has("SCOPE1EXPRESSION") && legacyRows.has(fields));
     if (records.length && (!set || !R?.replaceWithSource || !globalThis.WaffleAltiumRules ||
@@ -610,6 +621,8 @@ globalThis.WaffleAltiumExport = (() => {
     const ext = Atr.docBounds?.(doc, defs) || Atr.bounds(doc.outline?.length ? doc.outline : [[0, 0]]) || [0, 0, 0, 0];
     const step = 2.54, sx = ext[0] < 0 ? Math.ceil((25.4 - ext[0]) / step) * step : 0, sy = -ext[3] < 0 ? Math.ceil((25.4 + ext[3]) / step) * step : 0;
     const X = v => mil(v + sx), Y = v => mil(sy - v), XY = (kx, ky, p) => [[kx, X(p[0])], [ky, Y(p[1])]];
+    // Two vertices are one only when the file writes them as one: a closing vertex a few nanometres from the first is the source's own.
+    const sameTick = (a, b) => X(a[0]) === X(b[0]) && Y(a[1]) === Y(b[1]);
     const rot = a => globalThis.WaffleTranslatorPrecision?.angle(a) ?? n4(mod(-(a || 0), 360));
     // Unions: an imported union keeps its Altium index, from which its unionId was made (pcb-import.js
     // unionOf); a union made in Waffle takes the next free index.
@@ -879,13 +892,13 @@ globalThis.WaffleAltiumExport = (() => {
       }
     }
 
-    function track(points, width, layer, net, owner, extra = [], preservePointStroke = false) {
-      const singleStroke = preservePointStroke && points.length === 2;
+    function track(points, width, layer, net, owner, extra = []) {
       for (let k = 1; k < points.length; k++) {
         const a = points[k - 1], b = points[k];
-        // PCB tracks use the file's native coordinates, finer than the model's
-        // connection key. A two-point stroke can also describe a round dot.
-        if (!singleStroke && Atr.same(a, b)) continue;
+        // A two-point stroke is one track even when its ends meet: Altium draws it as a round dot. A
+        // longer path skips only a vertex that repeats the previous one in the file's own ticks, so a
+        // segment shorter than the model's connection key still reads back.
+        if (points.length > 2 && sameTick(a, b)) continue;
         push([["RECORD", "Track"], ["LAYER", layer], ...ownerField(owner), ...netField(net), ...XY("X1", "Y1", a), ...XY("X2", "Y2", b), ["WIDTH", mil(width)], ...extra]);
         counts.tracks++;
       }
@@ -931,7 +944,7 @@ globalThis.WaffleAltiumExport = (() => {
         fields.push(["MAINCONTOURVERTEXCOUNT", shape.contour.length]);
         for (const pair of contourFields(shape.contour)) fields.push(pair);
       } else {
-        const ring = raw ? raw[0] : points.length > 3 && Atr.same(points[0], points.at(-1)) ? points.slice(0,-1) : points;
+        const ring = raw ? raw[0] : points.length > 3 && sameTick(points[0], points.at(-1)) ? points.slice(0,-1) : points;
         fields.push(["MAINCONTOURVERTEXCOUNT",ring.length]);vertices(ring,"M");
       }
       fields.push(["HOLECOUNT",holes.length]);
@@ -1072,8 +1085,9 @@ globalThis.WaffleAltiumExport = (() => {
         regionRecord(pts, shape, layer, o.net, owner, o.cutout ? "polygon cutout" : "region", extra);
         return;
       }
-      const closed = (o.closed || o.fill) && pts.length >= 3 && !Atr.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
-      track(closed, o.width > 0 ? o.width : .1, layer, COPPER.test(raw) ? o.net : "", owner, extra);
+      const closed = (o.closed || o.fill) && pts.length >= 3 && !sameTick(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
+      // A width of zero is the source's own (Altium keeps it); only a missing width takes the default.
+      track(closed, o.width >= 0 ? o.width : .1, layer, COPPER.test(raw) ? o.net : "", owner, extra);
     }
     const testpointFields = o => o.fabTestpoint ? [["TESTPOINTTOP", TRUE(o.fabTestpoint !== "Bottom")], ["TESTPOINTBOTTOM", TRUE(o.fabTestpoint !== "Top")]] : [];
     const altiumCopperIndex = key => AR.pcbCopperStackIndex(key, planes);
@@ -1355,7 +1369,7 @@ globalThis.WaffleAltiumExport = (() => {
           const extra = [...pourParent(i), ...maskFields(i)];
           const arc = Atr.pathArc(i);
           if (arc) arcRecord(arc, layer, i.width ?? .25, i.net, null, extra);
-          else track(i.points || [], i.width || .25, layer, i.net, null, extra, i.width > 0);
+          else track(i.points || [], i.width ?? .25, layer, i.net, null, extra);
         } else if (i.kind === "graphic" || i.kind === "label") {
           if (i.kind === "label" && !i.layer) { textRecord(i, "TOPOVERLAY", null, [], i); return; }
           graphic(i, null);
@@ -1395,6 +1409,17 @@ globalThis.WaffleAltiumExport = (() => {
     // Design rules: Waffle's rules as Altium rule records, scoped with Altium query expressions.
     const R = globalThis.WaffleRules;
     const writeRule = (fields, legacy) => push([["RECORD", legacy ? "Rule" : "DXPRule"], ["INDEXFORSAVE", counts.rules++], ...fields]);
+    // A retained rule record's per-layer fields (MIDLAYER2_MINWIDTH, MID LAYER 2_V5) count mid layers as its source
+    // board did, and this board is written in stack order (idOf): each field moves to the number its layer is written
+    // as. A field for a layer the board does not have keeps its number while no written layer takes that number.
+    const sourceLayer = R?.sourceLayerOf(doc), writtenMids = new Set(chain.map(copperLayerOf).filter(l => /^MID\d+$/.test(l || "")).map(l => +l.slice(3)));
+    const ruleLayerField = key => {
+      const m = /^(MIDLAYER|MID LAYER )(\d+)(_.+)$/.exec(key);
+      if (!m || !sourceLayer) return key;
+      const layer = sourceLayer(m[1] + m[2]), out = layer && !planes.has(layer) ? copperLayerOf(layer) : null;
+      if (/^MID\d+$/.test(out || "")) return m[1] + out.slice(3) + m[3];
+      return layer || writtenMids.has(+m[2]) ? null : key;
+    };
     if (R?.effective) {
       let set = null; try { set = R.effective(doc, project); } catch (e) { report("Design rules could not be read: " + e.message); }
       const FIELDS = {componentClearance:{GAP:"gap", VERTICALGAP:"vertical"}, supplyNets: {}, modifiedPolygon: {}, layerPairs: {}, componentHeight: {MINHEIGHT:"min", PREFHEIGHT:"preferred", MAXHEIGHT:"max"},
@@ -1476,7 +1501,7 @@ globalThis.WaffleAltiumExport = (() => {
         return new Map(fields);
       }
       const noteSkipped = r => {const name = R.types[r.type]?.title || r.type; skipped.set(name, (skipped.get(name) || 0) + 1);};
-      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems);
+      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems, ruleLayerField);
       if (skipped.size) report("Design rules with no Altium rule kind written here were left out: " + [...skipped.keys()].join(", ") + ".");
       // Classes and pairs (signals.js views: tags are net / pair classes, a diff signal is one pair per stage),
       // as Class (KIND 0 nets, 6 pairs, 10 xSignals) and DifferentialPair records; UNIQUEIDs from the import.
@@ -1496,7 +1521,7 @@ globalThis.WaffleAltiumExport = (() => {
         if (pairs.length) report("Differential pairs are written as DifferentialPair records; check them in Altium's PCB panel (Differential Pairs Editor).");
       }
     } else {
-      writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer);
+      writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer, undefined, ruleLayerField);
       report("Only retained Altium source rules could be exported because the editable rule book was unavailable.");
     }
     // Component classes (KIND=1): user-defined doc.componentClasses plus parameter, room and sheet classes.
@@ -1523,13 +1548,24 @@ globalThis.WaffleAltiumExport = (() => {
           if (entry.source === "parameter" || entry.source === "room" || entry.source === "sheet") addMembers(entry.name, entry.members, entry.source !== "parameter");
         }
       }
-      for (const {name, members, auto} of merged.values()) {
+      // In name order, members in designator order: a stored class that the import then finds equal to its sheet's
+      // generated class (import-link.js settleComponentClasses) is written the same when exported again.
+      const natural = new Intl.Collator("en", {numeric: true}).compare;
+      for (const {name, members, auto} of [...merged.values()].sort((a, b) => natural(a.name, b.name))) {
         push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", 1], ["SUPERCLASS", "FALSE"],
           ...(auto ? [["AUTOGENERATEDCLASS", "TRUE"]] : []),
-          ...[...members].map((m, k) => ["M" + k, text(m)]),
+          ...[...members].sort(natural).map((m, k) => ["M" + k, text(m)]),
           ["UNIQUEID", src.get("1:" + name.toLowerCase()) || uniqueId(doc.id + "/class/1/" + name)]]);
         counts.classes = (counts.classes || 0) + 1;
       }
+    }
+    // Source class records of the kinds Waffle keeps but does not edit (polygon, pad, from-to and layer classes) are
+    // written back as they were read: a retained rule scoped InPolygonClass('Name') still finds its class.
+    for (const line of doc.sourceClasses || []) {
+      if (!/^RECORD=Class\|/i.test(line)) continue;
+      const fields = sourceRuleFields(line);
+      if (/^(0|1|6|10)$/.test(fields.get("KIND") ?? "0")) continue;
+      push([["RECORD", "Class"], ...fields]); counts.classes = (counts.classes || 0) + 1;
     }
     if (stepBodies) {
       report(stepNotice);
@@ -1543,8 +1579,12 @@ globalThis.WaffleAltiumExport = (() => {
   // ---------------------------------------------------------------- project (.PrjPcb)
   function exportProject(project, observer) {
     const Atr = A();
-    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && (d.items.length || d.outline?.length || d.sheet?.infinite === true));
-    if (!docs.length) throw Error("This project has no schematic or board to export.");
+    const drawn = d => (d.kind === "schematic" || d.kind === "pcb") && (d.items.length || d.outline?.length || d.sheet?.infinite === true);
+    if (!project.documents.some(drawn)) throw Error("This project has no schematic or board to export.");
+    // An empty sheet of a drawn schematic is still one of its sheets (Altium keeps it in the project). An empty board,
+    // and the empty sheet of a project that has only a board, are left out.
+    const schematic = project.documents.some(d => d.kind === "schematic" && drawn(d));
+    const docs = project.documents.filter(d => drawn(d) || schematic && d.kind === "schematic");
     const files = [], diagnostics = [], counts = {sheets: 0, boards: 0}, taken = new Set();
     const evaluated = globalThis.WaffleCalculationRecords?.frozenProject(project), fidelity = [];
     const sidecars = [], modelNames = new Map(), usedModelNames = new Set(), defs = new Map(project.library.map(d => [d.id,d]));

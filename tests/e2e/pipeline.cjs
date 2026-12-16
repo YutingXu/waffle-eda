@@ -53,16 +53,21 @@ function match(source, output) {
   }
   const close = (a, b, tol) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= tol[i]);
   const missing = [], pairs = [];
+  // The nearest free row within tolerance, not the first: where many short rows lie within tolerance of each other
+  // (an arc drawn as micrometre segments), the first would take another row's exact match and leave rows unpaired.
+  const gap = (v, w) => Math.max(...v.map((x, i) => Math.abs(x - w[i])));
   for (const row of source) {
-    let found = null;
+    let found = null, best = Infinity;
     for (const v of [row.v, row.alt].filter(Boolean)) {
       const cx = Math.floor(v[0] / cell), cy = Math.floor(v[1] / cell);
-      for (let dx = -1; dx <= 1 && !found; dx++) for (let dy = -1; dy <= 1 && !found; dy++) {
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
         for (const cand of grid.get(row.cat + "|" + (cx + dx) + "," + (cy + dy)) || []) {
-          if (!cand.used && close(v, cand.v, row.tol)) { found = cand; break; }
+          if (cand.used || !close(v, cand.v, row.tol)) continue;
+          const d = gap(v, cand.v);
+          if (d < best) { best = d; found = cand; }
         }
       }
-      if (found) break;
+      if (best === 0) break;
     }
     if (found) { found.used = true; pairs.push([row, found]); } else missing.push(row);
   }
