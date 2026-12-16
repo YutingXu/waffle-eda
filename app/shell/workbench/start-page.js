@@ -154,8 +154,8 @@ globalThis.WaffleStartPage = (() => {
       const rows = await H?.refreshRecentFiles?.({metadataOnly:true}) ?? H?.recentFiles?.();
       const release = files => {
         for (const f of files) {
-          if (f?.folderProject?.grant) H.folderClose?.({grant:f.folderProject.grant})?.catch?.(() => {});
-          if (f?.standaloneMember?.grant) H.nativeMemberClose?.({grant:f.standaloneMember.grant})?.catch?.(() => {});
+          if (f?.folderProject?.grant) H.folderClose?.({grant:f.folderProject.grant})?.catch?.(() => {}); // silent: best-effort-cleanup
+          if (f?.standaloneMember?.grant) H.nativeMemberClose?.({grant:f.standaloneMember.grant})?.catch?.(() => {}); // silent: best-effort-cleanup
         }
       };
       return {rows,source:"native",open:async (e, opts) => {

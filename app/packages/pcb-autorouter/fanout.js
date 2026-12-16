@@ -652,7 +652,7 @@ globalThis.WaffleFanout = (() => {
     body.append(summary, grid, opts, out);
     dlg.append(body, actions);
     const PV = () => globalThis.WaffleAutorouterV2?.preview;
-    if (!globalThis.WaffleAutorouterV2) globalThis.WaffleLazy?.need?.("WaffleAutorouterV2")?.catch?.(() => {});
+    if (!globalThis.WaffleAutorouterV2) globalThis.WaffleLazy?.need?.("WaffleAutorouterV2")?.catch?.(e => ctx.info?.(e.message));
     close.onclick = () => dlg.close();
     dlg.onclose = () => { PV()?.clear(); dlg.remove(); };
     let last = null;

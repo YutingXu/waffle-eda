@@ -130,7 +130,7 @@ globalThis.WaffleExtensionRegistry = (() => {
       for (;;) {
         const {done, value} = await reader.read();
         if (done) break;
-        if ((n += value.length) > cap) { reader.cancel?.().catch?.(() => {}); throw Error("The " + what + " is larger than " + cap / 1e6 + " MB."); }
+        if ((n += value.length) > cap) { reader.cancel?.().catch?.(() => { /* silent: best-effort-cleanup */ }); throw Error("The " + what + " is larger than " + cap / 1e6 + " MB."); }
         parts.push(value);
       }
       const out = new Uint8Array(n);

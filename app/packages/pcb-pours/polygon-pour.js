@@ -8217,9 +8217,9 @@ globalThis.WafflePolygonPour=(()=>{
     }});
   }
   // The pool module is small and lazy: fetched once this module loads, so Repour All finds it.
-  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(()=>{});}catch{/* serial repour */}
+  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}catch{/* serial repour */}
   // The Repour All progress display and its display-only preview (worker source reads the preview: fetched before the first worker starts).
-  try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(()=>{});if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(()=>{});}}catch{/* no animation */}
+  try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}}catch{/* no animation */}
   // One forward pass over pourDependencies' ordered list. A pour closes when any earlier prerequisite is already closed.
   function forwardMarkPrerequisites(list,deps,accept,prerequisiteMarked,mark){
     list.forEach((p,j)=>{if(accept(p,j)&&deps[j].some(prerequisiteMarked))mark(p,j);});
@@ -10097,7 +10097,7 @@ globalThis.WafflePolygonPour=(()=>{
     handle.promise?.then?.(val=>{
       if(val==null&&specState===entry)specState=emptySpecState();
     },()=>{
-      if(specState===entry)specState=emptySpecState();
+      if(specState===entry)specState=emptySpecState(); // silent: optional-cache
     });
   }
   function matchSpecState(doc,defs,project,journal){

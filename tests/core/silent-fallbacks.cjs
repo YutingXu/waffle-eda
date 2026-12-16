@@ -11,7 +11,8 @@
 //   catch        a catch block that neither rethrows, rejects, nor reports through the app's status or notice
 //                owner (info, notify, report, toast…; console does not count), and gives no reason.
 //   .catch       the same for a promise's rejection handler: .catch(e => …), .catch(function (e) {…}),
-//                .catch(noop) where noop does nothing, and the second argument of .then(ok, e => …).
+//                .catch(noop) where noop does nothing, and the second argument of .then(ok, e => …), in
+//                every optional-call spelling (p?.catch(…), p.catch?.(…), p?.then?.(ok, …)).
 // A reason is a comment in the handler, or on the line it ends, from a fixed vocabulary (SILENT):
 //   // silent: optional-cache        a cache or memo that is rebuilt when missing
 //   // silent: best-effort-cleanup   releasing, closing or deleting something already being dropped
@@ -75,10 +76,12 @@ function catches(src, parsed) {
       if (P(open, "(")) open = match[open] + 1;
       if (!P(open, "{") || !(match[open] > open)) continue;
       out.push({line: tok[k].line, kind: "catch", ...judge(open, match[open])});
-    } else if ((P(k - 1, ".") || P(k - 1, "?.")) && (I(k, "catch") || I(k, "then")) && P(k + 1, "(") && match[k + 1] > k + 1) {
-      if (I(k, "catch")) { handler(k + 2, tok[k].line); continue; }
+    } else if ((P(k - 1, ".") || P(k - 1, "?.")) && (I(k, "catch") || I(k, "then"))) {
+      const open = P(k + 1, "?.") ? k + 2 : k + 1; // x.catch(…), x?.catch(…), x.catch?.(…), x?.catch?.(…)
+      if (!P(open, "(") || !(match[open] > open)) continue;
+      if (I(k, "catch")) { handler(open + 1, tok[k].line); continue; }
       // .then(ok, onRejected): the second argument.
-      for (let j = k + 2; j < match[k + 1]; j++) {
+      for (let j = open + 1; j < match[open]; j++) {
         if (match[j] > j && (P(j, "(") || P(j, "[") || P(j, "{"))) j = match[j];
         else if (P(j, ",")) { handler(j + 1, tok[k].line); break; }
       }
@@ -106,6 +109,11 @@ function catches(src, parsed) {
       [".catch:swallow+why", ".catch:swallow", ".catch:ok"]],
     ['const ignore = () => {}; function nothing() {} p.catch(ignore); q.catch(nothing); r.catch(handle);', [".catch:swallow", ".catch:swallow"]],
     ['p.then(v => v, () => null); p.then(v => v, e => info(e.message)); p.then(f(a, b), g)', [".catch:swallow", ".catch:ok"]],
+    // The optional-call spellings: a promise that may be missing, or whose catch may be.
+    ['p?.catch(() => {}); p.catch?.(() => {}); G.WaffleLazy?.need?.("X")?.catch?.(() => {}); p?.catch?.(e => host.info(e.message))',
+      [".catch:swallow", ".catch:swallow", ".catch:swallow", ".catch:ok"]],
+    ['p?.then?.(ok, () => {}); p.then?.(ok, e => report(e)); p?.then?.(ok); const noop = () => {}; q?.catch?.(noop); r.then?.(ok, noop)',
+      [".catch:swallow", ".catch:ok", ".catch:swallow", ".catch:swallow"]],
   ];
   for (const [src, want] of cases) assert.deepEqual(got(src), want, src);
 }

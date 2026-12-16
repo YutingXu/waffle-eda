@@ -1233,7 +1233,7 @@ globalThis.WaffleDock = (() => {
     const id = h.dataset.dockTab || h.closest("[data-dock-panel]")?.dataset.dockPanel;
     const p = id && reg.get(id);
     if (!p) return;
-    if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(() => {});
+    if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(e => info(e.message));
     const fw = h.closest(".dock-float"), fr = fw?.getBoundingClientRect();
     drag = {id, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId, target: null, outsideDetach: false,
       baseTitle: title(p), offX: fr ? e.clientX - fr.left : 40, offY: fr ? e.clientY - fr.top : 12};

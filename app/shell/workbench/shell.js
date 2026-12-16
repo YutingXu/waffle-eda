@@ -215,7 +215,7 @@ globalThis.WaffleShell = (() => {
     if (!/^https?:$/.test(url.protocol)) return;
     event.preventDefault();
     if (url.username || url.password) return;
-    if (G.WaffleHost?.openURL) G.WaffleHost.openURL(url.href)?.catch?.(() => {});
+    if (G.WaffleHost?.openURL) G.WaffleHost.openURL(url.href)?.catch?.(e => G.WaffleNavHost.info(e.message));
     else if (!G.WaffleHost) (winOf(link)?.open || G.open)?.(url.href, "_blank", "noopener,noreferrer");
   }
 
