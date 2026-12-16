@@ -228,6 +228,22 @@ globalThis.WaffleImportFormats = (() => {
   function stepText(asset) {
     return new TextDecoder().decode(stepBytes(asset));
   }
+  // STEP bytes as the base64 zlib payload stepBytes reads back unchanged: stored (uncompressed)
+  // blocks, for a model file whose bytes are not UTF-8 text (io.js read).
+  function stepZlib(bytes) {
+    const blocks = Math.max(1, Math.ceil(bytes.length / 65535)), out = new Uint8Array(2 + 5 * blocks + bytes.length + 4);
+    out[0] = 0x78; out[1] = 0x01;
+    let at = 2, a = 1, b = 0;
+    for (let k = 0; k < blocks; k++) {
+      const n = Math.min(65535, bytes.length - k * 65535);
+      out.set([k === blocks - 1 ? 1 : 0, n & 255, n >> 8, ~n & 255, ~n >> 8 & 255], at);
+      out.set(bytes.subarray(k * 65535, k * 65535 + n), at + 5);
+      at += 5 + n;
+    }
+    for (const x of bytes) { a = (a + x) % 65521; b = (b + a) % 65521; }
+    new DataView(out.buffer).setUint32(at, (b << 16 | a) >>> 0);
+    return globalThis.WaffleBase64.encode(out);
+  }
   // ZIP archives (.epro): central directory, stored and deflated entries. Entry count,
   // per-entry and total sizes and the compression ratio are capped (ZIP bombs).
   const ZIP = {entries: 10000, entry: 128 * 1024 * 1024, total: 512 * 1024 * 1024, ratio: 400};
@@ -692,6 +708,6 @@ globalThis.WaffleImportFormats = (() => {
     }
     return results;
   }
-  return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
+  return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
     geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
 })();

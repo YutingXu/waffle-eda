@@ -290,6 +290,107 @@ globalThis.WaffleAltiumRecords = (() => {
     const empty = new Uint8Array([0]);
     return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), shortStringBytes(swapIdPart || ""), empty]);
   }
+  // A component's implementation list (record 44): its footprints and other models (45), each with its
+  // pin-to-pad map (46, 47) and parameters (48, 41), as sch-import.js reads them. One writer for the
+  // SchDoc export, the SchLib export and the SchDoc patch. `push(owner, fields)` appends a text record
+  // owned by record `owner` and returns its OWNERINDEX. `footprints` lists [{name, pinMap, description}]
+  // candidates, the current one first; blank and repeated names (any case) are skipped.
+  function modelRecords(push, owner, def, footprints) {
+    const models = (Array.isArray(def.models) ? def.models : []).filter(m => m && typeof m === "object");
+    const named = new Map(), described = new Map();
+    for (const fm of def.footprintModels || []) if (fm?.name && fm.description) described.set(String(fm.name).trim().toLowerCase(), fm.description);
+    for (const fp of footprints) {
+      const name = String(fp?.name || "").trim(), lower = name.toLowerCase();
+      if (name && !named.has(lower)) named.set(lower, {name, pinMap: fp.pinMap || null, description: fp.description || described.get(lower) || name});
+    }
+    if (!named.size && !models.length && !def.spiceModel && !def.ibisModel) return;
+    const list = push(owner, [["RECORD", 44]]);
+    const pinLists = map => Object.entries(map && typeof map === "object" ? map : {}).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]]).filter(([k, v]) => k && v.length);
+    const files = list => list.length ? [["DATAFILECOUNT", list.length], ...list.flatMap(([entity, kind], n) => [["MODELDATAFILEENTITY" + n, entity], ["MODELDATAFILEKIND" + n, kind]])] : [];
+    function model(fields, current, pinMap, params) {
+      const impl = push(list, [["RECORD", 45], ...fields, ...(current ? [["ISCURRENT", "T"]] : [])]);
+      const pins = pinLists(pinMap);
+      if (pins.length) {
+        const maps = push(impl, [["RECORD", 46]]);
+        for (const [pin, pads] of pins) push(maps, [["RECORD", 47], ["DESINTF", pin], ["DESIMPCOUNT", pads.length], ...pads.map((pad, n) => ["DESIMP" + n, String(pad)])]);
+      }
+      const values = Object.entries(params && typeof params === "object" ? params : {}).filter(([k, v]) => k && v != null);
+      if (values.length) {
+        const set = push(impl, [["RECORD", 48]]);
+        for (const [k, v] of values) push(set, [["RECORD", 41], ["NAME", k], ["TEXT", encodeParamText(v)]]);
+      }
+    }
+    [...named.values()].forEach((fp, n) => model([["DESCRIPTION", fp.description], ["MODELNAME", fp.name], ["MODELTYPE", "PCBLIB"], ...files([[fp.name, "PCBLib"]])],
+      n === 0, fp.pinMap || (n ? null : def.pinMap)));
+    for (const m of models) model([...(m.description ? [["DESCRIPTION", m.description]] : []), ["MODELNAME", m.name || ""], ["MODELTYPE", String(m.type || "SIM").toUpperCase()],
+      ...files((Array.isArray(m.dataFiles) ? m.dataFiles : []).map(df => [df.entity || "", df.kind || ""]))], !!m.current, m.pinMap, m.parameters);
+    const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k]).map(k => [k, o[k]]));
+    if (def.spiceModel && !models.some(m => /^sim$/i.test(m.type || ""))) {
+      const sp = typeof def.spiceModel === "object" ? def.spiceModel : {name: String(def.spiceModel)};
+      model([["MODELNAME", sp.name || sp.subckt || "SPICE"], ["MODELTYPE", "SIM"], ...files(sp.file ? [[sp.file, sp.kind === "subckt" ? "CKT" : "MDL"]] : [])], true, sp.pinMap, pick(sp, ["kind", "subckt", "file", "modelText"]));
+    }
+    if (def.ibisModel && !models.some(m => /^si$/i.test(m.type || ""))) {
+      const ib = typeof def.ibisModel === "object" ? def.ibisModel : {file: String(def.ibisModel)};
+      model([["MODELNAME", ib.model || ib.component || ib.file || "IBIS"], ["MODELTYPE", "SI"], ...files(ib.file ? [[ib.file, "IBIS"]] : [])], true, ib.pinMap, pick(ib, ["file", "component", "model", "text"]));
+    }
+  }
+  // A component's value as Waffle reads it from its parameters (`get` finds one in any case): Value,
+  // else Comment, else Part Number, else the library reference. "=Name" names another parameter.
+  function componentValue(get, name) {
+    const fallback = () => get("Part Number") || name || "";
+    const value = get("Value") || get("Comment") || fallback();
+    return value.startsWith("=") ? get(globalThis.Waffle?.fieldReference?.(value)?.name ?? value.slice(1)) || fallback() : value;
+  }
+  // A component's parameter records (41), the inverse of componentValue: the definition's parameters,
+  // then the placed part's, each name once (first spelling); empty ones too, as Altium keeps them.
+  // A value that differs from the one the parameters give replaces Value (unless that names another
+  // parameter) or Comment. Comment is added when missing. The field that shows the value, `shown`,
+  // comes first: Comment or Value, whichever shows the value and is not one of the part's own
+  // captions (item.paramShow); else Comment unless it is a caption; else none.
+  function componentParameters(def, item, value) {
+    const fields = [], index = new Map();
+    const put = (name, text) => {
+      const key = name.toUpperCase();
+      if (index.has(key)) fields[index.get(key)].text = text;
+      else { index.set(key, fields.length); fields.push({name, text}); }
+    };
+    for (const params of [def?.parameters, item?.parameters]) for (const [k, v] of Object.entries(params && typeof params === "object" ? params : {}))
+      if (k && !/^designator$/i.test(k) && v != null && typeof v !== "object") put(k, String(v));
+    const get = name => fields[index.get(name.toUpperCase())]?.text;
+    const resolve = name => { const text = get(name); return text?.startsWith("=") ? get(globalThis.Waffle?.fieldReference?.(text)?.name ?? text.slice(1)) : text; };
+    if (value != null && String(value) !== componentValue(get, def?.name)) { const v = get("Value"); put(v && !v.startsWith("=") ? "Value" : "Comment", String(value)); }
+    if (!index.has("COMMENT")) put("Comment", String(value ?? "*"));
+    const shown = componentValue(get, def?.name);
+    const caption = name => Object.entries(item?.paramShow || {}).some(([k, on]) => on && k.toUpperCase() === name);
+    const first = fields[index.get(["COMMENT", "VALUE"].find(name => index.has(name) && resolve(name) === shown && !caption(name)) ?? (caption("COMMENT") ? "" : "COMMENT"))];
+    return first ? [{...first, shown: true}, ...fields.filter(f => f !== first)] : fields;
+  }
+  // The part a placed component shows and the PARTCOUNT it is written with (one more than its parts:
+  // Altium counts part zero, the common graphics). A gate imported from a multi-part Altium
+  // component keeps only its own symbol; its part number (schPaint.designatorUnit) stays the shown
+  // part, so the copy prints U1B again and does not repeat U1's first part.
+  function placedPart(parts, item) {
+    if (parts > 1) return {part: Number.isInteger(item.unit) && item.unit > 0 ? item.unit : Number.isInteger(item.part) && item.part > 0 ? item.part : 1, partCount: parts + 1};
+    const unit = item.schPaint?.designatorUnit;
+    return Number.isInteger(unit) && unit > 0 ? {part: unit, partCount: Math.max(unit + 1, 3)} : {part: 1, partCount: 2};
+  }
+  // Two-point open strokes of a symbol by their end points (Waffle.pointKey): the candidate pin
+  // leads at a pin's connection point, in shape order, found without scanning every stroke per pin.
+  function pinLeads(shapes) {
+    const key = globalThis.Waffle.pointKey, ends = new Map();
+    shapes.forEach((s, k) => {
+      if (s.kind !== "path" || s.arc || s.closed || s.fill || s.points?.length !== 2) return;
+      const a = key(s.points[0]), b = key(s.points[1]);
+      if (a === b) return;
+      for (const end of [a, b]) { const list = ends.get(end); if (list) list.push(k); else ends.set(end, [k]); }
+    });
+    return p => ends.get(key(p)) || [];
+  }
+  // An Altium colour (0x00BBGGRR) from "#rrggbb" (sch-import.js ink reads it back).
+  function colorRef(hex, fallback) {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    return m ? parseInt(m[1], 16) | parseInt(m[2], 16) << 8 | parseInt(m[3], 16) << 16 : fallback;
+  }
   // SchLib SectionKeys: text property record |KEYCOUNT=n|LIBREF0=...|SECTIONKEY0=...|.
   function schLibSectionKeys(pairs, report) {
     const fields = [["KEYCOUNT", pairs.length]];
@@ -763,7 +864,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
     uniqueId, guid,
     pcbLayerFromAltium, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
