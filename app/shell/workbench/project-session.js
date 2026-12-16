@@ -85,6 +85,22 @@ globalThis.WaffleProjectSession = (() => {
     return !!(imp && (!imp.exported && imp.state !== "exported" && imp.state !== "export-preferred" || dirty));
   }
 
+  // projectEpoch: which project a session holds. Another project taking its place (Open into it, Close Project's
+  // empty workspace) gives it a new value (newProjectEpoch), and the editor's undo states keep the value of the
+  // project they hold, so an undo or redo that brings a project back brings its value back. The same project under
+  // a new object (undo, redo, Add Existing, a workspace window's mirror refresh) keeps it.
+  let epochs = 0;
+  // What a command that waits on the person (a menu, a file chooser, a name dialog) holds of the project it was
+  // asked for: hold(host, id)() is that project's session while it is open and no other project has taken its
+  // place, else null. The session's project is the project as it is now.
+  function hold(host, id = host.activeProjectId()) {
+    const epoch = id != null ? host.session(id)?.projectEpoch : undefined;
+    return () => {
+      const session = epoch !== undefined && host.session(id);
+      return session && session.projectEpoch === epoch ? session : null;
+    };
+  }
+
   function create(project, currentId, o = {}) {
     // The open project's key in this window (explorer rows, activateProject); not saved and not shared.
     const id = o.id || G.WaffleUUID.next();
@@ -92,6 +108,8 @@ globalThis.WaffleProjectSession = (() => {
     return {
       id,
       project,
+      projectEpoch: ++epochs,
+      newProjectEpoch() { this.projectEpoch = ++epochs; },
       current: currentId,
       starter: !!o.starter,
       dirty: !!o.dirty,
@@ -182,5 +200,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
+  return Object.freeze({create, hold, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
 })();

@@ -374,12 +374,17 @@ globalThis.WaffleForeignDrafts = (() => {
   // the recovery copy for later; Discard deletes the copy at the commit, so a later Cancel (or an open that fails)
   // keeps it. An answer holds for the authored revision it was given about: an edit made since asks again (a repour does not).
   const LP=G.WaffleLeaveProject, ANSWER="foreign-drafts";
+  // The import a switch would ask to review: null when there is none or the switch asks nobody about it.
+  const due=t=>{
+    const pending=t.inactive ? t.session?.imported : pendingOf(t.host);
+    const needs=t.inactive ? !!t.session?.needsForeignReview?.() : needsReview(t.host);
+    return t.sameProject || t.settled || !pending || !needs ? null : pending;
+  };
   LP?.register(ANSWER,{order:LP.order.foreign,
+    unsaved:t=>!!due(t),
     ask(t) {
-      const host=t.host, inactive=t.inactive;
-      const pending=inactive ? t.session?.imported : pendingOf(host);
-      const needs=inactive ? !!t.session?.needsForeignReview?.() : needsReview(host);
-      if (t.sameProject || t.settled || !pending || !needs) return true;
+      const host=t.host, pending=due(t);
+      if (!pending) return true;
       const held=t.answers.get(ANSWER);
       if (held?.id===pending.id && held.revision===t.revision) return true;
       if (held?.discard) delete held.record.discardRevision;
