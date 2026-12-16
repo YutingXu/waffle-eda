@@ -292,15 +292,16 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   assert.equal(part.mirror, true, "the placed part keeps the ghost's mirror");
 }
 
-// 8. KiCad export draws a mirrored symbol with its own embedded library entry.
+// 8. KiCad export mirrors a symbol with KiCad's (mirror y): plain and mirrored resistors share one embedded symbol.
 {
   const {p, sch} = blank();
   const a = A.instantiate(p, R, [0, 0]); sch.items.push(a);
   const b = A.instantiate(p, R, [20, 0]); sch.items.push(b);
   P.mirrorItems(sch, defsFor(p), [b.id], "x");
   const out = WaffleKiCadSchematic.exportSheet(p, sch.id).content;
-  const libs = new Set(out.match(/\(symbol "[^"\s]+_[0-9a-f]{8}"/g) || []);
-  assert.equal(libs.size, 2, "plain and mirrored resistors get their own embedded symbols");
+  const libs = new Set(out.match(/\(lib_id "[^"]+"/g) || []);
+  assert.equal(libs.size, 1, "plain and mirrored resistors share one embedded symbol");
+  assert.equal((out.match(/\(mirror y\)/g) || []).length, 1, "the mirrored one is mirrored by KiCad");
 }
 
 // 9. Multi-pin parts (4-pin and 6-pin) keep crossing wires separated without shorting on X/Y mirrors.

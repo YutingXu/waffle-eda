@@ -360,9 +360,10 @@ if (patched("H2 kicad-export.js", [WaffleKiCad.exportBoard], "keep-out rule area
   D.place(d, {type: "keepout", shape: "fill", a: [10, 10], b: [12, 12]});
   const text = WaffleKiCad.exportBoard(p, d.id).content || "";
   const zones = text.split("\n").filter(l => /\(zone .*\(keepout /.test(l));
-  // Single-layer rule areas name their layer with (layer …); all-layer ones (layers "*.Cu").
-  const on = (l, layer) => l.includes('(layer "' + layer + '")') || l.includes('(layers "' + layer + '")');
-  assert.ok(zones.some(l => on(l, "F.Cu")) && zones.some(l => on(l, "B.Cu")) && zones.some(l => on(l, "*.Cu")), "H2: rule areas per layer and on all layers");
+  // Single-layer rule areas name their layer with (layer …); all-layer ones every copper layer ("*.Cu" is
+  // a pad's wildcard: on a zone KiCad reads it as an undefined layer).
+  const on = (l, layer) => l.includes('(layer "' + layer + '")');
+  assert.ok(zones.some(l => on(l, "F.Cu")) && zones.some(l => on(l, "B.Cu")) && zones.some(l => /\(layers "F\.Cu"( "In\d+\.Cu")* "B\.Cu"\)/.test(l)), "H2: rule areas per layer and on all layers");
   assert.ok(zones.every(l => /\(keepout \(tracks not_allowed\) \(vias not_allowed\) \(pads not_allowed\) \(copperpour not_allowed\)/.test(l) && !/filled_polygon/.test(l)), "H2: rule areas forbid copper and carry no fill");
   assert.ok(!/gr_poly \(pts \(xy 1 1\)/.test(text) && !/gr_line \(start 5 5\)/.test(text), "H2: no keep-out drawn as copper");
 }

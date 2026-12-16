@@ -720,3 +720,23 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   for (const a of records(S.parse(modText), "fp_arc")) assert.ok(fArcs.some(b => sameArc(a, b)), "fp_arc " + JSON.stringify(a.slice(1, 4)));
   console.log("PASS imported KiCad symbol and footprint curves export as the same arcs and Béziers");
 }
+
+// ------------------------------------------------------------------ KiCad 8 and later open the footprint, and it saves the same
+// A text that turns with its footprint writes "unlocked" inside its position: KiCad 8 and later read a
+// bare word after (at …) as (unlocked yes|no) and refuse the file. An arc's middle is written as one a
+// reader fits back to itself; this arc's moved by the last digit on every round trip.
+{
+  const modText = `(footprint "TURNS" (version 20221018) (generator test) (layer "F.Cu")
+ (fp_text user "\${REFERENCE}" (at 0 0.5 unlocked) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+ (fp_text user "KEY" (at 0 -0.5 90 unlocked) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+ (fp_arc (start 0.71016 1.955766) (mid -0.141759 1.807899) (end -0.799363 1.246484) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+ (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))`;
+  const save = text => LE.exportFootprint(LI.readFootprint(text, {file: "TURNS.kicad_mod", library: "X"}).def, {}).content;
+  const first = save(modText), second = save(first), third = save(second);
+  const texts = S.all(S.parse(first), "fp_text").filter(t => t[1] === "user");
+  assert.deepEqual(texts.map(t => S.one(t, "at").slice(1)), [["0", "0.5", "unlocked"], ["0", "-0.5", "90", "unlocked"]], "unlocked inside the position");
+  assert.doesNotMatch(first, /\) unlocked/, "never a bare word after the position");
+  assert.equal(third, second, "saved again, the same footprint");
+  assert.equal(second, first, "the same from its first save");
+  console.log("PASS KiCad footprint text that turns with its footprint, and arcs that save the same each time");
+}

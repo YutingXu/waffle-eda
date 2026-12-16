@@ -220,7 +220,8 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
   cold.sourceTextBox.width+=1;cold.mirrored=true;
   const edited=T.layoutItem(cold),full=T.layout(cold.text,T.props(cold));
   assert.notEqual(edited,original);assert.deepEqual(edited.box,full.box);assert.deepEqual(edited.polygons,full.polygons);
-  assert.equal(T.kicad(item).mode,"poly");
+  assert.deepEqual([T.kicad(item).mode,T.kicad(item).face],["text","Test"],"TrueType text in a named face is KiCad text in that face");
+  assert.equal(T.kicad(cold).mode,"poly","text laid out by its source box stays polygons");
   // The fill carries every contour, including an independently wound one outside its declared
   // outer ring. Pan and zoom reuse the same path. (#246 removed the 2D text bands and the paint
   // bounds draw used to report for them.)
