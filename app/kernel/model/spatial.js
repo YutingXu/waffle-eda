@@ -9,14 +9,14 @@ globalThis.WaffleSpatial = (() => {
   const encloses=(a,b)=>a[0]<=b[0] && a[1]<=b[1] && a[2]>=b[2] && a[3]>=b[3];
   const DENSE_ENTRY_LIMIT=131072;
   function create(items,getBox,pitch=4) {
-    const {boxGrid}=globalThis.WaffleGeometry;
+    const {boxGrid,safeCell}=globalThis.WaffleGeometry;
     const entries=new Map(), levels=new Map(), byId=[], freeIds=[];
     let boxes=new Float64Array(64);
     let denseRows=null, denseBox=null;
     let entryCount=0; // The item map can omit older repeated inserts.
     const span=(box,size)=>(Math.floor(box[2]/size)-Math.floor(box[0]/size)+1)*(Math.floor(box[3]/size)-Math.floor(box[1]/size)+1);
     // A cell walk steps by one, which stalls past 2^53: a box is stored at a size where its cells are safe integers.
-    const walkable=(box,size)=>box.every(v=>Number.isSafeInteger(Math.floor(v/size)));
+    const walkable=(box,size)=>box.every(v=>safeCell(Math.floor(v/size)));
     const hit=(e,q)=>{const i=4*e.id;return boxes[i]<=q[2] && boxes[i+2]>=q[0] && boxes[i+1]<=q[3] && boxes[i+3]>=q[1];};
     function store(item,order,entry){
       const box=getBox(item);
