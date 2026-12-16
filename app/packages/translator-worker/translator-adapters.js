@@ -59,14 +59,15 @@ globalThis.WaffleTranslatorAdapters = (() => {
     let bytes = 0;
     for (const {f,asset,parsed} of WaffleIO.modelLinks(results, designs, assets, fileName)) {
       if (!loaded.has(f)) {
-        let text = null;
+        let payload = null;
         if (f.bytes.length <= Math.min(32 * 1048576, 64 * 1048576 - bytes)) {
-          try { text = WaffleIO.read(f.name, f.bytes).modelFile.stepText; bytes += f.bytes.length; }
+          try { const {file, ...model} = WaffleIO.read(f.name, f.bytes).modelFile; payload = model; bytes += f.bytes.length; }
           catch { /* Preserve an unreadable candidate in the provenance with its own reference. */ }
         }
-        loaded.set(f, text);
+        loaded.set(f, payload);
       }
-      if (loaded.get(f)) { asset.stepText = loaded.get(f); used.add(f); changed.set(parsed,(changed.get(parsed)||0)+1); }
+      // The file's exact bytes: its text, or its bytes when they are not UTF-8 (io.js read).
+      if (loaded.get(f)) { delete asset.stepText; delete asset.zlib; Object.assign(asset, loaded.get(f)); used.add(f); changed.set(parsed,(changed.get(parsed)||0)+1); }
     }
     for (const [parsed,n] of changed) WaffleIO.modelNotes(parsed,n);
     for (const f of assets) fidelity.add("STEP model",used.has(f)?"kept":"dropped",{file:fileName(f)},

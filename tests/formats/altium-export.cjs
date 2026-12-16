@@ -684,3 +684,68 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.equal(oldIds.filter(id => oldSymbols.has(id.slice(1))).length, oldParts.length - 1, "each such part names its symbol; the relinked part's symbol is gone");
   console.log("PASS Altium ASCII board fixed point of the PiDP-11 fixture with stable ids: source ids, unions, fill holes; older saves fall back");
 }
+
+// ------------------------------------------------------------------ schematic records read back
+// What Waffle reads from an Altium sheet comes back when the sheet is exported and read again: a
+// component's Comment, Value and empty parameter, its type, its simulation model with its pin map,
+// the part a gate of a multi-part component shows, a shown pin whose end a hidden pin shares, the
+// harness types of a port and a sheet entry, a No ERC marker's symbol and a note.
+{
+  const source = [
+    "|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|SystemFont=1",
+    "|RECORD=1|LibReference=MEZZ|Location.X=100|Location.Y=100|PartCount=3|CurrentPartId=2|ComponentKind=4",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=2|PinConglomerate=28|PinLength=0|Location.X=320|Location.Y=300|Name=VCC|Designator=9",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=2|PinConglomerate=24|PinLength=20|Location.X=300|Location.Y=300|Name=A|Designator=1",
+    "|RECORD=34|OwnerIndex=1|Location.X=100|Location.Y=120|Text=HA|Name=Designator",
+    "|RECORD=41|OwnerIndex=1|Location.X=100|Location.Y=90|Text=100P MEZZ|Name=Comment|IsHidden=T",
+    "|RECORD=41|OwnerIndex=1|Location.X=100|Location.Y=80|Text=*|Name=Value",
+    "|RECORD=41|OwnerIndex=1|Location.X=100|Location.Y=80|Name=Tolerance|IsHidden=T",
+    "|RECORD=44|OwnerIndex=1",
+    "|RECORD=45|OwnerIndex=8|ModelName=RES|ModelType=SIM|IsCurrent=T|DataFileCount=1|ModelDataFileEntity0=RES|ModelDataFileKind0=MDL",
+    "|RECORD=46|OwnerIndex=9",
+    "|RECORD=47|OwnerIndex=10|DesIntf=1|DesImpCount=1|DesImp0=2",
+    "|RECORD=48|OwnerIndex=9",
+    "|RECORD=41|OwnerIndex=12|Name=Value|Text=1k",
+    "|RECORD=18|Name=USB|HarnessType=USB|Location.X=500|Location.Y=300|Width=40|Style=3",
+    "|RECORD=15|Location.X=600|Location.Y=500|XSize=100|YSize=100",
+    "|RECORD=16|OwnerIndex=15|Side=0|DistanceFromTop=2|Name=USB|HarnessType=USB",
+    "|RECORD=32|OwnerIndex=15|Location.X=600|Location.Y=510|Text=Child",
+    "|RECORD=33|OwnerIndex=15|Location.X=600|Location.Y=390|Text=Child.SchDoc",
+    "|RECORD=22|Location.X=700|Location.Y=300|Color=255|Symbol=Thin Cross|IsActive=T|SuppressAll=F|ConnectionPairsToSuppress=PNI_UNC",
+    "|RECORD=209|Location.X=100|Location.Y=600|Corner.X=300|Corner.Y=500|Text=Check the mezzanine height"].join("\n");
+  const rows = [], add = (kind, status, src, reason) => rows.push({status, object: src.object, reason});
+  const read = WaffleSCH.read("Records.SchDoc", null, source, {fidelity: {add, track: (kind, status, src, object, reason) => add(kind, status, src, reason), produced() {}, note() {}}});
+  assert.deepEqual(rows.find(r => r.object === "ASCII record#19"), {status: "approximated", object: "ASCII record#19", reason: "No ERC limited to PNI_UNC suppresses every check."},
+    "a No ERC limited to some connections is reported");
+  const project = A.project("Records");
+  project.documents = read.documents; project.library = read.library;
+  const out = X.exportSchematic(project, read.documents[0]), back = WaffleIO.read("Records.SchDoc", out.bytes);
+  assert.match(out.content, /\|RECORD=2\|[^\r\n]*\|PINLENGTH=20\|[^\r\n]*\|DESIGNATOR=1\r\n/, "the hidden pin leaves the shown pin its lead");
+  for (const [label, d] of [["read", read], ["read again", back]]) {
+    const part = d.documents[0].items.find(i => i.kind === "part"), def = d.library.find(x => x.id === part.def), items = d.documents[0].items;
+    assert.equal(part.value, "*", label);
+    assert.deepEqual({...def.parameters}, {Comment: "100P MEZZ", Value: "*", Tolerance: ""}, label + ": Comment, Value and the empty parameter");
+    assert.equal(part.schPaint.designatorUnit, 2, label + ": the gate shows part B");
+    assert.equal(def.componentKind, "netTieNoBom", label);
+    assert.deepEqual(def.models, [{type: "SIM", name: "RES", current: true, dataFiles: [{entity: "RES", kind: "MDL"}], pinMap: {"1": ["2"]}, parameters: {Value: "1k"}}], label);
+    assert.deepEqual(def.symbol.pins.map(p => [p.number, p.hidden]), [["9", true], ["1", false]], label);
+    assert.equal(items.find(i => i.kind === "netlabel").harnessType, "USB", label + ": port");
+    assert.equal(items.find(i => i.kind === "sheetsymbol").entries[0].harnessType, "USB", label + ": sheet entry");
+    assert.equal(items.find(i => i.kind === "noerc").symbol, "thinCross", label);
+    assert.equal(items.find(i => i.kind === "textframe").note, true, label);
+  }
+  console.log("PASS Altium schematic export writes back parameters, component type, models, gates, harness types, No ERC symbols and notes");
+
+  // The board footprint names the current model, except the designator a board component without
+  // a PATTERN is given on import: the schematic's footprint stays current then.
+  const part = project.documents[0].items.find(i => i.kind === "part"), def = project.library.find(x => x.id === part.def);
+  def.footprintName = "DF40";
+  const board = {id: "board", kind: "pcb", name: "Records", items: [{id: "b1", kind: "part", def: "on-board", ref: part.ref, link: part.link, x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}}]};
+  project.documents.push(board);
+  const current = name => {
+    project.library = [...project.library.filter(d => d.id !== "on-board"), {id: "on-board", name, footprint: {name, pads: [], shapes: []}}];
+    return [...X.exportSchematic(project, project.documents[0]).content.matchAll(/\|RECORD=45\|[^\r\n]*MODELTYPE=PCBLIB[^\r\n]*/g)].map(m => [/MODELNAME=([^|]*)/.exec(m[0])[1], /ISCURRENT=T/.test(m[0])]);
+  };
+  assert.deepEqual(current(part.ref), [["DF40", true]], "a board footprint named after the designator is not a footprint");
+  assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
+}
