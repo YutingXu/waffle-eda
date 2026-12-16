@@ -256,10 +256,13 @@ globalThis.WaffleAutosave = (() => {
       await sweep();
       return drop.length;
     }
+    // A recent project: the slot record the IndexedDB "slots" store keeps, and the localStorage fallback derives
+    // from the slot's newest snapshot.
+    const slotRecord = m => ({slot: m.slot, name: m.name, updated: m.ts, size: m.size, dirty: m.dirty, latest: m.id, kind: m.kind});
     async function refreshRecent() {
       try {
         if (backend === "indexeddb") recentCache = (await tx(["slots"], "readonly", t => req(t.objectStore("slots").getAll()))) || [];
-        else { const by = new Map(); for (const m of lsMetas()) by.set(m.slot, {slot: m.slot, name: m.name, path: m.path, updated: m.ts, size: m.size, dirty: m.dirty, latest: m.id, kind:m.kind}); recentCache = [...by.values()]; }
+        else { const by = new Map(); for (const m of lsMetas()) by.set(m.slot, slotRecord(m)); recentCache = [...by.values()]; }
         recentCache.sort((a, b) => b.updated - a.updated);
       } catch { recentCache = []; }
       return recentCache;
@@ -510,7 +513,7 @@ globalThis.WaffleAutosave = (() => {
       const meta = {id: id || s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name, size, dirty: !!isDirty,
         reason, revision: rev, session: SESSION, kind, docs: p.documents.length,
         items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0), ...extra};
-      return {meta, slotRec: {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id, kind}};
+      return {meta, slotRec: slotRecord(meta)};
     }
     function writeWithRetry(meta, parts, slotRec, urgent, cost, {size, keep = false, st = null, keyed = false, active = null} = {}) {
       return enqueueWrite(async () => {
