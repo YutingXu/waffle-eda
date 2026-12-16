@@ -16,6 +16,11 @@
 # with two unsaved windows (Review Changes…), ending with a real quit that saves both.
 # HARNESS_INSTALL moves the installed app (see build.sh). HARNESS_REUSE_APP=1 uses the existing
 # harness bundle. The broader WebKit UI probes are ui.sh.
+# The harness and every script built on it run in the background: the app never activates, takes no
+# focus, shows no Dock icon, keeps its windows behind the user's and makes no sound (screen.swift).
+# Checks that need an active app print SKIP and a NOTE. HARNESS_FOREGROUND=1 brings the windows
+# forward and activates the app, as for the focus checks of the projects and keys suites.
+# HARNESS_BACKGROUND=1 selects the background (the default) and wins over HARNESS_FOREGROUND.
 H=${0:A:h}; W=${1:-${TMPDIR:-/tmp}/atrium-harness-work}
 export HARNESS_EPHEMERAL=1
 if [[ ${HARNESS_SUITE:-} == field-text ]]; then
@@ -56,8 +61,11 @@ if [[ ${HARNESS_SUITE:-} == (kill|crash|import-quit) ]]; then
     HARNESS_SUITE=${phase}2 HARNESS_WORK=$W timeout 300 "$bundle/Contents/MacOS/Waffle" 2>&1 | grep --line-buffered -E "^(PASS|FAIL|SKIP|NOTE|RESULT)" | tee "$log"
     rc=${pipestatus[1]}
 elif [[ ${HARNESS_SUITE:-} == projects ]]; then
-    # LaunchServices gives the app its normal foreground status for key/main window checks.
-    timeout 300 /usr/bin/open -n -W --env HARNESS_SUITE=projects --env HARNESS_EPHEMERAL=1 --env HARNESS_WORK="$W" --env HARNESS_ALTIUM="$altium" --stdout "$log" --stderr "$log.err" "$bundle"
+    # LaunchServices launches the app as Finder does. It does not pass this shell's environment, and
+    # without -g it would bring the app forward: only HARNESS_FOREGROUND=1 does that.
+    front=-g
+    [[ ${HARNESS_FOREGROUND:-} == 1 && ${HARNESS_BACKGROUND:-} != 1 ]] && front=
+    timeout 300 /usr/bin/open -n -W ${front:+$front} --env HARNESS_FOREGROUND="${HARNESS_FOREGROUND:-}" --env HARNESS_BACKGROUND="${HARNESS_BACKGROUND:-}" --env HARNESS_SUITE=projects --env HARNESS_EPHEMERAL=1 --env HARNESS_WORK="$W" --env HARNESS_ALTIUM="$altium" --stdout "$log" --stderr "$log.err" "$bundle"
     rc=$?
     grep -E "^(PASS|FAIL|SKIP|NOTE|RESULT)" "$log"
     if [[ -s $log.err ]]; then cat "$log.err" >&2; fi

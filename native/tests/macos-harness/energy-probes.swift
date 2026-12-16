@@ -118,17 +118,22 @@ import IOKit.ps
     }
     func window(_ act: String) async -> [String: Any] {
         switch act {
-        case "minimize": window.miniaturize(nil)
-        case "restore": window.deminiaturize(nil); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        case "minimize":
+            // Minimising animates the window into the user's Dock.
+            guard HarnessScreen.foreground else { return ["skipped": "minimising shows in the Dock; run with HARNESS_FOREGROUND=1"] }
+            window.miniaturize(nil)
+        case "restore": if window.isMiniaturized { window.deminiaturize(nil) } else { HarnessScreen.present(window) }
         case "cover":
             // An opaque window of this app over the editor's: the editor window is fully occluded.
+            // In the background it sits directly above the editor window, below the user's windows.
             let c = NSWindow(contentRect: window.frame.insetBy(dx: -20, dy: -20), styleMask: [.borderless], backing: .buffered, defer: false)
-            c.backgroundColor = .gray; c.isOpaque = true; c.isReleasedWhenClosed = false; c.level = .floating
-            c.orderFrontRegardless(); cover = c
-        case "uncover": cover?.orderOut(nil); cover = nil; window.makeKeyAndOrderFront(nil)
+            c.backgroundColor = .gray; c.isOpaque = true; c.isReleasedWhenClosed = false
+            if HarnessScreen.foreground { c.level = .floating; c.orderFrontRegardless() } else { c.order(.above, relativeTo: window.windowNumber) }
+            cover = c
+        case "uncover": cover?.orderOut(nil); cover = nil; HarnessScreen.present(window)
         case "deactivate": NSApp.deactivate()
         case "hide": NSApp.hide(nil)
-        case "unhide": NSApp.unhide(nil); window.makeKeyAndOrderFront(nil)
+        case "unhide": NSApp.unhideWithoutActivation(); HarnessScreen.present(window)
         default: break
         }
         await h.pause(1.5)

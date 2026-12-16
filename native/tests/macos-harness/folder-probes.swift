@@ -9,11 +9,7 @@ extension Harness {
         d.application(NSApp,openFiles:[manifest])
         let opened = await until(15) { await self.truthy("return !!WaffleHost.folderGitGrant && WaffleNavHost.project().id === 'p1'") }
         guard opened else { log(false,"Finder opens the verified folder and binds Git"); return }
-        let screen = UIProbes(self)
-        screen.setOcclusionDetection(false)
-        defer { screen.setOcclusionDetection(true) }
-        d.window.orderOut(nil); d.window.orderFrontRegardless(); d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps:true)
+        HarnessScreen.present(d.window, web: d.web)
         _ = await js("WaffleStartPage.close(); WafflePower.host({occluded:false}); return true")
         let args = ["merge":merge]
         let query = await truthy("""
@@ -70,8 +66,7 @@ extension Harness {
             try! Data("{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s2\"}\n".utf8).write(to:folder.appendingPathComponent("Unrelated.wsch"))
         }
         let was = try! Data(contentsOf:member)
-        NSApp.activate(ignoringOtherApps:true)
-        d.window.makeKeyAndOrderFront(nil)
+        HarnessScreen.present(d.window, web: d.web)
         _ = await js("const welcome = document.querySelector('dialog.sp-dialog[open]'); [...(welcome?.querySelectorAll('button') || [])].find(b => /continue to editor/i.test(b.textContent || b.title || b.getAttribute('aria-label') || ''))?.click(); return true")
         d.application(NSApp,openFiles:[manifest.path])
         var page: Harness?
@@ -84,8 +79,7 @@ extension Harness {
         }
         log(opened,"Finder opens the temporary native folder")
         guard let h = page else {note("state="+String(describing:await js("return {s:document.querySelector('#status')?.textContent,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,130))}")));return}
-        h.d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps:true)
+        HarnessScreen.present(h.d.window, web: h.d.web)
         guard let file = ProcessInfo.processInfo.environment["HARNESS_DRAFT_PROBE"],
               let probe = try? String(contentsOfFile:file,encoding:.utf8) else {log(false,"browser draft probe is installed");return}
         var args: [String:Any] = ["phase":phase]

@@ -113,6 +113,7 @@ extension Desktop {
 
     @discardableResult
     func expectFocus(_ window: NSWindow, _ name: String, wasActive: Bool, timeout: Double = 5, keyOnly: Bool = false) async -> Bool {
+        guard HarnessScreen.needsActiveApp(name) else { return false }
         var observedActivation = wasActive
         let focused = await until(timeout) {
             guard NSApp.isActive else { return false }
@@ -340,13 +341,13 @@ extension Desktop {
         return inside
     }
 
-    func keyEquivalentPause() {
-        d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    /// Sends ⌘⇧Esc to the editor window; returns the route it took.
+    func keyEquivalentPause() -> String {
+        HarnessScreen.present(d.window, web: d.web)
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber,
                                      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
-        NSApp.sendEvent(event)
+        return HarnessScreen.send(key: event, to: d.window)
     }
 
     func postKey(_ key: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [.command]) {
@@ -370,9 +371,10 @@ extension Desktop {
             """)
         log(ready, "the native keyboard fixture opens a board")
         guard ready else { return }
+        // Every check below types into the key window through the active app's event queue.
+        guard HarnessScreen.needsActiveApp("the keys suite's native key events") else { return }
         let wasActive = NSApp.isActive
-        d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        HarnessScreen.present(d.window, web: d.web)
         guard await expectFocus(d.window, "the keyboard test window has focus", wasActive: wasActive, timeout: 4, keyOnly: true) else { return }
         _ = d.window.makeFirstResponder(d.web)
         _ = await js("WaffleNavHost.canvas().focus(); return true")
@@ -1052,9 +1054,8 @@ extension Desktop {
             && extInfo?["srcdoc"] as? Bool == true, "extension activates in the sandboxed about:srcdoc frame", ext)
 
         // 3. Pause All Extensions with ⌘⇧Esc
-        keyEquivalentPause()
+        var how = keyEquivalentPause()
         var paused = await until(3) { await truthy("return WaffleExtensions.safeMode === true") }
-        var how = "key event through NSApp.sendEvent"
         if !paused {
             if let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: d.window.windowNumber,
                                          context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
@@ -1064,7 +1065,7 @@ extension Desktop {
             how = "main menu key equivalent"
         }
         let after = await js("return {safe: WaffleExtensions.safeMode, workers: WaffleExtensions.workers.length, status: WaffleExtensions.list().find(e => e.id === 'waffle.calculators')?.status}")
-        log(paused, "⌘⇧Esc pauses all extensions (" + how + ")", after)
+        log(paused, "⌘⇧Esc pauses all extensions", ["route": how, "state": after ?? NSNull()])
         await shot("02-extensions-paused")
         _ = await js("WaffleExtensions.setSafeMode(false); return true")
 
@@ -1367,11 +1368,8 @@ extension Desktop {
             graph["branches"] as? [String] == ["feature/connector", "main"] && graph["tags"] as? [String] == ["v0.1"],
             "revision picker: commit graph with lanes, branch and tag chips", graph)
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
-        // Use the UI harness's on-screen setting for unattended runs with the display asleep.
-        let screen = UIProbes(self)
-        screen.setOcclusionDetection(false)
-        d.window.orderOut(nil); d.window.orderFrontRegardless(); d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // The page renders as on screen, also for unattended runs with the display asleep.
+        HarnessScreen.present(d.window, web: d.web)
         _ = await js("WafflePower.host({occluded:false}); return true")
         // The native file-origin worker must produce real design summaries and previews.
         _ = await js("WaffleNavHost.act('project-history'); return true")
@@ -1387,7 +1385,6 @@ extension Desktop {
         log(visual, "Project History renders first-parent design summaries in a file-origin worker", await js("return {power:WafflePower.state(), hidden:document.hidden, height:document.querySelector('.hv-scroll')?.clientHeight, rows:document.querySelectorAll('.hv-row').length, line:document.querySelector('.hv-headline')?.textContent}"))
         await shot("project-history")
         _ = await js("WaffleHistoryView.close(); return true")
-        screen.setOcclusionDetection(true)
         // File history
         _ = await js("WaffleNavHost.act('file-history'); return true")
         let fh = await until(15) { await truthy("""
@@ -1908,6 +1905,6 @@ let application = NSApplication.shared
 let desktop = Desktop()
 application.delegate = desktop
 if suite.hasPrefix("startup") { StartupFrames.applyAppearance(); StartupFrames.begin { desktop.window } }
-application.setActivationPolicy(ProcessInfo.processInfo.environment["HARNESS_BACKGROUND"] == "1" ? .accessory : .regular)
+application.setActivationPolicy(HarnessScreen.activationPolicy)
 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Task { @MainActor in await Harness(desktop).run() } }
 application.run()
