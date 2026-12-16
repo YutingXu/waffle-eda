@@ -135,19 +135,20 @@ globalThis.WaffleKiCadImport = (() => {
     F().spend(points.length);
     points[0] = P(a);
     points[points.length - 1] = P(b);
-    return {points, arc};
+    return {points, arc: A.fileArc(arc)};
   }
-  // A drawn arc keeps the importer's sampled points and gains the exact arc they follow (model.js pathArc).
+  // A drawn arc keeps the importer's sampled points and gains the exact arc they follow (model.js pathArc),
+  // as the saved project holds it (model.js fileArc).
   // An arc given by its centre and angle (KiCad 5) brings the exact arc; three points are fitted.
   const drawnArc = through => {
     const arc = through && (through.exact || G().arcFrom3(through.a, through.m, through.b));
-    return arc ? {arc} : {};
+    return arc ? {arc: A.fileArc(arc)} : {};
   };
   // A symbol arc as the symbol editor holds it (sch-curves.js arc): screen degrees, clockwise from start to end.
   function symbolArc(points, g) {
     if (!g) return {points};
-    const start = -(g.ccw ? g.end : g.start);
-    return {points, arc: {x: g.c[0], y: g.c[1], r: g.r, start, end: start + Math.abs(A.arcSweep(g))}};
+    const f = A.fileArc(g), start = -(f.ccw ? f.end : f.start);
+    return {points, arc: {x: f.c[0], y: f.c[1], r: f.r, start, end: start + Math.abs(A.arcSweep(f))}};
   }
   // ------------------------------------------------------------ shared geometry
   // A cubic Bézier as 16 even steps beside its control points relative to the first, sampled by

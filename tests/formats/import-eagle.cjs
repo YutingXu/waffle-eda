@@ -60,7 +60,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   const text = fixture("demo-eagle.brd")
     .replace('<wire x1="-1.5" y1="0.7" x2="1.5" y2="0.7" width="0.127" layer="21"/>', '$&<wire x1="-1" y1="0" x2="1" y2="0" width="0.127" layer="21" curve="-180"/>')
     .replace('<wire x1="-1.27" y1="1.27" x2="3.81" y2="1.27" width="0.127" layer="21"/>', '$&<wire x1="0" y1="2" x2="2" y2="0" width="0.127" layer="21" curve="90"/>')
-    .replace("<plain>", '<plain><wire x1="20" y1="20" x2="30" y2="20" width="0.2" layer="21" curve="180"/>');
+    .replace("<plain>", '<plain><wire x1="20" y1="20" x2="30" y2="20" width="0.2" layer="21" curve="180"/>')
+    .replace('<wire x1="20" y1="5" x2="35" y2="5" width="0.254" layer="16"/>', '$&<wire x1="35" y1="5" x2="38.1" y2="8.3" width="0.254" layer="16" curve="-77.3"/>');
   const [r] = I.readSet([{name: "curves.brd", bytes: enc.encode(text)}]);
   const mid = s => { const g = A.pathArc(s); return g && A.arcPoint(g, g.start + A.arcSweep(g) / 2); };
   const shapeOf = name => r.library.find(d => d.footprint?.name === name).footprint.shapes.find(s => s.arc);
@@ -70,6 +71,11 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   // J1 is mirrored (MR0), so its package is drawn reflected in X.
   assert.ok(nearP(H.points[0], [0, -2]) && nearP(H.points.at(-1), [-2, 0]) && nearP(mid(H), [Math.SQRT2 - 2, Math.SQRT2 - 2]), "mirrored package arc " + JSON.stringify(mid(H)));
   assert.ok(nearP(plain.points[0], [20, -20]) && nearP(plain.points.at(-1), [30, -20]) && nearP(mid(plain), [25, -15]), "board arc " + JSON.stringify(mid(plain)));
+  // Each arc is the one a saved project reads back (format-2-values.js), so outputs do not move after the first save.
+  for (const f of ["format-2-units", "format-2-values"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const track = r.documents[0].items.find(i => i.kind === "track" && i.arc), V = WaffleFormat2Values;
+  assert.ok(track && A.pathArc(track), "a curved copper wire keeps its arc");
+  for (const item of [R, H, plain, track]) assert.deepEqual(V.decode(V.encode(item.arc)), item.arc, "a saved " + item.kind + " arc reads back as imported");
 }
 // A curved drawn wire is sampled once, so it spends its points from the 2,000,000-point import budget
 // (sexpr.js BUDGET) once: wires worth 1.2 M points import.
