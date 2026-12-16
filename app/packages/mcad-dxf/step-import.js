@@ -33,7 +33,8 @@
 globalThis.WaffleSTEPImport = (() => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
   function STEPCore() {
-    const LIMITS = {bytes: 32 * 1048576, entities: 400000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000};
+    // A 32 MB file of real records (40 to 60 bytes each) holds up to about 800000 entities; each costs about 0.6 kB here.
+    const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000};
     const TAU = Math.PI * 2;
     class Limit extends Error {}
 
@@ -451,7 +452,10 @@ globalThis.WaffleSTEPImport = (() => {
       }
 
       // Representation tree from the root (the shape of the top product), with transforms.
-      const repTf = new Map(), children = new Map(), productReps = new Map(), parentFor = new Map();
+      // Placements other than axis placements (a Cartesian transformation operator can scale or mirror) and
+      // representation items that are not B-rep solids or shells are counted for the notes, never dropped silently.
+      const repTf = new Map(), children = new Map(), productReps = new Map(), parentFor = new Map(), unread = new Map();
+      let untransformed = 0;
       for (const e of E.values()) {
         const shape = args(e, "SHAPE_DEFINITION_REPRESENTATION");
         const def = shape && args(get(shape[0]), "PRODUCT_DEFINITION_SHAPE")?.[2]?.r;
@@ -482,6 +486,7 @@ globalThis.WaffleSTEPImport = (() => {
         if (rel) {
           const idt = args(get(rel[0]), "ITEM_DEFINED_TRANSFORMATION");
           if (idt) M = mul(matOf(frame(idt[3], repScale(get(rr[3])))), inv(matOf(frame(idt[2], repScale(get(rr[2]))))));
+          if (!idt || !isA(get(idt[2]), "AXIS2_PLACEMENT_3D") || !isA(get(idt[3]), "AXIS2_PLACEMENT_3D")) untransformed++;
         }
         if (rr[2]?.r != null && rr[3]?.r != null) {
           if (parentFor.get(id) === rr[2].r) addChild(rr[2].r, rr[3].r, inv(M));
@@ -503,8 +508,8 @@ globalThis.WaffleSTEPImport = (() => {
       }
       if (!roots.length) for (const [id, e] of E) if (isRep(e) && !childSet.has(id)) roots.push(id);
       const queue = roots.map(r => ({id: r, M: I4, d: 0})), seen = new Set();
-      while (queue.length) {
-        const {id, M, d} = queue.shift();
+      for (let q = 0; q < queue.length; q++) {
+        const {id, M, d} = queue[q];
         if (d > L.refDepth) { notes.push("The model's assembly tree is deeper than " + L.refDepth + " levels; deeper parts were skipped."); continue; }
         const key = id + "|" + M.map(v => v.toFixed(6)).join(",");
         if (seen.has(key)) continue; seen.add(key);
@@ -748,15 +753,37 @@ globalThis.WaffleSTEPImport = (() => {
           un.sort((a, b) => ar(b) - ar(a));
           const th0 = Math.min(...un[0].pts.map(p => p[0])), th1 = Math.max(...un[0].pts.map(p => p[0]));
           for (const l of un.slice(1)) { const m = l.pts.reduce((s, p) => s + p[0], 0) / l.pts.length, k = m < th0 ? Math.ceil((th0 - m) / TAU) : m > th1 ? -Math.ceil((m - th1) / TAU) : 0; if (k) for (const p of l.pts) p[0] += k * TAU; }
-          const rings = un.map(l => l.pts.map(([th, h]) => { const id = vert(th, h); return [th * r, h, id]; }));
-          T = triangulateFace(rings);
-          if (!T.length) return false;
-          flip(T, UV);
+          T = un.length === 1 ? band(un[0].pts) : null;
+          if (!T) {
+            const rings = un.map(l => l.pts.map(([th, h]) => { const id = vert(th, h); return [th * r, h, id]; }));
+            T = triangulateFace(rings);
+            if (!T.length) return false;
+            flip(T, UV);
+          }
         } else return false;
         // Triangles are counter-clockwise in (r*theta, h), whose normal is the radial direction.
         if (!same) for (let i = 0; i < T.length; i += 3) { const s = T[i + 1]; T[i + 1] = T[i + 2]; T[i + 2] = s; }
         emit(g, P3, N3, T);
         return true;
+        // A partial wall between two heights over one angle range (an extruded edge, a slot end) is a strip of
+        // triangles that each span one step of either edge; a triangulation of the unwrapped loop can join
+        // points far apart round the axis, and its chords then cut inside the surface.
+        function band(pts) {
+          let lo = Infinity, hi = -Infinity;
+          for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
+          const e = 1e-6 * Math.max(1, hi - lo), chain = h => pts.filter(p => Math.abs(p[1] - h) <= e).map(p => p[0]).sort((a, b) => a - b).filter((t, i, a) => !i || t - a[i - 1] > 1e-9);
+          if (!(hi - lo > e) || pts.some(p => Math.abs(p[1] - lo) > e && Math.abs(p[1] - hi) > e)) return null;
+          const b = chain(lo), t = chain(hi), span = Math.max(1e-9, b.at(-1) - b[0]) * 1e-6;
+          if (b.length < 2 || t.length < 2 || Math.abs(b[0] - t[0]) > span || Math.abs(b.at(-1) - t.at(-1)) > span) return null;
+          const B = b.map(th => vert(th, lo)), U = t.map(th => vert(th, hi)), out = [];
+          // Angles of one generator at both heights are a tie that atan2 may break in the last bit, differently per
+          // engine: within span they are equal, and the bottom advances first.
+          for (let i = 0, j = 0; i < b.length - 1 || j < t.length - 1;) {
+            if (j === t.length - 1 || (i < b.length - 1 && b[i + 1] <= t[j + 1] + span)) { out.push(B[i], B[i + 1], U[j]); i++; }
+            else { out.push(B[i], U[j + 1], U[j]); j++; }
+          }
+          return out;
+        }
       }
       function shellFaces(sr, M, colour) {
         const sh = get(sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
@@ -775,12 +802,16 @@ globalThis.WaffleSTEPImport = (() => {
         if ((a = args(e, "MAPPED_ITEM"))) {
           const map = args(get(a[1]), "REPRESENTATION_MAP");
           if (!map) return;
+          if (!isA(get(a[2]), "AXIS2_PLACEMENT_3D") || !isA(get(map[0]), "AXIS2_PLACEMENT_3D")) untransformed++;
           const rep = get(map[1]), saved = scale, childScale = repScale(rep);
           const T = mul(M, mul(matOf(frame(a[2])), inv(matOf(frame(map[0], childScale)))));
           scale = childScale;
           for (const r of (rep?.a || [])[1] || []) item(r, T, depth + 1);
           scale = saved;
+          return;
         }
+        const type = e.t || Object.keys(e.parts).join(" ");
+        if (/BREP|SOLID|SHELL|SURFACE_MODEL|FACE_SET|CURVE_SET|TESSELLATED/.test(type)) unread.set(type, (unread.get(type) || 0) + 1);
       }
       for (const [id, list] of repTf) {
         const e = E.get(id), a = e?.t ? e.a : null;
@@ -799,6 +830,8 @@ globalThis.WaffleSTEPImport = (() => {
       }
       if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn as their boundary polygon.");
       if (stats.skipped) notes.push(stats.skipped + " faces had no readable boundary and were skipped.");
+      if (unread.size) notes.push([...unread].map(([type, n]) => n + " " + type).join(", ") + " representation item" + (unread.size > 1 || [...unread.values()][0] > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
+      if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
       stats.ms = Date.now() - t0;
       return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale};

@@ -133,6 +133,20 @@ function cylinderModel(r=2,h=5){
   assert.throws(() => SI.tessellate(wrap(data)), /Duplicate STEP instance #10/);
 }
 
+// Representation items it does not draw (a curve set) and a placement it cannot apply (a Cartesian
+// transformation operator, which may scale or mirror) are named in the notes, not dropped silently.
+{
+  const data="#10=CARTESIAN_POINT('',(0.,0.,0.));#11=CARTESIAN_POINT('',(1.,0.,0.));#12=CARTESIAN_POINT('',(0.,1.,0.));#20=POLY_LOOP('',(#10,#11,#12));"+
+    "#21=FACE_OUTER_BOUND('',#20,.T.);#22=FACE('',(#21));#23=CLOSED_SHELL('',(#22));#24=FACETED_BREP('t',#23);#25=SHAPE_REPRESENTATION('',(#24),#2);#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);"+
+    "#31=DIRECTION('',(0.,0.,1.));#32=DIRECTION('',(1.,0.,0.));#33=AXIS2_PLACEMENT_3D('',#10,#31,#32);#34=REPRESENTATION_MAP(#33,#25);"+
+    "#35=CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,$,#10,2.,$);#36=MAPPED_ITEM('',#34,#35);#40=POLYLINE('',(#10,#11));#41=GEOMETRIC_CURVE_SET('',(#40));"+
+    "#50=SHAPE_REPRESENTATION('',(#36,#41),#2);";
+  const notes=SI.tessellate(wrap(data)).notes.join(" ");
+  assert.match(notes,/1 GEOMETRIC_CURVE_SET representation item was not drawn/);
+  assert.match(notes,/1 placement uses a transformation other than an axis placement/);
+}
+// The byte cap bounds a real file, not the entity cap: a 23.6 MB board model holds 430,000 entities (55 bytes each).
+assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is not refused for its entity count");
 // 6. Speed: a 400-hole plate.
 {
   const doc=A.sheet("pcb","Big");doc.outline=[[0,0],[200,0],[200,200],[0,200]];

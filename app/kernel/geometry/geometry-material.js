@@ -159,6 +159,21 @@ globalThis.WaffleGeometryMaterial = (() => {
     return G.WafflePolygonPour.boolean(areas.map(areaRings), keep, 1e7)
       .map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
   }
+  // The board's material: its outline less its cutouts, as areas [{outer, holes}], the largest first. Cutouts
+  // inside the outline and apart keep their exact contours; one that meets the edge (a notch) or another cutout
+  // is merged by the boolean (as subtract does). Loops are board-shape contours or point rings.
+  function profile(contour, cutouts = []) {
+    const B = G.WaffleBoardShape, W = G.WaffleGeometry, flat = c => Array.isArray(c[0]) ? c : B.flattenContour(c, TOL);
+    const P = flat(contour), H = cutouts.map(flat), box = H.map(bounds), closed = p => [...p, p[0]];
+    const meets = (a, b) => W.polylineDistance(closed(a), closed(b)) <= TOL, inside = (a, b) => W.inRingAt(a[0][0], a[0][1], b);
+    const apart = H.every((h, i) => inside(h, P) && !meets(h, P) && H.every((g, j) => j <= i ||
+      !overlaps(extend(box[i], TOL), box[j]) || !meets(h, g) && !inside(g, h) && !inside(h, g)));
+    const loop = c => Array.isArray(c[0]) ? ring(c) : c;
+    if (apart) return [{outer: loop(contour), holes: cutouts.map(loop)}];
+    const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), size = a => Math.abs(B.polyArea(a.outline));
+    return G.WafflePolygonPour.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
+      .sort((a, b) => size(b) - size(a)).map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
+  }
   function containsCutter(loop, entry) {
     const {box, bore} = entry, {cutter} = bore;
     const [a, b] = loop;
@@ -260,5 +275,5 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
 
   return Object.freeze({datum, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
-    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, filmPieces: feature => filmArea(feature, true)});
+    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, filmPieces: feature => filmArea(feature, true)});
 })();

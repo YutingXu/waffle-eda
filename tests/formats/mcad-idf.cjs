@@ -53,9 +53,9 @@ const DATE = "2026-11-19T12:00:00Z";
   }
   assert.equal(omitted.length, 3);
   assert.equal(omitted[0][0], "Component placement");
-  assert.deepEqual(F.read(head + "STRAY\n\"P\" \"Q\" \"R2\"\n3 4 0 0 TOP PLACED\n").notes, ["1 incomplete .PLACEMENT line(s) were skipped."]);
+  assert.deepEqual(F.read(head + "STRAY\n\"P\" \"Q\" \"R2\"\n3 4 0 0 TOP PLACED\n.END_PLACEMENT\n").notes, ["1 incomplete .PLACEMENT line(s) were skipped."]);
   // A malformed number in a placement record still rejects the file: dropping the part would propose its removal.
-  assert.throws(() => F.read(head + "\"P\" \"Q\" \"R1\"\nabc 2 0 0 TOP PLACED\n"), /x is not a number/);
+  assert.throws(() => F.read(head + "\"P\" \"Q\" \"R1\"\nabc 2 0 0 TOP PLACED\n.END_PLACEMENT\n"), /x is not a number/);
 }
 // Circles, THOU units and bad input.
 {
@@ -154,5 +154,41 @@ const DATE = "2026-11-19T12:00:00Z";
     const edited = [...lines.slice(0, at), f.join(" "), ...lines.slice(at + 1)].join("\n");
     assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => o.kind), ["hole-add"], "a hole at X " + x);
   }
+}
+// A footprint that repeats a pad number (two "MH" mounting holes), two parts sharing the designator
+// REF** and a part with none: the written files read back propose nothing, and the second hole keeps its own key.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  p.library.push({id: "shield", name: "Shield", prefix: "J", footprint: {name: "Shield", height: 3, pads: [{number: "MH", x: -3, y: 0, w: 1, h: 1, drill: 1, plated: false}, {number: "MH", x: 3, y: 0, w: 1.2, h: 1.2, drill: 1.2, plated: false}]}});
+  d.items.push({id: "pS1", kind: "part", def: "shield", ref: "REF**", x: 15, y: 30, angle: 0}, {id: "pS2", kind: "part", def: "shield", ref: "REF**", x: 30, y: 33, angle: 90, layer: "Bottom"},
+    {id: "pS3", kind: "part", def: "res", ref: "", x: 50, y: 20, angle: 0});
+  assert.deepEqual(MC.snapshot(p, d).holes.filter(h => h.owner === "pS1").map(h => h.key), ["pS1/MH", "pS1/MH#2"]);
+  const w = F.write(p, d, {date: DATE});
+  assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), [], "an unchanged board proposes nothing");
+  // A file cut short inside a section is refused, not read as a board that lost what followed.
+  const cut = w.emn.text.slice(0, w.emn.text.indexOf(".END_PLACEMENT"));
+  assert.throws(() => F.read(cut, w.emp.text), /ends inside its \.PLACEMENT section/);
+}
+// Component heights come from the model's tessellated extent: a model in metres, one placed by a mapped
+// item 3 mm up, and one with a line whose base point is 499 m away (the raw points gave 0.002, 3 and 499000).
+{
+  const cube = (u, z = 1, extra = "", root = 92) => {
+    let d = "", n = 10; const id = () => ++n, P = [[0,0,0],[z,0,0],[z,z,0],[0,z,0],[0,0,z],[z,0,z],[z,z,z],[0,z,z]].map(q => { const i = id(); d += "#" + i + "=CARTESIAN_POINT('',(" + q.map(v => v.toFixed(4)).join(",") + "));"; return i; });
+    const faces = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]].map(f => { const l = id(), b = id(), fc = id(); d += "#" + l + "=POLY_LOOP('',(" + f.map(k => "#" + P[k]).join(",") + "));#" + b + "=FACE_OUTER_BOUND('',#" + l + ",.T.);#" + fc + "=FACE('',(#" + b + "));"; return fc; });
+    d += "#90=CLOSED_SHELL('',(" + faces.map(x => "#" + x).join(",") + "));#91=FACETED_BREP('c',#90);#92=SHAPE_REPRESENTATION('',(#91),#2);#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);" + extra +
+      "#200=PRODUCT('c','c','',(#203));#203=PRODUCT_CONTEXT('',#204,'mechanical');#204=APPLICATION_CONTEXT('');#201=PRODUCT_DEFINITION_FORMATION('','',#200);" +
+      "#202=PRODUCT_DEFINITION('design','',#201,#205);#205=PRODUCT_DEFINITION_CONTEXT('part definition',#204,'design');#206=PRODUCT_DEFINITION_SHAPE('','',#202);#207=SHAPE_DEFINITION_REPRESENTATION(#206,#" + root + ");";
+    return "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(" + u + ",.METRE.));\n" + d + "\nENDSEC;\nEND-ISO-10303-21;\n";
+  };
+  const placed = "#93=CARTESIAN_POINT('',(0.,0.,0.));#94=DIRECTION('',(0.,0.,1.));#95=DIRECTION('',(1.,0.,0.));#96=AXIS2_PLACEMENT_3D('',#93,#94,#95);#97=REPRESENTATION_MAP(#96,#92);" +
+    "#98=CARTESIAN_POINT('',(0.,0.,3.));#99=AXIS2_PLACEMENT_3D('',#98,#94,#95);#100=MAPPED_ITEM('',#97,#99);#101=SHAPE_REPRESENTATION('',(#100),#2);";
+  const far = "#93=CARTESIAN_POINT('',(0.,0.,499000.));#94=DIRECTION('',(0.,0.,1.));#95=VECTOR('',#94,1.);#96=LINE('',#93,#95);";
+  const p = mcadBoard(), d = p.documents[0];
+  [cube("$", 0.002), cube(".MILLI.", 1, placed, 101), cube(".MILLI.", 1, far)].forEach((stepText, k) => {
+    p.library.push({id: "m" + k, name: "M" + k, prefix: "X", footprint: {name: "M" + k, pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}]}});
+    d.items.push({id: "pM" + k, kind: "part", def: "m" + k, ref: "X" + k, x: 20 + 5 * k, y: 30, angle: 0, model3d: {stepText}});
+  });
+  assert.deepEqual(MC.snapshot(p, d).parts.filter(q => /^X/.test(q.ref)).map(q => q.height), [2, 4, 1]);
+  assert.match(F.write(p, d, {date: DATE}).emp.text, /"M0" "[^"]*" MM 2\n/);
 }
 console.log("SHIM-OK");

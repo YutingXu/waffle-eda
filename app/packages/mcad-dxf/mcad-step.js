@@ -82,20 +82,32 @@ globalThis.WaffleMCADStep = (() => {
   // ---------------------------------------------------------------- faces and sections
   const key2 = (x, y) => Math.round(x * Q) + "," + Math.round(y * Q);
   // Chain directed segments [[ax, ay, bx, by], ...] into closed loops (Y up).
+  // Ends meet in one cell of 1 / Q; failing that, within the board shape's own chaining tolerance: the faces
+  // either side of a joint can cut it apart by more, and an outline whose edges meet within that tolerance
+  // has walls that do too.
   function chain(segs) {
-    const from = new Map();
+    const from = new Map(), tol = G.WaffleGeometry.tolerance.curveChain, reach = Math.ceil(tol * Q);
     for (const s of segs) { const k = key2(s[0], s[1]); const l = from.get(k); if (l) l.push(s); else from.set(k, [s]); }
-    const used = new Set(), loops = [];
+    const used = new Set(), loops = [], meet = (x, y, a, b) => Math.hypot(x - a, y - b) <= tol;
+    // The unused segment starting at (x, y): in its own cell, else the nearest one within the tolerance.
+    const after = (x, y) => {
+      const i = Math.round(x * Q), j = Math.round(y * Q), own = (from.get(i + "," + j) || []).find(n => !used.has(n));
+      if (own) return own;
+      let best = null, d = tol;
+      for (let di = -reach; di <= reach; di++) for (let dj = -reach; dj <= reach; dj++)
+        for (const n of from.get((i + di) + "," + (j + dj)) || []) { const e = Math.hypot(x - n[0], y - n[1]); if (!used.has(n) && e <= d) { best = n; d = e; } }
+      return best;
+    };
     for (const s of segs) {
       if (used.has(s)) continue;
       const loop = [[s[0], s[1]]];
       let cur = s, guard = 0;
       used.add(s);
       while (guard++ < segs.length + 2) {
-        const k = key2(cur[2], cur[3]);
-        if (k === key2(loop[0][0], loop[0][1])) break;
+        if (key2(cur[2], cur[3]) === key2(loop[0][0], loop[0][1])) break;
+        const next = after(cur[2], cur[3]);
+        if (!next && loop.length >= 3 && meet(cur[2], cur[3], loop[0][0], loop[0][1])) break;
         loop.push([cur[2], cur[3]]);
-        const next = (from.get(k) || []).find(x => !used.has(x));
         if (!next) { loop.length = 0; break; }
         used.add(next); cur = next;
       }
@@ -149,9 +161,11 @@ globalThis.WaffleMCADStep = (() => {
     }
     return chain(segs);
   }
-  function section(enc, z) {
+  // band [lo, hi]: only triangles lying within it (the walls of one slab, not of the solids passing through it).
+  function section(enc, z, band) {
     const T = enc.tris, segs = [], zz = z + 1.37e-7;
     for (let t = 0; t < T.length; t += 9) {
+      if (band && !(Math.min(T[t + 2], T[t + 5], T[t + 8]) >= band[0] && Math.max(T[t + 2], T[t + 5], T[t + 8]) <= band[1])) continue;
       const pts = [];
       for (let e = 0; e < 3; e++) {
         const a = t + e * 3, b = t + ((e + 1) % 3) * 3, da = T[a + 2] - zz, db = T[b + 2] - zz;
@@ -224,26 +238,37 @@ globalThis.WaffleMCADStep = (() => {
   }
 
   // ---------------------------------------------------------------- board outline from a STEP
-  // The largest upward-facing horizontal level is the board top; a section through the board gives
-  // the outline; round inner loops up to 6.5 mm are holes, the other inner loops are cutouts.
+  // The board is a slab: an upward-facing horizontal level over a downward one of about the same area
+  // (through holes and cutouts leave both faces alike). A slab's section takes only the walls within it, and
+  // only loops that go through it (found again near each face): a pin through a hole or a part sunk into the
+  // board is not a hole. Of the three largest slabs, the one with the most holes and cutouts is the board (a
+  // display module overhanging the board is a slab without holes); with no slab, the largest upward level.
+  // Its section half way through (robust where the top face's triangulation bridges its holes) gives the
+  // outline; round inner loops up to 6.5 mm are holes, the other inner loops are cutouts.
   function boardFromStep(text, o = {}) {
     const res = typeof text === "string" ? SI().tessellate(text) : text;
     if (res.error || !res.parts?.length) throw Error("The STEP file could not be read" + (res.error ? ": " + res.error : "."));
     const enc = {name: "board", raw: trianglesOf(res)};
     place(enc, {});
-    const lv = levels(enc).filter(l => l.up);
+    const all = levels(enc), lv = all.filter(l => l.up);
     if (!lv.length) throw Error("The STEP has no horizontal faces: it does not look like a board.");
-    const top = o.z != null ? lv.find(l => Math.abs(l.z - o.z) < 1e-3) || lv[0] : lv[0];
-    // The board's own bottom: the largest downward level under the top. The outline is a section
-    // half way through the board (robust where the top face's triangulation bridges its holes).
-    const under = levels(enc).filter(l => !l.up && l.z < top.z - 1e-3)[0], bottom = under ? under.z : top.z - 1.6;
-    const loops = section(enc, (top.z + bottom) / 2).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));
-    const outer = loops[0], design = {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
+    const below = t => all.filter(l => !l.up && l.z < t.z - 1e-3), twin = t => below(t).filter(l => Math.abs(l.area - t.area) <= 0.05 * t.area).sort((a, b) => b.z - a.z)[0];
+    // A slab's loops go through it: each has one with its centre at a tenth of the thickness from each face too.
+    const centre = l => { const b = boxOf(l); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
+    const cut = top => {
+      const under = twin(top) || below(top)[0], bottom = under ? under.z : top.z - 1.6, band = under && [bottom - 1e-3, top.z + 1e-3];
+      const at = f => { const m = new Map(); for (const l of section(enc, bottom + f * (top.z - bottom), band)) { const [x, y] = centre(l); m.set(Math.round(x * 100) + "," + Math.round(y * 100), [x, y]); } return m; };
+      const near = (m, [x, y]) => { const i = Math.round(x * 100), j = Math.round(y * 100); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const c = m.get((i + a) + "," + (j + b)); if (c && Math.hypot(c[0] - x, c[1] - y) <= 0.01) return true; } return false; };
+      const lo = at(0.1), hi = at(0.9), loops = section(enc, (top.z + bottom) / 2, band).filter(l => { const c = centre(l); return near(lo, c) && near(hi, c); }).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));
+      return {top, bottom, loops, voids: voids(loops)};
+    };
+    const slabs = o.z != null ? [lv.find(l => Math.abs(l.z - o.z) < 1e-3) || lv[0]] : lv.filter(twin).slice(0, 3);
+    const {top, bottom, loops, voids: inner} = (slabs.length ? slabs : [lv[0]]).map(cut).reduce((a, b) => b.voids.length > a.voids.length ? b : a);
+    const outer = loops[0], design = {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, precision: 0.001, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
       header: {system: "STEP", creator: "", transaction: "Board top at z = " + top.z}, board: null};
     if (!outer) throw Error("The board top face has no closed outline.");
     const cutouts = [];
-    for (const l of loops.slice(1)) {
-      if (!inside(outer, l[0][0], l[0][1])) continue;
+    for (const l of inner) {
       const fit = circleFit(l);
       if (fit && fit.d <= (o.maxHole ?? 6.5)) design.holes.push({ident: null, x: Math.round(fit.c[0] * 1e4) / 1e4, y: Math.round(-fit.c[1] * 1e4) / 1e4, d: Math.round(fit.d * 1e3) / 1e3, plated: false});
       else cutouts.push(down(l));
@@ -251,6 +276,22 @@ globalThis.WaffleMCADStep = (() => {
     let w = outer; if (area(w) < 0) w = w.slice().reverse();
     design.board = {ident: null, outline: down(w), cutouts, thickness: Math.round((top.z - bottom) * 1e4) / 1e4};
     return design;
+  }
+  // The board's holes and cutouts in a section sorted largest first: loops directly inside the outline (the
+  // nearest loop around them) that run against it. A section keeps material on the left, so a loop running with
+  // the outline is material (a pin through a hole), and a loop inside one is that part's own (a can's inner wall).
+  const boxOf = l => l.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  function voids(loops) {
+    if (!loops.length) return [];
+    const box = loops.map(boxOf);
+    const sign = Math.sign(area(loops[0])), out = [];
+    for (let i = 1; i < loops.length; i++) {
+      const [x, y] = loops[i][0];
+      let parent = -1;
+      for (let j = i - 1; j >= 0 && parent < 0; j--) if (box[j][0] <= x && x <= box[j][2] && box[j][1] <= y && y <= box[j][3] && inside(loops[j], x, y)) parent = j;
+      if (parent === 0 && Math.sign(area(loops[i])) !== sign) out.push(loops[i]);
+    }
+    return out;
   }
   function circleFit(P) {
     if (P.length < 6) return null;
