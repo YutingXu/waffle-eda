@@ -97,6 +97,7 @@ case $step in
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
     run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+    run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
     run "module closure and silent fallbacks (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
@@ -220,7 +221,31 @@ case $step in
     run "Remembered foreign export targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-export-target.cjs
     run "Browser source picker and remembered export in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-source-picker.js
     run "Apricot Preview Labs on file and HTTP in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-preview-labs.js
-    run "Butter table authoring, clipboard and viewport" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables.js ;;
+    run "Butter table authoring, clipboard and viewport" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables.js
+    run "Rich notes pan without paragraph layout in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-rich-note-pan.js
+    run "Constraint and Testpoint Managers in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/checks/browser-section9-ui.cjs
+    run "Connection preview gestures in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/connection-preview/browser.cjs
+    run "Connection preview hover cards in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/connection-preview/hover-cards.cjs
+    run "Drop targets and transfer status in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-butter-drop-ui.js
+    run "Approved media drop, staging and Undo in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-butter-drop.js
+    run "Motion developer extension in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-butter-motion-ui.js
+    run "Palette extension providers, forms and equations in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-palette-extensions.js
+    run "Personal palette items and Preferences targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-palette-personal.js
+    run "PowerPoint export read independently in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/extensions/browser-pptx-export.js
+    run "ODB++ output card in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-butter-odb-ui.js
+    run "Gerber Viewer Mode without a project in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-gerber-viewer-mode.js
+    run "History dock pager, preview and restore in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/history/browser-butter-visual-history-ui.js
+    run "Windows list states in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/native-bridge/browser-butter-windows-ui.js
+    run "Datasheet reader in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-datasheets-ui.js
+    run "Table editor in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables-ui.js
+    run "Mentions in notes and reviews in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-mentions.js
+    run "Rich notes input, Markdown and inline TeX in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-rich-notes.js
+    run "Sheet Overview navigation in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-sheet-overview.js
+    run "Saved views panel in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-butter-saved-views-ui.js
+    run "Folder schematic closure on demand in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-schematic.js
+    run "Links open from every opener in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-links-open.cjs
+    run "Saved views capture, Undo and vector PDF in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-saved-views.js
+    run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js ;;
   *) echo "unknown step $step" >&2; exit 2 ;;
 esac
 exit $fail

@@ -1,1 +1,1 @@
-{"dynamicSuite":"tests/notebook/butter-datasheets.py"}
+{"dynamicSuite":"tests/notebook/butter-datasheets.py","optionalBackend":{"snip":"WAFFLE_PDF_CANVAS_ROOT"}}

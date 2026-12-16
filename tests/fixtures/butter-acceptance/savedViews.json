@@ -128,7 +128,9 @@
         "untrusted_design_text.filter.count": 1,
         "untrusted_design_text.filter.rows": [
           {
-            "id": "run"
+            "documentId": "board",
+            "id": "run",
+            "kind": "track"
           }
         ],
         "untrusted_design_text.missingSelection": []
@@ -161,7 +163,9 @@
         "untrusted_design_text.filter.count": 1,
         "untrusted_design_text.filter.rows": [
           {
-            "id": "run"
+            "documentId": "board",
+            "id": "run",
+            "kind": "track"
           }
         ],
         "untrusted_design_text.missingSelection": []
