@@ -76,20 +76,22 @@ const describe = r => r.cat + " " + r.v.map(x => round(x, 4)).join(",") + (r.ref
 function boardOf(model) { return model.documents.find(d => d.kind === "pcb"); }
 function defsOf(model) { return new Map(model.library.map(d => [d.id, d])); }
 
+// A stroked path (track, graphic, footprint shape) as rows: one arc row, or one row per segment.
+function pathRows(rows, layer, item, place, net, ref) {
+  const A = Waffle, arc = item.arc || A.pathArc?.(item);
+  if (arc && arc.r > 0) {
+    const sweep = A.arcSweep(arc), at = t => place(A.arcPoint(arc, t));
+    rows.arcs.push(arcRow(layer, place(arc.c), arc.r, item.width || 0, sweep, at(arc.start), at(arc.start + sweep), at(arc.start + sweep / 2), net, ref));
+    return;
+  }
+  const pts = item.points || [];
+  for (let i = 0; i + 1 < pts.length; i++) rows.tracks.push(segRow(layer, place(pts[i]), place(pts[i + 1]), item.width || 0, net, ref));
+}
 // Placed copper from the Waffle model, in the Waffle frame (mm, Y down).
 function waffleCopper(model) {
   const A = Waffle, board = boardOf(model), defs = defsOf(model);
   const rows = {tracks:[], arcs:[], pads:[], vias:[], slots:[]}, parts = [];
-  function path(layer, item, place, net, ref) {
-    const arc = item.arc || A.pathArc?.(item);
-    if (arc && arc.r > 0) {
-      const sweep = A.arcSweep(arc), at = t => place(A.arcPoint(arc, t));
-      rows.arcs.push(arcRow(layer, place(arc.c), arc.r, item.width || 0, sweep, at(arc.start), at(arc.start + sweep), at(arc.start + sweep / 2), net, ref));
-      return;
-    }
-    const pts = item.points || [];
-    for (let i = 0; i + 1 < pts.length; i++) rows.tracks.push(segRow(layer, place(pts[i]), place(pts[i + 1]), item.width || 0, net, ref));
-  }
+  const path = (layer, item, place, net, ref) => pathRows(rows, layer, item, place, net, ref);
   function pad(p, at, angle, layer, ref, mirror = false) {
     if (p.drill > 0 && p.slotLength > p.drill) {
       const slotTurn = (p.slotAngle || 0) * (mirror ? -1 : 1);
@@ -735,51 +737,56 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   // As the hosts plot a saved project: its legacy view with the retained manufacturing data.
   const second = outputDigest(generate(Waffle.validate(WaffleTranslatorProvenance.toLegacy(reopened, reopened.manufacturing)), fixture, layers));
   const pours = {legacy:pourState(model), imported:pourState(imported.model), reopened:pourState(reopened)};
-  // Byte-identical, or geometry-identical: the same text with every number within two units of
-  // its last written digit (the native format stores integer nanometres; imported floats round once).
-  const near = (a, b) => {
-    if (a == null || b == null) return false;
-    const num = /-?\d+(?:\.\d+)?/g, sa = a.replace(num, "#"), sb = b.replace(num, "#");
-    if (sa !== sb) return false;
-    const na = a.match(num) || [], nb = b.match(num) || [];
-    return na.every((x, i) => {
-      const places = Math.max((x.split(".")[1] || "").length, (nb[i].split(".")[1] || "").length);
-      return Math.abs(+x - +nb[i]) <= (places === 0 ? 0 : 2 * 10 ** -places + 1e-12);
-    });
-  };
-  const keys = Object.keys({...first, ...second});
-  // A plot whose text changed (draw order, aperture numbering) can still be the same image.
-  const R = require("../altium-fidelity/raster.cjs");
-  const sameImage = k => {
-    if (!/\.(G[A-Z0-9]+|gbr)$/i.test(k) || first[k] == null || second[k] == null) return false;
-    try { return R.compare(C.parseGerber(first[k]), C.parseGerber(second[k])).xorMm2 <= 0.05; } catch { return false; }
-  };
-  const reordered = keys.filter(k => first[k] !== second[k] && !near(first[k], second[k]) && sameImage(k));
-  const changed = keys.filter(k => first[k] !== second[k] && !near(first[k], second[k]) && !reordered.includes(k));
-  // For the report: how many lines differ, and the largest numeric change on a line of the same shape.
-  const describeChange = k => {
-    const a = String(first[k] ?? "").split("\n"), b = String(second[k] ?? "").split("\n");
-    let lines = 0, worst = 0, shape = 0;
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      if (a[i] === b[i]) continue;
-      lines++;
-      const na = (a[i] || "").match(/-?\d+(?:\.\d+)?/g) || [], nb = (b[i] || "").match(/-?\d+(?:\.\d+)?/g) || [];
-      if ((a[i] || "").replace(/-?\d+(?:\.\d+)?/g, "#") !== (b[i] || "").replace(/-?\d+(?:\.\d+)?/g, "#")) { shape++; continue; }
-      na.forEach((x, j) => { worst = Math.max(worst, Math.abs(+x - +nb[j])); });
-    }
-    return k + ": " + lines + " lines differ" + (shape ? ", " + shape + " change shape" : "") + ", largest numeric change " + worst + " (file units)";
-  };
-  const rounded = keys.filter(k => first[k] !== second[k] && near(first[k], second[k]));
+  const outputs = compareOutputs(first, second);
   return [
     check("roundtrip.reopen-no-rewrite", rewritten.length === 0, {members:saved.members.size, resaved:manifest.members.length + 1, rewritten:rewritten.length}, rewritten),
     // The working copy, its legacy view and the reopened project agree on the stored copper: none
     // of them may judge it stale while another does (a background repour would replace it).
     check("roundtrip.pours-current", (pours.imported === "none" || pours.reopened !== "stale") && pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
-    check("roundtrip.outputs-identical", !changed.length, {files:keys.length, byteIdentical:keys.length - changed.length - rounded.length - reordered.length, lastDigitRounding:rounded.length, sameImageReordered:reordered.length, changed:changed.length}, changed.map(k => {
-      const xor = /\.(G[A-Z0-9]+|gbr)$/i.test(k) ? (() => { try { return R.compare(C.parseGerber(first[k]), C.parseGerber(second[k])).xorMm2; } catch { return null; } })() : null;
-      return describeChange(k) + (xor != null ? ", image XOR " + xor + " mm²" : "");
-    })),
+    check("roundtrip.outputs-identical", !outputs.metric.changed, outputs.metric, outputs.detail),
   ];
+}
+
+// Two output digests ({name: text}) compared as the round trips need: byte-identical, or
+// geometry-identical (the same text with every number within two units of its last written digit:
+// the native format stores integer nanometres, imported floats round once), or the same image.
+const NUMBER = /-?\d+(?:\.\d+)?/g;
+function nearText(a, b) {
+  if (a == null || b == null) return false;
+  if (a.replace(NUMBER, "#") !== b.replace(NUMBER, "#")) return false;
+  const na = a.match(NUMBER) || [], nb = b.match(NUMBER) || [];
+  return na.every((x, i) => {
+    const places = Math.max((x.split(".")[1] || "").length, (nb[i].split(".")[1] || "").length);
+    return Math.abs(+x - +nb[i]) <= (places === 0 ? 0 : 2 * 10 ** -places + 1e-12);
+  });
+}
+// For the report: how many lines differ, and the largest numeric change on a line of the same shape.
+function describeChange(name, before, after) {
+  const a = String(before ?? "").split("\n"), b = String(after ?? "").split("\n");
+  let lines = 0, worst = 0, shape = 0;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (a[i] === b[i]) continue;
+    lines++;
+    const na = (a[i] || "").match(NUMBER) || [], nb = (b[i] || "").match(NUMBER) || [];
+    if ((a[i] || "").replace(NUMBER, "#") !== (b[i] || "").replace(NUMBER, "#")) { shape++; continue; }
+    na.forEach((x, j) => { worst = Math.max(worst, Math.abs(+x - +nb[j])); });
+  }
+  return {lines, text:name + ": " + (before == null ? "added, " : after == null ? "dropped, " : "") + lines + " lines differ" +
+    (shape ? ", " + shape + " change shape" : "") + ", largest numeric change " + round(worst, 6) + " (file units)"};
+}
+function compareOutputs(first, second) {
+  const keys = Object.keys({...first, ...second});
+  // A plot whose text changed (draw order, aperture numbering) can still be the same image.
+  const R = require("../altium-fidelity/raster.cjs");
+  const xorOf = k => {
+    if (!/\.(G[A-Z0-9]+|gbr)$/i.test(k) || first[k] == null || second[k] == null) return null;
+    try { return R.compare(C.parseGerber(first[k]), C.parseGerber(second[k])).xorMm2; } catch { return null; }
+  };
+  const differ = keys.filter(k => first[k] !== second[k]), rounded = differ.filter(k => nearText(first[k], second[k]));
+  const reordered = differ.filter(k => !rounded.includes(k) && (xorOf(k) ?? Infinity) <= 0.05);
+  const changed = differ.filter(k => !rounded.includes(k) && !reordered.includes(k));
+  return {metric:{files:keys.length, byteIdentical:keys.length - differ.length, lastDigitRounding:rounded.length, sameImageReordered:reordered.length, changed:changed.length},
+    detail:changed.map(k => { const xor = xorOf(k); return describeChange(k, first[k], second[k]).text + (xor != null ? ", image XOR " + xor + " mm²" : ""); })};
 }
 
 function ipc2581Check(model, board, fixture = {}, ipcMod = globalThis.WaffleIPC2581) {
@@ -817,30 +824,289 @@ function gerberX2Check(fab) {
     {files:gerberFiles.length, errors, errorKinds:[...kinds].sort()}, issues);
 }
 
+// ------------------------------------------------------------------ foreign round trip
+// The project's own format: import -> export -> import of that export -> export again, the way
+// File > Export writes an imported project back (import-export.js prepare: the whole project, used
+// features reported, the import's provenance with its retained originals). As in the native round
+// trip, Waffle's own first result is the reference: a codec must reach a fixed point on its format.
+const FOREIGN = new Set(["altium", "kicad", "eagle", "easyeda"]);
+const isNode = typeof Buffer === "function" && !Buffer.prototype.dv;  // not the JavaScriptCore shim
+const view = b => Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+const latin1 = bytes => isNode ? view(bytes).toString("latin1") : Array.from(bytes, c => String.fromCharCode(c)).join("");
+const unlatin1 = text => isNode ? new Uint8Array(Buffer.from(text, "latin1")) : Uint8Array.from(text, c => c.charCodeAt(0));
+const sameBytes = (a, b) => a.length === b.length && (isNode ? view(a).equals(view(b)) : a.every((x, i) => x === b[i]));
+function foreignExport(translator, imported) {
+  const r = WaffleTranslators.export(translator, WaffleImportExport.snapshot(imported.model), {scope:"project", usedFeatures:true, provenance:imported.provenance});
+  return {report:r.report, details:r.details || {}, files:r.files.map(f => ({name:f.name, bytes:f.bytes == null ? utf8(f.text) : f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes)}))};
+}
+// foreign.export: every design document is written, or the export report says it was dropped.
+function foreignExportCheck(imported, exported) {
+  const docs = WaffleImportExport.snapshot(imported.model).documents.filter(d => d.kind === "pcb" || d.kind === "schematic");
+  const names = new Set(exported.files.map(f => f.name)), written = new Set(exported.details.documents || []);
+  for (const o of exported.details.outputs || []) if (names.has(o.name)) for (const id of [o.documentId, ...(o.documentIds || [])]) if (id) written.add(id);
+  const rows = exported.report.kinds, total = k => rows.reduce((n, r) => n + (r[k] || 0), 0);
+  const reported = {pcb:rows.find(r => r.kind === "PCB document")?.dropped || 0, schematic:rows.find(r => r.kind === "Schematic document")?.dropped || 0};
+  const unwritten = docs.filter(d => !written.has(d.id)), silent = unwritten.filter(d => reported[d.kind]-- <= 0);
+  const lossy = rows.filter(r => r.approximated || r.dropped).sort((a, b) => b.approximated + b.dropped - a.approximated - a.dropped);
+  return check("foreign.export", exported.files.length > 0 && !silent.length,
+    {files:exported.files.length, bytes:exported.files.reduce((n, f) => n + f.bytes.length, 0), documents:docs.length, written:docs.length - unwritten.length,
+      missing:silent.length, kept:total("kept"), approximated:total("approximated"), dropped:total("dropped"), notes:exported.report.notes.length},
+    [...silent.map(d => "not written and not reported: " + d.kind + " " + d.name),
+      ...lossy.map(r => "reported " + r.kind + ": approximated " + (r.approximated || 0) + ", dropped " + (r.dropped || 0) +
+        (r.references?.[0]?.reason ? " (" + r.references[0].reason.slice(0, 100) + ")" : ""))]);
+}
+function foreignImport(exported, translator, name) {
+  return WaffleTranslators.import(exported.files.map(f => ({name:f.name.split("/").pop(), bytes:f.bytes})), {name, source_rules:"use", translator});
+}
+// Strict file comparison (fixed point, determinism): byte-identical or changed, per file.
+function compareFiles(before, after) {
+  const a = new Map(before.map(f => [f.name, f.bytes])), b = new Map(after.map(f => [f.name, f.bytes]));
+  const names = [...new Set([...a.keys(), ...b.keys()])].sort(), changedLines = {}, detail = [];
+  for (const name of names) {
+    const x = a.get(name), y = b.get(name);
+    if (x && y && sameBytes(x, y)) continue;
+    const d = describeChange(name, x && latin1(x), y && latin1(y));
+    changedLines[name] = d.lines; detail.push(d.text);
+  }
+  return {metric:{files:names.length, byteIdentical:names.length - detail.length, changed:detail.length, changedLines}, detail};
+}
+
+// The model read back from Waffle's own export against the first import's, by class. Each class
+// gives the objects compared, how many differ (lost, new, moved, renamed or re-valued) and the
+// largest numeric deviation among the objects it could pair (mm, or degrees for angles). A codec
+// reading its own output back must reproduce every value to EXACT (half of the coarsest file
+// resolution, Altium's 0.0001 mil, with float margin); pairing uses the model checks' matcher and
+// tolerances, so a larger move shows as one object lost and one new.
+const EXACT = 1.5e-6;
+function classDiff() { return {compared:0, changed:0, maxDeviation:0, examples:[]}; }
+function differ(out, text, deviation = 0) {
+  out.changed++; out.maxDeviation = Math.max(out.maxDeviation, deviation);
+  if (out.examples.length < 3) out.examples.push(text);
+}
+function rowsDiff(before, after, out = classDiff()) {
+  const m = match(before, after);
+  out.compared += before.length;
+  for (const r of m.missing) differ(out, "lost " + describe(r));
+  for (const r of m.extra) differ(out, "new " + describe(r));
+  for (const [s, w] of m.pairs) {
+    const dev = Math.min(...[s.v, s.alt].filter(Boolean).map(v => Math.max(...v.map((x, i) => Math.abs(x - w.v[i])))));
+    const net = (s.net || "") !== (w.net || "");
+    if (dev > EXACT || net) differ(out, describe(s) + (dev > EXACT ? " moved " + round(dev, 6) : "") + (net ? " net " + (s.net || "(none)") + " -> " + (w.net || "(none)") : ""), dev);
+    else out.maxDeviation = Math.max(out.maxDeviation, dev);
+  }
+  return out;
+}
+// Leaf values by path: numbers compare to EXACT (angles modulo a turn), everything else exactly.
+function flatten(value, prefix = "", out = new Map()) {
+  if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) flatten(v, prefix ? prefix + "." + k : k, out);
+  else out.set(prefix, value);
+  return out;
+}
+function valuesDiff(before, after, out = classDiff()) {
+  const a = flatten(before), b = flatten(after);
+  out.compared += a.size;
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(key), y = b.get(key);
+    if (typeof x === "number" && typeof y === "number") {
+      const dev = /(angle|rotation)$/i.test(key) ? Math.abs(mod(x - y + 180, 360) - 180) : Math.abs(x - y);
+      if (dev > EXACT) differ(out, key + " " + x + " -> " + y, dev); else out.maxDeviation = Math.max(out.maxDeviation, dev);
+    } else if (x !== y) differ(out, key + " " + JSON.stringify(x) + " -> " + JSON.stringify(y));
+  }
+  return out;
+}
+function netsDiff(before, after, out = classDiff()) {
+  const n = compareNets(before, after);
+  out.compared += n.groups;
+  for (const line of [...n.diff, ...n.extra.map(k => "new group " + k.slice(0, 80)), ...n.renamed.map(r => "renamed " + r)]) differ(out, line);
+  return out;
+}
+// Ids are made fresh by every import: they never compare. Rules and documents are keyed by content.
+const IDS = new Set(["id", "board", "boards", "exceptBoards", "def", "link"]);
+// Where a reader found an object, and the source's own object identities: fresh in every file the
+// writer makes (foreign.fixed-point shows a writer that does not carry identities through).
+const SOURCE_POINTERS = /^(sourceRecord|kicadPath)$|SourceId$/;
+const withoutIds = value => Array.isArray(value) ? value.map(withoutIds) : value && typeof value === "object"
+  ? Object.fromEntries(Object.entries(value).filter(([k]) => !IDS.has(k)).map(([k, v]) => [k, withoutIds(v)])) : value;
+function keyed(list, key) {
+  const out = {}, seen = {};
+  for (const item of list) { const k = key(item); seen[k] = (seen[k] || 0) + 1; out[seen[k] > 1 ? k + "#" + seen[k] : k] = withoutIds(item); }
+  return out;
+}
+function schematicConnectivity(model) {
+  if (!model.documents.some(d => d.kind === "schematic")) return {groups:new Map(), components:{}};
+  const list = WaffleNetlist.extract(model, {source:"schematic"}), groups = new Map();
+  for (const net of list.nets) groups.set(net.name, new Set(net.nodes.map(n => n.ref + "." + n.pin)));
+  return {groups, components:keyed(list.components.map(c => ({ref:c.ref, value:c.value, footprint:c.footprint, part:c.part,
+    pins:Object.fromEntries(c.pins.map(p => [p.number, p.type + " " + p.name]))})), c => c.ref)};
+}
+// A closed ring, without the repeated closing vertex some readers keep.
+const ring = points => points.length > 1 && Math.hypot(points[0][0] - points.at(-1)[0], points[0][1] - points.at(-1)[1]) <= EXACT ? points.slice(0, -1) : points;
+const angle360 = a => { const m = mod(a || 0, 360); return m > 360 - TOL.deg ? m - 360 : m; };
+// Board text, and each part's designator and value as placed (a binary Altium import keeps them in
+// the board's annotation table, other imports on the part: pcb-appearance.js sourceLabelRows).
+function boardTexts(board) {
+  // TrueType text draws from the glyph outlines its source saved (pcb-text.js withLetters), if any.
+  const T = WafflePCBAppearance, glyphs = l => !!board.pcbDrawing?.letterSets?.[l.sourceTextBox?.letterSet];
+  const rows = [], row = (cat, at, l) => rows.push({cat:cat + "|" + [T.textJustification(l), T.textMirrored(l, l.layer), l.font || "stroke", !!l.bold, !!l.italic, glyphs(l) ? "saved glyphs" : ""].join(" "),
+    v:[at[0], at[1], l.size || 0, angle360(l.angle), l.width || 0], tol:[TOL.mm, TOL.mm, TOL.mm, TOL.deg, TOL.mm], ref:cat});
+  for (const i of board.items) {
+    if (i.kind === "label") row("label|" + i.layer + "|" + i.text, [i.x, i.y], i);
+    if (i.kind === "part") for (const [state, list] of [["shown", WafflePCBAppearance.sourceLabelRows(board, i)], ["hidden", i.hiddenBoardLabels]])
+      for (const l of list || []) row(state + " " + l.field + " " + i[l.field] + "|" + l.layer, l.at, l);
+  }
+  return rows;
+}
+// Drawn, not copper: board graphics and each placed footprint's graphics, outlines closed.
+function waffleGraphics(model) {
+  const board = boardOf(model), defs = defsOf(model), rows = {tracks:[], arcs:[]};
+  const add = (layer, s, place, ref) => {
+    if (COPPER(layer) || !(s.points || s.arc)) return;
+    const closed = (s.closed || s.fill) && s.points?.length > 2 && !s.arc, pts = closed && ring(s.points);
+    pathRows(rows, layer + (s.fill ? "|fill" : ""), closed ? {...s, points:[...pts, pts[0]]} : s, place, "", ref);
+  };
+  for (const item of board.items) {
+    if (item.kind === "graphic" || item.kind === "track") add(neutralLayer(item.layer), item, q => q, item.kind);
+    if (item.kind === "part") for (const s of defs.get(item.def)?.footprint?.shapes || [])
+      add(neutralLayer(WafflePCBAppearance.shapeLayer(item, s)), s, q => Waffle.world(q, item), item.ref);
+  }
+  return rows;
+}
+function pourRows(board) {
+  return board.items.filter(i => i.kind === "polygon" && Array.isArray(i.points)).map(i => {
+    const pts = ring(i.points.filter(Array.isArray)), box = pts.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+    const area = Math.abs(pts.reduce((s, p, k) => { const q = pts[(k + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+    return {cat:"pour|" + i.layer + (i.cutout ? "|cutout" : i.keepout ? "|keepout" : ""), v:[...box, area, pts.length], tol:[TOL.mm, TOL.mm, TOL.mm, TOL.mm, 0.01, 0], net:i.net || "", ref:i.name || "pour"};
+  });
+}
+const FOREIGN_CLASSES = {
+  documents:(a, b) => valuesDiff(keyed(a.documents.map(d => d.kind + " " + d.name), d => d), keyed(b.documents.map(d => d.kind + " " + d.name), d => d)),
+  placement(a, b) {
+    const parts = m => new Map(boardOf(m) ? waffleCopper(m).parts.map(p => [p.ref.toUpperCase(), p]) : []), before = parts(a), after = parts(b), out = classDiff();
+    out.compared = before.size;
+    for (const [ref, p] of before) {
+      const q = after.get(ref);
+      if (!q) { differ(out, "lost " + p.ref); continue; }
+      const dev = Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y), Math.abs(mod(p.angle - q.angle + 180, 360) - 180));
+      if (dev > EXACT || p.side !== q.side) differ(out, p.ref + " moved " + round(dev, 6) + (p.side !== q.side ? ", " + p.side + " -> " + q.side : ""), dev);
+      else out.maxDeviation = Math.max(out.maxDeviation, dev);
+    }
+    for (const [ref, q] of after) if (!before.has(ref)) differ(out, "new " + q.ref);
+    // Each part's own fields (fitted, locked, value, parameters ...), but not its pose, nets or labels
+    // (compared above and in their classes), nor where a reader found it.
+    const fields = m => keyed(boardOf(m)?.items.filter(i => i.kind === "part").map(({x, y, angle, pinNets, boardLabels, hiddenBoardLabels, ...rest}) =>
+      Object.fromEntries(Object.entries(rest).filter(([k]) => !SOURCE_POINTERS.test(k)))) || [], p => String(p.ref).toUpperCase());
+    return valuesDiff(fields(a), fields(b), out);
+  },
+  copper(a, b) {
+    const x = waffleCopper(a).rows, y = waffleCopper(b).rows, out = classDiff();
+    for (const kind of Object.keys(x)) rowsDiff(x[kind], y[kind], out);
+    return rowsDiff(pourRows(boardOf(a)), pourRows(boardOf(b)), out);
+  },
+  nets:(a, b) => netsDiff(waffleBoardNets(a), waffleBoardNets(b)),
+  text:(a, b) => rowsDiff(boardTexts(boardOf(a)), boardTexts(boardOf(b))),
+  graphics(a, b) {
+    const x = waffleGraphics(a), y = waffleGraphics(b);
+    return rowsDiff(x.arcs, y.arcs, rowsDiff(x.tracks, y.tracks));
+  },
+  outline:(a, b) => rowsDiff(...[a, b].map(m => ring(boardOf(m).outline || []).map(p => ({cat:"outline", v:[p[0], p[1]], tol:[TOL.mm, TOL.mm]})))),
+  rules:(a, b) => valuesDiff(...[a, b].map(m => keyed(m.rules?.list || [], r => r.type + " " + r.name))),
+  stackup:(a, b) => valuesDiff(withoutIds(boardOf(a).stackup || {}), withoutIds(boardOf(b).stackup || {})),
+  schematic(a, b) {
+    const x = schematicConnectivity(a), y = schematicConnectivity(b);
+    return valuesDiff(x.components, y.components, netsDiff(x.groups, y.groups));
+  },
+};
+function foreignModelCheck(before, after) {
+  const compared = {}, changed = {}, maxDeviation = {}, detail = [];
+  const hasBoard = !!boardOf(before) && !!boardOf(after);
+  for (const [name, diff] of Object.entries(FOREIGN_CLASSES)) {
+    let d;
+    if (!hasBoard && !["documents", "rules", "schematic"].includes(name)) d = boardOf(before) || boardOf(after) ? Object.assign(classDiff(), {changed:1, examples:["board " + (boardOf(before) ? "lost" : "new")]}) : classDiff();
+    else try { d = diff(before, after); } catch (error) { d = Object.assign(classDiff(), {changed:1, examples:["comparison failed: " + String(error?.message || error).slice(0, 120)]}); }
+    compared[name] = d.compared; changed[name] = d.changed; maxDeviation[name] = round(d.maxDeviation, 6);
+    if (d.changed) detail.push(name + ": " + d.changed + " of " + d.compared + " differ, largest deviation " + round(d.maxDeviation, 6) + "; " + d.examples.join("; ").slice(0, 160));
+  }
+  return check("foreign.reimport-model", Object.values(changed).every(n => !n), {compared, changed, maxDeviation}, detail);
+}
+
+// Export mutations: each damages one export as a broken writer would, so tests/e2e/run.py --mutations
+// shows the foreign checks see it. "export" damages the export the round trip reads back, "repeat"
+// the second export of the same model, "reexport" the export of the model read back. Text edits are
+// byte-exact (Latin-1 both ways); a format a selector does not know is not applicable.
+const boardFile = files => files.find(f => /\.(pcbdoc|kicad_pcb|brd)$/i.test(f.name));
+function editBoard(files, edit) {
+  const f = boardFile(files);
+  if (!f) return false;
+  const text = latin1(f.bytes), out = edit(text, f.name.replace(/^.*\./, "").toLowerCase());
+  if (out == null || out === text) return false;
+  f.bytes = unlatin1(out);
+  return true;
+}
+const shiftNumber = (s, by) => String(round(+s + by, 6));
+const EXPORT_EDITS = {
+  "drop-track":files => editBoard(files, (t, ext) => ext === "pcbdoc" ? t.replace(/^\|RECORD=Track(?=[^\n]*\|LAYER=(?:TOP|BOTTOM)\|)(?=[^\n]*\|NET=\d)[^\n]*\n/m, "")
+    : ext === "kicad_pcb" ? t.replace(/^[ \t]*\(segment [^\n]*\n/m, "")
+    : t.replace(/(<signal [^>]*>[^]*?)<wire [^>]*\/>/, "$1")),
+  "shift-pad":files => editBoard(files, (t, ext) => ext === "pcbdoc" ? t.replace(/^(\|RECORD=Pad\|[^\n]*?\|X=)(-?[\d.]+)mil/m, (m, head, x) => head + shiftNumber(x, 20) + "mil")
+    : ext === "kicad_pcb" ? t.replace(/(\(pad "[^"]*" [^\n]*?\(at )(-?[\d.]+)/, (m, head, x) => head + shiftNumber(x, 0.5))
+    : t.replace(/(<(?:pad|smd) [^>]*?\bx=")(-?[\d.]+)/, (m, head, x) => head + shiftNumber(x, 0.5))),
+  // An Altium project names its board nets from the schematic, so a board-only rename is no defect there.
+  "rename-net":files => editBoard(files, (t, ext) => {
+    const m = ext === "kicad_pcb" ? /\(net [1-9]\d* "([^"]+)"\)/.exec(t) : ext === "brd" ? /<signal name="([^"]+)"/.exec(t) : null;
+    if (!m) return null;
+    const name = m[1], renamed = name + "_RENAMED";
+    return ext === "kicad_pcb" ? t.split('"' + name + '")').join('"' + renamed + '")') : t.replace(m[0], '<signal name="' + renamed + '"');
+  }),
+  // One routed track moved to another net.
+  "swap-net":files => editBoard(files, (t, ext) => ext === "pcbdoc" ? t.replace(/^(\|RECORD=Track(?=[^\n]*\|LAYER=(?:TOP|BOTTOM)\|)[^\n]*?\|NET=)(\d+)/m, (m, head, n) => head + (+n ? 0 : 1))
+    : ext === "kicad_pcb" ? t.replace(/^([ \t]*\(segment [^\n]*\(net )(\d+)\)/m, (m, head, n) => head + (+n === 1 ? 2 : 1) + ")") : null),
+  "drop-board":files => { const f = boardFile(files); if (!f) return false; files.splice(files.indexOf(f), 1); return true; },
+};
+const EXPORT_MUTATIONS = {
+  "export-drop-track":{target:"export", edit:EXPORT_EDITS["drop-track"]},
+  "export-shift-pad":{target:"export", edit:EXPORT_EDITS["shift-pad"]},
+  "export-rename-net":{target:"export", edit:EXPORT_EDITS["rename-net"]},
+  "export-swap-net":{target:"export", edit:EXPORT_EDITS["swap-net"]},
+  "export-drop-board":{target:"export", edit:EXPORT_EDITS["drop-board"]},
+  "reexport-drop-track":{target:"reexport", edit:EXPORT_EDITS["drop-track"]},
+  "repeat-swap-net":{target:"repeat", edit:EXPORT_EDITS["swap-net"]},
+};
+
 // ------------------------------------------------------------------ project runner
 // spec: {fixture, translator:"altium"|"kicad", sources:[{name, bytes}], references:{gerbers:[{key, layer, text}],
 //        drills:[text], pnp:text, bomRows:[[...]]}, mutate?:fn(model)}
 function run(spec) {
-  const {fixture} = spec, results = [], t0 = Date.now(), timings = {};
+  const {fixture} = spec, results = [], t0 = Date.now(), timings = {}, cpuMs = {}, peakRssMb = {};
+  // Node only (not the JavaScriptCore shim): CPU time of each stage, and the process's peak
+  // resident size when the stage ends (a high-water mark, so the stage that raised it shows).
+  const host = typeof process === "object" && typeof process.cpuUsage === "function" && typeof process.resourceUsage === "function" ? process : null;
   // A stage that throws is a failing check, so one broken component cannot hide the others.
   const stage = (name, fn) => {
-    const t = Date.now();
+    const t = Date.now(), cpu = host?.cpuUsage();
     if (spec.trace) spec.trace(name);
     try { return fn(); }
     catch (error) { results.push(check("stage." + name, false, {error:String(error?.message || error).slice(0, 240)})); }
-    finally { timings[name] = Date.now() - t; }
+    finally {
+      timings[name] = Date.now() - t;
+      if (host) {
+        const used = host.cpuUsage(cpu);
+        cpuMs[name] = Math.round((used.user + used.system) / 1000);
+        peakRssMb[name] = Math.round(host.resourceUsage().maxRSS / 1024);
+      }
+    }
   };
+  const done = extra => ({id:fixture.id, results, ...extra, timings, ...(host ? {cpuMs, peakRssMb} : {}), ms:Date.now() - t0});
   // 1. Import exactly as File > Import does.
   const imported = stage("import", () => WaffleTranslators.import(spec.sources, {name:fixture.name || fixture.id, source_rules:"use",
     ...(spec.translator ? {translator:spec.translator} : {})}));
   const accounting = {};
   for (const row of imported?.report?.kinds || []) accounting[row.kind] = {kept:row.kept, approximated:row.approximated, dropped:row.dropped};
   const model = imported && stage("validate", () => Waffle.validate(WaffleTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
-  if (!model) return {id:fixture.id, results, accounting, timings, ms:Date.now() - t0};
+  if (!model) return done({accounting});
   if (spec.mutate) spec.mutate(model);
   const board = boardOf(model);
   results.push(check("import", !!board && board.items.length > 0, {documents:model.documents.length, boardItems:board?.items.length || 0}));
-  if (!board) return {id:fixture.id, results, accounting, timings, ms:Date.now() - t0};
+  if (!board) return done({accounting});
 
   // 2. Model against the source read independently.
   stage("model", () => {
@@ -893,7 +1159,47 @@ function run(spec) {
     try { results.push(...nativeRoundTrip(imported, spec.sources, fixture, layers, outputDigest(gen), spec.gunzip || gunzipWithApp, model)); }
     catch (error) { results.push(check("roundtrip.reopen-no-rewrite", false, {error:String(error.message || error).slice(0, 200)})); }
   });
-  return {id:fixture.id, results, accounting, notes:(model.importNotes || []).length, timings, ms:Date.now() - t0};
+
+  // 6. Foreign round trip, in the project's own format (FOREIGN): the export, a second export of the
+  // same model, the import of the first export, its export, and its fabrication outputs.
+  const translator = imported.report.translator, damage = spec.mutateExport;
+  const damaged = (target, files) => { if (damage?.target === target) damage.edit(files); return files; };
+  if (!spec.mutate && spec.foreign !== false && FOREIGN.has(translator)) {
+    const failed = (id, error) => results.push(check(id, false, {error:String(error?.message || error).slice(0, 200)}));
+    let first, again;
+    stage("foreign-export", () => {
+      try { first = foreignExport(translator, imported); }
+      catch (error) { return failed("foreign.export", error); }
+      try {
+        const repeat = foreignExport(translator, imported);
+        const same = compareFiles(first.files, damaged("repeat", repeat.files));
+        results.push(check("foreign.deterministic", !same.metric.changed, same.metric, same.detail));
+      } catch (error) { failed("foreign.deterministic", error); }
+      damaged("export", first.files);
+      results.push(foreignExportCheck(imported, first));
+    });
+    if (first) stage("foreign-import", () => {
+      try { again = foreignImport(first, translator, fixture.name || fixture.id); }
+      catch (error) { return failed("foreign.reimport-model", error); }
+      // Both sides built the same way, after the stages above have used the working model.
+      const legacy = i => Waffle.validate(WaffleTranslatorProvenance.toLegacy(i.model, i.provenance));
+      again.legacy = legacy(again);
+      results.push(foreignModelCheck(legacy(imported), again.legacy));
+    });
+    if (again) stage("foreign-reexport", () => {
+      try {
+        const fixed = compareFiles(first.files, damaged("reexport", foreignExport(translator, again).files));
+        results.push(check("foreign.fixed-point", !fixed.metric.changed, fixed.metric, fixed.detail));
+      } catch (error) { failed("foreign.fixed-point", error); }
+    });
+    if (again && gen && spec.foreignOutputs !== false) stage("foreign-outputs", () => {
+      try {
+        const outputs = compareOutputs(outputDigest(gen), outputDigest(generate(again.legacy, fixture, layers)));
+        results.push(check("foreign.outputs-identical", !outputs.metric.changed, outputs.metric, outputs.detail));
+      } catch (error) { failed("foreign.outputs-identical", error); }
+    });
+  }
+  return done({accounting, notes:(model.importNotes || []).length});
 }
 
 // ------------------------------------------------------------------ known failures
@@ -909,6 +1215,23 @@ function verdict(report, known) {
     else if (k && k.project === report.id && k.check === r.id) fixed.push({...r, bug:k.bug});
   }
   return {failures, expected, fixed};
+}
+
+// A project may ship several published fabrication sets (gerber/ and gerber/elecrow/, say). The
+// comparison reads one: the set in the shallowest folder, ties by path order. Gerbers and drill
+// files in the other folders that hold Gerbers are left out, and an info line names those folders.
+// files: [{path, role}] as run.py sends them. Returns {files, result} (result null with one set).
+function publishedSet(files) {
+  const slash = f => f.path.replace(/\\/g, "/"), dirOf = f => slash(f).replace(/\/[^/]*$/, "");
+  const sets = [...new Set(files.filter(f => f.role.startsWith("gerber:")).map(dirOf))]
+    .sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : a > b ? 1 : 0));
+  if (sets.length < 2) return {files, result:null};
+  const ignored = new Set(sets.slice(1)), fab = f => f.role.startsWith("gerber:") || f.role === "drill";
+  let root = dirOf(files[0]);
+  for (const f of files) while (root && !(dirOf(f) + "/").startsWith(root + "/")) root = root.replace(/\/?[^/]*$/, "");
+  const rel = d => d.slice(root.length).replace(/^\//, "") || ".";
+  return {files:files.filter(f => !(fab(f) && ignored.has(dirOf(f)))),
+    result:check("references.sets", true, {sets:sets.length, note:"compared the published set in " + rel(sets[0]) + "; ignored " + sets.slice(1).map(rel).join(", ")}, [], false)};
 }
 
 // Mutations: each injects one gross import error into the model before the checks run.
@@ -956,18 +1279,19 @@ const MUTATIONS = {
 };
 // Checks a mutation made red, or (for a check already failing) measurably worse.
 const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors",
-  "maxOffsetMm", "maxRotDeg", "errorKinds"];  // numbers are worse when higher, lists (kinds) when they gain an entry
+  "maxOffsetMm", "maxRotDeg", "errorKinds", "changedLines", "maxDeviation"];  // numbers are worse when higher, lists (kinds) when they gain an entry, maps when any entry is
+function grew(k, v, was) {
+  if (Array.isArray(v) && Array.isArray(was)) return v.some(x => !was.includes(x));
+  if (v && was && typeof v === "object" && typeof was === "object") return Object.keys(v).some(s => grew(k, v[s], was[s] ?? 0));
+  return typeof v === "number" && typeof was === "number" && v > was + (/Mm2$/.test(k) ? 0.05 : 0);
+}
 function newlyRed(clean, mutated) {
   const before = new Map(clean.results.map(r => [r.id, r]));
   return mutated.results.filter(r => {
     if (!r.gating || r.pass) return false;
     const old = before.get(r.id);
     if (!old || old.pass) return true;
-    return WORSE.some(k => {
-      const v = r.metric[k], was = old.metric[k];
-      if (Array.isArray(v) && Array.isArray(was)) return v.some(x => !was.includes(x));
-      return typeof v === "number" && typeof was === "number" && v > was + (/Mm2$/.test(k) ? 0.05 : 0);
-    });
+    return WORSE.some(k => grew(k, r.metric[k], old.metric[k]));
   }).map(r => r.id);
 }
 
@@ -991,4 +1315,4 @@ function applySourceMutation(name, readText) {
 function altiumModelChecks(src, model) { return primitiveChecks(altiumCopper(src), waffleCopper(model)); }
 
 module.exports = {oracleBoard, sourceChecks, waffleCopper, generate, check, match, describe, mod, boardOf,
-  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, pnpCheck, protelGroups, expandRefs, compareNets, bomCheck, bomHeader, ipc2581Check, gerberX2Check};
+  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, EXPORT_MUTATIONS, foreignModelCheck, compareFiles, compareOutputs, publishedSet, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, pnpCheck, protelGroups, expandRefs, compareNets, bomCheck, bomHeader, ipc2581Check, gerberX2Check};

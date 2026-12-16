@@ -3,8 +3,11 @@
 //   1. outputs.ipc2581 (WaffleIPC2581.build + check)
 //   2. outputs.gerber-x2 (GerberCheck.check(..., {x2: true}))
 //   3. bomCheck (row/total quantities, DNI rows, and MPNs)
-//   4. tests/e2e/run.py worse() and summarise() regression bounds on known-failures.json, the FIXED
-//      path, tighten-only --update-limits (tighten_limits) and the mutation coverage guard
+//   4. tests/e2e/run.py worse() and summarise() regression bounds on known-failures.json, stale
+//      entries (reported, failing only with --strict), tighten-only --update-limits (tighten_limits) and the mutation coverage guard
+//   5. census.cjs --tier full on a cached corpus SchDoc
+//   6. the foreign round trip (foreign.*) and its export mutations on a synthetic KiCad project
+//   7. one published Gerber set per project (publishedSet)
 // Run by node tests/run.cjs and by scripts/ci-local.sh equiv.
 const assert = require("node:assert/strict");
 const {execFileSync} = require("node:child_process");
@@ -249,6 +252,9 @@ assert run.worse({"error": "crash"}, {"errors": 1})
 assert run.worse({"xorMm2": None, "missingMm2": None, "addedMm2": None, "reason": "layer absent from export"}, {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439})
 
 # summarise() turns known -> FAIL (exit status 1) on regression or missing layer, 0 within limit
+# (its own entries, so the cases hold whatever the list says today)
+known = [{"project": "cm4-5-shim", "check": "drill", "bug": "T4", "limit": {"extra": 4}},
+         {"project": "cm4-5-shim", "check": "plot.G1", "bug": "T5", "limit": {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439}}]
 proj = {"id": "cm4-5-shim"}
 ok_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
     {"id": "drill", "pass": False, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 4, "wrongSize": 0}, "detail": []}
@@ -263,13 +269,39 @@ assert run.summarise(ok_rep, known, proj) == 0
 assert run.summarise(bad_rep, known, proj) == 1
 assert run.summarise(absent_rep, known, proj) == 1
 
-# FIXED: a listed check that now passes fails the run until its entry is removed
+# STALE: a listed check that now passes, or measures below its limit, is reported; only --strict
+# fails the run for it
+import contextlib, copy, io
+def said(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        status = run.summarise(*args)
+    return status, out.getvalue()
 fixed_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
     {"id": "drill", "pass": True, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 0, "wrongSize": 0}, "detail": []}
 ]}
-assert run.summarise(fixed_rep, known, proj) == 1
+status, text = said(fixed_rep, known, proj)
+assert status == 0 and "stale known failure: now passes, remove the entry" in text, text
+assert said(fixed_rep, known, proj, True)[0] == 1
 # ... but not for a wildcard entry, which other projects may still need
-assert run.summarise(fixed_rep, [{"project": "*", "check": "drill", "bug": "b", "limit": {"extra": 4}}], proj) == 0
+assert run.summarise(fixed_rep, [{"project": "*", "check": "drill", "bug": "b", "limit": {"extra": 4}}], proj, True) == 0
+better_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
+    {"id": "drill", "pass": False, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 3, "wrongSize": 0}, "detail": []}
+]}
+status, text = said(better_rep, known, proj)
+assert status == 0 and "stale limit: extra 4 -> 3" in text, text
+assert said(better_rep, known, proj, True)[0] == 1
+assert said(ok_rep, known, proj, True)[0] == 0
+# A file of a per-file limit that is now byte-identical leaves the metric's map: better, not missing.
+file_known = [{"project": "p", "check": "foreign.fixed-point", "bug": "b", "limit": {"changed": 2, "changedLines": {"a.PrjPcb": 24, "a.PcbDoc": 23}}}]
+one_file = {"id": "p", "seconds": 0, "results": [{"id": "foreign.fixed-point", "pass": False, "gating": True,
+    "metric": {"files": 3, "byteIdentical": 2, "changed": 1, "changedLines": {"a.PrjPcb": 2}}, "detail": []}]}
+assert run.worse(one_file["results"][0]["metric"], file_known[0]["limit"]) == []
+status, text = said(one_file, file_known, {"id": "p"})
+assert status == 0 and "missing/null" not in text and "stale limit: changed 2 -> 1; changedLines.a.PrjPcb 24 -> 2; changedLines.a.PcbDoc 23 -> 0" in text, text
+assert said(one_file, file_known, {"id": "p"}, True)[0] == 1
+lim = copy.deepcopy(file_known)
+assert run.tighten_limits(one_file, lim, "p")[1] == [] and lim[0]["limit"] == {"changed": 1, "changedLines": {"a.PrjPcb": 2}}, lim
 
 # --update-limits only tightens (tighten_limits), per metric and nested, never raising a bound
 import copy
@@ -343,6 +375,15 @@ clean, moved = rep("pnp", pnp), rep("pnp", {**pnp, "maxOffsetMm": 40.0})
 assert run.newly_red(clean, moved) == ["pnp"] and run.newly_red(moved, clean) == []
 assert run.newly_red(rep("x2", x2), rep("x2", {**x2, "errorKinds": ["bad FS"]})) == ["x2"]
 assert run.newly_red(rep("x2", x2), rep("x2", {**x2, "errorKinds": ["bad MO"]})) == []
+# Map metrics (foreign.reimport-model per class, foreign.fixed-point per file): any entry may grow,
+# and an entry the limit does not name is bounded at 0.
+by_class = {"changed": {"copper": 1, "text": 0}, "maxDeviation": {"copper": 0.0002}}
+assert run.newly_red(rep("m", by_class), rep("m", {**by_class, "changed": {"copper": 1, "text": 2}})) == ["m"]
+assert run.newly_red(rep("m", by_class), rep("m", {**by_class, "maxDeviation": {"copper": 0.3}})) == ["m"]
+assert run.newly_red(rep("m", by_class), rep("m", {**by_class, "changed": {"copper": 0, "text": 0}})) == []
+assert run.extract_limit(by_class) == by_class
+assert run.worse({"changed": {"copper": 1, "text": 1}}, {"changed": {"copper": 1}}) == ["changed.text 1 > 0"]
+assert run.worse({"changedLines": {"a.PcbDoc": 24}}, {"changedLines": {"a.PcbDoc": 23}}) == ["changedLines.a.PcbDoc 24 > 23"]
 k = copy.deepcopy(entries)
 assert run.tighten_limits(rep("wild", {"errors": 1}), k, "p") == ([], []) and k == entries  # wildcard entries are left alone
 assert run.tighten_limits(rep("drill", {"missing": 0, "extra": 0, "wrongSize": 0}, ok=True), k, "p") == ([], []) and k == entries
@@ -383,6 +424,66 @@ assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
   } finally {
     fs.rmSync(tmpCache, {recursive: true, force: true});
   }
+}
+
+// 6. The foreign round trip (pipeline.cjs foreign.*) on a synthetic project: the built-in example
+// written as KiCad is the source. Every check runs, and each export mutation turns its check red.
+{
+  const utf8 = text => new TextEncoder().encode(text);
+  const example = WaffleParts.example();
+  const same = P.foreignModelCheck(example, JSON.parse(JSON.stringify(example)));
+  assert.equal(same.pass, true, same.detail.join("; "));
+  assert.ok(Object.values(same.metric.compared).every(n => typeof n === "number") && same.metric.compared.copper > 0 && same.metric.compared.schematic > 0);
+  // A drift below the model checks' tolerance is still a change, with its size.
+  const drifted = JSON.parse(JSON.stringify(example)), track = P.boardOf(drifted).items.find(i => i.kind === "track");
+  track.points[0] = [track.points[0][0] + 0.001, track.points[0][1]];
+  const drift = P.foreignModelCheck(example, drifted);
+  assert.equal(drift.pass, false);
+  assert.equal(drift.metric.changed.copper, 1);
+  assert.ok(Math.abs(drift.metric.maxDeviation.copper - 0.001) < 1e-9, JSON.stringify(drift.metric.maxDeviation));
+  const files = text => [{name:"a.txt", bytes:utf8(text)}];
+  assert.deepEqual(P.compareFiles(files("x 1\ny 2\n"), files("x 1\ny 2\n")).metric, {files:1, byteIdentical:1, changed:0, changedLines:{}});
+  assert.deepEqual(P.compareFiles(files("x 1\ny 2\n"), files("x 1\ny 3\n")).metric, {files:1, byteIdentical:0, changed:1, changedLines:{"a.txt":1}});
+
+  const sources = WaffleTranslators.export("kicad", example, {scope:"project", usedFeatures:true}).files.map(f => ({name:f.name, bytes:f.bytes || utf8(f.text)}));
+  const spec = extra => ({fixture:{id:"example", name:"Example", origin:"auto"}, sources, references:{}, translator:"kicad", render:false, roundTrip:false, ...extra});
+  const clean = P.run(spec());
+  const ids = clean.results.map(r => r.id);
+  for (const id of ["foreign.export", "foreign.deterministic", "foreign.reimport-model", "foreign.fixed-point", "foreign.outputs-identical"]) assert.ok(ids.includes(id), id + " did not run");
+  assert.ok(!ids.some(id => id.startsWith("stage.foreign")), "a foreign stage threw: " + JSON.stringify(clean.results.filter(r => r.id.startsWith("stage."))));
+  assert.equal(clean.results.find(r => r.id === "foreign.deterministic").pass, true);
+  assert.ok(clean.cpuMs["foreign-export"] >= 0 && clean.peakRssMb["foreign-outputs"] > 0, "stage CPU time and peak resident size are recorded");
+  const expected = {"export-drop-track":"foreign.reimport-model", "export-shift-pad":"foreign.reimport-model", "export-rename-net":"foreign.reimport-model",
+    "export-swap-net":"foreign.reimport-model", "export-drop-board":"foreign.export", "reexport-drop-track":"foreign.fixed-point", "repeat-swap-net":"foreign.deterministic"};
+  assert.deepEqual(Object.keys(expected).sort(), Object.keys(P.EXPORT_MUTATIONS).sort());
+  const listed = JSON.parse(fs.readFileSync(path.join(__dirname, "mutations.json"), "utf8")).mutations;
+  for (const [name, id] of Object.entries(expected)) {
+    let applied = false;
+    const {target, edit} = P.EXPORT_MUTATIONS[name];
+    const red = P.newlyRed(clean, P.run(spec({mutateExport:{target, edit:f => { applied = edit(f); }}})));
+    assert.equal(applied, true, name + " did not apply to a KiCad export");
+    assert.ok(red.includes(id), name + " left " + id + " green (red: " + red.join(", ") + ")");
+    assert.ok(listed.includes(name), name + " is missing from mutations.json");
+  }
+  // A map metric (per class, per file) is worse when any of its entries is.
+  const map = changed => ({results:[{id:"m", pass:false, gating:true, metric:{changed}}]});
+  assert.deepEqual(P.newlyRed(map({copper:1, text:0}), map({copper:1, text:2})), ["m"]);
+  assert.deepEqual(P.newlyRed(map({copper:2}), map({copper:1})), []);
+}
+
+// 7. A project that ships several published Gerber sets compares the shallowest one (ties by path
+// order) and names the rest in an info line instead of failing on duplicate layer keys.
+{
+  const f = (p, role) => ({name:p.split("/").pop(), path:"/c/p/" + p, role});
+  const files = [f("b.brd", "source"), f("gerber/elecrow/b.GTL", "gerber:GTL"), f("gerber/elecrow/b.TXT", "drill"),
+    f("gerber/b.GTL", "gerber:GTL"), f("gerber/b.TXT", "drill"), f("drill/b.drl", "drill"), f("fab/x/b.GTL", "gerber:GTL")];
+  const {files:kept, result} = P.publishedSet(files);
+  assert.deepEqual(kept.map(k => k.path.slice(5)), ["b.brd", "gerber/b.GTL", "gerber/b.TXT", "drill/b.drl"]);
+  assert.deepEqual([result.id, result.pass, result.gating], ["references.sets", true, false]);
+  assert.equal(result.metric.note, "compared the published set in gerber; ignored fab/x, gerber/elecrow");
+  const tie = P.publishedSet([f("z/b.GTL", "gerber:GTL"), f("a/b.GTL", "gerber:GTL")]);
+  assert.deepEqual(tie.files.map(k => k.path.slice(5)), ["a/b.GTL"]);
+  assert.equal(P.publishedSet(files.slice(0, 3)).result, null);
 }
 
 console.log("test-gates: ok");
