@@ -49,7 +49,9 @@ globalThis.WaffleForeignDrafts = (() => {
       signal?.throwIfAborted();
       requireValue(entries?.some(e => e.adopted !== false && e.provenance?.files?.length),
         "The original files are missing from this import.");
-      const origin=entries[0].provenance;
+      // An import's precision rows stay here: the worker converts the quantised model, and the rows join its residuals below.
+      const origin={...entries[0].provenance};
+      delete origin.precision;
       const converted = await job.run("convert",{project:model,manifest,entryDocument:model.documents[0]?.id,
         deferModelEncoding:true,provenance:{...origin,files:origin.files.map(withoutBytes)}});
       const imports = entries.map(e => {
@@ -59,7 +61,7 @@ globalThis.WaffleForeignDrafts = (() => {
           return pinned && pinned.sha256===file.sha256 && pinned.byteLength===(file.byteLength ?? file.bytes?.byteLength)
             ? withoutBytes(file) : file;
         });
-        return {...e,index:existing,provenance:{...e.provenance,files},...(e.scopeId === originalScope ? {residuals:converted.residuals} : {})};
+        return {...e,index:existing,provenance:{...e.provenance,files},...(e.scopeId === originalScope ? {residuals:G.WaffleFormat2Model.withPrecision(converted.residuals,e.provenance.precision)} : {})};
       });
       // Compress and serialize the native members on the worker while the editor prepares
       // the binding. Source buffers stay on the editor side; native buffers transfer back.
@@ -116,6 +118,8 @@ globalThis.WaffleForeignDrafts = (() => {
       // Capture the original projection before installing the editable project. Later
       // captures and first Save retain this proof even if a track or its copper changes.
       source.residuals = record.bindings.get(id).metadata.residuals || [];
+      // The binding now holds the import's precision rows (import-sidecars.js exportProvenance reads them there).
+      delete source.provenance.precision;
       return record.head.stamp;
     } catch (e) { records.delete(id); if (!record.head) discover(id,false); throw e; }
   }

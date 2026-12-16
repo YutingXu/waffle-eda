@@ -169,10 +169,13 @@
   {
    "project": "snes-tap",
    "check": "foreign.reimport-model",
-   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec; FR17: a silk region vertex on an exact half nanometre (an odd Altium half tick) comes back from the ASCII re-export a last bit on the other side of the half, so the import's 1 nm grid (format-2-model.js quantize) rounds them to neighbouring nanometres (16 silk segments, 1 nm): open in the Altium board codec",
    "limit": {
     "changed": {
      "text": 20
+    },
+    "maxDeviation": {
+     "graphics": 0.000001
     }
    }
   },

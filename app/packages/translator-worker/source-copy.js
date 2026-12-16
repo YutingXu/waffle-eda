@@ -222,7 +222,7 @@ globalThis.WaffleSourceCopy = (() => {
         ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
       })};
     // The editor's own repours (repouredOwners, as verifyDocument finds them) leave the alignment too: a
-    // project whose numbers are the native file's (a reopened save) restores its other
+    // project whose numbers are the native file's (a reopened save, a quantised import) restores its other
     // source islands from the original only once those line up.
     const repours = target.kind === "pcb" ? new Set([...repoured, ...repouredOwners(original, target)]) : repoured;
     const cleanTarget = withoutRepours(target, repours);

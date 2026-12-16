@@ -11,8 +11,8 @@ const date = "2026-06-15T12:00:00Z";
 const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
 const names = ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"];
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
-const plot = async p => {
-  const result = await C.export("gerber", p, {date,documentId:boardOf(p).id});
+const plot = async (p, provenance) => {
+  const result = await C.export("gerber", p, {date,documentId:boardOf(p).id,...(provenance ? {provenance} : {})});
   return Object.fromEntries(["GTO","GBO","GTL"].map(ext => [ext,result.files.find(f => f.name.endsWith("." + ext)).text]));
 };
 const gp07 = film => film.split("\n").filter(line => /^X2717869[89]Y15087600D0[12]\*$/.test(line));
@@ -33,7 +33,10 @@ async function main() {
   const inputs = names.map(name => ({name,bytes:new Uint8Array(fs.readFileSync(path.join(fixture,name)))}));
   const imported = await C.import(inputs, {translator:"altium",source_rules:"use"});
   const source = JSON.parse(JSON.stringify(imported.model));
-  const oracle = await plot(source), saved = M.fromEditor(imported), project = reopen(saved);
+  // The import holds what its native file holds (format-2-model.js quantize); the exact source values are the
+  // precision its provenance carries to the first save, and the film made with them is the oracle.
+  const exact = imported.provenance;
+  const oracle = await plot(source,[exact]), saved = M.fromEditor(imported), project = reopen(saved);
   const files = imported.provenance.files.map(f => ({...JSON.parse(JSON.stringify({...f,bytes:undefined})),
     bytes:inputs.find(i => i.name === f.name).bytes}));
   const entry = {scopeId:"pidp-film",adopted:true,names,documents:source.documents.map(d => d.id),
@@ -42,6 +45,7 @@ async function main() {
   const packed = await S.prepare([entry]), ref = packed.refs[0];
   const restored = S.restore(S.parse(packed.files.get(ref.path),ref));
   const without = await plot(project);
+  assert.deepEqual(await plot(source),without,"an import plots as its first save reads back");
   function changedLines(original, rounded) {
     const a = original.split("\n"), b = rounded.split("\n");
     assert.equal(a.length,b.length);
@@ -77,7 +81,8 @@ async function main() {
   const precision = groups => WaffleTranslatorPrecision.forExport(project,groups,"gerber").item(board,label);
   // A draft edit inside the same native nanometre and any competing import binding
   // must give the exact field back to the author. Plotting cannot edit the document.
-  const sourceWidth = boardOf(source).items.find(i => i.id === label.id).sourceTextBox.width;
+  const sourceLabel = boardOf(source).items.find(i => i.id === label.id);
+  const sourceWidth = WaffleTranslatorPrecision.forExport(source,[exact],"gerber").item(boardOf(source),sourceLabel).sourceTextBox.width;
   assert.notEqual(originalWidth,sourceWidth);
   assert.equal(precision(counts).sourceTextBox.width,sourceWidth);
   assert.equal(label.sourceTextBox.width,originalWidth);
@@ -97,7 +102,7 @@ async function main() {
   }
   const editedSource = JSON.parse(JSON.stringify(source));
   editFields(boardOf(editedSource));
-  const expected = await plot(editedSource);
+  const expected = await plot(editedSource,[exact]);
   U.reset();
   const mark = U.mark(project,{current:board.id});
   editFields(board);

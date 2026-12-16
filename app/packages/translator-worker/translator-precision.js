@@ -117,6 +117,8 @@ globalThis.WaffleTranslatorPrecision = (() => {
       if (limits.has(parts.at(-1)) && (parts.length === 1 || parts.length === 3 && ["layers", "kinds"].includes(parts[0]))) return parts;
     } else if (coordinates.has(kind) || paths.has(kind)) {
       if (parts.length === 1 && sizes.has(parts[0])) return parts;
+      // A text's saved lettering box is compared with its size: both take their exact values.
+      if (kind === "label" && parts.length === 2 && parts[0] === "sourceTextBox" && inkSizes.has(parts[1])) return parts;
       if (kind === "pad" && parts.length === 3 && parts[0] === "padStack" && ["Top", "Mid", "Bottom"].includes(parts[1]) && ["w", "h"].includes(parts[2])) return parts;
     }
     return null;
@@ -190,6 +192,9 @@ globalThis.WaffleTranslatorPrecision = (() => {
           if (v !== null && v !== valueAt(out, path)) out = assign(emitted, copies, path, v);
         }
       }
+      // An exact arc's points are its projection (model.js pathArc). Points put back on a coarser grid
+      // (Altium's 2.54 nm) must still follow the arc, or the writer would draw the arc as segments.
+      if (out.points !== emitted.points && globalThis.Waffle.pathArc(emitted) && !globalThis.Waffle.pathArc(out)) out = {...out, points:emitted.points};
       if (turns.size) { angles.set(item, turns); angles.set(out, turns); }
       if (out !== item) originals.set(out, item);
       return out;

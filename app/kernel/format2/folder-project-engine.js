@@ -24,7 +24,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
   const basename = path => path.split("/").at(-1);
   const stem = path => basename(path).replace(/\.[^.]+$/, "");
-  const repairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
   // The reader's portable path rule decides, so a name it refuses is never written.
   function filename(name, kind) {
     const invalid = () => Error("Choose a valid Waffle document name.");
@@ -682,7 +681,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           });
           // The conversion report is the first save's report; it names text saved with U+FFFD.
           const textRepairs = codec.textRepairs() - repairedBefore;
-          return {residuals:conversion.residuals,modelDiagnostics:[...conversion.modelDiagnostics,...(textRepairs ? [repairNote(textRepairs)] : [])],textRepairs};
+          return {residuals:conversion.residuals,modelDiagnostics:[...conversion.modelDiagnostics,...(textRepairs ? [codec.textRepairNote(textRepairs)] : [])],textRepairs};
         }
         case "draftConversionMembers": {
           if (!conversion) throw Error("Start the native conversion before preparing the recovery draft.");

@@ -94,8 +94,11 @@ globalThis.WaffleFormat2Values = (() => {
       const direction = value.ccw ? 1 : -1;
       const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
       result.start = physical(value.start, "angle", named(path, "start"), onResidual);
-      result.sweep = physical(direction * (delta || 360), "sweep", named(path, "sweep"), onResidual);
-      if (result.sweep === 0) throw Error("Arc sweep rounds to zero.");
+      // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
+      // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
+      // start and end angle)."
+      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      result.sweep = physical(direction * turn, "sweep", named(path, "sweep"), onResidual);
     }
     return reserved(value) ? {[LITERAL]: result} : result;
   }

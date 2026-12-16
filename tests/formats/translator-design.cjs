@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
-  "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
 const T = WaffleTranslators, P = WaffleTranslatorProvenance;
 const fixture = path.join(__dirname,"../fixtures");
@@ -290,5 +290,22 @@ assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
   }
   const rboard = reopened.documents.find(d => d.kind === "pcb");
   assert.equal(WafflePolygonPour.state(rboard, new Map(reopened.library.map(d => [d.id, d])), {project: reopened}), "source");
+}
+// An import holds what its first save reads back (format-2-model.js quantize): Altium's 0.1 µinch lengths on
+// the 1 nm grid, angles in [0, 360) and pin record IDs, so nothing the project makes changes when it is first saved.
+{
+  const [imported, reopened] = require("../support/native-cad.cjs").importAndReopened(T.import(design,{source_rules:"use"}));
+  assert.deepEqual(imported, reopened, "an Altium project reads back from its first save as imported");
+}
+// Equal start and end angles are a full circle (Altium's Arc object), also when they are equal only on the native
+// nanodegree grid (format-2-values.js): the import holds it, and its first save reads it back.
+{
+  const board = ["PCB 6.0", "|RECORD=Board|KIND=Protel_Advanced_PCB|VERSION=5.00|VX0=0mil|VY0=0mil|VX1=2000mil|VY1=0mil|VX2=2000mil|VY2=1000mil|VX3=0mil|VY3=1000mil|VX4=0mil|VY4=0mil",
+    "|RECORD=Arc|LAYER=TOPOVERLAY|LOCATION.X=500mil|LOCATION.Y=500mil|RADIUS=100mil|STARTANGLE=10|ENDANGLE=10.0000000001|WIDTH=8mil", ""].join("\r\n");
+  const r = T.import([{name:"Circle.PcbDoc", bytes:new TextEncoder().encode(board)}], {source_rules:"use"});
+  const arc = r.model.documents.find(d => d.kind === "pcb").items.find(i => i.arc)?.arc;
+  assert.equal(Math.abs(Waffle.arcSweep(arc)), 360, "an arc whose angles are equal on the native grid is a full circle");
+  const [imported, reopened] = require("../support/native-cad.cjs").importAndReopened(r);
+  assert.deepEqual(imported, reopened, "and its first save reads it back as imported");
 }
 console.log("Design translators: licensed Altium source records and edited projections pass.");

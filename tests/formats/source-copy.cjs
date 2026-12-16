@@ -697,7 +697,7 @@ if(process.argv.includes("--fixtures")){
     assert.equal(partialReopen.items.find(i=>i.sourceRecord===mPart.sourceRecord).layer,"Top");
   }
 }
-// A project whose numbers are the native file's (a reopened save) is edited
+// A project whose numbers are the native file's (a reopened save, or an import: format-2-model.js quantize) is edited
 // and the editor repours the polygon around the edit itself. The other source islands still take their exact values
 // from the original: the copy writes the track and that polygon's fill.
 {

@@ -82,6 +82,7 @@ globalThis.WaffleFormat2 = (() => {
   // refusing the whole save; textRepairs() counts the replacements for the save report.
   let repairs = 0;
   const textRepairs = () => repairs;
+  const textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
   function quote(value) {
     if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/u.test(value)) return '"' + value + '"';
     if (/[\ud800-\udfff]/u.test(value)) value = value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; });
@@ -795,7 +796,7 @@ globalThis.WaffleFormat2 = (() => {
     return sha256(framed);
   }
 
-  return Object.freeze({FORMAT, textRepairs, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});
