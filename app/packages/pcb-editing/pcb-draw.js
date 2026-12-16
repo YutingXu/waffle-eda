@@ -657,10 +657,6 @@ globalThis.WafflePCBDraw = (() => {
   const layersMeet = (a, b) => a === "all" || b === "all" || a.some(l => (l === "Multi" ? true : b.includes(l)) || b.includes("Multi"));
   const LABEL = {track: "Track", via: "Via", pad: "Pad", graphic: "Copper", polygon: "Polygon"};
   /**
-   * Copper (tracks, vias, pads, copper graphics, component pads) touching a keep-out on a
-   * shared layer. Returns DRC-style rows: {id, otherId, title, what, actual:0, at}.
-   */
-  /**
    * The keep-outs of a board, as the DRC checks them: the board's own and those drawn in the footprints of `parts`
    * (every part when omitted), where each part's position, rotation and side put them. Each is {k, f, box, layers}:
    * the keep-out (one in a footprint carries its part's id), its outline feature and bounds, and the layers it holds
@@ -686,6 +682,81 @@ globalThis.WafflePCBDraw = (() => {
     }
     return out;
   }
+  /**
+   * Whether keep-out `x` ({k, layers}, boardKeepouts) holds a placed part off: it restricts a kind the part's footprint
+   * holds on the keep-out's layers (partKeepoutKinds). `kinds` caches those kinds per layer set; a placer keeps one
+   * per part and side.
+   */
+  function keepoutHoldsPart(x, part, defs, doc, kinds = new Map()) {
+    const key = String(x.layers);
+    if (!kinds.has(key)) kinds.set(key, partKeepoutKinds(part, defs, doc, x.layers));
+    for (const kind of kinds.get(key)) if (A().keepoutBlocks(x.k, kind)) return true;
+    return false;
+  }
+  /**
+   * The copper of a board item that keep-outs restrict, as keepoutViolations checks it: its features on copper layers,
+   * each tagged with its restriction (a Waffle.keepoutBits kind). None for a keep-out, a dimension, artwork off copper,
+   * a cutout or a polygon not poured (a polygon's copper is its pour).
+   */
+  function keepoutCopper(i, defs, doc) {
+    if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
+    if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
+    if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
+    const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
+    for (const f of i.kind === "polygon" ? pourFeatures(doc, i) : itemFeatures(i, defs, doc)) {
+      if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;
+      f.restriction ??= restriction;
+      out.push(f);
+    }
+    return out;
+  }
+  const boundsOf = f => f.box ??= featureBox(f);
+  const edgesOf = f => f.edges ??= segmentsOf(f);
+  // Whether copper feature `f` touches keep-out `x`: featureGap's answer. A poured region has thousands of edges and
+  // most keep-outs are nowhere near most of them. Only an edge within touching distance of the keep-out can decide a
+  // hit, and when there is a hit the closest pair is among those edges, in the same order.
+  function touching(f, x) {
+    const all = edgesOf(f);
+    if (all.length < 64) return featureGap(f, x.f, edgesOf);
+    const m = (f.r || 0) + 1e-3, near = (f.edgeGrid ??= edgeGrid(all)).query([x.box[0] - m, x.box[1] - m, x.box[2] + m, x.box[3] + m]);
+    if (near.length === all.length) return featureGap(f, x.f, edgesOf);
+    if (near.length) return featureGap(f, x.f, g => g === f ? near : edgesOf(g));
+    const inner = within(x.f.pts[0], f) ? x.f.pts[0] : within(f.pts[0], x.f) ? f.pts[0] : null;
+    return inner && {d: 0, pa: inner, pb: inner, overlap: true};
+  }
+  /**
+   * Where keep-out `x` ({k, f, box, layers}, boardKeepouts) is violated by copper feature `f` (keepoutCopper): it
+   * restricts the feature's kind on a layer they share and they touch. The closest pair {d, pa, pb}, or null.
+   */
+  function keepoutHit(x, f) {
+    if (!A().keepoutBlocks(x.k, f.restriction) || !layersMeet(f.layers, x.layers)) return null;
+    const b = boundsOf(f);
+    if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) return null;
+    const g = touching(f, x);
+    return g && g.d <= 1e-6 ? g : null;
+  }
+  /**
+   * The copper a placer must not put a keep-out over, as keepoutViolations decides it (keepoutCopper, keepoutHit): the
+   * board's free copper (every item but footprints, which placers hold as parts, and polygons, whose pour keeps out
+   * of keep-outs when it is poured again) in a spatial index. covers(k, layers, box) is true when keep-out `k` holding
+   * `layers`, with its bounds at `box` (where a placer would put it; placers model keep-outs by their bounds), would
+   * restrict copper it touches.
+   */
+  function keepoutCopperTest(doc, defs) {
+    const fs = [];
+    for (const i of doc.items) if (i.kind !== "part" && i.kind !== "polygon") for (const f of keepoutCopper(i, defs, doc)) { boundsOf(f); fs.push(f); }
+    const index = WaffleSpatial.create(fs, f => f.box);
+    return (k, layers, box) => {
+      const near = index.query(box);
+      if (!near.length) return false;
+      const x = {k, layers, box, f: {pts: [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]], r: 0, filled: true}};
+      return near.some(f => keepoutHit(x, f));
+    };
+  }
+  /**
+   * Copper (tracks, vias, pads, copper graphics, poured copper, component pads) touching a keep-out on a shared layer
+   * (keepoutCopper, keepoutHit). Returns DRC-style rows: {id, otherId, title, what, actual: 0, at}.
+   */
   function keepoutViolations(doc, defs, o = {}) {
     const keeps = boardKeepouts(doc, defs);
     if (!keeps.length) return [];
@@ -694,30 +765,12 @@ globalThis.WafflePCBDraw = (() => {
     const indexable = b => b[0] <= b[2] && b[1] <= b[3] && b.every(n => Math.abs(n) <= Number.MAX_SAFE_INTEGER);
     const index = keeps.length > 8 && keeps.every(x => indexable(x.box)) &&
       globalThis.WaffleSpatial?.create(keeps, x => x.box);
-    const bounds = f => f.box ??= featureBox(f);
-    const edges = f => f.edges ??= segmentsOf(f);
-    // A poured region has thousands of edges and most keep-outs are nowhere near most of them. Only an
-    // edge within touching distance of the keep-out can decide a hit, and when there is a hit the closest
-    // pair is among those edges, in the same order: the answer is featureGap's for every touching pair.
-    const touching = (f, x) => {
-      const all = edges(f);
-      if (all.length < 64) return featureGap(f, x.f, edges);
-      const m = (f.r || 0) + 1e-3, near = (f.edgeGrid ??= edgeGrid(all)).query([x.box[0] - m, x.box[1] - m, x.box[2] + m, x.box[3] + m]);
-      if (near.length === all.length) return featureGap(f, x.f, edges);
-      if (near.length) return featureGap(f, x.f, g => g === f ? near : edges(g));
-      const inner = within(x.f.pts[0], f) ? x.f.pts[0] : within(f.pts[0], x.f) ? f.pts[0] : null;
-      return inner && {d: 0, pa: inner, pb: inner, overlap: true};
-    };
     const out = [], cap = o.limit ?? 500;
     for (const i of doc.items) {
-      if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) continue;
-      if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") continue;
-      if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) continue;
-      const fs = (i.kind === "polygon" ? pourFeatures(doc, i) : itemFeatures(i, defs, doc)).filter(f =>
-        !f.drillOnly && (f.layers === "all" || f.layers.some(l => isCopper(l) || l === "Multi")));
+      const fs = keepoutCopper(i, defs, doc);
       if (!fs.length) continue;
       let candidates = keeps;
-      if (index && fs.every(f => indexable(bounds(f)))) {
+      if (index && fs.every(f => indexable(boundsOf(f)))) {
         if (fs.length === 1) candidates = index.query(fs[0].box, keeps);
         else {
           const nearby = new Set();
@@ -725,15 +778,9 @@ globalThis.WafflePCBDraw = (() => {
           candidates = [...nearby].sort((a, b) => a.order - b.order);
         }
       }
-      const restriction = i.kind==="pad" ? i.drill>0?"throughPad":"smdPad" : i.kind==="via"||i.kind==="track" ? i.kind : "copper";
       for (const x of candidates) {
         let hit = null;
-        for (const f of fs) {
-          if (!A().keepoutBlocks(x.k,f.restriction || restriction) || !layersMeet(f.layers, x.layers)) continue;
-          const b = bounds(f);
-          if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) continue;
-          const g = touching(f, x); if (g && g.d <= 1e-6) { hit = g; break; }
-        }
+        for (const f of fs) if ((hit = keepoutHit(x, f))) break;
         if (!hit) continue;
         const what = i.kind === "part" ? (i.ref || "Component") + " pad" : i.kind === "polygon" ? "Poured copper" : LABEL[i.kind] || i.kind;
         out.push({id: i.id, otherId: x.k.id, title: what + (i.net ? " " + i.net : "") + " in keep-out (" + (x.k.layer === KEEPOUT ? "all layers" : x.k.layer) + ")",
@@ -2501,7 +2548,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
+    isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutHoldsPart, keepoutCopperTest, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,

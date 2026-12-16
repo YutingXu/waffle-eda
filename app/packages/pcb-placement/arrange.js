@@ -23,9 +23,14 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //      summed-area table answers "is this box free" in O(1). The first part of a cluster goes
 //      to the free spot nearest the top-left, reading order; each other part to the free spot
 //      nearest the centre of its already placed neighbours (weighted by shared nets).
+//   4. Keep-outs, as the DRC reads them (WafflePCBDraw.boardKeepouts) and as auto placement checks a position: a spot
+//      is skipped when a keep-out there holds the part off (keepoutHoldsPart), or when one of the part's own
+//      keep-outs would hold off a footprint already there or cover free copper it restricts (keepoutCopperTest).
 // Deterministic: no randomness, fixed iteration order. DOM-free except command().
 globalThis.WaffleArrange = (() => {
   const A = () => globalThis.Waffle;
+  const fail = m => { throw Error(m); };
+  const Draw = () => globalThis.WafflePCBDraw || fail("Arrange needs the board drawing module (pcb-draw.js) for keep-outs.");
   const EPS = 1e-9, MAX_CELLS = 400, MIN_STEP = 0.25;
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(GND|AGND|DGND|PGND|SGND|EARTH|VSS|VDD|VCC|VEE|VBAT|VBUS|VIN|VREF|\+?\d+V\d*|\+?\d+V|V\d+V\d*|-\d+V\d*)\b/i;
@@ -146,12 +151,23 @@ globalThis.WaffleArrange = (() => {
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) blocked[j * nx + i] = 1;
     };
     // Fixed footprints, free pads and vias (mounting holes) are obstacles.
+    const fixed = [];
     for (const i of doc.items) {
       if (want.has(i.id) && i.locked !== true) continue;
       const fp = i.kind === "part" && Waffle.placedFootprint(D, i, doc);
-      if (fp) mark(worldBox(i, fp), gap);
+      if (fp) { const b = worldBox(i, fp); mark(b, gap); fixed.push({item: i, box: b, kinds: new Map()}); }
       else if ((i.kind === "pad" || i.kind === "via") && Number.isFinite(i.x)) { const r = Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.size || 0, 0.3) / 2; mark([i.x - r, i.y - r, i.x + r, i.y + r], gap); }
     }
+    // Keep-outs that stay put (the board's and those in the fixed footprints) and the footprints a keep-out can hold
+    // off, by position (WaffleSpatial); a placed part adds its footprint and its own keep-outs where it goes.
+    const keeps = WaffleSpatial.create(Draw().boardKeepouts(doc, D, fixed.map(b => b.item)), x => x.box), bodies = WaffleSpatial.create(fixed, b => b.box);
+    let rank = 0, copper = null;
+    const shift = (b, to) => [b[0] + to[0], b[1] + to[1], b[2] + to[0], b[3] + to[1]];
+    const keptOut = (r, to) => {
+      if (keeps.query(shift(r.b, to)).some(x => x.r !== r && Draw().keepoutHoldsPart(x, r.item, D, doc, r.kinds))) return true;
+      return r.keeps.some(k => { const kb = shift(k.box, to);
+        return bodies.query(kb).some(b => b.r !== r && Draw().keepoutHoldsPart(k, b.item, D, doc, b.kinds)) || (copper ??= Draw().keepoutCopperTest(doc, D))(k.k, k.layers, kb); });
+    };
     // Summed-area table of blocked cells; rebuilt after each placement.
     const sat = new Int32Array((nx + 1) * (ny + 1));
     const build = () => {
@@ -162,7 +178,9 @@ globalThis.WaffleArrange = (() => {
     // Parts, nets and clusters.
     const rec = parts.map((item, n) => {
       const def = D.get(item.def), fp = Waffle.placedFootprint(D, item, doc), b = partBox(item, fp), w = b[2] - b[0] + gap, h = b[3] - b[1] + gap;
-      return {n, item, def, b, w, h, cw: Math.max(1, Math.ceil(w / step - 1e-6)), ch: Math.max(1, Math.ceil(h / step - 1e-6)), nets: netsOf(item, fp), at: null};
+      // Its own keep-outs, where its footprint puts them about its origin (the angle and side stay).
+      const keeps = Draw().footprintKeepouts({...item, x: 0, y: 0}, D, doc).map(x => ({k: x.k, layers: x.layers, box: x.box}));
+      return {n, item, def, b, w, h, cw: Math.max(1, Math.ceil(w / step - 1e-6)), ch: Math.max(1, Math.ceil(h / step - 1e-6)), nets: netsOf(item, fp), at: null, keeps, kinds: new Map()};
     });
     const netPins = new Map();
     for (const r of rec) for (const net of r.nets) { if (!netPins.has(net)) netPins.set(net, []); netPins.get(net).push(r.n); }
@@ -198,8 +216,8 @@ globalThis.WaffleArrange = (() => {
       }
     }
 
-    // Pack.
-    const moves = [], failed = [];
+    // Pack. A part whose box starts at cell corner (x, y) has its origin at at(r, x, y).
+    const moves = [], failed = [], at = (r, x, y) => [r2(x + gap / 2 - r.b[0]), r2(y + gap / 2 - r.b[1])];
     let cursor = [region[0], region[1]];
     build();
     for (const {r, seed} of order) {
@@ -215,16 +233,17 @@ globalThis.WaffleArrange = (() => {
           const x = region[0] + i * step, y = region[1] + j * step;
           // Seeds fill in reading order from the last seed; members hug their neighbours.
           const s = target ? Math.hypot(x + r.w / 2 - target[0], y + r.h / 2 - target[1]) : (y - region[1]) * W * 4 + (x - region[0]);
-          if (s < bs - 1e-9) { bs = s; best = [i, j]; }
+          if (s < bs - 1e-9 && !keptOut(r, at(r, x, y))) { bs = s; best = [i, j]; }
         }
       }
       if (!best) { failed.push(r.item.id); continue; }
-      const [i, j] = best, x = region[0] + i * step, y = region[1] + j * step;
+      const [i, j] = best, x = region[0] + i * step, y = region[1] + j * step, to = at(r, x, y);
       r.at = [x, y];
       for (let jj = j; jj < j + r.ch; jj++) for (let ii = i; ii < i + r.cw; ii++) blocked[jj * nx + ii] = 1;
       build();
+      bodies.insert({item: r.item, box: shift(r.b, to), kinds: r.kinds, r}, rank++);
+      for (const k of r.keeps) keeps.insert({...k, box: shift(k.box, to), r}, rank++);
       if (seed) cursor = [x, y];
-      const to = [r2(x + gap / 2 - r.b[0]), r2(y + gap / 2 - r.b[1])];
       moves.push({id: r.item.id, ref: r.item.ref || "", from: [+r.item.x || 0, +r.item.y || 0], to, angle: +r.item.angle || 0});
     }
     return {moves, failed, locked, region, clusters, grid: step, ms: Math.round(now() - t0)};
