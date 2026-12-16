@@ -501,6 +501,29 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.match(imported.scope.source,/DATA/);
 }
 
+// A retained source rule counts mid layers as its source board did. Here the source's MID1 is the board's second
+// copper layer under a plane: the board is written in stack order, so the rule's per-layer fields follow their
+// layers to the numbers they are written as, and a field for a layer the board does not have is not moved onto one.
+{
+  const p=A.project("Renumbered mids"),board=p.documents.find(d=>d.kind==="pcb");
+  const dielectric={type:"Dielectric",name:"Core",material:"FR-4",thickness:.4,dielectric:"Core",dk:4.6};
+  board.stackup={version:1,source:"Altium",drillPairs:[],layers:[["Top","Signal"],["Inner 1","Plane"],["Inner 2","Signal"],["Bottom","Signal"]]
+    .flatMap(([key,type],k)=>[...k?[dielectric]:[],{key,type,name:key,material:"Copper",thickness:.035}])};
+  board.sourceRuleLayers={"Inner 1":"Inner 2","Inner 2":null};
+  board.sourceRules=["RULEKIND=Width|NAME=Layered|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
+    "MINLIMIT=5mil|PREFEREDWIDTH=6mil|MAXLIMIT=20mil|TOPLAYER_MINWIDTH=5mil|MIDLAYER1_MINWIDTH=4mil|MIDLAYER2_MINWIDTH=9mil|MIDLAYER3_MINWIDTH=15mil",
+    "RULEKIND=RoutingLayers|NAME=Layers|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
+    "TOP LAYER_V5=TRUE|MID LAYER 1_V5=FALSE|MID LAYER 2_V5=TRUE|BOTTOM LAYER_V5=TRUE"];
+  const before=board.sourceRules.map(line=>WaffleRules.fromAltium(line,board).rule);
+  assert.deepEqual(before.map(r=>r.layers||r.excluded),[{Top:{widthMin:.127},"Inner 2":{widthMin:.1016}},["Inner 1","Inner 2"]]);
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const [width,layers]=["Width","RoutingLayers"].map(kind=>decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind===kind));
+  assert.match(width,/\|MIDLAYER2_MINWIDTH=4mil\|MIDLAYER3_MINWIDTH=15mil/,"MID1 moves to MID2, the dropped MID2 frees no number, MID3 stays");
+  assert.doesNotMatch(width,/MIDLAYER1_|9mil/);
+  assert.match(layers,/\|MID LAYER 2_V5=FALSE\|BOTTOM/);
+  assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleRules.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
+}
+
 // Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
 {
   const p = A.project("Pin swap groups"), sheet = p.documents.find(d => d.kind === "schematic");

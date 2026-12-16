@@ -406,9 +406,10 @@ globalThis.WaffleAltiumExport = (() => {
   }
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
-  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems) {
+  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField) {
     const R = globalThis.WaffleRules, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
-    const records = sources.map(line => sourceRuleFields(line));
+    const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, v]] : []; }));
+    const records = sources.map(line => renamed(sourceRuleFields(line)));
     const legacyRows = new Set(records.filter((fields,i)=>fields.has("SCOPE1COUNT") || /(?:^|\|)RECORD=Rule(?:\||$)/i.test(sources[i])));
     const writeSource = fields => write(fields,!fields.has("SCOPE1EXPRESSION") && legacyRows.has(fields));
     if (records.length && (!set || !R?.replaceWithSource || !globalThis.WaffleAltiumRules ||
@@ -1396,6 +1397,17 @@ globalThis.WaffleAltiumExport = (() => {
     // Design rules: Waffle's rules as Altium rule records, scoped with Altium query expressions.
     const R = globalThis.WaffleRules;
     const writeRule = (fields, legacy) => push([["RECORD", legacy ? "Rule" : "DXPRule"], ["INDEXFORSAVE", counts.rules++], ...fields]);
+    // A retained rule record's per-layer fields (MIDLAYER2_MINWIDTH, MID LAYER 2_V5) count mid layers as its source
+    // board did, and this board is written in stack order (idOf): each field moves to the number its layer is written
+    // as. A field for a layer the board does not have keeps its number while no written layer takes that number.
+    const sourceLayer = R?.sourceLayerOf(doc), writtenMids = new Set(chain.map(copperLayerOf).filter(l => /^MID\d+$/.test(l || "")).map(l => +l.slice(3)));
+    const ruleLayerField = key => {
+      const m = /^(MIDLAYER|MID LAYER )(\d+)(_.+)$/.exec(key);
+      if (!m || !sourceLayer) return key;
+      const layer = sourceLayer(m[1] + m[2]), out = layer && !planes.has(layer) ? copperLayerOf(layer) : null;
+      if (/^MID\d+$/.test(out || "")) return m[1] + out.slice(3) + m[3];
+      return layer || writtenMids.has(+m[2]) ? null : key;
+    };
     if (R?.effective) {
       let set = null; try { set = R.effective(doc, project); } catch (e) { report("Design rules could not be read: " + e.message); }
       const FIELDS = {componentClearance:{GAP:"gap", VERTICALGAP:"vertical"}, supplyNets: {}, modifiedPolygon: {}, layerPairs: {}, componentHeight: {MINHEIGHT:"min", PREFHEIGHT:"preferred", MAXHEIGHT:"max"},
@@ -1477,7 +1489,7 @@ globalThis.WaffleAltiumExport = (() => {
         return new Map(fields);
       }
       const noteSkipped = r => {const name = R.types[r.type]?.title || r.type; skipped.set(name, (skipped.get(name) || 0) + 1);};
-      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems);
+      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems, ruleLayerField);
       if (skipped.size) report("Design rules with no Altium rule kind written here were left out: " + [...skipped.keys()].join(", ") + ".");
       // Classes and pairs (signals.js views: tags are net / pair classes, a diff signal is one pair per stage),
       // as Class (KIND 0 nets, 6 pairs, 10 xSignals) and DifferentialPair records; UNIQUEIDs from the import.
@@ -1497,7 +1509,7 @@ globalThis.WaffleAltiumExport = (() => {
         if (pairs.length) report("Differential pairs are written as DifferentialPair records; check them in Altium's PCB panel (Differential Pairs Editor).");
       }
     } else {
-      writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer);
+      writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer, undefined, ruleLayerField);
       report("Only retained Altium source rules could be exported because the editable rule book was unavailable.");
     }
     // Component classes (KIND=1): user-defined doc.componentClasses plus parameter, room and sheet classes.

@@ -2962,6 +2962,9 @@ globalThis.WaffleRules = (() => {
     const key=altiumLayer(text);
     return key&&map&&own(map,key)?map[key]:key;
   }
+  // The Waffle layer a board's source rule records mean by an Altium layer name (MIDLAYER2, MID LAYER 2), or
+  // null for none of its signal layers: the Altium exporter renames a retained record's per-layer fields with it.
+  const sourceLayerOf=board=>{const map=sourceLayerMap(board);return text=>sourceLayer(text,map);};
   function altiumScope(expr,layerMap){
     // @ts-ignore CommonJS entry point. Browser and worker loaders declare the translator.
     if (!globalThis.WaffleQueryExchange && typeof module!=="undefined" && typeof require==="function") require("../query/query-exchange.js");
@@ -4737,7 +4740,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceLayerOf,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,formatValue,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
