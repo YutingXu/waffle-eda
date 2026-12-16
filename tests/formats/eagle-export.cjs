@@ -569,7 +569,8 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
 // What used to change on its way through Waffle and back to EAGLE: a curved silk line (written as
 // sampled segments), a copper rectangle (written as a polygon, which EAGLE pours), technology and part
 // attributes (dropped), a no-connect pin (written passive), a slash in a package name (written "_"), and
-// an element or gate drawing no name or value (given EAGLE's >NAME and >VALUE placeholders).
+// an element or gate drawing no name or value (given EAGLE's >NAME and >VALUE placeholders, then hidden
+// NAME and VALUE attributes, which read back as hidden labels the source did not have).
 {
   const keepSch = sch.replace(/R0603/g,"R-EU_0603/10").replace('<technologies><technology name=""/></technologies>',
     '<technologies><technology name=""><attribute name="MPN" value="RC0603FR-0710KL"/></technology></technologies>')
@@ -589,10 +590,16 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.match(keptSch,/<part name="R1" [^>]*>\s*<attribute name="TOLERANCE" value="1%"\/>/,"the part's own attribute is written");
   assert.match(keptSch,/<pin name="2" [^>]*direction="nc"/,"a no-connect pin stays nc");
   assert.match(keptBrd,/<package name="R-EU_0603\/10">/,"a slash in a package name is kept");
-  const j1 = /<element name="J1" [^>]*>([\s\S]*?)<\/element>/.exec(keptBrd)?.[1] || "";
-  assert.deepEqual([...j1.matchAll(/<attribute name="(\w+)"[^>]*display="(\w+)"/g)].map(m=>m[1]+"="+m[2]),["NAME=off","VALUE=off"],
-    "an element whose package draws no name or value shows none in EAGLE either");
+  const keptXml = WaffleEagleImport.parseXML(keptBrd), allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const j1 = allOf(keptXml,"element").find(e=>e.attrs.name === "J1"), j1Package = allOf(keptXml,"package").find(p=>p.attrs.name === j1.attrs.package);
+  assert.deepEqual([j1.children.length,allOf(j1Package,"text").map(t=>t.text)],[0,[]],
+    "an element whose package draws no name or value shows none in EAGLE either: no attribute, no placeholder in its package");
   const again = importPair([file("Keep.sch",keptSch),file("Keep.brd",keptBrd)]).model;
+  const labelsOf = model => {
+    const part = model.documents.at(-1).items.find(i=>i.kind==="part" && i.ref==="J1");
+    return [part.refAt,part.valueAt,part.showRef,part.showValue,part.boardLabels,part.hiddenBoardLabels];
+  };
+  assert.deepEqual(labelsOf(again),labelsOf(first),"and it reads back with no labels, shown or hidden");
   const r1 = again.documents[0].items.find(i=>i.kind==="part" && i.ref==="R1"), r1Def = again.library.find(d=>d.id===r1.def);
   assert.equal(r1.parameters?.TOLERANCE,"1%","the part attribute reads back on the part");
   assert.equal(r1Def.parameters?.MPN,"RC0603FR-0710KL","the technology attribute reads back on the device");

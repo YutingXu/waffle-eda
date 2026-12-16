@@ -203,7 +203,9 @@ globalThis.WaffleEagleExport = (() => {
   const RESTRICT = "EAGLE's restrict layers keep everything off one side (tRestrict, bRestrict) or vias off every layer (vRestrict): this keep-out's restrictions are written as the nearest of them.";
   // elongation: the length-to-width ratio EAGLE gives a long pad (the psElongationLong rule, 100 % by default).
   // lands: landRules for the board (the diameter each through pad is written with, and whether its stack is kept).
-  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = 2,lands = null) {
+  // placeholders: the package carries EAGLE's >NAME and >VALUE texts, which label an element that has no
+  // NAME or VALUE attribute of its own (a part with no board labels of its own: the generic placement).
+  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = 2,lands = null,placeholders = true) {
     const footprint = def.footprint, angleFactor = bottom === mirror ? -1 : 1;
     const padNames = new Map(), reservePad = names();
     const transform = p => [xy(p)[0]*(bottom === mirror ? 1 : -1),xy(p)[1]], children = [];
@@ -260,7 +262,7 @@ globalThis.WaffleEagleExport = (() => {
       say(sink,doc,{id:def.id+"/3d/"+(index+1)},"dropped","Embedded STEP geometry cannot be written as an EAGLE managed package identifier.","3D body");
     if (footprint.netTie || footprint.netTieGroups?.length)
       say(sink,doc,{id:def.id},"approximated","Copper remains present, but the native net-tie exemption is not an EAGLE rule.","Net tie");
-    children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
+    if (placeholders) children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
     return {name,pads:padNames,node:el("package",{name},children)};
   }
   // The most common length-to-width ratio of the board's oblong through pads, which EAGLE draws as long
@@ -282,12 +284,13 @@ globalThis.WaffleEagleExport = (() => {
       if (item.kind !== "part") continue;
       const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item), footprint = def?.footprint;
       if (!footprint) { say(sink,doc,item,"dropped","The component has no footprint geometry."); continue; }
-      const bottom = item.layer === "Bottom", mirror = !!item.mirror;
-      const key = JSON.stringify([def.id,footprint.name,bottom,mirror]);
+      // A part drawn by its own labels (even none) shows only those, as smashed attributes: its package has no placeholders.
+      const bottom = item.layer === "Bottom", mirror = !!item.mirror, own = [item.boardLabels,item.hiddenBoardLabels].some(Array.isArray);
+      const key = JSON.stringify([def.id,footprint.name,bottom,mirror,own]);
       let entry = packages.get(key);
       if (!entry) {
         const name = reserve(footprint.name || def.name,"Package");
-        packages.set(key,entry=packageGeometry(def,name,bottom,mirror,doc,sink,elongation,lands));
+        packages.set(key,entry=packageGeometry(def,name,bottom,mirror,doc,sink,elongation,lands,!own));
       }
       const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27]);
       elements.push(el("element",{name,library:libraryName,package:entry.name,value:item.value ?? def.value ?? "",
@@ -333,8 +336,8 @@ globalThis.WaffleEagleExport = (() => {
         return [el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:own,...textStyle(label,size),
           rot:textRotation(label,-angle,mirroredText(label)),display:show === false ? "off" : "value"})];
       }
-      // A part drawn by its own labels (even none) shows no field it has no label for: not the package's placeholder either.
-      if (rows.length) return [el("attribute",{name,...pt(A.world([0,0],item)),size:"1.27",layer,rot:rotation(0),display:"off"})];
+      // A part drawn by its own labels (even none) shows no field it has no label for: its package has no placeholder.
+      if (rows.length) return [];
       if (!where && show !== false) return [];
       const at = A.world(where || [0,0],item), bottom = item.layer === "Bottom";
       return [el("attribute",{name,...pt(at),size:1.27,layer,rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),display:show === false ? "off" : "value"})];
