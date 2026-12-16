@@ -28,8 +28,9 @@
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            the generated contract suite (mcp-contract.py; --full adds every in-range value)
-#            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
-#   static   CSS tokens, UI library lint, module closure and silent fallbacks (tests/core/module-closure.cjs and
+#            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice,
+#            Butter commands and transport, design queries, notebook calculations)
+#   static   CSS tokens, UI library lint, CI suite coverage (tests/maintenance/ci-suites.py), module closure and silent fallbacks (tests/core/module-closure.cjs and
 #            silent-fallbacks.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
 #            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
@@ -186,10 +187,10 @@ for step in $steps; do
   case $step in
     jsc)     run "test-jsc vs tests/known-failures.txt" jsc_known ;;
     equiv|e2e) run "Format Equivalency, full tier (fetched corpora, pour oracle, edit flow, census, mutations)" e2e_full ;;
-    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-contract.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
+    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-contract.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py tests/automation/butter-ai-mcp.py tests/automation/butter-macros-mcp.py tests/automation/butter-transport.py tests/automation/mcp-bridge-and-transplant.py tests/automation/mcp-butter-numeric.py tests/checks/butter-query-mcp.py tests/checks/query-lint-and-render-mcp.py tests/checks/apricot-query-cross-cli.py tests/checks/apricot-rule-scope-merge.py tests/editor/butter-motion-mcp.py tests/notebook/notebook-mcp.py tests/notebook/calculation-output.py tests/notebook/calculation-query-cli.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
              run "batch DRC parity in CLI and MCP" python3 -B tests/checks/mcp-drc-parity.py
              run "native compatibility corpus in CLI and MCP" python3 tests/formats/mcp-format-2.py
-             run "Slides in CLI and MCP" python3 tests/automation/butter-acceptance.py --feature slides
+             run "Butter commands of every feature in CLI and MCP" python3 tests/automation/butter-acceptance.py
              run "Slides vector PDF and presenter state in MCP" python3 tests/notebook/butter-slides.py
              run "ODB++ opt-in and native output routes" python3 tests/formats/butter-odb.py
              run "Butter tables on the native MCP transport" python3 -B tests/automation/mcp-butter-tables.py
@@ -207,6 +208,7 @@ for step in $steps; do
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
              run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
              run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
+             run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
              run "module closure and silent fallbacks (tests/support/ratchet.cjs)" app_script_checks
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
@@ -235,7 +237,9 @@ for step in $steps; do
              run "macOS folder transaction and conflict recovery" folder_transactions
              run "host conformance: macOS, Linux backend, browser double" host_conformance
              run "build-mac.sh (universal, ad hoc)" build_app
-             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
+             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
+             run "Linux host window router without a display" python3 -B tests/native-bridge/window-workspace-gtk-routing.py
+             run "History source revisions through the native reader" python3 -B tests/real-history/source_test.py ;;
     windows) run "Windows host: core tests + cross-built package" windows_build
              run "host conformance: Windows host" windows_conformance ;;
     harness) run "macos-harness" harness

@@ -59,7 +59,7 @@ module.exports = async function savedViews(browser) {
       return {applied,viewport,camera,layers,selection,filter,next,moving,prior,captured,undoDelta,undone,redone,firstApplyMs,warmApplyMs};
     });
     assert.equal(proof.applied.status,"ready");
-    assert.deepEqual(proof.applied.filter.rows,[{id:"run"}]);
+    assert.deepEqual(proof.applied.filter.rows,[{documentId:"board",id:"run",kind:"track"}]);
     assert.deepEqual(proof.selection,["run"]);
     assert.deepEqual(proof.layers,{active:"Top",mode:"single",hidden:["Bottom"]});
     assert.deepEqual([proof.camera.cx,proof.camera.cy,proof.camera.flipped,proof.camera.rotation],[5,4,true,.125]);

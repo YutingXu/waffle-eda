@@ -18,12 +18,14 @@ module.exports = async function messagesFilter(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.items.length);
     await page.evaluate(() => WaffleLazy.need("WaffleMessages"));
-    const show = n => page.evaluate(n => {
+    // A long list applies a filter change on the next frame, so the cleared filter is awaited before the rows are counted.
+    const show = n => page.evaluate(async n => {
       const rows = Array.from({length: n}, (_, i) => ({class: ["Error", "Warning", "Info"][i % 3], source: "Synthetic", document: "Sheet " + (i % 40),
         text: "Synthetic note " + i + (i % 7 ? " clearance between track and pad" : " unconnected pin")}));
       WaffleMessages.show(WaffleNavHost.messageContext(), {title: "Synthetic", group: "Synthetic", messages: rows});
       const search = document.querySelector(".msg-panel input[type=search]");
       search.value = ""; search.dispatchEvent(new Event("input", {bubbles: true}));
+      await new Promise(r => requestAnimationFrame(r));
       return document.querySelectorAll(".msg-panel tbody tr[data-no]").length;
     }, n);
     // What one batch of keystrokes (one task) costs: synchronous time, list repaints until the next

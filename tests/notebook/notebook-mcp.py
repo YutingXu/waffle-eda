@@ -19,15 +19,16 @@ note = {"id": "memo", "kind": "textframe", "x": 0, "y": 0, "w": 40, "h": 18, "te
 project = {"name": "Review", "library": [],
            "documents": [{"id": "bench", "kind": "schematic", "name": "Bench", "grid": 2.54, "outline": [], "notes": [],
                           "parameters": {"Owner": "Analogue team"}, "items": [note]}]}
+RULE_ID = "01900000-0000-7000-8000-000000000001"  # native rule ids are UUIDv7; another id is replaced on write
 origin = {"kind": "calculation", "sheet": "bench", "object": "calculation", "assertion": "limit"}
 calculation = {"id": "calculation", "kind": "textframe", "x": 0, "y": 20, "w": 50, "h": 18, "text": "3.4 V",
                "calculation": {"languageVersion": 1, "bindings": [], "assertions": [
                    {"id": "limit", "source": "assert 3.4 V <= 3.3 V", "bindings": []}]}}
 assertions = {**project, "documents": [{**project["documents"][0], "items": [calculation]}],
               "rules": {"format": "atrium-rules", "version": 3, "units": "mm", "list": [
-                  {"type": "ercCalculationAssertion", "id": "limit-rule", "name": "Voltage limit", "where": "schematic",
+                  {"type": "ercCalculationAssertion", "id": RULE_ID, "name": "Voltage limit", "where": "schematic",
                    "sheets": ["bench"], "origin": origin, "severity": "error", "enabled": True,
-                   "priority": 1, "scope": {"kind": "all"}}]}}
+                   "priority": 1, "scope": {"languageVersion": 1, "source": "object"}}]}}
 
 with tempfile.TemporaryDirectory() as directory:
     path = write_design(Path(directory) / "fields" / "Review.waffle", project)
@@ -61,7 +62,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert server.automation.call("waivers", {})["total"] == 0  # The engine is cold on this first call.
             checked = server.automation.call("check", {"domains": ["schematic"], "hints": False})
             finding, = checked["items"]
-            assert finding["rule_id"] == "limit-rule" and finding["origin"] == origin
+            assert finding["rule_id"] == RULE_ID and finding["origin"] == origin
             assert finding["assertion"]["status"] == "fail"
             erc = server.automation.call("run_erc", {})
             assert erc["by_check"] == {"calculationAssertion": 1}

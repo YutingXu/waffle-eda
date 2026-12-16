@@ -115,6 +115,20 @@ a baseline unseen. Without a merge base, as in a shallow clone, the step fails: 
 (the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips both checks, because its shim cannot
 list `mcp/` and `tests/`.
 
+### Every suite runs in CI
+
+`tests/maintenance/ci-suites.py` (static step) fails when a suite under `tests/` is run by no CI entry point. A suite
+is a `.py`, `.js`, `.cjs` or `.mjs` file outside a `support` or `fixtures` folder that is not in `NOT_SUITES` of
+`tests/maintenance/async-suites.py` and that no other file loads with `require` or `import`. The check starts at
+`scripts/ci-local.sh`, `scripts/ci-linux.sh`, `scripts/ci/` and `.github/workflows/` and follows every path they name,
+then every path the files they reach name or load. Comments do not count. Once it reaches `scripts/test-jsc.sh` or
+`scripts/ci/node-suites.sh`, the standalone suites of `tests/support/suite-paths.py` count too, except those the
+Linux `node` step leaves out with `SKIP=` (a browser suite there must also be named in the `browser` step or a
+runner such as `tests/integration-browser.cjs`). Maintenance lints read the files they name as data, so only their
+imports count. Add a new suite to the step where its neighbours run; a suite that is run only by hand (it needs a
+corpus, an installed tool or a Python package no CI image has, or it only measures) goes in `MANUAL` with the reason.
+An entry that CI now runs, or that matches no unrun suite, fails too.
+
 ### Live window equals a fresh open
 
 Three browser suites in `tests/project/` hold an open folder project to what a fresh window opening the
@@ -173,7 +187,7 @@ Two things are called the fast tier of the import-to-output pipeline. `tests/int
 `run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count), or when a listed check passes (FIXED: remove the entry). `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
 
 - Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On Linux the `rust` step runs `cargo test` and the same `--check` in the pinned `rust` image with no network.
-- Static checks: `css-tokens.py`, `tests/core/module-closure.cjs` (see [Module closure](#module-closure)) and `tests/core/silent-fallbacks.cjs` (see [Silent fallbacks](#silent-fallbacks)) in one process with [baselines](#baselines) that may not grow, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
+- Static checks: `css-tokens.py`, `ci-suites.py` (see [Every suite runs in CI](#every-suite-runs-in-ci)), `tests/core/module-closure.cjs` (see [Module closure](#module-closure)) and `tests/core/silent-fallbacks.cjs` (see [Silent fallbacks](#silent-fallbacks)) in one process with [baselines](#baselines) that may not grow, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
 - A Swift typecheck of `native/macos`, a full universal ad hoc signed build (`scripts/build-mac.sh` into a scratch folder), and `native/tests/*.py`.
 - The Windows host cross-built on every push: its shared-core tests (`dotnet run --project native/windows/tests`), then `scripts/build-windows.sh`, which produces the portable zip. The .NET 8 SDK is pinned, checked with SHA-512 and installed in user space by `scripts/ci/install-dotnet.sh`.
 - The macOS harness (`native/tests/macos-harness/run.sh`), which needs a logged-in GUI session.
