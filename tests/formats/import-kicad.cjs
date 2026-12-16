@@ -116,6 +116,28 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
   assert.deepEqual(rows.filter(r => r.kind === "graphic").map(r => r.status), ["kept", "kept", "kept", "kept", "kept", "kept"], JSON.stringify(rows.filter(r => r.kind === "graphic")));
   console.log("PASS KiCad sheet, board and footprint curves import as exact curves");
 }
+// The exact arc an import keeps is the arc a saved project reads back (format-2-values.js), so outputs
+// made before the first save match those made after it: a placed semicircle stays 180°, not 180.00000000001°.
+{
+  for (const f of ["format-2-units", "format-2-values"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const V = WaffleFormat2Values, arcs = [];
+  const pcb = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) (net 0 "")
+  (footprint "X:SEMI" (layer "F.Cu") (at 137.33 81.71 90) (fp_arc (start -1.44 -0.08) (mid -1.39 -0.13) (end -1.34 -0.08) (stroke (width 0.1) (type solid)) (layer "F.SilkS")))
+  (gr_arc (start 5.1 30.3) (mid 10.07 25.11) (end 15.3 30.7) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (arc (start 40.1 10.2) (mid 32.93 7.07) (end 30.3 0.1) (width 0.2) (layer "F.Cu") (net 0)))`;
+  const legacy = '(kicad_pcb (version 20171130) (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) (gr_arc (start 1.5 -2) (end 4.5 2.1) (angle 200) (layer F.SilkS) (width 0.1)))';
+  const sch = `(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
+  (lib_symbols (symbol "X:CURVY" (property "Reference" "U" (at 0 0 0)) (symbol "CURVY_1_1" (arc (start 2.54 0.1) (mid 0.07 2.53) (end -2.5 0.3) (stroke (width 0.254) (type default)) (fill (type none))))))
+  (symbol (lib_id "X:CURVY") (at 50 50 0) (unit 1) (uuid "44444444-4444-4444-4444-444444444444") (property "Reference" "U1" (at 50 45 0)))
+  (arc (start 10.1 10.3) (mid 15.07 5.11) (end 20.3 10.7) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "22222222-2222-2222-2222-222222222222")))`;
+  for (const result of I.readSet([file("semi.kicad_pcb", pcb), file("legacy.kicad_pcb", legacy), file("curves.kicad_sch", sch)])) {
+    for (const doc of result.documents) arcs.push(...doc.items.filter(i => i.arc));
+    for (const def of result.library) arcs.push(...(def.footprint || def.symbol)?.shapes.filter(s => s.arc) || []);
+  }
+  assert.equal(arcs.length, 6, "three board arcs, a footprint arc, a sheet arc and a symbol arc");
+  for (const item of arcs) assert.deepEqual(V.decode(V.encode(item.arc)), item.arc, "a saved " + item.kind + " arc reads back as imported");
+  console.log("PASS KiCad arcs import as the saved project holds them");
+}
 
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => near(p[0], q[0], tol) && near(p[1], q[1], tol);

@@ -167,8 +167,8 @@ globalThis.WaffleEagleImport = (() => {
     F().spend(pts.length);
     return pts.map(mapping);
   }
-  // A drawn wire: a curved one keeps the circular arc through its ends and exact middle (model.js pathArc),
-  // placed by `mapping` and sampled once.
+  // A drawn wire: a curved one keeps the circular arc through its ends and exact middle (model.js pathArc,
+  // as the saved project holds it: fileArc), placed by `mapping` and sampled once.
   function drawnPath(a, mapping = p => flip(p[0], p[1])) {
     const coords = wireCoordinates(a);
     if (!coords) throw Error("Invalid Eagle wire coordinates.");
@@ -177,7 +177,7 @@ globalThis.WaffleEagleImport = (() => {
     const mid = (k.start + curve / 2) * Math.PI / 180;
     const [p, m, q] = [[x1, y1], [k.c[0] + k.r * Math.cos(mid), k.c[1] + k.r * Math.sin(mid)], [x2, y2]].map(mapping);
     const arc = G().arcFrom3(p, m, q);
-    return arc ? {points: G().arc3(p, m, q), arc} : {points: [p, q]};
+    return arc ? {points: G().arc3(p, m, q), arc: A.fileArc(arc)} : {points: [p, q]};
   }
   // A copper wire as a track: a curved one keeps its circular arc (model.js, the Board Shape
   // convention: degrees counter-clockwise on screen, which are Eagle's own), with the polyline
@@ -190,7 +190,7 @@ globalThis.WaffleEagleImport = (() => {
     const points = A.arcProjection(arc);
     F().spend(points.length);
     points[0] = [x1, -y1 + 0]; points[points.length - 1] = [x2, -y2 + 0];
-    return {points, arc};
+    return {points, arc: A.fileArc(arc)};
   }
   // A Dimension-layer wire as a board edge: true arcs stay arcs.
   function edgeOf(a, mapping) {
