@@ -104,9 +104,14 @@ const summary = doc => ({
     const p=A.project("Class widths"), b=A.sheet("pcb","W");p.documents=[b];b.outline=[[0,0],[10,0],[10,10],[0,10]];
     b.items=["VBUS","VSYS"].map((net,i)=>({id:"t"+i,kind:"track",layer:"Top",net,width:.5,points:[[1,1+2*i],[4,1+2*i]]}));
     const own=(type,net,i,f)=>({id:type+i,name:net+" "+type,type,enabled:true,priority:i+1,scope:{kind:"net",value:net},...f});
-    R.store(b,p,R.normalize({list:["VBUS","VSYS"].flatMap((net,i)=>[own("width",net,i,{min:.2,preferred:.5,max:1}),own("clearance",net,i+2,{gap:.3,scope2:{kind:"all"}})]),netClasses:{Power:["VBUS","VSYS"]}}));
+    const list=["VBUS","VSYS"].flatMap((net,i)=>[own("width",net,i,{min:.2,preferred:.5,max:1}),own("clearance",net,i+2,{gap:.3,scope2:{kind:"all"}})]);
+    R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS"]}}));
     const {net_settings:net}=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content), power=net.classes.find(c=>c.name==="Power");
     assert.deepEqual([power.track_width,power.clearance],[.5,.3],"a class takes the width and clearance its nets' rules share");
+    // A schematic net class directive can name a net the board does not have: it has no rule of its own.
+    R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS","VAUX"]}}));
+    const wider=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
+    assert.deepEqual([wider.track_width,wider.clearance,wider.nets],[.5,.3,["VAUX","VBUS","VSYS"]],"a class member not on the board does not reset the class's sizes");
   }
   const imported=reimport(out);
   // Use the real selected-file link path with the custom rules companion included.

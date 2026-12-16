@@ -196,13 +196,16 @@ globalThis.WaffleKiCad = (() => {
     const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
     const netWidth=net=>netValue("width",net,"preferred")??netValue("width",net,"min");
     // A value every member of a class has (net rules, as a KiCad import writes a class) is the class's.
-    const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null;
+    // Only members on this board count: a schematic net class directive can name a net the board
+    // does not have, and that net has no routing rule of its own.
+    const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null,onBoard=new Set(netNames);
     for(const [name,members] of Object.entries(classes)){
       if(/^default$/i.test(name)||/^all nets$/i.test(name))continue;
       const nets=members.slice();
       const c=classOf(name,name);c.nets=nets.filter(v=>!assigned.has(v));
-      c.track_width=shared(c.nets.map(netWidth))??c.track_width;c.clearance=shared(c.nets.map(net=>netValue("clearance",net,"gap")))??c.clearance;
-      const sizes=c.nets.map(net=>viaFor(netResolve,net));
+      const routed=c.nets.filter(v=>onBoard.has(v));
+      c.track_width=shared(routed.map(netWidth))??c.track_width;c.clearance=shared(routed.map(net=>netValue("clearance",net,"gap")))??c.clearance;
+      const sizes=routed.map(net=>viaFor(netResolve,net));
       if(sizes.length&&sizes.every(size=>sameVia(size,sizes[0])))Object.assign(c,sizes[0]);
       else if(sizes.some(size=>!sameVia(size,c)))notes.push("Net-specific via preferences inside "+name+" are carried by the custom rules.");
       for(const v of c.nets){assigned.add(v);patterns.push({netclass:name,pattern:v});}
