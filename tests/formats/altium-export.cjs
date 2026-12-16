@@ -244,6 +244,18 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     assert.ok(copy && near(copy.width, s.width, 3e-6) && copy.points.length === 2 &&
       copy.points.every((p, k) => nearP(p, s.points[k], 3e-6)), s.layer + " stroke comes back with its ends and width");
   }
+  // A last vertex a few nanometres from the first is a vertex of its own in the file: a region keeps it, and a closed
+  // outline keeps the short edge that closes it.
+  const fill = {kind: "graphic", layer: "Bottom paste", fill: true, width: 0, points: [[4, 1], [5, 1], [5, 2], [4, 2], [4.000005, 1.000005]]};
+  const outline = {kind: "graphic", layer: "Mechanical 2", closed: true, width: .1, points: [[6, 1], [7, 1], [7, 2], [6.000005, 1.000005]]};
+  shapes.push(fill, outline);
+  const out2 = X.exportBoard(project, board), back2 = WaffleIO.read(out2.name, out2.bytes);
+  const placed2 = back2.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  const shapes2 = back2.library.find(d => d.id === placed2.def).footprint.shapes;
+  const region = shapes2.find(t => t.layer === "Bottom paste");
+  assert.ok(region?.points.length === 5 && region.points.every((p, k) => nearP(p, fill.points[k], 3e-6)), "the region keeps its last vertex");
+  const edges = shapes2.filter(t => t.layer === "Mechanical 2");
+  assert.equal(edges.length, 4, "the outline keeps its closing edge");
 }
 
 // An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project

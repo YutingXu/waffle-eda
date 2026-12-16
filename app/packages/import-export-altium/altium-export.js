@@ -621,6 +621,8 @@ globalThis.WaffleAltiumExport = (() => {
     const ext = Atr.docBounds?.(doc, defs) || Atr.bounds(doc.outline?.length ? doc.outline : [[0, 0]]) || [0, 0, 0, 0];
     const step = 2.54, sx = ext[0] < 0 ? Math.ceil((25.4 - ext[0]) / step) * step : 0, sy = -ext[3] < 0 ? Math.ceil((25.4 + ext[3]) / step) * step : 0;
     const X = v => mil(v + sx), Y = v => mil(sy - v), XY = (kx, ky, p) => [[kx, X(p[0])], [ky, Y(p[1])]];
+    // Two vertices are one only when the file writes them as one: a closing vertex a few nanometres from the first is the source's own.
+    const sameTick = (a, b) => X(a[0]) === X(b[0]) && Y(a[1]) === Y(b[1]);
     const rot = a => globalThis.WaffleTranslatorPrecision?.angle(a) ?? n4(mod(-(a || 0), 360));
     // Unions: an imported union keeps its Altium index, from which its unionId was made (pcb-import.js
     // unionOf); a union made in Waffle takes the next free index.
@@ -896,7 +898,7 @@ globalThis.WaffleAltiumExport = (() => {
         // A two-point stroke is one track even when its ends meet: Altium draws it as a round dot. A
         // longer path skips only a vertex that repeats the previous one in the file's own ticks, so a
         // segment shorter than the model's connection key still reads back.
-        if (points.length > 2 && X(a[0]) === X(b[0]) && Y(a[1]) === Y(b[1])) continue;
+        if (points.length > 2 && sameTick(a, b)) continue;
         push([["RECORD", "Track"], ["LAYER", layer], ...ownerField(owner), ...netField(net), ...XY("X1", "Y1", a), ...XY("X2", "Y2", b), ["WIDTH", mil(width)], ...extra]);
         counts.tracks++;
       }
@@ -942,7 +944,7 @@ globalThis.WaffleAltiumExport = (() => {
         fields.push(["MAINCONTOURVERTEXCOUNT", shape.contour.length]);
         for (const pair of contourFields(shape.contour)) fields.push(pair);
       } else {
-        const ring = raw ? raw[0] : points.length > 3 && Atr.same(points[0], points.at(-1)) ? points.slice(0,-1) : points;
+        const ring = raw ? raw[0] : points.length > 3 && sameTick(points[0], points.at(-1)) ? points.slice(0,-1) : points;
         fields.push(["MAINCONTOURVERTEXCOUNT",ring.length]);vertices(ring,"M");
       }
       fields.push(["HOLECOUNT",holes.length]);
@@ -1083,7 +1085,7 @@ globalThis.WaffleAltiumExport = (() => {
         regionRecord(pts, shape, layer, o.net, owner, o.cutout ? "polygon cutout" : "region", extra);
         return;
       }
-      const closed = (o.closed || o.fill) && pts.length >= 3 && !Atr.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
+      const closed = (o.closed || o.fill) && pts.length >= 3 && !sameTick(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
       // A width of zero is the source's own (Altium keeps it); only a missing width takes the default.
       track(closed, o.width >= 0 ? o.width : .1, layer, COPPER.test(raw) ? o.net : "", owner, extra);
     }
