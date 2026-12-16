@@ -524,6 +524,24 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleRules.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
 }
 
+// Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
+{
+  const p=A.project("Kept classes"),board=p.documents.find(d=>d.kind==="pcb");
+  board.sourceClasses=["RECORD=Class|NAME=Outer GND|KIND=7|SUPERCLASS=FALSE|M0=GND_L01_P000|M1=GND_L04_P001|UNIQUEID=ABCDEFGH",
+    "RECORD=Class|NAME=Test pads|KIND=3|SUPERCLASS=FALSE|M0=U1-1|UNIQUEID=BCDEFGHI","RECORD=Class|NAME=Signal Layers|KIND=4|SUPERCLASS=TRUE|UNIQUEID=CDEFGHIJ",
+    "RECORD=Class|NAME=Power|KIND=0|SUPERCLASS=FALSE|M0=GND|UNIQUEID=DEFGHIJK"];
+  board.sourceRules=["RULEKIND=PolygonConnect|NAME=Outer connect|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InPolygonClass('Outer GND')|SCOPE2EXPRESSION=All|"+
+    "NETSCOPE=AnyNet|LAYERKIND=SameLayer|CONNECTSTYLE=Direct|AIRGAPWIDTH=10mil|RELIEFCONDUCTORWIDTH=10mil|RELIEFENTRIES=4|POLYGONRELIEFANGLE=90 Degree"];
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const kept=line=>(decoded.sourceClasses||[]).filter(l=>l.includes("|NAME="+line+"|"));
+  assert.match(kept("Outer GND")[0]||"",/\|KIND=7\|SUPERCLASS=FALSE\|M0=GND_L01_P000\|M1=GND_L04_P001\|UNIQUEID=ABCDEFGH/);
+  assert.match(kept("Test pads")[0]||"",/\|KIND=3\|.*\|M0=U1-1\|/);
+  assert.equal(kept("Signal Layers").length,1);
+  assert.ok(kept("Power").length<=1,"a net class is written once");
+  const report=b=>WaffleRules.sourceReport(b.sourceRules,b).map(r=>[r.name,r.status,r.reason]);
+  assert.deepEqual(report(decoded),report(board));
+}
+
 // Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
 {
   const p = A.project("Pin swap groups"), sheet = p.documents.find(d => d.kind === "schematic");

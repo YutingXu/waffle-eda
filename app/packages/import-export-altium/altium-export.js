@@ -1544,6 +1544,14 @@ globalThis.WaffleAltiumExport = (() => {
         counts.classes = (counts.classes || 0) + 1;
       }
     }
+    // Source class records of the kinds Waffle keeps but does not edit (polygon, pad, from-to and layer classes) are
+    // written back as they were read: a retained rule scoped InPolygonClass('Name') still finds its class.
+    for (const line of doc.sourceClasses || []) {
+      if (!/^RECORD=Class\|/i.test(line)) continue;
+      const fields = sourceRuleFields(line);
+      if (/^(0|1|6|10)$/.test(fields.get("KIND") ?? "0")) continue;
+      push([["RECORD", "Class"], ...fields]); counts.classes = (counts.classes || 0) + 1;
+    }
     if (stepBodies) {
       report(stepNotice);
       if (doc.sourceEncoding !== "ascii" && /\.pcbdoc$/i.test(doc.sourceName || "")) report(nativeBodyRoute);
