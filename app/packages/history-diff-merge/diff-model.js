@@ -112,7 +112,7 @@ globalThis.WaffleDiffModel = (() => {
     w: "Width", h: "Height", dnp: "Do not populate", locked: "Locked", parameters: "Parameters", name: "Name", fromLayer: "Start layer", toLayer: "End layer",
     size: "Text height", own: "Own-net copper", foreign: "Other nets touching", auto: "Automatic"};
   const INTERNAL = new Set(["id", "kind", "link", "refAt", "valueAt", "schPaint", "showRef", "showValue", "font", "family", "ink", "unit", "gate", "at", "align",
-    "sourceId", "sourceName", "altiumSourceId", "kicadSourceId", "uid", "uuid", "style", "hidden", "order", "z"]);
+    "sourceId", "sourceName", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "uid", "uuid", "style", "hidden", "order", "z"]);
   const label = k => FIELD[k] || String(k).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, ch => ch.toUpperCase());
   function engineFields(c, ctx = {}) {
     const names = Array.isArray(c.fields) ? c.fields.filter(f => typeof f === "string") : [];

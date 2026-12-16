@@ -31,7 +31,7 @@ globalThis.WaffleFormat2Model = (() => {
     panel: DOCUMENT_RECORDS, library: LIBRARY_RECORDS, block: BLOCK_RECORDS, snapshot: SNAPSHOT_RECORDS};
   const SOURCE_DOCUMENT = new Set(["sourceName", "sourceEncoding", "sourceSha256", "sourceProject", "sourceRules",
     "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList", "importPlaceholder"]);
-  const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "kicadSourceId", "kicadPath",
+  const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath",
     "kicadPaths", "kicadUuid", "sourceDrillTool"]);
   const LOCAL = new Set(["ui", "view", "history", "activeVariant", "variantApplied", "atriumCompat"]);
   const MEDIA = Object.freeze({snapshot: "application/vnd.waffle.snapshot+jsonl", text: "application/vnd.waffle.records+jsonl",
