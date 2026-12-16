@@ -2,6 +2,9 @@
 // Arrange Within Board / Rectangle (app/packages/pcb-placement/arrange.js) and the ECO option that runs it.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs, as the DRC reads them
 require("../../app/packages/pcb-placement/arrange.js");
 const R = WaffleArrange;
 const box = (w, h, pads) => ({pads: pads.map(([x, y], n) => ({number: String(n + 1), x, y, w: .6, h: .6, shape: "rect"})), shapes: [],
@@ -88,6 +91,39 @@ function checkInside(d, ids, region, margin) {
   const t0 = Date.now(), r = R.arrange(d, defs, {region: "board"});
   assert.equal(r.failed.length, 0); assert.ok(Date.now() - t0 < 8000, "300 parts in " + (Date.now() - t0) + " ms");
 }
+{ // Keep-outs, as the DRC reads them (WafflePCBDraw.boardKeepouts) and auto placement checks a position: the board's
+  // own, one drawn in a fixed footprint, and an arranged footprint's own over the free copper and the fixed footprints
+  // it restricts. The DRC finds nothing on the result, and every part still fits.
+  require("../../app/packages/drc/rules.js");
+  const bits = Waffle.keepoutBits, pads = bits.smdPad | bits.throughPad;
+  const region = (x0, y0, x1, y1, restrictions) => ({kind: "path", layer: "Keepout", fill: true, closed: true, width: 0,
+    points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], keepoutRestrictions: restrictions});
+  const withModule = restrictions => new Map([...defs, ["mod", {id: "mod", footprint: {...box(4, 4, [[-1, -1], [1, 1]]), shapes: [region(2.5, -3, 14, 3, restrictions)]}}]]);
+  const run = (d, D, ids) => {
+    const r = R.arrange(d, D, {region: "board", ids});
+    assert.deepEqual([r.moved, r.failed], [ids.length, []], "every part fits");
+    return WaffleRules.drc(d, D, null, {types: ["clearance"], limit: Infinity}).violations.filter(v => v.what === "Keep-out").map(v => v.title);
+  };
+  const all = ["u1", "j1", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"];
+  // The board's pad keep-out over the corner the packing starts from.
+  const own = board(rect30);
+  own.items.push({id: "ko", ...region(0, 0, 14, 12, pads), kind: "graphic"});
+  assert.deepEqual(run(own, defs, all), [], "no part in the board's keep-out");
+  // A locked module whose footprint keep-out holds pads off the middle of the board.
+  const D = withModule(pads), held = board(rect30);
+  held.items.push({id: "m1", kind: "part", def: "mod", ref: "M1", x: 3, y: 12, angle: 0, locked: true, pinNets: {}});
+  assert.deepEqual(run(held, D, all), [], "no part in the locked module's keep-out");
+  // The module arranged: its keep-out stays off the tracks and vias it restricts (the mounting hole too)...
+  const T = withModule(bits.track | bits.via), routed = board(rect30);
+  for (const y of [2, 9]) routed.items.push({id: "t" + y, kind: "track", layer: "Top", width: 0.25, net: "GND", points: [[0.5, y], [29.5, y]]});
+  routed.items.push({id: "m1", kind: "part", def: "mod", ref: "M1", x: 120, y: 0, angle: 0, pinNets: {}});
+  assert.deepEqual(run(routed, T, ["m1", "r1", "r2"]), [], "no track or via in the arranged module's keep-out");
+  // ...and off the pads of a footprint that stays.
+  const fixed = board(rect30);
+  Object.assign(fixed.items.find(i => i.id === "u1"), {x: 20, y: 4.5, locked: true});
+  fixed.items.push({id: "m1", kind: "part", def: "mod", ref: "M1", x: 120, y: 0, angle: 0, pinNets: {}});
+  assert.deepEqual(run(fixed, D, ["m1", "r1", "r2"]), [], "no pad of the locked IC in the arranged module's keep-out");
+}
 { // Within room: an L-shaped room on the board; every member's origin and courtyard land inside the polygon.
   require("../../app/packages/pcb-editing/rooms.js");
   require("../../app/packages/pcb-editing/board-shape.js");
@@ -138,8 +174,8 @@ function checkInside(d, ids, region, margin) {
 // Wiring: lazy module, menu items, editor command, ECO option, preference.
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");
-// arrange.js reads WaffleGeometry, which index.html loads eagerly, so the lazy row needs no dependency.
-assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\]\}/.test(read("lazy.js")));
+// arrange.js reads keep-outs through WafflePCBDraw; WaffleGeometry and WaffleSpatial are loaded eagerly by index.html.
+assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\], deps: \["WafflePCBDraw"\]\}/.test(read("lazy.js")));
 assert.ok(/on\(\["WaffleArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
 assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"WaffleArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);

@@ -174,7 +174,7 @@ globalThis.WaffleAutoplace = (() => {
   // reader; a footprint's keep-outs move with its part, keepsOf) and free pads and vias. Which parts a keep-out
   // holds off is the part's question (blocks, in legal): the kinds its footprint holds on the keep-out's layers.
   function keepoutRects(doc, defs) {
-    const out = Draw().boardKeepouts(doc, defs, []).map(x => ({c: x.box, m: null, mask: 3, keepout: true, ko: x.k, layers: x.layers}));
+    const out = Draw().boardKeepouts(doc, defs, []).map(x => ({c: x.box, m: null, mask: 3, keepout: true, k: x.k, layers: x.layers}));
     // Free pads and vias (mounting holes, test pads, stitching) block footprints too, with a clearance.
     for (const i of doc.items) {
       if ((i.kind !== "pad" && i.kind !== "via") || !Number.isFinite(i.x) || !Number.isFinite(i.y)) continue;
@@ -406,22 +406,17 @@ globalThis.WaffleAutoplace = (() => {
       const g = M.gap(o.type, q.type);
       return g > 0 && sep(o.m, q.m) < g - EPS;
     })) return false;
-    // Its own keep-outs hold off the footprints already placed under them.
+    // Its own keep-outs hold off the footprints already placed under them, and stay off the free copper they restrict
+    // (WafflePCBDraw.keepoutCopperTest, the DRC's decision; built on the first part that carries a keep-out).
     return !r.keeps.some(k => {
       const kc = worldBox(r, k.c, x, y, a);
-      return S.hash.each(kc, EPS, q => !q.keepout && q.r !== r && sep(kc, q.c) < EPS && blocks(M, q.r, k));
+      return S.hash.each(kc, EPS, q => !q.keepout && q.r !== r && sep(kc, q.c) < EPS && blocks(M, q.r, k)) ||
+        (M.copper ??= Draw().keepoutCopperTest(M.doc, M.defs))(k.k, k.layers, kc);
     });
   }
   // A keep-out holds a part off when it restricts a kind the part's footprint holds on the keep-out's layers
-  // (WafflePCBDraw.partKeepoutKinds, the DRC's enumeration).
-  function blocks(M, r, q) {
-    if (!q.ko) return true;
-    const D = Draw();
-    const key = String(q.layers), kinds = (r.keepoutKinds ??= new Map());
-    if (!kinds.has(key)) kinds.set(key, D.partKeepoutKinds(r.item, M.defs, M.doc, q.layers));
-    for (const k of kinds.get(key)) if (A().keepoutBlocks(q.ko, k)) return true;
-    return false;
-  }
+  // (WafflePCBDraw.keepoutHoldsPart); a constraint's box or a free pad or via holds every part off.
+  const blocks = (M, r, q) => !q.k || Draw().keepoutHoldsPart(q, r.item, M.defs, M.doc, r.keepoutKinds ??= new Map());
   function place(S, r, x, y, a) {
     setPose(r, x, y, a); r.rect = rectOf(S.M, r, x, y, a); S.hash.insert(r.rect);
     if (r.keeps.length) for (const q of r.keepRects = r.keeps.map(k => keepAt(r, k, x, y, a))) S.hash.insert(q);
@@ -430,8 +425,8 @@ globalThis.WaffleAutoplace = (() => {
   function lift(S, r) { if (r.rect) S.hash.remove(r.rect); for (const q of r.keepRects) S.hash.remove(q); r.rect = null; r.keepRects = []; r.placed = false; }
   // The keep-outs drawn in a part's footprint (WafflePCBDraw.footprintKeepouts, the DRC's reader), in the part's own
   // frame: they move, turn and change side with it (a bottom part reads its mirrored footprint).
-  const keepsOf = (item, defs, doc) => Draw().footprintKeepouts({...item, x: 0, y: 0, angle: 0}, defs, doc).map(x => ({c: x.box, ko: x.k, layers: x.layers}));
-  const keepAt = (r, k, x, y, a) => ({c: worldBox(r, k.c, x, y, a), m: null, mask: 3, keepout: true, ko: k.ko, layers: k.layers, r, type: "keepout"});
+  const keepsOf = (item, defs, doc) => Draw().footprintKeepouts({...item, x: 0, y: 0, angle: 0}, defs, doc).map(x => ({c: x.box, k: x.k, layers: x.layers}));
+  const keepAt = (r, k, x, y, a) => ({c: worldBox(r, k.c, x, y, a), m: null, mask: 3, keepout: true, k: k.k, layers: k.layers, r, type: "keepout"});
 
   // Ring search around (tx, ty): returns the legal pose with the lowest cost.
   function search(S, r, tx, ty, angles, cost, o = {}) {

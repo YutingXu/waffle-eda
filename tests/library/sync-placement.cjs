@@ -137,6 +137,24 @@ test("Place Support Components keeps parts out of the keep-outs drawn in a place
   const got = {placed: run(), turned: run({angle: 90}), bottom: run({bottom: true}), moving: run({crystal: true})};
   assert.deepEqual(got, {placed: [], turned: [], bottom: [], moving: []}, "nothing placed in or under a footprint's keep-out");
 });
+// A support part's own keep-out moves with it and must not land on the free copper it restricts, as the DRC decides it
+// (WafflePCBDraw.keepoutCopperTest): 100 nF capacitors whose keep-out restricts tracks on every layer, and bottom-side
+// tracks round the MCU, which hold no top-side part off. The DRC finds nothing on the result.
+test("Place Support Components keeps a part's own keep-out off the free copper it restricts", () => {
+  for (const m of ["spatial", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const q = structuredClone(p), b = boardOf(q), defs = defsOf(q), at = ref => b.items.find(i => i.kind === "part" && i.ref === ref);
+  for (const [ref, x] of [["U1", 25], ["J1", 4], ["J2", 46]]) A.transformPart(b, at(ref), defs.get(at(ref).def), {x, y: 20, angle: 0});
+  const cap = defs.get(at("C1").def), c = A.bounds(A.symbolPoints(cap.footprint)), m = 1;
+  cap.footprint.courtyard ??= [c[0] - 0.25, c[1] - 0.25, c[2] + 0.25, c[3] + 0.25];
+  cap.footprint.shapes = [...cap.footprint.shapes || [], {kind: "path", layer: "Keepout", fill: true, closed: true, width: 0,
+    points: [[c[0] - m, c[1] - m], [c[2] + m, c[1] - m], [c[2] + m, c[3] + m], [c[0] - m, c[3] + m]], keepoutRestrictions: A.keepoutBits.track}];
+  const u = box(at("U1"), defs.get(at("U1").def)), d = 1.2, ring = [[u[0] - d, u[1] - d], [u[2] + d, u[1] - d], [u[2] + d, u[3] + d], [u[0] - d, u[3] + d]];
+  ring.forEach((a, k) => b.items.push({id: "ring" + k, kind: "track", layer: "Bottom", width: 0.2, net: "GND", points: [a, ring[(k + 1) % 4]]}));
+  const prop = S.propose(q, b, {set: "decoupling"}), r = S.apply(q, b, prop);
+  assert.ok(r.moved >= 6, "the capacitors are placed: " + r.moved);
+  const rows = WaffleRules.drc(b, defs, null, {types: ["clearance"], limit: Infinity}).violations.filter(v => v.what === "Keep-out").map(v => v.title);
+  assert.deepEqual(rows, [], "no track in a capacitor's keep-out");
+});
 test("Place Support Components puts every capacitor within the configured distance of its pin, DRC clean", () => {
   const defs = defsOf(p), move = (ref, x, y) => { const i = by(board, ref); A.transformPart(board, i, defs.get(i.def), {x, y, angle: 0}); };
   move("U1", 25, 20); move("J1", 4, 20); move("J2", 46, 20);
