@@ -76,7 +76,7 @@ open(out,"w").write(h)
 PY
 for n in {1..${RUNS:-3}}; do
   rm -rf $tmp/prof
-  "$chrome" --headless=new --disable-gpu --disable-accelerated-2d-canvas --no-first-run --allow-file-access-from-files \
+  "$chrome" --headless=new --disable-gpu --disable-accelerated-2d-canvas --no-first-run --use-mock-keychain --allow-file-access-from-files \
     --user-data-dir=$tmp/prof --window-size=1440,900 --dump-dom "file://$tmp/page.html" 2>/dev/null > $tmp/run$n.html
 done
 python3 - "$json" $tmp/run*.html <<'PY'
@@ -122,7 +122,7 @@ open(tmp + "/interact.html", "w").write(h)
 def run_once():
     s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
     prof = tmp + "/prof2"; subprocess.run(["rm", "-rf", prof])
-    proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--disable-accelerated-2d-canvas", "--no-first-run", "--allow-file-access-from-files",
+    proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--disable-accelerated-2d-canvas", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
         "--enable-precise-memory-info", "--js-flags=--expose-gc", "--user-data-dir=" + prof, "--remote-debugging-port=%d" % port, "--window-size=1440,900",
         "--force-device-scale-factor=1", "file://" + tmp + "/interact.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
