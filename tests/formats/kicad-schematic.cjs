@@ -157,6 +157,18 @@ try{
     cs.items.push({id:"h",kind:"wire",points:[[0,0],[5.08,0],[10.16,0]]},{id:"v",kind:"wire",points:[[5.08,-5.08],[5.08,0],[5.08,5.08]]},
       {id:"a",kind:"netlabel",x:0,y:0,text:"NET_A"},{id:"b",kind:"netlabel",x:5.08,y:-5.08,text:"NET_B"});
     assert.equal(roundTrip(cross,cs,"collinear crossing stays two nets").counts.junctions,0);
+    {
+      // A net class directive on a wire or a label (import-kicad.js netClassDirectives) is written as a KiCad
+      // netclass_flag and read back onto the same wire or label.
+      const tagged=A.project("Net class directives",[]),ts=tagged.documents[0];
+      ts.items.push({id:"w",kind:"wire",points:[[0,0],[10.16,0]],netClass:"Power"},{id:"n",kind:"netlabel",x:0,y:10.16,text:"VBUS",netClass:"Power,USB"},
+        {id:"w2",kind:"wire",points:[[0,20.32],[10.16,20.32]]});
+      const cycle=(project,doc)=>{const out=K.exportSheet(project,doc),back=WaffleKiCadImport.readSheet(out.name,out.content);return {back,doc:back.documents[0]};};
+      const tags=doc=>doc.items.filter(i=>i.netClass).map(i=>[i.kind,i.netClass,...(i.kind==="wire"?i.points.flat():[])]).sort();
+      const once=cycle(tagged,ts),twice=cycle(once.back,once.doc);
+      assert.deepEqual(tags(once.doc).map(t=>t.slice(0,2)),[["netlabel","Power,USB"],["wire","Power"]],"directives come back on their wire and label");
+      assert.deepEqual(tags(twice.doc),tags(once.doc),"a sheet with directives read back keeps them where they were");
+    }
     const turned=WaffleParts.example(),ts=turned.documents[0],u1=ts.items.find(i=>i.ref==="U1"),tdefs=new Map(turned.library.map(d=>[d.id,d]));
     A.transformPart(ts,u1,tdefs.get(u1.def),{angle:((u1.angle||0)+180)%360},undefined,{defs:tdefs});
     roundTrip(turned,ts,"example with U1 turned 180 degrees keeps its nets");

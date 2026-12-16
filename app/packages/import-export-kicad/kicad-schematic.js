@@ -194,6 +194,14 @@ globalThis.WaffleKiCadSchematic = (() => {
       // from the sheet, the place and the name, so a sheet read back writes the same.
       objects.push("(label "+q(name)+" "+pos(p,angle)+" "+effects(1.27,"left bottom")+" "+(uuid||KR.uuid(KR.uid(root+"\u001f"+key)))+")");counts.labels++;
     };
+    // A wire's or label's net class directive (import-kicad.js netClassDirectives) is a KiCad netclass_flag
+    // where it connects: on a label at the label, on a wire at the middle of its first segment. They are
+    // written in text order after the wires, so the order a sheet read back lists its items does not matter.
+    const flags=[],classFlag=(i,p)=>{
+      if(!i.netClass||!p)return;
+      flags.push("(netclass_flag \"\" (length 2.54) (shape round) "+pos(p,0)+" "+effects(1.27,"left bottom")+" "+stamp(KR.keyOf(i,repeated)+"/netclass")+
+        " (property \"Netclass\" "+q(i.netClass)+" (at "+point([p[0],p[1]-2.54])+" 0) "+effects(1.27,"left")+"))");
+    };
     const linked=new Map(),names=new Set();
     for(const board of project.documents.filter(d=>d.kind==="pcb"))
       for(const i of board.items.filter(i=>i.kind==="part"&&i.link)){
@@ -238,14 +246,16 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(plan.as==="dropped"||i.kind==="wire")observer?.observed(doc,i,i.kind,plan.as==="dropped"?"dropped":"approximated",plan.reason);
         else report(plan.reason);
       }else if(i.kind==="wire"){
-        A.wireVertices(i.points).forEach(p=>anchor(page(p)));
+        const vertices=A.wireVertices(i.points).map(p=>anchor(page(p))),k=vertices.findIndex((p,n)=>n&&!same(p,vertices[n-1]));
         if(i.net && i.points.length)addLabel(i.net,page(i.points[0]));
+        if(k>0)classFlag(i,vertices[k-1].map((v,d)=>rounded((v+vertices[k][d])/2)));
       }else if(i.kind==="junction"){
         const p=anchor(page([i.x,i.y]));joints.set(point(p),{p,id:i.id,item:i});
       }else if(i.kind==="netlabel"&&!A.isOffsheet(i)){
         if(i.autoName)report("Pin-based automatic net names export as literal net labels. Review the net names in repeated channels.");
         const angle=positiveAngle(-(i.angle||0));
         addLabel(i.text,page([i.x,i.y]),self(i),Math.round(angle/90)*90%360);
+        classFlag(i,page([i.x,i.y]));
         if(angle%90)report("Net-label text rotations were rounded to the nearest KiCad cardinal angle.");
       }else if(i.kind==="label"){
         objects.push("(text "+q(i.text)+" "+pos(page([i.x,i.y]),observer?.precision?.angle(i) ?? globalThis.WaffleTranslatorPrecision?.angle(i.angle) ?? positiveAngle(-(i.angle||0)))+" "+effects(i.size||1.6,"left bottom")+" "+self(i)+")");counts.graphics++;
@@ -327,6 +337,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(A.isOffsheet(i)&&shape==="passive"&&i.io!=null&&i.io!=="unspecified")report("Unknown off-sheet connector direction was written as a passive KiCad global label.");
         if(turn%90)report("Connector rotation was rounded to the nearest KiCad cardinal angle.");
         objects.push("("+kind+" "+q(i.text)+" (shape "+shape+") "+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+self(i)+")");
+        classFlag(i,p);
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
         const at=page([i.x,i.y]),child=A.childSheet(project,doc,i);
@@ -403,6 +414,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       if(item)observer?.observed(doc,item,"junction","kept");
       objects.push("(junction (at "+point(p)+") (diameter 0) (color 0 0 0 0) "+(item?self(item):stamp(id))+")");counts.junctions++;
     }
+    objects.push(...flags.sort());
     if((nets ??= A.connectivity(doc,defs)).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
     counts.librarySymbols=lib.size;
     const content=["(kicad_sch (version 20230121) (generator waffle)","  (uuid "+root+")","  (paper "+paper+")","  (title_block (title "+q(doc.name)+"))",
