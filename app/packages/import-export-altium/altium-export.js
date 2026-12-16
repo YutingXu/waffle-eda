@@ -1572,8 +1572,12 @@ globalThis.WaffleAltiumExport = (() => {
   // ---------------------------------------------------------------- project (.PrjPcb)
   function exportProject(project, observer) {
     const Atr = A();
-    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && (d.items.length || d.outline?.length || d.sheet?.infinite === true));
-    if (!docs.length) throw Error("This project has no schematic or board to export.");
+    const drawn = d => (d.kind === "schematic" || d.kind === "pcb") && (d.items.length || d.outline?.length || d.sheet?.infinite === true);
+    if (!project.documents.some(drawn)) throw Error("This project has no schematic or board to export.");
+    // An empty sheet of a drawn schematic is still one of its sheets (Altium keeps it in the project). An empty board,
+    // and the empty sheet of a project that has only a board, are left out.
+    const schematic = project.documents.some(d => d.kind === "schematic" && drawn(d));
+    const docs = project.documents.filter(d => drawn(d) || schematic && d.kind === "schematic");
     const files = [], diagnostics = [], counts = {sheets: 0, boards: 0}, taken = new Set();
     const evaluated = globalThis.WaffleCalculationRecords?.frozenProject(project), fidelity = [];
     const sidecars = [], modelNames = new Map(), usedModelNames = new Set(), defs = new Map(project.library.map(d => [d.id,d]));

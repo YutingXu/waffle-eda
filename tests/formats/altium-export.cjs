@@ -246,6 +246,21 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   }
 }
 
+// An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
+// that has only a board, are left out; a project with nothing drawn has nothing to export.
+{
+  const project = A.project("Empty sheet"), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  project.documents.push(A.sheet("schematic", "Block diagram"));
+  project.documents.push(A.sheet("pcb", "Spare board"));
+  assert.throws(() => X.exportProject(project), /no schematic or board to export/);
+  board.items.push({id: "t1", kind: "track", layer: "Top", net: "", width: .25, points: [[1, 1], [5, 1]]});
+  assert.deepEqual(X.exportProject(project).files.map(f => f.name).filter(n => /\.(SchDoc|PcbDoc)$/.test(n)), [board.name + ".PcbDoc"], "a board-only project writes no empty sheet");
+  sheet.items.push({id: "w1", kind: "wire", points: [[0, 0], [10, 0]]});
+  const out = X.exportProject(project), {project: back, manifest} = reimport(out);
+  assert.ok(manifest.paths.includes("Block diagram.SchDoc") && !manifest.paths.some(p => /Spare board/.test(p)), manifest.paths.join(", "));
+  assert.ok(back.documents.some(d => d.kind === "schematic" && d.name === "Block diagram" && !d.items.length));
+}
+
 // ------------------------------------------------------------------ 1. the example project
 {
   const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
