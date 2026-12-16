@@ -567,6 +567,10 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(kept("Power").length<=1,"a net class is written once");
   const report=b=>WaffleRules.sourceReport(b.sourceRules,b).map(r=>[r.name,r.status,r.reason]);
   assert.deepEqual(report(decoded),report(board));
+  // Component classes are written in name order with their members in designator order, wherever they came from.
+  board.componentClasses={Zeta:["U10","U2"],Alpha:["R1"]};
+  const kinds=[...X.exportBoard(p,board).content.matchAll(/\|RECORD=Class\|NAME=([^|]*)\|KIND=1\|[^\r\n]*/g)];
+  assert.deepEqual(kinds.map(m=>[m[1],...[...m[0].matchAll(/\|M\d+=([^|]*)/g)].map(x=>x[1])]),[["Alpha","R1"],["Zeta","U2","U10"]]);
 }
 
 // Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
