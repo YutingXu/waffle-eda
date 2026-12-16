@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""End-to-end import -> model -> outputs -> reference comparison -> native round trip.
+"""End-to-end import -> model -> outputs -> reference comparison -> native round trip -> foreign
+round trip (export to the project's own format, import that, export again: pipeline.cjs foreign.*).
 
 Full tier: every project in tests/e2e/corpus.json (the Altium fidelity fixtures plus KiCad
 projects), fetched and pinned outside the checkout by tests/altium-fidelity/fetch.py's verifier.
@@ -7,21 +8,27 @@ Optional private corpus: WAFFLE_E2E_PRIVATE names a local folder whose subfolder
 project (sources plus the original tool's outputs). It is run locally only; the report names
 those projects "private-N" and prints no paths or file names.
 
-  python3 tests/e2e/run.py [--tier fast|full] [--fetch] [--only ID ...] [--mutations] [--update-limits] [--json OUT]
+  python3 tests/e2e/run.py [--tier fast|full] [--fetch] [--only ID ...] [--mutations] [--update-limits] [--strict] [--json OUT] [--folder DIR]
 Prepare app assets first with python3 scripts/prepare-assets.py.
   python3 tests/e2e/run.py --write-modules     regenerate only the fidelity module manifest
+
+--folder DIR runs each subfolder of DIR as a project in place of the corpus, with names and details
+printed (a manual aid for the codecs, for example over ~/.cache/waffle/permissive-corpus/eagle).
 
 --tier fast runs only pidp11-io-expander (its fixtures must already be in the cache); --tier full
 (the default) runs the whole corpus. With --mutations on a subset (--tier fast or --only), a mutation
 that fits none of the boards that ran is noted, not failed; the full tier checks every selector.
 
-Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, when a
-listed failure exceeds its recorded limit, or when a listed failure now passes (remove it from the list).
+Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, or when a
+listed failure exceeds its recorded limit. A stale entry, a listed check that now passes or measures
+below its limit, is printed (remove the entry, or run --update-limits); --strict also exits 1 for it,
+so the list cannot rot.
 --update-limits checks against the recorded limits first, then lowers each limit to the measured
 value where that is smaller. It never raises a limit: a metric above its limit is printed, left
 unwritten, and still exits 1.
 """
 import argparse
+import copy
 import json
 import os
 import re
@@ -59,25 +66,35 @@ def corpus():
 def private_projects():
     """Subfolders of WAFFLE_E2E_PRIVATE; never printed, never written into the repository."""
     root = os.environ.get("WAFFLE_E2E_PRIVATE")
-    if not root:
-        return []
-    base = Path(root).expanduser()
+    return folder_projects(Path(root).expanduser(), "WAFFLE_E2E_PRIVATE", private=True) if root else []
+
+
+def folder_projects(base, label, private):
+    """Each subfolder of base (or base itself) as one unlabelled project. A private project is named
+    private-N and its details are withheld; --folder names each project after its subfolder."""
     if not base.is_dir():
-        raise SystemExit("WAFFLE_E2E_PRIVATE is not a folder")
+        raise SystemExit(f"{label} is not a folder")
     resolved = base.resolve()
     if resolved == ROOT or ROOT in resolved.parents:
-        raise SystemExit("WAFFLE_E2E_PRIVATE must be outside the checkout")
+        raise SystemExit(f"{label} must be outside the checkout")
     folders = sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith("."))
     out = []
     for i, folder in enumerate(folders or [base], 1):
         files = [p for p in folder.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts)]
-        out.append({"id": f"private-{i}", "private": True, "origin": "auto", "dir": str(folder),
+        out.append({"id": f"private-{i}" if private else "folder:" + folder.name, "private": private, "origin": "auto", "dir": str(folder),
                     "files": [{"name": p.name, "path": str(p), "role": classify(p.name, p)} for p in files]})
     return out
 
 
 GERBER_KEYS = {"F_Cu": "GTL", "B_Cu": "GBL", "F_Mask": "GTS", "B_Mask": "GBS", "F_Paste": "GTP", "B_Paste": "GBP",
                "F_Silkscreen": "GTO", "B_Silkscreen": "GBO", "F_SilkS": "GTO", "B_SilkS": "GBO", "Edge_Cuts": "profile"}
+
+
+def _is_eagle_xml(path):
+    try:
+        return b"<eagle" in Path(path).read_bytes()[:4096]
+    except OSError:
+        return False
 
 
 def _is_excellon_text(path):
@@ -95,6 +112,8 @@ def classify(name, path=None):
     low = name.lower()
     ext = Path(name).suffix.upper().lstrip(".")
     if low.endswith((".pcbdoc", ".schdoc", ".prjpcb", ".pcblib", ".schlib", ".kicad_pcb", ".kicad_sch", ".kicad_pro")):
+        return "source"
+    if low.endswith((".brd", ".sch")) and path and _is_eagle_xml(path):
         return "source"
     gp = re.fullmatch(r"GP(\d+)", ext)
     if gp:
@@ -129,7 +148,7 @@ def kicad_files(project, cache, offline):
 
 
 def request_for(project, cache, offline):
-    if project.get("private"):
+    if "dir" in project:  # a private or --folder project: its files were found, not pinned
         return {"fixture": {"id": project["id"], "origin": "auto"}, "files": project["files"]}
     if project["translator"] == "altium":
         directory, resources = fetch.verified(project, cache, offline)
@@ -166,7 +185,11 @@ def main():
     parser.add_argument("--only", nargs="*", help="project IDs to run")
     parser.add_argument("--mutations", action="store_true", help="also prove each mutation turns the suite red")
     parser.add_argument("--update-limits", action="store_true", help="tighten tests/e2e/known-failures.json limits to the measured metrics (never loosens; a regression still exits 1)")
+    parser.add_argument("--strict", action="store_true", help="also exit 1 for a stale known failure: a listed check that now passes or measures below its limit")
     parser.add_argument("--json", type=Path, help="write the full results here")
+    parser.add_argument("--folder", type=Path, help="run each subfolder of this folder as a project instead of the corpus (a manual aid, for example "
+                        "~/.cache/waffle/permissive-corpus/kicad): projects are named after their subfolders and their details printed; "
+                        "they have no known-failure entries, so every failing check prints FAIL")
     parser.add_argument("--write-modules", action="store_true")
     args = parser.parse_args()
     prepare_modules()
@@ -177,10 +200,10 @@ def main():
     known_path = HERE / "known-failures.json"
     known_data = json.loads(known_path.read_text())
     known = known_data["failures"]
-    projects = corpus() + private_projects()
+    projects = folder_projects(args.folder.expanduser(), "--folder", private=False) if args.folder else corpus() + private_projects()
     if args.only:
         projects = [p for p in projects if p["id"] in args.only]
-    elif args.tier == "fast":
+    elif args.tier == "fast" and not args.folder:
         projects = [p for p in projects if p["id"] == "pidp11-io-expander"]
     all_mutations = json.loads((HERE / "mutations.json").read_text())["mutations"]
     mutation_applied = {m: 0 for m in all_mutations}
@@ -197,7 +220,7 @@ def main():
         report = run_one(args.node, request)
         report["seconds"] = round(time.monotonic() - t0, 1)
         results.append(report)
-        status |= summarise(report, known, project)  # always against the limits as recorded
+        status |= summarise(report, known, project, args.strict)  # always against the limits as recorded
         if args.update_limits:
             tightened, refused = tighten_limits(report, known, project["id"])
             limit_changes += len(tightened)
@@ -257,9 +280,10 @@ def mutation_coverage(applied, subset):
 
 
 # Regression-bound metrics. Numbers are worse when higher; lists (kinds of defect) are worse when they
-# gain an entry, so a count cannot hide one defect swapped for another. Mirrors pipeline.cjs WORSE.
+# gain an entry, so a count cannot hide one defect swapped for another; maps (per class or per file)
+# are worse when any entry is. Mirrors pipeline.cjs WORSE.
 WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors",
-         "maxOffsetMm", "maxRotDeg", "errorKinds")
+         "maxOffsetMm", "maxRotDeg", "errorKinds", "changedLines", "maxDeviation")
 
 
 def extract_limit(metric):
@@ -308,7 +332,10 @@ def _tighten(limit, metric, prefix, tightened, refused):
             if not isinstance(sub, dict):
                 refused.append(f"{name} missing/null (limit {bound})")
                 continue
-            _tighten(bound, sub, name + ".", tightened, refused)
+            # A map entry no longer measured measures 0 and leaves the map (an absent entry is bounded at 0).
+            _tighten(bound, {**{sk: 0 for sk, b in bound.items() if _num(b)}, **sub}, name + ".", tightened, refused)
+            for sk in [sk for sk, b in bound.items() if _num(b) and b == 0]:
+                del bound[sk]
             continue
         if not _num(bound):
             continue
@@ -395,7 +422,7 @@ def worse(metric, limit):
                 continue
             for sk, b in bound.items():
                 if isinstance(b, (int, float)) and not isinstance(b, bool):
-                    sv = sub.get(sk)
+                    sv = sub.get(sk, 0)  # an entry no longer measured (a file now identical) measures 0
                     if not isinstance(sv, (int, float)) or isinstance(sv, bool):
                         out.append(f"{k}.{sk} missing/null (limit {b})")
                     else:
@@ -433,6 +460,8 @@ def newly_red(clean, mutated):
     def grew(k, v, was):
         if isinstance(v, list) and isinstance(was, list):
             return bool(set(v) - set(was))
+        if isinstance(v, dict) and isinstance(was, dict):
+            return any(grew(k, sv, was.get(sk, 0)) for sk, sv in v.items())
         return _num(v) and _num(was) and v > was + (0.05 if k.endswith("Mm2") else 0)
     out = []
     for r in mutated.get("results", []):
@@ -444,7 +473,15 @@ def newly_red(clean, mutated):
     return out
 
 
-def summarise(report, known, project):
+def stale_limit(metric, limit):
+    """What a failing listed check measures below its limit (what --update-limits would tighten)."""
+    tightened = []
+    if limit:
+        _tighten(copy.deepcopy(limit), metric, "", tightened, [])
+    return tightened
+
+
+def summarise(report, known, project, strict=False):
     pid = report["id"]
     if report.get("crash"):
         print(f"FAIL  {pid}: pipeline crashed: {scrub(report['crash'], project)}")
@@ -457,7 +494,7 @@ def summarise(report, known, project):
         if not r["gating"]:
             tag = "info"
         elif r["pass"] and k and k["project"] == pid:
-            tag, status = "FIXED", 1
+            tag, status = "STALE", status | strict
         elif r["pass"]:
             tag = "ok"
         elif k and not over:
@@ -473,12 +510,24 @@ def summarise(report, known, project):
             lines.extend("          " + d[:200] for d in r["detail"][:3])
         if tag == "known":
             lines.append("          known failure: " + k["bug"])
+            below = stale_limit(r.get("metric", {}), k.get("limit"))
+            if below:
+                status |= strict
+                lines.append("          stale limit: " + scrub("; ".join(below[:4]), project) + " (run with --update-limits)")
         if tag == "FAIL" and k:
             lines.append("          exceeded known-failure limit: " + k["bug"])
-        if tag == "FIXED":
-            lines.append("          now passes; remove it from tests/e2e/known-failures.json (" + k["bug"] + ")")
+        if tag == "STALE":
+            lines.append("          stale known failure: now passes, remove the entry from tests/e2e/known-failures.json (" + k["bug"] + ")")
     timing = " ".join(f"{k}={v / 1000:.1f}s" for k, v in report.get("timings", {}).items())
     print(f"{'FAIL' if status else 'ok  '}  {pid} ({report['seconds']}s; {timing})")
+    if report.get("cpuMs"):  # CPU time per stage; the JSON report has the peak resident size after each stage
+        rss, before, rises = report.get("peakRssMb", {}), 0, []
+        for k, v in rss.items():
+            rises.append((v - before, k))
+            before = v
+        rise = max(rises, default=(0, ""))
+        print("  cpu: " + " ".join(f"{k}={v / 1000:.1f}s" for k, v in report["cpuMs"].items())
+              + (f"; peak RSS {before} MB, largest rise in {rise[1]} (+{rise[0]} MB)" if rss else ""))
     acc = report.get("accounting", {})
     if acc:
         total = {k: sum(v.get(k, 0) for v in acc.values()) for k in ("kept", "approximated", "dropped")}

@@ -7,7 +7,9 @@ require(path.join(request.root, "tests/e2e/modules.cjs")).load(request.root);
 const P = require("./pipeline.cjs");
 
 const read = f => fs.readFileSync(f.path);
-const byRole = test => request.files.filter(f => test(f.role));
+// One published fabrication set when the project ships several (pipeline.cjs publishedSet).
+const published = P.publishedSet(request.files);
+const byRole = test => published.files.filter(f => test(f.role));
 
 // Minimal ZIP + XLSX reader for shipped BOMs (central directory, stored or deflated members).
 function unzip(buf) {
@@ -69,6 +71,12 @@ const spec = {fixture:request.fixture, translator:request.translator, sources,
   sourceDrcViolations, gunzip, trace:process.env.WAFFLE_E2E_TRACE ? name => process.stderr.write("stage " + name + "\n") : null};
 if (request.mutation && P.SOURCE_MUTATIONS[request.mutation])
   mutationApplied = P.applySourceMutation(request.mutation, file => fs.readFileSync(path.join(request.root, file), "utf8"));
-else if (request.mutation) spec.mutate = model => { mutationApplied = P.MUTATIONS[request.mutation](model); };
+else if (request.mutation && P.EXPORT_MUTATIONS[request.mutation]) {
+  // Only the foreign stage reads an export; a project whose export never runs is not applicable.
+  const {target, edit} = P.EXPORT_MUTATIONS[request.mutation];
+  mutationApplied = false;
+  Object.assign(spec, {render:false, roundTrip:false, mutateExport:{target, edit:files => { mutationApplied = edit(files); }}});
+} else if (request.mutation) spec.mutate = model => { mutationApplied = P.MUTATIONS[request.mutation](model); };
 const report = P.run(spec);
+if (published.result) report.results.push(published.result);
 fs.writeFileSync(request.out, JSON.stringify({...report, mutation:request.mutation || null, mutationApplied}));
