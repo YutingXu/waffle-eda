@@ -450,11 +450,15 @@ globalThis.WaffleEagleExport = (() => {
     const netNames = new Set(doc.items.flatMap(i=>[i.net,...Object.values(i.pinNets || {})]).filter(Boolean).map(v=>String(v).toUpperCase()));
     let freeSignals = 0;
     const freeSignal = () => { let name; do name = "N$"+(++freeSignals); while (netNames.has(name)); return name; };
+    // Signals are written in the order the board's copper names their nets (as the import made it, from
+    // the file's own signal order), then the nets only pads are on: contacts join their signal after the copper.
+    const contacts = new Map();
     for (const {item,name,package:pkg} of catalogue.refs.values()) for (const [pad,net] of Object.entries(item.pinNets || {})) {
       if (!net) continue;
       const mapped = pkg.pads.get(pad);
       if (!mapped) {say(sink,doc,{id:item.id+"/"+pad},"dropped","No exported package pad matches this contact.","Pad net assignment"); continue;}
-      for (const pin of mapped) signal(net).contacts.push(el("contactref",{element:name,pad:pin}));
+      if (!contacts.has(net)) contacts.set(net,[]);
+      for (const pin of mapped) contacts.get(net).push(el("contactref",{element:name,pad:pin}));
       say(sink,doc,{id:item.id+"/"+pad},"kept",undefined,"Pad net assignment");
     }
     for (const item of doc.items) {
@@ -515,6 +519,7 @@ globalThis.WaffleEagleExport = (() => {
     for (const p of catalogue.packages) for (const pad of p.children) {
       if (pad.name === "smd" && pad.attrs.layer >= 1 && pad.attrs.layer <= 16) layers.add(+pad.attrs.layer);
     }
+    for (const [net,list] of contacts) signal(net).contacts.push(...list);
     const usedLayers = [...layers].sort((a,b)=>a-b);
     const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring);
     parameters.push(el("param",{name:"psElongationLong",value:n(Math.round((elongation-1)*1e6)/1e4)}));

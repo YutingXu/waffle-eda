@@ -608,6 +608,17 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.ok(!/<attribute name="VALUE"[^>]*display="value"/.test(/<instance part="IC1"[^>]*>[\s\S]*?<\/instance>/.exec(keptSch)?.[0] || ""),"and none is added on export");
   assert.deepEqual(again.documents.at(-1).items.filter(i=>i.kind==="graphic" && i.layer==="Silk").length,1,"the curved line reads back as one line");
 }
+// Signals are written in the order the source file had them (the order its copper imported in), not
+// the order the first element's pads name their nets: a round trip keeps the board's items, and so the
+// pours a fabrication note lists, in order.
+{
+  const signals = board.slice(board.indexOf("<signal "),board.indexOf("</signals>")), sig = signals.slice(0,signals.indexOf("</signal>")+9);
+  const swapped = board.replace(signals,signals.slice(sig.length).replace(/^\s*/,"")+"\n"+sig+"\n");
+  const first = importPair([file("Order.brd",swapped)]), text = write(first.model,first.provenance,{scope:"project"}).files[0].text;
+  assert.deepEqual([...text.matchAll(/<signal name="([^"]+)"/g)].map(m=>m[1]),["GND","SIG"],"GND, first in the source, is written first");
+  const order = model => model.documents[0].items.filter(i=>i.net).map(i=>i.kind+" "+i.net);
+  assert.deepEqual(order(importPair([file("Order.brd",text)]).model),order(first.model),"and the copper reads back in the order it was imported");
+}
 // Pins used to be written as invisible points, so a pin read back with no length, no line, the wrong
 // side, no bubble or wedge and both labels hidden. Each pin keeps its length, side, function and labels.
 {
