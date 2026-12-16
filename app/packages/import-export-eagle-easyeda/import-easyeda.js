@@ -82,7 +82,8 @@ globalThis.WaffleEasyEDAImport = (() => {
       else if (c === "L") { cur = pt(); (line ||= (out.push([cur]), out.at(-1))).push(cur); }
       else if (c === "H") { const x = next(); cur = [rel ? cur[0] + x : x, cur[1]]; line?.push(cur); }
       else if (c === "V") { const y = next(); cur = [cur[0], rel ? cur[1] + y : y]; line?.push(cur); }
-      else if (c === "Z") { if (line && line.length) line.push(start); cur = start; line = null; if (more()) i++; continue; }
+      // Z closes back to the start, unless the path already ended there.
+      else if (c === "Z") { if (line?.length && (line.at(-1)[0] !== start[0] || line.at(-1)[1] !== start[1])) line.push(start); cur = start; line = null; if (more()) i++; continue; }
       else if (c === "A") {
         const rx = next(), ry = next(), rot = next(), large = next(), sweep = next(), end = pt();
         line?.push(...svgArc(cur, end, rx, ry, rot, large, sweep, tol).slice(1));
@@ -243,7 +244,12 @@ globalThis.WaffleEasyEDAImport = (() => {
   // Graphics shared by sheets and symbols, in source units.
   function stdGraphic(f) {
     const t = f[0];
-    if (t === "PL" || t === "PG") { const p = pairs(f[1]); if (p.length < 2) return []; return [{points: t === "PG" ? [...p, p[0]] : p, closed: t === "PG", fill: t === "PG" && f[5] && f[5] !== "none"}]; }
+    if (t === "PL" || t === "PG") {
+      const p = pairs(f[1]); if (p.length < 2) return [];
+      // A polygon closes back to its first point, unless its list already does.
+      const open = p.at(-1)[0] !== p[0][0] || p.at(-1)[1] !== p[0][1];
+      return [{points: t === "PG" && open ? [...p, p[0]] : p, closed: t === "PG", fill: t === "PG" && f[5] && f[5] !== "none"}];
+    }
     if (t === "R") {
       const x = num(f[1]), y = num(f[2]), w = num(f[5]), h = num(f[6]);
       return w > 0 && h > 0 ? [{points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]], closed: true, fill: f[10] && f[10] !== "none"}] : [];
@@ -283,7 +289,9 @@ globalThis.WaffleEasyEDAImport = (() => {
         const label = name[0] === "1" && name[4] ? minorPart(notes, () => local([num(name[1]), num(name[2])]), null) : null;
         const graphic = minorPart(notes, () => svgPath((seg[2] || "").split("~")[0]), []);
         pins.push({x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4)});
-        for (const line of graphic) shapes.push({kind: "path", style: "body", points: line.map(local), closed: false, fill: false, width: 0});
+        // A pin line of no length ("M x y h 0", as Waffle writes a pin drawn by the symbol's body) draws nothing.
+        for (const line of graphic) if (line.some(q => q[0] !== line[0][0] || q[1] !== line[0][1]))
+          shapes.push({kind: "path", style: "body", points: line.map(local), closed: false, fill: false, width: 0});
         if (label) shapes.push({kind: "text", x: label[0], y: label[1], text: name[4], size: 1.27, style: "body"});
       } else if (t === "T") {
         const q = local([num(g[2]), num(g[3])]);
@@ -1073,5 +1081,13 @@ globalThis.WaffleEasyEDAImport = (() => {
     else throw Error("This JSON file is not an EasyEDA schematic or PCB document.");
     return done();
   }
-  return {read, svgPath, fingerprint, standardDimensions};
+  // The layer tables the other way, for the writers (export-easyeda-standard.js, export-easyeda-pro.js): a
+  // Waffle layer is written as the first EasyEDA layer that reads back as it; inner layer n is inner + n.
+  function writeLayers(table, inner, extra) {
+    const byName = {...extra};
+    for (const [id, name] of Object.entries(table)) byName[name] ??= +id;
+    return name => { const m = /^Inner (\d+)$/.exec(name || ""); return byName[name] || (m && +m[1] >= 1 && +m[1] <= 32 ? inner + +m[1] : 0); };
+  }
+  const tables = {U, MIL, standardLayer: writeLayers(STD_LAYERS, 20, {Outline: 10}), proLayer: writeLayers(PRO_LAYER, 14, {Outline: 11})};
+  return {read, svgPath, fingerprint, standardDimensions, tables};
 })();
