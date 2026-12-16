@@ -783,6 +783,18 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   console.log("PASS KiCad filled graphics retain explicit positive boundary widths without adding zero-width outlines");
 }
 
+// KiCad 5 wrote a footprint's own designator and value as %R and %V in its other texts; KiCad reads them
+// as ${REFERENCE} and ${VALUE} (its upgrade rewrites them), so the fab layer shows the part's values.
+{
+  const source = `(kicad_pcb (version 20171130) (layers (0 F.Cu signal) (37 F.SilkS user) (49 F.Fab user))
+    (module "Old" (layer F.Cu) (at 10 10) (fp_text reference R7 (at 0 -2) (layer F.SilkS)) (fp_text value 10k (at 0 2) (layer F.Fab))
+      (fp_text user %R (at 0 0) (layer F.Fab)) (fp_text user %V (at 0 1) (layer F.Fab)) (fp_text user "%R and more" (at 0 1.5) (layer F.Fab))))`;
+  const [read] = I.readSet([file("legacy.kicad_pcb", source)]);
+  const texts = read.library.flatMap(d => d.footprint?.shapes || []).filter(s => s.kind === "text").map(s => s.text);
+  assert.deepEqual(texts, [".Designator", ".Comment", "%R and more"], "%R and %V are the footprint's fields; other text is as written");
+  console.log("PASS KiCad 5 footprint texts %R and %V read as the part's designator and value");
+}
+
 {
   const {pointSeg} = require("../support/segment-distance.cjs");
   const source = `(kicad_pcb (version 20240108)

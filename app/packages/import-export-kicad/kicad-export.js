@@ -154,7 +154,10 @@ globalThis.WaffleKiCad = (() => {
       const a=side1?.kind==="layer"?"":condition(side1,"A"),b=r.scope2?(side2?.kind==="layer"?null:condition(side2,"B")):"";
       if(a==null||b==null){skip(r,"rules scoped to components, component classes, queries or names with quotes");continue;}
       const via=viaHole||r.type==="viaStyle"&&body.some(x=>x.startsWith("(constraint hole_size"))?"A.Type == 'Via'":"";
-      const cond=[a,b,via].filter(Boolean).join(" && ");
+      // A KiCad track_width constraint binds every track it matches: a pair rule not scoped to a pair's
+      // nets binds pair members only.
+      const pair=r.type==="diffPairsRouting"&&side1?.kind!=="diffpair"&&side1?.kind!=="diffpairclass"?"A.inDiffPair('*')":"";
+      const cond=[a,b,via,pair].filter(Boolean).join(" && ");
       let name=String(r.name||r.type).replace(/["\\\n]/g,"_");while(seen.has(name))name+="_";seen.add(name);
       observer?.observed(doc,r,"Design rule",noteAt===notes.length?"kept":"approximated",notes[noteAt]);
       rules.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
@@ -190,10 +193,15 @@ globalThis.WaffleKiCad = (() => {
       diff_pair_width:valueFor("diffPairsRouting",net,"widthPreferred",null)??valueFor("diffPairsRouting",net,"widthMin",.2),diff_pair_gap:valueFor("diffPairsRouting",net,"gapPreferred",null)??valueFor("diffPairsRouting",net,"gapMin",.25),
       microvia_diameter:.3,microvia_drill:.1,wire_width:6,bus_width:12,line_style:0,pcb_color:"rgba(0, 0, 0, 0.000)",schematic_color:"rgba(0, 0, 0, 0.000)"});
     const def=classOf("Default",""),assigned=new Set(),patterns=[],kicadClasses=[def];
+    const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
+    const netWidth=net=>netValue("width",net,"preferred")??netValue("width",net,"min");
+    // A value every member of a class has (net rules, as a KiCad import writes a class) is the class's.
+    const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null;
     for(const [name,members] of Object.entries(classes)){
       if(/^default$/i.test(name)||/^all nets$/i.test(name))continue;
       const nets=members.slice();
       const c=classOf(name,name);c.nets=nets.filter(v=>!assigned.has(v));
+      c.track_width=shared(c.nets.map(netWidth))??c.track_width;c.clearance=shared(c.nets.map(net=>netValue("clearance",net,"gap")))??c.clearance;
       const sizes=c.nets.map(net=>viaFor(netResolve,net));
       if(sizes.length&&sizes.every(size=>sameVia(size,sizes[0])))Object.assign(c,sizes[0]);
       else if(sizes.some(size=>!sameVia(size,c)))notes.push("Net-specific via preferences inside "+name+" are carried by the custom rules.");
@@ -204,10 +212,9 @@ globalThis.WaffleKiCad = (() => {
     // Default class (KiCad imports, older rule sets) get a class per distinct set of sizes, so
     // KiCad's router and Waffle's importer see them as well as the .kicad_dru does.
     const KEYS=["clearance","track_width","via_diameter","via_drill"],own=new Map();
-    const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
     for(const net of netNames){
       if(assigned.has(net)||!sq(net))continue;
-      const c={...def,clearance:netValue("clearance",net,"gap")??def.clearance,track_width:netValue("width",net,"preferred")??netValue("width",net,"min")??def.track_width,
+      const c={...def,clearance:netValue("clearance",net,"gap")??def.clearance,track_width:netWidth(net)??def.track_width,
         ...viaFor(netResolve,net)};
       if(KEYS.every(k=>c[k]===def[k]))continue;
       const key=KEYS.map(k=>c[k]).join("/");
@@ -262,6 +269,7 @@ globalThis.WaffleKiCad = (() => {
     const layerList=[[0,"F.Cu","signal"]];
     for(let i=1;i<=innerCount;i++)layerList.push([i,"In"+i+".Cu",useStack?stack.copper[i][2]:"signal"]);
     layerList.push([31,"B.Cu","signal"],...tech.map((l,i)=>[32+i,l,"user"]));
+    const copperLayers=layerList.filter(([,name])=>isCu(name)).map(([,name])=>name);
     const rows=[],boardObjects=[];
     const schematicLinks=new Map(),boardLinkCounts=new Map();
     for(const sheet of project.documents.filter(d=>d.kind==="schematic")){
@@ -269,8 +277,25 @@ globalThis.WaffleKiCad = (() => {
         schematicLinks.set(part.link,schematicLinks.has(part.link)?null:{sheet,part});
       }
     }
+    // A footprint's path is its symbol's sheet path below the root sheet, then the symbol's UUID. A part
+    // on a sheet placed more than once links to one placement (link@instance, import-kicad.js channels).
+    const {hierarchy}=projectSheets(project,""),sheetRepeats=new Map();
+    function symbolPath(link){
+      const at=link.indexOf("@"),linked=schematicLinks.get(at<0?link:link.slice(0,at));
+      if(!linked)return null;
+      // A sheet outside the root's hierarchy is not a KiCad sheet path: its symbol keeps the bare UUID.
+      if(!sheetRepeats.has(linked.sheet))sheetRepeats.set(linked.sheet,KR.repeatedSources(linked.sheet));
+      const c=hierarchy.get(linked.sheet.id),own="/"+symbolUuid(linked.sheet,linked.part,sheetRepeats.get(linked.sheet));
+      if(!c)return own;
+      const k=at<0?(c.paths.length===1?0:-1):c.instances.findIndex(inst=>inst?.id===link.slice(at+1));
+      return k<0?null:c.paths[k].split("/").slice(2).map(u=>"/"+u).join("")+own;
+    }
     for(const part of doc.items.filter(i=>i.kind==="part"&&i.link))boardLinkCounts.set(part.link,(boardLinkCounts.get(part.link)||0)+1);
-    const stamp=k=>KR.tstamp(uid(doc.id+"\u001f"+k));
+    // An object read from KiCad keeps its UUID on the first record written for it (once per file), and
+    // the records written inside it (pads, footprint graphics) derive theirs from it: a board read back
+    // writes the same UUIDs. Other records derive theirs from the board's and the object's Waffle IDs.
+    const stamp=k=>KR.tstamp(KR.keyUuid(k)||uid(KR.sourceKey(k)?k:doc.id+"\u001f"+k)),repeated=KR.repeatedSources(doc);
+    const own=(o,k)=>{const id=KR.sourceUuid(o,repeated);return id?KR.tstamp(id):stamp(k);};
     // A drawing read from KiCad goes back to its technical layer (F.Fab, courtyards, adhesive, Eco, Margin) by the
     // importer's projection (fieldLayer): the board's own when the board came from KiCad (its sourceName), a
     // footprint's when its definition did. Other boards' Mechanical 11-19 mean what their own tool said: omitted.
@@ -289,28 +314,32 @@ globalThis.WaffleKiCad = (() => {
     // A lock is KiCad 6's bare word straight after the record's head, before a gr_text's text, which the
     // importer reads in each form KiCad writes (import-kicad.js lockedOf).
     const lock=o=>o?.locked===true?" "+KR.locked(true):"";
-    function segments(points,width,layer,net,key,locked=""){
+    function segments(points,width,layer,net,key,locked="",source){
       if(!isCu(layer)||!(width>0)){addNote("Tracks with an unresolved copper layer or zero width omitted.");return;}
-      for(let i=1;i<points.length;i++){
+      for(let i=1,first=true;i<points.length;i++){
         const a=point(points[i-1]),b=point(points[i]);if(a===b)continue;
-        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+stamp(key+"/segment/"+i)+")");counts.segments++;
+        const id=first?own(source,key+"/segment/"+i):stamp(key+"/segment/"+i);first=false;
+        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+id+")");counts.segments++;
       }
     }
     // A path that still follows its arc (model.js pathArc) is one KiCad arc through its start,
     // middle and end. A full circle has no such record and keeps its chords. So does a sliver whose
     // three points, at the file's precision, no longer give its radius to 0.02 %: its sagitta is then
     // under 8 um and its chords lie within 2 um of it.
+    // A point as written: an arc's middle settles where a reader fits the written ends back to it.
+    const written=p=>[+n(p[0]),+n(p[1])];
     function arcThrough(o){
       const g=A.pathArc(o);
       if(!g)return null;
-      const [a,m,b]=[o.points[0],A.arcPoint(g,g.start+A.arcSweep(g)/2),o.points.at(-1)].map(p=>[+n(p[0]),+n(p[1])]);
+      const [a,b]=[o.points[0],o.points.at(-1)].map(written);
+      const m=KR.settledMid(a,A.arcPoint(g,g.start+A.arcSweep(g)/2),b,written);
       const twice=Math.abs((m[0]-a[0])*(b[1]-a[1])-(m[1]-a[1])*(b[0]-a[0])),side=(p,q)=>Math.hypot(q[0]-p[0],q[1]-p[1]);
       return twice>0&&Math.abs(side(a,m)*side(m,b)*side(a,b)/(2*twice)-g.r)<=g.r*2e-4?"(start "+point(a)+") (mid "+point(m)+") (end "+point(b)+")":null;
     }
     function track(o,layer){
       const through=isCu(layer)&&o.width>0&&arcThrough(o);
-      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+stamp(o.id+"/arc")+")");counts.arcs++;return;}
-      segments(o.points,o.width,layer,o.net,o.id,lock(o));
+      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+own(o,o.id+"/arc")+")");counts.arcs++;return;}
+      segments(o.points,o.width,layer,o.net,KR.keyOf(o,repeated),lock(o),o);
     }
     function via(o,p,key){
       if(o.stackMode||o.padStack||o.backdrill||(o.ipc4761&&o.ipc4761!=="none"))addNote("Via stacks (per-layer lands, back-drill, IPC-4761) export as plain vias at the nominal diameter. Recreate them in KiCad.");
@@ -321,7 +350,7 @@ globalThis.WaffleKiCad = (() => {
       const ord=l=>l==="F.Cu"?0:l==="B.Cu"?31:+l.slice(2,-3);
       if(ord(a)>ord(b))[a,b]=[b,a];const blind=a!=="F.Cu"||b!=="B.Cu";
       if(blind)addNote("Blind or buried via spans are preserved. Confirm via construction and drill technology.");
-      boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+") (net "+(netId.get(o.net)||0)+") "+stamp(key)+")");counts.vias++;
+      boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+") (net "+(netId.get(o.net)||0)+") "+own(o,key)+")");counts.vias++;
     }
     // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
     const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
@@ -336,7 +365,8 @@ globalThis.WaffleKiCad = (() => {
       if(archive?.matchesSignature(doc,defs,project))return stored;
       throw Error("Stored polygon copper could not be verified. Load the polygon pour engine before exporting this board.");
     })();
-    const ring=pts=>"(pts "+pts.map(p=>"(xy "+point(p)+")").join(" ")+")";
+    // A KiCad outline closes itself: a last point on the first is written once (read back, it doubled).
+    const ring=pts=>"(pts "+(pts.length>3&&point(pts[0])===point(pts.at(-1))?pts.slice(0,-1):pts).map(p=>"(xy "+point(p)+")").join(" ")+")";
     const MAX_FILL_POINTS=400000;let fillPoints=0;
     // A pour region keeps its true arcs as runs over sparse vertices (pcb-pours.js contourEdges), and the
     // Gerber plots them as arcs. A filled_polygon holds points only, so each arc is written as chords within
@@ -376,7 +406,8 @@ globalThis.WaffleKiCad = (() => {
       parts.push("(hatch edge 0.5)");
       if(o.priority)parts.push("(priority "+o.priority+")");
       parts.push("(connect_pads"+(o.connect?" "+o.connect:"")+" (clearance "+n(o.clearance??0)+"))","(min_thickness "+n(o.minThickness??.25)+")");
-      if(o.keepout)parts.push("(keepout "+o.keepout+")");
+      // Without "no" KiCad reads a copper zone as KiCad 5's, its fill outlines stroked min_thickness wide.
+      if(o.keepout)parts.push("(keepout "+o.keepout+")");else parts.push("(filled_areas_thickness no)");
       const f=o.fill||{},filled=!o.keepout&&o.fills?.length;
       parts.push("(fill"+(filled?" yes":"")+(f.hatch?" (mode hatch)":"")+" (thermal_gap "+n(f.gap??.5)+") (thermal_bridge_width "+n(f.bridge??.5)+")"+
         (f.island!=null?" (island_removal_mode "+f.island+")"+(f.island===2?" (island_area_min "+n(f.islandArea)+")":""):"")+
@@ -392,8 +423,8 @@ globalThis.WaffleKiCad = (() => {
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3){addNote("Polygon pours with fewer than three vertices omitted.");return;}
       if(o.cutout){
-        const layers=allCu?layerList.filter(([,name])=>isCu(name)).map(([,name])=>name):[l];
-        zone({key:o.id,layers,outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
+        const layers=allCu?copperLayers:[l];
+        zone({key:KR.keyOf(o,repeated),layers,outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
         counts.keepouts++;addNote("Polygon pour cut-outs became KiCad rule areas that forbid copper pours.");return;
       }
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
@@ -406,7 +437,7 @@ globalThis.WaffleKiCad = (() => {
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
       const island=o.removeDeadCopper===false?1:o.islandAreaThreshold>0?2:0;
       const hatched=o.fillMode==="hatched";
-      zone({key:o.id,layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
+      zone({key:KR.keyOf(o,repeated),layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
         minThickness:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
         fill:{gap:o.reliefAirGap??.254,bridge:o.reliefConductorWidth??.254,island,islandArea:o.islandAreaThreshold,
           hatch:hatched?{width:o.hatchWidth||.15,gap:Math.max(.01,(o.hatchPitch||.5)-(o.hatchWidth||.15)),angle:o.hatchAngle??45}:null}});
@@ -444,9 +475,11 @@ globalThis.WaffleKiCad = (() => {
       addNote("Radial and angular dimensions (and dimensions on copper) export as plain lines, arrows and text.");
       return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,dimension:undefined,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
     }
+    // A text that turns with its footprint writes "unlocked" inside its position, the one place every
+    // KiCad from 6 on reads it; a bare word after (at) stops KiCad 8 and later loading the board.
     function text(which,label,p,a,l,size,key,align="",hide=false,exact,style,locked=""){
-      const head=which==="board"?"gr_text":"fp_text "+which;
-      return "("+head+locked+" "+q(label)+" "+at(p,a,exact)+(style?.upright===false?" unlocked":"")+" (layer "+q(l)+")"+
+      const head=which==="board"?"gr_text":"fp_text "+which,place=at(p,a,exact);
+      return "("+head+locked+" "+q(label)+" "+(style?.upright===false?place.slice(0,-1)+" unlocked)":place)+" (layer "+q(l)+")"+
         (hide?" hide":"")+" "+effect(size,align,style)+" "+stamp(key)+")";
     }
     // A keep-out's restrictions (model.js keepoutBlocks) as KiCad's. KiCad has one pad restriction: it
@@ -462,7 +495,9 @@ globalThis.WaffleKiCad = (() => {
         const all=o.keepout!==true,outlines=globalThis.WafflePCBDraw?.keepoutOutlines?.(o)||(o.fill&&o.points?.length>2?[o.points]:[]);
         if(!all&&!isCu(standardLayer(o.layer))){addNote("Keep-outs on layers KiCad cannot map omitted.");return [];}
         addNote(outlines.length?"Keepout objects became KiCad keep-out rule areas.":"Keepout tracks and arcs need pcb-draw.js to export as rule areas; omitted.");
-        outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:key+"/keepout/"+i,layers:[all?"*.Cu":standardLayer(o.layer)],outline:poly,clearance:0,locked:o.locked,
+        // A zone names its copper layers: "*.Cu" is a pad's wildcard, an undefined layer on a zone.
+        const layers=all?copperLayers:[standardLayer(o.layer)];
+        outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:i?key+"/keepout/"+i:key,layers,outline:poly,clearance:0,locked:o.locked,
           keepout:keepoutRules(o)});});
         return [];
       }
@@ -487,7 +522,7 @@ globalThis.WaffleKiCad = (() => {
       }
       const common="(layer "+q(l)+") (width "+n(o.width??.12)+")";
       if((o.kind==="text"||o.kind==="label")&&globalThis.WafflePCBText){
-        // Stroke text stays editable KiCad text; TrueType, barcode, framed and
+        // Stroke text and TrueType text in a named face stay editable KiCad text; barcode, framed and
         // knockout text become filled polygons identical to the Gerber regions.
         o=WafflePCBText.withLetters(o,doc);
         const textLayer={layer:parent?o.layer:o.layer||"Silk"};
@@ -502,7 +537,7 @@ globalThis.WaffleKiCad = (() => {
         const a=(parent?.angle||0)+(o.angle||0);
         const justify=(o.justify==null?(o.align==="center"?"":o.align==="right"?"right bottom":"left bottom")+(k.mirror?" mirror":""):k.justify).trim();
         counts.graphics++;
-        return ["("+(parent?"fp_text user":"gr_text"+locked)+" "+q(o.text)+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(o.bold?" bold":"")+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
+        return ["("+(parent?"fp_text user":"gr_text"+locked)+" "+q(o.text)+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font"+(k.face?" (face "+q(k.face)+")":"")+" (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(o.bold?" bold":"")+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
       }
       if(o.kind==="text"||o.kind==="label"){
         const a=(parent?.angle||0)+(o.angle||0),align=o.align==="center"?"":o.align==="right"?"right bottom":"left bottom";counts.graphics++;
@@ -514,15 +549,19 @@ globalThis.WaffleKiCad = (() => {
       const through=!o.closed&&!o.fill&&arcThrough(o);
       if(through){counts.graphics++;return ["("+stem+"arc"+locked+" "+through+" "+common+" "+stamp(key)+")"];}
       let ps=o.points||[];
+      // An open path whose ends meet is written as a polygon, without its last point; a polygon keeps the
+      // points it has (one read from KiCad with its first point repeated reads back the same).
       const loop=ps.length>2&&point(ps[0])===point(ps.at(-1));
-      if(loop)ps=ps.slice(0,-1);
+      if(loop&&!o.fill&&!o.closed)ps=ps.slice(0,-1);
       if((o.fill||o.closed||loop)&&ps.length>=3){
         counts.graphics++;return ["("+stem+"poly"+locked+" (pts "+ps.map(p=>"(xy "+point(p)+")").join(" ")+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
       }
       const lines=[];
       for(let i=1;i<ps.length;i++){
-        if(point(ps[i-1])===point(ps[i]))continue;
-        lines.push("("+stem+"line"+locked+" (start "+point(ps[i-1])+") (end "+point(ps[i])+") "+common+" "+stamp(key+"/line/"+i)+")");counts.graphics++;
+        // A line that starts where it ends is a dot KiCad plots; inside a path it adds nothing.
+        if(ps.length>2&&point(ps[i-1])===point(ps[i]))continue;
+        // The first line is the object's own record (its UUID, when read from KiCad); the rest derive theirs.
+        lines.push("("+stem+"line"+locked+" (start "+point(ps[i-1])+") (end "+point(ps[i])+") "+common+" "+stamp(lines.length?key+"/line/"+i:key)+")");counts.graphics++;
       }
       return lines;
     }
@@ -530,6 +569,15 @@ globalThis.WaffleKiCad = (() => {
     // importer holds a trapezoid and a chamfered rectangle as their outlines): a centred rectangle,
     // a trapezoid (size and rect_delta), or a rectangle with equal 45 degree chamfers on some corners.
     const parametricPad=KR.parametricPad;
+    // The board's mask and paste margins (the rules for no object in particular, KiCad's setup values in
+    // designRules). A pad whose own margin
+    // differs writes it; KiCad reads a pad's zero margin as the board's before KiCad 9.
+    const boardFilm={mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0};
+    const margin=(v,board,name)=>{
+      if(!Number.isFinite(v)||Math.abs(v)>100||Math.abs(v-board)<1e-9)return "";
+      if(v===0){addNote("Pads with no mask or paste margin on a board with one take the board's in KiCad before KiCad 9.");return "";}
+      return " ("+name+" "+n(v)+")";
+    };
     function pad(o,parent,p,key,source){
       const w=o.w,h=o.h,d=o.drill||0,net=padNet(parent,o);
       if(!(w>0&&h>0)||d<0||d>Math.min(w,h)+.000001){addNote("Pads with inconsistent copper or drill dimensions omitted.");return [];}
@@ -592,7 +640,8 @@ globalThis.WaffleKiCad = (() => {
       const along=!slot||(turn?true:across<45||across>135);
       const drill=!d?"":slot?" (drill oval "+(along?n(o.slotLength)+" "+n(d):n(d)+" "+n(o.slotLength))+")":" (drill "+n(d)+")";
       counts.pads++;
-      const out=["(pad "+q(npth?"":o.number??"")+" "+type+" "+shape+" "+at(p,(parent.angle||0)+(o.angle||0)+turn,source&&!turn?observer?.precision?.angle(source):undefined)+" (size "+point(size)+")"+drill+" (layers "+layers.map(q).join(" ")+")"+(net?" (net "+netId.get(net)+" "+q(net)+")":"")+extra+" "+stamp(key)+")"];
+      const out=["(pad "+q(npth?"":o.number??"")+" "+type+" "+shape+" "+at(p,(parent.angle||0)+(o.angle||0)+turn,source&&!turn?observer?.precision?.angle(source):undefined)+" (size "+point(size)+")"+drill+" (layers "+layers.map(q).join(" ")+")"+(net?" (net "+netId.get(net)+" "+q(net)+")":"")+
+        (film?"":margin(o.maskExpansion,boardFilm.mask,"solder_mask_margin")+(d>0||o.noPaste===true||hasPasteAps?"":margin(o.pasteExpansion,boardFilm.paste,"solder_paste_margin")))+extra+" "+stamp(key)+")"];
       if(hasPasteAps){
         const padAng=o.angle||0,globalAng=(parent.angle||0)+padAng;
         for(let j=0;j<pasteAps.length;j++){
@@ -617,9 +666,10 @@ globalThis.WaffleKiCad = (() => {
       const side=raw==="Top"?"F.":"B.";
       // A footprint read from KiCad keeps its library identity ("Library:Name", import-kicad.js source.entry).
       const def=defs.get(item.def),entry=isPrimary&&def?.source?.kind==="kicad-footprint"&&/^[^:\x00-\x1f]+:[^:\x00-\x1f]+$/.test(def.source.entry||"")?def.source.entry:null;
-      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+stamp(item.id+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
-      const linked=schematicLinks.get(item.link);
-      if(linked&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q("/"+symbolUuid(linked.sheet,linked.part))+")");
+      const fk=KR.keyOf(item,repeated);
+      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
+      const path=item.link&&boardLinkCounts.get(item.link)===1&&symbolPath(item.link);
+      if(path)lines.push("  (path "+q(path)+")");
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
       // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
@@ -628,10 +678,13 @@ globalThis.WaffleKiCad = (() => {
       const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],localRef=flip(item.refAt)||[(box[0]+box[2])/2,box[1]-.7],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,box[3]+1];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
       else{
-        // KiCad 6 attributes the model holds. A do-not-populate part has no KiCad 6 attribute.
-        const attr=[item.parameters?.["Board only"]==="yes"?"board_only":"",item.excludeFromBOM===true?"exclude_from_bom":""].filter(Boolean);
+        // The attributes the model holds. Do not populate is KiCad 8's attribute: left out, the part is in
+        // KiCad's BOM and position files; KiCad 6 and 7 do not know the word.
+        const attr=[item.parameters?.["Board only"]==="yes"?"board_only":"",item.excludeFromBOM===true?"exclude_from_bom":"",item.dnp===true?"dnp":""].filter(Boolean);
         if(attr.length)lines.push("  (attr "+attr.join(" ")+")");
-        if(item.dnp===true)addNote("Do-not-populate marks are not written: KiCad 6 boards have no such footprint attribute.");
+        if(item.dnp===true)addNote("Do-not-populate parts carry KiCad 8's footprint attribute: KiCad 6 and 7 cannot open the board.");
+        // The part's own fields (manufacturer, supplier, footprint filters ...), as the importer reads them.
+        for(const [k,v] of Object.entries(item.parameters||{}))if(k!=="Board only"&&!/^(Reference|Value|Footprint|Datasheet|Description)$/.test(k)&&typeof v==="string"&&v)lines.push("  (property "+q(k)+" "+q(v)+")");
       }
       const appearance=globalThis.WafflePCBAppearance, native=appearance?.sourceLabels(doc,item);
       const placer=globalThis.WaffleDesignators,placed=item.designator && placer?.label(item,defs.get(item.def));
@@ -639,7 +692,7 @@ globalThis.WaffleKiCad = (() => {
         .filter(a=>typeof a.upright==="boolean").map(a=>[a.field,a]));
       function componentField(field, which, local, layer, size, hide, show) {
         const row=fields.get(field), sourceLayer=row && fieldLayer(row.layer);
-        const key=item.id+"/"+field, value=item[field]||"";
+        const key=fk+"/"+field, value=item[field]||"";
         if(!sourceLayer)return text(which,value,local,0,layer,size,key,"",hide);
         const anchor=appearance.textJustification(row);
         const [vertical,horizontal]=anchor==="center"?[]:anchor.split("-");
@@ -650,17 +703,17 @@ globalThis.WaffleKiCad = (() => {
       }
       lines.push("  "+componentField("ref","reference",localRef,side+"SilkS",.68,wrapper||item.showRef===false||!!native||!!placed,item.showRef),
         "  "+componentField("value","value",localValue,side+"Fab",.8,true,item.showValue));
-      if(placed)for(const token of graphic(placer.textShape(placed,item),item,item.id+"/placed-ref",true))lines.push("  "+token);
+      if(placed)for(const token of graphic(placer.textShape(placed,item),item,fk+"/placed-ref",true))lines.push("  "+token);
       for(const [i,a] of (native||[]).entries()){
         if((fields.get(a.field)===a && fieldLayer(a.layer)) || !appearance.annotationVisible(item,a))continue;
         const t=appearance.annotationText(item,a);
-        for(const token of graphic(mirror?A.pcbMirror.placedShape(t):t,frame,item.id+"/annotation/"+i))lines.push("  "+token);
+        for(const token of graphic(mirror?A.pcbMirror.placedShape(t):t,frame,fk+"/annotation/"+i))lines.push("  "+token);
       }
       const shapes=observer?observer.items(doc,g.shapes,()=>lines.length+boardObjects.length,"Footprint graphic",item.id):g.shapes;
       let shapeIndex=0;
       const board=technical;technical=kicadBoard||kicadDefinition(def);
       for(const s of shapes){
-        const key=item.id+"/shape/"+shapeIndex++;
+        const key=fk+"/shape/"+shapeIndex++;
         for(const token of graphic(s,frame,key))lines.push("  "+token);
       }
       technical=board;
@@ -670,32 +723,35 @@ globalThis.WaffleKiCad = (() => {
       let padIndex=0;
       for(const p of pads){
         const i=padIndex++;
-        if(p.kind==="via"){via({...p,net:padNet(item,p)},A.world([p.x,p.y],frame),item.id+"/via/"+i);addNote("Footprint-owned vias became board vias.");continue;}
-        const tokens=pad(p,frame,[p.x,p.y],item.id+"/pad/"+i,source || (!item.angle && !mirror ? p : undefined));
+        if(p.kind==="via"){via({...p,net:padNet(item,p)},A.world([p.x,p.y],frame),fk+"/via/"+i);addNote("Footprint-owned vias became board vias.");continue;}
+        const tokens=pad(p,frame,[p.x,p.y],fk+"/pad/"+i,source || (!item.angle && !mirror ? p : undefined));
         if(!tokens.length && wrapper)return;
         for(const token of tokens)lines.push("  "+token);
       }
       lines.push(")");rows.push(lines.join("\n  "));counts.footprints++;if(wrapper)counts.standalonePads++;else counts.components++;
     }
+    // An outline edge's UUID follows from where it runs (no two edges run alike), so a board read back writes the same.
+    const edgeStamp=head=>KR.tstamp(uid("Edge.Cuts\u001f"+head));
     const exact=doc.outline?.length>=3&&globalThis.WaffleBoardShape?WaffleBoardShape.fresh(doc):null;
     if(exact){
       // Exact board shape: Edge.Cuts lines, arcs (start/mid/end) and circles, cutouts included.
       const S=WaffleBoardShape;
-      [exact.contour,...(exact.cutouts||[])].forEach((c,ci)=>c.forEach((g,i)=>{
-        const tail=' (layer "Edge.Cuts") (width 0.05) '+stamp("outline/"+ci+"/"+i)+")";
+      [exact.contour,...(exact.cutouts||[])].forEach(c=>c.forEach(g=>{
+        let head;
         if(g.kind==="arc"){
           const w=S.sweep(g);
-          if(Math.abs(w)>359.999)boardObjects.push("(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")"+tail);
-          else boardObjects.push("(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+w/2))+") (end "+point(S.tail(g))+")"+tail);
-        }else{const a=point(g.a),b=point(g.b);if(a===b)return;boardObjects.push("(gr_line (start "+a+") (end "+b+")"+tail);}
-        counts.outlineEdges++;
+          head=Math.abs(w)>359.999?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
+            "(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+w/2))+") (end "+point(S.tail(g))+")";
+        }else{const a=point(g.a),b=point(g.b);if(a===b)return;head="(gr_line (start "+a+") (end "+b+")";}
+        boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }));
     }else if(doc.outline?.length>=3){
       const pts=doc.outline.slice();if(point(pts[0])===point(pts.at(-1)))pts.pop();
       if(A.validOutline && !A.validOutline(pts))addNote("The perimeter is invalid. Its editable edges require repair in KiCad.");
       for(let i=0;i<pts.length;i++){
         const a=point(pts[i]),b=point(pts[(i+1)%pts.length]);if(a===b)continue;
-        boardObjects.push("(gr_line (start "+a+") (end "+b+') (layer "Edge.Cuts") (width 0.05) '+stamp("outline/"+i)+")");counts.outlineEdges++;
+        const head="(gr_line (start "+a+") (end "+b+")";
+        boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }
     }else addNote("No closed board outline available.");
     for(const o of observer?observer.items(doc,doc.items,()=>rows.length+boardObjects.length):doc.items){
@@ -710,7 +766,7 @@ globalThis.WaffleKiCad = (() => {
           {name:"BoardPad",shapes:[],pads:[{...o,x:0,y:0}]},true,o);
       }else if(o.kind==="via")via(o,[o.x,o.y],o.id);
       else if(o.kind==="track")track(o,omitLayer(o.layer,"Track"));
-      else if(o.kind==="graphic"||o.kind==="label")boardObjects.push(...graphic(o,null,o.id));
+      else if(o.kind==="graphic"||o.kind==="label")boardObjects.push(...graphic(o,null,KR.keyOf(o,repeated)));
       else if(o.kind==="polygon")pour(o);
       else addNote("Unsupported board item "+o.kind+" omitted.");
     }
@@ -786,36 +842,46 @@ globalThis.WaffleKiCad = (() => {
   // when WaffleZip is loaded).
   // KiCad resolves a child placement by the root file UUID followed by the sheet-symbol
   // UUIDs along its path. An individual document still opens by itself without this context.
-  function sheetHierarchy(sheets, root, name) {
-    const documents = new Map(sheets.map(d=>[d.id,d])), contexts = new Map();
+  // Each path names its sheet instance as WaffleHierarchy does (root id, then "/" and each sheet
+  // symbol's id), so a sheet placed more than once gives each placement its channel designators.
+  function sheetHierarchy(project, sheets, root, name) {
+    const documents = new Map(sheets.map(d=>[d.id,d])), contexts = new Map(), power = {count:0};
+    const placed = new Map((globalThis.WaffleHierarchy?.instancesCached(project).instances || []).map(inst=>[inst.id,inst]));
     let page = 1;
-    function visit(doc, path, ancestors) {
+    const repeated = new Map(), repeats = doc => repeated.get(doc) || repeated.set(doc, KR.repeatedSources(doc)).get(doc);
+    function visit(doc, path, ancestors, id) {
       let c = contexts.get(doc.id);
-      if (!c) { c = {name,paths:[],children:new Map()}; contexts.set(doc.id,c); }
-      c.paths.push(path);
+      if (!c) { c = {name,paths:[],instances:[],children:new Map(),power}; contexts.set(doc.id,c); }
+      c.paths.push(path); c.instances.push(placed.get(id));
       for (const symbol of doc.items) if (symbol.kind === "sheetsymbol" && documents.has(symbol.sheet) && !ancestors.has(symbol.sheet)) {
         const child = documents.get(symbol.sheet);
         if (!c.children.has(symbol.id)) c.children.set(symbol.id,[]);
         c.children.get(symbol.id).push({path,page:++page});
         if (page>10000) throw Error("The schematic hierarchy exceeds 10,000 sheet instances.");
-        visit(child,path+"/"+uid(doc.id+"\u001f"+symbol.id),new Set([...ancestors,child.id]));
+        visit(child,path+"/"+KR.sheetSymbolUuid(doc,symbol,repeats(doc)),new Set([...ancestors,child.id]),id+"/"+symbol.id);
       }
     }
-    if (root) visit(root,"/"+uid(root.id+"/sheet"),new Set([root.id]));
+    if (root) visit(root,"/"+KR.sheetUuid(root),new Set([root.id]),root.id);
     return contexts;
+  }
+  // The sheets a project export writes, its root sheet (the one no sheet symbol places) and their KiCad paths.
+  function projectSheets(project,name){
+    const sheets=project.documents.filter(d=>d.kind==="schematic"&&(d.items.length||d.sheet?.infinite===true));
+    const children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol").map(i=>A.childSheet(project,d,i)?.id).filter(Boolean)));
+    const root=sheets.find(d=>!children.has(d.id));
+    return {sheets,root,hierarchy:sheetHierarchy(project,sheets,root,name)};
   }
   function exportProject(project,requested,observer){
     const pick=docFor(project,requested),board=pick?.kind==="pcb"?pick:project.documents.find(d=>d.kind==="pcb"&&d.items.length)||project.documents.find(d=>d.kind==="pcb");
-    const sheets=project.documents.filter(d=>d.kind==="schematic"&&(d.items.length||d.sheet?.infinite===true));
+    const base=nameFor(board?.name||project.name||"Project",""),{sheets,root,hierarchy}=projectSheets(project,base);
     if(!board&&!sheets.length)throw Error("This project has no board or schematic to export.");
-    const base=nameFor(board?.name||project.name||"Project",""),files=[],diagnostics=[],counts={};
+    const files=[],diagnostics=[],counts={};
     if(board){
       const r=exportBoard(project,board,observer);observer?.written(board,base+".kicad_pcb",r);files.push({name:base+".kicad_pcb",content:r.content},...r.files.map(f=>({name:base+f.name.slice(nameFor(board.name,"").length),content:f.content})));
       diagnostics.push(...r.diagnostics.map(m=>board.name+": "+m));Object.assign(counts,r.counts);
       if(!r.files.some(f=>f.name.endsWith(".kicad_pro")))files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
     }else files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
-    const S=globalThis.WaffleKiCadSchematic,children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol").map(i=>A.childSheet(project,d,i)?.id).filter(Boolean)));
-    const root=sheets.find(d=>!children.has(d.id)), hierarchy=sheetHierarchy(sheets,root,base);
+    const S=globalThis.WaffleKiCadSchematic;
     if(sheets.length&&!S)diagnostics.push("Schematic sheets were not exported: the KiCad schematic writer is not loaded.");
     counts.sheets=0;
     const evaluated=globalThis.WaffleCalculationRecords?.frozenProject(project),fidelity=[];
