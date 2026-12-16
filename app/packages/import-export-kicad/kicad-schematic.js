@@ -15,7 +15,8 @@ globalThis.WaffleKiCadSchematic = (() => {
 
   // passive: indices of hidden power pins written as passive (see the part export below).
   // forcedMode: when non-null (>= 2), emit a single-style library symbol containing only that display mode's items.
-  function makeLibrary(def, entry, local, pinPoints, report, passive, forcedMode = null) {
+  // cached: the symbol's name in lib_symbols ("Waffle:<entry>", or the entry itself for a variant placed by lib_name).
+  function makeLibrary(def, entry, local, pinPoints, report, passive, forcedMode = null, cached = "Waffle:" + entry) {
     const lines = [], symbol = def.symbol, pinLines = [];
     // Multi-gate symbols become KiCad units (unit 0 holds pins shared by every gate) and De Morgan
     // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
@@ -91,7 +92,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       } else report("Unsupported library shape " + s.kind + " omitted.");
     }
     const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
-    return ["(symbol "+q("Waffle:"+entry),"(pin_names (offset 0) hide) (pin_numbers hide) (in_bom yes) (on_board yes)",
+    return ["(symbol "+q(cached),"(pin_names (offset 0) hide) (pin_numbers hide) (in_bom yes) (on_board yes)",
       ...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),
       ...[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([k,body])=>["(symbol "+q(entry+"_"+k),...body,")"]),...lines,...pinLines,")"].join("\n      ");
   }
@@ -202,7 +203,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       flags.push("(netclass_flag \"\" (length 2.54) (shape round) "+pos(p,0)+" "+effects(1.27,"left bottom")+" "+stamp(KR.keyOf(i,repeated)+"/netclass")+
         " (property \"Netclass\" "+q(i.netClass)+" (at "+point([p[0],p[1]-2.54])+" 0) "+effects(1.27,"left")+"))");
     };
-    const linked=new Map(),names=new Set();
+    const linked=new Map(),names=new Set(),bases=new Map();
     for(const board of project.documents.filter(d=>d.kind==="pcb"))
       for(const i of board.items.filter(i=>i.kind==="part"&&i.link)){
         const bd=defs.get(i.def);
@@ -298,10 +299,12 @@ globalThis.WaffleKiCadSchematic = (() => {
           // The definition's own name, numbered when another variant on this sheet has it: a sheet read
           // back writes the same names (a hash of the definition's id grew a suffix on every round trip).
           // A variant drawn the same as one already written is that one: read back, its parts share a definition.
-          const base=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_"),draw=name=>makeLibrary(symbolDef,name,local,pinPoints,report,passive,forcedMode);
+          // A numbered variant is placed as KiCad places an edited copy of a library symbol: (lib_name "<entry>")
+          // (lib_id "Waffle:<name>"), so read back it keeps the definition's name.
+          const base=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_"),draw=name=>makeLibrary(symbolDef,name,local,pinPoints,report,passive,forcedMode,name===base?undefined:name);
           entry=[...names].find(n=>(n===base||n.startsWith(base+"_"))&&lib.get(n)===draw(n));
           if(!entry){entry=base;for(let n=2;names.has(entry);n++)entry=base+"_"+n;names.add(entry);lib.set(entry,draw(entry));}
-          entries.set(key,entry);
+          entries.set(key,entry);bases.set(entry,base);
         }
         const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
         const fallback=(j)=>vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
@@ -321,7 +324,7 @@ globalThis.WaffleKiCadSchematic = (() => {
           ...Object.entries(own).filter(([k,v])=>typeof v==="string"&&v&&!/^(reference|value|footprint|datasheet|sim\.enable)$/i.test(k)).map(([k,v])=>property(k,v,origin,0,1.27,true))];
         const uuid=KR.symbolUuid(doc,i,repeated),ik=KR.keyOf(i,repeated);
         const pinIds=symbolDef.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(ik+"/pin/"+p.number+"/"+j)+")"]:[]);
-        objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(flip?cardinal:-cardinal))+(flip?" (mirror y)":"")+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+(off?" (in_bom no) (on_board no)":" (in_bom yes) (on_board yes)")+(i.dnp===true?" (dnp yes)":"")+" (uuid "+uuid+")",
+        objects.push(["(symbol "+(bases.get(entry)===entry?"":"(lib_name "+q(entry)+") ")+"(lib_id "+q("Waffle:"+bases.get(entry))+") "+pos(origin,positiveAngle(flip?cardinal:-cardinal))+(flip?" (mirror y)":"")+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+(off?" (in_bom no) (on_board no)":" (in_bom yes) (on_board yes)")+(i.dnp===true?" (dnp yes)":"")+" (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit,i)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;
       }else if(i.kind==="power"){

@@ -6,6 +6,8 @@ const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
 const key=p=>p.map(v=>Math.round(v*10000)).join(",");
 const at=node=>child(node,"at").slice(1).map(Number);
+// A placed symbol names its lib_symbols entry by lib_name when it has one (an edited copy), else by lib_id.
+const libOf=node=>(child(node,"lib_name")||child(node,"lib_id"))[1];
 function parse(source){
   const root=[],stack=[root];
   for(const token of source.match(/\(|\)|"(?:\\.|[^"\\])*"|[^\s()]+/g)){
@@ -32,7 +34,7 @@ for symbol in s.schematicSymbols:
  source=expected['symbols'][symbol.uuid]
  assert (props['Reference'],props['Value'])==(source['ref'],source['value'])
  theta=radians(symbol.position.angle or 0)
- pins=defs[symbol.libId].units[0].pins
+ pins=defs[symbol.libName or symbol.libId].units[0].pins
  assert len(pins)==len(source['pins'])
  for pin,position in zip(pins,source['pins']):
   assert str(pin.number)==position[0]
@@ -66,7 +68,7 @@ function verify(project,doc,dir){
   }
   // KiCad joins hidden power_in pins globally by pin name.
   for(const instance of placements){
-    const lib=symbolDefs.get(child(instance,"lib_id")[1]); if(!lib)continue;
+    const lib=symbolDefs.get(libOf(instance)); if(!lib)continue;
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
     for(const pin of children(child(lib,"symbol"),"pin")){
       if(pin[1]!=="power_in"||!pin.includes("hide"))continue;
@@ -79,7 +81,7 @@ function verify(project,doc,dir){
   const wantWorld=p=>p.map((v,i)=>Math.round((v+out.offset[i])*10000)/10000);
   for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
     const uuid=WaffleKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
-    const id=child(instance,"lib_id")[1],lib=symbolDefs.get(id);assert.ok(lib);
+    const lib=symbolDefs.get(libOf(instance));assert.ok(lib);
     const props=Object.fromEntries(children(instance,"property").map(([_,k,v])=>[k,v]));assert.equal(props.Reference,item.ref);assert.equal(props.Value,item.value);
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
     assert.ok(x>=0&&y>=0);assert.ok([0,90,180,270].includes(angle));
@@ -165,6 +167,12 @@ try{
       ex.library.push(own);r1.def=own.id;
       const field=children(parse(K.exportSheet(ex,sheet).content),"symbol").find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="R1"));
       assert.equal(children(field,"property").find(([,k])=>k==="Footprint")[2],"Waffle:R_Own","a KiCad symbol's own footprint is written");
+      // Two definitions with one name drawn differently (an edited copy of a library symbol in KiCad) are placed
+      // by lib_name, so read back both keep the name (navien: D1 came back as LED_RKGB_2).
+      const twin={...own,id:"kicad-r-2",symbol:{...own.symbol,pins:own.symbol.pins.map((q,k)=>k?q:{...q,name:"OTHER"})}};
+      ex.library.push(twin);sheet.items.find(i=>i.ref==="R2").def=twin.id;
+      const out=K.exportSheet(ex,sheet),back=WaffleKiCadImport.readSheet(out.name,out.content),names=new Map(back.library.map(d=>[d.id,d.name]));
+      assert.deepEqual(back.documents[0].items.filter(i=>/^R[12]$/.test(i.ref)).map(i=>i.ref+" "+names.get(i.def)).sort(),["R1 "+own.name,"R2 "+own.name],"variants keep their definition's name");
     }
     {
       // A net class directive on a wire or a label (import-kicad.js netClassDirectives) is written as a KiCad
@@ -200,7 +208,7 @@ try{
       const placed=children(root,"symbol"),ref=r=>placed.find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v===r));
       assert.deepEqual(placed.filter(i=>/^"?Atrium_Power:/.test(child(i,"lib_id")[1])&&inside(at(i))).length,0,"no power symbol inside the mask");
       // R3 is a pinless symbol off the BOM and board; its library symbol has no pins either.
-      const r3=ref("R3"),lib=children(child(root,"lib_symbols"),"symbol").find(d=>d[1]===child(r3,"lib_id")[1]);
+      const r3=ref("R3"),lib=children(child(root,"lib_symbols"),"symbol").find(d=>d[1]===libOf(r3));
       const sim=children(r3,"property").find(p=>p[1]==="Sim.Enable");
       assert.deepEqual([children(r3,"pin").length,child(r3,"in_bom"),child(r3,"on_board"),sim?.[2],JSON.stringify(lib).includes('"pin"')],
         [0,["in_bom","no"],["on_board","no"],"0",false],"R3 has no pins and is off the BOM, board and simulation");
@@ -231,7 +239,7 @@ try{
       const M=require("../support/compile-mask.cjs"),u=M.maskedUnits();
       const out=K.exportSheet(u.project,u.doc),root=parse(out.content);
       const units=children(root,"symbol").filter(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
-      const ids=[...new Set(units.map(i=>child(i,"lib_id")[1]))],lib=children(child(root,"lib_symbols"),"symbol").find(d=>d[1]===ids[0]);
+      const ids=[...new Set(units.map(i=>libOf(i)))],lib=children(child(root,"lib_symbols"),"symbol").find(d=>d[1]===ids[0]);
       const pins=JSON.stringify(lib).match(/\["number","[^"]*"/g)?.map(x=>x.split('"')[3]).sort();
       assert.deepEqual([units.length,ids.length,pins],[2,1,["1","2"]],"U1: two units of one symbol with pins 1 and 2");
       assert.deepEqual(units.map(i=>[child(i,"in_bom")[1],child(i,"on_board")[1],children(i,"property").some(p=>p[1]==="Sim.Enable")]),[["yes","yes",false],["yes","yes",false]],"U1 stays on the BOM and board");
@@ -241,7 +249,7 @@ try{
       const split=M.maskedUnits({split:true});
       for(const sheet of split.project.documents.filter(d=>d.kind==="schematic")){
         const r=parse(K.exportSheet(split.project,sheet).content),u1=children(r,"symbol").find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
-        const def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===child(u1,"lib_id")[1]);
+        const def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===libOf(u1));
         assert.deepEqual([child(u1,"in_bom")[1],JSON.stringify(def).match(/\["number","[^"]*"/g)?.map(x=>x.split('"')[3]).sort()],["yes",["1","2"]],sheet.name+": U1 as on the other sheet");
       }
       // The pins each unit of a library symbol has, by unit (KiCad names a unit's symbol <name>_<unit>_<style>).
@@ -252,7 +260,7 @@ try{
         const sh=M.maskedUnits({shared:true}),sheet=sh.doc;
         if(masked==="u1a"){const box=sheet.items.find(i=>i.id==="m"),a=sheet.items.find(i=>i.id==="u1a"),b=sheet.items.find(i=>i.id==="u1b");box.y+=a.y-b.y;}
         const r=parse(K.exportSheet(sh.project,sheet).content),u1=children(r,"symbol").filter(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="U1"));
-        const libs=[...new Set(u1.map(i=>child(i,"lib_id")[1]))],def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===libs[0]);
+        const libs=[...new Set(u1.map(i=>libOf(i)))],def=children(child(r,"lib_symbols"),"symbol").find(d=>d[1]===libs[0]);
         assert.deepEqual([libs.length,byUnit(def)],[1,masked==="u1b"?{1:["1","2","5","6"]}:{2:["3","4","5","6"]}],masked+" masked: one symbol, the shared pins on the live unit");
         const back=WaffleKiCadImport.readSheet("Shared.kicad_sch",K.exportSheet(sh.project,sheet).content);
         assert.deepEqual(M.nets(back,back.documents[0]),M.nets(sh.project,sheet),masked+" masked: KiCad's nets are Waffle's");
@@ -261,7 +269,7 @@ try{
       const loose=M.maskedUnits();
       for(const i of loose.doc.items)if(i.ref==="U1")i.ref="U?";
       const lr=parse(K.exportSheet(loose.project,loose.doc).content),lu=children(lr,"symbol").filter(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&/^U/.test(v)));
-      const pinsOf=i=>byUnit(children(child(lr,"lib_symbols"),"symbol").find(d=>d[1]===child(i,"lib_id")[1]));
+      const pinsOf=i=>byUnit(children(child(lr,"lib_symbols"),"symbol").find(d=>d[1]===libOf(i)));
       assert.deepEqual(lu.map(i=>[child(i,"unit")[1],pinsOf(i),child(i,"in_bom")[1]]),[["1",{1:["1","2"],2:["3","4"]},"yes"],["2",{},"no"]],"U? units are parts of their own");
     }
   }
@@ -292,7 +300,7 @@ try{
     const res=verify(pwr,ps,dir), libs=new Map(children(child(res.root,"lib_symbols"),"symbol").map(d=>[d[1],d]));
     const typesOf=ref=>{
       const placed=children(res.root,"symbol").find(i=>children(i,"property").some(([_,k,v])=>k==="Reference"&&v===ref));
-      const pins=children(child(libs.get(child(placed,"lib_id")[1]),"symbol"),"pin");
+      const pins=children(child(libs.get(libOf(placed)),"symbol"),"pin");
       return Object.fromEntries(pins.map(n=>[child(n,"number")[1],[n[1],n.includes("hide")]]));
     };
     assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pin wired off its named net is written passive; unwired hidden VDD stays power_in");
@@ -470,15 +478,15 @@ try{
     assert.equal(child(sU1,"convert"),undefined,"C4: mode 0 has no convert 2");
     assert.equal(child(sU2,"convert")?.[1],"2","C4: displayMode 1 emits (convert 2)");
     assert.equal(child(sU3,"convert"),undefined,"C4: displayMode 2 uses mode-specific single-style symbol without convert");
-    assert.equal(child(sU1,"lib_id")[1],child(sU2,"lib_id")[1],"C4: mode 0 and mode 1 share one embedded library symbol");
-    assert.notEqual(child(sU3,"lib_id")[1],child(sU1,"lib_id")[1],"C4: mode 2 gets its own mode-specific embedded library symbol");
-    const u1Lib=libSyms.get(child(sU1,"lib_id")[1]);
+    assert.equal(libOf(sU1),libOf(sU2),"C4: mode 0 and mode 1 share one embedded library symbol");
+    assert.notEqual(libOf(sU3),libOf(sU1),"C4: mode 2 gets its own mode-specific embedded library symbol");
+    const u1Lib=libSyms.get(libOf(sU1));
     const u1SecNames=children(u1Lib,"symbol").map(u=>u[1]);
     assert.ok(u1SecNames.some(n=>n.endsWith("_0_0")),"C4: shared section 0_0 emitted");
     assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"C4: mode 0 section 0_1 emitted");
     assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"C4: mode 1 section 0_2 emitted");
     assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"C4: mode 2 shape excluded from normal lib symbol");
-    const u3Lib=libSyms.get(child(sU3,"lib_id")[1]);
+    const u3Lib=libSyms.get(libOf(sU3));
     const u3LibPins=children(u3Lib,"symbol").flatMap(u=>children(u,"pin"));
     const u3PinNums=u3LibPins.map(p=>child(p,"number")[1]).sort();
     assert.deepEqual(u3PinNums,["1","2","3"],"C4: mode 2 embedded library symbol has zero duplicate pins");
