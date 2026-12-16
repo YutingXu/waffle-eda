@@ -115,4 +115,24 @@ for (const size of [.5, 3]) {
   boxPairs(far, 1, .1, (i, j) => got.push(i + ">" + j));
   assert.deepEqual(got, ["0>2", "1>3"], "far boxes meet each other directly");
 }
+// The same refusals once the code is hot. JavaScriptCore's optimizing tiers (the macOS app) answer
+// Number.isSafeInteger(Math.floor(x)) with true for any x, so a cell check written that way let a far box
+// through to the walk; scripts/test-jsc.sh runs this suite there.
+{
+  for (let round = 0; round < 3000; round++) {
+    const x = round % 97 + .5, boxes = Float64Array.of(x, x, x + 1.5, x + 1.5, x + .7, x, x + 2.25, x + .5);
+    boxPairs(boxes, 1, .1, () => {});
+    boxGrid(4).query(x, x, x + 9.5, x + 9.5, () => {});
+    WaffleSpatial.create([boxes], b => b, 4).query([x, x, x + 2, x + 2]);
+  }
+  const grid = boxGrid(4), seen = [];
+  grid.insert(0, 1, 1, 2, 2);
+  grid.query(4e17, .5, 4e17 + .5, 1, id => { seen.push(id); });
+  assert.deepEqual(seen, [], "a narrow far query tests the stored cells instead of walking");
+  const far = Float64Array.of(0, 0, 1, 1, 1e17, 0, 1e17, 1, .5, .5, 2, 2, 1e17, .5, 1e17, 2), got = [];
+  boxPairs(far, 1, .1, (i, j) => got.push(i + ">" + j));
+  assert.deepEqual(got, ["0>2", "1>3"], "hot: far boxes meet each other directly");
+  const point = {box: [1e17, 1, 1e17, 1]}, index = WaffleSpatial.create([point], item => item.box, 4);
+  assert.deepEqual(index.query([1e17 - 1, 0, 1e17 + 1, 2]), [point], "hot: a far box is stored at a coarser size");
+}
 console.log("ok   box grid self-join, queries and WaffleSpatial lookups");

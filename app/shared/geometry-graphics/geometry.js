@@ -109,6 +109,11 @@ globalThis.WaffleGeometry = (() => {
       b.set(a);
       return b;
     };
+    // Whether a cell index (a Math.floor result: a whole number, an infinity or NaN) is within 2^53, where a
+    // walk can step it by one. It compares rather than asking Number.isSafeInteger: once the code is hot,
+    // JavaScriptCore's optimizing compiler (Safari, the macOS app) answers Number.isSafeInteger of a Math.floor
+    // result with true for any x, 1e16, Infinity and NaN included (tests/maintenance/single-owner.py KIT08).
+    const safeCell = c => Math.abs(c) <= Number.MAX_SAFE_INTEGER;
     // A uniform hash grid of integer ids over boxes: cell (floor(x / size), floor(y / size)) lists the
     // ids of the boxes covering it, in insertion order. Cells and lists live in typed arrays. Cells are
     // found by linear probing with backward-shift deletion (Knuth, TAOCP vol. 3, 6.4, Algorithm R), and
@@ -124,8 +129,8 @@ globalThis.WaffleGeometry = (() => {
       // cell). insert, remove and walk refuse such a range (WaffleSpatial coarsens until it is safe); query
       // then tests the stored cells instead. A safe range is still walked cell by cell, so the caller bounds
       // how many cells a box may cover (WaffleSpatial: 24; boxPairs sends a box over 4096 cells to its big list).
-      const stalls = c => c === c && !Number.isSafeInteger(c);
-      const walkable = (cx0, cy0, cx1, cy1) => Number.isSafeInteger(cx0) && Number.isSafeInteger(cy0) && Number.isSafeInteger(cx1) && Number.isSafeInteger(cy1);
+      const stalls = c => c === c && !safeCell(c);
+      const walkable = (cx0, cy0, cx1, cy1) => safeCell(cx0) && safeCell(cy0) && safeCell(cx1) && safeCell(cy1);
       function cellRange(x0, y0, x1, y1) {
         const r = [cell(x0), cell(y0), cell(x1), cell(y1)];
         if (r.some(stalls)) throw RangeError("boxGrid: a cell bound is past 2^53 or infinite");
@@ -273,7 +278,7 @@ globalThis.WaffleGeometry = (() => {
       const cell = v => Math.floor(v / size);
       const stalls = v => {
         const c = cell(v);
-        return c === c && !Number.isSafeInteger(c);
+        return c === c && !safeCell(c);
       };
       const near = (i, j) => !(boxes[4 * j] - boxes[4 * i + 2] > reach || boxes[4 * i] - boxes[4 * j + 2] > reach ||
         boxes[4 * j + 1] - boxes[4 * i + 3] > reach || boxes[4 * i + 1] - boxes[4 * j + 3] > reach);
@@ -376,7 +381,7 @@ globalThis.WaffleGeometry = (() => {
       return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
     }
     return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
-      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, boxGrid, boxPairs,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, safeCell, boxGrid, boxPairs,
       unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.
