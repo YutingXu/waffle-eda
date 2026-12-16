@@ -23,7 +23,7 @@ from foreign_design import (
     list_workspace_projects,
     resolve_workspace_path,
 )
-from automation import Automation, ToolError, publish_proposal
+from automation import Automation, ToolError, object_schema, publish_proposal, published
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native"))
@@ -800,10 +800,8 @@ class Server:
 
     def tool_list(self):
         visible = [
-            {"name": name, "description": desc,
-             "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": False},
-             "annotations": {"readOnlyHint": name not in ("propose_component_edits", "git_commit"),
-                             "destructiveHint": False, "openWorldHint": False}}
+            dict(zip(("description", "inputSchema"), published(desc, object_schema(props, required))), name=name,
+                 annotations={"readOnlyHint": name not in ("propose_component_edits", "git_commit"), "destructiveHint": False, "openWorldHint": False})
             for name, desc, props, required in TOOLS
             if self._server_tool_allowed(name, TOOL_SCOPE[name])
         ]
@@ -904,7 +902,7 @@ class Server:
             raise ToolError("Tool arguments must be a JSON object.", "invalid_arguments")
         from automation import validate
         try:
-            validate({"type": "object", "properties": spec[2], "required": spec[3], "additionalProperties": False}, a)
+            validate(object_schema(spec[2], spec[3]), a)
         except ValueError as err:
             raise ToolError(str(err), "invalid_arguments") from None
         if name == "list_workspace_projects":

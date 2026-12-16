@@ -1208,14 +1208,18 @@ globalThis.WaffleChecks = (() => {
     if (badChecks) throw Error(badChecks);
     const domains = a.domains?.length ? a.domains : DOMAINS, wantCheck = prefix => !a.checks?.length || a.checks.some(c => c.startsWith(prefix) || prefix.startsWith(c.split(".").slice(0, 2).join(".")) || mergedId(c).startsWith(prefix));
     const sheets = p.documents.filter(d => d.kind === "schematic" && wantDoc(d)), boards = p.documents.filter(d => d.kind === "pcb" && wantDoc(d));
+    // What ran (Waffle.examined): the engines by their source name and the documents they read.
+    const seen = new Set(), ran = new Set(), read = (source, docs) => { ran.add(source); for (const d of docs) seen.add(d); };
     if (domains.includes("schematic") && sheets.length && G.WaffleERC && wantCheck("schematic.")) {
       const ids = new Set(sheets.map(d => d.id));
+      read("erc", sheets);
       for (const m of G.WaffleERC.run(p).messages) if (!m.documentId || ids.has(m.documentId)) { const v = fromERC(m); if (v) out.push(v); }
     }
     if (domains.includes("layout")) for (const d of boards) {
       if (G.WaffleRules && wantCheck("layout.")) {
         try {
           const result = env.drcOf(d, a.checks?.length ? {checkMode:"all"} : undefined);
+          read("drc", [d]);
           for (const x of result.violations) { const v = fromDRC(x, d.id); if (v) out.push(v); }
           if (result.complete === false && !a.fab) for (const issue of result.diagnostics) {
             if (matchesCheck(a.checks, "layout." + issue.type) ||
@@ -1228,18 +1232,18 @@ globalThis.WaffleChecks = (() => {
       if (D && (d.fabPreset?.id || wantFab)) {
         try {
           const FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id, lim = preset && (D.limitsFor?.(p, d) || FP?.limits?.(preset));
-          if (lim) for (const i of D.run(d, defs, lim, {project: p}).issues) { const v = fromDFM(i, d.id, preset); if (v) out.push(v); }
+          if (lim) { for (const i of D.run(d, defs, lim, {project: p}).issues) { const v = fromDFM(i, d.id, preset); if (v) out.push(v); } read("dfm", [d]); }
         } catch (e) { notes.push(d.name + ": DFM: " + e.message); }
       }
     }
     // Cross-domain checks (checks-cross.js): a project with sheets and a board.
     if (G.WaffleChecksCross && !a.documents?.length && domains.length === 2 && (!a.checks?.length || a.checks.some(c => c.startsWith("cross")))) {
-      try { const r = G.WaffleChecksCross.run(p, {checks: a.checks}); out.push(...r.list); notes.push(...r.notes); } catch (e) { notes.push("Cross-domain checks: " + e.message); }
+      try { const r = G.WaffleChecksCross.run(p, {checks: a.checks}); out.push(...r.list); notes.push(...r.notes); read("cross", [...sheets, ...boards]); } catch (e) { notes.push("Cross-domain checks: " + e.message); }
     }
     if (G.WaffleInsights && a.hints !== false) for (const d of [...(domains.includes("schematic") ? sheets : []), ...(domains.includes("layout") ? boards : [])]) {
-      try { for (const x of G.WaffleInsights.analyze(p, d, defs).insights) { const v = fromInsight(x); if (v) out.push(v); } } catch (e) { notes.push(d.name + ": insights: " + e.message); }
+      try { for (const x of G.WaffleInsights.analyze(p, d, defs).insights) { const v = fromInsight(x); if (v) out.push(v); } read("insights", [d]); } catch (e) { notes.push(d.name + ": insights: " + e.message); }
     }
-    return {list: a.merge === false ? out : merge(out), notes, diagnostics};
+    return {list: a.merge === false ? out : merge(out), notes, diagnostics, examined: G.Waffle.examined([...seen], ran)};
   }
   function plainViolation(v, docs) {
     const o = {key: v.key, check: v.check, severity: v.severity, domain: v.domain, document_id: v.doc, document: docs.get(v.doc) || null, text: v.text,
@@ -1259,7 +1263,7 @@ globalThis.WaffleChecks = (() => {
   }
   function checkRun(p, a, env) {
     const W = G.WaffleWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
-    const {list, notes, diagnostics} = collect(p, a, env);
+    const {list, notes, diagnostics, examined} = collect(p, a, env);
     const m = W ? W.match(p, list) : {active: list, waived: [], stale: []};
     const waivedOf = new Map(m.waived.map(x => [x.violation, x.record || x.waiver]));
     let items = [];
@@ -1271,14 +1275,14 @@ globalThis.WaffleChecks = (() => {
     items = items.filter(v => (!a.severity?.length || a.severity.includes(v.severity)) && (!a.fab || v.origin?.kind === "fab" || v.fab) &&
       matchesCheck(a.checks, v.check, v.alias));
     items.sort((x, y) => SEV_RANK[x.severity] - SEV_RANK[y.severity] || String(docs.get(x.doc)).localeCompare(String(docs.get(y.doc))) || x.check.localeCompare(y.check) || (x.at[0]?.point[1] ?? 0) - (y.at[0]?.point[1] ?? 0));
-    return {items, notes, diagnostics, stale: m.stale, waived: m.waived.length, docs, list};
+    return {items, notes, diagnostics, stale: m.stale, waived: m.waived.length, docs, list, examined};
   }
   function headless(op, a = {}, env) {
     if (op === "check") {
       const p = env.project(), r = checkRun(p, a, env), counts = {fatal: 0, error: 0, warning: 0, hint: 0}, byCheck = {};
       for (const v of r.items) { counts[v.severity]++; byCheck[v.check] = (byCheck[v.check] || 0) + 1; }
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
-      return {total: r.items.length, counts, by_check: byCheck, waived: r.waived, units: "mm",
+      return {total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
         items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
         stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), document_id: w.doc})), notes: r.notes,
         ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),

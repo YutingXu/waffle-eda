@@ -1880,7 +1880,7 @@ globalThis.WaffleBusRoute = (() => {
       if (o.neckAt?.includes?.(-1) && !o.neck) s.toggleNeck();
       for (let i = 0; i < wps.length; i++) {
         const r = s.move(wps[i]);
-        if (r.status === "violation") fail("The bus is blocked at its start: a member would violate clearance.");
+        if (r.status === "violation") fail("The bus is blocked on its way to waypoints[" + i + "]: a member would violate clearance.");
         const ck = s.click();
         if (!ck.anchored) fail("Waypoint " + (i + 1) + " could not anchor (" + r.status + ").");
         log.push({waypoint: i, status: r.status, end: r.end.map(r6)});

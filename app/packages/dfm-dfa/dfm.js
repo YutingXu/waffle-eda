@@ -675,7 +675,7 @@ globalThis.WaffleDFM = (() => {
       ". Leave it out to run every check, or choose from " + names.join(", ") + ".");
     const r = run(doc, null, L, {project: p, checks: a.checks});
     const limit = Math.max(1, Math.min(a.limit || 200, 5000));
-    return {document_id: doc.id, preset: L.preset, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, notes: r.notes, ms: r.ms,
+    return {document_id: doc.id, preset: L.preset, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
   return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, headless, attach, geometry: Object.freeze({gap, feat, segSeg})});

@@ -537,6 +537,33 @@ class HeadlessToolTests(HeadlessFixture):
             result = self.tool("run_command", {"command": "add_items", "mode": "plan", "args": {"document_id": doc, "items": [item]}}, timeout=60)
             self.assertEqual((result["mode"], len(result["untrusted_design_text"]["added"])), ("plan", 1), kind)
 
+    def test_schemas_name_what_a_tool_needs_and_checks_what_they_examined(self):
+        """A tool declares the arguments it needs one of (automation.needs): tools/list states them in its description (the API
+        refuses a top-level anyOf or oneOf), and a refusal names them and what it received. Every check result states
+        what it examined, in one shape (Waffle.examined)."""
+        self.start()
+        tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
+        self.assertEqual([t for t in tools.values() if {"anyOf", "oneOf", "allOf"} & set(t["inputSchema"])], [])
+        self.assertTrue(tools["add_net_label"]["description"].endswith(" Needs x and y, or at."))
+        self.assertTrue(tools["calculate"]["description"].endswith(" Needs exactly one of calculator, expression or block_id."))
+        self.assertEqual(tools["add_net_label"]["inputSchema"]["required"], ["text"])
+        self.assertEqual(self.tool("add_net_label", {"text": "N1", "x": 1}, error=True), "arguments needs x and y, or at; it received text, x.")
+        self.assertEqual(self.tool("calculate", {"calculator": "ohm", "expression": "1"}, error=True),
+                         "arguments takes only one of calculator, expression or block_id; it received calculator \"ohm\", expression \"1\".")
+        shape = {"documents", "checks", "objects", "document_ids", "check_names"}
+        sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
+        for name, args in [("check", {}), ("dfm_check", {}), ("list_insights", {}), ("stress_check", {}), ("matched_length_report", {}),
+                           ("validate_library_def", {"all": True}), ("validate_netlist", {"text": "netlist v1\n"})]:
+            out = self.tool(name, args, timeout=60)
+            self.assertEqual(set(out["examined"]), shape, name)
+        self.assertEqual(self.tool("check", {"documents": [sheet["id"]], "domains": ["schematic"], "hints": False}, timeout=60)["examined"],
+                         {"documents": 1, "checks": 1, "objects": len(sheet["items"]), "document_ids": [sheet["id"]], "check_names": ["erc"]})
+        for command, args in [("panel_report", {}), ("butter.query.lint", {"source": "track"})]:
+            out = self.tool("run_command", {"command": command, "args": args}, timeout=60)
+            examined = out["examined"]  # with the IDs and counts, not under untrusted_design_text
+            self.assertEqual(set(examined), shape, command)
+            self.assertGreater(examined["objects"], 0, command)
+
     def test_errors_say_what_to_fix(self):
         """Closed beta 0.8.5, B4, B6 and B8a: a refused call says what was wrong, where it looked and what lists the choices."""
         sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
@@ -762,7 +789,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(kinds[-1], "target")
         self.assertEqual([x["rank"] for x in row["suggestions"]], list(range(1, len(kinds) + 1)))
         self.assertLess(row["suggestions"][-1]["target"], 200)
-        self.assertIn("spec or a profile", self.tool("impedance_plan", {}, error=True))
+        self.assertIn("needs spec, profile, signal or tag; it received nothing", self.tool("impedance_plan", {}, error=True))
         self.assertIn("No impedance profile", self.tool("impedance_plan", {"profile": "nope"}, error=True))
         xs = self.tool("xsignals", {"action": "list"})
         self.assertEqual(xs["classes"], {})
@@ -2107,7 +2134,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(eco["failed"], 0)
         moved = self.tool("move_component", {"component": "R60", "x": 10, "y": 10, "mode": "write"})
         self.assertEqual(moved["at"], [10, 10])
-        self.assertIn("Name the document", self.tool("delete_items", {"designators": ["R60"], "mode": "write"}, error=True))
+        self.assertIn("designators and document_id, designators and all_documents true", self.tool("delete_items", {"designators": ["R60"], "mode": "write"}, error=True))
         removed = self.tool("delete_items", {"designators": ["R60"], "all_documents": True, "mode": "write"})
         self.assertEqual(len(removed["removed"]), 2)
         self.assertIn("Not found", self.tool("delete_items", {"designators": ["R60"], "all_documents": True, "mode": "write"}, error=True))
