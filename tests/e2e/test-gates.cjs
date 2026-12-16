@@ -441,6 +441,17 @@ assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
   assert.equal(drift.pass, false);
   assert.equal(drift.metric.changed.copper, 1);
   assert.ok(Math.abs(drift.metric.maxDeviation.copper - 0.001) < 1e-9, JSON.stringify(drift.metric.maxDeviation));
+  // Copper and pads the copper rows leave out are compared too: a pad on a silk layer (Altium
+  // overlay pads) and a pour piece with its own net (an Altium polygon's track).
+  const extra = JSON.parse(JSON.stringify(example)), net = P.boardOf(extra).items.find(i => i.kind === "track" && i.net).net;
+  P.boardOf(extra).items.push({kind:"pad", id:"silk-pad", x:5, y:5, shape:"round", w:1, h:1, drill:0, layer:"Silk"},
+    {kind:"track", id:"pour-piece", layer:"Top", points:[[1, 1], [2, 1]], width:0.2, net, sourcePour:"pour"});
+  assert.equal(P.foreignModelCheck(extra, JSON.parse(JSON.stringify(extra))).pass, true);
+  const moved = JSON.parse(JSON.stringify(extra));
+  P.boardOf(moved).items.find(i => i.id === "silk-pad").x += 0.5;
+  P.boardOf(moved).items.find(i => i.id === "pour-piece").net = "OTHER";
+  const both = P.foreignModelCheck(extra, moved);
+  assert.deepEqual([both.metric.changed.graphics, both.metric.changed.copper], [2, 1], both.detail.join("; "));
   const files = text => [{name:"a.txt", bytes:utf8(text)}];
   assert.deepEqual(P.compareFiles(files("x 1\ny 2\n"), files("x 1\ny 2\n")).metric, {files:1, byteIdentical:1, changed:0, changedLines:{}});
   assert.deepEqual(P.compareFiles(files("x 1\ny 2\n"), files("x 1\ny 3\n")).metric, {files:1, byteIdentical:0, changed:1, changedLines:{"a.txt":1}});

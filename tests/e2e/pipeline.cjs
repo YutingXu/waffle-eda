@@ -958,16 +958,38 @@ function boardTexts(board) {
 }
 // Drawn, not copper: board graphics and each placed footprint's graphics, outlines closed.
 function waffleGraphics(model) {
-  const board = boardOf(model), defs = defsOf(model), rows = {tracks:[], arcs:[]};
+  const board = boardOf(model), defs = defsOf(model), rows = {tracks:[], arcs:[], pads:[]};
   const add = (layer, s, place, ref) => {
     if (COPPER(layer) || !(s.points || s.arc)) return;
     const closed = (s.closed || s.fill) && s.points?.length > 2 && !s.arc, pts = closed && ring(s.points);
     pathRows(rows, layer + (s.fill ? "|fill" : ""), closed ? {...s, points:[...pts, pts[0]]} : s, place, "", ref);
   };
+  // A pad on a layer that is not copper (an Altium pad on an overlay or mechanical layer) draws there.
+  const pad = (p, at, angle, layer, ref) => {
+    if (p.holeOnly || layer === "multi" || COPPER(layer)) return;
+    const g = face(p.shape, p.w, p.h, angle, p.shape === "roundrect" ? (p.roundrectRadiusRatio ?? 0.25) * Math.min(p.w, p.h) : 0);
+    if (g) rows.pads.push(faceRow(layer, g, at[0], at[1], p.drill, ref));
+  };
   for (const item of board.items) {
     if (item.kind === "graphic" || item.kind === "track") add(neutralLayer(item.layer), item, q => q, item.kind);
-    if (item.kind === "part") for (const s of defs.get(item.def)?.footprint?.shapes || [])
-      add(neutralLayer(WafflePCBAppearance.shapeLayer(item, s)), s, q => Waffle.world(q, item), item.ref);
+    if (item.kind === "pad") pad(item, [item.x, item.y], item.angle || 0, neutralLayer(item.layer || "Multi"), "free pad " + (item.number || ""));
+    if (item.kind !== "part") continue;
+    const def = defs.get(item.def);
+    for (const s of def?.footprint?.shapes || []) add(neutralLayer(WafflePCBAppearance.shapeLayer(item, s)), s, q => Waffle.world(q, item), item.ref);
+    for (const p of Waffle.pins(item, def, "pcb")) if (p.kind !== "via")
+      pad(p, p.at, (item.mirror ? -(p.angle || 0) : (p.angle || 0)) + (item.angle || 0), neutralLayer(WafflePCBAppearance.padLayer(item, p)), item.ref + "." + p.number);
+  }
+  return rows;
+}
+// The copper waffleCopper leaves to the pours: pour pieces (an Altium polygon's tracks, arcs and
+// regions, stored fill state) and closed or filled copper shapes, each with its net.
+function copperFillRows(board) {
+  const rows = {tracks:[], arcs:[]};
+  for (const i of board.items) {
+    const layer = neutralLayer(i.layer), piece = i.sourcePour != null;
+    if (!(i.kind === "track" || i.kind === "graphic") || !COPPER(layer) || i.keepout || !(i.points || i.arc) || !(piece || i.fill || i.closed)) continue;
+    const closed = (i.closed || i.fill) && i.points?.length > 2 && !i.arc, pts = closed && ring(i.points);
+    pathRows(rows, layer + (piece ? "|pour piece" : "") + (i.fill ? "|fill" : ""), closed ? {...i, points:[...pts, pts[0]]} : i, q => q, i.net || "", piece ? "pour piece" : i.kind);
   }
   return rows;
 }
@@ -1000,13 +1022,15 @@ const FOREIGN_CLASSES = {
   copper(a, b) {
     const x = waffleCopper(a).rows, y = waffleCopper(b).rows, out = classDiff();
     for (const kind of Object.keys(x)) rowsDiff(x[kind], y[kind], out);
+    const fx = copperFillRows(boardOf(a)), fy = copperFillRows(boardOf(b));
+    rowsDiff(fx.arcs, fy.arcs, rowsDiff(fx.tracks, fy.tracks, out));
     return rowsDiff(pourRows(boardOf(a)), pourRows(boardOf(b)), out);
   },
   nets:(a, b) => netsDiff(waffleBoardNets(a), waffleBoardNets(b)),
   text:(a, b) => rowsDiff(boardTexts(boardOf(a)), boardTexts(boardOf(b))),
   graphics(a, b) {
     const x = waffleGraphics(a), y = waffleGraphics(b);
-    return rowsDiff(x.arcs, y.arcs, rowsDiff(x.tracks, y.tracks));
+    return rowsDiff(x.pads, y.pads, rowsDiff(x.arcs, y.arcs, rowsDiff(x.tracks, y.tracks)));
   },
   outline:(a, b) => rowsDiff(...[a, b].map(m => ring(boardOf(m).outline || []).map(p => ({cat:"outline", v:[p[0], p[1]], tol:[TOL.mm, TOL.mm]})))),
   rules:(a, b) => valuesDiff(...[a, b].map(m => keyed(m.rules?.list || [], r => r.type + " " + r.name))),
