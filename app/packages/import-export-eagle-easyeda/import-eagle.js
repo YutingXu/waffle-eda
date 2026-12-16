@@ -185,17 +185,20 @@ globalThis.WaffleEagleImport = (() => {
     F().spend(pts.length);
     return pts.map(mapping);
   }
-  // A drawn wire: a curved one keeps the circular arc through its ends and exact middle (model.js pathArc,
-  // as the saved project holds it: fileArc), placed by `mapping` and sampled once.
+  // A drawn wire: a curved one keeps the circular arc of its chord and curve (model.js pathArc, as the
+  // saved project holds it: fileArc), placed by `mapping` and sampled once through its exact middle. The
+  // middle is not rounded to the file grid: on a small arc that moves the centre and the sweep written back.
+  // mapping flips EAGLE's Y-up axes, and X too for a mirrored package, which turns the arc the other way.
   function drawnPath(a, mapping = p => flip(p[0], p[1])) {
     const coords = wireCoordinates(a);
     if (!coords) throw Error("Invalid Eagle wire coordinates.");
-    const [x1, y1, x2, y2] = coords, curve = num(a.curve), k = curve && G().chordCircle([x1, y1], [x2, y2], curve);
-    if (!k) return {points: [[x1, y1], [x2, y2]].map(mapping)};
-    const mid = (k.start + curve / 2) * Math.PI / 180;
-    const [p, m, q] = [[x1, y1], [k.c[0] + k.r * Math.cos(mid), k.c[1] + k.r * Math.sin(mid)], [x2, y2]].map(mapping);
-    const arc = G().arcFrom3(p, m, q);
-    return arc ? {points: G().arc3(p, m, q), arc: A.fileArc(arc)} : {points: [p, q]};
+    const [x1, y1, x2, y2] = coords, curve = num(a.curve), [p, q] = [[x1, y1], [x2, y2]].map(mapping);
+    if (!curve) return {points: [p, q]};
+    const o = mapping([0, 0]), u = mapping([1, 0]), v = mapping([0, 1]), turn = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0 ? 1 : -1;
+    const arc = G().arcFromChord(p, q, turn * curve);
+    if (!arc) return {points: [p, q]};
+    const mid = (arc.start + arc.end) / 2 * Math.PI / 180, m = [arc.c[0] + arc.r * Math.cos(mid), arc.c[1] - arc.r * Math.sin(mid)];
+    return {points: G().arc3(p, m, q), arc: A.fileArc(arc)};
   }
   // A copper wire as a track: a curved one keeps its circular arc (model.js, the Board Shape
   // convention: degrees counter-clockwise on screen, which are Eagle's own), with the polyline
@@ -857,9 +860,8 @@ globalThis.WaffleEagleImport = (() => {
         const t = e.text.trim(), c = map([num(p.x), num(p.y)]), turn = rotOf(p.rot), field = /^>NAME$/i.test(t) ? "ref" : /^>VALUE$/i.test(t) ? "value" : null;
         if (field) {
           if (item && labels) {
-            item[field + "At"] = c;
             const placed = label(field, c, p, L(+p.layer), textAngle(turn), turn.mirror !== mirror);
-            if (placed) labels.set(field, placed);
+            if (placed) { item[field + "At"] = c; labels.set(field, placed); }
           }
         } else if (t && L(+p.layer)) shapes.push({kind: "text", x: c[0], y: c[1], text: t, size: num(p.size, 1.27), angle: textAngle(turn), layer: L(+p.layer), style: "silk",
           ...textStyle(p, vector, 1.27), mirrored: turn.mirror !== mirror});
@@ -942,10 +944,14 @@ globalThis.WaffleEagleImport = (() => {
         const field = at.attrs.name === "NAME" ? "ref" : at.attrs.name === "VALUE" ? "value" : null, t = at.attrs;
         if (!field || t.x == null) continue;
         const local = A.rotate([num(t.x) - x, -num(t.y) - y], -angle).map(r4), turn = rotOf(t.rot), base = labels.get(field);
-        item[field + "At"] = local;
-        if (t.display === "off") item[field === "ref" ? "showRef" : "showValue"] = false;
         const placed = label(field, local, {...base && {size: base.size}, ...t}, t.layer != null ? layerOf(+t.layer) : base?.layer, r4(norm(boardTextAngle(turn) - angle)), turn.mirror);
-        if (placed) labels.set(field, placed);
+        // The smashed attribute is the label EAGLE draws, in place of the package's text: on a layer
+        // Waffle has no counterpart for, the part shows no such label.
+        labels.delete(field); delete item[field + "At"];
+        if (!placed) { evidence?.drop(at, "The part label is on an EAGLE layer with no Waffle counterpart."); notes.add("Part labels on unsupported Eagle layers omitted"); continue; }
+        item[field + "At"] = local;
+        labels.set(field, placed);
+        if (t.display === "off") item[field === "ref" ? "showRef" : "showValue"] = false;
         evidence?.use(at, item, [fontApprox(t, vector), t.display === "both" || t.display === "name" ? "Attribute display " + JSON.stringify(t.display) + " shows the value only." : undefined].filter(Boolean).join(" ") || undefined);
       }
       for (const [field, row] of labels) {
