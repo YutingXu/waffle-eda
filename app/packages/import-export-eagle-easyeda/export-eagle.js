@@ -27,7 +27,11 @@ globalThis.WaffleEagleExport = (() => {
   const SLOT = "EAGLE drills are round: the slot was written as a hole of its width.";
   const fileStem = name => (String(name || "Waffle").split(/[\\/]/).pop().replace(/\.(sch|brd)$/i,"")
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-").replace(/[. ]+$/,"").trim() || "Waffle");
-  const token = (name,fallback) => (String(name || "").trim().replace(/[\s\u0000-\u001f/\\]/g,"_").slice(0,120) || fallback);
+  // EAGLE names hold no blanks; a slash is allowed (rcl.lbr's R-EU_0207/10, pin SQW/OUT).
+  const token = (name,fallback) => (String(name || "").trim().replace(/[\s\u0000-\u001f\\]/g,"_").slice(0,120) || fallback);
+  // Parameters as EAGLE attributes (a device's technology, a part's own); NAME, VALUE, PART and GATE are EAGLE's placeholders.
+  const parameterRows = parameters => Object.entries(parameters || {}).filter(([key,value])=>key.trim() && !/^\s*(NAME|VALUE|PART|GATE)\s*$/i.test(key) &&
+    (typeof value === "string" || typeof value === "number")).map(([key,value])=>el("attribute",{name:token(key,"ATTRIBUTE"),value:String(value)}));
   // A name taken again gets a numbered suffix; pins use EAGLE's "@" (GND@2 shows and joins as GND).
   function names(separator = "_") {
     const used = new Set();
@@ -42,11 +46,12 @@ globalThis.WaffleEagleExport = (() => {
   const src = (doc,item) => ({file:doc.sourceName || doc.name || "Untitled",object:item?.id || doc.id});
   const say = (sink,doc,item,status,reason,kind = item?.kind || (doc.kind === "pcb" ? "PCB document" : "Schematic document")) =>
     sink.add(kind,status,src(doc,item),reason);
-  const tech = {"Silk":21,"Bottom silk":22,"Top mask":29,"Bottom mask":30,"Top paste":31,"Bottom paste":32,
-    "Mechanical":48,"Mechanical 13":51,"Mechanical 14":52,"Mechanical 15":39,"Mechanical 16":40,"Mechanical 17":35,"Mechanical 18":36,
-    "Keepout":41,"Edge.Cuts":20};
-  const swaps = {1:16,16:1,21:22,22:21,25:26,26:25,27:28,28:27,29:30,30:29,31:32,32:31,35:36,36:35,
-    39:40,40:39,41:42,42:41,51:52,52:51};
+  // The importer's layer table and lengths (import-eagle.js), read when the first file is written: each
+  // Waffle layer goes on the first of these EAGLE layers that reads back as it.
+  let shared;
+  const tables = () => shared ||= {names:WaffleEagleImport.layers.TECH,swaps:WaffleEagleImport.layers.SWAP,
+    tech:{...Object.fromEntries([21,22,29,30,31,32,48,51,52,39,40,35,36,41].map(number=>[WaffleEagleImport.layers.TECH[number],number])),"Edge.Cuts":20}};
+  const swapped = l => tables().swaps[l] || l, length = v => WaffleEagleImport.length(v);
   const palette = {1:"Top",16:"Bottom",17:"Pads",18:"Vias",19:"Unrouted",20:"Dimension",21:"tPlace",22:"bPlace",
     25:"tNames",26:"bNames",27:"tValues",28:"bValues",29:"tStop",30:"bStop",31:"tCream",32:"bCream",35:"tGlue",36:"bGlue",
     39:"tKeepout",40:"bKeepout",41:"tRestrict",42:"bRestrict",43:"vRestrict",44:"Drills",45:"Holes",46:"Milling",47:"Measures",
@@ -58,7 +63,7 @@ globalThis.WaffleEagleExport = (() => {
     const inner = /^Inner (\d+)$/.exec(layer || "");
     return inner && +inner[1] >= 1 && +inner[1] <= 14 ? +inner[1] + 1 : null;
   }
-  const layerNumber = layer => copper(layer) || tech[layer] || null;
+  const layerNumber = layer => copper(layer) || tables().tech[layer] || null;
   const wire = (a,b,width,layer,curve) => el("wire",{x1:n(a[0]),y1:n(-a[1]),x2:n(b[0]),y2:n(-b[1]),
     width:n(width),layer,curve:curve == null ? undefined : n(curve)});
   function wires(raw,width,layer,map = xy,closed = false) {
@@ -106,10 +111,44 @@ globalThis.WaffleEagleExport = (() => {
     const points = item.points;
     if (!points?.length) return [];
     if (item.fill) {
+      // An outline-free axis-aligned rectangle is EAGLE's solid rectangle: a polygon on copper is a pour.
+      // A keepout stays the polygon EAGLE draws on its restrict layers.
+      const box = !(item.width > 0) && !item.keepout && item.layer !== "Keepout" && rectangle(points.map(map));
+      if (box) return [el("rectangle",{...box,layer})];
       const p = polygon(points,{width:n(item.width ?? 0),layer},map);
       return p ? [p] : [];
     }
+    // A circular arc is one curved wire, as a track is; map may mirror it, which turns it the other way.
+    const arc = !item.closed && A.pathArc(item), sweep = arc && A.arcSweep(arc);
+    if (arc && Math.abs(sweep) < 359.999)
+      return [wire(map(points[0]),map(points.at(-1)),item.width ?? .1524,layer,mirrors(map) ? -sweep : sweep)];
+    const ring = circle(points.map(map),item.closed);
+    if (ring) return [el("circle",{...pt(ring.c),radius:n(ring.r),width:n(item.width ?? .1524),layer})];
     return wires(points,item.width ?? .1524,layer,map,item.closed);
+  }
+  // A closed path that the importer sampled from an EAGLE circle (within its 0.005 mm chord tolerance):
+  // its centre and radius, or null. A drawn polygon, even a regular one, has longer edges.
+  function circle(raw,closed) {
+    const p = raw.map(xy);
+    if (p.length > 2 && near(p[0],p.at(-1))) p.pop(); else if (!closed) return null;
+    if (p.length < 8) return null;
+    const c = [p.reduce((s,q)=>s+q[0],0)/p.length,p.reduce((s,q)=>s+q[1],0)/p.length], r = Math.hypot(p[0][0]-c[0],p[0][1]-c[1]);
+    const chord = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1])/2;
+    return r > 0 && p.every((q,i)=>Math.abs(Math.hypot(q[0]-c[0],q[1]-c[1])-r) < 1e-4 &&
+      r-Math.sqrt(Math.max(0,r*r-chord(q,p[(i+1)%p.length])**2)) < .006) ? {c,r} : null;
+  }
+  function mirrors(map) {
+    const o = map([0,0]), a = map([1,0]), b = map([0,1]);
+    return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]) < 0;
+  }
+  // An axis-aligned rectangle (four corners, the closing point optional) as EAGLE's x1 y1 x2 y2, or null.
+  function rectangle(raw) {
+    const p = raw.map(xy);
+    if (p.length === 5 && near(p[0],p[4])) p.pop();
+    if (p.length !== 4) return null;
+    const xs = new Set(p.map(q=>n(q[0]))), ys = new Set(p.map(q=>n(q[1])));
+    const square = p.every((q,i)=>(n(q[0]) === n(p[(i+1)%4][0])) !== (n(q[1]) === n(p[(i+1)%4][1])));
+    return square && xs.size === 2 && ys.size === 2 ? {x1:n(p[0][0]),y1:n(-p[0][1]),x2:n(p[2][0]),y2:n(-p[2][1])} : null;
   }
   function drawings(content, layers, grid, original) {
     const used = new Set(layers);
@@ -143,7 +182,7 @@ globalThis.WaffleEagleExport = (() => {
   }
   const padLayer = (pad,bottom) => {
     const l = copper(pad.layer) || (bottom ? 16 : 1);
-    return bottom ? swaps[l] || l : l;
+    return bottom ? swapped(l) : l;
   };
   // Keep-outs: tRestrict and bRestrict keep everything off one side (as the import reads them),
   // vRestrict keeps vias off the board. What the keep-out blocks is the model's (Waffle.keepoutBlocks).
@@ -210,8 +249,8 @@ globalThis.WaffleEagleExport = (() => {
       const restrict = restrictLayers(shape);
       const layer = layerNumber(shape.layer) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
       const flip = bottom, textAngleFactor = bottom ? 1 : -1;
-      const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swaps[l] || l : l,transform,textAngleFactor,flip,true)) :
-        shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swaps[layer] || layer : layer,transform,textAngleFactor,flip,true);
+      const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swapped(l) : l,transform,textAngleFactor,flip,true)) :
+        shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swapped(layer) : layer,transform,textAngleFactor,flip,true);
       children.push(...out);
       const reason = !out.length ? "The footprint graphic or its layer has no EAGLE counterpart." : restrict && !restrict.exact ? RESTRICT :
         out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
@@ -284,16 +323,18 @@ globalThis.WaffleEagleExport = (() => {
   }
   function fieldPositions(item,layers) {
     // A board part's own labels (boardLabels, hiddenBoardLabels): place, layer, size, stroke, anchor, angle and mirror.
-    const labels = [item.boardLabels,item.hiddenBoardLabels].flatMap(rows=>Array.isArray(rows) ? rows : []).filter(l=>Array.isArray(l?.at));
+    const rows = [item.boardLabels,item.hiddenBoardLabels].filter(Array.isArray), labels = rows.flat().filter(l=>Array.isArray(l?.at));
     return [["NAME","ref",item.refAt,item.showRef,layers[0]],["VALUE","value",item.valueAt,item.showValue,layers[1]]].flatMap(([name,field,where,show,layer])=>{
       const label = labels.find(l=>l.field === field);
       if (label) {
         const size = positive(label.size,1.27), angle = (item.angle || 0)+(label.angle || 0);
-        return [el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:layerNumber(label.layer) || layer,...textStyle(label,size),
+        // The field's own EAGLE layer (tNames, tValues…) when it reads back as the label's layer.
+        const own = tables().names[layer] === label.layer ? layer : layerNumber(label.layer) || layer;
+        return [el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:own,...textStyle(label,size),
           rot:textRotation(label,-angle,mirroredText(label)),display:show === false ? "off" : "value"})];
       }
-      // A part drawn by its own labels shows no field it has no label for: not the package's placeholder either.
-      if (labels.length) return [el("attribute",{name,...pt(A.world([0,0],item)),size:"1.27",layer,rot:rotation(0),display:"off"})];
+      // A part drawn by its own labels (even none) shows no field it has no label for: not the package's placeholder either.
+      if (rows.length) return [el("attribute",{name,...pt(A.world([0,0],item)),size:"1.27",layer,rot:rotation(0),display:"off"})];
       if (!where && show !== false) return [];
       const at = A.world(where || [0,0],item), bottom = item.layer === "Bottom";
       return [el("attribute",{name,...pt(at),size:1.27,layer,rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),display:show === false ? "off" : "value"})];
@@ -328,14 +369,13 @@ globalThis.WaffleEagleExport = (() => {
   // none and EAGLE's default gives the lands; no ring. A land no rule reproduces gets no ring and is reported.
   // EAGLE's defaults (as import-eagle.js reads them) are not verified against EAGLE itself.
   const RESTRING_DEFAULT = key => ({rv:"0.25",rlMin:key.startsWith("Via") ? "8mil" : "10mil",rlMax:"20mil"}), NO_RING = {rv:"0",rlMin:"0mm"};
-  const lengthMm = v => { const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|mil|in|mic)?\s*$/i.exec(String(v ?? "")); return m ? +m[1]*({mil:.0254,in:25.4,mic:.001}[(m[2] || "mm").toLowerCase()] || 1) : NaN; };
   function landRules(doc,defs,source) {
     const param = {};
     for (const row of list(get(get(source?.drawing,"board"),"designrules"),"param")) param[row.attrs.name] = row.attrs.value;
     const named = key => ["rv","rlMin","rlMax"].some(k=>param[k+key] != null);
     const sourceRule = key => Object.fromEntries(["rv","rlMin","rlMax"].map(k=>[k,param[k+key] ?? RESTRING_DEFAULT(key)[k]]));
-    const valid = r => Number.isFinite(parseFloat(r.rv)) && Number.isFinite(lengthMm(r.rlMin)) && Number.isFinite(lengthMm(r.rlMax));
-    const ring = (drill,r) => r === NO_RING ? 0 : Math.min(lengthMm(r.rlMax),Math.max(lengthMm(r.rlMin),drill*parseFloat(r.rv)));
+    const valid = r => Number.isFinite(parseFloat(r.rv)) && Number.isFinite(length(r.rlMin)) && Number.isFinite(length(r.rlMax));
+    const ring = (drill,r) => r === NO_RING ? 0 : Math.min(length(r.rlMax),Math.max(length(r.rlMin),drill*parseFloat(r.rv)));
     const pads = [], vias = [], size = (pad,row) => row ? Math.min(row.w ?? pad.w,row.h ?? pad.h) : Math.min(pad.w,pad.h);
     for (const item of doc.items) {
       if (item.kind === "via" && item.drill > 0) {
@@ -515,16 +555,30 @@ globalThis.WaffleEagleExport = (() => {
       return {...group,pads,name:reserve(pads.length ? group.label : group.numbers[0] || group.label,"Pin")};
     });
   }
+  // A pin's EAGLE length, rotation, function and visibility. EAGLE draws a pin of an EAGLE length
+  // itself, so `drawn` lists the art and name text that reading it back draws, to leave out of the
+  // symbol graphics. Any other length is written as a point, its drawn line kept as graphics.
+  const PIN_DIR = {left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]}, PIN_ROT = {down:"R90",right:"R180",up:"R270"};
+  const shapeKey = shape => JSON.stringify(Object.keys(shape).filter(k=>k !== "part" && k !== "id").sort().map(k=>[k,shape[k]]));
+  function pinStyle(pin) {
+    const read = WaffleEagleImport.pins, dir = PIN_DIR[pin.orientation] || PIN_DIR.left;
+    const length = Object.keys(read.LENGTH).find(k=>Math.abs(read.LENGTH[k] - (pin.length ?? 7.62)) < 1e-6);
+    const fn = Object.keys(read.FUNCTION).find(k=>!!read.FUNCTION[k].inverted === !!pin.inverted && !!read.FUNCTION[k].clock === !!pin.clock);
+    const len = length ? read.LENGTH[length] : 0, inner = [pin.x - dir[0] * len, pin.y - dir[1] * len].map(v=>Math.round(v * 1e4) / 1e4);
+    const drawn = length ? [...(len > 0 ? A.pinArt(pin,dir,len) : []),read.nameText(pin,inner)].filter(Boolean).map(shapeKey) : [];
+    return {length,drawn,attrs:{visible:pin.hideName ? (pin.hideNumber ? "off" : "pad") : pin.hideNumber ? "pin" : undefined,
+      length:length || "point",function:fn,rot:PIN_ROT[pin.orientation]}};
+  }
   function pinSymbols(groups,pkg,gate,doc,id,sink,passive) {
     const byNumber = new Map(), nodes = [], connects = [];
     for (const [index,{pin,label,members,numbers,pads,name}] of groups.entries()) {
-      const demoted = members.some(member=>passive?.has(member));
+      const demoted = members.some(member=>passive?.has(member)), style = pinStyle(pin);
       for (const number of numbers) if (!byNumber.has(number)) byNumber.set(number,name);
-      nodes.push(el("pin",{name,...pos(pin.x,pin.y),visible:"off",length:"point",direction:demoted ? "pas" : direction[pin.electrical] || "pas"}));
+      nodes.push(el("pin",{name,...pos(pin.x,pin.y),...style.attrs,direction:demoted ? "pas" : pin.noConnect ? "nc" : direction[pin.electrical] || "pas"}));
       if (pads.length) connects.push(el("connect",{gate,pin:name,pad:pads.join(" ")}));
-      const approx = demoted || !!pin.hidden || !pads.length && name !== label || !!pkg && !pads.length || pin.electrical === 6;
+      const approx = demoted || !!pin.hidden || !pads.length && name !== label || !!pkg && !pads.length || pin.electrical === 6 || !style.length;
       say(sink,doc,{id:id+"/"+gate+"/pin/"+(index+1)},approx ? "approximated" : "kept",
-        demoted ? POWER_PIN_REASON :
+        demoted ? POWER_PIN_REASON : !style.length ? "EAGLE pins are 0, 2.54, 5.08 or 7.62 mm long; this one is written as a point pin and its line as symbol graphics." :
         approx ? "The pin connection point is preserved. Some pin naming, display, or pad mapping cannot be carried into this device." : undefined,"Symbol pin");
     }
     return {nodes,byNumber,connects};
@@ -640,7 +694,12 @@ globalThis.WaffleEagleExport = (() => {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
         const {nodes,byNumber,connects:links} = pinSymbols(groups,pkg,gate,doc,def.id,sink,passive);
         connects.push(...links);
+        // Each pin is written where its drawn art was, so reading it back draws the symbol in the same order.
+        const byPins = new Map(groups.flatMap((group,at)=>group.members.flatMap(pin=>pinStyle(pin).drawn.map(key=>[key,at]))));
+        let placed = 0;
         const shapes = drawn.flatMap((shape,index)=>{
+          const at = byPins.get(shapeKey(shape));
+          if (at != null) return placed <= at ? nodes.slice(placed,placed = at + 1) : [];
           const output = art(shape.kind === "text" && /^\.designator$/i.test(shape.text) ? {...shape,text:">NAME"} :
             shape.kind === "text" && /^\.comment$/i.test(shape.text) ? {...shape,text:">VALUE"} : shape,94);
           const reason = !output.length ? "The symbol graphic has no EAGLE counterpart." :
@@ -650,7 +709,7 @@ globalThis.WaffleEagleExport = (() => {
         });
         if (!shapes.some(s=>s.name === "text" && s.children[0] === ">NAME")) shapes.push(text({x:0,y:-2.54,size:1.778,text:">NAME"},95));
         if (!shapes.some(s=>s.name === "text" && s.children[0] === ">VALUE")) shapes.push(text({x:0,y:2.54,size:1.778,text:">VALUE"},96));
-        symbols.push(el("symbol",{name:symbol},[...shapes,...nodes]));
+        symbols.push(el("symbol",{name:symbol},[...shapes,...nodes.slice(placed)]));
         const gateSwap = swapLevelFor(gateSwapRaw[unitIdx]);
         gates.push(el("gate",{name:gate,symbol,x:0,y:0,addlevel:unit === 1 ? "next" : "request",...(gateSwap ? {swaplevel:gateSwap} : {})}));
         pinMaps.set(unit,byNumber);
@@ -665,7 +724,7 @@ globalThis.WaffleEagleExport = (() => {
         power = byNumber;
       }
       const device = el("device",{name:"",package:pkg?.name},[...(pkg && connects.length ? [container("connects",connects)] : []),
-        container("technologies",[el("technology",{name:""})])]);
+        container("technologies",[el("technology",{name:""},parameterRows(def.parameters))])]);
       sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[
         container("gates",gates),container("devices",[device])]));
       const record = {name,pinMaps,power};
@@ -759,7 +818,7 @@ globalThis.WaffleEagleExport = (() => {
         part = {name:reservePart(match?.name || item.ref,def.prefix || "U"),units:new Set()};
         group.push(part);
         byPart.set(groupKey,group);
-        parts.push(el("part",{name:part.name,library:libraryName,deviceset:chosen.name,device:"",value}));
+        parts.push(el("part",{name:part.name,library:libraryName,deviceset:chosen.name,device:"",value},parameterRows(item.parameters)));
       }
       part.units.add(unit);
       const gate = "G$"+unit, attributes = fieldPositions(item,[95,96]);
@@ -969,7 +1028,7 @@ globalThis.WaffleEagleExport = (() => {
       const file = source.path || source.name;
       try {
         if (!source.sha256 || WaffleSourceFile.sha256(source.bytes) !== source.sha256) throw Error("The retained bytes differ from the import digest.");
-        const tree = WaffleEagleImport.parseXML(new TextDecoder("utf-8",{fatal:true}).decode(source.bytes),{see(row,offset){row.sourceOffset=offset;}});
+        const tree = WaffleEagleImport.parseXML(WaffleEagleImport.decodeXML(source.bytes),{see(row,offset){row.sourceOffset=offset;}});
         const drawing = body(tree,"eagle","drawing");
         if (!drawing) throw Error("The retained file is not an EAGLE XML drawing.");
         for (const id of source.documents) {

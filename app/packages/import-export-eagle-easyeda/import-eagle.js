@@ -69,6 +69,24 @@ globalThis.WaffleEagleImport = (() => {
     if (el.attrs.cap === "flat") reasons.push(REASON.cap);
     return reasons.join(" ") || undefined;
   }
+  // The bytes of an XML file as text, in the encoding its declaration names (EAGLE writes UTF-8). A UTF-8
+  // byte order mark wins over the declaration. The encodings read are this list's (labels to their WHATWG
+  // names, as TextDecoder reports them); any other, or one the runtime's decoder does not decode as named,
+  // is refused rather than read as the wrong characters.
+  const XML_ENCODINGS = {"utf-8": "utf-8", utf8: "utf-8", "us-ascii": "windows-1252", ascii: "windows-1252", "iso-8859-1": "windows-1252",
+    latin1: "windows-1252", "windows-1252": "windows-1252", cp1252: "windows-1252", "utf-16": "utf-16le", "utf-16le": "utf-16le", "utf-16be": "utf-16be",
+    "iso-8859-2": "iso-8859-2", "iso-8859-15": "iso-8859-15", "windows-1250": "windows-1250", "windows-1251": "windows-1251"};
+  function decodeXML(bytes) {
+    if (typeof bytes === "string") return bytes.replace(/^\uFEFF/, "");
+    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    const head = Array.from(bytes.subarray(0, 256), b => String.fromCharCode(b)).join("");
+    const declared = !bom && /^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]{1,40})["']/.exec(head)?.[1];
+    const name = declared ? XML_ENCODINGS[declared.toLowerCase()] : "utf-8";
+    let decoder;
+    try { decoder = name && new TextDecoder(name); } catch { decoder = null; /* silent: probe (the runtime does not decode it) */ }
+    if (!decoder || decoder.encoding !== name) throw Error("The XML declaration names an encoding that cannot be read: " + declared + ".");
+    return decoder.decode(bytes).replace(/^\uFEFF/, "");
+  }
   function parseXML(text, evidence) {
     const root = {name: "#root", attrs: Object.create(null), children: [], text: ""}, stack = [root], n = text.length;
     let count = 0;
@@ -319,6 +337,12 @@ globalThis.WaffleEagleImport = (() => {
   }
   // Pin function: dot is an inversion bubble, clk a clock wedge (drawn by Waffle.pinArt).
   const PIN_FUNCTION = {dot: {inverted: true}, clk: {clock: true}, dotclk: {inverted: true, clock: true}};
+  // The name Eagle prints beside a horizontal pin whose name shows, drawn as symbol text at the body end
+  // `inner` of the pin. The exporter matches it to leave it to EAGLE.
+  function pinNameText(pin, inner) {
+    const dx = Math.sign(r4(inner[0] - pin.x)), size = 1.778 * .8, w = String(pin.name).length * size * .6;
+    return !pin.hideName && pin.name && dx ? {kind: "text", x: r4(dx > 0 ? inner[0] + .6 : inner[0] - .6 - w), y: r4(inner[1] + size * .35), text: pin.name, size, style: "body"} : null;
+  }
   function symbolGeometry(sym, mirror, pinNumber, notes, morePads = () => [], evidence, always = false) {
     const mx = mirror ? -1 : 1, map = p => [r4(mx * p[0]), r4(-p[1])], shapes = [], pins = [], fields = {};
     for (const e of sym.children) {
@@ -348,11 +372,8 @@ globalThis.WaffleEagleImport = (() => {
         // A pin that connects several pads (connect pad="10 33") gets a stacked pin per extra pad.
         for (const pad of morePads(a.name)) pins.push({...pins.at(-1), number: pad});
         if (len > 0) shapes.push(...A.pinArt(pins[pinStart], dir, len));
-        const dx = Math.sign(r4(inner[0] - hot[0]));
-        if ((vis === "both" || vis === "pin") && name && dx) {
-          const size = 1.778 * .8, w = name.length * size * .6;
-          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + .6 : inner[0] - .6 - w), y: r4(inner[1] + size * .35), text: name, size, style: "body"});
-        }
+        const label = pinNameText(pins[pinStart], inner);
+        if (label) shapes.push(label);
       } else if (e.name === "frame") {
         const x1 = num(a.x1), y1 = num(a.y1), x2 = num(a.x2), y2 = num(a.y2);
         shapes.push({kind: "path", style: "body", points: [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(map), closed: true, fill: false, width: .254});
@@ -388,7 +409,7 @@ globalThis.WaffleEagleImport = (() => {
     // (GND@1 and GND@2 both join GND), shown or not; a pin wired to a net keeps that net. As the KiCad
     // importer does for hidden power inputs, a zero-length named wire on the pin makes the join explicit.
     // gate names the gate whose pins symPins are; frame is the placed item they are drawn on.
-    const implicit = [], placedGates = new Map();
+    const implicit = [], placedGates = new Map(), powerPins = new Set(), sheetContacts = new Map(), wireSource = new Map();
     const powerJoins = (doc, inst, gate, symPins, frame) => {
       for (const pin of symPins) if (pin.attrs.direction === "pwr" && !pinNet.has(inst.attrs.part + "\u001f" + gate + "\u001f" + pin.attrs.name))
         implicit.push({doc, inst, pin: pin.attrs.name, at: A.world([num(pin.attrs.x), -num(pin.attrs.y)], frame).map(r4), net: pinLabel(pin.attrs.name)});
@@ -397,7 +418,8 @@ globalThis.WaffleEagleImport = (() => {
       const doc = A.sheet("schematic", sheets.length > 1 ? base + " " + (index + 1) : base);
       doc.sourceName = name; doc.grid = 2.54;
       evidence?.use(sheet, doc);
-      const pinAt = new Map(), supplied = new Set();
+      const pinAt = new Map(), supplied = new Set(), contacts = [];
+      sheetContacts.set(doc, contacts);
       for (const inst of kids(kid(sheet, "instances"), "instance")) F().guard(notes, () => {
         const a = inst.attrs, sourcePart = parts.get(a.part), part = sourcePart?.attrs;
         if (!part) { evidence?.drop(inst, "The instance refers to a missing part."); notes.add("Instances of unknown parts omitted"); return; }
@@ -417,6 +439,7 @@ globalThis.WaffleEagleImport = (() => {
           // The power gate sits on another gate of its part: its pins are that gate's shared pins.
           const at = {x: r4(x), y: r4(y), angle, ...(rot.mirror ? {mirror: true} : {})};
           for (const pin of symPins) pinAt.set(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name, A.world([num(pin.attrs.x), -num(pin.attrs.y)], at).map(r4));
+          for (const pin of symPins) if (pin.attrs.direction === "pwr") powerPins.add(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name);
           powerJoins(doc, inst, a.gate, symPins, at);
           evidence?.use(inst, null, "The power gate is placed on another gate of its part, so its pins import as pins every gate shares.");
           return;
@@ -485,6 +508,7 @@ globalThis.WaffleEagleImport = (() => {
         if (Object.keys(partParameters).length) item.parameters = partParameters;
         if (rot.mirror) item.mirror = true;
         for (const pin of symPins) pinAt.set(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name, A.world([num(pin.attrs.x), -num(pin.attrs.y)], item).map(r4));
+        for (const pin of symPins) if (pin.attrs.direction === "pwr") powerPins.add(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name);
         powerJoins(doc, inst, a.gate, symPins, item);
         // Shared pins are on every gate, so each gate joins them, as the KiCad importer does on every unit.
         const sharedSym = sharedGate && library.symbols.get(allGates.find(g => g.attrs.name === sharedGate)?.attrs.symbol);
@@ -498,6 +522,10 @@ globalThis.WaffleEagleImport = (() => {
           if (at.attrs.name === "NAME") { item.refAt = local; if (at.attrs.display === "off") item.showRef = false; }
           if (at.attrs.name === "VALUE") { item.valueAt = local; if (at.attrs.display === "off") item.showValue = false; }
         }
+        // EAGLE shows a part's name and value only through its symbol's >NAME and >VALUE texts or its
+        // smashed attributes: a gate with neither shows none (a drawing frame has no name).
+        if (!item.refAt) item.showRef = false;
+        if (!item.valueAt) item.showValue = false;
         doc.items.push(item);
         if (evidence) {
           evidence.produced(inst, doc, doc.items.length - 1);
@@ -507,6 +535,9 @@ globalThis.WaffleEagleImport = (() => {
           for (const at of kids(inst, "attribute")) if (at.attrs.name === "NAME" || at.attrs.name === "VALUE") evidence.use(at, item, styled(at.attrs) ? REASON_SCH.field : undefined);
         }
       });
+      // The net each pin is on in the file: the one whose segment names it, the one a power pin on no
+      // segment joins, or none (a name no net has).
+      for (const [k, at] of pinAt) contacts.push({at, net: pinNet.get(k) ?? (powerPins.has(k) ? pinLabel(k.split("\u001f")[2]) : "\u0000" + k), pin: true});
       for (const net of kids(kid(sheet, "nets"), "net")) {
         const netName = net.attrs.name || "";
         for (const seg of kids(net, "segment")) {
@@ -521,6 +552,7 @@ globalThis.WaffleEagleImport = (() => {
             doc.items.push({id: A.id(), kind: "wire", points, ...(netName ? {net: netName} : {}), ...num(w.attrs.width) > 0 && {width: num(w.attrs.width)}});
             evidence?.use(w, doc.items.at(-1), graphicApprox(w));
             evidence?.produced(w, doc, doc.items.length - 1);
+            wireSource.set(doc.items.at(-1), w);
           });
           // Pins that touch pins (no wire) still name their net: a zero-length named wire on the
           // first pin makes the name explicit, as Eagle's netlist and the board's signal have it.
@@ -530,6 +562,7 @@ globalThis.WaffleEagleImport = (() => {
           }
           for (const j of kids(seg, "junction")) {
             doc.items.push({id: A.id(), kind: "junction", x: r4(num(j.attrs.x)), y: r4(-num(j.attrs.y))});
+            contacts.push({at: [doc.items.at(-1).x, doc.items.at(-1).y], net: netName});
             evidence?.use(j, doc.items.at(-1));
             evidence?.produced(j, doc, doc.items.length - 1);
           }
@@ -576,6 +609,7 @@ globalThis.WaffleEagleImport = (() => {
       doc.notes = notes.list();
       documents.push(doc);
     });
+    for (const doc of documents) keepApart(doc, sheetContacts.get(doc), wireSource, evidence, notes);
     // The join takes the spelling of a net or supply that already has the name (Eagle ignores
     // case), so it is the same net on every sheet.
     const spelled = new Map();
@@ -628,6 +662,95 @@ globalThis.WaffleEagleImport = (() => {
     const list = notes.list();
     for (const d of documents) d.notes = list.slice();
     return {documents, library: defs.list, notes: list};
+  }
+  // Eagle connects by net segment: a pin is on the net whose segment names it, and a wire joins only its own
+  // segment. Waffle joins whatever lies on a wire. So where another net's pin, wire end, junction or tag lies
+  // on a wire, the wire is cut open around it, and where two nets' wires overlap, the later wire loses the
+  // overlap. Both pieces keep the net's name, which joins them as it joins any two wires of one name; a pin of
+  // the net left off its wire gets a zero-length named wire. Nets compare without case, as Eagle's do.
+  const APART = .254, TOUCH = 1e-4;
+  function keepApart(doc, contacts, sources, evidence, notes) {
+    const same = (a, b) => String(a).toUpperCase() === String(b).toUpperCase();
+    const isWire = i => i.kind === "wire" && i.net && i.points.length > 1;
+    const own = new Set(); // pins of their own net on a wire that is cut
+    let cut = false;
+    for (let pass = 0; pass < 8; pass++) {
+      const wires = doc.items.filter(isWire), grid = new Map(), cell = v => Math.floor(v / 2.54);
+      const nodes = [...contacts, ...doc.items.flatMap(i => i.kind === "power" || i.kind === "netlabel" ? [{at: [i.x, i.y], net: i.text}] : []),
+        ...wires.flatMap(w => w.points.map((at, k) => ({at, net: w.net, wire: w, k})))];
+      for (const n of nodes) { const k = cell(n.at[0]) + "," + cell(n.at[1]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(n); }
+      let changed = false;
+      const near = (a, b) => {
+        const out = [];
+        for (let x = cell(Math.min(a[0], b[0]) - TOUCH); x <= cell(Math.max(a[0], b[0]) + TOUCH); x++)
+          for (let y = cell(Math.min(a[1], b[1]) - TOUCH); y <= cell(Math.max(a[1], b[1]) + TOUCH); y++) out.push(...grid.get(x + "," + y) || []);
+        return out;
+      };
+      // Spans of each wire's length to remove, and what touched it there.
+      const order = new Map(doc.items.map((i, k) => [i, k])), spans = new Map(), lengthAt = (w, k) => {
+        let l = 0;
+        for (let j = 1; j <= k; j++) l += Math.hypot(w.points[j][0] - w.points[j - 1][0], w.points[j][1] - w.points[j - 1][1]);
+        return l;
+      };
+      const remove = (w, from, to, other) => {
+        if (!spans.has(w)) spans.set(w, {cuts: [], others: new Set()});
+        spans.get(w).cuts.push([from - APART, to + APART]);
+        spans.get(w).others.add(String(other).startsWith("\u0000") ? "a pin on no net" : "net " + other);
+      };
+      for (const w of wires) {
+        let at = 0;
+        for (let k = 1; k < w.points.length; k++) {
+          const a = w.points[k - 1], b = w.points[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const t = p => at + (L ? ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L : 0);
+          for (const n of near(a, b)) {
+            if (n.wire === w || same(n.net, w.net) || A.nearSegment(n.at, a, b) >= TOUCH) continue;
+            // A run of another net's wire along this one: the later of the two wires gives it up.
+            const run = n.wire ? [n.k - 1, n.k + 1].filter(j => n.wire.points[j] && A.nearSegment(n.wire.points[j], a, b) < TOUCH && !A.same(n.wire.points[j], n.at)) : [];
+            if (!run.length) remove(w, t(n.at), t(n.at), n.net);
+            else for (const j of run) {
+              if (order.get(n.wire) < order.get(w)) remove(w, Math.min(t(n.at), t(n.wire.points[j])), Math.max(t(n.at), t(n.wire.points[j])), n.net);
+              else remove(n.wire, lengthAt(n.wire, Math.min(n.k, j)), lengthAt(n.wire, Math.max(n.k, j)), w.net);
+            }
+          }
+          at += L;
+        }
+      }
+      for (const [w, {cuts, others}] of spans) {
+        for (let k = 1; k < w.points.length; k++) for (const n of near(w.points[k - 1], w.points[k]))
+          if (n.pin && same(n.net, w.net) && A.nearSegment(n.at, w.points[k - 1], w.points[k]) < TOUCH) own.add(n);
+        const pieces = cutOpen(w.points, cuts), src = sources.get(w);
+        const reason = "Cut open where " + [...others].join(", ") + " touches it: Eagle keeps them apart, and Waffle joins what touches a wire.";
+        changed = cut = true;
+        evidence?.use(src, w, reason);
+        delete w.arc;
+        if (!pieces.length) { doc.items.splice(doc.items.indexOf(w), 1); continue; }
+        w.points = pieces[0];
+        for (const points of pieces.slice(1)) {
+          doc.items.push({id: A.id(), kind: "wire", points, net: w.net, ...(w.width ? {width: w.width} : {})});
+          if (src) { evidence?.produced(src, doc, doc.items.length - 1); evidence?.use(src, doc.items.at(-1), reason); }
+        }
+      }
+      if (!changed) break;
+    }
+    if (!cut) return;
+    notes.add("Wires that another net touched without an Eagle connection were cut open there, so the nets stay apart as in Eagle");
+    for (const c of own) if (!doc.items.some(w => isWire(w) && same(w.net, c.net) && onWire(c.at, w.points)))
+      doc.items.push({id: A.id(), kind: "wire", points: [c.at, c.at.slice()], net: c.net});
+  }
+  const onWire = (p, points) => points.some((q, k) => k > 0 && A.nearSegment(p, points[k - 1], q) < TOUCH);
+  // The pieces of a polyline left when the given spans of its length are removed (pieces shorter than 1 µm drop).
+  function cutOpen(points, spans) {
+    const lengths = [0];
+    for (let k = 1; k < points.length; k++) lengths.push(lengths[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
+    const total = lengths.at(-1), merged = [];
+    for (const [a, b] of spans.map(([a, b]) => [Math.max(0, a), Math.min(total, b)]).sort((x, y) => x[0] - y[0]))
+      if (merged.length && a <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], b); else merged.push([a, b]);
+    const pointAt = s => { const k = Math.max(1, lengths.findIndex(l => l >= s)), a = points[k - 1], b = points[k], f = (s - lengths[k - 1]) / ((lengths[k] - lengths[k - 1]) || 1);
+      return [r4(a[0] + f * (b[0] - a[0])), r4(a[1] + f * (b[1] - a[1]))]; };
+    const keep = [], from = [0, ...merged.map(m => m[1])], to = [...merged.map(m => m[0]), total];
+    for (let k = 0; k < from.length; k++) if (to[k] - from[k] > 1e-3)
+      keep.push([pointAt(from[k]), ...points.filter((_, j) => lengths[j] > from[k] && lengths[j] < to[k]), pointAt(to[k])]);
+    return keep;
   }
   function project(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l));
@@ -829,7 +952,9 @@ globalThis.WaffleEagleImport = (() => {
         const hidden = item[field === "ref" ? "showRef" : "showValue"] === false;
         (hidden ? item.hiddenBoardLabels ||= [] : item.boardLabels ||= []).push(row);
       }
-      if (item.hiddenBoardLabels && !item.boardLabels) item.boardLabels = [];
+      // EAGLE draws an element's name and value only where its package texts or smashed attributes put
+      // them: an element with neither shows no label, not a default one.
+      item.boardLabels ||= [];
       const def = defs.add({id: A.id(), name: a.package, category: "Eagle footprints", prefix: (ref.match(/^[A-Za-z]+/) || ["U"])[0], value: String(a.package || "Package"),
         footprint: {name: a.package, pads, shapes}, sourceName: name}, JSON.stringify([a.package, pads, shapes]));
       if (ties.length && !def.footprint.netTie) { def.footprint.netTie = true; def.footprint.netTieGroups = ties.map(g => g.slice()); notes.add("Normally closed solder jumpers import as net ties"); }
@@ -1076,17 +1201,16 @@ globalThis.WaffleEagleImport = (() => {
     return {documents: [], library: defs.list, ...(families.length ? {componentFamilies: families} : {}), notes: notes.list()};
   }
   function readLibrary(name, bytes, options = {}) {
-    const io = options.utf8 ? options : {utf8: b => typeof b === "string" ? b : new TextDecoder("utf-8").decode(b), ...options};
-    const evidence = io.fidelity && sourceEvidence(name, io.fidelity);
-    const text = io.utf8(bytes), root = parseXML(text, evidence), eagle = kid(root, "eagle");
+    const evidence = options.fidelity && sourceEvidence(name, options.fidelity);
+    const root = parseXML(decodeXML(bytes), evidence), eagle = kid(root, "eagle");
     if (!eagle) throw Error("This is not an Eagle XML file.");
-    const result = readLibraryRoot(name, bytes, root, io, evidence);
+    const result = readLibraryRoot(name, bytes, root, options, evidence);
     evidence?.finish();
     return result;
   }
   function read(name, bytes, io) {
     const evidence = io.fidelity && sourceEvidence(name, io.fidelity);
-    const text = io.utf8(bytes), root = parseXML(text, evidence), eagle = kid(root, "eagle");
+    const root = parseXML(decodeXML(bytes), evidence), eagle = kid(root, "eagle");
     if (!eagle) throw Error("This is not an Eagle XML file.");
     const drawing = kid(eagle, "drawing");
     if (kid(drawing, "board") || kid(drawing, "schematic") || kid(drawing, "library")) {
@@ -1099,5 +1223,5 @@ globalThis.WaffleEagleImport = (() => {
     }
     throw Error("This Eagle file contains neither a schematic, a board nor a library.");
   }
-  return {read, readLibrary, parseXML};
+  return {read, readLibrary, parseXML, decodeXML, length, layers: {TECH, SWAP}, pins: {LENGTH: PIN_LENGTH, FUNCTION: PIN_FUNCTION, nameText: pinNameText}};
 })();
