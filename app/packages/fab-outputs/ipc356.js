@@ -52,9 +52,15 @@ globalThis.WaffleIPC356 = (() => {
     return inst != null ? "B" + inst + "_" + s : s;
   };
 
+  // IPC-D-356A is printable ASCII: a name that loses characters to "?" says so.
+  const noteAscii = (value, label, written, truncated) => {
+    if (/[^\x20-\x7e]/.test(String(value ?? ""))) truncated.add(label + " \"" + value + "\" is not printable ASCII and was written as \"" + written + "\".");
+  };
+
   function sanitizeIdent(value, maxLen, label, truncated) {
     const clean = ascii(value).trim();
     if (!clean) return "";
+    noteAscii(value, label, clean, truncated);
     if (clean.length > maxLen) {
       truncated.add(label + " \"" + clean + "\" truncated to " + maxLen + " characters.");
       return clean.slice(0, maxLen);
@@ -660,6 +666,7 @@ globalThis.WaffleIPC356 = (() => {
 
       const maxFull = 80 - (3 + token.length + 1); // 67 chars for NNAME0001..NNAME9999
       const rawAscii = ascii(net);
+      noteAscii(net, "Net name", rawAscii, truncated);
       let candidate = rawAscii.length > maxFull ? rawAscii.slice(0, maxFull) : rawAscii;
       let disambiguated = false;
       if (usedAliasValues.has(candidate)) {

@@ -997,20 +997,42 @@ globalThis.WaffleFabOutputs = (() => {
   // around a gap (a hole that touches its outline). A contour that is already simple returns null,
   // so valid output is unchanged.
   function simpleLoops(q) {
-    const n = q.length, key = p => p[0] + "," + p[1], same = (a, b) => a[0] === b[0] && a[1] === b[1];
+    const n = q.length, same = (a, b) => a[0] === b[0] && a[1] === b[1];
     if (n < 3) return null;
     const orient = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
     const within = (s, p) => !same(p, s[0]) && !same(p, s[1]) && Math.min(s[0][0], s[1][0]) <= p[0] && p[0] <= Math.max(s[0][0], s[1][0]) &&
       Math.min(s[0][1], s[1][1]) <= p[1] && p[1] <= Math.max(s[0][1], s[1][1]);
     const segs = q.map((a, i) => [a, q[(i + 1) % n]]), extra = segs.map(() => []);
-    const order = segs.map((_, i) => i).sort((i, j) => Math.min(segs[i][0][0], segs[i][1][0]) - Math.min(segs[j][0][0], segs[j][1][0]));
+    const LO = [new Float64Array(n), new Float64Array(n)], HI = [new Float64Array(n), new Float64Array(n)];
+    for (let k = 0; k < n; k++) {
+      const [a, b] = segs[k];
+      LO[0][k] = Math.min(a[0], b[0]); HI[0][k] = Math.max(a[0], b[0]); LO[1][k] = Math.min(a[1], b[1]); HI[1][k] = Math.max(a[1], b[1]);
+    }
+    // Sweep along the axis that tests fewer pairs: long edges along one axis, as in a wide pour, make
+    // a sweep along it test nearly every pair. A sweep tests, for each edge, the later edges that
+    // start within it, counted here by binary search.
+    const sweep = ax => {
+      const lo = LO[ax], hi = HI[ax], order = segs.map((_, i) => i).sort((i, j) => lo[i] - lo[j]), start = order.map(k => lo[k]);
+      let pairs = 0;
+      for (let u = 0; u < n; u++) {
+        let l = u + 1, r = n;
+        while (l < r) { const m = (l + r) >> 1; if (start[m] <= hi[order[u]]) l = m + 1; else r = m; }
+        pairs += l - u - 1;
+      }
+      return {ax, order, pairs};
+    };
+    const sx = sweep(0), sy = sweep(1), {ax, order} = sy.pairs < sx.pairs ? sy : sx;
+    const lo = LO[ax], hi = HI[ax], blo = LO[1 - ax], bhi = HI[1 - ax], xlo = LO[0];
+    // Each pair takes the roles an x-ordered sweep gives it, so a crossing rounds alike on either axis.
+    const first = (a, b) => xlo[a] < xlo[b] || xlo[a] === xlo[b] && a < b;
     let moved = false;
     for (let u = 0; u < n; u++) {
-      const i = order[u], si = segs[i], [p1, p2] = si, xmax = Math.max(p1[0], p2[0]), ymin = Math.min(p1[1], p2[1]), ymax = Math.max(p1[1], p2[1]);
+      const a = order[u], amax = hi[a], bmin = blo[a], bmax = bhi[a];
       for (let v = u + 1; v < n; v++) {
-        const j = order[v], sj = segs[j], [p3, p4] = sj;
-        if (Math.min(p3[0], p4[0]) > xmax) break;
-        if (Math.max(p3[1], p4[1]) < ymin || Math.min(p3[1], p4[1]) > ymax) continue;
+        const b = order[v];
+        if (lo[b] > amax) break;
+        if (bhi[b] < bmin || blo[b] > bmax) continue;
+        const i = first(a, b) ? a : b, j = i === a ? b : a, si = segs[i], sj = segs[j], p1 = si[0], p2 = si[1], p3 = sj[0], p4 = sj[1];
         const d1 = orient(p3, p4, p1), d2 = orient(p3, p4, p2), d3 = orient(p1, p2, p3), d4 = orient(p1, p2, p4);
         if (d1 * d2 < 0 && d3 * d4 < 0) {
           const rx = p2[0] - p1[0], ry = p2[1] - p1[1], sx = p4[0] - p3[0], sy = p4[1] - p3[1];
@@ -1018,6 +1040,7 @@ globalThis.WaffleFabOutputs = (() => {
           extra[i].push(x); extra[j].push(x); moved = true;
           continue;
         }
+        if (d1 && d2 && d3 && d4) continue;
         for (const [p, s, k, d] of [[p1, sj, j, d1], [p2, sj, j, d2], [p3, si, i, d3], [p4, si, i, d4]])
           if (d === 0 && within(s, p)) { extra[k].push(p); moved = true; }
       }
@@ -1031,23 +1054,28 @@ globalThis.WaffleFabOutputs = (() => {
         for (const p of extra[i].sort((x, y) => d(x) - d(y))) if (!same(p, a) && !same(p, b) && !same(p, ring.at(-1))) ring.push(p);
       });
     }
-    // Split at each vertex visited twice that does not end a cut-in (a -> b and b -> a).
+    // Split at each vertex visited twice that does not end a cut-in (a -> b and b -> a). Loops are
+    // positions in `ring`; each distinct vertex has a number, and an edge is the number pair as one.
+    const ids = new Map();
+    let V = 0;
+    const vid = ring.map(([x, y]) => { let col = ids.get(x); if (!col) ids.set(x, col = new Map()); let v = col.get(y); if (v == null) col.set(y, v = V++); return v; });
     const cutEnds = loop => {
-      const edges = new Set(loop.map((a, i) => key(a) + ">" + key(loop[(i + 1) % loop.length]))), ends = new Set();
-      loop.forEach((a, i) => { const b = loop[(i + 1) % loop.length]; if (edges.has(key(b) + ">" + key(a))) { ends.add(key(a)); ends.add(key(b)); } });
+      const m = loop.length, edges = new Set(), ends = new Set();
+      for (let i = 0; i < m; i++) edges.add(vid[loop[i]] * V + vid[loop[(i + 1) % m]]);
+      for (let i = 0; i < m; i++) { const a = vid[loop[i]], b = vid[loop[(i + 1) % m]]; if (edges.has(b * V + a)) { ends.add(a); ends.add(b); } }
       return ends;
     };
     const area = loop => { let s = 0; for (let i = 0, m = loop.length; i < m; i++) { const a = loop[i], b = loop[(i + 1) % m]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
-    const loops = [], stack = [ring];
+    const loops = [], stack = [ring.map((_, k) => k)];
     while (stack.length) {
       const loop = stack.pop(), ends = cutEnds(loop), seen = new Map();
       let cut = null;
       for (let i = 0; i < loop.length && !cut; i++) {
-        const k = key(loop[i]);
+        const k = vid[loop[i]];
         if (seen.has(k) && !ends.has(k)) cut = [seen.get(k), i];
         else seen.set(k, i);
       }
-      if (!cut) { if (loop.length >= 3 && area(loop)) loops.push(loop); continue; }
+      if (!cut) { const points = loop.map(k => ring[k]); if (points.length >= 3 && area(points)) loops.push(points); continue; }
       stack.push(loop.slice(cut[0], cut[1]), [...loop.slice(cut[1]), ...loop.slice(0, cut[0])]);
     }
     if (!moved && loops.length === 1 && loops[0].length === ring.length) return null;
@@ -1211,12 +1239,12 @@ globalThis.WaffleFabOutputs = (() => {
       if (!arcFits(out(A.arcPoint(g, g.start)), out(A.arcPoint(g, g.end)), out(g.c), sweep)) {
         const C = WaffleGeometryCurves;
         // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
-        stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
+        return stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
           {minSegments: 2, minStep: 6, maxStep: 6, legacyDegrees: true}), width, fn);
-        return;
       }
       select(aperture("C," + val(width), fn));
       drawArc(g);
+      return "draw";
     }
     // One stroked arc with exact G02/G03 opcodes (split where its plotted ends coincide).
     const drawArc = g => drawContour([{...g, kind: "arc"}]);
@@ -1244,13 +1272,15 @@ globalThis.WaffleFabOutputs = (() => {
       for (const c of contours) drawContour(c);
       return contours.length;
     }
+    // What was written: "flash" when the points plot to one grid point (D03), "draw", or null.
     function stroke(points, width, fn) {
       const q = points.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
-      if (!q.length) return;
+      if (!q.length) return null;
       select(aperture("C," + val(width), fn));
-      if (q.length === 1) { lines.push(xy(q[0]) + "D03*"); return; }
+      if (q.length === 1) { lines.push(xy(q[0]) + "D03*"); return "flash"; }
       lines.push(xy(q[0]) + "D02*");
       for (let i = 1; i < q.length; i++) lines.push(xy(q[i]) + "D01*");
+      return "draw";
     }
     // Own value on the pad or via, then the design rules (unless the dialog
     // overrides them), then the dialog value.
@@ -1345,9 +1375,9 @@ globalThis.WaffleFabOutputs = (() => {
           inkRegion(ring(f.points), f.holes.map(ring), clear ? "C" : "D");
         } else if (f.t === "region") { regionAttr(f.fn); inkRegion(f.points.map(out), [], clear ? "C" : "D"); }
         else if (f.t === "stroke") {
-          if (f.arc) arcStroke(f.arc, f.points, f.width, f.fn);
-          else stroke(f.points, f.width, f.fn);
-          draws++;
+          // A stroke that plots to one point is a flash on the film, and counted as one.
+          if ((f.arc ? arcStroke(f.arc, f.points, f.width, f.fn) : stroke(f.points, f.width, f.fn)) === "flash") flashes++;
+          else draws++;
         }
         else if (f.t === "circle") {
           const s = out([f.c[0] + f.r, f.c[1]]), c = out(f.c);
