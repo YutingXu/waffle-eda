@@ -92,6 +92,7 @@ globalThis.WaffleLayoutTransplant = (() => {
   function stripSourceIds(item) {
     delete item.sourceRecord;
     delete item.altiumSourceId;
+    delete item.altiumSourcePath;
     delete item.kicadSourceId;
     delete item.kicadPath;
     delete item.kicadPaths;
