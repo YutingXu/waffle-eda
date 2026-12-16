@@ -287,7 +287,7 @@ PY
     if [[ $pass == cold ]]; then
       # The action list comes from the warm pass when it ran, else from a quick listing run.
       if [[ ! -s $tmp/dom-$kind-warm.html ]]; then
-        if ! dump_chrome "$kind cold action listing" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-list \
+        if ! dump_chrome "$kind cold action listing" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-list \
           --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
           fail=1; continue
         fi
@@ -328,12 +328,12 @@ PY
           fail=1; continue
         fi
       fi
-      if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
+      if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
         --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-1200000} --dump-dom "file://$tmp/cold.html"; then
         fail=1; continue
       fi
     else
-      if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
+      if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
         --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
         fail=1; continue
       fi

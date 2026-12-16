@@ -23,7 +23,7 @@ h = h.replace("<head>", '<head><base href="file://%s/"><script>window.__errs=[];
 h = h.replace("</body>", '<script src="file://%s/tests/pcb/dense-board.js"></script><script src="file://%s/tests/canvas/perf-gpu.js"></script></body>' % (root, root))
 open(tmp + "/gpu.html", "w").write(h)
 s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
-proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--allow-file-access-from-files", "--enable-precise-memory-info", "--js-flags=--expose-gc",
+proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files", "--enable-precise-memory-info", "--js-flags=--expose-gc",
     "--user-data-dir=" + tmp + "/prof", "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=" + dpr,
     "file://" + tmp + "/gpu.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:

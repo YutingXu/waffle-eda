@@ -34,7 +34,7 @@ if not chrome: print("Chrome or Chromium not found; set CHROME=/path/to/chrome",
 class Page:
     def __init__(self, url, tmp):
         s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
-        self.proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--disable-accelerated-2d-canvas", "--no-first-run", "--allow-file-access-from-files",
+        self.proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--disable-accelerated-2d-canvas", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
             "--user-data-dir=" + tmp + "/prof-route", "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=1", url],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         tab = None

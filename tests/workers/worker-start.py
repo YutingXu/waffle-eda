@@ -47,7 +47,7 @@ class Page:
     """A headless Chrome page over the DevTools protocol (no packages; as scripts/perf-route.py)."""
     def __init__(self, chrome, url, tmp):
         s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
-        self.proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--allow-file-access-from-files",
+        self.proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
             "--user-data-dir=" + tmp + "/profile", "--remote-debugging-port=%d" % port, "--window-size=1380,860", url],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         tab = None

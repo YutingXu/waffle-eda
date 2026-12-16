@@ -54,7 +54,7 @@ h = h.replace("</body>", '<script>%s\n</script><script>setTimeout(()=>globalThis
 page = h
 open(w + "/css-audit-chrome.html", "w").write(page)
 PY
-  "$chrome" --headless=new --disable-gpu --no-first-run --user-data-dir=$W/chrome-profile --allow-file-access-from-files --window-size=1380,860 --virtual-time-budget=60000 \
+  "$chrome" --headless=new --disable-gpu --no-first-run --use-mock-keychain --user-data-dir=$W/chrome-profile --allow-file-access-from-files --window-size=1380,860 --virtual-time-budget=60000 \
     --dump-dom "file://$W/css-audit-chrome.html" 2>/dev/null > $W/css-audit-chrome.dom
   python3 - "$W" <<'PY' || { (( rc )) || rc=1; }
 import sys, json, re, html
