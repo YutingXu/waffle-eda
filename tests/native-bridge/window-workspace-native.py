@@ -57,7 +57,7 @@ extension Desktop {
         shutil.copy2(swift_driver, driver)
         exe = bin_dir / "WorkspaceProbe"
         others = sorted(str(src) for src in MAC.glob("*.swift") if src.name != "main.swift")
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos12.0",
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
                         str(desktop), *others, str(driver), "-o", str(exe)], check=True)
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)
         subprocess.run([str(exe), str(design / manifest)], check=True, timeout=80)
