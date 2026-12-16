@@ -1017,8 +1017,16 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   ]);
   const cylinder = mesh(0, 0, -1, 0, 0, 6, S.circleLoop([3, 2], 2.5, true));
   assert.equal(cylinder.count, 100);
-  assert.deepEqual(pick(C.bvhMeshDistance(cylinder, a, 3)), {d: 0, pA: [0.939604217670103, 1.9887770267148819, 2.000168866989872],
-    pB: [0.939604217670103, 1.9887770267148819, 2.000168866989872], hit: true, penetration: 1.7365605333385816, tests: 72}, "a contact tightens the bound");
+  // Each half-cylinder face is a strip: every quad's first triangle has two bottom corners. The wall's angles at
+  // both heights can differ in the last bit of atan2 (Node, not JavaScriptCore); that tie must not flip a quad.
+  const wall = WaffleSTEPImport.ensure(makeStepSolids("B", [{name: "B", loops: [S.circleLoop([3, 2], 2.5, true)], z0: -1, z1: 6}])).parts.flatMap(p => {
+    const out = []; for (let i = 0; i < p.indices.length; i += 3) out.push([0, 1, 2].map(k => p.positions[p.indices[i + k] * 3 + 2]));
+    return out;
+  }).filter(z => z.includes(-1) && z.includes(6));
+  assert.ok(wall.length === 52 && wall.every((z, i) => z.filter(v => v === -1).length === (i % 2 ? 1 : 2)), "strip quads start at the bottom");
+  // The tied contact point follows that triangulation.
+  assert.deepEqual(pick(C.bvhMeshDistance(cylinder, a, 3)), {d: 0, pA: [0.94121109301443, 1.9845400430893694, 2.000168866989872],
+    pB: [0.94121109301443, 1.9845400430893694, 2.000168866989872], hit: true, penetration: 1.736560533338581, tests: 72}, "a contact tightens the bound");
   const T1 = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), T2 = new Float64Array([1 + 1e-11, 0, 0, 2, 0, 0, 1.5, 1, 0]), T3 = new Float64Array([0.2, 0.2, 1, 0.4, 0.2, 1, 0.2, 0.4, 2]);
   assert.deepEqual(C.triTriDistance(T1, 0, T2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1.00000000001, 0, 0], hit: true}, "edges 1e-11 apart touch");
   assert.deepEqual(C.triTriDistance(T1, 0, T3, 0, 4), {dSq: 1, pA: [0.19999999999999998, 0.19999999999999998, 0], pB: [0.2, 0.2, 1], hit: false});

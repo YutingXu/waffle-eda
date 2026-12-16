@@ -304,4 +304,22 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   assert.ok(Math.abs((ang > 90 ? 180 - ang : ang) - 30) < .1, "mirrored slot keeps 30 deg tilt");
 }
 
+// Round trip of Waffle's own file: an arc read from a bulge keeps the written vertices as its ends
+// (a centre rounded to the micrometre moved them, and chained fillets crept by 1 um per cycle); a
+// line shorter than the written precision is not written as a one-point polyline; a file cut short
+// before its EOF group is reported.
+{
+  const text=dxf(header(4),sec("ENTITIES",[[0,"POLYLINE"],[8,"Outline"],[66,1],[70,0],
+    [0,"VERTEX"],[8,"Outline"],[10,"82.054733"],[20,"-91.475231"],[42,"-0.37517182735"],[0,"VERTEX"],[8,"Outline"],[10,"88.899025"],[20,"-98.806"],[0,"SEQEND"]]));
+  const r=X.read(text),[g]=X.segments(r),[a,b]=S.ends(g.seg);
+  assert.equal(g.seg.kind,"arc");
+  close(a[0],82.054733,1e-9,"arc start x");close(a[1],91.475231,1e-9,"arc start y");close(b[0],88.899025,1e-9,"arc end x");close(b[1],98.806,1e-9,"arc end y");
+  assert.deepEqual(r.warnings,[]);
+  const cut=X.read(text.slice(0,text.indexOf("0\nSEQEND")));
+  assert.ok(cut.warnings.some(w=>/ends without its EOF marker/.test(w)),cut.warnings.join("; "));
+  const tiny=X.write([{layer:"Outline",segs:[S.line([0,0],[10,0]),S.line([10,0],[10,10])],closed:false},{layer:"Outline",segs:[S.line([5,5],[5.0000001,5])],closed:false}]);
+  assert.equal(tiny.match(/\nPOLYLINE\n/g).length,1,"the sub-micrometre run is not written");
+  assert.deepEqual(X.read(tiny).warnings,[]);
+}
+
 console.log("dxf tests passed");

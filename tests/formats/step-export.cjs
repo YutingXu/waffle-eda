@@ -242,6 +242,12 @@ function meshCheck(part,holes){
   // Without vias the file is small.
   const t6=now(),small=S.export(p,d,{deterministic:true,vias:false}),t7=now();
   log("synthetic without vias: "+(small.length/1048576).toFixed(2)+" MB, "+(t7-t6).toFixed(0)+" ms");
+  // A file over the reader's limit says so: Waffle cannot import it again.
+  const over=/over the 32\.0 MB Waffle reads/;
+  assert.ok(!S.build(p,d,{deterministic:true}).notes.some(n=>over.test(n)),"21 MB is within the limit");
+  for(const v of d.items.filter(i=>i.kind==="via"))d.items.push({...v,id:v.id+"b",x:v.x+0.7,y:v.y+1.035});
+  const big=S.build(p,d,{deterministic:true});
+  assert.ok(big.data.length>32*1048576&&big.notes.some(n=>over.test(n)),big.notes.join(" | "));
 }
 
 // ---- Helpers -------------------------------------------------------------------------

@@ -117,6 +117,8 @@ globalThis.WaffleIDF = (() => {
       }
       if (cur) cur.rows.push(tokens(line));
     }
+    // Every IDF section closes with its .END_ record: a file that ends inside one was cut short.
+    if (cur) throw Error("The IDF file ends inside its ." + cur.tag + " section: it is incomplete.");
     return out;
   }
   const num = (v, what) => { const x = +v; if (!Number.isFinite(x)) throw Error("IDF: " + what + " is not a number (" + String(v).slice(0, 20) + ")."); return x; };

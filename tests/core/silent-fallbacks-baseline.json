@@ -294,7 +294,7 @@
   "packages/mcad-dxf/mcad-panel.js|.catch": 1,
   "packages/mcad-dxf/mcad-panel.js|catch": 7,
   "packages/mcad-dxf/mcad-panel.js|dependency": 7,
-  "packages/mcad-dxf/mcad.js|catch": 2,
+  "packages/mcad-dxf/mcad.js|catch": 1,
   "packages/mcad-dxf/step-export.js|catch": 13,
   "packages/mcad-dxf/step-import.js|catch": 9,
   "packages/notebook-authoring/math-editor.js|.catch": 1,
