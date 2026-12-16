@@ -195,14 +195,20 @@ globalThis.WaffleKiCad = (() => {
     const def=classOf("Default",""),assigned=new Set(),patterns=[],kicadClasses=[def];
     const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
     const netWidth=net=>netValue("width",net,"preferred")??netValue("width",net,"min");
+    // A KiCad class clearance is one net's own: the net's own clearance rule (as a KiCad import writes a
+    // class), not the pair clearance against an unnamed object, which the board-wide rule can raise.
+    const netClearance=net=>byType("clearance").find(r=>{const s=scopes.toSelector(r.scope);return s?.kind==="net"&&s.value===net&&(!r.scope2||scopes.isAll(r.scope2));})?.gap??netValue("clearance",net,"gap");
     // A value every member of a class has (net rules, as a KiCad import writes a class) is the class's.
-    const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null;
+    // Only members on this board count: a schematic net class directive can name a net the board
+    // does not have, and that net has no routing rule of its own.
+    const shared=values=>values.length&&values.every(v=>v!=null&&v===values[0])?values[0]:null,onBoard=new Set(netNames);
     for(const [name,members] of Object.entries(classes)){
       if(/^default$/i.test(name)||/^all nets$/i.test(name))continue;
       const nets=members.slice();
       const c=classOf(name,name);c.nets=nets.filter(v=>!assigned.has(v));
-      c.track_width=shared(c.nets.map(netWidth))??c.track_width;c.clearance=shared(c.nets.map(net=>netValue("clearance",net,"gap")))??c.clearance;
-      const sizes=c.nets.map(net=>viaFor(netResolve,net));
+      const routed=c.nets.filter(v=>onBoard.has(v));
+      c.track_width=shared(routed.map(netWidth))??c.track_width;c.clearance=shared(routed.map(netClearance))??c.clearance;
+      const sizes=routed.map(net=>viaFor(netResolve,net));
       if(sizes.length&&sizes.every(size=>sameVia(size,sizes[0])))Object.assign(c,sizes[0]);
       else if(sizes.some(size=>!sameVia(size,c)))notes.push("Net-specific via preferences inside "+name+" are carried by the custom rules.");
       for(const v of c.nets){assigned.add(v);patterns.push({netclass:name,pattern:v});}
@@ -214,7 +220,7 @@ globalThis.WaffleKiCad = (() => {
     const KEYS=["clearance","track_width","via_diameter","via_drill"],own=new Map();
     for(const net of netNames){
       if(assigned.has(net)||!sq(net))continue;
-      const c={...def,clearance:netValue("clearance",net,"gap")??def.clearance,track_width:netWidth(net)??def.track_width,
+      const c={...def,clearance:netClearance(net)??def.clearance,track_width:netWidth(net)??def.track_width,
         ...viaFor(netResolve,net)};
       if(KEYS.every(k=>c[k]===def[k]))continue;
       const key=KEYS.map(k=>c[k]).join("/");
@@ -581,7 +587,7 @@ globalThis.WaffleKiCad = (() => {
     function pad(o,parent,p,key,source){
       const w=o.w,h=o.h,d=o.drill||0,net=padNet(parent,o);
       if(!(w>0&&h>0)||d<0||d>Math.min(w,h)+.000001){addNote("Pads with inconsistent copper or drill dimensions omitted.");return [];}
-      const npth=d>0&&(o.plated===false||o.layer==="Mechanical"||(!net&&!o.number&&Math.abs(w-d)<1e-6&&Math.abs(h-d)<1e-6));
+      const npth=d>0&&(o.plated===false||o.layer==="Mechanical"||(o.plated!==true&&!net&&!o.number&&Math.abs(w-d)<1e-6&&Math.abs(h-d)<1e-6));
       if(npth&&net){addNote("Mechanical holes with a net omitted. Resolve their plating in the source design.");return [];}
       const layer=o.layer||(d>0?"Multi":parent.layer||"Top"),l=standardLayer(layer);
       const type=npth?"np_thru_hole":d>0?"thru_hole":"smd";
@@ -606,7 +612,7 @@ globalThis.WaffleKiCad = (() => {
       // a capsule, which is KiCad's oval. A true ellipse and an octagon have no KiCad pad, and neither
       // has a capsule whose slot is at an angle to it: that pad turns with its slot.
       const land=WaffleResolvedLand.shape(s,w,Math.abs(w-h)<.000001?w:h,true),outline=land==="custom"&&Array.isArray(o.poly)&&o.poly.length>2?o.poly:null;
-      const native=outline&&!turn?parametricPad(outline):null;
+      const native=outline&&!turn&&!o.sourceAnchor?parametricPad(outline):null;
       let shape,extra="",size=[w,h];
       if(land==="rect")shape="rect";
       else if(land==="roundrect"){shape="roundrect";extra=" (roundrect_rratio "+n(A.padCornerRatio(o))+")";}
