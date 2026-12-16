@@ -352,7 +352,7 @@ globalThis.WaffleSupportPlace = (() => {
     }
     // Keep-outs that stay put: the board's and those in the footprints that do not move (WafflePCBDraw.boardKeepouts,
     // the DRC's reader). A part that moves takes its own along (carried), and they hold off the parts in M.bodies.
-    M.keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item)).map(x => keepout(x.k, x.box, x.layers));
+    M.keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item));
     M.bodies = staying.map(p => ({part: p, side: p.side, box: p.box}));
     const moves = [], order = {crystal: 0, load: 1, decoupling: 2, bulk: 3, termination: 4, pullup: 5, pulldown: 5, connector: 6};
     // Per pin: smaller capacitors first, so the smallest value sits closest.
@@ -454,19 +454,18 @@ globalThis.WaffleSupportPlace = (() => {
     return null;
   }
   // Keep-outs (WafflePCBDraw): one holds a part off when it restricts a kind the part's footprint holds on
-  // the keep-out's layers (partKeepoutKinds, the DRC's enumeration), and a suggested via when it restricts vias.
-  const keepout = (ko, box, layers) => ({ko, box, layers, kinds: new Map()});
+  // the keep-out's layers (keepoutHoldsPart), and a suggested via when it restricts vias.
   function holds(M, k, part, side) {
-    const key = part.id + "|" + side;
-    if (!k.kinds.has(key)) k.kinds.set(key, Draw().partKeepoutKinds(side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, k.layers));
-    for (const kind of k.kinds.get(key)) if (A().keepoutBlocks(k.ko, kind)) return true;
-    return false;
+    const kinds = (part.keepoutKinds ??= {})[side] ??= new Map();
+    return Draw().keepoutHoldsPart(k, side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, kinds);
   }
   // A part at `to` on `side` (courtyard `box`) is kept out when a keep-out holds it off, or when one of its own
-  // holds off a part that stays put or moved before it.
+  // holds off a part that stays put or moved before it, or covers free copper it restricts (keepoutCopperTest, the
+  // DRC's decision; built on the first part that carries a keep-out).
   function keptOut(M, part, side, box, to) {
     if (M.keepouts.some(k => hits(box, k.box) && holds(M, k, part, side))) return true;
-    return carried(M, part, side, to).some(k => M.bodies.some(b => b.part !== part && hits(k.box, b.box) && holds(M, k, b.part, b.side)));
+    return carried(M, part, side, to).some(k => M.bodies.some(b => b.part !== part && hits(k.box, b.box) && holds(M, k, b.part, b.side)) ||
+      (M.copper ??= Draw().keepoutCopperTest(M.board, M.defs))(k.k, k.layers, k.box));
   }
   // A moving part's own keep-outs where `to` puts them: its footprint's (WafflePCBDraw.footprintKeepouts) in its own
   // frame, mirrored with it to the other side (as applyFlip mirrors its footprint), then turned and moved.
@@ -474,10 +473,10 @@ globalThis.WaffleSupportPlace = (() => {
     const local = part.keeps ??= Draw().footprintKeepouts({...part.item, x: 0, y: 0, angle: 0}, M.defs, M.board);
     if (!local.length) return local;
     const flip = side !== part.side, inner = flip ? globalThis.WafflePCBEdit?.innerCount(M.board, M.defs) ?? 0 : 0;
-    return local.map(({k, box: b, layers}) => keepout(k, worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
-      flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers));
+    return local.map(({k, box: b, layers}) => ({k, box: worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
+      layers: flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers}));
   }
-  const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.ko, "via") &&
+  const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.k, "via") &&
     hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box));
   // A suggested ground via just beyond the ground pad, along the outward direction.
   function viaFor(part, pads, nearPad, c, dir, ground) {

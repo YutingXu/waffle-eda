@@ -274,6 +274,25 @@ test("keep-outs drawn in a footprint hold the other footprints off, where the pa
   const got = {placed: run(), turned: run({angle: 270}), bottom: run({bottom: true}), moving: run({locked: false})};
   assert.deepEqual(got, {placed: [], turned: [], bottom: [], moving: []}, "no footprint in the module's keep-out");
 });
+// A footprint's own keep-out moves with its part and must not land on the free copper it restricts, as the DRC
+// decides it (WafflePCBDraw.keepoutCopperTest): a module whose keep-out restricts tracks and vias, on the board's
+// tracks and stitching vias. The DRC finds nothing on the result.
+test("a moved footprint's keep-out stays off the free tracks and vias it restricts", () => {
+  const bits = A.keepoutBits;
+  const {doc, defs, project} = design({ics: 2});
+  const mod = {id: "mod", name: "Module", prefix: "M", value: "Module", footprint: {name: "Module", courtyard: [-3, -3, 3, 3],
+    pads: [pad(1, -2, -1, 1, 1), pad(2, -2, 1, 1, 1)], shapes: [{kind: "path", layer: "Keepout", fill: true, closed: true, width: 0,
+      points: [[3.5, -6], [14, -6], [14, 6], [3.5, 6]], keepoutRestrictions: bits.track | bits.via}]}};
+  project.library.push(mod); defs.set(mod.id, mod);
+  doc.items.push({id: "m1", kind: "part", def: mod.id, ref: "M1", value: "", x: 90, y: 20, angle: 0, pinNets: {1: "VCC", 2: "GND"}});
+  for (const y of [4, 12, 28, 36]) doc.items.push({id: "t" + y, kind: "track", layer: "Top", width: 0.25, net: "GND", points: [[1, y], [59, y]]});
+  for (let x = 5; x < 60; x += 10) doc.items.push({id: "v" + x, kind: "via", x, y: 20, diameter: 0.6, drill: 0.3, net: "GND"});
+  const best = P.propose(project, doc, defs, {seed: 1}).alternatives[0];
+  assert.ok(best.moves.some(m => m.id === "m1") && !best.stats.unplaced.length, "the module is placed");
+  const {copy} = check(doc, defs, best);
+  const rows = WaffleRules.drc(copy, defs, null, {types: ["clearance"], limit: Infinity}).violations.filter(v => v.what === "Keep-out").map(v => v.title);
+  assert.deepEqual(rows, [], "no track or via in the module's keep-out");
+});
 test("rooms keep their channel's footprints together", () => {
   const {doc, defs, project} = design({ics: 2, perIc: 2, headers: 0});
   doc.rooms = [{id: "ra", name: "A", points: [[0, 0], [30, 0], [30, 40], [0, 40]], members: doc.items.filter(i => /^(U1|C1|C2|R1\d)$/.test(i.ref)).map(i => i.id)},

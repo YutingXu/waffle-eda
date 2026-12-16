@@ -37,7 +37,7 @@ MODULES.update({
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place"),
     "component-swap": _mod("packages/library/component-swap", "model"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
-    "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model"),
+    "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw"),
     "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
     "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router"),
     "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
