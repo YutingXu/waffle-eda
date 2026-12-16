@@ -67,7 +67,7 @@ macOS 15 and later
    The button appears for about an hour after step 1; if it is gone, repeat
    step 1.
 
-macOS 12 to 14
+macOS 13 and 14
 1. In Finder › Applications, Control-click (or right-click) Waffle and
    choose Open.
 2. Click Open in the dialog.

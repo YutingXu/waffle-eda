@@ -4,7 +4,7 @@ Apricot Preview opens and saves native 2.0 project folders. It includes source E
 
 ## Install and run
 
-- **macOS 12 or later, Apple silicon or Intel.** Open the disk image and drag **Waffle** to **Applications**. Follow **Read Me First** on the image for the first launch. The app is ad hoc signed. Starting with macOS 15, open the app once, select **Done** when macOS blocks it, then choose **Open Anyway** in **System Settings → Privacy & Security** and confirm. On macOS 12–14, Control-click Waffle in Applications, choose **Open**, and confirm.
+- **macOS 13 or later, Apple silicon or Intel.** Open the disk image and drag **Waffle** to **Applications**. Follow **Read Me First** on the image for the first launch. The app is ad hoc signed. Starting with macOS 15, open the app once, select **Done** when macOS blocks it, then choose **Open Anyway** in **System Settings → Privacy & Security** and confirm. On macOS 12–14, Control-click Waffle in Applications, choose **Open**, and confirm.
 - **Windows 10 (1903+) or 11, x64 or Arm64.** Extract the Windows ZIP to a folder and run `Waffle.exe` from that folder. The portable app uses .NET Framework 4.8 and Microsoft Edge WebView2 Runtime. Keep the `app` and `runtimes` folders alongside the executable.
 - **Debian or Ubuntu.** Install the `waffle-eda` package with `sudo apt install ./waffle-eda_0.7.0_all.deb`. Start **Waffle EDA** from the menu or run `waffle` in a terminal. The package also installs `waffle-mcp`. It uses Python, GTK 3 and WebKitGTK 2.42 or later.
 
