@@ -278,8 +278,32 @@ globalThis.WaffleEagleExport = (() => {
       }
     return [...count].sort((a,b)=>b[1]-a[1] || (b[0] === own)-(a[0] === own) || a[0]-b[0])[0]?.[0] ?? 2;
   }
+  // Package names, one set per library. EAGLE names a package once in its library: a footprint whose name
+  // another package has goes to the next library (Waffle_2 ...) under its own name, as the source's own
+  // libraries kept it; a numbered name (a generated one) takes a suffix in the first library instead.
+  function shelves() {
+    const used = [new Set()];
+    return (value,fallback,numbered = false) => {
+      const stem = token(value,fallback);
+      let name = stem, index = numbered ? 0 : used.findIndex(set=>!set.has(stem.toUpperCase()));
+      if (index < 0) index = used.push(new Set())-1;
+      for (let i = 2; used[index].has(name.toUpperCase()); i++) name = stem+"_"+i;
+      used[index].add(name.toUpperCase());
+      return {name,library:index ? libraryName+"_"+(index+1) : libraryName};
+    };
+  }
+  // One <library> per library name, the first library first: its packages and, in a schematic (books:
+  // library name -> {symbols, sets}), its symbols and device sets.
+  function libraryNodes(packages,books) {
+    const listed = new Map([[libraryName,[]]]), none = {symbols:[],sets:[]};
+    for (const p of packages) (listed.get(p.library || libraryName) || listed.set(p.library,[]).get(p.library)).push(p.node);
+    for (const name of books?.keys() || []) if (!listed.has(name)) listed.set(name,[]);
+    const order = name => name === libraryName ? 1 : +name.slice(libraryName.length+1);
+    return [...listed].sort((a,b)=>order(a[0])-order(b[0])).map(([name,nodes])=>el("library",{name},[container("packages",nodes),
+      ...(books ? [container("symbols",(books.get(name) || none).symbols),container("devicesets",(books.get(name) || none).sets)] : [])]));
+  }
   function boardLibraries(doc,defs,sink,elongation,lands) {
-    const reserve = names(), reserveRef = names(), packages = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
+    const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
       const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item), footprint = def?.footprint;
@@ -289,11 +313,20 @@ globalThis.WaffleEagleExport = (() => {
       const key = JSON.stringify([def.id,footprint.name,bottom,mirror,own]);
       let entry = packages.get(key);
       if (!entry) {
-        const name = reserve(footprint.name || def.name,"Package");
-        packages.set(key,entry=packageGeometry(def,name,bottom,mirror,doc,sink,elongation,lands,!own));
+        // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
+        // definition per side. A package written the same as one already written is that package.
+        const made = packageGeometry(def,"",bottom,mirror,doc,sink,elongation,lands,!own), stem = token(footprint.name || def.name,"Package");
+        const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
+        entry = written.get(content);
+        if (!entry) {
+          Object.assign(made,shelve(stem,"Package"));
+          made.node.attrs.name = made.name;
+          written.set(content,entry = made);
+        }
+        packages.set(key,entry);
       }
       const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27]);
-      elements.push(el("element",{name,library:libraryName,package:entry.name,value:item.value ?? def.value ?? "",
+      elements.push(el("element",{name,library:entry.library,package:entry.name,value:item.value ?? def.value ?? "",
         ...pos(item.x,item.y),rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),
         locked:item.locked ? "yes" : undefined,populate:item.dnp ? "no" : undefined,smashed:attributes.length ? "yes" : undefined},attributes));
       const record = {name,package:entry,item};
@@ -306,9 +339,9 @@ globalThis.WaffleEagleExport = (() => {
       if (item.kind !== "pad" || item.plated === false) continue;
       const number = String(item.number || "1"), bottom = item.layer === "Bottom";
       const geometry = {...item,x:0,y:0,angle:0,number};
-      const name = reserveRef(item.ref,"PAD"), pkgName = reserve("Standalone-Pad","Pad");
-      const pkg = packageGeometry({id:item.id,footprint:{pads:[geometry]}},pkgName,bottom,false,doc,null,2,
-        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])});
+      const name = reserveRef(item.ref,"PAD"), shelf = shelve("Standalone-Pad","Pad",true);
+      const pkg = Object.assign(packageGeometry({id:item.id,footprint:{pads:[geometry]}},shelf.name,bottom,false,doc,null,2,
+        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])}),shelf);
       if (!pkg.pads.size) {
         say(sink,doc,item,"dropped","The standalone pad dimensions cannot be exported.");
         continue;
@@ -316,13 +349,14 @@ globalThis.WaffleEagleExport = (() => {
       packages.set(item.id,pkg);
       const pad = {...item,pinNets:item.net ? {[number]:item.net} : {}};
       refs.set(item.id,{name,package:pkg,item:pad});
-      elements.push(el("element",{name,library:libraryName,package:pkg.name,value:"",...pos(item.x,item.y),
+      elements.push(el("element",{name,library:pkg.library,package:pkg.name,value:"",...pos(item.x,item.y),
         rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom)}));
       say(sink,doc,item,"approximated","The standalone pad is represented by an EAGLE element with one pad.");
     }
     const byRef = new Map();
     for (const row of refs.values()) if (row.item.kind === "part" && !byRef.has(row.item.ref)) byRef.set(row.item.ref,row);
-    return {packages:[...packages.values()].map(p=>p.node),elements,refs,refsByLink,byRef};
+    const placed = [...new Set(packages.values())];
+    return {packages:placed.map(p=>p.node),libraries:libraryNodes(placed),elements,refs,refsByLink,byRef};
   }
   function fieldPositions(item,layers) {
     // A board part's own labels (boardLabels, hiddenBoardLabels): place, layer, size, stroke, anchor, angle and mirror.
@@ -527,7 +561,7 @@ globalThis.WaffleEagleExport = (() => {
     const supported = new Set(parameters.map(p=>p.attrs.name).filter(name=>{const m = /^(?:rv|rlMin)(\w+)$/.exec(name); return !m || !!restring[m[1]];}));
     const retained = sourceNodes(source,doc,sink,"board",supported);
     plain.push(...retained.dimensions);
-    const libraries = container("libraries",[el("library",{name:libraryName},[container("packages",catalogue.packages)])]);
+    const libraries = container("libraries",catalogue.libraries);
     const out = el("board",{},[...retained.descriptions,container("plain",plain),libraries,classes,
       el("designrules",{name:"Waffle"},parameters),container("autorouter",[]),container("elements",catalogue.elements),
       container("signals",[...signals].map(([name,s])=>el("signal",{name,class:assigned.get(name) ?? 0},[...s.contacts,...s.wires,...s.vias,...s.polygons])))]);
@@ -630,17 +664,19 @@ globalThis.WaffleEagleExport = (() => {
   }
   function schematic(docs,defs,sink,source,linkedBoard) {
     const reservePart = names(), reserveSet = names(), reserveSymbol = names(), reservePackage = names();
-    const parts = [], symbols = [], sets = [], packages = new Map(), devices = new Map(), placements = new Map();
+    const parts = [], books = new Map(), packages = new Map(), devices = new Map(), placements = new Map();
+    // A device set and its symbols go in the library of the package it uses (libraryNodes).
+    const book = library => books.get(library) || books.set(library,{symbols:[],sets:[]}).get(library);
     const originalPackages = packageCatalog(source), importedPackages = new Map(), byPart = new Map(), livePackages = new Map();
     for (const pkg of linkedBoard?.packages || []) reservePackage(pkg.attrs.name,"Package");
     const packageFor = (item,def,doc) => {
       const found = (item.link && linkedBoard?.refsByLink.get(item.link)) || linkedBoard?.byRef.get(item.ref);
-      if (found) {packages.set(found.package.name,found.package.node); return found;}
+      if (found) {packages.set(found.package.node,found.package); return found;}
       if (def.footprint) {
         if (!livePackages.has(def.id)) {
           const name = reservePackage(def.footprint.name || def.name,"Package");
           const pkg = packageGeometry(def,name,false,false,doc,sink);
-          livePackages.set(def.id,pkg); packages.set(name,pkg.node);
+          livePackages.set(def.id,pkg); packages.set(pkg.node,pkg);
         }
         return {package:livePackages.get(def.id)};
       }
@@ -655,7 +691,7 @@ globalThis.WaffleEagleExport = (() => {
       }
       if (!importedPackages.has(preferred)) {
         const pkg = retainedPackage(original,reservePackage);
-        packages.set(pkg.name,pkg.node);
+        packages.set(pkg.node,pkg);
         importedPackages.set(preferred,pkg);
         say(sink,doc,{id:def.id},"approximated",pkg.complete ? "The undrawn package was reconstructed from its verified source geometry." :
           "The verified source package was retained with supported EAGLE graphics and pads.","Schematic package association");
@@ -665,7 +701,7 @@ globalThis.WaffleEagleExport = (() => {
     // Each device's gates and EAGLE pin names, which depend only on the symbol, its package and the style.
     const layouts = new Map();
     function layout(def,pkg,alternate) {
-      const key = JSON.stringify([def.id,pkg?.name || "",alternate]);
+      const key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate]);
       if (!layouts.has(key)) {
         const {units,shared} = gateViews(def,alternate);
         layouts.set(key,{units:units.map(view=>({...view,groups:pinGroups(view.pins,pkg,def)})),shared:pinGroups(shared,pkg,def)});
@@ -674,9 +710,9 @@ globalThis.WaffleEagleExport = (() => {
     }
     function device(def,pkg,doc,alternate,passive) {
       const passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
-      const key = JSON.stringify([def.id,pkg?.name || "",alternate,...(passiveIdx.length ? [passiveIdx] : [])]), saved = devices.get(key);
+      const key = JSON.stringify([def.id,pkg?.library || "",pkg?.name || "",alternate,...(passiveIdx.length ? [passiveIdx] : [])]), saved = devices.get(key);
       if (saved) return saved;
-      const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
+      const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map(), library = pkg?.library || libraryName, {symbols,sets} = book(library);
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
       // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
       const {units,shared} = layout(def,pkg,alternate);
@@ -735,7 +771,7 @@ globalThis.WaffleEagleExport = (() => {
         container("technologies",[el("technology",{name:""},parameterRows(def.parameters))])]);
       sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[
         container("gates",gates),container("devices",[device])]));
-      const record = {name,pinMaps,power};
+      const record = {name,library,pinMaps,power};
       devices.set(key,record);
       if (def.symbol.netTie)
         say(sink,doc,{id:def.id},"approximated","The symbol and pins are retained without a native net-tie exemption.","Net tie");
@@ -755,7 +791,7 @@ globalThis.WaffleEagleExport = (() => {
         const name = reserveSet(net+"-supply","Supply"), symbol = reserveSymbol(net+"-supply","Supply");
         const lines = inferred === "bar" ? [[[0,0],[0,-2.54]],[[-1.27,-2.54],[1.27,-2.54]]] :
           [[[0,0],[0,2.54]],[[-1.27,2.54],[1.27,2.54]],[[-.8,3.175],[.8,3.175]],[[-.35,3.81],[.35,3.81]]];
-        const pin = token(net,"SUPPLY");
+        const pin = token(net,"SUPPLY"), {symbols,sets} = book(libraryName);
         symbols.push(el("symbol",{name:symbol},[...lines.map(([a,b])=>wire(a,b,.1524,94)),
           el("pin",{name:pin,x:0,y:0,direction:"sup",length:"point",visible:"off"})]));
         sets.push(el("deviceset",{name,prefix:"SUPPLY"},[container("gates",[el("gate",{name:"1",symbol,x:0,y:0})]),
@@ -824,7 +860,7 @@ globalThis.WaffleEagleExport = (() => {
         part = {name:reservePart(match?.name || item.ref,def.prefix || "U"),units:new Set()};
         group.push(part);
         byPart.set(groupKey,group);
-        parts.push(el("part",{name:part.name,library:libraryName,deviceset:chosen.name,device:"",value},parameterRows(item.parameters)));
+        parts.push(el("part",{name:part.name,library:chosen.library,deviceset:chosen.name,device:"",value},parameterRows(item.parameters)));
       }
       part.units.add(unit);
       const gate = "G$"+unit, attributes = fieldPositions(item,[95,96]);
@@ -840,8 +876,6 @@ globalThis.WaffleEagleExport = (() => {
       const approximation = [masked?.reason,offBoard,written].filter(Boolean).join(" ") || undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
     }
-    const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),
-      container("devicesets",sets)]);
     const retained = sourceNodes(source,docs[0],sink,"schematic");
     // The model holds no gate offset (where EAGLE places a gate when its device is added): every gate is written at 0, 0.
     for (const library of list(body(source?.drawing,"schematic","libraries"),"library")) for (const set of list(get(library,"devicesets"),"deviceset"))
@@ -850,7 +884,7 @@ globalThis.WaffleEagleExport = (() => {
     powerGates(placements,graphs);
     const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source,graphs.get(doc),masks.get(doc)));
     return el("schematic",retained.crossReferences,[
-      ...retained.descriptions,container("libraries",[library]),container("parts",parts),container("sheets",sheetNodes)]);
+      ...retained.descriptions,container("libraries",libraryNodes(packages.values(),books)),container("parts",parts),container("sheets",sheetNodes)]);
   }
   // Each part with shared pins places its power gate once, on the gate that wires the most of
   // them, so those pins land where the schematic draws them. Every gate then refers its shared

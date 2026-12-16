@@ -619,6 +619,23 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const order = model => model.documents[0].items.filter(i=>i.net).map(i=>i.kind+" "+i.net);
   assert.deepEqual(order(importPair([file("Order.brd",text)]).model),order(first.model),"and the copper reads back in the order it was imported");
 }
+// A package keeps its name: one placed on both sides is written once (the import holds a definition per
+// side), and two packages of one name from different source libraries go to libraries of their own, as
+// EAGLE names a package once per library. Both used to come back renamed R0603_2.
+{
+  const other = '<library name="other"><packages><package name="R0603"><smd name="1" x="-0.75" y="0" dx="0.8" dy="0.9" layer="1"/>' +
+    '<smd name="2" x="0.75" y="0" dx="0.8" dy="0.9" layer="1"/></package></packages></library>';
+  const brd = board.replace("</libraries>",other+"</libraries>").replace("</elements>",
+    '<element name="R2" library="atrium-test" package="R0603" value="1k" x="10" y="20" rot="MR90"/>' +
+    '<element name="R3" library="other" package="R0603" value="2k" x="10" y="25"/></elements>');
+  const first = importPair([file("Shelf.brd",brd)]).model, text = write(first,undefined,{scope:"project"}).files[0].text;
+  const xml = WaffleEagleImport.parseXML(text), allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  assert.deepEqual(allOf(xml,"library").map(l=>l.attrs.name+": "+allOf(l,"package").map(p=>p.attrs.name).join(" ")),["Waffle: R0603 HDR2","Waffle_2: R0603"],
+    "R0603 is written once for R1 and R2, and the other library's R0603 in a library of its own");
+  assert.deepEqual(allOf(xml,"element").map(e=>e.attrs.name+" "+e.attrs.library+"/"+e.attrs.package),["R1 Waffle/R0603","J1 Waffle/HDR2","R2 Waffle/R0603","R3 Waffle_2/R0603"]);
+  const names = model => model.documents[0].items.filter(i=>i.kind === "part").map(i=>i.ref+" "+model.library.find(d=>d.id === i.def).name);
+  assert.deepEqual(names(importPair([file("Shelf.brd",text)]).model),names(first),"every part reads back with its package's name");
+}
 // Pins used to be written as invisible points, so a pin read back with no length, no line, the wrong
 // side, no bubble or wedge and both labels hidden. Each pin keeps its length, side, function and labels.
 {
