@@ -33,7 +33,7 @@ def erc_paging(root):
     def sheet(document, labels):
         return {
             "kind": "schematic", "id": document, "name": document, "grid": 1.27,
-            "items": [{"kind": "netlabel", "id": f"{document}-{i}", "text": f"OPEN{i}", "x": i * 20, "y": 0}
+            "items": [{"kind": "netlabel", "id": f"{document}-{i}", "text": f"OPEN{i}", "x": i * 25.4, "y": 0}
                       for i in range(labels)],
         }
 

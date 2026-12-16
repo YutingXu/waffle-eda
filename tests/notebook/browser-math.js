@@ -138,7 +138,7 @@ async function run(browser, root, shots) {
           .getByRole("option", { name: /^Equation/ })
           .first()
           .tap();
-        await palette.getByRole("button", { name: "Insert", exact: true }).tap();
+        await palette.locator(".nav-palette-foot-btn").getByText("Insert", { exact: true }).tap();
         await source.waitFor();
         await page.evaluate(() => {
           Object.defineProperty(visualViewport, "height", { value: 345, configurable: true });

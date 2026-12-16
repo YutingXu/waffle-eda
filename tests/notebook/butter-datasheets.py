@@ -57,7 +57,7 @@ def coverage(project, pdf, identity, definition):
                                  text=True,capture_output=True,timeout=25)
             if unavailable:
                 assert result["code"] == "pdf_raster_unavailable" and cli.returncode == 1
-                modes[name] = []
+                modes[name] = ["unavailable"]
             else:
                 assert cli.returncode == 0 and result["command"] == command and json.loads(cli.stdout)["command"] == command, cli.stderr
                 modes[name] = [mode,"cli" + mode.title()]

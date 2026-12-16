@@ -40,7 +40,7 @@ async function check(browser, origin) {
     await row.waitFor();
     if (touch) {
       await row.tap();
-      if (await palette.isVisible()) await palette.getByRole("button",{name:"Insert",exact:true}).tap();
+      if (await palette.isVisible()) await palette.locator(".nav-palette-foot-btn").getByText("Insert",{exact:true}).tap();
     } else {
       const n=Number(await row.getAttribute("data-i"));
       for (let i=0;i<n;i++) await input.press("ArrowDown");

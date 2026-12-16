@@ -95,8 +95,13 @@ async function backOrForward(page, name, doc) {
         await search.fill("nothing here");
         assert.equal(await box.locator(".sheet-overview-connection").count(),0);
         assert.ok(await box.getByText("No matching connections.",{exact:true}).isVisible());
+        // Escape closes the search's query suggestions first when they are open, then the overview.
         await search.press("Escape");
-        await box.waitFor({state:"hidden"});
+        if (!await box.waitFor({state:"hidden",timeout:2000}).then(() => true,() => false)) {
+          assert.ok(await box.isVisible(),"the first Escape closed only the suggestions");
+          await search.press("Escape");
+          await box.waitFor({state:"hidden"});
+        }
         assert.ok(await page.getByRole("tab",{name:"Sheet Overview",exact:true}).isVisible());
         if (theme === "light") {
           await page.evaluate(async () => {

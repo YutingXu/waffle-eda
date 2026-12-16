@@ -99,6 +99,17 @@
         }
       }
     },
+    "lint": {
+      "args": {
+        "source": "track where width <",
+        "documentId": "01900000-0000-7000-8000-000000000002"
+      },
+      "expect": {
+        "clean": false,
+        "errors": 1,
+        "changes": 0
+      }
+    },
     "rule-applicability": {
       "args": {
         "id": "01900000-0000-7000-8000-000000000006",
