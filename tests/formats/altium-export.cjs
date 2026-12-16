@@ -670,5 +670,17 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const fills = d => d.items.filter(i => i.kind === "graphic" && i.fill && i.regionShape?.cutouts?.length).map(i => i.points.length).sort();
   assert.ok(fills(pcb).length > 0);
   assert.deepEqual(fills(back), fills(pcb), "filled shapes with holes keep their vertices");
-  console.log("PASS Altium ASCII board fixed point of the PiDP-11 fixture with stable ids: source ids, unions, fill holes");
+  // A project saved before parts kept altiumSourcePath (0.8.5), or a part that has a source path but now has another link:
+  // the board and sheet ids are made from the part's link again, so each board part still names its symbol.
+  const old = JSON.parse(JSON.stringify(p)), oldParts = old.documents.find(d => d.kind === "pcb").items.filter(i => i.kind === "part");
+  oldParts.forEach((i, n) => { if (n) delete i.altiumSourcePath; else i.link = "relinked"; });
+  const oldIds = X.exportBoard(old, old.documents.find(d => d.kind === "pcb")).content.split("\r\n").filter(l => l.startsWith("|RECORD=Component|")).map(l => field(l, "SOURCEUNIQUEID"));
+  const oldSymbols = new Set(X.exportSchematic(old, old.documents.find(d => d.kind === "schematic")).content.split("\r\n").filter(l => /^\|RECORD=1\|/.test(l)).map(l => field(l, "UNIQUEID")));
+  assert.equal(oldIds.length, oldParts.length);
+  for (const id of oldIds) {
+    assert.match(id, /^\\[A-Z]{8}$/, "a part without its source path gets an id made from its link");
+    assert.ok(!sourceIds.includes(id), "no source path is written for it");
+  }
+  assert.equal(oldIds.filter(id => oldSymbols.has(id.slice(1))).length, oldParts.length - 1, "each such part names its symbol; the relinked part's symbol is gone");
+  console.log("PASS Altium ASCII board fixed point of the PiDP-11 fixture with stable ids: source ids, unions, fill holes; older saves fall back");
 }
