@@ -42,6 +42,14 @@ class BatchDRC(unittest.TestCase):
         self.assertEqual(result, cold)
         return result
 
+    def refused(self, client, manifest, name, args):
+        """MCP and the CLI refuse the call with the same message."""
+        message = client.check_tool(name, args, denied=True)["message"]
+        cli = subprocess.run([*server(manifest), "--cli", name, "--args", json.dumps(args)],
+                             text=True, capture_output=True, timeout=30)
+        self.assertEqual((cli.returncode, cli.stdout, cli.stderr), (1, "", "waffle: " + message + "\n"))
+        return message
+
     def test_native_antenna_warning_is_available_in_both_tools(self):
         with tempfile.TemporaryDirectory() as out:
             model = fixture("""
@@ -151,8 +159,11 @@ class BatchDRC(unittest.TestCase):
                 selected = drc(rule_set="Shop", rules=["clearance"])
                 self.assertEqual((selected["rules_source"], selected["rule_set"]), ("rule_set", "Shop"))
                 self.assertEqual([row["required"] for row in selected["items"]], [.3, .3])
-                empty = drc(rules=["Unknown"])
-                self.assertEqual((empty["total"], empty["items"], empty["next_offset"]), (0, [], None))
+                # A filter that names no rule would read as a pass: it is refused, also beside a known rule.
+                for rules in (["Unknown"], ["clearance", "Unknown"]):
+                    self.assertEqual(self.refused(client, manifest, "run_drc", {"rules": rules}),
+                                     "rules has no rule type, rule name or rule ID Unknown. "
+                                     "list_rules lists the board's rules with their names, IDs and types.")
                 for offset, next_offset in [(0, 1), (1, None), (2, None)]:
                     page = drc(rules=["clearance"], limit=1, offset=offset)
                     self.assertEqual(page["total"], 2)
@@ -222,8 +233,12 @@ class BatchDRC(unittest.TestCase):
                 check = self.tool(client, incomplete, "check", dict(POUR_CHECK, checks=["layout.width"]))
                 self.assertIs(check["complete"], False)
                 self.assertEqual(check["diagnostics"], [dict(issue, document_id=result["document_id"])])
-                for rule in ("clearance", "CLEARANCE", "clearance-1"):
+                # A filter that leaves out the broken width rule is complete, by type or by the rule's ID.
+                clearance = next(r["id"] for r in client.check_tool("list_rules", {})["items"] if r["type"] == "clearance")
+                for rule in ("clearance", "CLEARANCE", clearance):
                     self.assertNotIn("complete", self.tool(client, incomplete, "run_drc", {"rules": [rule]}))
+                # Saving gives authored rules UUIDs (format-2-model.js assignRuleIds): the default ID names nothing here.
+                self.refused(client, incomplete, "run_drc", {"rules": ["clearance-1"]})
                 self.assertNotIn("complete", self.tool(client, incomplete, "check", POUR_CHECK))
 
 
