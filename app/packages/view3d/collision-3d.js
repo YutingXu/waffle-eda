@@ -1094,7 +1094,7 @@ globalThis.WaffleCollision3D = (() => {
         const tm = typeof o.modelMesh === "function" ? o.modelMesh(p.model.asset || p.model.text, p.model.text)
           : p.model.text ? globalThis.WaffleSTEPImport?.ensure?.(p.model.text)
           : p.model.asset ? globalThis.WaffleSTEPImport?.cachedAsset?.(p.model.asset) : null;
-        const tb = tm?.bbox || p.model.data?.bbox;
+        const tb = tm?.bbox || (p.model.text ? S.extentOf(p.model.text) : null);
         if (!tb) continue;
         const [x0, y0, lo, x1, y1, hi] = A.bounds(p.model.placement.matrix, tb);
         pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; z0 = lo; z1 = hi;
@@ -1139,7 +1139,7 @@ globalThis.WaffleCollision3D = (() => {
             }
           }
         } else {
-          box = A.bounds(stepMatrix, stepResult.bbox || p.model.data.bbox);
+          box = A.bounds(stepMatrix, stepResult.bbox);
         }
       } else {
         for (const q of pts) for (const z of [z0, z1]) {
