@@ -326,6 +326,10 @@ globalThis.WaffleQueryLint = (() => {
     const raw = typeof source === "string" ? source : String(source?.source ?? "");
     const issues = [];
     let classicMap = null;
+    // What the lint examined (Waffle.examined): the one query, its checks so far and the documents that resolve its fields.
+    const ran = new Set(["syntax"]);
+    let read = [];
+    const done = normalized => summarize(issues, normalized, G.Waffle.examined(read, ran, 1));
     const locateSpan = span => {
       const s = Array.isArray(span) ? span : [0, raw.length];
       return classicMap && G.WaffleQueryExchange?.originalSpan ? G.WaffleQueryExchange.originalSpan(classicMap, s) : s;
@@ -338,11 +342,11 @@ globalThis.WaffleQueryLint = (() => {
     const trimmed = raw.trim();
     if (!trimmed) {
       push("error", "empty", "Enter a design query, such as track where width < 0.2 mm.", [0, raw.length], null, true);
-      return summarize(issues, null);
+      return done(null);
     }
 
     const parser = G.WaffleDesignQueryParser;
-    if (!parser?.parse) return summarize(issues, raw);
+    if (!parser?.parse) return done(raw);
 
     let parseSource = raw;
     let parsed = parser.parse(raw);
@@ -387,7 +391,7 @@ globalThis.WaffleQueryLint = (() => {
         sug = suggestName(firstWord, [...parser.kinds]);
       }
       push("error", d.code || "syntax", d.message + (sug?.length ? " Did you mean " + sug.map(s => '"' + s + '"').join(" or ") + "?" : ""), d.span, sug, true);
-      return summarize(issues, null);
+      return done(null);
     }
 
     const project = opts.project || null;
@@ -396,6 +400,7 @@ globalThis.WaffleQueryLint = (() => {
     const doc = opts.doc && (!authority || canReadDocAuth(authority, opts.doc.id))
       ? opts.doc
       : (docs.find(d => d.kind === "pcb") || docs[0] || null);
+    read = docs;
     const F = G.WaffleQueryFields;
     let cachedAllFields = null;
     const getAllFields = () => (cachedAllFields ??= fieldCandidates(project, doc, parsed.kind, opts));
@@ -403,6 +408,7 @@ globalThis.WaffleQueryLint = (() => {
     // Run real compiler diagnostics & hints when project/doc is available (reuse pre-compiled plan when supplied).
     let compiledPlan = null;
     if (project && (opts.compiled || G.WaffleDesignQuery?.compile)) {
+      ran.add("compile");
       const compiled = opts.compiled && !classicNormalized ? opts.compiled :
         G.WaffleDesignQuery.compile(parseSource, {
           project, doc,
@@ -646,17 +652,18 @@ globalThis.WaffleQueryLint = (() => {
     }
 
     if (parsed.ast) walk(parsed.ast, false);
-    return summarize(issues, classicNormalized || raw);
+    ran.add("fields").add("logic");
+    return done(classicNormalized || raw);
   }
 
-  function summarize(issues, normalized) {
+  function summarize(issues, normalized, examined) {
     let errors = 0, warnings = 0, infos = 0;
     for (const i of issues) {
       if (i.severity === "error") errors++;
       else if (i.severity === "warning") warnings++;
       else infos++;
     }
-    return {ok: errors === 0, clean: errors === 0 && warnings === 0, errors, warnings, infos, normalized, issues};
+    return {ok: errors === 0, clean: errors === 0 && warnings === 0, errors, warnings, infos, examined, normalized, issues};
   }
 
   /**

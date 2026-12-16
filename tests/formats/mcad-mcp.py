@@ -100,7 +100,7 @@ class MCADTools(unittest.TestCase):
 
     def test_refusals(self):
         (self.dir / "bad.idx").write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')
-        for args, pattern in [({"path": "../outside.idx"}, "inside"), ({"path": "/etc/hosts"}, "inside"), ({"path": "tray.txt"}, "Unsupported"),
+        for args, pattern in [({"path": "../outside.idx"}, "inside"), ({"path": "/etc/hosts"}, "inside"), ({"path": "tray.txt"}, "path tray.txt is not a supported file"),
                               ({"path": "bad.idx"}, "document type declaration"), ({}, "path")]:
             text = self.server.tool("import_mcad_changes", args, error=True)
             self.assertIn(pattern, text)

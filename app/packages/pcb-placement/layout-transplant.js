@@ -38,7 +38,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const doc = id != null
       ? project.documents.find(d => d.id === id)
       : project.documents.find(d => d.kind === "pcb");
-    if (!doc) fail(id != null ? "No PCB document with ID " + id + "." : "This project has no PCB layout.");
+    if (!doc) fail(id != null ? "The project has no document " + id + " (document_id). list_documents lists the documents with their IDs." : "This project has no PCB layout.");
     if (doc.kind !== "pcb") fail("Choose a PCB document ID.");
     return doc;
   }
