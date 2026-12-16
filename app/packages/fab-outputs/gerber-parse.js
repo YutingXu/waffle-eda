@@ -82,6 +82,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return Math.min(Math.hypot(p[0] - s.x1, p[1] - s.y1), Math.hypot(p[0] - s.x2, p[1] - s.y2));
     }
     const CHORD = 0.0005;
+    // Repetition (step and repeat, block flashes, drill repeat codes) stops past this many objects, so
+    // a damaged count cannot exhaust memory. The largest corpus film holds about 2e4.
+    const MAX_OBJECTS = 5e6;
     // The arc as the capsule chain the parser emitted before arcs were kept whole: the same
     // flattener and default chord as parseGerber.
     function arcChords(s, chord = CHORD) {
@@ -227,8 +230,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }
         const end = text.indexOf("*", i);
         if (end < 0) return;
-        const w = text.slice(i, end).replace(/[\r\n\s]/g, "");
+        const raw = text.slice(i, end);
         i = end + 1;
+        // A comment (G04, or G4 in older files) keeps its spaces until the *.
+        if (raw.startsWith("G04") || /^G4(?!\d)/.test(raw)) continue;
+        const w = raw.replace(/[\r\n\s]/g, "");
         if (w) yield {word: w};
       }
     }
@@ -239,7 +245,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     function parseGerber(text, options = {}) {
       const chord = options.chord ?? 0.0005;
       const warnings = [], attributes = {file: {}, apertureFunctions: {}};
-      const apertures = new Map(), macros = new Map(), badHoles = new Set();
+      const apertures = new Map(), macros = new Map(), warned = new Set();
+      // Reports a defect once, however many flashes of the same aperture repeat it.
+      const report = (key, message) => { if (!warned.has(key)) { warned.add(key); warnings.push(message); } };
       // File-wide interpreter state; the graphics state of the file and of each %AB block is a context.
       const st = {fmt: null, toMM: null, units: null, apFn: null, objAttrs: null};
       const setUnits = u => { st.units = u; st.toMM = u === "in" ? MM_PER_IN : 1; };
@@ -273,13 +281,22 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       function coord(str, axis) {
         if (str == null) return null;
         if (!st.fmt) { warnings.push("coordinate before %FS; assuming 2:6 leading-zero omission"); st.fmt = {zeros: "L", mode: "A", x: [2, 6], y: [2, 6]}; }
-        if (!st.toMM) { warnings.push("coordinate before st.units; assuming mm"); setUnits("mm"); }
+        if (!st.toMM) { warnings.push("coordinate before %MO; assuming mm"); setUnits("mm"); }
         if (str.includes(".")) return +str * st.toMM;
         const [ip, dp] = st.fmt[axis], neg = str.startsWith("-"), digits = str.replace(/^[+-]/, "");
         const v = st.fmt.zeros === "T" ? +(digits.padEnd(ip + dp, "0")) / 10 ** dp : +digits / 10 ** dp;
         return (neg ? -v : v) * st.toMM;
       }
 
+      // A regular polygon has 3 to 12 vertices (Gerber 2024.05, 4.4.5 and 4.5.1.6); other counts are
+      // clamped, as other CAM readers do, so a damaged count cannot allocate without bound.
+      function polygonVertices(value) {
+        const n = Math.round(value);
+        if (n >= 3 && n <= 12) return n;
+        const clamped = n > 12 ? 12 : 3;
+        report("P" + value, "polygon with " + value + " vertices drawn with " + clamped);
+        return clamped;
+      }
       // Aperture macro primitives (Gerber 2024.05, 4.5.1): code -> (modifiers, place, exposure, scale) -> shapes.
       const PRIMITIVES = {
         1(v, T, exp, ls) {
@@ -300,17 +317,19 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         },
         4(v, T, exp) {
           const n = Math.round(v[1]), ring = [];
+          if (!(n >= 1 && 2 * n + 4 <= v.length)) throw Error("outline with " + v[1] + " vertices has too few coordinates");
           for (let k = 0; k <= n; k++) ring.push(T([v[2 + 2 * k], v[3 + 2 * k]], v[4 + 2 * n] || 0));
           return [{k: "poly", rings: [ring.slice(0, -1)], dark: exp}];
         },
         5(v, T, exp) {
-          const n = Math.round(v[1]), ring = [];
+          const n = polygonVertices(v[1]), ring = [];
           for (let k = 0; k < n; k++) { const ang = 2 * Math.PI * k / n; ring.push(T([v[2] + v[4] / 2 * Math.cos(ang), v[3] + v[4] / 2 * Math.sin(ang)], v[5] || 0)); }
           return [{k: "poly", rings: [ring], dark: exp}];
         },
         6(v, T, exp, ls) {
           const [cx, cy, od, rw, gap, maxRings, ct, cl, r = 0] = v, out = [];
-          const cnt = Math.max(0, Math.floor(maxRings || 0));
+          // No ring past the centre: a ring step of zero would otherwise repeat the first ring forever.
+          const cnt = Math.min(Math.max(0, Math.floor(maxRings || 0)), rw + gap > 0 ? Math.ceil(od / 2 / (rw + gap)) : 1);
           for (let k = 0; k < cnt; k++) {
             const ro = od / 2 - k * (rw + gap), ri = ro - rw;
             if (ro <= 0) break;
@@ -334,12 +353,16 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         },
         7(v, T, exp, ls) {
           const [cx, cy, od, id, gap, r] = v, ro = od / 2, ri = id / 2, g = gap / 2, out = [];
-          const ao = Math.asin(Math.min(1, g / ro)), ai = Math.asin(Math.min(1, g / Math.max(ri, 1e-9)));
-          const no = arcSteps(ro * st.toMM * ls, Math.PI / 2 - 2 * ao, chord), ni = arcSteps(Math.max(ri, 1e-9) * st.toMM * ls, Math.PI / 2 - 2 * ai, chord);
+          // Each quadrant is the annulus outside the gap's cross. When the gap's corner lies outside
+          // the inner circle (g√2 ≥ ri) the inner edge is that corner, not an arc.
+          const corner = g * Math.SQRT2 >= ri;
+          const ao = Math.asin(Math.min(1, g / ro)), ai = corner ? 0 : Math.asin(g / ri);
+          const no = arcSteps(ro * st.toMM * ls, Math.PI / 2 - 2 * ao, chord), ni = corner ? 0 : arcSteps(ri * st.toMM * ls, Math.PI / 2 - 2 * ai, chord);
           for (let q = 0; q < 4; q++) {
             const ring = [], a0 = q * Math.PI / 2, a1 = a0 + Math.PI / 2;
             for (let k = 0; k <= no; k++) { const t = a0 + ao + (a1 - a0 - 2 * ao) * k / no; ring.push(T([cx + ro * Math.cos(t), cy + ro * Math.sin(t)], r)); }
-            for (let k = ni; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / ni; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
+            if (corner) ring.push(T([cx + (q === 1 || q === 2 ? -g : g), cy + (q >= 2 ? -g : g)], r));
+            else for (let k = ni; k >= 0; k--) { const t = a0 + ai + (a1 - a0 - 2 * ai) * k / ni; ring.push(T([cx + ri * Math.cos(t), cy + ri * Math.sin(t)], r)); }
             out.push({k: "poly", rings: [ring], dark: exp});
           }
           return out;
@@ -363,7 +386,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const holed = (outer, h, inscribed) => {
           if (!(h > 0)) return false;
           if (h / 2 >= inscribed) {
-            if (!badHoles.has(a.code)) { badHoles.add(a.code); warnings.push("aperture D" + a.code + ": hole does not fit inside the aperture; its flashes are not drawn"); }
+            report(a.code, "aperture D" + a.code + ": hole does not fit inside the aperture; its flashes are not drawn");
             return true;
           }
           const ring = outer(), hole = circlePoly(x, y, h / 2 * ls, chord);
@@ -383,26 +406,32 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           const ring = () => hull([...circlePoly(a1[0], a1[1], r * ls, chord), ...circlePoly(a2[0], a2[1], r * ls, chord)]);
           if (!holed(ring, p[2], r)) pushShape({k: "capsule", x1: a1[0], y1: a1[1], x2: a2[0], y2: a2[1], r: r * ls, dark: isDark});
         } else if (a.type === "P") {
-          const R = p[0] / 2, n = Math.max(3, Math.round(a.params[1] || 3)), r0 = a.params[2] || 0, ring = [];
+          const R = p[0] / 2, n = polygonVertices(a.params[1]), r0 = a.params[2] || 0, ring = [];
           for (let k = 0; k < n; k++) { const ang = (r0 + 360 * k / n) * Math.PI / 180; ring.push(Tloc([R * Math.cos(ang), R * Math.sin(ang)])); }
           if (!holed(() => ring, (a.params[3] || 0) * st.toMM, R * Math.cos(Math.PI / n))) pushShape({k: "poly", rings: [ring], dark: isDark});
         } else if (a.type === "M") {
           // Exposure off erases only within the same macro (4.5.1, Exposure Parameter): with any
           // such primitive the flash is one group whose primitives keep their exposure as `dark`.
           const vars = [0, ...a.params], parts = [];
+          const T = (q, r) => {
+            const t = rot(q, r);
+            return Tloc([t[0] * st.toMM, t[1] * st.toMM]);
+          };
           for (const prim of a.macro || []) {
-            if (prim.assign) { vars[prim.assign] = evalExpr(prim.expr, vars); continue; }
-            const v = prim.args.map(e => evalExpr(e, vars)), code = prim.code;
-            if (code === 0) continue;
-            // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always on.
-            const exp = code === 6 || code === 7 || v[0] !== 0;
-            const T = (q, r) => {
-              const t = rot(q, r);
-              return Tloc([t[0] * st.toMM, t[1] * st.toMM]);
-            };
-            const make = PRIMITIVES[code];
-            if (make) parts.push(...make(v, T, exp, ls));
-            else warnings.push("macro primitive " + code + " is not supported");
+            // A malformed primitive is left out of the flash; the rest of the file still reads.
+            try {
+              if (prim.assign) { vars[prim.assign] = evalExpr(prim.expr, vars); continue; }
+              const v = prim.args.map(e => evalExpr(e, vars)), code = prim.code;
+              if (code === 0) continue;
+              // Primitives 6 (Moiré) and 7 (Thermal) have no exposure parameter: always on.
+              const exp = code === 6 || code === 7 || v[0] !== 0;
+              const make = PRIMITIVES[code];
+              if (make) parts.push(...make(v, T, exp, ls));
+              else warnings.push("macro primitive " + code + " is not supported");
+            } catch (e) {
+              report(a.code + ":" + (prim.code ?? "$" + prim.assign), "aperture D" + a.code + " (" + a.name + "): " +
+                (e instanceof RangeError ? "macro expression is too deeply nested" : e.message) + "; that primitive is not drawn");
+            }
           }
           if (parts.every(sh => sh.dark)) for (const sh of parts) { sh.dark = isDark; pushShape(sh); }
           else pushShape({k: "group", shapes: parts, dark: isDark});
@@ -482,11 +511,16 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (!sr) return;
         const block = c.shapes.slice(sr.start), fl = c.flashes.slice(sr.flashStart);
         const dr = c.draws.slice(sr.drawStart), rg = c.regions.slice(sr.regionStart);
+        if (c.shapes.length + (sr.x * sr.y - 1) * (block.length + fl.length + dr.length + rg.length) > MAX_OBJECTS) {
+          warnings.push("step and repeat " + sr.x + "x" + sr.y + " is too large to expand; drawn once");
+          return;
+        }
         for (let xi = 0; xi < sr.x; xi++) for (let yi = 0; yi < sr.y; yi++) {
           if (!xi && !yi) continue;
-          const dx = xi * sr.i, dy = yi * sr.j;
-          for (const s of block) c.shapes.push(moveShape(s, dx, dy));
-          for (const f of fl) c.flashes.push({...f, x: f.x + dx, y: f.y + dy, shapes: f.shapes.map(s => moveShape(s, dx, dy))});
+          const dx = xi * sr.i, dy = yi * sr.j, moved = new Map();
+          for (const s of block) { const m = moveShape(s, dx, dy); moved.set(s, m); c.shapes.push(m); }
+          // A flash's shapes are the film's own shapes (block children excepted): its copies are too.
+          for (const f of fl) c.flashes.push({...f, x: f.x + dx, y: f.y + dy, shapes: f.shapes.map(s => moved.get(s) ?? moveShape(s, dx, dy))});
           for (const d of dr) c.draws.push({...d, points: d.points.map(p => [p[0] + dx, p[1] + dy])});
           for (const r of rg) c.regions.push({...r, ring: r.ring.map(p => [p[0] + dx, p[1] + dy])});
         }
@@ -516,7 +550,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           return true;
         }],
         [h => h.startsWith("FS"), (head, c) => {
-          const m = /^FS([LTD])?([AI])?X(\d)(\d)Y(\d)(\d)/.exec(head);
+          const m = /^FS([LTD])?([AI])?(?:N\d)?(?:G\d)?X(\d)(\d)Y(\d)(\d)/.exec(head);
           if (!m) { warnings.push("bad FS " + head); return; }
           st.fmt = {zeros: m[1] === "T" ? "T" : "L", mode: m[2] === "I" ? "I" : "A", x: [+m[3], +m[4]], y: [+m[5], +m[6]]};
           c.incremental = st.fmt.mode === "I";
@@ -526,7 +560,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           const m = /^ADD(\d+)([^,]+)(?:,(.*))?$/.exec(head);
           if (!m) { warnings.push("bad AD " + head); return; }
           const name = m[2], params = m[3] ? m[3].split("X").map(Number) : [];
-          const std = /^[CROP]$/.test(name);
+          const std = /^[CROP]$/.test(name), need = name === "C" ? 1 : 2;
+          // C, R, O and P need their sizes (Gerber 2024.05, 4.4): without them nothing can be drawn.
+          if (std && !(params.length >= need && params.slice(0, need).every(v => Number.isFinite(v) && v >= 0)))
+            warnings.push("aperture D" + m[1] + " " + name + " has invalid sizes " + (m[3] ?? "(none)"));
           apertures.set(+m[1], {code: +m[1], type: std ? name : "M", name, params, macro: std ? null : macros.get(name), fn: st.apFn, attrs: Object.keys(apAttrs).length ? {...apAttrs} : null});
           if (!std && !macros.has(name)) warnings.push("aperture macro " + name + " is not defined");
         }],
@@ -648,6 +685,10 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       // D03: flash the current aperture; a block aperture also records its flashes, draws and regions.
       function flash(to, c) {
         if (!c.ap) { warnings.push("flash without an aperture"); return; }
+        if (c.ap.type === "B" && c.shapes.length + c.ap.block.shapes.length > MAX_OBJECTS) {
+          report("B" + c.ap.code, "block aperture D" + c.ap.code + " flashed too often to expand; later flashes are not drawn");
+          return;
+        }
         const attrs = st.objAttrs;
         const s = apertureShapes(c.ap, to, c.dark, c.lm, c.lr, c.ls, attrs);
         c.shapes.push(...s);
@@ -672,7 +713,6 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       // One word command; true at M02 (end of file).
       function word(w, c) {
-        if (w.startsWith("G04")) return;
         if (w === "M02" || w === "M00" || w === "M01") return w === "M02";
         let g;
         while ((g = /^G(\d+)/.exec(w))) { gCode(+g[1], c); w = w.slice(g[0].length); }
@@ -690,11 +730,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (d) c.cur = to;
         if (d === 3) flash(to, c);
       }
+      let ended = false;
       for (const cmd of gerberCommands(text, warnings)) {
         const c = ctx();
         if (cmd.ext) extended(cmd.ext, c);
-        else if (word(cmd.word, c)) break;
+        else if (word(cmd.word, c)) { ended = true; break; }
       }
+      if (!ended) warnings.push("no M02 at the end of the file; it may be truncated");
       while (ctxStack.length > 1) {
         const orphan = ctxStack.pop();
         warnings.push("unterminated aperture block D" + orphan.blockCode);
@@ -718,10 +760,15 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // Ucamco's XNC Format Specification 2021.11, 3.13-3.14 (G02/G03 X Y A, arc up to a half turn,
     // radius modal), with I/J as the centre offset from the start; R#X#Y# repeats the last hole #
     // times by that step.
+    // Zero mode: LZ or TZ on the INCH/METRIC line, or KiCad's "; FORMAT={3:3/ ... / suppress leading
+    // zeros}" comment. A file that states neither is read with leading zeros omitted (TZ), as EAGLE
+    // writes it, and says so whenever that choice changes a coordinate (a short, non-zero coordinate
+    // without a decimal point). Nothing outside the corpus settles the default: from memory, and not
+    // checked, gerbv guesses the mode from the digit counts when the header is silent.
     function parseExcellon(text) {
       const warnings = [], tools = {}, hits = [], slots = [], missingTools = new Set();
-      let units = null, zeros = "LZ", fmt = null, header = false, tool = null, cur = [0, 0], plated = null, route = false, routeStart = null, incremental = false;
-      let motion = 1, radius = null;
+      let units = null, zeros = null, fmt = null, header = false, tool = null, cur = [0, 0], plated = null, route = false, routeStart = null, incremental = false;
+      let motion = 1, radius = null, ended = false, zerosAssumed = false;
       const scale = () => units === "in" ? MM_PER_IN : 1;
       function selectedTool() {
         const cutter = tools[tool];
@@ -735,6 +782,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (s == null) return null;
         if (s.includes(".")) return +s * scale();
         const f = fmt || (units === "in" ? [2, 4] : [3, 3]), neg = s.startsWith("-"), dg = s.replace(/^[+-]/, "");
+        if (!zeros && dg.length < f[0] + f[1] && +dg) zerosAssumed = true;
         const v = zeros === "LZ" ? +dg.padEnd(f[0] + f[1], "0") / 10 ** f[1] : +dg / 10 ** f[1];
         return (neg ? -v : v) * scale();
       }
@@ -771,6 +819,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (!t) continue;
         if (t.startsWith(";")) {
           const ff = /FILE_FORMAT=(\d):(\d)/.exec(t); if (ff) fmt = [+ff[1], +ff[2]];
+          const kf = /FORMAT=\{(\d):(\d)\/[^/}]*\/[^/}]*\/\s*(suppress leading zeros|suppress trailing zeros|keep zeros)/i.exec(t);
+          if (kf) { fmt = [+kf[1], +kf[2]]; zeros ||= /leading/i.test(kf[3]) ? "TZ" : /trailing/i.test(kf[3]) ? "LZ" : "KEEP"; }
           const ty = /TYPE=(PLATED|NON_PLATED)/.exec(t); if (ty) plated = ty[1] === "PLATED";
           const x2 = /TF\.FileFunction,(Plated|NonPlated)/.exec(t); if (x2) plated = x2[1] === "Plated";
           continue;
@@ -805,7 +855,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           else if (code === "G05") { routeStart = null; route = false; motion = 1; }
           else if (code === "M15") routeStart = cur.slice();
           else if (code === "M16" || code === "M17") routeStart = null;
-          else if (code !== "M30" && code !== "M00") known = false;
+          else if (code === "M30" || code === "M00") ended = true;
+          else known = false;
         }
         if (!known) { warnings.push("unparsed drill line " + l.slice(0, 24)); continue; }
         if (w.T != null) {
@@ -827,6 +878,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (w.R != null) {
           const n = Math.round(+w.R), dx = num(w.X) ?? 0, dy = num(w.Y) ?? 0;
           if (!(n >= 0) || !Number.isFinite(dx) || !Number.isFinite(dy)) { warnings.push("invalid drill repeat"); continue; }
+          if (hits.length + n > MAX_OBJECTS) { warnings.push("drill repeat R" + w.R + " is too large to expand"); continue; }
           const cutter = selectedTool();
           for (let k = 1; k <= n; k++) {
             cur = [cur[0] + dx, cur[1] + dy];
@@ -849,6 +901,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const cutter = selectedTool();
         if (cutter) hits.push({x: p[0], y: p[1], d: cutter.d, tool, plated: cutter.plated ?? plated});
       }
+      if (zerosAssumed) warnings.push("drill file states neither LZ nor TZ; coordinates were read with leading zeros omitted (TZ)");
+      if (!ended) warnings.push("no M30 at the end of the drill file; it may be truncated");
       return {units, tools, hits, slots, warnings};
     }
 
