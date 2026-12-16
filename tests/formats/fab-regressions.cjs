@@ -478,6 +478,15 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
     const pieces = F.fracture([[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], [[[5, 5], [7, 2], [3, 2]]]);
     assert.ok(pieces.length >= 2 && pieces.every(r => F.simpleLoops(r) === null), "fracture gives simple pieces");
   }
+  // A stroke that plots to one point is written as a flash, and the stats count what the film holds.
+  {
+    const {p, pcb} = board("Dot"), model = F.analyse(p, pcb), silk = model.layers.get("Silk");
+    silk.push({t: "stroke", points: [[21, 22], [21, 22.0000001]], width: .2}, {t: "stroke", points: [[21, 23], [25, 23]], width: .2});
+    const layer = F.gerberLayers(model).find(row => row.key === "Silk"), out = F.gerber(model, layer, F.settle({date, origin: "absolute"}));
+    const read = parseGerber(out.content);
+    assert.match(out.content, /^X21000000Y-22000000D03\*$/m, "the one-point stroke is a flash");
+    assert.equal(out.stats.flashes, read.flashCount, "stats count the one-point stroke as the flash the reader sees");
+  }
   // Simple contours are untouched, and cut-ins are not split.
   assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 10], [0, 10]]), null);
   assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 5], [7, 5], [7, 3], [3, 3], [3, 7], [7, 7], [7, 5], [10, 5], [10, 10], [0, 10]]), null);

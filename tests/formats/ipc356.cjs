@@ -492,6 +492,14 @@ function assertStrict80(text) {
   assert.ok(res.warnings.some(w => /80-column IPC-D-356A P NNAME limit/.test(w)), "truncation warning emitted");
   assert.equal(r2p1.net, SPACED, "leading and trailing spaces in NNAME alias round-trip verbatim");
 
+  // A name IPC-D-356A cannot hold is written with "?" and says so (an EAGLE board names a net "D17_B_ToBUSù").
+  pcb.items.find(i => i.ref === "R2").pinNets["2"] = "BUSù";
+  pcb.items.find(i => i.ref === "R2").ref = "R2µ";
+  const accented = I.build(p, pcb, {date});
+  assert.equal(assertStrict80(accented.content).parsed.records.find(r => r.ref === "R2?" && r.pin === "2").net, "BUS?");
+  assert.ok(accented.warnings.includes("Net name \"BUSù\" is not printable ASCII and was written as \"BUS?\"."), "net name change is reported");
+  assert.ok(accented.warnings.includes("Reference designator \"R2µ\" is not printable ASCII and was written as \"R2?\"."), "reference change is reported");
+
   // check() rejects C and P lines > 80 chars, and accepts space-signed positive coordinates.
   assert.equal(I.check("C  " + "X".repeat(78) + "\r\n" + res.content).ok, false, ">80-col C record rejected");
   assert.equal(I.check(res.content.replace(/^P  JOB .*/m, "P  JOB " + "J".repeat(74))).ok, false, ">80-col P record rejected");

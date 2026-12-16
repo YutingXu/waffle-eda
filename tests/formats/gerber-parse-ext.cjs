@@ -306,6 +306,59 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.deepEqual([unrouted.hits.map(h => h.x), unrouted.slots.map(sl => [sl.a, sl.b]), unrouted.warnings.length], [[0], [[[5, 0], [6, 0]]], 1], "an arc outside a route is reported, not drilled");
 }
 
+// 5f. Damaged and older files read in bounded time and say what they skipped.
+{
+  const H = "%FSLAX36Y36*%\n%MOMM*%\n";
+  const area = (g, s = .002) => {
+    const grid = P.gridFor([g.bbox], s), img = P.rasterize(g.shapes, grid);
+    return img.reduce((n, v) => n + v, 0) * s * s;
+  };
+  // An Excellon header that states neither LZ nor TZ (EAGLE's default) omits leading zeros.
+  const eagle = P.parseExcellon("%\nM48\nM72\nT01C0.0236\n%\nT01\nX3550Y5900\nX10000Y1000\nM30\n");
+  assert.deepEqual(eagle.hits.map(h => [+h.x.toFixed(4), +h.y.toFixed(4)]), [[9.017, 14.986], [25.4, 2.54]], "digits without a stated zero mode are tenths of a thousandth");
+  const full = P.parseExcellon("M48\nINCH\n;FILE_FORMAT=2:5\nT1C0.03\n%\nT1\nX0107874Y0109520\nM30\n");
+  assert.deepEqual(full.hits.map(h => [+h.x.toFixed(4), +h.y.toFixed(4)]), [[27.4, 27.8181]], "all digits present read the same either way");
+  // The assumption is reported only when it changes a coordinate.
+  assert.deepEqual(eagle.warnings, ["drill file states neither LZ nor TZ; coordinates were read with leading zeros omitted (TZ)"]);
+  assert.deepEqual(full.warnings, [], "every digit present: nothing was assumed");
+  // KiCad states digits and zero mode in a comment.
+  const kicad = mode => P.parseExcellon("M48\n; FORMAT={3:3/ absolute / metric / " + mode + "}\nMETRIC\nT1C0.8\n%\nT1\nX12Y5\nM30\n");
+  assert.deepEqual([kicad("suppress leading zeros").hits[0].x, kicad("suppress leading zeros").warnings], [.012, []]);
+  assert.deepEqual([kicad("suppress trailing zeros").hits[0].x, kicad("suppress trailing zeros").warnings], [120, []]);
+  // Truncated files are named as possibly truncated.
+  assert.deepEqual(P.parseExcellon("M48\nMETRIC,TZ\nT1C0.8\n%\nT1\nX5.0Y5.0\n").warnings, ["no M30 at the end of the drill file; it may be truncated"]);
+  assert.deepEqual(P.parseGerber(H + "%ADD10C,0.5*%\nD10*\nX0Y0D03*\n").warnings, ["no M02 at the end of the file; it may be truncated"]);
+  // Older format statements with N and G fields, and the G4 comment form.
+  const fsng = P.parseGerber("%FSLAN2G2X34Y34D3M2*%\n%MOMM*%\n%ADD10C,1*%\nG4 old comment with spaces*\nD10*\nX01000Y02000D03*\nM02*\n");
+  assert.deepEqual([fsng.warnings, fsng.format.x, fsng.flashes[0].x, fsng.flashes[0].y], [[], [3, 4], .1, .2]);
+  // A thermal whose gap leaves the inner circle has square inner corners (Gerber 2024.05, 4.5.1.8).
+  const thermal = P.parseGerber(H + "%AMTH*7,0,0,2,0.6,0.5,0*%\n%ADD10TH*%\nD10*\nX0Y0D03*\nM02*\n");
+  // The unit disc less the gap cross (two bars of half width g clipped to the disc, overlapping in a
+  // 2g square); the inner disc lies wholly inside the cross because g·√2 > 0.3.
+  const g = .25, bar = 2 * (g * Math.sqrt(1 - g * g) + Math.asin(g)), want = Math.PI - 2 * bar + 4 * g * g;
+  assert.ok(Math.abs(area(thermal) - want) < .005, "thermal area " + area(thermal).toFixed(4) + ", expected " + want.toFixed(4));
+  // Counts that would allocate without bound are clamped or refused with a warning.
+  const poly = P.parseGerber(H + "%ADD10P,1X10000000*%\nD10*\nX0Y0D03*\nM02*\n");
+  assert.deepEqual([poly.shapes[0].rings[0].length, poly.warnings], [12, ["polygon with 10000000 vertices drawn with 12"]]);
+  const outline = P.parseGerber(H + "%AMOL*4,1,10000000,0,0,1,0,0*%\n%ADD10OL*%\nD10*\nX0Y0D03*\nM02*\n");
+  assert.deepEqual(outline.warnings, ["aperture D10 (OL): outline with 10000000 vertices has too few coordinates; that primitive is not drawn"]);
+  const moire = P.parseGerber(H + "%AMMO*6,0,0,2,0,0,100000000,0.1,3,0*%\n%ADD10MO*%\nD10*\nX0Y0D03*\nM02*\n");
+  assert.ok(moire.shapes.length < 10, "a moiré with no ring step draws one ring, not " + moire.shapes.length);
+  const sr = P.parseGerber(H + "%ADD10C,0.5*%\n%SRX5000Y5000I1J1*%\nD10*\nX0Y0D03*\n%SR*%\nM02*\n");
+  assert.deepEqual([sr.flashes.length, sr.warnings], [1, ["step and repeat 5000x5000 is too large to expand; drawn once"]]);
+  // Each repeat's flash record holds the film's shape, not a second copy of it.
+  const sr3 = P.parseGerber(H + "%ADD10C,0.5*%\n%SRX3Y1I2J0*%\nD10*\nX0Y0D03*\n%SR*%\nM02*\n");
+  assert.deepEqual(sr3.flashes.map(f => [f.x, f.shapes[0] === sr3.shapes.find(s => s.x === f.x)]), [[0, true], [2, true], [4, true]]);
+  assert.deepEqual(P.parseExcellon("M48\nMETRIC\nT1C1\n%\nT1\nX0Y0\nR100000000X1.0\nM30\n").warnings, ["drill repeat R100000000 is too large to expand"]);
+  // A malformed macro expression leaves that primitive out instead of failing the whole file.
+  const bad = P.parseGerber(H + "%AMBX*1,1,($1,0,0*%\n%ADD10BX,1*%\n%ADD11C,1*%\nD10*\nX0Y0D03*\nD11*\nX5000000Y0D03*\nM02*\n");
+  assert.deepEqual([bad.flashCount, bad.warnings], [2, ["aperture D10 (BX): macro expression: missing ) in ($1; that primitive is not drawn"]]);
+  const deep = P.parseGerber(H + "%AMDP*1,1," + "(".repeat(20000) + "1" + ")".repeat(20000) + ",0,0*%\n%ADD10DP*%\nD10*\nX0Y0D03*\nM02*\n");
+  assert.deepEqual(deep.warnings, ["aperture D10 (DP): macro expression is too deeply nested; that primitive is not drawn"]);
+  // A standard aperture without its size cannot be drawn and says so.
+  assert.deepEqual(P.parseGerber(H + "%ADD10C*%\nD10*\nX0Y0D03*\nM02*\n").warnings, ["aperture D10 C has invalid sizes (none)"]);
+}
+
 // 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters
 require("../support/async-suite.cjs")(async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";
