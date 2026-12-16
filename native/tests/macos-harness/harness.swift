@@ -1351,6 +1351,10 @@ extension Desktop {
         log(["push", "exec", "bad", "ref", "legacy"].allSatisfy { (q[$0] as? String).map { $0 != "RAN" } ?? false },
             "the native Git bridge refuses writes, unknown keys, option-like values and old single-file reads",
             q.filter { ["push","exec","bad","ref","legacy"].contains($0.key) })
+        // The page renders as on screen, also for unattended runs with the display asleep or the window behind
+        // others: the picker starts its log read after an animation frame, which a hidden page never gets.
+        HarnessScreen.present(d.window, web: d.web)
+        _ = await js("WafflePower.host({occluded:false}); return true")
         // Revision picker
         _ = await js("WaffleLazy.need('WaffleGitPicker').then(() => WaffleGitPicker.pickPair({title: 'Compare revisions', after: {type: 'working'}})); return true")
         _ = await until(15) { await truthy("return document.querySelectorAll('dialog.gp-dialog[open] .gp-row').length === 7") }
@@ -1368,9 +1372,6 @@ extension Desktop {
             graph["branches"] as? [String] == ["feature/connector", "main"] && graph["tags"] as? [String] == ["v0.1"],
             "revision picker: commit graph with lanes, branch and tag chips", graph)
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
-        // The page renders as on screen, also for unattended runs with the display asleep.
-        HarnessScreen.present(d.window, web: d.web)
-        _ = await js("WafflePower.host({occluded:false}); return true")
         // The native file-origin worker must produce real design summaries and previews.
         _ = await js("WaffleNavHost.act('project-history'); return true")
         let visual = await until(20) { await truthy("""
