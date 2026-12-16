@@ -2611,6 +2611,23 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         self.assertIn("together with", self.tool("import_design", {"paths": ["demo.kicad_pro"]}, error=True))
         self.assertEqual(revision(self.path), self.digest)
 
+    def test_drc_pours_an_imported_eagle_board(self):
+        """An Eagle board stores its signal polygons unpoured: the first DRC pours them, opened or saved as Waffle.
+        run_drc and check each pour first in a server of their own."""
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "import"
+        for name in ("demo-eagle.sch", "demo-eagle.brd"):
+            (self.dir / name).write_bytes((fixtures / name).read_bytes())
+        self.start()
+        saved = Path(self.tool("import_design", {"paths": ["demo-eagle.sch", "demo-eagle.brd"], "name": "Eagle", "mode": "save-as"}, timeout=20)["path"])
+        for project in (self.dir / "demo-eagle.brd", saved):
+            self.path = project
+            self.start()
+            self.assertGreater(self.tool("run_drc", {}, timeout=30)["total"], 0, project.name)
+            self.start()
+            check = self.tool("check", {"domains": ["layout"]}, timeout=30)
+            self.assertEqual(check["notes"], [], project.name)
+            self.assertIn("layout.unrouted", check["by_check"], project.name)
+
     def test_outputs_cannot_overwrite_the_project_or_git(self):
         """Output jobs cannot overwrite Design.waffle or .git/HEAD."""
         git = self.dir / ".git"
