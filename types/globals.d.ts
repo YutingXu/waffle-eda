@@ -22,7 +22,6 @@ type WaffleGen<K extends string> = K extends keyof WaffleGenerated ? WaffleGener
 
 /** A File the host picked; library files picked for reloading carry their canonical path. */
 type HostFile = File & {path?: string};
-interface HostSaveResult { saved?: boolean; path?: string; base?: string; token?: string; gitToken?: string; [k: string]: unknown; }
 /**
  * window.WaffleHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
  * frozen. In a browser it is undefined: always test `globalThis.WaffleHost` (or `?.`) first.
@@ -40,7 +39,6 @@ interface WaffleHostAPI {
   macShortcutBadge?(node: HTMLElement, visual: HTMLElement, spoken: string): void;
   open(extensions?: string[], options?: {into?: boolean}): Promise<HostFile[]>;
   finishedOpening(success: boolean): void;
-  acceptProject(file: File): void;
   acceptHistorySource(files: File[]): void;
   importSaveKey?(file: File): string | null;
   bindImportSave?(selection: {file: File; files?: File[]}): string | null;
@@ -71,13 +69,6 @@ interface WaffleHostAPI {
   exportFile(name: string, data: string | Uint8Array, options?: {diagnostics?: boolean}): Promise<unknown>;
   printPDF(name: string, bytes: Uint8Array): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, file: File): Promise<unknown>;
-  /** True when the project was saved. */
-  save(name: string, text: string): Promise<boolean>;
-  readonly baseToken: string | null;
-  readonly savedToken: string | null;
-  saveInPlace(payload: {text: string} | {patch: unknown; compact?: boolean}): Promise<HostSaveResult>;
-  compactProject(): Promise<{compacted: boolean; [k: string]: unknown}>;
-  openedProjectText(): Promise<string | null>;
   /** Lock and presence sidecars beside the adopted native project. */
   collabLocks?(grant?: string): Promise<{session: string; machine: string; now: number; project?: {size: number; modified: number; inode?: number}; locks: {key: string; text: string; modified: number}[]}>;
   collabLockWrite?(grant: string, key: string, data: Record<string, unknown>, mode: "create" | "replace" | "takeover"): Promise<{written: boolean; exists?: boolean; missing?: boolean; owner?: boolean}>;
@@ -97,14 +88,9 @@ interface WaffleHostAPI {
     rendererTerminations?: Partial<Record<"exited" | "unresponsive" | "browserExited" | "memoryLimit" | "terminated", number>>;
   } | null>;
   startRecoverySession(session: string): void;
-  pendingCrashRecovery(): Promise<unknown> | null;
-  restoreCrashProject(path: string): Promise<boolean>;
   recentFiles(): unknown[];
   refreshRecentFiles(): Promise<unknown[]>;
   openRecent(entry: {path: string} | string, options?: {activate?: boolean}): Promise<HostFile[]>;
-  writeRecovery(text: string | {hunks: unknown[]; size: number; length: number}): Promise<unknown>;
-  pendingRecovery(): Promise<unknown>;
-  discardRecovery(): Promise<unknown>;
   readFile(path: string): Promise<HostFile>;
   /** run:external (app/external-tools.js): programs the user chose; the host keeps the paths. */
   externalToolList(): Promise<{platform: string; tools: Record<string, {path: string; name: string}>}>;
