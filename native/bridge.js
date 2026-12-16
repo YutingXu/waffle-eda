@@ -675,17 +675,21 @@
     return folderGitGrant;
   }
   // A Git request pins a shared snapshot of the folder while git runs beside other folder requests, and the
-  // host refuses a folder write meanwhile ("A project reader or writer is busy"). So a write waits for this
-  // page's Git requests to finish, and a Git request waits until a waiting write has been sent.
+  // host refuses a folder write meanwhile ("A project reader or writer is busy"); a write in progress refuses
+  // a Git request's snapshot in turn. So a write waits for this page's Git requests in flight, and a Git
+  // request waits until every write of this page has been answered. With nothing in flight either is sent at once.
   const gitRequests = new Set(), addGitRequest = gitRequests.add.bind(gitRequests), dropGitRequest = gitRequests.delete.bind(gitRequests);
-  let writeTurn = null;
+  const folderWrites = new Set(), addFolderWrite = folderWrites.add.bind(folderWrites), dropFolderWrite = folderWrites.delete.bind(folderWrites);
+  const settled = requests => Promise.allSettled([...requests]);
   function afterGitRequests(write) {
-    if (!gitRequests.size) return write();
-    const turn = writeTurn = (async () => { while (gitRequests.size) await Promise.allSettled([...gitRequests]); })();
-    return turn.then(() => { if (writeTurn === turn) writeTurn = null; return write(); });
+    const writing = gitRequests.size ? (async () => { while (gitRequests.size) await settled(gitRequests); return write(); })() : write();
+    addFolderWrite(writing);
+    const drop = () => { dropFolderWrite(writing); };
+    writing.then(drop, drop);
+    return writing;
   }
   async function readGit(action, payload={}) {
-    while(writeTurn)await writeTurn;
+    while(folderWrites.size)await settled(folderWrites);
     const token=activeFolderGrant(), generation=projectGeneration;
     if(!token)throw Error("Save or open a Waffle project to compare its Git revision.");
     const reading=request(action,{...payload,token});
