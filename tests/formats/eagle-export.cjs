@@ -434,8 +434,9 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   }
 }
 {
-  // EAGLE joins every pwr pin, shown or hidden, to the net named after the pin as it is written in
-  // the file; Waffle keeps a power pin on whatever net it is wired to.
+  // EAGLE joins a pwr pin that no net references, shown or hidden, to the net named after the pin as it
+  // is written in the file; a pin reference keeps a pwr pin on its own net (EAGLE's own boards put such a
+  // pin's pad on the wired net). Waffle keeps a power pin on whatever net it is wired to.
   const POWER = /Power pins not on the net named after the pin/;
   const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
   const build = (def,wired) => {
@@ -468,20 +469,23 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   // U2: every pin on the net named after the pin as it is written, less an @n suffix: both GND pins on GND.
   const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND_2"],
     ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD/IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
-  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pwr",VOUT:"pas",VIN:"pas","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pas"},
-    "hidden or visible power pins off the net named after their written name export as passive; unwired hidden VDD connects implicitly to VDD");
+  assert.deepEqual(dirsOf("U1"),{VCC:"pwr",VDD:"pwr",VOUT:"pas",VIN:"pwr","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
+    "power pins wired to any net stay pwr (the pin reference keeps them there); only the unwired visible VOUT exports as passive; unwired hidden VDD connects implicitly to VDD");
   assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
     "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix; a slash is kept");
   assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && POWER.test(r.reason)),"export report records the demoted power pins on the part");
   assert.ok(!out.rows.some(r=>r.source.object==="u2" && POWER.test(r.reason)),"a part with every power pin on its own net needs no row");
-  for (const n of [3,4]) assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/"+n && r.status==="approximated" && POWER.test(r.reason)),
-    "export report records the demoted visible power pin "+n);
+  assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/3" && r.status==="approximated" && POWER.test(r.reason)),
+    "export report records the demoted visible power pin 3");
+  assert.ok(!out.rows.some(r=>r.source.object==="reg/G$1/pin/4" && POWER.test(r.reason || "")),"VIN, wired to +12V, is not demoted");
   const rt = importPair([file("PowerPins.sch",text)]).model, rtSch = rt.documents[0], rtDefs = new Map(rt.library.map(d=>[d.id,d]));
-  const rtU1 = rtSch.items.find(i=>i.kind==="part" && i.ref==="U1");
-  assert.equal(A.connectivity(rtSch,rtDefs).byPin.get(rtU1.id+"/1"),"+5V","U1 pin 1 stays on +5V without shorting to VCC");
-  // A part with no pads writes its pins under their numbers, so a VCC pin on VCC is written as pin 1, off net 1.
+  const rtU1 = rtSch.items.find(i=>i.kind==="part" && i.ref==="U1"), rtNets = A.connectivity(rtSch,rtDefs).byPin;
+  assert.deepEqual(["1","4","8"].map(n=>rtNets.get(rtU1.id+"/"+n)),["+5V","+12V","GND_2"],"wired power pins stay on their nets without shorting to the pin's name");
+  assert.equal(rtSch.items.filter(i=>i.kind==="part").map(i=>rtDefs.get(i.def)).flatMap(d=>d.symbol.pins).filter(q=>q.electrical === 7).length,15,
+    "every power pin but U1's unwired VOUT reads back as a power pin");
+  // A part with no pads writes its pins under their numbers: wired, a power pin stays pwr on any net.
   const bare = build({...structuredClone(reg),id:"bare",footprint:null},[["u1","1","VCC"],["u2","1","1"]]);
-  assert.equal(bare.dirsOf("U1")["1"],"pas","a pin written under its number is matched against that number");
+  assert.equal(bare.dirsOf("U1")["1"],"pwr","a pin written under its number and wired stays pwr");
   assert.equal(bare.dirsOf("U2")["1"],"pwr","a pin written under its number stays pwr on the net of that number");
 
   // Unplaced gate with power pins: only gate 1 is placed, so gate 2's VCC/GND are disconnected in Waffle
@@ -554,7 +558,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     // Case 2: U? #1 wires shared VCC to VCC; U? #2 wires shared VCC to +5V.
     const diff = runDup("+5V");
     assert.equal(diff.powerDir("U?"),"pwr","first U? is not wrongly demoted when second U? wires VCC to +5V");
-    assert.equal(diff.powerDir("U?_2"),"pas","second U? on +5V demotes VCC to passive");
+    assert.equal(diff.powerDir("U?_2"),"pwr","second U? on +5V keeps VCC pwr: its pin reference keeps it on +5V");
     assert.ok(!diff.out.rows.some(r=>r.source.object==="ua" && POWER.test(r.reason)),"first U? gets no power-pin warning");
     const rtDiff = importPair([file("DupDiff.sch",diff.text)]).model, rtDSch = rtDiff.documents[0], rtDDefs = new Map(rtDiff.library.map(d=>[d.id,d]));
     const rtDC = A.connectivity(rtDSch,rtDDefs);
@@ -565,7 +569,8 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
 // What used to change on its way through Waffle and back to EAGLE: a curved silk line (written as
 // sampled segments), a copper rectangle (written as a polygon, which EAGLE pours), technology and part
 // attributes (dropped), a no-connect pin (written passive), a slash in a package name (written "_"), and
-// an element or gate drawing no name or value (given EAGLE's >NAME and >VALUE placeholders).
+// an element or gate drawing no name or value (given EAGLE's >NAME and >VALUE placeholders, then hidden
+// NAME and VALUE attributes, which read back as hidden labels the source did not have).
 {
   const keepSch = sch.replace(/R0603/g,"R-EU_0603/10").replace('<technologies><technology name=""/></technologies>',
     '<technologies><technology name=""><attribute name="MPN" value="RC0603FR-0710KL"/></technology></technologies>')
@@ -585,10 +590,16 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.match(keptSch,/<part name="R1" [^>]*>\s*<attribute name="TOLERANCE" value="1%"\/>/,"the part's own attribute is written");
   assert.match(keptSch,/<pin name="2" [^>]*direction="nc"/,"a no-connect pin stays nc");
   assert.match(keptBrd,/<package name="R-EU_0603\/10">/,"a slash in a package name is kept");
-  const j1 = /<element name="J1" [^>]*>([\s\S]*?)<\/element>/.exec(keptBrd)?.[1] || "";
-  assert.deepEqual([...j1.matchAll(/<attribute name="(\w+)"[^>]*display="(\w+)"/g)].map(m=>m[1]+"="+m[2]),["NAME=off","VALUE=off"],
-    "an element whose package draws no name or value shows none in EAGLE either");
+  const keptXml = WaffleEagleImport.parseXML(keptBrd), allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const j1 = allOf(keptXml,"element").find(e=>e.attrs.name === "J1"), j1Package = allOf(keptXml,"package").find(p=>p.attrs.name === j1.attrs.package);
+  assert.deepEqual([j1.children.length,allOf(j1Package,"text").map(t=>t.text)],[0,[]],
+    "an element whose package draws no name or value shows none in EAGLE either: no attribute, no placeholder in its package");
   const again = importPair([file("Keep.sch",keptSch),file("Keep.brd",keptBrd)]).model;
+  const labelsOf = model => {
+    const part = model.documents.at(-1).items.find(i=>i.kind==="part" && i.ref==="J1");
+    return [part.refAt,part.valueAt,part.showRef,part.showValue,part.boardLabels,part.hiddenBoardLabels];
+  };
+  assert.deepEqual(labelsOf(again),labelsOf(first),"and it reads back with no labels, shown or hidden");
   const r1 = again.documents[0].items.find(i=>i.kind==="part" && i.ref==="R1"), r1Def = again.library.find(d=>d.id===r1.def);
   assert.equal(r1.parameters?.TOLERANCE,"1%","the part attribute reads back on the part");
   assert.equal(r1Def.parameters?.MPN,"RC0603FR-0710KL","the technology attribute reads back on the device");
@@ -596,6 +607,34 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.equal(amp.showValue,false,"a gate whose symbol has no >VALUE shows no value");
   assert.ok(!/<attribute name="VALUE"[^>]*display="value"/.test(/<instance part="IC1"[^>]*>[\s\S]*?<\/instance>/.exec(keptSch)?.[0] || ""),"and none is added on export");
   assert.deepEqual(again.documents.at(-1).items.filter(i=>i.kind==="graphic" && i.layer==="Silk").length,1,"the curved line reads back as one line");
+}
+// Signals are written in the order the source file had them (the order its copper imported in), not
+// the order the first element's pads name their nets: a round trip keeps the board's items, and so the
+// pours a fabrication note lists, in order.
+{
+  const signals = board.slice(board.indexOf("<signal "),board.indexOf("</signals>")), sig = signals.slice(0,signals.indexOf("</signal>")+9);
+  const swapped = board.replace(signals,signals.slice(sig.length).replace(/^\s*/,"")+"\n"+sig+"\n");
+  const first = importPair([file("Order.brd",swapped)]), text = write(first.model,first.provenance,{scope:"project"}).files[0].text;
+  assert.deepEqual([...text.matchAll(/<signal name="([^"]+)"/g)].map(m=>m[1]),["GND","SIG"],"GND, first in the source, is written first");
+  const order = model => model.documents[0].items.filter(i=>i.net).map(i=>i.kind+" "+i.net);
+  assert.deepEqual(order(importPair([file("Order.brd",text)]).model),order(first.model),"and the copper reads back in the order it was imported");
+}
+// A package keeps its name: one placed on both sides is written once (the import holds a definition per
+// side), and two packages of one name from different source libraries go to libraries of their own, as
+// EAGLE names a package once per library. Both used to come back renamed R0603_2.
+{
+  const other = '<library name="other"><packages><package name="R0603"><smd name="1" x="-0.75" y="0" dx="0.8" dy="0.9" layer="1"/>' +
+    '<smd name="2" x="0.75" y="0" dx="0.8" dy="0.9" layer="1"/></package></packages></library>';
+  const brd = board.replace("</libraries>",other+"</libraries>").replace("</elements>",
+    '<element name="R2" library="atrium-test" package="R0603" value="1k" x="10" y="20" rot="MR90"/>' +
+    '<element name="R3" library="other" package="R0603" value="2k" x="10" y="25"/></elements>');
+  const first = importPair([file("Shelf.brd",brd)]).model, text = write(first,undefined,{scope:"project"}).files[0].text;
+  const xml = WaffleEagleImport.parseXML(text), allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  assert.deepEqual(allOf(xml,"library").map(l=>l.attrs.name+": "+allOf(l,"package").map(p=>p.attrs.name).join(" ")),["Waffle: R0603 HDR2","Waffle_2: R0603"],
+    "R0603 is written once for R1 and R2, and the other library's R0603 in a library of its own");
+  assert.deepEqual(allOf(xml,"element").map(e=>e.attrs.name+" "+e.attrs.library+"/"+e.attrs.package),["R1 Waffle/R0603","J1 Waffle/HDR2","R2 Waffle/R0603","R3 Waffle_2/R0603"]);
+  const names = model => model.documents[0].items.filter(i=>i.kind === "part").map(i=>i.ref+" "+model.library.find(d=>d.id === i.def).name);
+  assert.deepEqual(names(importPair([file("Shelf.brd",text)]).model),names(first),"every part reads back with its package's name");
 }
 // Pins used to be written as invisible points, so a pin read back with no length, no line, the wrong
 // side, no bubble or wedge and both labels hidden. Each pin keeps its length, side, function and labels.
