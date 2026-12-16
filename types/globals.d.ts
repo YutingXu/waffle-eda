@@ -240,6 +240,8 @@ interface WaffleModelAPI {
   arcPoint(arc: {c:readonly number[]; r:number}, angle: number): Point;
   arcSweep(arc: {start:number; end:number; ccw:boolean}): number;
   arcProjection(arc: Omit<CircularArc, "kind"|"c"> & {c:readonly number[]}, step?: number): Point[];
+  /** The arc as a native project file holds it: centre and radius to 1 nm, start and sweep to the nanodegree. */
+  fileArc<T extends CircularArc>(arc: T): T;
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
   boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
