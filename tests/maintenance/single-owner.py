@@ -538,11 +538,30 @@ KIT_FAMILIES = {
         "packages/pdn/pdn-view.js": 1, "packages/schematic-authoring/wire-edit.js": 2, "packages/si/si.js": 1,
         "packages/view3d/view3d-measure-layers.js": 1, "shared/geometry-graphics/geometry.js": 1,
     }),
+    # JavaScriptCore's optimizing compiler (the macOS app's WKWebView; JavaScriptCore 22626.1.17.11.6 on macOS 27.3)
+    # answers true for every input, 1e16, Infinity and NaN included, once the code is hot. Reproduction (run with
+    # /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc):
+    #   const check = v => Number.isSafeInteger(Math.floor(v));
+    #   for (let i = 0; i < 300000; i++) check(i % 97 + .5);
+    #   print(check(1e16), check(Infinity), check(NaN));   // true true true; Node and a cold run: false false false
+    #   print(Number.isSafeInteger(1e16));                 // false: the bare check is right
+    # Math.round, Math.ceil, Math.trunc and Number.isInteger go the same way. So does the two-step form
+    # (const c = Math.floor(v); return Number.isSafeInteger(c);) when the check is the rounded value's only use,
+    # which this census cannot see; a value that is also used again (returned, divided, compared) was answered
+    # correctly in every probe.
+    "KIT08": ("integer check of a rounded value",
+              "WaffleGeometry.safeCell, which compares Math.abs(n) with Number.MAX_SAFE_INTEGER: JavaScriptCore's "
+              "optimizing compiler answers Number.isSafeInteger(Math.floor(x)) and Number.isInteger(Math.floor(x)) "
+              "with true for every x once the code is hot",
+              re.compile(r'\bNumber\.is(?:Safe)?Integer\(\s*Math\.(?:floor|round|ceil|trunc)\('), {}),
 }
+# The roots a family is counted in, beyond app/.
+KIT_ROOTS = {"KIT08": ("app", "mcp", "native/bridge.js")}
 
 
-def kit_counts(pattern, root):
-    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "app"], capture_output=True, text=True, check=True).stdout.split("\0")
+def kit_counts(pattern, root, roots=("app",)):
+    """Matches per file, keyed by the path below app/ (other roots keep their repo path)."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *roots], capture_output=True, text=True, check=True).stdout.split("\0")
     counts = {}
     for path in listed:
         if path.endswith((".js", ".mjs")) and "/vendor/" not in path:
@@ -554,13 +573,15 @@ def kit_counts(pattern, root):
 
 def kit_findings(root):
     for row, (what, owner, pattern, known) in KIT_FAMILIES.items():
-        counts = kit_counts(pattern, root)
+        roots = KIT_ROOTS.get(row, ("app",))
+        counts = kit_counts(pattern, root, roots)
         for path in sorted(set(counts) | set(known)):
             have, allowed = counts.get(path, 0), known.get(path, 0)
+            shown = path if any(path == r or path.startswith(r + "/") for r in roots if r != "app") else "app/" + path
             if have > allowed:
-                yield f"app/{path}: {row}: {have - allowed} new private {what}; use {owner}"
+                yield f"{shown}: {row}: {have - allowed} new private {what}; use {owner}"
             elif have < allowed:
-                yield f"app/{path}: {row}: {allowed - have} {what} retired; lower its count in KIT_FAMILIES"
+                yield f"{shown}: {row}: {allowed - have} {what} retired; lower its count in KIT_FAMILIES"
 
 # Exact expression boundaries. These loops author native vertices, independent
 # hole placements or a fixed lattice. Winding, import grammar and output
@@ -1237,6 +1258,8 @@ def controls():
         "KIT05": ("c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;", "const crc = WaffleZip.crc32(bytes);"),
         "KIT06": ("const key = (x + OFF) * SPAN + (y + OFF);", "grid.insert(id, x0, y0, x1, y1);"),
         "KIT07": ("const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;", "const d = K.pointSegmentDistance(p, a, b);"),
+        "KIT08": ("const walkable = v => Number.isSafeInteger(Math.floor(v / size));", "const walkable = v => K.safeCell(Math.floor(v / size));"),
+        "KIT08 isInteger": ("if (!Number.isInteger( Math.round(t * 1e6))) return;", "const exact = Math.round(t * 1e6); if (Number.isSafeInteger(exact) && exact / 1e6 === t) return exact;"),
         "KIT07 min": ("const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));", "const t = Math.max(0, Math.min(1, u));"),
     }
     for row, (copy, delegate) in kit.items():

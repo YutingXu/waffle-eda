@@ -571,16 +571,18 @@ globalThis.Waffle = (() => {
     if (!source?.footprint || source.stub || source.mirrorOf) return def.footprint;
     const innerBefore = +legacy[2] || 0;
     const inner = Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l => /^Inner \d+$/.test(l?.key)).length : innerBefore;
-    // One read per definition, inner-layer count and mirror inputs, with or without an undo store (workers have none), so
-    // the same inputs give the same object everywhere. The library version, where known, also catches an
-    // edit in place; a changed version that gives the same correction keeps the earlier object.
+    // One read per definition, inner-layer count and mirror inputs, with or without an undo store (workers have
+    // none), so the same inputs give the same object everywhere. An edit in place moves the board's library
+    // version where one is known; without one, the two definitions' content is compared with the read's.
+    // A changed read that gives the same correction keeps the earlier object.
     const version = doc && globalThis.WaffleUndoStore?.documentVersions?.(doc)?.library;
+    const content = version == null ? JSON.stringify([def, source]) : undefined;
     let reads = mirrorReads.get(def);
     if (!reads) mirrorReads.set(def, reads = new Map());
     const prior = reads.get(inner);
     const same = prior?.source === source && prior.sourceFootprint === source.footprint && prior.sig === def.mirrorSig &&
       prior.stored === def.footprint;
-    if (same && (version === undefined || prior.version === version)) return prior.value;
+    if (same && prior.version === version && prior.content === content) return prior.value;
     const pads = def.footprint.pads || [];
     const fixArtwork = !legacy[1] && pads.some(padArtwork) &&
       (inner || !pads.some(p => Object.keys(p.padStack || {}).some(k => /^Inner \d+$/.test(k))));
@@ -598,7 +600,7 @@ globalThis.Waffle = (() => {
       }
     }
     if (same && value !== def.footprint && sameGeometry(prior.value, value)) value = prior.value;
-    reads.set(inner, {source, sourceFootprint: source.footprint, sig: def.mirrorSig, version, stored: def.footprint, value});
+    reads.set(inner, {source, sourceFootprint: source.footprint, sig: def.mirrorSig, version, content, stored: def.footprint, value});
     return value;
   }
   // Multi-gate symbols (symbol.parts > 1) and alternate display modes (symbol.displayModes /
