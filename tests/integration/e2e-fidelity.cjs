@@ -1,6 +1,7 @@
 "use strict";
 // End-to-end fidelity, fast tier: import -> model checks against the source -> outputs ->
-// comparison with the original tool's own outputs -> render stage -> native round trip, on the
+// comparison with the original tool's own outputs -> render stage -> native round trip -> foreign
+// round trip (export to Altium, import that export, compare), on the
 // vendored PiDP-11 I/O Expander (tests/fixtures/altium/pidp11-io-expander, BSD-2-Clause; its
 // altium-outputs-reva/ are the Gerber and NC drill files Altium Designer generated for this exact
 // PcbDoc). The oracles are never Waffle: an independent PcbDoc reader (tests/e2e/altium-oracle.cjs)
@@ -35,14 +36,15 @@ assert.deepEqual(failures.map(r => r.id + " " + JSON.stringify(r.metric) + " " +
 assert.deepEqual(fixed.map(r => r.id + " (" + r.bug + ")"), [], "listed known failures now pass: remove them from tests/e2e/known-failures.json");
 // The stages that must have run: a stage that throws reports "stage.<name>", which is a failure above.
 for (const id of ["model.tracks", "model.pads", "model.vias", "model.slots", "model.netlist", "model.outline", "model.placement", "checks.erc-drc",
-  "outputs.generated", "outputs.netlist", "plot.GTL", "plot.GBL", "drill", "render.GTL", "render.GBL", "roundtrip.reopen-no-rewrite"])
+  "outputs.generated", "outputs.netlist", "plot.GTL", "plot.GBL", "drill", "render.GTL", "render.GBL", "roundtrip.reopen-no-rewrite",
+  "foreign.export", "foreign.deterministic", "foreign.reimport-model", "foreign.fixed-point", "foreign.outputs-identical"])
   assert(report.results.some(r => r.id === id), id + " did not run");
 
 // Mutations: each must add a gating failure the clean run does not have.
 const canvasText = fs.readFileSync(path.join(ROOT, "app/shell/canvas-host/canvas.js"), "utf8");
 for (const name of ["any-pad-to-round", "track-width", "track-endpoint", "layer-remap", "drop-polygon", "pour-outline-stroke"]) {
   let applied;
-  const spec = {fixture, sources, references, roundTrip:false};
+  const spec = {fixture, sources, references, roundTrip:false, foreign:false};
   if (P.SOURCE_MUTATIONS[name]) applied = P.applySourceMutation(name, () => canvasText);
   else spec.mutate = model => { applied = P.MUTATIONS[name](model); };
   let mutated;
