@@ -452,6 +452,17 @@ assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
   P.boardOf(moved).items.find(i => i.id === "pour-piece").net = "OTHER";
   const both = P.foreignModelCheck(extra, moved);
   assert.deepEqual([both.metric.changed.graphics, both.metric.changed.copper], [2, 1], both.detail.join("; "));
+  // Two tracks within the matcher's tolerance of each other (a 1 um track beside a 2 um one) read back in
+  // another order pair with their own copies, and a part's channel (a path of fresh ids) is an id.
+  const close = JSON.parse(JSON.stringify(example)), part = P.boardOf(close).items.find(i => i.kind === "part");
+  part.channel = "sheet-a/symbol-a";
+  P.boardOf(close).items.push({kind:"track", id:"short-a", layer:"Top", points:[[139, 96.212132], [138.99881, 96.213321]], width:0.127, net},
+    {kind:"track", id:"short-b", layer:"Top", points:[[138.999999, 96.212133], [139, 96.212132]], width:0.127, net});
+  const reordered = JSON.parse(JSON.stringify(close)), items = P.boardOf(reordered).items;
+  items.splice(items.findIndex(i => i.id === "short-a"), 2, ...items.filter(i => i.id.startsWith("short-")).reverse());
+  items.find(i => i.id === part.id).channel = "sheet-b/symbol-b";
+  const unchanged = P.foreignModelCheck(close, reordered);
+  assert.equal(unchanged.pass, true, unchanged.detail.join("; "));
   const files = text => [{name:"a.txt", bytes:utf8(text)}];
   assert.deepEqual(P.compareFiles(files("x 1\ny 2\n"), files("x 1\ny 2\n")).metric, {files:1, byteIdentical:1, changed:0, changedLines:{}});
   assert.deepEqual(P.compareFiles(files("x 1\ny 2\n"), files("x 1\ny 3\n")).metric, {files:1, byteIdentical:0, changed:1, changedLines:{"a.txt":1}});

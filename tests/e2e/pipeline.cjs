@@ -884,7 +884,11 @@ function differ(out, text, deviation = 0) {
   if (out.examples.length < 3) out.examples.push(text);
 }
 function rowsDiff(before, after, out = classDiff()) {
-  const m = match(before, after);
+  // Rows read back unchanged pair first. The matcher takes the first candidate within its tolerance, so
+  // two rows closer than that to each other (a 1 um track beside a 2 um one) could swap partners when the
+  // reader lists them in another order, and show as moved.
+  const same = match(before.map(r => ({...r, tol:r.tol.map(() => EXACT), row:r})), after), rest = match(same.missing.map(r => r.row), same.extra);
+  const m = {missing:rest.missing, extra:rest.extra, pairs:[...same.pairs.map(([s, w]) => [s.row, w]), ...rest.pairs]};
   out.compared += before.length;
   for (const r of m.missing) differ(out, "lost " + describe(r));
   for (const r of m.extra) differ(out, "new " + describe(r));
@@ -920,8 +924,9 @@ function netsDiff(before, after, out = classDiff()) {
   for (const line of [...n.diff, ...n.extra.map(k => "new group " + k.slice(0, 80)), ...n.renamed.map(r => "renamed " + r)]) differ(out, line);
   return out;
 }
-// Ids are made fresh by every import: they never compare. Rules and documents are keyed by content.
-const IDS = new Set(["id", "board", "boards", "exceptBoards", "def", "link"]);
+// Ids are made fresh by every import: they never compare (a channel is the path of ids of the sheet
+// symbols a part is placed through). Rules and documents are keyed by content.
+const IDS = new Set(["id", "board", "boards", "exceptBoards", "def", "link", "channel"]);
 // Where a reader found an object, and the source's own object identities: fresh in every file the
 // writer makes (foreign.fixed-point shows a writer that does not carry identities through).
 const SOURCE_POINTERS = /^(sourceRecord|kicadPath)$|SourceId$/;
