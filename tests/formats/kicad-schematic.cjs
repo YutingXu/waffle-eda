@@ -158,6 +158,15 @@ try{
       {id:"a",kind:"netlabel",x:0,y:0,text:"NET_A"},{id:"b",kind:"netlabel",x:5.08,y:-5.08,text:"NET_B"});
     assert.equal(roundTrip(cross,cs,"collinear crossing stays two nets").counts.junctions,0);
     {
+      // A symbol read from KiCad keeps its own Footprint field where the source board places another footprint
+      // (navien: D5's symbol names PIPE-2, its footprint is PIPE-1), as Waffle's netlist and BOM read it.
+      const ex=WaffleParts.example(),sheet=ex.documents.find(d=>d.kind==="schematic"),r1=sheet.items.find(i=>i.ref==="R1");
+      const own={...ex.library.find(d=>d.id===r1.def),id:"kicad-r",footprint:undefined,footprintName:"R_Own",sourceName:"ex.kicad_sch"};
+      ex.library.push(own);r1.def=own.id;
+      const field=children(parse(K.exportSheet(ex,sheet).content),"symbol").find(i=>children(i,"property").some(([,k,v])=>k==="Reference"&&v==="R1"));
+      assert.equal(children(field,"property").find(([,k])=>k==="Footprint")[2],"Waffle:R_Own","a KiCad symbol's own footprint is written");
+    }
+    {
       // A net class directive on a wire or a label (import-kicad.js netClassDirectives) is written as a KiCad
       // netclass_flag and read back onto the same wire or label.
       const tagged=A.project("Net class directives",[]),ts=tagged.documents[0];

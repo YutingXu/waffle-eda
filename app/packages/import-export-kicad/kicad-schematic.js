@@ -306,7 +306,10 @@ globalThis.WaffleKiCadSchematic = (() => {
         const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
         const fallback=(j)=>vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
         const textAt=(off,j)=>page(off?A.world(off,i):fallback(j));
-        const footprint=linked.get(i.link)||i.footprintName||A.resolveFootprint(def,i)?.name||def.footprint?.name||def.footprintName||"";
+        // A symbol read from KiCad keeps its own Footprint field, as Waffle's netlist and BOM read it, even where
+        // the source board places another footprint; other parts name the footprint their linked board embeds.
+        const kicadOwn=!i.footprintName&&!def.footprint&&/\.kicad_sch$/i.test(def.sourceName||"")&&def.footprintName;
+        const footprint=kicadOwn||linked.get(i.link)||i.footprintName||A.resolveFootprint(def,i)?.name||def.footprint?.name||def.footprintName||"";
         if(footprint)report("Assigned footprints use the Waffle library nickname. Linked exported boards embed their footprints. Adding fresh footprints in KiCad requires a matching footprint library or reassignment.");
         const propAngle=cardinal%180,own=i.parameters||{};
         const fields=[property("Reference",i.ref,textAt(i.refAt,0),propAngle,1.72,i.showRef===false,i.refAt||vertical?"left":""),
