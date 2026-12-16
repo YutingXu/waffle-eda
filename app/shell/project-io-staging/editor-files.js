@@ -172,18 +172,22 @@ globalThis.WaffleEditorFiles = (() => {
     }
     return true;
   }
+  // The name dialog waits on the person. An undo, redo or mirror refresh meanwhile keeps the project (the document
+  // joins it as it is now); another project in its place, or the project closed, gets nothing, and the status line
+  // says so.
   function addDocument(kind,host,accept) {
-    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", owner = host.project();
+    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", held = WaffleProjectSession.hold(host);
+    const here = () => { if (held() === host.session()) return true; host.info(t("import_save.editor.changed_session")); return false; };
     const names = new Set(host.documentRefs().map(d => d.name.trim().toLowerCase()));
     let next = 1;
     while (names.has((base + " " + next).toLowerCase())) next++;
     promptValue(board ? "Add PCB layout" : "Add schematic sheet",base + " " + next,async name => {
-      if (host.project() !== owner) return;
+      if (!here()) return;
       if (board && !globalThis.WaffleConnectivity) {
         try { await globalThis.WaffleLazy.need("WaffleConnectivity"); }
-        catch (error) { if (host.project() === owner) host.info(error.message); return; }
+        catch (error) { if (here()) host.info(error.message); return; }
       }
-      if (host.project() !== owner || !validName(host,name,kind)) return;
+      if (!here() || !validName(host,name,kind)) return;
       const offered = globalThis.Waffle.sheet(kind,name);
       globalThis.WafflePrefs?.sheetDefaults?.(offered);
       accept(offered);

@@ -248,5 +248,54 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(u2.root(), null);
   }
 
-  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore");
+  // 6. A command that waits on the person holds its project (WaffleProjectSession.hold): the session while it holds
+  //    that project (projectEpoch), also under a new object; null once another project takes its place or the session
+  //    closes. Undo states keep the epoch of the project they hold, so an undo or redo brings it back.
+  {
+    const s = PS.create({name: "Held"}, "d1"), other = PS.create({name: "Other"}, "d2");
+    const open = new Map([[s.id, s], [other.id, other]]);
+    const host = {activeProjectId: () => s.id, session: id => open.get(id)};
+    assert.notEqual(s.projectEpoch, other.projectEpoch);
+    const held = PS.hold(host), first = s.projectEpoch;
+    s.project = {name: "Held"};
+    assert.equal(held(), s, "the same project under a new object is still held");
+    s.newProjectEpoch();
+    assert.equal(held(), null, "another project in the session's place is not");
+    const later = PS.hold(host);
+    s.projectEpoch = first;
+    assert.equal(held(), s, "an undo that brings the project back holds it again");
+    assert.equal(later(), null);
+    open.delete(s.id);
+    assert.equal(held(), null, "a closed project is not held");
+    assert.equal(PS.hold({activeProjectId: () => null, session: () => s})(), null, "no project, nothing held");
+
+    const u = Undo.create(), p = {name: "P", library: [], documents: [{id: "d1", kind: "schematic", items: [{id: "i1", x: 0}]}]};
+    const h = [], f = [];
+    Undo.use(u);
+    const m = Undo.mark(p, {current: "d1", projectEpoch: 7});
+    p.documents[0].items[0].x = 1;
+    Undo.checkpoint(h, f, m, "Open");
+    Undo.record(p);
+    assert.equal(Undo.jump(h, f, Undo.mark(p, {current: "d1", projectEpoch: 8}), -1).projectEpoch, 7);
+    assert.equal(Undo.jump(h, f, Undo.mark(p, {current: "d1", projectEpoch: 7}), 1).projectEpoch, 8);
+    u.dispose();
+  }
+
+  // 7. WaffleLeaveProject.unsaved: which participant a switch would ask about unsaved work, asking nobody. A switch
+  //    that settled the project's own changes (an undo of an Open) leaves only the drafts.
+  {
+    let held = "stroke", dirty = true;
+    const off = Leave.draft("probe-draft", Leave.order.notes, {state: () => held, message: "Discard?"});
+    const host = {activeSession: () => null, isDirty: () => dirty, on: () => () => {}};
+    assert.equal(Leave.unsaved(host, {settled: true}), "probe-draft");
+    assert.equal(Leave.unsaved(host, {reason: "mirror"}), null, "a same-project replace asks nobody");
+    held = null;
+    assert.equal(Leave.unsaved(host, {settled: true}), null);
+    assert.equal(Leave.unsaved(host, {prompt: () => true}), "project", "an unsettled switch asks about the project's own changes");
+    dirty = false;
+    assert.equal(Leave.unsaved(host, {prompt: () => true}), null);
+    off();
+  }
+
+  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore, held projects, unsaved work");
 });

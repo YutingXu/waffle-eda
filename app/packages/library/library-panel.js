@@ -1644,6 +1644,7 @@ globalThis.WaffleLibrary = (() => {
         mount: box => { box.replaceChildren(surface); },
         // The tab's ×, middle click and Delete ask the editor, which closes itself unless unsaved changes are kept.
         canClose: () => { if (!Object.hasOwn(surface, "requestClose")) return true; surface.requestClose(); return false; },
+        unsaved: () => !!surface.unsaved?.(),
         mayDiscard: () => { if (!surface.unsaved?.()) return true; V.show(id); return surface.mayDiscard(); },
         keep: () => surface.keepDraft?.(),
         onClose: () => { if (surface.open) surface.close(); }
