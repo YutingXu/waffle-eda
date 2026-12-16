@@ -14,7 +14,7 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 //    constraints: {maxHeightTop, maxHeightBottom}         mechanical constraints sent with the baseline
 //    enclosure: {name, digest, bytes, offset:[x,y,z], rz, gap, text?}  the reference enclosure (text when small)}
 // Keys: a part, free pad (hole) or keep-out is keyed by its item id; footprint holes by
-// "<part id>/<pad number>"; the board by "board"; bend lines by "bend:<id>". An object's IDX
+// "<part id>/<pad number>" ("#2", "#3" … appended when a number repeats); the board by "board"; bend lines by "bend:<id>". An object's IDX
 // identifier is {SystemScope "ATRIUM", Number key} unless MCAD created it (ids).
 //
 // A proposal: {id, batch, source ("idx"|"idf"|"step"|"enclosure"), kind, key, ident, label,
@@ -120,7 +120,9 @@ globalThis.WaffleMCAD = (() => {
     const p = S.paramHeight?.(item, def);
     if (p != null) return r4(p);
     const text = typeof m3?.stepText === "string" ? m3.stepText : project?.blobs?.[m3?.sha256]?.stepText;
-    if (typeof text === "string") { try { const b = S.readModel(text).bbox; return r4(Math.max(0.01, b[5] + (+m3.offset?.[2] || 0))); } catch { /* fall through */ } }
+    // The top of the model as placed: its tessellated extent turned and lifted by the footprint's model offset and rotation.
+    const b = typeof text === "string" ? S.extentOf(text) : null;
+    if (b) return r4(Math.max(0.01, G.WaffleGeometry.affine3D.bounds(S.eulerPlacement(m3.offset, m3.rotation).matrix, b)[5]));
     return r4(S.packageHeight?.(item, def) ?? 1);
   }
   const modelName = (item, def) => { const m = item.model3d || def?.model3d || def?.footprint?.model3d; return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
@@ -146,10 +148,15 @@ globalThis.WaffleMCAD = (() => {
         parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(i.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
           side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(i, def, project), package: String(def.footprint.name || def.name || def.id), def: def.id,
           model: modelName(i, def), locked: i.locked === true, ...(i.mirror === true && {mirror: true})});
+        // Footprints repeat pad numbers (shield tabs, mounting holes): the second hole of a number is "<part>/<number>#2".
+        const repeats = new Map();
         for (const p of def.footprint.pads || []) {
           const h = holeOf(p, i, datum);
-          if (h) opts.mechanicalHole?.(p, i, !h.plated || !!opts.pinHoles);
-          if (h && (!h.plated || opts.pinHoles)) holes.push({key: i.id + "/" + p.number, id: null, owner: i.id, ...h});
+          if (!h) continue;
+          const k = (repeats.get(p.number) || 0) + 1;
+          repeats.set(p.number, k);
+          opts.mechanicalHole?.(p, i, !h.plated || !!opts.pinHoles);
+          if (!h.plated || opts.pinHoles) holes.push({key: i.id + "/" + p.number + (k > 1 ? "#" + k : ""), id: null, owner: i.id, ...h});
         }
       } else if (i.kind === "pad") {
         const h = holeOf(i, null, datum);
@@ -226,14 +233,23 @@ globalThis.WaffleMCAD = (() => {
   // Each design object carries ident {scope, number} (or null) and, for parts, ref.
   function compare(project, doc, design, opts = {}) {
     opts = {...(design.compare || {}), ...opts};
-    const snap = snapshot(project, doc, opts), out = [], tol = opts.tolerance ?? 0.01;
+    // tolerance: how far apart two objects may be and still be one; precision: the smallest change the design
+    // can state (a section through single-precision STEP triangles, rounded to 0.1 um, then fitted, is good to about 1 um).
+    const snap = snapshot(project, doc, opts), out = [], tol = opts.tolerance ?? 0.01, same = Math.max(EPS, opts.precision ?? 0);
     const seen = new Set();
     const add = (kind, key, ident, label, before, after, extra) => out.push({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra});
-    const refs = new Map(snap.parts.map(p => [p.ref, p]));
+    const refs = new Map();
+    for (const p of snap.parts) { const l = refs.get(p.ref); if (l) l.push(p); else refs.set(p.ref, [p]); }
+    // A designator the board repeats (REF**, or none) names the nearest of its parts not yet matched; an empty one only a part in place.
+    function byRef(c) {
+      let best = null, d = c.ref ? Infinity : EPS;
+      for (const p of refs.get(c.ref) || []) { const e = Math.hypot(c.x - p.x, c.y - p.y); if (!seen.has(p.key) && e <= d) { best = p; d = e; } }
+      return best?.key;
+    }
     // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied.
     for (const c of design.parts || []) {
       let key = keyOf(doc, c.ident, snap);
-      if (!key && c.ref && refs.has(c.ref)) key = refs.get(c.ref).key;
+      if (!key && c.ref != null) key = byRef(c);
       const cur = key && snap.index.get(key);
       if (!cur || cur.ref == null) { add("info", null, c.ident, "MCAD has a component " + (c.ref || c.ident?.number || "") + " that is not on the board (not applied).", null, null); continue; }
       seen.add(key);
@@ -243,13 +259,15 @@ globalThis.WaffleMCAD = (() => {
       add("place", key, c.ident, cur.ref + " " + what + (cur.locked ? " (locked in Waffle)" : ""),
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref});
     }
-    // IDF 3.0 carries a slotted hole as a board cutout: a cutout on a slot's outline is that hole,
-    // and any new or edited stadium cutout (not matching an existing board cutout) becomes a hole proposal.
+    // IDF 3.0 carries a slotted hole as a board cutout, and a STEP section reads a hole wider than 6.5 mm as one:
+    // a cutout on a hole's outline is that hole, and any new or edited stadium cutout (not matching an existing
+    // board cutout) becomes a hole proposal.
     if (design.board?.cutouts?.length) {
       const slots = snap.holes.filter(h => h.slot).map(h => ({h, ring: BS().flattenContour(slotContour(h.slot[0], h.slot[1], h.d), .005)}));
+      const round = c => { const [x, y] = centroid(c); return snap.holes.find(h => !h.slot && !seen.has(h.key) && Math.hypot(h.x - x, h.y - y) <= tol && c.every(p => Math.abs(Math.hypot(p[0] - h.x, p[1] - h.y) - h.d / 2) <= tol)); };
       const drop = new Set();
       design.board.cutouts.forEach((c, idx) => {
-        const hit = slots.find(s => !seen.has(s.h.key) && samePoly(c, s.ring, tol));
+        const hole = round(c), hit = hole ? {h: hole} : slots.find(s => !seen.has(s.h.key) && samePoly(c, s.ring, tol));
         if (hit) { seen.add(hit.h.key); drop.add(idx); }
       });
       const extraHoles = [];
@@ -263,9 +281,23 @@ globalThis.WaffleMCAD = (() => {
       if (drop.size) design = {...design, board: {...design.board, cutouts: design.board.cutouts.filter((_, i) => !drop.has(i))},
         ...(extraHoles.length && {holes: [...(design.holes || []), ...extraHoles]})};
     }
+    // A section through a STEP board reads every small round loop as a hole: one on a round board cutout
+    // that the design does not otherwise carry is that cutout.
+    if (design.board?.cutouts && design.holes?.length && snap.board.cutouts.length) {
+      const free = snap.board.cutouts.filter(bc => !design.board.cutouts.some(c => samePoly(c, bc, tol))), moved = [];
+      const holes = design.holes.filter(h => {
+        const k = h.ident || h.slot ? -1 : free.findIndex(bc => bc.every(p => Math.abs(Math.hypot(p[0] - h.x, p[1] - h.y) - h.d / 2) <= tol));
+        if (k < 0) return true;
+        moved.push(free.splice(k, 1)[0]); return false;
+      });
+      if (moved.length) design = {...design, holes, board: {...design.board, cutouts: [...design.board.cutouts, ...moved]}};
+    }
     // Board outline and cutouts.
     if (design.board?.outline?.length >= 3) {
-      const b = snap.board, sameOuter = samePoly(design.board.outline, b.outline, tol), sameCuts = design.board.cutouts == null || sameSet(design.board.cutouts, b.cutouts, tol);
+      // Both sides as the board's material: a cutout meeting the edge is a notch in the outline (as STEP writes it).
+      const material = (outline, cutouts) => { const [a] = G.WaffleGeometryMaterial.profile(outline, cutouts); return {outline: a.outer.map(s => s.a), cutouts: a.holes.map(h => h.map(s => s.a))}; };
+      const b = snap.board, was = material(b.outline, b.cutouts), now = material(design.board.outline, design.board.cutouts ?? b.cutouts);
+      const sameOuter = samePoly(now.outline, was.outline, tol), sameCuts = design.board.cutouts == null || sameSet(now.cutouts, was.cutouts, tol);
       if (!sameOuter || !sameCuts) {
         const parts = [!sameOuter && "outline", !sameCuts && "cutouts"].filter(Boolean).join(" and ");
         add("outline", "board", design.board.ident, "Board " + parts + " changed" + (design.board.cutouts ? " (" + design.board.cutouts.length + " cutout" + (design.board.cutouts.length === 1 ? "" : "s") + ")" : ""),
@@ -295,11 +327,11 @@ globalThis.WaffleMCAD = (() => {
       if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
       seen.add(key);
       if (opts.ignorePlating || h._fromCutout) h = {...h, plated: cur.plated};
-      if (Math.hypot(h.x - cur.x, h.y - cur.y) <= EPS && Math.abs(h.d - cur.d) <= EPS && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
+      if (Math.hypot(h.x - cur.x, h.y - cur.y) <= same && Math.abs(h.d - cur.d) <= same && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
       if (cur.owner) { add("info", key, h.ident, "MCAD changed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null); continue; }
       const slotChanged = !sameSlot(h.slot, cur.slot, Math.max(tol, EPS));
       const label = (h.slot || cur.slot ? "Slot " + holeDesc(cur) + " → " + holeDesc(h) : "Hole Ø" + fmt(cur.d) + " → Ø" + fmt(h.d) + " mm")
-        + (Math.hypot(h.x - cur.x, h.y - cur.y) > EPS ? ", moved" : slotChanged ? ", changed" : "");
+        + (Math.hypot(h.x - cur.x, h.y - cur.y) > same ? ", moved" : slotChanged ? ", changed" : "");
       add("hole-change", key, h.ident, label, holePayload(cur), holePayload(h));
     }
     // Keep-outs and keep-ins.
@@ -318,7 +350,10 @@ globalThis.WaffleMCAD = (() => {
     const gone = new Set();
     for (const r of design.removed || []) { const key = keyOf(doc, r, snap); if (key) gone.add(key); }
     if (design.full) {
-      if (design.scope?.holes !== false && design.holes) for (const h of freeHoles) if (!seen.has(h.key)) gone.add(h.key);
+      // A hole inside one the design has (a via in a mounting hole, a duplicate via) is part of that opening, not removed.
+      const reach = snap.holes.reduce((m, o) => Math.max(m, o.d / 2), 0);
+      const within = h => holeGrid.query([h.x - reach, h.y - reach, h.x + reach, h.y + reach]).some(o => o !== h && o.d >= h.d && seen.has(o.key) && Math.hypot(o.x - h.x, o.y - h.y) + h.d / 2 <= o.d / 2 + same);
+      if (design.scope?.holes !== false && design.holes) for (const h of freeHoles) if (!seen.has(h.key) && !within(h)) gone.add(h.key);
       if (design.scope?.keepouts !== false && design.keepouts) for (const k of snap.keepouts) if (!seen.has(k.key)) gone.add(k.key);
     }
     for (const key of gone) {
