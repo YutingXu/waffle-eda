@@ -221,9 +221,13 @@ globalThis.WaffleSourceCopy = (() => {
         ...(Array.isArray(item.boardLabels) && {boardLabels: mirrorTextRows(item.boardLabels)}),
         ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
       })};
-    const cleanTarget = withoutRepours(target, repoured);
-    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repoured)),
-      mirLabels(withoutRepours(resolved(stored.documents[0], target), repoured)), cleanTarget);
+    // The editor's own repours (repouredOwners, as verifyDocument finds them) leave the alignment too: a
+    // project whose numbers are the native file's (a reopened save) restores its other
+    // source islands from the original only once those line up.
+    const repours = target.kind === "pcb" ? new Set([...repoured, ...repouredOwners(original, target)]) : repoured;
+    const cleanTarget = withoutRepours(target, repours);
+    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repours)),
+      mirLabels(withoutRepours(resolved(stored.documents[0], target), repours)), cleanTarget);
     const doc = fromNative(cleanOriginal, cleanStored, cleanTarget);
     if (review) {
       delete doc.sourceSha256;

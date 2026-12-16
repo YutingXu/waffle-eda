@@ -697,4 +697,17 @@ if(process.argv.includes("--fixtures")){
     assert.equal(partialReopen.items.find(i=>i.sourceRecord===mPart.sourceRecord).layer,"Top");
   }
 }
+// A project whose numbers are the native file's (a reopened save) is edited
+// and the editor repours the polygon around the edit itself. The other source islands still take their exact values
+// from the original: the copy writes the track and that polygon's fill.
+{
+  const name="PiDP11IOExpander.PcbDoc";
+  const bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name));
+  const p=persisted(imported(name,bytes)),doc=p.documents[0],defs=new Map(p.library.map(d=>[d.id,d]));
+  const track=doc.items.find(i=>i.kind==="track"&&i.layer==="Top"&&i.sourceRecord?.startsWith("tracks6/data#")&&!i.sourcePour);
+  track.width+=.0254;
+  globalThis.WaffleSignals?.attach?.(p);
+  WafflePolygonPour.apply(doc,defs,{project:p,only:[...WafflePolygonPour.affected(doc,[track.id],defs,{project:p})]});
+  editAndFill(prepare(p,bytes).records,track.sourceRecord);
+}
 console.log("High-level source copy, persistence, atomic rejection and legacy binding passed. "+external+" external document(s); "+linkedBoards+" verified board binding(s).");
