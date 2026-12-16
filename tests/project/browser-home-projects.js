@@ -228,6 +228,7 @@ module.exports = async function homeProjects(browser) {
     for (const selector of [".appbar .brand", ".quick-access .command-link", "#status", "#inspector", "#tools", ".editor-tabbar"]) {
       assert.deepEqual(await rightClick(selector), [true], selector + ": no browser menu");
       await page.keyboard.press("Escape");
+      await page.locator(".nav-menu-portal").waitFor({state: "detached"});
     }
     for (const [selector, where, want] of [
       [".project-tree > summary", null, ["Validate Project", "Add New to Project", "Add Existing to Project…", "Save Project", "Save Project As…", "Close Project", "Open Project…", "Project Options…"]],
@@ -243,23 +244,51 @@ module.exports = async function homeProjects(browser) {
     }
 
     // ---- 2. Add Existing to Project, then Close Project.
+    // Undo, like Add Existing, replaces the project object, and the Projects panel follows in its next frame. A
+    // right-click on the project, or a press on its menu button, before that frame opens the project's menu.
     assert.deepEqual(await page.evaluate(async () => {
       const H = WaffleNavHost, original = H.project();
       const next = Waffle.project("Undo Open control", []);
       await H.replaceProject(next, {force:true, dirty:false});
       const opened = H.project() === next;
-      // (The Projects panel follows the undo in its frame; flushChrome() brings it before the next right-click,
-      // which this script sends at once.)
-      H.historyGo(-1); H.flushChrome();
-      return [opened, H.project() === original];
-    }), [true, true], "ordinary project replacement stays undoable");
+      const menus = [], summary = document.querySelector(".project-tree > summary"), box = summary.getBoundingClientRect();
+      // The panel shows `next`; the undo then restores the original project object without a frame between.
+      const undoUnseen = () => { H.flushChrome(); H.historyGo(-1); };
+      const shown = async want => {
+        const menu = await WaffleLazy.need("WaffleContextMenu"), rows = [...document.querySelectorAll(".nav-menu-portal .nav-menu-item")];
+        menus.push(rows.some(row => row.textContent.startsWith(want)));
+        menu.close(false, true);
+      };
+      undoUnseen();
+      summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+      await shown("Add Existing to Project…");
+      H.historyGo(1); undoUnseen();
+      summary.closest(".project-entry").querySelector('[data-project-menu="more"]').click();
+      await shown("Validate Project");
+      return [opened, H.project() === original, menus];
+    }), [true, true, [true, true]], "ordinary project replacement stays undoable, and the project's menus open before the panel follows it");
+    // A refresh of the same project while its menu is open (a workspace window's mirror refresh; Add Existing and a
+    // history branch switch do the same) replaces the project object: the chosen command still acts. (Another
+    // project taking its place leaves the old menu inert: browser-workbench-tree.js, projectMenuTargets.)
+    assert.deepEqual(await page.evaluate(async () => {
+      const H = WaffleNavHost, act = H.act, acted = [], modules = WaffleLazy.forAction("erc", H.doc().kind);
+      if (modules) await WaffleLazy.need(modules);
+      const shown = H.project(), summary = document.querySelector(".project-tree > summary"), box = summary.getBoundingClientRect();
+      summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+      await WaffleLazy.need("WaffleContextMenu");
+      const item = [...document.querySelectorAll(".nav-menu-portal .nav-menu-item")].find(row => row.textContent.startsWith("Project Options…"));
+      const same = await H.replaceProject(Waffle.clone(shown), {workspaceMirror:true, force:true});
+      H.act = action => { acted.push(action); };
+      try { item.click(); } finally { H.act = act; }
+      return [same && H.project() !== shown, acted];
+    }), [true, ["erc"]], "a project menu command chosen after a refresh replaced the project object still acts");
 
     const before = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.id));
     const addExisting = async () => {
       await rightClick(".project-tree > summary");
-      const chooser = page.waitForEvent("filechooser");
-      await menu().locator(".nav-menu-item", {hasText: "Add Existing to Project…"}).click();
-      await (await chooser).setFiles(path.join(ALTIUM, "PiDP11IOExpander.SchDoc"));
+      await menu().waitFor();
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menu().locator(".nav-menu-item", {hasText: "Add Existing to Project…"}).click()]);
+      await chooser.setFiles(path.join(ALTIUM, "PiDP11IOExpander.SchDoc"));
     };
     await addExisting();
     await page.waitForFunction(n => WaffleNavHost.project().documents.length === n + 1, before.length, {timeout: 60000}).catch(async e => {

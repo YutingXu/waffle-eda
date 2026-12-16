@@ -12,7 +12,7 @@ globalThis.WaffleWorkbench = (() => {
   };
   const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator"),gridReadout=document.getElementById("grid-value"),schSnap=document.querySelector('.status-snap[data-scope="schematic"]');
   let initialProjectEntry=document.getElementById("documents")?.closest(".project-entry")||null;
-  const projectsBody=initialProjectEntry?.parentElement||null, projectOwners=new WeakMap();
+  const projectsBody=initialProjectEntry?.parentElement||null, projectIds=new WeakMap();
   const projectEntryTemplate=initialProjectEntry?.cloneNode(true)||null;
   if(projectEntryTemplate){
     projectEntryTemplate.querySelector("#project-name")?.removeAttribute("id");
@@ -105,10 +105,10 @@ globalThis.WaffleWorkbench = (() => {
     rightPress = null;
     const prior = keyboard || !press ? target : before?.isConnected && before !== document.body ? before : null;
     if (!host) return;
-    const entry = target.closest(".project-entry"), owner = entry ? projectOwners.get(entry) : null;
+    const entry = target.closest(".project-entry"), owner = entryOwner(entry, host);
+    if (!owner && projectIds.has(entry)) return; // closed since the panel last synced
     const project = owner?.project ?? host.project(), projectId = owner?.id ?? host.activeProjectId?.();
-    const open = !owner || (host.projects ? host.projects().some(p => p.project === project) : host.project() === project);
-    if (project && open) globalThis.WaffleLazy.need("WaffleContextMenu").then(
+    if (project) globalThis.WaffleLazy.need("WaffleContextMenu").then(
       menu => menu.explorer(host, target, x, y, {project, projectId, returnFocus:prior, pointer:!keyboard}), error => host.info(error.message));
   }
   // Read before the press focuses the row (Chrome focuses on mousedown; WebKit does not). A press while a
@@ -469,8 +469,8 @@ globalThis.WaffleWorkbench = (() => {
   projectsBody?.addEventListener("click", event => {
     const trigger = event.target.closest?.("[data-project-menu]");
     if (trigger) {
-      const host = globalThis.WaffleNavHost, owner = projectOwners.get(trigger.closest(".project-entry"));
-      if (owner?.project && host) globalThis.WaffleLazy.need("WaffleContextMenu").then(
+      const host = globalThis.WaffleNavHost, owner = entryOwner(trigger.closest(".project-entry"), host);
+      if (owner) globalThis.WaffleLazy.need("WaffleContextMenu").then(
         menu => menu.projectActions(host, trigger, owner.project, owner.id), error => host.info(error.message));
       return;
     }
@@ -481,15 +481,24 @@ globalThis.WaffleWorkbench = (() => {
     const pad = coarse ? Math.max(4, (44 - (chevron?.width || 12)) / 2) : 4;
     const hitChevron = !!(chevron && event.detail > 0 && event.clientX >= chevron.left - pad && event.clientX <= chevron.right + pad);
     if (hitChevron) return;
-    const entry = summary.closest(".project-entry"), owner = entry && projectOwners.get(entry);
-    if (entry?.dataset.active === "false" && owner?.id) {
+    const entry = summary.closest(".project-entry"), id = projectIds.get(entry);
+    if (entry?.dataset.active === "false" && id != null) {
       event.preventDefault();
       const details = summary.parentElement;
-      Promise.resolve(activateProjectFn?.(owner.id)).then(ok => {
+      Promise.resolve(activateProjectFn?.(id)).then(ok => {
         if (ok !== false && details?.isConnected) openProjectDetails(details, summary, event);
       }, () => {});
     }
   });
+  // The open project an entry of the Projects panel stands for, asked of the workspace when a press arrives. The
+  // panel syncs in the frame after a change, and a change can replace the project object (Add Existing, undo and
+  // redo do), so the panel keeps only each entry's id: a project object kept here would be the one before such a
+  // change until that frame, and a menu opened on it would find it closed and open nothing. Null for an entry not
+  // synced yet or closed since.
+  function entryOwner(entry, host) {
+    const id = entry ? projectIds.get(entry) : undefined, session = id != null && host ? host.session(id) : null;
+    return session ? {id, project: session.project} : null;
+  }
   let treeLoading, latestExplorer;
   function updateProjectEntryLabels(dom, name) {
     if (dom.title && dom.title.textContent !== name) dom.title.textContent = name;
@@ -548,14 +557,14 @@ globalThis.WaffleWorkbench = (() => {
         }
       } else if (dom.dirtyDot) { dom.dirtyDot.remove(); dom.dirtyDot = null; }
       updateProjectEntryLabels(dom, item.name || item.project.name || "Untitled");
-      projectOwners.set(dom.root, item);
+      projectIds.set(dom.root, item.id);
       const onSelect = item.active ? select : docId => activate?.(item.id, docId);
       pairs.push([dom, item, onSelect]);
     }
     let lostFocus = false;
     for (const [id, dom] of projectEntries) if (!keep.has(id)) {
       if (activeEl && dom.root.contains(activeEl)) lostFocus = true;
-      projectOwners.delete(dom.root);
+      projectIds.delete(dom.root);
       globalThis.WaffleProjectTree?.release?.(dom.docs);
       dom.root.remove();
       projectEntries.delete(id);

@@ -104,6 +104,29 @@ def room_for(secret):
     return hashlib.sha256(auth).hexdigest(), auth.hex()
 
 
+async def forgotten(relay, room, within):
+    """True once the relay has let every connection in `room` go and forgotten the room. A connection ends on
+    the relay after its client closes, when its serve() gets past what it is doing (reading a buffered frame,
+    waiting for a budget or a recipient); serve() then returns the connection's read reservation and leaves, and
+    the last to leave drops the room. This waits for that, not for a fixed time; `within` bounds the wait so a
+    connection the relay never lets go fails here."""
+    if room not in relay.rooms:
+        return True
+    gone, leave = asyncio.Event(), relay.leave
+    def leaving(peer):
+        leave(peer)
+        if room not in relay.rooms:
+            gone.set()
+    relay.leave = leaving
+    try:
+        await asyncio.wait_for(gone.wait(), within)
+        return True
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        del relay.leave
+
+
 async def http(port, path, headers=""):
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(("GET %s HTTP/1.1\r\nHost: x\r\n%s\r\n" % (path, headers)).encode())
@@ -331,7 +354,8 @@ async def main():
     assert 0 < peak_read[0] <= R.Limits.reading + R.Limits.read_cost * 300 * 1024, "read reservations stay within the budget (%d)" % peak_read[0]
     for c in readers:
         c.writer.close()
-    await asyncio.sleep(.5)
+    # The relay may still be reading frames these clients sent before they closed.
+    assert await forgotten(relay, rr_, R.Limits.read_wait), "the relay lets every reader go"
     assert R.Peer.reading == 0, "every reservation is returned (%d)" % R.Peer.reading
     R.Limits.reading, R.Limits.stall = old
 
@@ -384,8 +408,7 @@ async def main():
     assert m == {"t": "peer", "id": jb["id"], "joined": False}, m
     for client in (x, ok_join):
         client.writer.close()
-    await asyncio.sleep(.2)
-    assert other_room not in relay.rooms
+    assert await forgotten(relay, other_room, R.Limits.join_timeout), "an empty room is forgotten"
     task.cancel()
 
     # --dev serves the editor and sends /join there (the fragment survives the redirect), inside app/ only.
