@@ -311,6 +311,17 @@ async function checkScheme(page, label) {
   await cdp.detach();
 }
 
+// The first touch on a page waits in the editor while precision input loads (editor.js inputEvent) and is
+// replayed when it has; a hold is timed from that replay. Send the touch, then wait until the contact
+// recogniser has taken the replayed event of this type.
+async function untilTaken(page, type, send) {
+  await page.evaluate(type => window.__waffleInputTrace = (event, taken) => {
+    if (taken && event.type === type && event.pointerType === "touch") window.__waffleInputTrace = null;
+  }, type);
+  await send();
+  await page.waitForFunction(() => window.__waffleInputTrace === null);
+}
+
 // The owner outline of a part's text is hover-only: a touch never shows it, and a touch clears it.
 async function checkOwnerOutline(page, label) {
   // Part text picking (sch-fields.js) is an idle prefetch, or loads on the first move over a sheet; the
@@ -328,12 +339,8 @@ async function checkOwnerOutline(page, label) {
     return null;
   });
   assert.ok(spot, `${label}: a part text with an owner outline on mouse hover`);
-  // Labs can queue the first touch while precision input loads. Observe its actual replay before the mouse echo.
-  await page.evaluate(() => window.__waffleInputTrace = (event, taken) => {
-    if (taken && event.type === "pointerup" && event.pointerType === "touch") window.__waffleInputTrace = null;
-  });
-  await page.touchscreen.tap(...spot);
-  await page.waitForFunction(() => window.__waffleInputTrace === null);
+  // Observe the tap's actual replay before the mouse echo.
+  await untilTaken(page, "pointerup", () => page.touchscreen.tap(...spot));
   await page.evaluate(([x, y]) => WaffleNavHost.canvas().dispatchEvent(new PointerEvent("pointermove",
     {bubbles:true, pointerType:"mouse", pointerId:1, clientX:x, clientY:y, buttons:0})), spot);
   assert.notEqual(await page.evaluate(() => WaffleNavHost.fieldFocus()?.mode), "hover", `${label}: touch shows no owner outline`);
@@ -376,6 +383,26 @@ async function openDemo(page) {
   await page.addScriptTag({path:path.join(__dirname, "../pcb/dense-board.js")});
 }
 
+// Reduced motion keeps the cue but drops its scale pulse.
+async function checkReducedMotion(browser) {
+  const page = await browser.newPage({viewport:{width:1280, height:860}, hasTouch:true, reducedMotion:"reduce"});
+  try {
+    await openDemo(page);
+    await setup(page);
+    const t = await page.evaluate(targets, [N]);
+    t.part = t.parts[0];
+    const cdp = await page.context().newCDPSession(page);
+    // This is the page's first touch: the hold starts when the recogniser takes the replayed contact.
+    await untilTaken(page, "pointerdown", () => cdp.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{id:1, x:t.part.at[0], y:t.part.at[1]}]}));
+    await page.clock.runFor(520);
+    const cue = await page.evaluate(() => { const n = document.querySelector(".touch-lift");
+      return n && n.getAnimations().flatMap(a => a.effect.getKeyframes()).some(k => k.transform && k.transform !== "none"); });
+    await cdp.send("Input.dispatchTouchEvent", {type:"touchCancel", touchPoints:[]});
+    assert.equal(cue, false, "reduced motion: the lift cue shows without a scale pulse");
+    assert.equal(await page.locator(".touch-lift").count(),0,"cancelling a held touch removes the lift cue");
+  } finally { await page.close(); }
+}
+
 module.exports = async function touchScheme(browser) {
   for (const theme of ["light", "dark"]) {
     const label = theme;
@@ -390,22 +417,7 @@ module.exports = async function touchScheme(browser) {
       assert.deepEqual(errors, []);
     } finally { await page.close(); }
   }
-  // Reduced motion keeps the cue but drops its scale pulse.
-  const page = await browser.newPage({viewport:{width:1280, height:860}, hasTouch:true, reducedMotion:"reduce"});
-  try {
-    await openDemo(page);
-    await setup(page);
-    const t = await page.evaluate(targets, [N]);
-    t.part = t.parts[0];
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{id:1, x:t.part.at[0], y:t.part.at[1]}]});
-    await page.clock.runFor(520);
-    const cue = await page.evaluate(() => { const n = document.querySelector(".touch-lift");
-      return n && n.getAnimations().flatMap(a => a.effect.getKeyframes()).some(k => k.transform && k.transform !== "none"); });
-    await cdp.send("Input.dispatchTouchEvent", {type:"touchCancel", touchPoints:[]});
-    assert.equal(cue, false, "reduced motion: the lift cue shows without a scale pulse");
-    assert.equal(await page.locator(".touch-lift").count(),0,"cancelling a held touch removes the lift cue");
-  } finally { await page.close(); }
+  await checkReducedMotion(browser);
   console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, reduced motion");
 };
 
