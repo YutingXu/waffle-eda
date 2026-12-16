@@ -2677,12 +2677,11 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         part = next(i for d in design["documents"] for i in d["items"] if i.get("kind") == "part")
         before = authored_files(self.dir)
         part["value"] = "10k\ud800X"
-        with self.assertRaises((ValueError, subprocess.CalledProcessError)) as rejected:
-            write_design(self.path, design)
-        error = rejected.exception
-        message = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
-        self.assertIn("Unpaired Unicode surrogate", message)
-        self.assertEqual(authored_files(self.dir), before)
+        # Half of a surrogate pair cannot be written as UTF-8: the save keeps the project and writes U+FFFD.
+        write_design(self.path, design)
+        reread = next(i for d in read_design(self.path)["documents"] for i in d["items"] if i.get("id") == part["id"])
+        self.assertEqual(reread["value"], "10k\N{REPLACEMENT CHARACTER}X")
+        self.assertNotEqual(authored_files(self.dir), before)
         part["value"] = "10k Ω\N{REPLACEMENT CHARACTER}X"
         write_design(self.path, design)
         self.start("--allow-write")
