@@ -41,7 +41,8 @@
 #   windows  cross-build the Windows host: its shared-core tests, then the portable zip
 #            (scripts/build-windows.sh), with a pinned .NET 8 SDK installed in user space
 #            (scripts/ci/install-dotnet.sh; DOTNET=/path/to/dotnet to use another)
-#   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session)
+#   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session; runs in the background unless
+#            HARNESS_FOREGROUND=1, see run.sh)
 #   click    tests/support/click-through-cold-test.py, then scripts/click-through.sh pcb and schematic (warm + cold passes)
 #   perf     scripts/perf-canvas.sh, scripts/perf-pour.sh (tiled live repour budgets), scripts/perf-view-feel.sh (no blank zoom
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
@@ -243,7 +244,7 @@ for step in $steps; do
     windows) run "Windows host: core tests + cross-built package" windows_build
              run "host conformance: Windows host" windows_conformance ;;
     harness) run "macos-harness" harness
-             run "macOS component move, Edit menu Undo/Redo and durable reopen" env HARNESS_BACKGROUND=1 native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
+             run "macOS component move, Edit menu Undo/Redo and durable reopen" native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
              run "macOS saves and recovery without Git" python3 native/tests/folder-transaction/git-independent-desktop.py
              run "Slides second native WKWebView" python3 tests/notebook/slides-presenter-native.py ;;
     click)   run "click-through cold pass with a worker started as a frame reports" python3 -B tests/support/click-through-cold-test.py

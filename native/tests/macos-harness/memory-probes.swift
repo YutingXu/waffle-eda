@@ -160,11 +160,7 @@ import WebKit
             return
         }
         let cadence = 30.0
-        let occlusion = UIProbes(h)
-        occlusion.setOcclusionDetection(false)
-        h.d.window.orderOut(nil)
-        h.d.window.orderFrontRegardless()
-        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: h.d.window)
+        HarnessScreen.present(h.d.window, web: h.d.web)
         h.d.web.viewDidUnhide()
         _ = await h.js("globalThis.WafflePower?.host({occluded: false}); return true")
         let webKit = Bundle(for: WKWebView.self)

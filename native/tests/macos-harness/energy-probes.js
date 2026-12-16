@@ -68,7 +68,8 @@ async function waffleEnergyProbe(onlyText) {
   }
 
   // The small project: the starter, behind the start page.
-  // A visible, focused window: WebKit's occlusion detection stays off (as ui.sh and frame.sh run), so the
+  // A visible window (focused only with HARNESS_FOREGROUND=1; by default the app stays in the background):
+  // WebKit's occlusion detection stays off (as ui.sh and frame.sh run), so the
   // page renders and its timers run as in a window on screen even when the display sleeps or the screen
   // is locked (an unattended run). It is turned on only for the background, occluded, minimised and
   // hidden scenarios. WafflePower is told the window is on screen to match.
@@ -196,7 +197,9 @@ async function waffleEnergyProbe(onlyText) {
   for (const [name, on, off] of [["big.pcb.background", "deactivate", "restore"], ["big.pcb.occluded", "cover", "uncover"], ["big.pcb.minimised", "minimize", "restore"], ["big.pcb.hidden", "hide", "unhide"]]) {
     if (only.size && !only.has(name)) continue;
     await post("occlusionDetection", {on: true});
-    const w = await post("window", {act: on}); await wait(1000);
+    const w = await post("window", {act: on});
+    if (w?.skipped) { R.scenarios[name] = {skipped: w.skipped}; note(name + " skipped: " + w.skipped); await post("occlusionDetection", {on: false}); continue; }
+    await wait(1000);
     await measure(name, 20, {window: w, power: globalThis.WafflePower?.state?.()});
     await post("window", {act: off}); await post("occlusionDetection", {on: false}); await post("focusWindow"); onScreen(); await settle(2000);
   }

@@ -27,7 +27,7 @@ bundle="$W/install/WaffleHarness.app"
 codesign --verify --deep --strict "$bundle"
 
 print "Running native memory probe. See $W/native.log."
-HARNESS_SUITE=memory HARNESS_EPHEMERAL=1 HARNESS_BACKGROUND=1 HARNESS_WORK="$W/run" \
+HARNESS_SUITE=memory HARNESS_EPHEMERAL=1 HARNESS_WORK="$W/run" \
   HARNESS_MEMORY_SECONDS="$active" HARNESS_MEMORY_IDLE_SECONDS="$idle" HARNESS_MEMORY_REV="$revision" \
   HARNESS_PROBES="$ROOT/tests/pcb/dense-board.js:$H/memory-probes.js" HARNESS_MEMORY_INSPECTOR_SCRIPT="$H/memory-inspector.js" \
   caffeinate -di timeout "$((active + idle + 120))" "$bundle/Contents/MacOS/Waffle" > "$W/native.log" 2>&1
