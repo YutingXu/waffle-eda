@@ -514,10 +514,15 @@ globalThis.WaffleContextMenu = (() => {
         const run = async () => {
           try {
             if (ctx.project) {
-              const open = ctx.host.projects ? ctx.host.projects().some(p => p.project === ctx.project) : ctx.host.project() === ctx.project;
-              if (!open) return;
+              // A project menu acts on its project as it is now: undo, redo, Add Existing or a mirror refresh while
+              // the menu was open replaced the project object but kept the project. A project closed since, or one
+              // another project replaced in its place (replacedSlots), leaves its menu with nothing to act on.
+              const session = ctx.projectId != null && ctx.host.session(ctx.projectId);
+              if (!session || (replacedSlots.get(ctx.projectId) || 0) !== ctx.slot) return;
+              ctx.project = session.project;
               if (ctx.host.project() !== ctx.project && !e.keepInactive) {
-                if (!ctx.projectId || !await ctx.host.activateProject?.(ctx.projectId) || ctx.host.project() !== ctx.project) return;
+                if (!await ctx.host.activateProject?.(ctx.projectId) || ctx.host.activeProjectId() !== ctx.projectId) return;
+                ctx.project = ctx.host.project();
               }
             }
             await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
@@ -596,9 +601,12 @@ globalThis.WaffleContextMenu = (() => {
     const doc = id && (active ? host.docById(id) : project.documents.find(d => d.id === id) || entry?.refs?.documents?.find(d => d.id === id));
     const H = globalThis.WaffleHost, starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
     const grant = active ? host.folderProject?.()?.grant : host.projectEntryInfo?.(projectId)?.folderProject?.grant;
-    const onDocument = action => async () => {
+    // An undo while the menu was open can take the document away: say so rather than do nothing.
+    const onDocument = action => async ctx => {
       await host.selectDocument(id);
-      if (host.project() === project && host.currentId() === id) host.act(action);
+      if (host.activeProjectId?.() !== ctx.projectId) return;
+      if (host.currentId() === id) host.act(action);
+      else if (!host.documentRefs().some(d => d.id === id)) host.info(doc.name + " is no longer in the project.");
     };
     const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
     const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
@@ -682,8 +690,8 @@ globalThis.WaffleContextMenu = (() => {
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      const item = {label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
-        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
+      const item = {label, action:"project-connection-scope", enabled:true, run:ctx => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
+        .then(() => host.activeProjectId?.() === ctx.projectId && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
       const at = !active ? 2 : 0;
       list.splice(at, 0, item, SEP);
     }
@@ -875,6 +883,7 @@ globalThis.WaffleContextMenu = (() => {
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = focus;
     lastCtx = ctx;
+    if (ctx?.project) ctx.slot = replacedSlots.get(ctx.projectId) || 0;
     const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     items(root)[0]?.focus();
@@ -929,6 +938,10 @@ globalThis.WaffleContextMenu = (() => {
 
   // ------------------------------------------------------------------ actions
   let lastCtx = null;
+  // How often another project has taken each project slot's place (Open into it, Close Project's empty workspace):
+  // a replace event that is not sameProject (and not a switch between open projects). Undo, redo, Add Existing
+  // and a mirror refresh keep the project: sameProject, or no replace event at all.
+  const replacedSlots = new Map();
   globalThis.WaffleKeymap?.onChange(() => {
     if (!root || !lastCtx) return;
     const kind = lastCtx.kind || lastCtx.doc?.kind;
@@ -1021,7 +1034,11 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("add-existing", () => addExisting(host));
     host.registerAction("reveal-project", () => revealProject(host));
     host.on?.("document", () => {lastCtx = null;});
-    host.on?.("replace", () => {lastCtx = null;});
+    host.on?.("replace", detail => {
+      lastCtx = null;
+      const id = host.activeProjectId?.();
+      if (!detail?.sameProject && !detail?.switched && id != null) replacedSlots.set(id, (replacedSlots.get(id) || 0) + 1);
+    });
     host.on?.("selection", () => {if (lastCtx && !root) lastCtx = null;});
   }
   // The browser's editing menu also contains page navigation or inspection commands.
