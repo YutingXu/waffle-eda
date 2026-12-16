@@ -259,7 +259,7 @@ globalThis.WaffleRuleLint = (() => {
       const possibleJoint=disjoint(envelope("viaStyle","holeMin","holeMax"),envelope("holeSize","min","max")) ||
         disjoint(envelope("width","min","max"),envelope("diffPairsRouting","widthMin","widthMax"));
       if (scoped.length || possibleJoint) {
-        const geo = geometry || rules.kit.extract(board, defs);
+        const geo = geometry || rules.kit.extract(board, defs, {project});
         if (scoped.length) {
           // A name mentioned only by an unused class is not a board object.
           const lists = rules.kit.scopeObjects(board, defs, null, geo);

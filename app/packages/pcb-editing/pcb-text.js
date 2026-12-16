@@ -666,14 +666,41 @@ globalThis.WafflePCBText = (() => {
     if(!closed && !result.length && points.length)result.push({kind:"line",a:points[0],b:points[0]});
     return result;
   }
+  // The texts an object prints, each with its layer: the one rule for which text there is and where,
+  // read by resolved geometry (collect) and by the DRC's copper (rules.js extract). A board label; a part's
+  // footprint text (frame and def: the part and its placed definition) and its designator and comment rows
+  // (role "legend"). on (optional): the layers wanted; a part's rows are laid out only when one of their
+  // layers is.
+  function* placedTexts(item, doc, defs, on) {
+    if(item.kind==="label"){
+      const layer=PCB.boardLayer(item);
+      if(!on || on(layer))yield {source:item,member:[],layer,role:"text"};
+      return;
+    }
+    if(item.kind!=="part")return;
+    const def=PCB.readDefinition(defs,item.def,doc,item);
+    if(!def?.footprint)return;
+    for(const [i,shape] of (def.footprint.shapes||[]).entries())if(shape.kind==="text"){
+      const layer=PCB.shapeLayer(item,shape);
+      if(!on || on(layer))yield {source:shape,member:["shape",String(i)],layer,role:"text",frame:item,def};
+    }
+    if(on && ![...PCB.partTextLayers(doc,item,def)].some(on))return;
+    for(const row of PCB.partText(doc,item,def))if(!on || on(row.text.layer))
+      yield {source:row.text,member:row.member,layer:row.text.layer,role:"legend",authoredDegrees:row.authoredDegrees};
+  }
+  // A placed text's lettering and plotted ink (keepHoles), or null where it prints nothing.
+  function placedInk(placed, doc, project) {
+    const {source,layer,frame,def}=placed;
+    if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return null;
+    const text=placedInscription(source,doc,project,{frame,layer,def});
+    return text.text ? {text,ink:toPrimitives(text,{layer,keepHoles:true})} : null;
+  }
   function collect({item,doc,project,defs,emit,diagnose}) {
     if(!item)return;
-    let partDef;
-    function emitText(source, member, layer, role, frame, authoredDegrees=source.angle||0) {
-      if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return;
-      const text=placedInscription(source,doc,project,{frame,layer,def:frame&&partDef});
-      if(!text.text)return;
-      const ink=toPrimitives(text,{layer,keepHoles:true});
+    for(const placed of placedTexts(item,doc,defs)){
+      const lettered=placedInk(placed,doc,project);
+      if(!lettered)continue;
+      const {text,ink}=lettered, {member,layer,role,authoredDegrees=placed.source.angle||0}=placed;
       const metadata={text:{content:text.text,origin:[text.x||0,text.y||0],authoredDegrees,
         clockwiseDegrees:(((text.angle||0)+180)%360+360)%360-180,
         justification:PCB.textJustification(text),mirrored:PCB.textMirrored(text,layer)},net:text.net||null};
@@ -684,13 +711,6 @@ globalThis.WafflePCBText = (() => {
       for(const [i,poly] of ink.polygons.entries())emit([...member,"region",String(i)],role,layer,
         {kind:"region",islands:[{outer:edges(poly.outer,true),holes:poly.holes.map(h=>edges(h,true))}]},metadata);
     }
-    if(item.kind==="part"){
-      const def=partDef=PCB.readDefinition(defs,item.def,doc,item);
-      if(!def?.footprint)return;
-      for(const [i,shape] of (def.footprint.shapes||[]).entries())if(shape.kind==="text")
-        emitText(shape,["shape",String(i)],PCB.shapeLayer(item,shape),"text",item);
-      for(const row of PCB.partText(doc,item,def))emitText(row.text,row.member,row.text.layer,"legend",null,row.authoredDegrees);
-    }else if(item.kind==="label")emitText(item,[],PCB.boardLayer(item),"text");
   }
   // A justified native ink rectangle is already exact. Culling, selecting, and
   // drawing a subpixel preview can use it without tracing a single glyph.
@@ -899,6 +919,6 @@ globalThis.WafflePCBText = (() => {
   }
 
   return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
-    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
+    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
 })();
