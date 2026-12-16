@@ -382,6 +382,9 @@ interface WaffleModelAPI {
   wireArms(p: Point, points: Point[]): number;
   /** Where a schematic object touches a wire electrically: pins, junction, non-bus net label, net sources. */
   terminalContacts(item: Item, defs: Map<string, Definition>): Point[];
+  /** What a check examined, the same on every check result: documents (count and IDs), checks or rules (count and names), objects read. */
+  examined(documents: Array<string | {id: string; items?: unknown[]}>, checks: Iterable<string>, objects?: number):
+    {documents: number; checks: number; objects: number; document_ids: string[]; check_names: string[]};
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
   /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */

@@ -86,10 +86,11 @@ def main():
             ]
             for args, expected in refusals:
                 mcp.refused("set_locked", dict(args, document_id="analog", locked=True), expected)
-            # Without ids the document is not implied, and commands default differently: where names its document.
-            for command, args in (("set_locked", dict(where=THIN, locked=True)),
-                                  ("edit_components", dict(changes=[dict(where="part", dnp=True)]))):
-                mcp.refused(command, args, "Name the document the where query selects in")
+            # Without ids the document is not implied, and commands default differently: where names its document
+            # (a command's schema says so: it needs ids, designators, or where and document_id).
+            for command, args, expected in (("set_locked", dict(where=THIN, locked=True), "needs ids, designators, or where and document_id"),
+                                            ("edit_components", dict(changes=[dict(where="part", dnp=True)]), "Name the document the where query selects in")):
+                mcp.refused(command, args, expected)
             # A selector or count that the arguments would not use is refused, not ignored.
             unused = "the where query would be ignored"
             mcp.refused("via_fence", dict(action="place", kind="edge", where="track where width < 0.0001 mm", document_id="analog"), unused)
@@ -132,7 +133,7 @@ def main():
             # delete_items: the same selector, in one named document.
             def delete(args, error=False):
                 return mcp.tool("delete_items", args, error=error, timeout=30)
-            assert "Name the document" in delete(dict(where=THIN), error=True)
+            assert "or where and document_id" in delete(dict(where=THIN), error=True)
             assert "not both" in delete(dict(where=THIN, document_id="analog", ids=thin[:1]), error=True)
             assert "not the expected" in delete(dict(where=THIN, document_id="analog", expect_count=1), error=True)
             # A plan lists the same objects and keeps nothing, directly and through the run_command alias.

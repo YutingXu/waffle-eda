@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import JavaScriptCore, load_jsc, safe_which  # noqa: E402
+from automation import needed  # noqa: E402
 import commands as C  # noqa: E402  (mcp/commands.py)
 
 DOC_MD = ROOT / "docs" / "headless-parity.md"
@@ -251,6 +252,8 @@ def markdown(rows):
            "| Command | Kind | Arguments | Description |", "| --- | --- | --- | --- |"]
     for name, spec in C.COMMANDS.items():
         args = ", ".join(("**%s**" % k if k in spec.get("required", ()) else k) for k in spec["props"]) or "—"
+        need = needed(C.schema(name, None))
+        args += "; needs " + need if need else ""
         out.append("| `%s` | %s | %s | %s |" % (name, spec["kind"], args, spec["description"].replace("|", "\\|")))
     for name, tool in C.ALIASES.items():
         out.append("| `%s` | alias | arguments of `%s` | Runs the `%s` tool. |" % (name, tool, tool))

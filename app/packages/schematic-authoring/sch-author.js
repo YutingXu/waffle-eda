@@ -87,7 +87,6 @@ globalThis.WaffleSchAuthor = (() => {
     if (a.valueAt != null) item.valueAt = pt2(a.valueAt, "value_at must be [dx, dy] in mm.");
     if (unit != null && gates > 1) item.unit = unit;
     if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
-    delete item.pinNets;
     doc.items.push(item);
     const split = a.splitWire ? wireEdit()?.finish?.(doc, defsOf(p), [item], {allowSplit: true, forceSplit: true}) : null;
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
@@ -170,7 +169,7 @@ globalThis.WaffleSchAuthor = (() => {
       }
     }
     pts = dedupe(pts);
-    if (pts.length < 2) fail("The wire's start and end are the same point.");
+    if (pts.length < 2) fail((Array.isArray(a.points) ? "points" : "from and to") + ": the wire's start and end are the same point.");
     if (Array.isArray(a.points) && !a.allowJoin) {
       const hit = collisions(p, doc, pts);
       if (hit.length) failCollisions(hit, ". Pass allow_join to connect them.");

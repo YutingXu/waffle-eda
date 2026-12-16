@@ -51,7 +51,8 @@ def tools(T, edit, page):
               "with the board (the MCAD panel lists them); accept and reject take proposal IDs or \"all\". Applying them finishes like every edit." + note,
               dict(path=path, text={"type": "string", "maxLength": 64 * 2**20, "description": "The file's text instead of path."},
                    format={"enum": ["auto", "idx", "idf", "step"]}, document_id=doc, accept=ids, reject=ids,
-                   comment={"type": "string", "maxLength": 500, "description": "Reason sent with rejected changes in the IDX response."}, date=AU.DATE, **edit), [], "edit"))
+                   comment={"type": "string", "maxLength": 500, "description": "Reason sent with rejected changes in the IDX response."}, date=AU.DATE, **edit),
+              [AU.needs("path", "text", only=True)], "edit"))
     T.append(("export_idx", "Write an ECAD-MCAD exchange file into <project>-outputs/mcad/: kind baseline (IDX SendInformation: board outline with cutouts "
               "and thickness, components with height, designator and 3D model name, plated and non-plated holes, keep-outs and keep-ins with heights, "
               "bend regions, mechanical constraints), changes (IDX SendChanges since the last baseline), response (accepted / rejected answers to the "
@@ -72,7 +73,7 @@ def _read(au, rel, kinds):
         raise ValueError("Choose a file inside " + str(root) + ".")
     kind = next((k for k in kinds if FILES[k].search(source.name)), None)
     if not kind:
-        raise ValueError("Unsupported file " + rel + ". Choose " + ", ".join(sorted({e for k in kinds for e in re.findall(r"\w+", FILES[k].pattern[3:-2])})) + ".")
+        raise ValueError("path " + rel + " is not a supported file. Choose " + ", ".join(sorted({e for k in kinds for e in re.findall(r"\w+", FILES[k].pattern[3:-2])})) + ".")
     if not source.is_file():
         raise ValueError("File not found: " + rel + ".")
     if source.stat().st_size > CAPS[kind]:
@@ -94,8 +95,6 @@ def mcad_status(au, a):
 
 
 def import_mcad_changes(au, a):
-    if ("path" in a) == ("text" in a):
-        raise ValueError("Give the MCAD file as path (inside the project folder) or as text.")
     if "path" in a:
         text, kind, name = _read(au, a["path"], ("idx", "idf", "step"))
     else:

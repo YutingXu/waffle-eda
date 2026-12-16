@@ -693,7 +693,8 @@ globalThis.WaffleHeadless = (() => {
       return {rule: g.ruleName, rule_id: g.ruleId, tolerance: g.tolerance, longest: round(longest), ok: nets.every(x => x.ok) && pairs.every(x => x.ok),
         failing: nets.filter(x => !x.ok).length + pairs.filter(x => !x.ok).length, nets, pairs};
     });
-    return {document_id: doc.id, units: "mm", groups: groups.length, failing_groups: groups.filter(g => !g.ok).length, ...page(groups, a)};
+    return {document_id: doc.id, units: "mm", groups: groups.length, failing_groups: groups.filter(g => !g.ok).length,
+      examined: Waffle.examined([doc], groups.map(g => g.rule_id ?? g.rule), groups.reduce((n, g) => n + g.nets.length, 0)), ...page(groups, a)};
   }
 
   // ---------------------------------------------------------------- pours
@@ -1483,13 +1484,15 @@ globalThis.WaffleHeadless = (() => {
     if (a.all) {
       // Library health of the whole project library (library-store.js).
       const r = need("WaffleLibraryStore", "packages/library/library-store.js").health(p.library, {project: p});
-      return {ok: !r.counts.error, counts: r.counts, components: p.library.filter(d => !d.mirrorOf).length,
+      const components = p.library.filter(d => !d.mirrorOf).length;
+      return {ok: !r.counts.error, counts: r.counts, components, examined: Waffle.examined([], ["library health"], components),
         issues: r.issues.slice(0, 500).map(x => ({level: x.level, code: x.code, def_id: x.def})),
         untrusted_design_text: {issues: r.issues.slice(0, 500).map(x => ({def_id: x.def, name: x.name, message: x.message}))}};
     }
     const def = a.def || p.library.find(d => d.id === a.def_id || d.name === a.def_id) || fail("The library has no definition " + a.def_id + ".");
     const v = L.validateDef(def);
     return {ok: v.ok, errors: v.errors, warnings: v.warnings, footprint_checks: def.footprint ? issueRows(L.checkFootprint(def.footprint)) : [],
+      examined: Waffle.examined([], def.footprint ? ["definition", "footprint"] : ["definition"], 1),
       ...(def.id ? {def_id: def.id} : {}), name: def.name ?? null};
   }
   function libraryUpdateParts(a) {
@@ -2001,7 +2004,9 @@ globalThis.WaffleHeadless = (() => {
   };
   OPS.validate_netlist = (a, body) => {
     const {diagnostics,...summary} = need("WaffleNetlistText","packages/eco-netlist/netlist-text.js").validate(body,{matrix:WaffleERC.settings(project()).matrix});
-    return {...summary, untrusted_design_text:{diagnostics}};
+    // The checks the description names, over the text's non-blank lines; the project is read only for its ERC matrix.
+    const checks = ["syntax", "unknown names and pins", "duplicate bindings", "signal legs", "bus cycles", "electrical pin connections"];
+    return {...summary, examined:Waffle.examined([], checks, String(body).split("\n").filter(line => line.trim()).length), untrusted_design_text:{diagnostics}};
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
