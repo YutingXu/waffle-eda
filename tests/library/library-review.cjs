@@ -23,7 +23,7 @@ const dual = () => {
   else {
     if (error) throw error;
     const s = out.content;
-    assert.deepEqual((s.match(/\(symbol "LM358_[0-9a-f]+_(\d+)_(\d+)"/g) || []).map(x => x.slice(-4, -1)), ["0_1", "1_1", "2_1"], "unit 0 shared + one unit per gate");
+    assert.deepEqual((s.match(/\(symbol "LM358_(\d+)_(\d+)"/g) || []).map(x => x.slice(-4, -1)), ["0_1", "1_1", "2_1"], "unit 0 shared + one unit per gate");
     assert.deepEqual((s.match(/\(unit \d+\)/g) || []), ["(unit 1)", "(unit 1)", "(unit 2)", "(unit 2)"]);
     const inst = s.split("(symbol (lib_id").slice(1).map(b => (b.match(/\(pin "([^"]+)" \(uuid/g) || []).map(x => x.slice(6, -7)).sort().join(","));
     assert.deepEqual(inst, ["1,2,3,4,8", "4,5,6,7,8"], "each instance lists its gate's pins and the shared pins");

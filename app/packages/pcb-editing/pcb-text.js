@@ -860,18 +860,19 @@ globalThis.WafflePCBText = (() => {
   }
 
   // ---------------------------------------------------------------------------
-  // KiCad: native text for stroke text, polygons for everything else.
-  // Returns {mode:"text", size, thickness, bold, italic, justify, mirror}
+  // KiCad: native text for stroke text and for TrueType text in a named face, polygons for everything else.
+  // Returns {mode:"text", size, thickness, bold, italic, justify, mirror, face}
   // or {mode:"poly", regions} (regions in the item's parent frame).
   function kicad(item, o = {}) {
     const p = props(item, o.layer);
     // KiCad justifies its text by the glyph metrics. Text laid out by a recorded source box,
     // or by the box's ink or frame mode after its text changed (layout()), is drawn as polygons.
     const recorded = p.sourceBox || p.sourceMode && p.sourceMode !== "baseline";
-    if (p.font === "stroke" && !p.inverted && !p.frame && !recorded) {
+    const face = p.font === "truetype" && typeof item.family === "string" && item.family.trim() ? p.family : null;
+    if ((p.font === "stroke" || face) && !p.inverted && !p.frame && !recorded) {
       const [vert, horiz] = p.justify === "center" ? ["middle", "center"] : p.justify.split("-");
       const justify = [horiz === "center" ? "" : horiz, vert === "middle" ? "" : vert, p.mirrored ? "mirror" : ""].filter(Boolean).join(" ");
-      return {mode: "text", size: p.height, fontWidth: p.fontWidth, thickness: p.width, bold: false, italic: p.italic, justify, mirror: p.mirrored,
+      return {mode: "text", size: p.height, fontWidth: p.fontWidth, thickness: p.width, bold: false, italic: p.italic, justify, mirror: p.mirrored, face,
         note: p.strokeFont === "sans" || p.strokeFont === "serif" ? "Sans Serif and Serif stroke text was exported in KiCad's stroke font." : null};
     }
     const prim = toPrimitives(item, {layer: o.layer});

@@ -695,7 +695,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         lineSpacing: fin(s.lineSpacing) && s.lineSpacing > 0 ? s.lineSpacing * 3 / 5 : undefined,
         justify: justParts.join(" ")
       });
-      return ["(fp_text user " + q(textStr) + " " + at([s.x, s.y], finOr(s.angle, 0)) + (s.upright === false ? " unlocked" : "") +
+      // "unlocked" belongs inside the position (kicad-export.js text): KiCad 8+ refuses it after (at).
+      const place = at([s.x, s.y], finOr(s.angle, 0));
+      return ["(fp_text user " + q(textStr) + " " + (s.upright === false ? place.slice(0, -1) + " unlocked)" : place) +
         " " + layerStr + " " + eff + " " + stamp() + ")"];
     }
     if (s.kind === "circle") {
@@ -714,7 +716,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       const pArc = Atr?.pathArc?.(s);
       if (pArc && Math.abs(Atr.arcSweep(pArc)) < 359.999) {
         const sweep = Atr.arcSweep(pArc);
-        const a = s.points[0], m = Atr.arcPoint(pArc, pArc.start + sweep / 2), b = s.points[s.points.length - 1];
+        const written = p => point(p).split(" ").map(Number);
+        const a = s.points[0], b = s.points[s.points.length - 1], mid = Atr.arcPoint(pArc, pArc.start + sweep / 2);
+        const m = okPt(mid) ? KR.settledMid(a, mid, b, written) : mid;
         if (okPt(m)) {
           return ["(fp_arc (start " + point(a) + ") (mid " + point(m) + ") (end " + point(b) + ") " +
             strokeStr + " " + layerStr + " " + stamp() + ")"];

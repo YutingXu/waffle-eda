@@ -41,8 +41,29 @@ globalThis.WaffleSchObjects = (() => {
   // ------------------------------------------------------------------ names
   // Altium bus syntax D[0..7] (also D[7..0]); members D0..D7. KiCad bus groups
   // USB{DP DM} (or {DP, DM}; members may be vectors) have members USB.DP, USB.DM.
-  const BUS = /^(.*?)\[(\d+)\.\.(\d+)\]$/, GROUP = /^([^{}]*)\{([^{}]+)\}$/;
-  const isBus = text => typeof text === "string" && (BUS.test(text.trim()) || GROUP.test(text.trim()));
+  const BUS = /^(.*?)\[(\d+)\.\.(\d+)\]$/;
+  // A KiCad bus group -> {prefix, members}, or null. A brace after ~ ^ _ or $ is KiCad's overbar,
+  // superscript, subscript or text variable, part of a name (~{RESET}, PHY{DATA ~{RESET}}).
+  function group(text) {
+    const s = String(text ?? "").trim(), open = [];
+    let at = -1;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === "{") {
+        const markup = i > 0 && "~^_$".includes(s[i - 1]);
+        if (!markup) { if (at >= 0 || open.length) return null; at = i; }
+        open.push(markup);
+      } else if (s[i] === "}" && (!open.length || !open.pop() && i !== s.length - 1)) return null;
+    }
+    if (at < 0 || open.length) return null;
+    const members = [];
+    let name = "", depth = 0;
+    for (const c of s.slice(at + 1, -1) + " ") {
+      depth += c === "{" ? 1 : c === "}" ? -1 : 0;
+      if (!depth && /[\s,]/.test(c)) { if (name) members.push(name); name = ""; } else name += c;
+    }
+    return members.length ? {prefix: s.slice(0, at).trim(), members} : null;
+  }
+  const isBus = text => typeof text === "string" && (BUS.test(text.trim()) || !!group(text));
   function vector(m) {
     const a = +m[2], b = +m[3], step = a <= b ? 1 : -1, out = [];
     if (Math.abs(b - a) > 1023) return [];
@@ -51,15 +72,15 @@ globalThis.WaffleSchObjects = (() => {
   }
   // [[member, key]]: key is the vector index, or a group member's own name.
   function busParts(text) {
-    const s = String(text || "").trim(), g = GROUP.exec(s), m = BUS.exec(s);
+    const s = String(text || "").trim(), g = group(s), m = BUS.exec(s);
     if (m && !g) return vector(m);
     if (!g) return [[s, s]];
-    const pre = g[1].trim() ? g[1].trim() + "." : "";
-    return g[2].split(/[\s,]+/).filter(Boolean).flatMap(x => {const v = BUS.exec(x); return v ? vector(v).map(([n]) => [pre + n, n]) : [[pre + x, x]];});
+    const pre = g.prefix ? g.prefix + "." : "";
+    return g.members.flatMap(x => {const v = BUS.exec(x); return v ? vector(v).map(([n]) => [pre + n, n]) : [[pre + x, x]];});
   }
   const busMembers = text => isBus(text) ? busParts(text).map(p => p[0]) : [String(text || "")];
   const busWidth = text => isBus(text) ? busParts(text).length : 1;
-  const busKind = text => !isBus(text) ? "" : GROUP.test(String(text).trim()) ? "group" : "vector";
+  const busKind = text => !isBus(text) ? "" : group(text) ? "group" : "vector";
   function busRange(text) {
     const m = BUS.exec(String(text || "").trim());
     if (!m) return null;
@@ -1247,7 +1268,7 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
+  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
