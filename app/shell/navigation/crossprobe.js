@@ -3,11 +3,12 @@
 //
 // Headless API (pure):
 //   WaffleCrossProbe.targetAt(doc, defs, item, point)          → {kind:"part"|"pin"|"net", ...} | null
-//   WaffleCrossProbe.resolve(project, defs, fromDocId, target)  → {docId, ids, net, box, label} | null
-//   WaffleCrossProbe.mirror(project, defs, fromDocId, ids, toDocId) → ids in the other document
+//   WaffleCrossProbe.resolve(project, defs, fromDocId, target, hierarchy)  → {docId, ids, net, box, label} | null
+//   WaffleCrossProbe.mirror(project, defs, fromDocId, ids, toDocId, hierarchy) → ids in the other document
 //   WaffleCrossProbe.netOf(doc, defs, item)                     → net name of a wire/track/via/pad/label
 // Parts match by `part.link` (set by import-link.js and placement), then by designator.
-// Nets match by name: board nets come from the schematic's net names.
+// Nets match by name: board nets come from the schematic's net names. `hierarchy` is the compiled project the nets
+// come from: in the editor the design worker's (withHierarchy), never a compile on the UI thread; omitted, it compiles.
 //
 // UI: Ctrl/Cmd+double-click probes the object under the pointer; Tools → Cross Probe (T C,
 // selection) and the context menu probe the selection. Alt+click (without dragging) highlights
@@ -27,7 +28,9 @@ globalThis.WaffleCrossProbe = (() => {
   // ------------------------------------------------------------------ net naming
   // The editor, cross-probe and highlight mask share the sheet's local net names.
   // Read only committed journal generations here; a pointer or paint must never sync undo.
-  function compiledProjectNets(project, defs) {
+  // hierarchy: the design worker's (WaffleLiveSchematic, see withHierarchy); without one it compiles here, as headless.
+  function compiledProjectNets(project, defs, hierarchy) {
+    if (hierarchy !== undefined) return hierarchy;
     const H = globalThis.WaffleHierarchy;
     if (!H || !project) return null;
     try {return H.compileCached?.(project, {defs, publish:false}) || H.compile?.(project, {defs}) || null;}
@@ -59,10 +62,10 @@ globalThis.WaffleCrossProbe = (() => {
     if (!out.includes(localNet)) out.push(localNet);
     return out;
   }
-  function netCandidates(project, defs, doc, net, instanceId) {
+  function netCandidates(project, defs, doc, net, instanceId, hierarchy) {
     if (!net) return [];
     if (doc?.kind === "schematic") {
-      const compiled = compiledProjectNets(project, defs);
+      const compiled = compiledProjectNets(project, defs, hierarchy);
       if (compiled) return compiledNetsForLocal(compiled, project, doc, defs, net, instanceId);
     }
     return [net];
@@ -178,7 +181,7 @@ globalThis.WaffleCrossProbe = (() => {
     return docs;
   }
   // Selectable objects and pin bounds have different rules from electrical connectivity.
-  function collectNetObjects(doc, defs, rows, {instanceId=undefined,terminals=false,idsOnly=false,project=undefined,compiled:useCompiled=false}) {
+  function collectNetObjects(doc, defs, rows, {instanceId=undefined,terminals=false,idsOnly=false,project=undefined,compiled:useCompiled=false,hierarchy=undefined}) {
     const single = rows.size === 1, [name,only] = rows.entries().next().value;
     const forNet = net => single ? (net === name ? only : null) : rows.get(net);
     const addItem = (row,item) => {row.ids.push(item.id); if (!idsOnly) row.box = C.union(row.box,C.itemBox(doc,defs,item));};
@@ -213,7 +216,7 @@ globalThis.WaffleCrossProbe = (() => {
     } else {
       const wantCompiled = !!(useCompiled || instanceId);
       const compileProj = project ?? (wantCompiled ? host?.project?.() : null);
-      const compiled = wantCompiled && compileProj ? compiledProjectNets(compileProj, defs) : null;
+      const compiled = wantCompiled && compileProj ? compiledProjectNets(compileProj, defs, hierarchy) : null;
       const occ = instanceId && compiled?.byInstance?.get(instanceId);
       // The sheet's connectivity maps (byWire, byPin, byTag): one compiled instance, each instance of the sheet, or the sheet's own.
       const occs = !instanceId && compiled?.instances?.filter(inst => inst.doc.id === doc.id);
@@ -316,7 +319,7 @@ globalThis.WaffleCrossProbe = (() => {
     }
     return {ids:[item.id],box,net,label:item.ref || item.text || item.name || "Object"};
   }
-  function resolve(project, defs, fromDocId, t) {
+  function resolve(project, defs, fromDocId, t, hierarchy) {
     const from = project.documents.find(d => d.id === fromDocId);
     if (!from || !t) return null;
     if (t.kind === "part" || t.kind === "pin") {
@@ -330,7 +333,7 @@ globalThis.WaffleCrossProbe = (() => {
           const r = Math.max(pin.w || 0, pin.h || 0, 1.2) * 1.5;
           box = [pin.at[0] - r, pin.at[1] - r, pin.at[0] + r, pin.at[1] + r];
           const localNet = pinNet(doc, defs, part, pin.number);
-          net = (from.kind === "pcb" && t.net && compiledHighlightScope(project, defs, t.net)) ? t.net : (localNet || (from.kind === "pcb" ? t.net || "" : ""));
+          net = (from.kind === "pcb" && t.net && compiledHighlightScope(project, defs, t.net, hierarchy)) ? t.net : (localNet || (from.kind === "pcb" ? t.net || "" : ""));
           label += "-" + t.pin;
         }
       }
@@ -344,7 +347,7 @@ globalThis.WaffleCrossProbe = (() => {
           if (linkInst && channels.byDoc.get(doc.id)?.some(inst => inst.id === linkInst)) instanceId = linkInst;
           if (!instanceId) instanceId = Hier().channelInstance(channels, doc, part, t.ref)?.id || null;
           if (!instanceId && net) {
-            const occs = compiledHighlightScope(project, defs, net)?.get(doc.id);
+            const occs = compiledHighlightScope(project, defs, net, hierarchy)?.get(doc.id);
             if (occs?.size === 1) instanceId = occs.keys().next().value;
           }
         }
@@ -352,13 +355,13 @@ globalThis.WaffleCrossProbe = (() => {
       return {docId:doc.id, ids:[part.id], net, box, label, kind:t.kind, ...(instanceId ? {instanceId} : {})};
     }
     if (t.kind === "net") {
-      const candidates = netCandidates(project, defs, from, t.net, t.instanceId);
+      const candidates = netCandidates(project, defs, from, t.net, t.instanceId, hierarchy);
       for (const doc of counterparts(project, from)) {
-        const batch = netObjectsBatch(doc, defs, candidates, {project, compiled:true});
+        const batch = netObjectsBatch(doc, defs, candidates, {project, compiled:true, hierarchy});
         for (const net of candidates) {
           const found = batch.get(net);
           if (found?.box) {
-            const occs = doc.kind === "schematic" ? compiledHighlightScope(project, defs, net)?.get(doc.id) : null;
+            const occs = doc.kind === "schematic" ? compiledHighlightScope(project, defs, net, hierarchy)?.get(doc.id) : null;
             const instanceId = occs?.size === 1 ? occs.keys().next().value : null;
             return {docId:doc.id, ids:found.ids, net, box:found.box, label:"net " + net, kind:"net", ...(instanceId ? {instanceId} : {})};
           }
@@ -374,14 +377,14 @@ globalThis.WaffleCrossProbe = (() => {
     list.push(value);
   }
   // Selection mirror (Cross Select Mode): parts by link or designator, copper and wires by net.
-  function mirror(project, defs, fromDocId, ids, toDocId) {
+  function mirror(project, defs, fromDocId, ids, toDocId, hierarchy) {
     const from = project.documents.find(d => d.id === fromDocId), to = project.documents.find(d => d.id === toDocId);
     if (!from || !to || from === to || !ids.length) return [];
     const want = new Set(ids), fromParts = [], nets = new Set();
     let compiled, occs;
     const ensureCompiled = () => {
       if (compiled !== undefined) return;
-      compiled = from.kind === "schematic" ? compiledProjectNets(project, defs) : null;
+      compiled = from.kind === "schematic" ? compiledProjectNets(project, defs, hierarchy) : null;
       occs = compiled?.instances?.filter(inst => inst.doc.id === from.id);
     };
     const addCompiledItemNets = item => {
@@ -470,13 +473,14 @@ globalThis.WaffleCrossProbe = (() => {
         }
       }
     }
-    if (nets.size) for (const {ids} of netObjectsBatch(to,defs,nets,{project,compiled:true}).values()) for (const id of ids) out.push(id);
+    if (nets.size) for (const {ids} of netObjectsBatch(to,defs,nets,{project,compiled:true,hierarchy}).values()) for (const id of ids) out.push(id);
     return [...new Set(out)];
   }
 
   // ------------------------------------------------------------------ UI
-  let host = null, crossSelect = false, applying = false, probeRequest;
+  let host = null, crossSelect = false, applying = false;
   const overrides = new Map();   // docId → ids to show (inactive pane) and apply when it activates
+  const requests = {};           // kind → the newest request waiting for the design worker
   crossSelect = C.crossSelectEnabled();
 
   // The inactive split pane eases to the target (split-follow.js, when loaded); the camera keeps a flipped board flipped.
@@ -497,13 +501,13 @@ globalThis.WaffleCrossProbe = (() => {
     const compiled = projectNets.nets?.find(n => n.name === net);
     return compiled ? compiledNetMembers(compiled) : null;
   }
-  function compiledHighlightScope(project, defs, net) {
+  function compiledHighlightScope(project, defs, net, hierarchy) {
     if (!project || !net) return null;
-    return highlightScopeIn(compiledProjectNets(project, defs), net);
+    return highlightScopeIn(compiledProjectNets(project, defs, hierarchy), net);
   }
-  function compiledNetForHit(project, defs, hit, t) {
+  function compiledNetForHit(project, defs, hit, t, hierarchy) {
     if (!project || !hit?.doc || !hit.item) return null;
-    const projectNets = compiledProjectNets(project, defs);
+    const projectNets = compiledProjectNets(project, defs, hierarchy);
     if (!projectNets?.instances || projectNets.instances.length <= 1) return null;
     if (hit.doc.kind === "pcb") {
       const compiled = projectNets.nets?.find(n => n.name === t?.net);
@@ -521,22 +525,41 @@ globalThis.WaffleCrossProbe = (() => {
   function activateOccurrence(docId, instId) {
     if (!instId) return;
     const cp = globalThis.WaffleConnectionPreview;
-    if (cp?.activateInstance) {cp.activateInstance(docId, instId); return;}
-    const p = host?.project?.(), target = host?.docById?.(docId);
-    globalThis.WaffleLazy?.need?.("WaffleConnectionPreview")?.then(api => {
-      if (host?.project?.() === p && host?.docById?.(docId) === target) {
-        api.activateInstance?.(docId, instId);
-        host?.redraw?.();
+    if (cp) {cp.activateInstance(docId, instId); return;}
+    if (!globalThis.document?.createElement) return; // headless: no sheet occurrence to show
+    const p = host.project(), target = host.docById(docId);
+    globalThis.WaffleLazy.need("WaffleConnectionPreview").then(api => {
+      if (host.project() === p && host.docById(docId) === target) {
+        api.activateInstance(docId, instId);
+        host.redraw();
       }
-    }, () => {});
+    }, error => host.info(error.message));
+  }
+  // Pins and nets read the compiled project from the design worker (WaffleLiveSchematic), never a compile on this thread.
+  // run(hierarchy, current) goes ahead only while current(): a newer request of its kind, or a change of the project, of
+  // document docId, of the active document, of the revision or of the selection drops it. Without need, or headless (no
+  // worker), run(undefined, current) runs now and compiles what it needs. h: the navigation host (split-follow.js passes its own).
+  function withHierarchy(kind, docId, run, need = true, h = host) {
+    const request = requests[kind] = {}, p = h.project(), from = h.docById?.(docId), active = h.currentId();
+    const revision = h.revision?.(), selection = String(h.selection?.());
+    const current = () => requests[kind] === request && h.project() === p && h.docById?.(docId) === from &&
+      h.currentId() === active && h.revision?.() === revision && String(h.selection?.()) === selection;
+    if (!need || !globalThis.document?.createElement) return run(undefined, current);
+    const ask = (api, retries = 0) => api.request(h).then(r => r.hierarchy, error =>
+      error?.name === "AbortError" && current() && retries < 3 ? ask(api, retries + 1) : Promise.reject(error));
+    Promise.resolve(globalThis.WaffleLiveSchematic || globalThis.WaffleLazy.need("WaffleLiveSchematic"))
+      .then(api => current() ? ask(api) : null).then(hierarchy => current() ? run(hierarchy, current) : null)
+      .catch(error => {if (current()) h.info(error.message || String(error));});
+    return true;
   }
   // Carry out a resolved probe. Never steals focus from the active pane in split view.
-  // `scope`, when the caller has it from the worker, is the net's highlight scope (null: none); else it is compiled here.
+  // `scope` is the net's highlight scope (null: none); without it, it comes from the compiled project (withHierarchy).
   function go(res, keyboard = keyboardProbe(), scope) {
     if (!host || !res) return false;
     if (globalThis.WaffleProjectWindowClient?.routeProbe(res, keyboard)) return true;
+    if (scope === undefined && res.net)
+      return withHierarchy("probe", res.docId, hierarchy => go(res, keyboard, compiledHighlightScope(host.project(), host.defs(), res.net, hierarchy)));
     const panes = host.panes(), active = panes.find(p => p.active), other = panes.find(p => !p.active);
-    if (scope === undefined) scope = res.net ? compiledHighlightScope(host.project(), host.defs(), res.net) : null;
     const targetDoc = host.docById?.(res.docId);
     const activateTargetInstance = () => {
       if (targetDoc?.kind !== "schematic") return;
@@ -567,40 +590,31 @@ globalThis.WaffleCrossProbe = (() => {
   }
   function probe(target, keyboard = keyboardProbe()) {
     if (!host) return false;
-    const request = probeRequest = {};
-    if (!target) {host.info("Select a component, pin or net to cross-probe."); return false;}
-    const p = host.project(), fromId = target.docId || host.currentId();
-    const from = host.docById?.(fromId), active = host.currentId(), revision = host.revision?.();
+    if (!target) {requests.probe = null; host.info("Select a component, pin or net to cross-probe."); return false;}
+    const fromId = target.docId || host.currentId(), from = host.docById?.(fromId);
     const activeInstance = !target.instanceId && from?.kind === "schematic" && C?.paletteInstance ? C.paletteInstance(host, fromId) : null;
     const probeTarget = activeInstance ? {...target, instanceId:activeInstance} : target;
     if (globalThis.WaffleProjectWindowClient?.probeHere(probeTarget, keyboard)) return true;
-    const current = () => probeRequest === request && host.project() === p && host.docById?.(fromId) === from &&
-      host.currentId() === active && host.revision?.() === revision;
-    const fallback = () => {
-      const res = resolve(p, host.defs(), fromId, probeTarget);
+    const fallback = hierarchy => {
+      const p = host.project(), res = resolve(p, host.defs(), fromId, probeTarget, hierarchy);
       if (!res) {
         const what = probeTarget.kind === "net" ? "Net " + probeTarget.net : (probeTarget.ref || "This component") + (probeTarget.kind === "pin" ? "-" + probeTarget.pin : "");
         host.info(what + " has no match in the " + otherLabel(from?.kind) + ".");
         return false;
       }
-      return go(res,keyboard);
+      return go(res, keyboard, compiledHighlightScope(p, host.defs(), res.net, hierarchy));
     };
-    // Board to sheet by net: the design worker finds the targets and compiles the nets that scope the highlight.
-    if (probeTarget.kind === "net" && from?.kind === "pcb" && globalThis.document?.createElement) {
-      const preview = globalThis.WaffleConnectionPreview, live = globalThis.WaffleLiveSchematic, L = globalThis.WaffleLazy;
-      if (preview && live || L) {
-        const hierarchy = (api, retries = 0) => api.request(host).then(r => r.hierarchy, error =>
-          error?.name === "AbortError" && current() && retries < 3 ? hierarchy(api, retries + 1) : Promise.reject(error));
-        Promise.all([preview || L.need("WaffleConnectionPreview"), live || L.need("WaffleLiveSchematic")]).then(async ([api, liveApi]) => {
-          if (!current()) return;
-          const schematic = host.panes().find(pane => host.docById(pane.docId)?.kind === "schematic");
-          const [targets, compiled] = await Promise.all([api.connectionsFor(probeTarget.net, schematic?.docId), hierarchy(liveApi)]);
-          if (targets && current() && !api.probe(targets, probeTarget.net, keyboard, highlightScopeIn(compiled, probeTarget.net))) fallback();
-        }).catch(error => {if (current()) host.info(error.message || String(error));});
-        return true;
-      }
-    }
-    return fallback();
+    // A part matches by link or designator. A pin or net reads the compiled project; board to sheet by net, the design
+    // worker also finds the net's ports, labels and power objects (WaffleConnectionPreview), else resolve() takes it.
+    const byNet = probeTarget.kind === "net" && from?.kind === "pcb";
+    return withHierarchy("probe", fromId, (hierarchy, current) => {
+      if (!byNet || !hierarchy) return fallback(hierarchy); // headless: no worker to ask
+      const schematic = host.panes().find(pane => host.docById(pane.docId)?.kind === "schematic");
+      return Promise.resolve(globalThis.WaffleConnectionPreview || globalThis.WaffleLazy.need("WaffleConnectionPreview")).then(api =>
+        api.connectionsFor(probeTarget.net, schematic?.docId).then(targets => {
+          if (targets && current() && !api.probe(targets, probeTarget.net, keyboard, highlightScopeIn(hierarchy, probeTarget.net))) fallback(hierarchy);
+        }));
+    }, probeTarget.kind !== "part");
   }
   function probeSelection() {
     const d = host.doc();
@@ -626,21 +640,24 @@ globalThis.WaffleCrossProbe = (() => {
     if (!hit?.item) {if (host.clearHighlight?.()) host.info("Net highlight cleared."); return false;}
     const t = targetAt(hit.doc, host.defs(), hit.item, hit.point), localNet = t?.net || "";
     if (!localNet) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
-    const resolved = compiledNetForHit(host.project(), host.defs(), hit, t);
-    const net = resolved?.net || localNet;
-    if (resolved?.scope && hit.doc.kind === "pcb") {
-      for (const pane of host.panes?.() || []) {
-        if (host.docById?.(pane.docId)?.kind !== "schematic") continue;
-        const occs = resolved.scope.get(pane.docId);
-        if (!occs?.size) continue;
-        const curInst = C?.paletteInstance?.(host, pane.docId) || null;
-        if (!curInst || !occs.has(curInst)) activateOccurrence(pane.docId, occs.keys().next().value);
+    // The project's name for the net and the occurrences it lights come from the compiled project.
+    return withHierarchy("highlight", hit.doc.id, hierarchy => {
+      const resolved = compiledNetForHit(host.project(), host.defs(), hit, t, hierarchy);
+      const net = resolved?.net || localNet;
+      if (resolved?.scope && hit.doc.kind === "pcb") {
+        for (const pane of host.panes?.() || []) {
+          if (host.docById?.(pane.docId)?.kind !== "schematic") continue;
+          const occs = resolved.scope.get(pane.docId);
+          if (!occs?.size) continue;
+          const curInst = C?.paletteInstance?.(host, pane.docId) || null;
+          if (!curInst || !occs.has(curInst)) activateOccurrence(pane.docId, occs.keys().next().value);
+        }
       }
-    }
-    host.setHighlight(net, resolved?.scope || null);
-    const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
-    host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
-    return true;
+      host.setHighlight(net, resolved?.scope || null);
+      const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
+      host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
+      return true;
+    });
   }
   function setCrossSelect(on) {
     crossSelect = !!on;
@@ -652,13 +669,16 @@ globalThis.WaffleCrossProbe = (() => {
   function selectionChanged() {
     if (!host || applying) return;
     if (!crossSelect) {if (overrides.size) {overrides.clear(); host.invalidate();} return;}
-    const d = host.doc(), ids = host.selection();
-    overrides.clear();
-    for (const other of host.project().documents) {
-      if (other.kind === d.kind) continue;
-      overrides.set(other.id, mirror(host.project(), host.defs(), d.id, ids, other.id));
-    }
-    host.invalidate();
+    const d = host.doc(), ids = host.selection(), want = new Set(ids);
+    overrides.clear(); host.invalidate();
+    // Parts mirror by link or designator; wires, tracks and net tags by net, from the compiled project.
+    withHierarchy("select", d.id, hierarchy => {
+      for (const other of host.project().documents) {
+        if (other.kind === d.kind) continue;
+        overrides.set(other.id, mirror(host.project(), host.defs(), d.id, ids, other.id, hierarchy));
+      }
+      host.invalidate();
+    }, d.items.some(i => want.has(i.id) && i.kind !== "part"));
   }
   function documentChanged() {
     const id = host.currentId(), ids = overrides.get(id);
@@ -759,7 +779,7 @@ globalThis.WaffleCrossProbe = (() => {
   C?.ready(attach);
 
   return {targetAt, targetForSelection, resolve, resolveLocal, compiledNetMembers, compiledHighlightScope, baseLink, terminal, mirror, netOf, pinNet, netObjects, netObjectsBatch, schematicNets,
-    netCandidates,
+    netCandidates, withHierarchy,
     go, probe, probeSelection, doubleClick, highlightHit,
     highlightAt: (canvas, x, y) => highlightHit(host.hit(canvas, x, y)), setCrossSelect, crossSelect:() => crossSelect, openMenu, closeMenu, attach,
     closeMenuIfOutside(target) { if (menu && !menu.contains(target)) closeMenu(false); }};

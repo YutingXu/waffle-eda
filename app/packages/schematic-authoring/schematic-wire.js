@@ -1,11 +1,13 @@
 "use strict";
 // Compact wire codec for exporting live schematic worker navigation membership.
 globalThis.WaffleSchematicWire = (() => {
-  const PIN_STRIDE = 5, LOCAL_STRIDE = 4, LOCAL_MEMBER_STRIDE = 2;
+  // A local record: [instance order, first item, wires, sources, names, pins]; its items follow in that order, a pin as
+  // [part, pin number]. A tag: [instance order, net tag or junction, net name].
+  const PIN_STRIDE = 5, LOCAL_STRIDE = 6, LOCAL_MEMBER_STRIDE = 2, TAG_STRIDE = 3;
 
   function hierarchy(compiled, store) {
     const positions = new WeakMap(), groups = new WeakMap(), objectCodes = new WeakMap();
-    const localRecords = [], localItems = [], localMembers = [], objectSlots = [0, 0];
+    const localRecords = [], localItems = [], localMembers = [], objectSlots = [0, 0], tags = [];
     const text = [undefined], codeOf = new Map([[undefined, 0]]);
     const code = v => { if (!codeOf.has(v)) { codeOf.set(v, text.length); text.push(v); } return codeOf.get(v); };
     const itemPositions = doc => {
@@ -26,11 +28,13 @@ globalThis.WaffleSchematicWire = (() => {
     function writeLocal({inst, net}) {
       let id = groups.get(net);
       if (id === undefined) {
-        const {doc, order} = inst, {wires, sources} = net;
+        const {doc, order} = inst, {wires, sources, names, pins} = net;
         groups.set(net, id = localRecords.length / LOCAL_STRIDE);
-        localRecords.push(order, localItems.length, wires.length, sources.length);
+        localRecords.push(order, localItems.length, wires.length, sources.length, names.length, pins.length);
         for (const item of wires) localItems.push(reference(doc, item));
         for (const {item} of sources) localItems.push(reference(doc, item));
+        for (const name of names) localItems.push(code(name));
+        for (const {i, pin} of pins) localItems.push(reference(doc, i), code(pin.number));
       }
       localMembers.push(inst.order, id);
     }
@@ -55,10 +59,15 @@ globalThis.WaffleSchematicWire = (() => {
     });
     const instanceRows = instances.map(({doc, parent, symbol, children, designator, ...inst}) =>
       ({...inst, doc: doc.id, parent: parent?.order, symbol: reference(parent?.doc, symbol)}));
+    // The net of each occurrence's net tags and junctions (the compiler's byTag); its byPin and byWire follow from the nets.
+    for (const inst of instances) {
+      const at = itemPositions(inst.doc);
+      for (const [id, name] of compiled.byInstance.get(inst.id).byTag) tags.push(inst.order, reference(inst.doc, inst.doc.items[at.get(id)]), code(name));
+    }
     const localOffset = localRecords.length, locals = new Uint32Array(localOffset + localItems.length);
     locals.set(localRecords); locals.set(localItems, localOffset);
-    return {scope, effective, roots: roots.map(inst => inst.order), instances: instanceRows, nets: netRows,
-      locals, localOffset, localMembers: Uint32Array.from(localMembers), objects: Uint32Array.from(objectSlots), text, pins, xy};
+    return {scope, effective, roots: roots.map(inst => inst.order), instances: instanceRows, nets: netRows, locals, localOffset,
+      localMembers: Uint32Array.from(localMembers), objects: Uint32Array.from(objectSlots), tags: Uint32Array.from(tags), text, pins, xy};
   }
 
   function lazyRows(length, bind) {
@@ -92,14 +101,42 @@ globalThis.WaffleSchematicWire = (() => {
       const inst = {...fields, doc, parent, children: [], symbol: owner(parent?.doc, symbol) ?? null};
       instances.push(inst); parent?.children.push(inst);
     }
-    const {locals: localData, localMembers, localOffset} = wire;
+    const {locals: localData, localMembers, localOffset, pins, tags, text} = wire;
     const locals = lazyRows(localOffset / LOCAL_STRIDE, n => {
-      const i = n * LOCAL_STRIDE, doc = instances[localData[i]].doc, start = localOffset + localData[i + 1], wireCount = localData[i + 2];
+      const i = n * LOCAL_STRIDE, doc = instances[localData[i]].doc, [wireCount, sourceCount, nameCount, pinCount] = localData.subarray(i + 2, i + LOCAL_STRIDE);
+      const wiresAt = localOffset + localData[i + 1], sourcesAt = wiresAt + wireCount, namesAt = sourcesAt + sourceCount, pinsAt = namesAt + nameCount;
       return {
-        wires: lazyRows(wireCount, j => owner(doc, localData[start + j])),
-        sources: lazyRows(localData[i + 3], j => ({item: owner(doc, localData[start + wireCount + j])}))
+        wires: lazyRows(wireCount, j => owner(doc, localData[wiresAt + j])),
+        sources: lazyRows(sourceCount, j => ({item: owner(doc, localData[sourcesAt + j])})),
+        names: Array.from(localData.subarray(namesAt, pinsAt), c => text[c]),
+        pins: lazyRows(pinCount, j => ({i: owner(doc, localData[pinsAt + 2 * j]), pin: {number: text[localData[pinsAt + 2 * j + 1]]}}))
       };
     });
+    // The compiler's byInstance and byDoc: an occurrence's pins, wires and net tags by net, keyed by id as it keys them.
+    // An occurrence's maps are built when first read: cross-probe reads a few, the Nets table and Navigator none.
+    const id = ref => text[wire.objects[ref * 2 + 1]];
+    function lookups(order) {
+      const byPin = new Map(), byWire = new Map(), byTag = new Map();
+      for (const {name, start, count, localStart, localCount} of wire.nets) {
+        for (let k = start * PIN_STRIDE, end = (start + count) * PIN_STRIDE; k < end; k += PIN_STRIDE)
+          if (pins[k] === order) byPin.set(id(pins[k + 1]) + "/" + text[pins[k + 2]], name);
+        for (let k = localStart, end = localStart + localCount * LOCAL_MEMBER_STRIDE; k < end; k += LOCAL_MEMBER_STRIDE) {
+          if (localMembers[k] !== order) continue;
+          const r = localMembers[k + 1] * LOCAL_STRIDE, at = localOffset + localData[r + 1];
+          for (let w = 0; w < localData[r + 2]; w++) byWire.set(id(localData[at + w]), name);
+        }
+      }
+      for (let k = 0; k < tags.length; k += TAG_STRIDE) if (tags[k] === order) byTag.set(id(tags[k + 1]), text[tags[k + 2]]);
+      return {byPin, byWire, byTag};
+    }
+    const byInstance = new Map(), byDoc = new Map();
+    for (const instance of instances) {
+      let maps;
+      const read = () => maps ??= lookups(instance.order);
+      const graph = {instance, get byPin() { return read().byPin; }, get byWire() { return read().byWire; }, get byTag() { return read().byTag; }};
+      byInstance.set(instance.id, graph);
+      if (!byDoc.has(instance.doc.id)) byDoc.set(instance.doc.id, graph);
+    }
     const nets = lazyRows(wire.nets.length, n => {
       const {start, count, localStart, localCount, ...net} = wire.nets[n];
       return {
@@ -112,7 +149,7 @@ globalThis.WaffleSchematicWire = (() => {
         })
       };
     });
-    return {worker: true, scope: wire.scope, effective: wire.effective, instances, roots: wire.roots.map(i => instances[i]), nets};
+    return {worker: true, scope: wire.scope, effective: wire.effective, instances, roots: wire.roots.map(i => instances[i]), nets, byInstance, byDoc};
   }
 
   function erc(result) {
