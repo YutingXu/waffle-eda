@@ -223,7 +223,9 @@ globalThis.WaffleAltiumExport = (() => {
         const wantSchFp = String(i.footprintName || "").trim();
         const schResolved = Atr.placedFootprint(defs, i);
         const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? String(schResolved.name).trim() : wantSchFp;
-        const fpName = String(boardFpName || matchedSchFp || schResolved?.name || def.footprintName || "").trim();
+        // Footprint names match without regard to case (as matchedSchFp): the board's footprint keeps the schematic's spelling.
+        const schFp = String(matchedSchFp || schResolved?.name || def.footprintName || "").trim(), boardName = String(boardFpName || "").trim();
+        const fpName = boardName && boardName.toLowerCase() !== schFp.toLowerCase() ? boardName : schFp;
         const kindCode = AR.COMPONENT_KIND_TO_CODE[def.componentKind] || (sym.netTie ? 3 : 0);
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", partCount],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],

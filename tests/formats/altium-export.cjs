@@ -824,4 +824,5 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   };
   assert.deepEqual(current(part.ref), [["DF40", true]], "a board footprint named after the designator is not a footprint");
   assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
+  assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
 }
