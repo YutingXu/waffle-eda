@@ -118,6 +118,20 @@ async function main() {
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
+  // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or
+  // writer is busy"): Save right after History's log prefetch failed. A write waits for the page's Git requests.
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const prefetch=host.gitQuery("projectLog",{limit:200}),prefetchId=calls.at(-1).id;
+  const saving=host.folderCommit({grant:"selected-A",projectId:"project",manifest:"A.waffle",plan});
+  const branch=host.gitQuery("refs");await settle();
+  assert.equal(calls.at(-1).id,prefetchId,"a folder commit waits for a Git request in flight, and a new Git request for the commit");
+  window.__waffleReceive(prefetchId,{commits:[]},null);await settle();
+  assert.deepEqual(calls.slice(-2).map(c=>c.op||c.action),["folderCommit","refs"],"the commit is sent first, then the waiting Git request");
+  window.__waffleReceive(calls.at(-2).id,{saved:true},null);window.__waffleReceive(calls.at(-1).id,{refs:[]},null);
+  assert.deepEqual(await prefetch,{commits:[]});assert.equal((await saving).saved,true);assert.deepEqual(await branch,{refs:[]});
+  const idleCommit=host.folderCommit({grant:"selected-A",projectId:"project",manifest:"A.waffle",plan});
+  assert.equal(calls.at(-1).action,"folderCommit","with no Git request in flight a write is sent at once");
+  reply({saved:true});assert.equal((await idleCommit).saved,true);
   const draft=host.folderRestoreDraftAsset({grant:"selected-A",ownerId:"owner",proof:"expired",data:"eA=="});
   assert.ok(!("path" in calls.at(-1)));reply(null,"The private draft proof expired.");await assert.rejects(draft,/proof expired/);
   const listed=host.refreshRecentFiles();assert.equal(calls.at(-1).action,"recentFiles");
