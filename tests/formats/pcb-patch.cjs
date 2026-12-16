@@ -120,6 +120,19 @@ function check(streams,real=false){
       assert.equal(outGuids.length,48);
       assert.equal(outGuids.readUInt32LE(0),0x1359);assert.equal(outGuids.readUInt32LE(4),1);assert.equal(outGuids[8],3);
       assert.equal(outGuids.readUInt32LE(24),0x1459);assert.equal(outGuids.readUInt32LE(28),1);assert.equal(outGuids[32],4);
+      // Altium rounds a stored island's double vertices to its shape-based ticks as Delphi rounds, ties to even
+      // (0.5 → 0, 100000.5 → 100000, 100001.5 → 100002). The writer reproduces that layout and so can replace it.
+      const half=[[.5,0],[100000.5,0],[100000.5,100001.5],[.5,100001.5]],even=[[0,0],[100000,0],[100000,100002],[0,100002]];
+      const flatHalf=Buffer.alloc(4+16*4);flatHalf.writeUInt32LE(4,0);
+      half.forEach(([x,y],i)=>{flatHalf.writeDoubleLE(x,4+16*i);flatHalf.writeDoubleLE(y,4+16*i+8);});
+      const shapeEven=Buffer.alloc(4+37*5);shapeEven.writeUInt32LE(4,0);
+      for(let i=0;i<=4;i++){const [x,y]=even[i%4];shapeEven.writeInt32LE(x,4+37*i+1);shapeEven.writeInt32LE(y,4+37*i+5);}
+      const hm=new Map(pm);
+      hm.set('regions6/data',Buffer.concat([mkRegion(0,flatHalf),mkRegion(0xffff,flatContour)]));
+      hm.set('shapebasedregions6/data',Buffer.concat([mkRegion(0,shapeEven),mkRegion(0xffff,shapeContour)]));
+      const hp=WafflePCBPatch.plan(hm,[],{fill:[{index:0,regions:[[[[2.5,-.5],[200001.5,-.5],[200001.5,200000],[2.5,200000]]]]}]});
+      const written=Buffer.from(hp.replacements.get('shapebasedregions6/data')),at=5+22+rProps.length+4;
+      assert.deepEqual([0,1,2,3].map(i=>[written.readInt32LE(at+37*i+1),written.readInt32LE(at+37*i+5)]),[[2,0],[200002,0],[200002,200000],[2,200000]]);
     }
     // Straight non-copper graphic lines in Tracks6 can be edited and added, while changing their layer stays refused.
     {
@@ -156,6 +169,42 @@ function check(streams,real=false){
         const back=WafflePCBPatch.plan(turnedMap,[{before:tPart,after:{...tPart,angle:0}}],{beforeDoc:tDoc,afterDoc:tDoc});
         assert.deepEqual(Buffer.from(back.replacements.get('fills6/data')),frame(6,fill));
       }
+    }
+    // Moving a footprint: records of older Altium versions (45-byte tracks, 46-byte fills, 321-byte vias), a
+    // dimension measured to the board outline (object type 25, no primitive index) and an untextured body's
+    // texture-centre noise do not block it; a textured body with a centre still does. A footprint via has no rotation.
+    {
+      const count=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n,0);return b;};
+      const head=(b,layer)=>{b[0]=layer;b[1]=12;b.writeUInt16LE(0xffff,3);b.writeUInt16LE(0xffff,5);b.writeUInt16LE(0,7);return b;};
+      const oldTrack=head(Buffer.alloc(45,0),33);oldTrack.writeInt32LE(10000,13);oldTrack.writeInt32LE(0,17);oldTrack.writeInt32LE(30000,21);oldTrack.writeInt32LE(0,25);oldTrack.writeInt32LE(1000,29);
+      const oldFill=head(Buffer.alloc(46,0),33);oldFill.writeInt32LE(0,13);oldFill.writeInt32LE(0,17);oldFill.writeInt32LE(20000,21);oldFill.writeInt32LE(10000,25);
+      const via=head(Buffer.alloc(321,0),74);via.writeInt32LE(20000,13);via.writeInt32LE(10000,17);via.writeInt32LE(50000,21);via.writeInt32LE(20000,25);via[29]=1;via[30]=32;
+      for(let i=0;i<32;i++)via.writeInt32LE(50000,75+i*4);
+      const dim=t=>{const raw=Buffer.from(t+'\0','latin1'),h=Buffer.alloc(6);h.writeUInt16LE(1,0);h.writeUInt32LE(raw.length,2);return Buffer.concat([h,raw]);};
+      const body=texture=>{const p='|V7_LAYER=MECHANICAL1|BODYPROJECTION=0|MODEL.2D.X=10mil|MODEL.2D.Y=20mil|MODEL.2D.ROTATION=0.000|TEXTURE='+texture+'|TEXTURECENTERX=0.0001mil|TEXTURECENTERY=0mil|\0';
+        const h=head(Buffer.alloc(22,0),57);h.writeUInt32LE(p.length,18);const c=Buffer.alloc(4+16*3);c.writeUInt32LE(3,0);[[0,0],[10000,0],[0,10000]].forEach(([x,y],i)=>{c.writeDoubleLE(x,4+16*i);c.writeDoubleLE(y,12+16*i);});
+        return frame(12,Buffer.concat([h,Buffer.from(p,'latin1'),c]));};
+      const om=new Map(streams);
+      om.set('components6/data',props('X=0mil|Y=0mil|ROTATION= 0.00000000000000E+0000|LAYER=TOP|SOURCEDESIGNATOR=U1|PATTERN=P|LOCKED=FALSE'));
+      om.set('tracks6/data',frame(4,oldTrack));om.set('fills6/data',frame(6,oldFill));om.set('vias6/data',frame(3,via));
+      om.set('dimensions6/data',dim('|REFERENCES_COUNT=1|REFERENCE0OBJECTID=25|REFERENCE0OBJECTSTRING=BoardOutline|REFERENCE0PRIM=0|LAYER=MECHANICAL1'));
+      om.set('componentbodies6/data',body(''));om.set('componentbodies6/header',count(1));
+      const oDoc=read(om),part=oDoc.items.find(i=>i.kind==='part'),moved={...clone(part),x:part.x+.254,angle:90};
+      const op=WafflePCBPatch.plan(om,[{before:part,after:moved}],{beforeDoc:oDoc,afterDoc:oDoc});
+      const oRead=WafflePCB.read('test.PcbDoc',new Map([...om,...op.replacements]),null),oPart=oRead.documents[0].items.find(i=>i.kind==='part');
+      assert.ok(Math.abs(oPart.x-moved.x)<unit&&((oPart.angle-90)%360+360)%360===0);
+      const fp=oRead.library.find(d=>d.id===oPart.def).footprint,was=WafflePCB.read('test.PcbDoc',om,null).library[0].footprint,v=fp.pads.find(q=>q.kind==='via');
+      const flat=f=>f.shapes.flatMap(q=>q.points.flat()).concat(f.pads.flatMap(q=>[q.x,q.y]));
+      assert.ok(flat(fp).every((n,k)=>Math.abs(n-flat(was)[k])<unit),'the old-version track and fill and the via move with their footprint');
+      assert.equal(v.angle,0,'a footprint via takes no angle from its turned component');
+      assert.ok(Buffer.from(op.replacements.get('componentbodies6/data')).toString('latin1').includes('TEXTURECENTERX=0.0001mil'),'an unused texture centre stays as it was');
+      const tm=new Map(om);tm.set('componentbodies6/data',body('wood.png'));
+      assert.throws(()=>WafflePCBPatch.plan(tm,[{before:part,after:moved}],{beforeDoc:oDoc,afterDoc:oDoc}),/texture/);
+      // Flipping turns a through via over; a blind via would keep its span on the wrong side.
+      const flipped={...clone(part),layer:'Bottom'};
+      assert.ok(WafflePCBPatch.plan(om,[{before:part,after:flipped}],{beforeDoc:oDoc,afterDoc:oDoc}).replacements.has('vias6/data'));
+      const blind=Buffer.from(via);blind[30]=2;const bm=new Map(om);bm.set('vias6/data',frame(3,blind));
+      assert.throws(()=>WafflePCBPatch.plan(bm,[{before:part,after:flipped}],{beforeDoc:oDoc,afterDoc:oDoc}),/blind, buried or per-layer via/);
     }
     // Footprint flip mirrors owned Pads6 (TMB + slotted hole), Texts6, Fills6, Regions6, ShapeBasedRegions6 and ComponentBodies6, and flipping back restores exact bytes.
     {

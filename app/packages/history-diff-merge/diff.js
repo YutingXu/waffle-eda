@@ -64,7 +64,7 @@ globalThis.WaffleDiff = (() => {
   const META_DOC = ["schRestored", "sourceSha256", "sourceName", "sourceEncoding", "sourceRules"];
   // Per-object import provenance: the record an object came from in the source file (Altium
   // "tracks6/data#598", the schematic record index; altium-ids.js keeps the id). Re-saving the source renumbers them all.
-  const META_ITEM = ["sourceRecord", "schSource", "altiumSourceId", "kicadSourceId"];
+  const META_ITEM = ["sourceRecord", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId"];
   const COPPER_KINDS = new Set(["track", "via", "pad", "polygon"]);
   const SCH_DRAWN = new Set(["wire", "bus", "busentry", "junction", "noerc"]);
   const COSMETIC_KINDS = new Set(["label", "graphic", "textframe", "image"]);

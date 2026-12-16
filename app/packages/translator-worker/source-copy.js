@@ -263,6 +263,8 @@ globalThis.WaffleSourceCopy = (() => {
         else if(out.net!==peer.net)mut().net=peer.net;
       }else if(out.net===""&&!Object.hasOwn(peer,"net"))delete mut().net;
       if(out.angle===0&&!Object.hasOwn(peer,"angle"))delete mut().angle;
+      // Earlier imports gave a footprint via its component's angle; a via has no rotation.
+      if(out.kind==="via"&&peer.kind==="via"&&out.angle===0&&peer.angle!==undefined)mut().angle=peer.angle;
       if(out.shape==="custom"&&peer.shape==="custom"&&Array.isArray(out.poly)&&Array.isArray(peer.poly)){
         const b=Waffle.bounds(peer.poly);
         if(b){
@@ -304,6 +306,8 @@ globalThis.WaffleSourceCopy = (() => {
       else if(out.mirror===false&&!Object.hasOwn(saved,"mirror"))out=without(out,new Set(["mirror"]));
       return out;
     }
+    // Earlier imports left a pour's own tracks without the pour's net.
+    if(original.kind==="track"&&original.sourcePour!=null&&saved?.sourcePour===original.sourcePour&&saved.net===""&&original.net)return {...original,net:""};
     if(original.kind!=="polygon")return original;
     const optional=["sourcePourOver"];
     if(original.fillMode!=="hatched")optional.push("hatchPitch");
@@ -1021,7 +1025,7 @@ globalThis.WaffleSourceCopy = (() => {
         }
       }
       if (newRecord && i.kind === "part" && doc.kind === "pcb") {
-        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("footprintName");
+        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("altiumSourcePath"); ignored.add("footprintName");
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
       }
       let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;

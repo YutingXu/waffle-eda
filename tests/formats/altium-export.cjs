@@ -274,6 +274,33 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours; " + converted.length + " of " + b2.sourceRules.length + " rules convert back");
 }
 
+// A footprint's own special-string text (an assembly .Designator) travels as a free text of its component, and a
+// pour's island area threshold, written in square ticks, comes back as the same number.
+{
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), part = board.items.find(i => i.kind === "part");
+  const def = project.library.find(d => d.id === part.def);
+  def.footprint.shapes = [...(def.footprint.shapes || []), {kind: "text", x: 0, y: 0, text: ".Designator", size: .8, layer: "Mechanical 13"}];
+  board.items.push(WafflePolygonPour.make(board.outline.map(p => [...p]), {net: "GND", layer: "Bottom", islandAreaThreshold: .03}));
+  // A pour whose arc starts 3.3 nm from the end of the line before it (the source's shared vertex is the line's),
+  // in a union with a track.
+  const B = WaffleBoardShape, end = [30.0000033, 2];
+  const contour = [{kind: "line", a: [20, 2], b: end}, B.arc([30, 7], 5, 90, -90, false), {kind: "line", a: [30, 12], b: [20, 12]}, {kind: "line", a: [20, 12], b: [20, 2]}];
+  const arcPour = WafflePolygonPour.make(B.flattenContour(contour).map(p => [...p]), {net: "GND", layer: "Top", name: "Arc pour"});
+  arcPour.regionShape = {version: 1, contour}; arcPour.unionId = "union:mine";
+  board.items.push(arcPour, {id: "union-track", kind: "track", layer: "Top", net: "GND", width: .25, points: [[21, 3], [24, 3]], unionId: "union:mine"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const again = back.documents[0].items.find(i => i.kind === "polygon" && i.name === "Arc pour");
+  assert.ok(Math.hypot(again.regionShape.contour[0].b[0] - end[0] - out.offset[0], again.regionShape.contour[0].b[1] - end[1] - out.offset[1]) < 1.3e-6, "the arc starts where the line ends");
+  assert.ok(again.unionId && back.documents[0].items.find(i => i.kind === "track" && i.unionId)?.unionId === again.unionId, "the pour and the track stay in one union");
+  assert.ok(out.content.split(/\r?\n/).some(l => /\|TEXT=\.Designator\|/.test(l) && /\|COMPONENT=\d+\|/.test(l)), "the footprint text is written for its component");
+  const placed = back.documents[0].items.find(i => i.kind === "part" && i.ref === part.ref);
+  assert.ok(back.library.find(d => d.id === placed.def).footprint.shapes.some(t => t.kind === "text" && t.text === ".Designator"), "and read back into its footprint");
+  assert.equal(back.documents[0].items.find(i => i.kind === "polygon").islandAreaThreshold, .03);
+  // Every record ends with a line break: a file cut short inside its last record says so.
+  const cutNote = r => (r.notes || []).some(n => /does not end with a line break/.test(n));
+  assert.ok(!cutNote(back) && cutNote(WaffleIO.read(out.name, out.bytes.subarray(0, out.bytes.length - 9))), "a truncated ASCII board is noted");
+}
+
 // Sheet grids (#379): the snap grid, its on/off switch and the visible grid travel in the sheet
 // record, including a metric grid, which Altium writes with _FRAC.
 {
@@ -615,4 +642,33 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(qfn.documents[0].items.some(i => i.powerPlane && i.boardClearance === undefined));
   assert.doesNotMatch(X.exportBoard(qp, qfn.documents[0]).content, /PULLBACK/, "no pullback field without an edge clearance");
   console.log("PASS Altium export of plane pours: plane numbers, pullback and notes");
+}
+
+// With stable ids (altium-ids.js), as the app imports: the PiDP-11 board file is a fixed point, exporting the
+// re-import writes it again byte for byte. Its parts keep the source's SOURCEUNIQUEID, which names their symbols'
+// UNIQUEID in the sheet; the 18 silkscreen regions of union 8 keep their union; a silkscreen fill's hole meets its
+// contour where it did, so no vertex is added.
+{
+  require(require("../support/app-source-paths.cjs").appFile("altium-ids"));
+  const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), field = (line, k) => new RegExp("\\|" + k + "=([^|]*)").exec(line)?.[1];
+  const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
+  for (const name of ["PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
+    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    p.documents.push(...r.documents); p.library.push(...(r.library || []));
+  }
+  A.validate(p);
+  const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
+  const out = X.exportBoard(p, pcb), {project: p2} = reimport({files: [out, X.exportSchematic(p, sch)]}), back = p2.documents.find(d => d.kind === "pcb");
+  assert.equal(X.exportBoard(p2, back).content, out.content, "a re-export of the re-import is the same board file");
+  const sourceIds = out.content.split("\r\n").filter(l => l.startsWith("|RECORD=Component|")).map(l => field(l, "SOURCEUNIQUEID")).sort();
+  assert.deepEqual(sourceIds, pcb.items.filter(i => i.kind === "part").map(i => i.altiumSourcePath).sort(), "the source's own SOURCEUNIQUEIDs");
+  const symbols = X.exportSchematic(p, sch).content.split("\r\n").filter(l => /^\|RECORD=1\|/.test(l)).map(l => field(l, "UNIQUEID")).sort();
+  assert.deepEqual(symbols, sourceIds.map(id => id.split("\\").pop()).sort(), "each symbol's UNIQUEID is its part's SOURCEUNIQUEID");
+  const unions = d => d.items.filter(i => i.unionId).map(i => i.kind + " " + i.unionId).sort();
+  assert.equal(unions(pcb).length, 18);
+  assert.deepEqual(unions(back), unions(pcb), "union members and their union come back");
+  const fills = d => d.items.filter(i => i.kind === "graphic" && i.fill && i.regionShape?.cutouts?.length).map(i => i.points.length).sort();
+  assert.ok(fills(pcb).length > 0);
+  assert.deepEqual(fills(back), fills(pcb), "filled shapes with holes keep their vertices");
+  console.log("PASS Altium ASCII board fixed point of the PiDP-11 fixture with stable ids: source ids, unions, fill holes");
 }

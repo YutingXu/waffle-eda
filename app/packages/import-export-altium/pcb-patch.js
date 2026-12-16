@@ -447,12 +447,13 @@ globalThis.WafflePCBPatch = (() => {
   }
   // A placement consists of an ASCII property record and separate primitives in
   // absolute board coordinates. The binary owner is a component index, never a
-  // designator. Refuse an unfamiliar primitive layout before emitting a copy.
+  // designator. Refuse an unfamiliar primitive layout before emitting a copy. The record sizes are those of
+  // the Altium versions seen; each keeps the same leading layout (coordinates, angle, V7 layer id).
   /** @type {Map<string, [number, number[], number[]]>} */
   const sections=new Map([
-    ["arcs6",[1,[56,60],[13]]],["pads6",[2,[120,180,185,186,202,236],[13]]],
-    ["vias6",[3,[316],[13]]],["tracks6",[4,[49],[13,21]]],
-    ["texts6",[5,[230,240,252],[13]]],["fills6",[6,[50],[13,21]]],
+    ["arcs6",[1,[56,60],[13]]],["pads6",[2,[120,170,180,185,186,194,202,236],[13]]],
+    ["vias6",[3,[209,241,299,316,321,325,343,351],[13]]],["tracks6",[4,[45,49],[13,21]]],
+    ["texts6",[5,[230,232,240,252],[13]]],["fills6",[6,[46,50],[13,21]]],
     ["texts",[5,[],[]]],["regions6",[11,[],[]]],["shapebasedregions6",[11,[],[]]],
     ["boardregions",[11,[],[]]],["componentbodies6",[12,[],[]]],["shapebasedcomponentbodies6",[12,[],[]]]
   ]);
@@ -702,7 +703,8 @@ globalThis.WafflePCBPatch = (() => {
       const decimals=move.quarter?origDec:Math.max(3,origDec);
       output=output.replace(field("MODEL.2D.ROTATION"),(_,p,k)=>p+k+((next+360)%360).toFixed(decimals));
     }
-    for(const name of ["TEXTURECENTERX","TEXTURECENTERY"]){
+    // The texture centre places a texture image. A body without one leaves it unused (often a tick of noise).
+    if(prop(raw,"TEXTURE",key))for(const name of ["TEXTURECENTERX","TEXTURECENTERY"]){
       const text=prop(raw,name,key);
       if(text!==undefined&&ticks(text,key)!==0)fail(key,"A 3D body with a texture centre requires editing in Altium.");
     }
@@ -877,6 +879,9 @@ globalThis.WafflePCBPatch = (() => {
               output.setFloat64(padDetails.start+267,nextRot,true);
             }
           }
+          // A footprint via keeps its layer span and stack when the footprint flips: only a plain through via may.
+          if(move.flip&&type===3&&(new Set([written[geom.start+29],written[geom.start+30]]).size!==2||![1,32].includes(written[geom.start+29])||![1,32].includes(written[geom.start+30])||written[geom.start+74]))
+            fail(key,"Flipping a footprint with a blind, buried or per-layer via requires editing in Altium.");
           if(move.flip&&type===5){
             const role=written[geom.start+40]||written[geom.start+41];
             if(role||newLayer!==oldLayer||written[geom.start+35])written[geom.start+35]^=1;
@@ -903,7 +908,7 @@ globalThis.WafflePCBPatch = (() => {
   // ------------------------------------------------------------------ the pour fill
   // Altium stores a polygon's fill as one region per island, twice: in Regions6 its contours are counted
   // pairs of doubles; in ShapeBasedRegions6 the outer contour is n+1 straight 37-byte edges at the
-  // nearest integer tick (the last repeats the first) and the holes are the same doubles. Both records
+  // nearest integer tick, ties to even as Delphi rounds (the last repeats the first) and the holes are the same doubles. Both records
   // share one header and one property record. A refilled polygon's islands are the pour engine's
   // (WafflePolygonPour.outputCopper, passed in context.fill), written over its first stored island's
   // header and properties with only the hole count and SUBPOLYINDEX changed.
@@ -917,7 +922,7 @@ globalThis.WafflePCBPatch = (() => {
     const out=new Uint8Array(4+37*(ring.length+1)),v=new DataView(out.buffer);
     v.setUint32(0,ring.length,true);
     for(let i=0;i<=ring.length;i++){
-      const [x,y]=ring[i%ring.length],X=Math.round(x),Y=Math.round(y);
+      const [x,y]=ring[i%ring.length],X=R.roundEven(x),Y=R.roundEven(y);
       if(!Number.isSafeInteger(X)||!Number.isSafeInteger(Y)||X< -2147483648||X>2147483647||Y< -2147483648||Y>2147483647)fail(key,"A filled island is outside the representable PCB range.");
       v.setInt32(4+37*i+1,X,true);v.setInt32(4+37*i+5,Y,true);
     }
@@ -1035,7 +1040,8 @@ globalThis.WafflePCBPatch = (() => {
       for(let i=0;i<count;i++){
         const objId=Number(prop(raw,"REFERENCE"+i+"OBJECTID",path)??-1);
         const prim=Number(prop(raw,"REFERENCE"+i+"PRIM",path)??-1);
-        if(objId>=0 && prim>=0){
+        // A board outline reference (object type 25) names no primitive index.
+        if(objId>=0 && objId!==25 && prim>=0){
           const sec=dimRefSections[objId];
           if(!sec)fail(path,"Unsupported dimension reference object type ("+objId+").");
           refs.push({slot:i,section:sec,index:prim});

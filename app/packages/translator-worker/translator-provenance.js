@@ -5,7 +5,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
   const fields = {
     project: ["sourceDrillPlots"],
     document: ["sourceName", "sourceEncoding", "sourceSha256", "sourceProject", "sourceRules", "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList"],
-    item: ["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "kicadSourceId", "kicadPath", "kicadPaths", "kicadUuid"],
+    item: ["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath", "kicadPaths", "kicadUuid"],
     library: ["sourceName", "source"]
   };
   const clone = value => JSON.parse(JSON.stringify(value));
