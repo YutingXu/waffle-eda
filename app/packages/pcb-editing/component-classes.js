@@ -162,7 +162,7 @@ globalThis.WaffleComponentClasses = (() => {
   function current(doc, project, o) {
     const E = globalThis.WaffleEditSummary;
     if (!E || !doc) {
-      if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
+      if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => { /* silent: optional-cache */ }); }
       return null;
     }
     const store = o?.store || globalThis.WaffleUndoStore, env = o?.store ? {project, store} : {project};

@@ -1126,7 +1126,7 @@
   let chromeAt=null,summaryAsked=false;
   function editedObjectsOnly(){
     const E=globalThis.WaffleEditSummary,d=doc(),was=chromeAt;
-    if(!E){chromeAt=null;if(!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{});}return false;}
+    if(!E){chromeAt=null;if(!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{/* silent: optional-cache */});}return false;}
     const env={project,defs},S=was&&was.doc===d&&was.project===project?E.of(d,was.cursor,env):null;
     const cursor=S?S.cursor:E.cursor(d,env);
     chromeAt=cursor?.stamp?{doc:d,project,cursor}:null;

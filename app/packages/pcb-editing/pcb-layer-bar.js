@@ -102,7 +102,7 @@ globalThis.WafflePCBLayerBar = (() => {
       for (const name of state.counts.keys()) names.add(name);
       tallied = state;
     } else {
-      if (!summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
+      if (!summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => { /* silent: optional-cache */ }); }
       const add = name => names.add(name), memo = new Map();
       for (const item of doc.items) otherNames(item, defs, add, memo);
       tallied = null;

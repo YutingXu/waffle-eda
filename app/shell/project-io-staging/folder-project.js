@@ -693,7 +693,7 @@ globalThis.WaffleFolderProject = (() => {
       const key = ownerId + "/" + assetRef.sha256;
       const prior = staged.get(key);
       if (prior && sameAsset(prior.assetRef,assetRef)) {
-        if (prior.assetToken !== assetToken) host.folderDropAsset?.({grant,assetToken})?.catch?.(() => {});
+        if (prior.assetToken !== assetToken) host.folderDropAsset?.({grant,assetToken})?.catch?.(() => {}); // silent: best-effort-cleanup
       } else staged.set(key, {ownerId, assetRef, assetToken});
       if (dirty.has(ownerId) || ownerId === project.id && sharedEdit) drafts?.changed();
       return {...assetRef};

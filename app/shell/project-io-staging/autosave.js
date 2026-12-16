@@ -718,7 +718,7 @@ globalThis.WaffleAutosave = (() => {
       host = h;
       touch({clean: false});
       G.WaffleHost?.startRecoverySession?.(SESSION);
-      try { locks?.request?.(LOCK + SESSION, () => new Promise(() => {})).catch?.(() => {}); } catch { /* no Web Locks */ }
+      try { locks?.request?.(LOCK + SESSION, () => new Promise(() => {})).catch?.(() => { /* silent: probe */ }); } catch { /* no Web Locks */ }
       // The heartbeat tells other windows this session runs. With Web Locks (the held session lock,
       // decide()) it is not needed for that: the beat is refreshed when the window is hidden
       // instead of a localStorage write every BEAT ms for the life of the window (energy.md).

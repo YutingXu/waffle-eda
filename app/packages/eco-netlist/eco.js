@@ -1703,7 +1703,7 @@ globalThis.WaffleECO = (() => {
         return p.then(r=>{if(!r||token!==diffToken)return;diff=r;renderDiff();});
       };
       const D=globalThis.WaffleDiff;
-      (D?run(D):globalThis.WaffleLazy?.need?.("WaffleDiff").then(run))?.catch?.(()=>{});
+      (D?run(D):globalThis.WaffleLazy?.need?.("WaffleDiff").then(run))?.catch?.(e=>{if(token===diffToken&&isOpen())ctx.info?.(e.message);});
     }
     function renderDiff(){
       diffBox.replaceChildren();diffBox.hidden=!diff;if(!diff)return;
