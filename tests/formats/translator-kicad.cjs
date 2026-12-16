@@ -89,7 +89,7 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.equal(ofKind(sink, "pin").length, 1, "electrical pin source counted once across repeated placements");
   assert.deepEqual(statuses(sink, "sheet-link"), ["kept", "dropped"]);
   assert.deepEqual(statuses(sink, "sheet-entry"), ["approximated"]);
-  assert.deepEqual(statuses(sink, "bus-alias"), ["dropped"]);
+  assert.deepEqual(statuses(sink, "bus-alias"), ["approximated"], "an alias is written out as its members");
   assert.deepEqual(statuses(sink, "track"), ["kept", "dropped", "dropped", "kept"], "arc tracks stay true arcs");
   assert.deepEqual(statuses(sink, "pad"), ["kept", "approximated", "approximated"]);
   const offsetPad = ofKind(sink, "pad")[1];
