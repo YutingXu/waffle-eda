@@ -14,7 +14,7 @@
 #   deb-install  test the package rename, install the package from /out and run the commands
 #   soak       quick-fix retention and the five-minute editing session (Chromium image)
 #   rust       cargo test and the reproducible build check of app/engine-core.js (rust image)
-#   browser    reachability (needs Chromium; its static fallback is incomplete), click-through pcb + schematic, perf-canvas, perf-pour, perf-ui, perf-sch, integration-browser (Chromium image),
+#   browser    reachability (needs Chromium; its static fallback is incomplete), click-through (its cold-pass test, pcb, schematic), perf-canvas, perf-pour, perf-ui, perf-sch, integration-browser (Chromium image),
 #              format 2 folder Git history and review in Chromium,
 #              the GPU renderer pixel test (scripts/gpu-pixels.sh; skipped when the container's Chromium has no WebGL2)
 set -u
@@ -171,6 +171,7 @@ case $step in
     export CHROME=/usr/local/bin/chromium-ci
     "$CHROME" --version
     run "reachability --check" python3 scripts/reachability.py --check
+    run "click-through cold pass with a worker started as a frame reports" python3 -B tests/support/click-through-cold-test.py
     run "click-through pcb" zsh scripts/click-through.sh pcb
     run "click-through schematic" zsh scripts/click-through.sh schematic
     run "perf-canvas" zsh scripts/perf-canvas.sh
