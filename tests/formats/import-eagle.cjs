@@ -77,6 +77,18 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.ok(track && A.pathArc(track), "a curved copper wire keeps its arc");
   for (const item of [R, H, plain, track]) assert.deepEqual(V.decode(V.encode(item.arc)), item.arc, "a saved " + item.kind + " arc reads back as imported");
 }
+// A small curved wire turns exactly its curve: the arc is its chord's own, not the arc through a middle
+// rounded to the file grid, which turned a 20 degree arc of 0.6 mm radius by 20.009 degrees (and an EAGLE
+// round trip, writing that sweep back, a little further each time). Also in a mirrored element's package.
+{
+  const small = '<wire x1="-1.69" y1="0.1" x2="-1.9" y2="0.14" width="0.1" layer="21" curve="-20"/>';
+  const text = fixture("demo-eagle.brd").replace("<plain>", "<plain>" + small)
+    .replace('<wire x1="-1.27" y1="1.27" x2="3.81" y2="1.27" width="0.127" layer="21"/>', "$&" + small);
+  const [r] = I.readSet([{name: "small.brd", bytes: enc.encode(text)}]);
+  const arcs = [r.documents[0].items.find(i => i.kind === "graphic" && i.arc), r.library.find(d => d.footprint?.name === "HDR2").footprint.shapes.find(s => s.arc)];
+  assert.deepEqual(arcs.map(s => +A.arcSweep(A.pathArc(s)).toFixed(6)), [-20, 20], "the board arc and the mirrored package arc turn 20 degrees");
+  assert.ok(nearP(arcs[0].points[0], [-1.69, -0.1], 1e-9) && nearP(arcs[0].points.at(-1), [-1.9, -0.14], 1e-9) && nearP(arcs[1].points[0], [1.69, -0.1], 1e-9), "from the wire's own ends");
+}
 // A curved drawn wire is sampled once, so it spends its points from the 2,000,000-point import budget
 // (sexpr.js BUDGET) once: wires worth 1.2 M points import.
 {
