@@ -638,7 +638,7 @@ globalThis.WaffleCollabPresence = (() => {
           onMessage(...args) { if (S === session) onMessage(...args); },
           onState(state, d) { if (S === session) onState(state, d); }});
         if (S !== session) { t.close(); return; }
-        if (session.lan && mode === "start") G.WaffleHost?.lanHost?.(t.peer)?.catch?.(() => {});
+        if (session.lan && mode === "start") G.WaffleHost?.lanHost?.(t.peer)?.catch?.(e => host?.info?.(e.message));
         session.t = t; session.me = t.peer; session.rtc = t.rtc || url === "local" ? undefined : false;
         if (mode === "start") {
           session.host = t.peer;
@@ -829,7 +829,7 @@ globalThis.WaffleCollabPresence = (() => {
         carried = false;
         for (const p of session.pairings || []) p.close();
         session.pairing?.close(); session.hub?.close();
-        if (session.lan) G.WaffleHost?.lanStop?.()?.catch?.(() => {});   // nothing listens once the session ends
+        if (session.lan) G.WaffleHost?.lanStop?.()?.catch?.(() => {}); // silent: best-effort-cleanup (nothing listens once the session ends)
       };
       const t = session.t;
       if (!immediate && t?.state === "open") {

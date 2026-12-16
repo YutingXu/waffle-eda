@@ -575,7 +575,7 @@ globalThis.WaffleHistoryPanel = (() => {
     h.on?.("replace", () => refreshProject(true));
     h.on?.("document", schedule);
     U()?.on?.(schedule);
-    if (G.WafflePrefs?.registerPage) prefsPage(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs")?.then?.(prefsPage, () => {});
+    if (G.WafflePrefs?.registerPage) prefsPage(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs")?.then?.(prefsPage, e => h.info?.(e.message));
   }
   if (hasDOM()) G.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({diff, summarize, label, attach, toggle, preview, isOpen: () => !!panel && !panel.hidden, timeline: () => timeline, loadTimeline, checkpoint, ownSnapshot, openPrivately,

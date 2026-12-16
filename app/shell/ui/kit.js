@@ -898,7 +898,7 @@ globalThis.WaffleUIKit = (() => {
       d.removeEventListener("change", segmentSlide);
     });
   });
-  G.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(() => {});
+  G.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(e => G.WaffleNavHost.info(e.message));
 
   return {el, icon, button, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,

@@ -691,7 +691,7 @@ globalThis.WaffleRouteSuggest = (() => {
     syncMenu();
     const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) clear(); } });
     if (globalThis.WafflePrefs) watchPrefs(globalThis.WafflePrefs);
-    else globalThis.WaffleLazy?.need?.("WafflePrefs")?.then?.(watchPrefs, () => {});
+    else globalThis.WaffleLazy?.need?.("WafflePrefs")?.then?.(watchPrefs, e => H.info?.(e.message));
     // Clicks and keys change a live route's anchor without moving the pointer.
     const later = e => {
       if (e.target === host()?.canvas?.()) setTimeout(() => probe(S.lastPointer), 0);

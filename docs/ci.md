@@ -93,7 +93,8 @@ two shapes:
   integration that is optional by design goes in `ALLOW` with the reason. `if (!G.WaffleX && typeof require ===
   "function") require(…)`, which loads a module under Node, is not a fallback.
 - **A handler that drops the error.** This is a `catch` block or a promise rejection handler (`.catch(e => …)`,
-  `.catch(function () {…})`, `.catch(noop)` where `noop` does nothing, the second argument of `.then`) that neither
+  `.catch(function () {…})`, `.catch(noop)` where `noop` does nothing, the second argument of `.then`, also when
+  called optionally, as in `p?.catch?.(…)` or `p.then?.(ok, …)`) that neither
   rethrows, rejects, nor reports through the status or notice owner (`info`, `notify`, `report`, `toast`…;
   `console` and `warn()` do not count), and gives no reason. A reason is a comment in the handler, or right after it
   on the line it ends, from a fixed list: `// silent: optional-cache`, `best-effort-cleanup`, `probe` or `cancelled`.

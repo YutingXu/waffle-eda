@@ -198,7 +198,7 @@ globalThis.WaffleToolWindow = (() => {
         if (entry.childWin && !entry.childWin.closed) entry.childWin.close();
       } catch {}
       if (entry.native) {
-        G.WaffleHost?.toolWindow?.({operation: "close", panelId: entry.panelId})?.catch?.(() => {});
+        G.WaffleHost?.toolWindow?.({operation: "close", panelId: entry.panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
       }
     }
   }
@@ -213,7 +213,7 @@ globalThis.WaffleToolWindow = (() => {
             syncRootAttrs(entry.childDoc);
             if (themeChanged && entry.native && entry.lastTheme !== theme) {
               entry.lastTheme = theme;
-              G.WaffleHost?.toolWindow?.({operation: "update", panelId: entry.panelId, theme})?.catch?.(() => {});
+              G.WaffleHost?.toolWindow?.({operation: "update", panelId: entry.panelId, theme})?.catch?.(e => G.WaffleNavHost.info(e.message));
             }
           }
         });
@@ -350,7 +350,7 @@ globalThis.WaffleToolWindow = (() => {
       if (entry.childWin && !entry.childWin.closed) entry.childWin.close();
     } catch {}
     if (entry.native) {
-      G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {});
+      G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
     }
     G.WaffleDock?.saveWindowSlot?.(panelId, entry.bounds);
     G.WaffleToolSurface?.get?.(panelId)?.close?.();
@@ -420,8 +420,8 @@ globalThis.WaffleToolWindow = (() => {
 
     syncGlobalWatchers();
     G.WaffleHostDocuments?.attach?.(childDoc);
-    if (!G.WaffleOverlayScroll) G.WaffleLazy?.need?.("WaffleOverlayScroll")?.catch?.(() => {});
-    if (!G.WaffleTooltip) G.WaffleLazy?.need?.("WaffleTooltip")?.catch?.(() => {});
+    if (!G.WaffleOverlayScroll) G.WaffleLazy?.need?.("WaffleOverlayScroll")?.catch?.(e => G.WaffleNavHost.info(e.message));
+    if (!G.WaffleTooltip) G.WaffleLazy?.need?.("WaffleTooltip")?.catch?.(e => G.WaffleNavHost.info(e.message));
     G.WaffleDock?.setHostState?.(panelId, "window", {tabbed: false, bounds: entry.bounds});
     G.WaffleDock?.saveWindowSlot?.(panelId, entry.bounds);
     try { childWin.focus?.(); } catch {}
@@ -444,7 +444,7 @@ globalThis.WaffleToolWindow = (() => {
       try { if (entry?.childDoc) G.WaffleHostDocuments?.detach?.(entry.childDoc); } catch {}
       try { if (root.ownerDocument !== G.document) G.document.adoptNode(root); } catch {}
       try { if (!childWin.closed) childWin.close(); } catch {}
-      if (native) G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {});
+      if (native) G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
       G.WaffleDock?.floatTool?.(panelId);
       G.WaffleNavHost?.info?.("The tool could not move to its own window, so it stays in the editor.");
       return false;
@@ -488,12 +488,12 @@ globalThis.WaffleToolWindow = (() => {
         if (auth === false) { refused(); return false; }
       } catch { refused(); return false; }
       if (G.WaffleToolSurface?.get?.(panelId)?.root !== root || windows.has(panelId)) {
-        G.WaffleHost.toolWindow({operation: "close", panelId})?.catch?.(() => {});
+        G.WaffleHost.toolWindow({operation: "close", panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
         return false;
       }
       const childWin = G.open?.("about:blank", targetName, features);
       if (!childWin || childWin.closed) {
-        G.WaffleHost.toolWindow({operation: "close", panelId})?.catch?.(() => {});
+        G.WaffleHost.toolWindow({operation: "close", panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
         refused();
         return false;
       }
@@ -557,7 +557,7 @@ globalThis.WaffleToolWindow = (() => {
       if (entry.childWin && !entry.childWin.closed) entry.childWin.close();
     } catch {}
     if (entry.native) {
-      G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {});
+      G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
     }
     const area = target.area || entry.preferredArea || "right";
     if (area === "float") {
@@ -619,7 +619,7 @@ globalThis.WaffleToolWindow = (() => {
       if (entry.childWin && !entry.childWin.closed) entry.childWin.close();
     } catch {}
     if (entry.native) {
-      G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {});
+      G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {}); // silent: best-effort-cleanup
     }
     return true;
   }

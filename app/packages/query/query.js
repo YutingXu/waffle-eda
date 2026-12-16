@@ -769,7 +769,7 @@ globalThis.WaffleQuery = (() => {
     const doc = host.docById(st.docId);
     if (!doc) return;
     const E = globalThis.WaffleEditSummary, defs = host.defs();
-    if (!E && !summaryAsked) {summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {});}
+    if (!E && !summaryAsked) {summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => { /* silent: optional-cache */ });}
     const S = E && st.cursor && st.defs === defs ? E.of(doc, st.cursor, {project:host.project?.()}) : null;
     if (!S?.outside || S.outside.library) {keepShapes(st, doc, defs); return;}
     for (const [id, o] of S.objects) if (st.ids.has(id)) st.marks.put(id, o.live ? shapeOf(doc, defs, o.live) : null);

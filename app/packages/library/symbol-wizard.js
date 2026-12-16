@@ -699,7 +699,7 @@ globalThis.WaffleSymbolWizard = (() => {
 
   function open(ctx = {}) {
     const L = Lib(), ui = L.ui, el = ui.el;
-    if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(() => {});
+    if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(e => globalThis.WaffleNavHost?.info?.(e.message));
     const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
     const library = () => ctx.library || project()?.library || [];
     const applying = typeof ctx.apply === "function";

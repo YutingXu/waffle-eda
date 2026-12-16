@@ -76,7 +76,7 @@ globalThis.WaffleCanvas = (() => {
     for(const key of globalThis.WaffleStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
     if(state)for(const name of state.counts.keys())names.add(name);
     else{
-      if(env&&!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{});}
+      if(env&&!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{/* silent: optional-cache */});}
       const memo=new Map();
       for(const item of doc.items)copperNames(item,doc,defs,add,memo);
     }

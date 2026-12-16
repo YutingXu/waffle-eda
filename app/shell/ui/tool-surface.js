@@ -222,7 +222,7 @@ globalThis.WaffleToolSurface = (() => {
         lastWindowTitle = nextWindowTitle;
         if (lastHostState.host === "window") {
           docOf(root).title = nextWindowTitle;
-          G.WaffleHost?.toolWindow?.({operation: "update", panelId: spec.id, title: nextWindowTitle})?.catch?.(() => {});
+          G.WaffleHost?.toolWindow?.({operation: "update", panelId: spec.id, title: nextWindowTitle})?.catch?.(e => G.WaffleNavHost.info(e.message));
         }
       }
     }

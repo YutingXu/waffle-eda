@@ -803,7 +803,7 @@ globalThis.WaffleExtensions = (() => {
       return {id, status: res.status, statusText: String(res.statusText || ""), headers: out};
     }
     const n = p.nets.get(args[0]);
-    if (method === "net.abort") { if (n) { p.nets.delete(args[0]); try { n.ctrl?.abort(); n.reader?.cancel?.().catch?.(() => {}); } catch {} } return null; }
+    if (method === "net.abort") { if (n) { p.nets.delete(args[0]); try { n.ctrl?.abort(); n.reader?.cancel?.().catch?.(() => { /* silent: best-effort-cleanup */ }); } catch {} } return null; }
     if (method !== "net.read") throw Error("Unknown network call.");
     if (!n) throw Error("The response is closed.");
     if (!n.reader) {
