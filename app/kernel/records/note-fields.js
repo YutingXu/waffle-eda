@@ -470,6 +470,50 @@ globalThis.WaffleNoteFields = (() => {
     return out;
   }
   const namesOf=item=>[lower(nameOf(item)),lower(item.id)];
+  // The names whose fields a board object's printed text shows (referencedNames): a label's text, and a
+  // part's footprint text and value (its comment), read from its placed footprint in defs.
+  const noNames=Object.freeze(new Set());
+  function shownNames(item,defs,doc) {
+    if (item.kind==="label") return referencedNames(item.text);
+    if (item.kind!=="part") return noNames;
+    const out=referencedNames(item.value);
+    for (const s of globalThis.Waffle?.placedFootprint?.(defs,item,doc)?.shapes || []) if (s.kind==="text") for (const n of referencedNames(s.text)) out.add(n);
+    return out;
+  }
+  // The objects whose printed text shows a field, filed by the names they show (shownNames). Resolved geometry
+  // and the packed store each keep one, so both resolve the same objects again after an edit.
+  //   file(item, defs, doc)   file an object as it is now (again after each edit to it)
+  //   drop(id)                an object gone
+  //   dependents(items, every)  id -> object for the objects that show a field of these objects (both sides
+  //                           of an edit: their names, namesOf), or of every filed object when every is set
+  //                           (the library or another document changed)
+  function shownIndex() {
+    const byName=new Map(), byId=new Map();
+    function drop(id) {
+      const filed=byId.get(id);
+      if (!filed) return;
+      byId.delete(id);
+      for (const n of filed.names) { const ids=byName.get(n); if (ids?.delete(id) && !ids.size) byName.delete(n); }
+    }
+    return {
+      file(item,defs,doc) {
+        drop(item.id);
+        const names=shownNames(item,defs,doc);
+        if (!names.size) return;
+        byId.set(item.id,{item,names});
+        for (const n of names) { let ids=byName.get(n); if (!ids) byName.set(n,ids=new Set()); ids.add(item.id); }
+      },
+      drop,
+      clear() { byName.clear(); byId.clear(); },
+      get size() { return byId.size; },
+      dependents(items,every=false) {
+        const out=new Map();
+        if (every) { for (const [id,{item}] of byId) out.set(id,item); return out; }
+        for (const item of items) if (item) for (const n of namesOf(item)) for (const id of byName.get(n) || []) out.set(id,byId.get(id).item);
+        return out;
+      }
+    };
+  }
   function complete(project,doc,prefixText="",limit=24,opts={}) {
     const p=lower(String(prefixText).replace(/^\{/,"")), rows=[],seen=new Set();
     const dot=p.indexOf(".");
@@ -589,5 +633,5 @@ globalThis.WaffleNoteFields = (() => {
     const m=/^\s*=(Title|CurrentDate|Revision|ProjectName)\s*$/i.exec(text);
     return m ? ({title:"sheet.Title",currentdate:"sheet.CurrentDate",revision:"project.Revision",projectname:"project.Name"})[lower(m[1])] : null;
   }
-  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,referencedNames,namesOf,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
+  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,referencedNames,namesOf,shownNames,shownIndex,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
 })();

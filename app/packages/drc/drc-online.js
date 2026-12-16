@@ -513,10 +513,12 @@ globalThis.WaffleDRCOnline = (() => {
     const scopeRules = (rules, compiled, doc) => unscoped(compiled, doc) ? {rules, compiled} : {rules};
     // The objects to re-check: the ones the journal says were edited, with the texts that show their
     // fields, or, with a resolved-geometry view, the owners whose geometry changed (that view resolves
-    // those texts again itself). items: id -> the live object (absent when it was removed).
+    // those texts again itself). After an edit to another document (a schematic part a text names),
+    // every text that shows a field. items: id -> the live object (absent when it was removed).
     function editedObjects(doc, hint, delta, S, env) {
+      const shown = textsShowing(doc, S, env, !hint?.geometry);
       if (!hint?.geometry) {
-        const dirty = new Set(S.ids), shown = textsShowing(doc, S, env);
+        const dirty = new Set(S.ids);
         if (!shown.length) return {dirty, items: S.items};
         const items = new Map(S.items);
         for (const text of shown) { dirty.add(text.id); items.set(text.id, text); }
@@ -529,17 +531,19 @@ globalThis.WaffleDRCOnline = (() => {
         beyond ||= !S.ids.has(owner.id);
         dirty.add(owner.id);
       }
+      for (const text of shown) { beyond ||= !S.ids.has(text.id); dirty.add(text.id); }
       return {dirty, items: beyond ? new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item])) : S.items};
     }
-    // The board texts that show a field of an edited object (U1.Value): their ink follows its value.
+    // The board objects whose text shows a field (U1.Value; WaffleNoteFields.shownNames): of an edited
+    // object (named), or of any object after another document's edit. Their ink follows its value.
     let shownIndex = null;
-    function textsShowing(doc, S, env) {
-      const F = globalThis.WaffleNoteFields, names = new Set();
+    function textsShowing(doc, S, env, named) {
+      const F = globalThis.WaffleNoteFields, names = new Set(), every = !!S.outside?.documents;
       if (!F) return [];
-      for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
-      if (!names.size) return [];
-      const X = (shownIndex ??= E().index({keys: (item, _doc, _defs, add) => { if (item.kind === "label") for (const n of F.referencedNames(item.text)) add(n); }, outside: () => false})).read(doc, env);
-      return [...names].flatMap(n => X.get(n));
+      if (named && !every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+      if (!names.size && !every) return [];
+      const X = (shownIndex ??= E().index({keys: (item, doc, defs, add) => { for (const n of F.shownNames(item, defs, doc)) add(n); }, outside: o => o.library})).read(doc, env);
+      return [...new Set([...every ? X.lists.keys() : names].flatMap(n => X.get(n)))];
     }
     // The old and the new extent of each of these objects. The old one is what the candidate index
     // holds; the new one is resolved (the view's, or the board scan's) and takes its place there.
@@ -1160,7 +1164,7 @@ globalThis.WaffleDRCOnline = (() => {
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
     const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
     const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
-    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
     const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
 

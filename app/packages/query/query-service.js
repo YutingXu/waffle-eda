@@ -453,7 +453,7 @@ globalThis.WaffleQueryService = (() => {
       enabled = Rules.ruleActive(DRC.set,stored);
       diagnostics = DRC.diagnostics.filter(d => d.type === stored.type);
       if (focus) {
-        const geo = Rules.kit.extract(doc,defs,{padSlots:true});
+        const geo = Rules.kit.extract(doc,defs,{padSlots:true,project});
         for (const list of Rules.kit.scopeObjects(doc,defs,DRC.set,geo)) for (const subject of list) {
           if (focus.m1(subject)) remember(sides.scope,subject);
           if (focus.m2?.(subject)) remember(sides.scope2,subject);

@@ -91,37 +91,40 @@ function equivalent(store, project, doc, label) {
 // plane, the union of each one's boxes; they agree within the flattening tolerance but for differences of
 // four kinds, counted here: a land its drill removes whole (resolved geometry keeps its flash; the two
 // packages drop it), a copper stroke of zero width (an imported outline: resolved geometry keeps it), copper
-// text (the packages do not read it), and a filled copper shape with an outline width (the packages grow
-// the fill by half the width; resolved geometry keeps the fill alone).
-function agreement(store, project, doc, label) {
+// text (the DRC's, read from the same placed texts, WafflePCBText.placedTexts; connectivity does not read
+// it), and a filled copper shape with an outline width (the packages grow the fill by half the width;
+// resolved geometry keeps the fill alone). items: the items compared (all of the board's by default).
+function agreement(store, project, doc, label, items = doc.items) {
   const defs = new Map(project.library.map(d => [d.id, d])), planes = WaffleStackup.copperLayers(doc, defs).map(l => PCB.index(l.name ?? l));
   const union = (m, plane, b) => { const o = m.get(plane); m.set(plane, o ? [Math.min(o[0], b[0]), Math.min(o[1], b[1]), Math.max(o[2], b[2]), Math.max(o[3], b[3])] : b.slice()); };
   const spanned = (span, add) => { for (const p of planes) if (p >= span[0] && p <= span[1]) add(p); };
   const kinds = {}, count = kind => { kinds[kind] = (kinds[kind] || 0) + 1; };
-  for (const item of doc.items) {
+  for (const item of items) {
     const fp = item.kind === "part" ? Waffle.resolveFootprint(defs.get(item.def), item) : null;
     const source = member => member.length === 0 ? item : fp?.[member[0] === "pad" ? "pads" : "shapes"]?.[+member[1]];
-    const ours = new Map(), connectivity = new Map(), drc = new Map(), grown = new Set();
+    const ours = new Map(), text = new Map(), connectivity = new Map(), drc = new Map(), grown = new Set();
     for (const f of store.made(store.slot(item.id)).features) {
       const p = PCB.index(f.layer), from = source(f.member);
-      if (p < 0 || !["land", "track", "drawing", "text"].includes(f.role)) continue;
+      if (p < 0 || !["land", "track", "drawing", "text", "legend"].includes(f.role)) continue;
       if (f.role === "land" && from?.drill >= Math.min(from.w, from.h) - 1e-5) { count("a land its drill removes"); continue; }
       if (f.ink.kind === "stroke" && f.ink.width === 0) { count("a zero-width copper stroke"); continue; }
-      if (f.role === "text") { count("copper text"); continue; }
+      if (f.role === "text" || f.role === "legend") { count("copper text"); union(text, p, f.box.map(v => v / 1e6)); continue; }
       if (f.ink.kind === "region" && from?.fill && from.width > 0) { grown.add(p); count("a filled copper shape with a width"); }
       union(ours, p, f.box.map(v => v / 1e6));
     }
     const B = WaffleConnectivity.kit.builder(doc, defs, false);
     B.item(item);
     for (const f of B.features) spanned(f.layerSpan || f.layers, p => union(connectivity, p, f.box));
-    for (const f of WaffleRules.kit.extract({...doc, items: [item]}, defs, {physical: true}).copper) spanned(f.span, p => union(drc, p, f.box));
-    for (const [name, theirs] of [["connectivity", connectivity], ["the DRC", drc]]) for (const p of new Set([...ours.keys(), ...theirs.keys()])) {
-      const a = ours.get(p), b = theirs.get(p), at = label + ": " + (item.ref || item.kind + " " + item.id) + " on plane " + p;
+    for (const f of WaffleRules.kit.extract({...doc, items: [item]}, defs, {physical: true, project}).copper) spanned(f.span, p => union(drc, p, f.box));
+    const inked = new Map(ours);
+    for (const [p, b] of text) union(inked, p, b);
+    for (const [name, mine, theirs] of [["connectivity", ours, connectivity], ["the DRC", inked, drc]]) for (const p of new Set([...mine.keys(), ...theirs.keys()])) {
+      const a = mine.get(p), b = theirs.get(p), at = label + ": " + (item.ref || item.kind + " " + item.id) + " on plane " + p;
       assert.ok(a && b, at + ": copper in both the store and " + name);
       if (!grown.has(p)) assert.ok(a.every((v, k) => Math.abs(v - b[k]) <= .0021), at + ": the same extent as " + name);
     }
   }
-  console.log("  " + label + ": copper agrees with connectivity and the DRC but for " +
+  console.log("  " + label + ": " + (items === doc.items ? "" : items.length + " item(s): ") + "copper agrees with connectivity and the DRC but for " +
     (Object.entries(kinds).map(([k, n]) => n + " × " + k).join(", ") || "nothing"));
 }
 
@@ -165,7 +168,13 @@ function script(project, doc) {
   const part = items("part").find(p => lib.some(d => d.id !== p.def && d.footprint)), track = items("track")[0];
   const net = [...new Set(doc.items.map(i => i.net).filter(Boolean))][0], netItems = () => doc.items.filter(i => i.net === net);
   const placed = def => items("part").filter(p => p.def === def.id).length;
-  let pasted = [], removed = [], n = 0;
+  // The objects besides these that show a field (WaffleNoteFields.shownNames): a library change derives them again.
+  // The objects besides these that show a field (WaffleNoteFields.shownNames): a library change derives them
+  // again; of item: those that show a field of an object of its names (namesOf), which follow its edits.
+  const shows = i => WaffleNoteFields.shownNames(i, new Map(lib.map(d => [d.id, d])), doc);
+  const showing = (...besides) => doc.items.filter(i => !besides.includes(i) && shows(i).size).length;
+  const showingOf = item => doc.items.filter(i => i !== item && WaffleNoteFields.namesOf(item).some(n => shows(i).has(n))).length;
+  let pasted = [], removed = [], copper = null, n = 0;
   const step = (name, edit) => ({name, edit, history, future});
   return [
     step("move a via", () => { const v = items("via")[0]; v.x += .1; return {hint: {doc, items: [v]}, derived: 1}; }),
@@ -191,18 +200,18 @@ function script(project, doc) {
     step("layer change", () => { track.layer = track.layer === "Bottom" ? "Top" : "Bottom"; return {hint: {doc, items: [track]}, derived: 1}; }),
     step("footprint swap", () => {
       part.def = lib.find(d => d.id !== part.def && d.footprint).id;
-      return {hint: {doc, items: [part]}, derived: 1};
+      return {hint: {doc, items: [part]}, derived: 1 + showingOf(part)};
     }),
     // A new definition and the part placed with it: the part, then the parts of the definition the library change names.
     step("footprint swap to a new definition", () => {
       const def = {...Waffle.clone(lib.find(d => d.id === part.def)), id: "swapped-" + ++n};
       lib.push(def); part.def = def.id;
-      return {hint: [{doc, items: [part]}, {library: [def]}], derived: 2};
+      return {hint: [{doc, items: [part]}, {library: [def]}], derived: 2 + showing(part)};
     }),
     step("a footprint edited in the library", () => {
       const def = lib.filter(d => d.footprint?.pads?.length).sort((a, b) => placed(b) - placed(a))[0], pad = def.footprint.pads[0];
       pad.x = (pad.x || 0) + 5;
-      return {hint: {library: [def]}, derived: placed(def)};
+      return {hint: {library: [def]}, derived: placed(def) + showing(...items("part").filter(p => p.def === def.id))};
     }),
     // A filtered copy of the list reads as removals (undo-store.js documentItems).
     step("the item list replaced", () => {
@@ -236,6 +245,38 @@ function script(project, doc) {
       project.parameters = {Title: "A considerably longer title"};
       return {hint: {fields: ["parameters"]}, derived: doc.items.length, rebuild: true, changes: true};
     }),
+    // Text on a copper layer is the DRC's copper (rules.js extract), from the texts resolved geometry
+    // places: a label put on copper, moved off and back, edited, and the value it shows changed; a
+    // footprint with text on copper; a designator placed on copper. agree: the items compared after.
+    step("a label on copper showing a part's value", () => {
+      copper = {id: "copper-" + ++n, kind: "label", x: part.x + 2, y: part.y, text: part.ref + ".Value", size: 1, width: .2, layer: "Top"};
+      doc.items.push(copper);
+      return {hint: {doc, items: [copper]}, derived: 1, agree: [copper]};
+    }),
+    step("the label moved off copper", () => { copper.layer = "Silk"; return {hint: {doc, items: [copper]}, derived: 1, agree: [copper]}; }),
+    step("the label moved onto the bottom copper", () => { copper.layer = "Bottom"; return {hint: {doc, items: [copper]}, derived: 1, agree: [copper]}; }),
+    step("the label's text edited", () => { copper.text = "Cu " + part.ref + ".Value"; return {hint: {doc, items: [copper]}, derived: 1, agree: [copper]}; }),
+    // The part the label shows: the schematic's of that designator where there is one (WaffleNoteFields.resolve
+    // prefers it), else the board's. Every object that shows a field follows another document's edit.
+    step("the value the label shows", () => {
+      const printed = () => WafflePCBText.projectItem(copper, project, null, doc).text, was = printed();
+      const sheet = project.documents.find(d => d.kind === "schematic" && d.items.some(i => i.kind === "part" && i.ref === part.ref));
+      const shown = sheet ? sheet.items.find(i => i.kind === "part" && i.ref === part.ref) : part;
+      shown.value = "A considerably longer value";
+      return {hint: {doc: sheet || doc, items: [shown]}, derived: sheet ? showing() : 1 + showingOf(part), agree: [copper],
+        recorded: () => assert.notEqual(printed(), was, "the label prints the new value")};
+    }),
+    step("a footprint with text on copper", () => {
+      const def = Waffle.clone(lib.find(d => d.id === part.def));
+      def.id = "copper-text-" + ++n;
+      def.footprint.shapes = [...def.footprint.shapes || [], {kind: "text", text: "CU", x: 0, y: 0, size: 1, width: .2, layer: "Top"}];
+      lib.push(def); part.def = def.id;
+      return {hint: [{doc, items: [part]}, {library: [def]}], derived: 2 + showing(part), agree: [part]};
+    }),
+    step("a designator placed on copper", () => {
+      part.boardLabels = [{field: "ref", at: [0, 0], angle: 0, size: 1, width: .2, layer: "Top"}];
+      return {hint: {doc, items: [part]}, derived: 1 + showingOf(part), agree: [part]};
+    }),
     step("the board outline", () => {
       doc.outline = doc.outline.map(([x, y], k) => k === 1 ? [x + .01, y] : [x, y]);
       return {hint: {doc, fields: ["outline"]}, derived: doc.items.length, rebuild: true, changes: 0};
@@ -260,6 +301,7 @@ function run({project, board: doc}, label) {
     const told = edit();
     if (!told.jump) U.checkpoint(history, future, before, name);
     U.record(project, told.hint);
+    told.recorded?.();
     assert.equal(S.read(project, doc), store, label + ", " + name + ": the same store");
     equivalent(store, project, doc, label + ", " + name);
     assert.equal(store.counts.rebuilds - was.rebuilds, told.rebuild ? 1 : 0, label + ", " + name + ": rebuilds");
@@ -272,6 +314,7 @@ function run({project, board: doc}, label) {
     const d = store.delta(m.revision);
     if (d) follow(m, posted(d)); else { m = mirror(posted(store.snapshot())); snapshots++; }
     assert.deepEqual(m, mirror(posted(store.snapshot())), label + ", " + name + ": the mirror fed deltas equals a fresh snapshot");
+    if (told.agree) agreement(store, project, doc, label + ", " + name, told.agree);
     console.log("  " + label + ", " + name + ": " + (store.counts.derived - was.derived) + " rows derived, " + (c.added.length + c.changed.length + c.removed.length) + " in the delta");
   }
   assert.equal(snapshots, 1, label + ": every step was sent as a delta");
