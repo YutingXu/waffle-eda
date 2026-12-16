@@ -166,6 +166,18 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   }
 }
 
+// ------------------------------------------------------------------ a smashed label on a layer Waffle lacks
+// A smashed element draws its NAME attribute, not its package's >NAME text. On a layer with no Waffle
+// counterpart (33, tFinish) the part shows no name, and the import says so: it used to keep the package
+// text's label on silk, where EAGLE draws nothing, with the attribute's place as the part's refAt.
+{
+  const text = fixture("demo-eagle.brd").replace('<element name="R1" library="atrium-test" package="R0603" value="10k" x="20" y="10" rot="R90"/>',
+    '<element name="R1" library="atrium-test" package="R0603" value="10k" x="20" y="10" rot="R90" smashed="yes"><attribute name="NAME" x="23" y="12" size="1" layer="33"/></element>');
+  const [r] = I.readSet([{name: "finish.brd", bytes: enc.encode(text)}]), R1 = r.documents[0].items.find(i => i.ref === "R1");
+  assert.deepEqual([R1.refAt, R1.showRef, R1.boardLabels, R1.hiddenBoardLabels], [undefined, undefined, [], undefined], "no name label, shown or hidden");
+  assert.ok(r.documents[0].notes.includes("Part labels on unsupported Eagle layers omitted"), r.documents[0].notes.join("; "));
+}
+
 // ------------------------------------------------------------------ board
 {
   const [r] = I.readSet([{name: "demo-eagle.brd", bytes: enc.encode(fixture("demo-eagle.brd"))}]);

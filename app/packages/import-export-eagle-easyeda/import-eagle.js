@@ -860,9 +860,8 @@ globalThis.WaffleEagleImport = (() => {
         const t = e.text.trim(), c = map([num(p.x), num(p.y)]), turn = rotOf(p.rot), field = /^>NAME$/i.test(t) ? "ref" : /^>VALUE$/i.test(t) ? "value" : null;
         if (field) {
           if (item && labels) {
-            item[field + "At"] = c;
             const placed = label(field, c, p, L(+p.layer), textAngle(turn), turn.mirror !== mirror);
-            if (placed) labels.set(field, placed);
+            if (placed) { item[field + "At"] = c; labels.set(field, placed); }
           }
         } else if (t && L(+p.layer)) shapes.push({kind: "text", x: c[0], y: c[1], text: t, size: num(p.size, 1.27), angle: textAngle(turn), layer: L(+p.layer), style: "silk",
           ...textStyle(p, vector, 1.27), mirrored: turn.mirror !== mirror});
@@ -945,10 +944,14 @@ globalThis.WaffleEagleImport = (() => {
         const field = at.attrs.name === "NAME" ? "ref" : at.attrs.name === "VALUE" ? "value" : null, t = at.attrs;
         if (!field || t.x == null) continue;
         const local = A.rotate([num(t.x) - x, -num(t.y) - y], -angle).map(r4), turn = rotOf(t.rot), base = labels.get(field);
-        item[field + "At"] = local;
-        if (t.display === "off") item[field === "ref" ? "showRef" : "showValue"] = false;
         const placed = label(field, local, {...base && {size: base.size}, ...t}, t.layer != null ? layerOf(+t.layer) : base?.layer, r4(norm(boardTextAngle(turn) - angle)), turn.mirror);
-        if (placed) labels.set(field, placed);
+        // The smashed attribute is the label EAGLE draws, in place of the package's text: on a layer
+        // Waffle has no counterpart for, the part shows no such label.
+        labels.delete(field); delete item[field + "At"];
+        if (!placed) { evidence?.drop(at, "The part label is on an EAGLE layer with no Waffle counterpart."); notes.add("Part labels on unsupported Eagle layers omitted"); continue; }
+        item[field + "At"] = local;
+        labels.set(field, placed);
+        if (t.display === "off") item[field === "ref" ? "showRef" : "showValue"] = false;
         evidence?.use(at, item, [fontApprox(t, vector), t.display === "both" || t.display === "name" ? "Attribute display " + JSON.stringify(t.display) + " shows the value only." : undefined].filter(Boolean).join(" ") || undefined);
       }
       for (const [field, row] of labels) {
