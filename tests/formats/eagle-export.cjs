@@ -462,16 +462,16 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     .map(([name,hidden],k)=>({x:2.54*k,y:0,number:String(k+1),name,electrical:7,...(hidden ? {hidden} : {})}));
   const reg = {id:"reg",name:"REG",prefix:"U",value:"REG",symbol:{shapes:[],pins},
     footprint:{name:"REG8",pads:pins.map((q,k)=>({number:q.number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}};
-  // U1: hidden VCC on +5V, hidden VDD unwired (implicitly connects to VDD), visible VOUT unwired, visible VIN on +12V, VDD/IO (written VDD_IO)
-  //     on VDD/IO, hidden vbat on VBAT (EAGLE ignores case), GND on GND, and the second GND pin (written
+  // U1: hidden VCC on +5V, hidden VDD unwired (implicitly connects to VDD), visible VOUT unwired, visible VIN on +12V, VDD/IO on VDD/IO (EAGLE names keep
+  //     a slash), hidden vbat on VBAT (EAGLE ignores case), GND on GND, and the second GND pin (written
   //     GND@2, which EAGLE shows and joins as GND) on GND_2.
   // U2: every pin on the net named after the pin as it is written, less an @n suffix: both GND pins on GND.
   const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND_2"],
-    ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD_IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
-  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pwr",VOUT:"pas",VIN:"pas",VDD_IO:"pas",vbat:"pwr",GND:"pwr","GND@2":"pas"},
+    ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD/IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
+  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pwr",VOUT:"pas",VIN:"pas","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pas"},
     "hidden or visible power pins off the net named after their written name export as passive; unwired hidden VDD connects implicitly to VDD");
-  assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr",VDD_IO:"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
-    "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix");
+  assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr","VDD/IO":"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
+    "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix; a slash is kept");
   assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && POWER.test(r.reason)),"export report records the demoted power pins on the part");
   assert.ok(!out.rows.some(r=>r.source.object==="u2" && POWER.test(r.reason)),"a part with every power pin on its own net needs no row");
   for (const n of [3,4]) assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/"+n && r.status==="approximated" && POWER.test(r.reason)),
@@ -561,5 +561,60 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     assert.equal(rtDC.byPin.get(rtDSch.items.find(i=>i.kind==="part" && i.ref==="U?").id+"/3"),"VCC");
     assert.equal(rtDC.byPin.get(rtDSch.items.find(i=>i.kind==="part" && i.ref==="U?_2").id+"/3"),"+5V");
   }
+}
+// What used to change on its way through Waffle and back to EAGLE: a curved silk line (written as
+// sampled segments), a copper rectangle (written as a polygon, which EAGLE pours), technology and part
+// attributes (dropped), a no-connect pin (written passive), a slash in a package name (written "_"), and
+// an element or gate drawing no name or value (given EAGLE's >NAME and >VALUE placeholders).
+{
+  const keepSch = sch.replace(/R0603/g,"R-EU_0603/10").replace('<technologies><technology name=""/></technologies>',
+    '<technologies><technology name=""><attribute name="MPN" value="RC0603FR-0710KL"/></technology></technologies>')
+    .replace('<part name="R1" library="atrium-test" deviceset="R" device="0603" value="10k"/>',
+      '<part name="R1" library="atrium-test" deviceset="R" device="0603" value="10k"><attribute name="TOLERANCE" value="1%"/></part>')
+    .replace('<pin name="2" x="5.08" y="0" visible="off" length="short" direction="pas"','<pin name="2" x="5.08" y="0" visible="off" length="short" direction="nc"');
+  const keepBrd = board.replace(/R0603/g,"R-EU_0603/10").replace("<plain>",
+    '<plain><wire x1="0" y1="0" x2="10" y2="0" width="0.2" layer="21" curve="90"/><rectangle x1="1" y1="1" x2="3" y2="2" layer="1"/>');
+  const first = importPair([file("Keep.sch",keepSch),file("Keep.brd",keepBrd)]).model;
+  const [keptSch,keptBrd] = write(first,undefined,{scope:"project"}).files.map(f=>f.text);
+  const plain = keptBrd.slice(keptBrd.indexOf("<plain>"),keptBrd.indexOf("</plain>"));
+  assert.deepEqual([...plain.matchAll(/<wire [^>]*layer="21"[^>]*>/g)].map(m=>[/x2="([^"]+)"/.exec(m[0])[1],Math.round(+/curve="([^"]+)"/.exec(m[0])?.[1])]),
+    [["10",90]],"a curved silk line is one curved wire");
+  assert.match(plain,/<rectangle x1="1" y1="-?1" x2="3" y2="-?2" layer="1"\/>|<rectangle x1="3" y1="-?2" x2="1" y2="-?1" layer="1"\/>/,"a copper rectangle stays a rectangle");
+  assert.ok(!/<polygon [^>]*layer="1"/.test(plain),"no copper polygon (a pour) is written for it");
+  assert.match(keptSch,/<technology name="">\s*<attribute name="MPN" value="RC0603FR-0710KL"\/>/,"the device's technology attribute is written");
+  assert.match(keptSch,/<part name="R1" [^>]*>\s*<attribute name="TOLERANCE" value="1%"\/>/,"the part's own attribute is written");
+  assert.match(keptSch,/<pin name="2" [^>]*direction="nc"/,"a no-connect pin stays nc");
+  assert.match(keptBrd,/<package name="R-EU_0603\/10">/,"a slash in a package name is kept");
+  const j1 = /<element name="J1" [^>]*>([\s\S]*?)<\/element>/.exec(keptBrd)?.[1] || "";
+  assert.deepEqual([...j1.matchAll(/<attribute name="(\w+)"[^>]*display="(\w+)"/g)].map(m=>m[1]+"="+m[2]),["NAME=off","VALUE=off"],
+    "an element whose package draws no name or value shows none in EAGLE either");
+  const again = importPair([file("Keep.sch",keptSch),file("Keep.brd",keptBrd)]).model;
+  const r1 = again.documents[0].items.find(i=>i.kind==="part" && i.ref==="R1"), r1Def = again.library.find(d=>d.id===r1.def);
+  assert.equal(r1.parameters?.TOLERANCE,"1%","the part attribute reads back on the part");
+  assert.equal(r1Def.parameters?.MPN,"RC0603FR-0710KL","the technology attribute reads back on the device");
+  const amp = first.documents[0].items.find(i=>i.kind==="part" && i.ref==="IC1");
+  assert.equal(amp.showValue,false,"a gate whose symbol has no >VALUE shows no value");
+  assert.ok(!/<attribute name="VALUE"[^>]*display="value"/.test(/<instance part="IC1"[^>]*>[\s\S]*?<\/instance>/.exec(keptSch)?.[0] || ""),"and none is added on export");
+  assert.deepEqual(again.documents.at(-1).items.filter(i=>i.kind==="graphic" && i.layer==="Silk").length,1,"the curved line reads back as one line");
+}
+// Pins used to be written as invisible points, so a pin read back with no length, no line, the wrong
+// side, no bubble or wedge and both labels hidden. Each pin keeps its length, side, function and labels.
+{
+  const pins = [["A",-7.62,0,"middle","","dot","pin"],["B",0,7.62,"long","R270","clk","pad"],["C",7.62,0,"short","R180","dotclk",""],
+    ["D",0,-7.62,"point","R90","","off"],["E",-7.62,-5.08,"short","","",""]];
+  const pinSch = '<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L"><symbols><symbol name="S">' +
+    '<wire x1="-2.54" y1="-2.54" x2="2.54" y2="2.54" width="0.254" layer="94"/>' +
+    pins.map(([name,x,y,length,rot,fn,vis])=>'<pin name="'+name+'" x="'+x+'" y="'+y+'" length="'+length+'"'+(rot ? ' rot="'+rot+'"' : "")+(fn ? ' function="'+fn+'"' : "")+(vis ? ' visible="'+vis+'"' : "")+"/>").join("") +
+    '<text x="0" y="5" size="1.778" layer="95">&gt;NAME</text></symbol></symbols><devicesets><deviceset name="S"><gates><gate name="G$1" symbol="S" x="0" y="0"/></gates>' +
+    '<devices><device name=""><technologies><technology name=""/></technologies></device></devices></deviceset></devicesets></library></libraries>' +
+    '<parts><part name="U1" library="L" deviceset="S" device=""/></parts><sheets><sheet><instances><instance part="U1" gate="G$1" x="50.8" y="50.8"/></instances></sheet></sheets></schematic></drawing></eagle>';
+  const symbolOf = model => {
+    const part = model.documents[0].items.find(i=>i.kind==="part" && i.ref==="U1"), {symbol} = model.library.find(d=>d.id===part.def);
+    return JSON.parse(JSON.stringify(symbol,(key,value)=>key === "id" ? undefined : value));
+  };
+  const first = importPair([file("Pins.sch",pinSch)]).model, out = write(first,undefined,{scope:"project"}).files[0].text;
+  assert.deepEqual([...out.matchAll(/<pin name="(\w)"[^>]*>/g)].map(m=>m[1]+" "+["length","rot","function","visible"].map(k=>new RegExp(k+'="(\\w+)"').exec(m[0])?.[1] || "-").join(" ")),
+    ["A middle - dot pin","B long R270 clk pad","C short R180 dotclk -","D point R90 - off","E short - - -"],"each pin is written with its length, rotation, function and visible labels");
+  assert.deepEqual(symbolOf(importPair([file("Pins.sch",out)]).model),symbolOf(first),"and reads back to the same symbol: pins, their lines, bubbles, wedges and names, in order");
 }
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");

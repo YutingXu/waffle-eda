@@ -55,6 +55,12 @@ assert.throws(()=>save(standard,{scope:"document",documentId:"missing"}),/Choose
 assert.throws(()=>save(standard,{edition:"other"}),/Standard or Pro/);
 assert.throws(()=>save(standard,{signal:{aborted:true}}),/cancelled/);
 let checks=0;assert.throws(()=>save(standard,{signal:{get aborted(){return ++checks>6;}}}),/cancelled/);
+// Saved, reopened and saved again, Standard files stop changing: the ids of new shapes do not depend on
+// the ids the reopened file used (they skipped those, so every other save renumbered every shape).
+{
+  const once=save(open(sf.files)), twice=save(open(once.files));
+  assert.deepEqual(twice.files.map(f=>f.text),once.files.map(f=>f.text),"a second save of a reopened Standard file writes the same bytes");
+}
 console.log("PASS edited Standard PCB/schematic, pin positions, origin/drill/slot/rule units, retained original, deleted feature, source loss, source authentication, scoped output, project ZIP and cancellation");
 
 function proGraph(bytes) {
@@ -106,6 +112,32 @@ close(editedSlot.slotLength,1.2);close(editedSlot.slotAngle,45);close(editedSlot
 const native=copy(standard.model);assert.equal(save({model:native},{edition:"pro",scope:"documents"}).files.length,2);
 const one=save(pro,{scope:"document",documentId:ps.id}),selfContained=proGraph(one.files[0].bytes);assert.equal(selfContained.boardFiles.length,0);assert.equal(selfContained.sheetFiles.length,1);
 assert.ok(Object.keys(selfContained.manifest.symbols).length>0);
+// Saved again, a part read from Pro keeps its Unique ID (it was renewed on every save), and a footprint
+// polyline stays one POLY (it was split into a LINE per segment, which reads back as that many shapes).
+{
+  const uid=g=>{const k=g.sheetFiles[0].find(r=>r[0]==="ATTR" && r[3]==="Designator" && r[4]===placement.ref)[2];return g.sheetFiles[0].find(r=>r[0]==="ATTR" && r[2]===k && r[3]==="Unique ID")[4];};
+  const reopened=open(pexp.files);
+  assert.equal(uid(proGraph(save(reopened).files[0].bytes)),uid(graph),"the Unique ID survives a second save");
+  const drawn=copy(pro.model), part=item(board(drawn),"part"), def=drawn.library.find(d=>d.id===part.def);
+  def.footprint.shapes.push({kind:"path",layer:"Silk",style:"silk",points:[[0,0],[2.54,0],[2.54,2.54],[0,2.54]],closed:false,width:.254});
+  const out=proGraph(save({model:drawn},{edition:"pro"}).files[0].bytes);
+  const fid=out.boardFiles[0].find(r=>r[0]==="ATTR" && r[3]===out.boardFiles[0].find(c=>c[0]==="COMPONENT")[1] && r[7]==="Footprint")[8];
+  const silk=out.rows("FOOTPRINT/"+fid+".efoo").filter(r=>(r[0]==="POLY" || r[0]==="LINE") && r[4]===3);
+  assert.deepEqual(silk.filter(r=>JSON.stringify(r).includes("100")).map(r=>[r[0],r[0]==="POLY"?r[6].length:0]),[["POLY",9]],"one POLY of four points");
+}
+// A reopened, unchanged Pro project saves to the same bytes. File names and uuids came from the random
+// ids of the documents and library entries, and the ids of new primitives skipped those the reopened
+// file used, so every save renamed every file and renumbered every primitive. A board saved on its own
+// has no schematic to carry its components' Unique IDs: they come from the board it was read from.
+// (The first save names unnamed wires by their net and the footprint each device uses, so the project
+// is saved once before the comparison.)
+{
+  const at={date:new Date(0)}, fresh=open(save(open([fixture("demo-easyeda.epro")]),at).files);
+  const once=save(fresh,at), twice=save(open(once.files),at);
+  assert.deepEqual(twice.files.map(f=>[f.name,[...f.bytes]]),once.files.map(f=>[f.name,[...f.bytes]]),"a second save of a reopened Pro project writes the same bytes");
+  const alone=save(fresh,{...at,scope:"document",documentId:board(fresh.model).id}), again=save(open(alone.files),at);
+  assert.deepEqual([...again.files[0].bytes],[...alone.files[0].bytes],"and so does a board saved on its own");
+}
 console.log("PASS edited Pro project and selected sheet, package owners, linked devices and footprint-pad-net references, mil/inch axes, named wires/buses, Unicode, mirrored symbol pins and bottom footprints");
 {
   const p=Waffle.project("EasyEDAOracles"), sDoc=sheet(p), bDoc=board(p);
