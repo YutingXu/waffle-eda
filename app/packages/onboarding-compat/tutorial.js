@@ -1,7 +1,9 @@
 "use strict";
 // Help › Your First Board: an interactive tutorial that teaches by doing (about 10 minutes).
 // Lazy (lazy.js registers it for the "tutorial" action); the start page and the palette run the
-// same action. It works in a practice project built for it, never in the user's own project.
+// same action. It works in a practice project built for it, never in the user's own project: the practice
+// project opens beside it in the workspace, which parks the user's project as it is (its folder, unsaved
+// changes and history), and Back to <project> brings that one to the front again.
 //
 // Each step names the action with its menu path (read from the live menus) and its keys (from
 // the live key map, so it follows rebinding and presets), highlights the control, and completes
@@ -26,7 +28,7 @@ globalThis.WaffleTutorial = (() => {
     "title": "Your First Board",
     "sandbox.name": "My First Board (tutorial)",
     "intro.lead": "Build a small LED board from an empty schematic to fabrication files, in about 10 minutes. Each step names the command and its keys, and moves on by itself when you have done it.",
-    "intro.sandbox": "It works in a practice project, so your own project is not changed. If your project has unsaved edits, Waffle asks before switching; at the end you can go back to it.",
+    "intro.sandbox": "It works in a practice project, so your own project is not changed. Your project stays open beside it; at the end you can go back to it.",
     "intro.track": "Show the differences for",
     "intro.start": "Start",
     "intro.resume": "Resume at step {n}",
@@ -327,7 +329,7 @@ globalThis.WaffleTutorial = (() => {
   function create(host, o = {}) {
     const storage = o.storage, listeners = new Set();
     const c = {host, ran: {}, seen: {}, entry: {}, ids: null, index: 0, track: "standard", status: "intro", error: "", busy: false,
-      done: new Set(), skipped: new Set(), last: null, returnTo: null};
+      done: new Set(), skipped: new Set(), last: null, returnTo: null, slot: null};
     const emit = ev => { for (const fn of listeners) try { fn(ev, c); } catch (e) { globalThis.console?.error?.(e); } };
     c.on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
     c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
@@ -347,7 +349,16 @@ globalThis.WaffleTutorial = (() => {
     c.step = () => STEPS[c.index] || null;
     c.state = () => ({status: c.status, index: c.index, total: STEPS.length, step: c.step()?.id || null, track: c.track, done: [...c.done], skipped: [...c.skipped], error: c.error});
     const persist = () => save(storage, {v: 1, index: c.index, track: c.track, done: [...c.done], skipped: [...c.skipped], finished: c.status === "finished", at: Date.now()});
-    const inSandbox = () => { const p = host.project(); return !!c.ids && !!p?.documents?.some(d => d.id === c.ids.sch) && !!p.documents.some(d => d.id === c.ids.pcb); };
+    const isSandbox = p => !!c.ids && !!p?.documents?.some(d => d.id === c.ids.sch) && !!p.documents.some(d => d.id === c.ids.pcb);
+    const inSandbox = () => isSandbox(host.project());
+    // The practice project's own workspace slot (c.slot), while it still shows the practice project.
+    const slot = () => host.projects().find(e => e.id === c.slot && isSandbox(e.project)) || null;
+    // The practice project replaces only the Starter or itself (Restart); any other project stays open in its slot.
+    async function practice(p) {
+      const ok = host.isStarter?.() || inSandbox() ? await host.replaceProject(p, {copy: true}) : await host.openProject(p, {copy: true, forceNewSlot: true});
+      if (ok !== false) c.slot = host.activeProjectId();
+      return ok;
+    }
     function enter(i) {
       c.index = i; c.error = ""; c.seen = {}; c.stepStart = Date.now();
       const f = c.facts(); c.entry = {annotated: STEPS[i]?.id === "annotate" ? f.annotated : undefined};
@@ -386,9 +397,10 @@ globalThis.WaffleTutorial = (() => {
       c.track = TRACKS.includes(opts.track) ? opts.track : saved?.track || c.track;
       const project = await build();
       const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
-      if (!host.isStarter?.() && host.project?.() && !inSandbox()) c.returnTo = {project: JSON.parse(JSON.stringify(host.project())), dirty: !!host.isDirty?.()};
-      const ok = await host.replaceProject(project, {copy: true});
-      if (ok === false) { c.returnTo = null; host.info?.(t("status.kept")); emit("kept"); return false; }
+      const own = !host.isStarter?.() && host.project?.() && !inSandbox() ? {id: host.activeProjectId(), name: host.project().name} : null;
+      const ok = await practice(project);
+      if (ok === false) { host.info?.(t("status.kept")); emit("kept"); return false; }
+      if (own) c.returnTo = own;
       c.ids = {sch: sch.id, pcb: pcb.id};
       c.done = new Set(); c.skipped = new Set(); c.ran = {}; c.status = "running";
       host.selectDocument?.(sch.id);
@@ -422,14 +434,18 @@ globalThis.WaffleTutorial = (() => {
       return c.index !== was;
     };
     c.restart = () => { save(storage, null); try { store(storage)?.removeItem(KEY); } catch {} return c.begin({track: c.track}); };
-    // Back to the practice project after another one was opened (asks if that one has edits).
-    c.returnToSandbox = async () => { if (!c.last) return false; const ok = await host.replaceProject(JSON.parse(JSON.stringify(c.last)), {copy: true}); if (ok !== false) evaluate(); return ok !== false; };
-    // Leave the practice project: put the user's project back as it was.
+    // Back to the practice project after another one came to the front: its slot, or a copy in a slot of its own once that has gone.
+    c.returnToSandbox = async () => {
+      if (!c.last) return false;
+      const open = slot(), ok = open ? await host.activateProject(open.id) : await practice(JSON.parse(JSON.stringify(c.last)));
+      if (ok !== false) evaluate(); return ok !== false;
+    };
+    // Leave the practice project: the user's project, parked as it was, comes to the front and the practice project closes.
     c.goBack = async () => {
-      const r = c.returnTo; if (!r) return false;
-      const ok = await host.replaceProject(r.project, {force: true, ...(r.dirty ? {} : {dirty: false})}) !== false;
-      if (ok) { c.returnTo = null; host.info?.(t("status.returned", {name: r.project.name})); }
-      return ok;
+      const r = c.returnTo; if (!r || !await host.activateProject(r.id)) return false;
+      const open = slot(); if (open) host.closeProjectEntry(open.id);
+      c.returnTo = null; host.info?.(t("status.returned", {name: r.name}));
+      return true;
     };
     c.close = () => { if (c.status === "running" || c.status === "paused") persist(); c.status = "closed"; emit("closed"); };
     c.reopen = () => {
@@ -687,7 +703,7 @@ globalThis.WaffleTutorial = (() => {
     body.append(meter, el("h3", "tut-title", t("finish.title")), el("p", "tut-text", t("finish.body")), fn);
     const row = el("div", "tut-actions");
     const r = btn(t("card.restart"), () => c.restart().then(() => render(true)), "tut-quiet"); r.dataset.tut = "restart"; row.append(r);
-    if (c.returnTo) { const b = btn(t("finish.back", {name: c.returnTo.project.name}), async () => { if (await c.goBack()) { c.close(); } }, "tut-primary"); b.dataset.tut = "back"; row.append(b); }
+    if (c.returnTo) { const b = btn(t("finish.back", {name: c.returnTo.name}), async () => { if (await c.goBack()) { c.close(); } }, "tut-primary"); b.dataset.tut = "back"; row.append(b); }
     else { const b = btn(t("finish.close"), () => c.close(), "tut-primary"); b.dataset.tut = "close-done"; row.append(b); }
     body.append(row);
   }
