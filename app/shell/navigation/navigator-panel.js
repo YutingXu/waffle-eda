@@ -436,7 +436,8 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (pending?.then) pending.then(() => {if (host.project() === project && host.doc() === doc) fn();});
     else fn();
   }
-  function counterpart(docId, target, members) {
+  // hierarchy: the compiled project the probe read (WaffleCrossProbe.resolve); a pin or net needs one not to compile here.
+  function counterpart(docId, target, members, hierarchy) {
     const CP = globalThis.WaffleCrossProbe, panes = host.panes?.() || [];
     if (!CP || panes.length < 2) return;
     let res = null;
@@ -447,7 +448,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         const shapes = globalThis.WaffleQuery.shapesOf(member.doc, host.defs(), [...member.ids], memberPins(member));
         res = {docId:member.doc.id, box:shapes.box};
       }
-    } else try {res = CP.resolve(host.project(), host.defs(), docId, target);} catch {res = null;}
+    } else try {res = CP.resolve(host.project(), host.defs(), docId, target, hierarchy);} catch {res = null;}
     if (!res || res.docId === docId) return;
     if (host.showInOther(res.docId)) {
       const other = host.panes().find(p => !p.active);
@@ -455,7 +456,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       host.invalidate();
     }
   }
-  function probeCompiledNet(row, modes) {
+  function probeCompiledNet(row, modes, hierarchy) {
     const CP = globalThis.WaffleCrossProbe, Q = globalThis.WaffleQuery, defs = host.defs();
     const members = CP.compiledNetMembers(row.compiled), active = host.doc();
     for (const doc of [active, ...host.project().documents.filter(d => d !== active)]) {
@@ -467,7 +468,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         Q?.applyIds(doc.id, ids, subs, {...modes, highlight:!modes.mask});
         host.setHighlight(row.name, members);
         activateInstance(doc, member?.instance, row.name);
-        counterpart(doc.id, {kind:"net", net:row.name, docId:doc.id}, members);
+        counterpart(doc.id, {kind:"net", net:row.name, docId:doc.id}, members, hierarchy);
         host.info("Navigator: net " + row.name + " · " + row.compiled.pins.length + " pins");
       });
       return;
@@ -546,14 +547,14 @@ globalThis.WaffleNavigatorPanel = (() => {
         if (r.net) host.setHighlight(r.net, compiled ? WaffleCrossProbe.compiledNetMembers(compiled) : null);
         activateInstance(doc, r.instanceId, r.net);
         if (b && m.zoom) host.zoomTo(b.box);
-        counterpart(r.docId, {kind:"pin", partId:part.id, ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId});
+        counterpart(r.docId, {kind:"pin", partId:part.id, ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId}, null, hierarchy);
         host.info("Navigator: pin " + r.label + (r.net ? " · net " + r.net : ""));
       });
       return;
     }
     if (r.type === "net") {
       const compiled = r.entry?.compiled || hierarchy?.nets.find(n => n.name === netName);
-      if (compiled) return probeCompiledNet({name:r.name, compiled}, m);
+      if (compiled) return probeCompiledNet({name:r.name, compiled}, m, hierarchy);
     }
     if (r.type === "net" || r.type === "bus") {
       const name = r.name, CP = globalThis.WaffleCrossProbe, defs = host.defs();
@@ -572,7 +573,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         }
         if (!ids.length && !subs.length) continue;
         Q?.applyIds(d.id, m.select ? ids : [], subs, {...m, highlight:!m.mask});
-        if (r.type === "net") counterpart(d.id, {kind:"net", net:name, docId:d.id});
+        if (r.type === "net") counterpart(d.id, {kind:"net", net:name, docId:d.id}, null, hierarchy);
         host.info("Navigator: " + (r.type === "bus" ? "bus " : "net ") + name + " · " + (r.pins?.length || 0) + " pins");
         return;
       }
