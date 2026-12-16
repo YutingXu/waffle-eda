@@ -195,6 +195,9 @@ globalThis.WaffleKiCad = (() => {
     const def=classOf("Default",""),assigned=new Set(),patterns=[],kicadClasses=[def];
     const netValue=(t,net,key)=>{const v=netResolve(t,{net})?.[key];return Number.isFinite(v)&&v>0?v:null;};
     const netWidth=net=>netValue("width",net,"preferred")??netValue("width",net,"min");
+    // A KiCad class clearance is one net's own: the net's own clearance rule (as a KiCad import writes a
+    // class), not the pair clearance against an unnamed object, which the board-wide rule can raise.
+    const netClearance=net=>byType("clearance").find(r=>{const s=scopes.toSelector(r.scope);return s?.kind==="net"&&s.value===net&&(!r.scope2||scopes.isAll(r.scope2));})?.gap??netValue("clearance",net,"gap");
     // A value every member of a class has (net rules, as a KiCad import writes a class) is the class's.
     // Only members on this board count: a schematic net class directive can name a net the board
     // does not have, and that net has no routing rule of its own.
@@ -204,7 +207,7 @@ globalThis.WaffleKiCad = (() => {
       const nets=members.slice();
       const c=classOf(name,name);c.nets=nets.filter(v=>!assigned.has(v));
       const routed=c.nets.filter(v=>onBoard.has(v));
-      c.track_width=shared(routed.map(netWidth))??c.track_width;c.clearance=shared(routed.map(net=>netValue("clearance",net,"gap")))??c.clearance;
+      c.track_width=shared(routed.map(netWidth))??c.track_width;c.clearance=shared(routed.map(netClearance))??c.clearance;
       const sizes=routed.map(net=>viaFor(netResolve,net));
       if(sizes.length&&sizes.every(size=>sameVia(size,sizes[0])))Object.assign(c,sizes[0]);
       else if(sizes.some(size=>!sameVia(size,c)))notes.push("Net-specific via preferences inside "+name+" are carried by the custom rules.");
@@ -217,7 +220,7 @@ globalThis.WaffleKiCad = (() => {
     const KEYS=["clearance","track_width","via_diameter","via_drill"],own=new Map();
     for(const net of netNames){
       if(assigned.has(net)||!sq(net))continue;
-      const c={...def,clearance:netValue("clearance",net,"gap")??def.clearance,track_width:netWidth(net)??def.track_width,
+      const c={...def,clearance:netClearance(net)??def.clearance,track_width:netWidth(net)??def.track_width,
         ...viaFor(netResolve,net)};
       if(KEYS.every(k=>c[k]===def[k]))continue;
       const key=KEYS.map(k=>c[k]).join("/");

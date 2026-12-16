@@ -112,6 +112,11 @@ const summary = doc => ({
     R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS","VAUX"]}}));
     const wider=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
     assert.deepEqual([wider.track_width,wider.clearance,wider.nets],[.5,.3,["VAUX","VBUS","VSYS"]],"a class member not on the board does not reset the class's sizes");
+    // A KiCad import puts the board clearance above a smaller class clearance (rules.js migrate): the
+    // class still writes its nets' own clearance, not the pair clearance the board rule raises.
+    R.store(b,p,R.normalize({list:[own("clearance","Board",9,{priority:1,scope:{kind:"all"},scope2:{kind:"all"},gap:.4}),...list.map(r=>({...r,priority:r.priority+1}))],netClasses:{Power:["VBUS","VSYS"]}}));
+    const thin=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
+    assert.equal(thin.clearance,.3,"a class clearance below the board's is the class's own");
   }
   const imported=reimport(out);
   // Use the real selected-file link path with the custom rules companion included.
