@@ -261,15 +261,18 @@ globalThis.WaffleResolvedGeometry = (() => {
   // count (a worker's mirror) compares its pours as before.
   const copperVersion = v => v && (v.sourceFill ? v.pours + v.sourceFill : v.pours);
   const versionKey = v => [v.floor, v.items, outside(v), copperVersion(v), v.project, v.parameters, v.library];
-  function stamp(project, doc, sources) {
+  // shown: some object prints a field of a named object (group.shown), so an edit to another document
+  // (a schematic part it names) is counted too.
+  function stamp(project, doc, sources, shown = false) {
     const U = G.WaffleUndoStore;
     if (!U) return null;
     const docs = [doc, ...sources.filter(src => src !== doc)];
     const versions = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
     if (versions.some(v => !v)) return null;
-    const key = versions.flatMap(versionKey);
-    return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
+    const key = versions.flatMap(v => shown ? [...versionKey(v), v.others] : versionKey(v));
+    return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key, shown};
   }
+  const showsFields = binding => [...binding.groups?.values() || []].some(group => group.shown?.size);
   // Whether a drag is moving the project's live objects outside the journal (it records them when it
   // ends). The navigation host is the page's: in a worker there is none, and nothing is dragged.
   function liveDrag(project) {
@@ -469,13 +472,13 @@ globalThis.WaffleResolvedGeometry = (() => {
       const {doc, realDoc = doc, instancePath, transform, panelProfile} = input;
       const geometry = sourceBoard(binding.project, doc, binding, transform, instancePath, panelProfile);
       const board = rowFor(geometry, null), occurrence = occurrenceKey(board.owner);
-      const group = {geometry, board, input, doc: realDoc, rows: new Map(), byDefinition: new Map(), byShownName: new Map()};
+      const group = {geometry, board, input, doc: realDoc, rows: new Map(), byDefinition: new Map(), shown: G.WaffleNoteFields?.shownIndex() ?? null};
       for (const item of doc.items) {
         if (group.rows.has(item.id)) {
           if (!binding.inputProject) throw Error("A board has duplicate authored item IDs");
           group.rows.clear();
           group.byDefinition.clear();
-          group.byShownName.clear();
+          group.shown?.clear();
           for (const localized of snapshotOccurrences(binding, doc)) indexItem(group, rowFor(geometry, localized, "own"));
           break;
         }
@@ -488,17 +491,14 @@ globalThis.WaffleResolvedGeometry = (() => {
     binding.activePlan = plan;
     binding.layers = immutable([...new Map([...groups.values()].flatMap(g => g.geometry.layers.map(l => [l.name, l]))).values()]);
   }
-  // byDefinition: the parts of each definition. byShownName: the texts that show a field of an object
-  // of that name (WaffleNoteFields.referencedNames), resolved again when such an object changes.
-  const shownNames = item => item.kind === "label" && G.WaffleNoteFields ? G.WaffleNoteFields.referencedNames(item.text) : [];
+  // byDefinition: the parts of each definition. shown (WaffleNoteFields.shownIndex): the objects whose
+  // printed text shows a field of a named object (a label, a part's footprint text or value), resolved
+  // again when such an object changes, and all of them when the library or another document changes (the
+  // object shown may be a schematic part, the field a library one).
   function indexItem(group, row) {
     const {item} = row;
     group.rows.set(item.id, row);
-    for (const name of shownNames(item)) {
-      let texts = group.byShownName.get(name);
-      if (!texts) group.byShownName.set(name, texts = new Set());
-      texts.add(item.id);
-    }
+    group.shown?.file(item, row.geometry.defs, group.doc);
     if (item.kind !== "part") return;
     let linked = group.byDefinition.get(item.def);
     if (!linked) group.byDefinition.set(item.def, linked = new Set());
@@ -506,7 +506,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function unindexItem(group, item) {
     group.byDefinition.get(item.def)?.delete(item.id);
-    for (const name of shownNames(item)) group.byShownName.get(name)?.delete(item.id);
+    group.shown?.drop(item.id);
   }
   // A panel places a board by its outline, or by its items' extent when it has none.
   function changedPlacement(doc, old, next) {
@@ -695,49 +695,56 @@ globalThis.WaffleResolvedGeometry = (() => {
         for (const id of definitionChanges) for (const itemId of group.byDefinition.get(id) || []) {
           const before = rows.get(itemId), after = rowFor(group.geometry, before.item, before.shared ? "share" : "own");
           rows.set(itemId, after);
+          group.shown?.file(after.item, binding.defs, group.doc);
           remember(changed, before, after);
         }
       }
-      if (!delta) continue;
-      const {change, append, reorder} = delta;
-      // The names the edited objects answered to and answer to now: the texts that show their fields.
-      const named = new Set(), name = item => { if (item && G.WaffleNoteFields) for (const n of G.WaffleNoteFields.namesOf(item)) named.add(n); };
-      for (const id of change.ids) {
-        const before = group.rows.get(id), item = change.items.get(id);
-        name(before?.item); name(item);
-        if (before) {
-          unindexItem(group, before.item);
-          if (!item) {
-            remember(changed, before, undefined);
-            group.rows.delete(id);
-          } else {
+      // The objects that show a field of an object that changed, resolved again below.
+      const shown = new Set();
+      if (definitionChanges?.size || old?.others !== v?.others) for (const id of group.shown?.dependents([], true).keys() || []) shown.add(id);
+      if (delta) {
+        const {change, append, reorder} = delta;
+        // The edited objects as they were and are: the objects that show their fields follow them.
+        const sides = [];
+        for (const id of change.ids) {
+          const before = group.rows.get(id), item = change.items.get(id);
+          sides.push(before?.item, item);
+          if (before) {
+            unindexItem(group, before.item);
+            if (!item) {
+              remember(changed, before, undefined);
+              group.rows.delete(id);
+            } else {
+              const row = rowFor(group.geometry, item, "share");
+              indexItem(group, row);
+              if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.extent = before.extent; }
+              else remember(changed, before, row);
+            }
+          } else if (reorder && item) {
             const row = rowFor(group.geometry, item, "share");
             indexItem(group, row);
-            if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.extent = before.extent; }
-            else remember(changed, before, row);
+            remember(changed, undefined, row);
           }
-        } else if (reorder && item) {
+        }
+        for (const item of append) {
           const row = rowFor(group.geometry, item, "share");
           indexItem(group, row);
           remember(changed, undefined, row);
+          sides.push(item);
         }
+        for (const id of group.shown?.dependents(sides).keys() || []) if (!change.ids.has(id)) shown.add(id);
+        // A genuine Undo can reinsert a deleted item in the middle. The journal still owns membership;
+        // only the order of the rows follows the document's list, and it is read when the rows are
+        // walked in order (orderedRows), not after every edit.
+        if (reorder) group.unordered = true;
       }
-      for (const item of append) {
-        const row = rowFor(group.geometry, item, "share");
-        indexItem(group, row);
-        remember(changed, undefined, row);
-      }
-      for (const n of named) for (const id of group.byShownName.get(n) || []) {
+      for (const id of shown) {
         const before = rows.get(id);
-        if (change.ids.has(id) || !before) continue;
+        if (!before || delta?.change.ids.has(id)) continue;
         const after = rowFor(group.geometry, before.item, before.shared ? "share" : "own");
         rows.set(id, after);
         remember(changed, before, after);
       }
-      // A genuine Undo can reinsert a deleted item in the middle. The journal still owns membership;
-      // only the order of the rows follows the document's list, and it is read when the rows are
-      // walked in order (orderedRows), not after every edit.
-      if (reorder) group.unordered = true;
     }
     return changed;
   }
@@ -1032,7 +1039,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (options.size >= 8) options.delete(options.keys().next().value);
       options.set(defaultKey, binding = {project, root, defaults, sources: [], history: [], preview: 0});
     }
-    const known = stamp(project, root, binding.sources);
+    const known = stamp(project, root, binding.sources, showsFields(binding));
     if (!known) throw stale();
     if (binding.stamp && same(known.key, binding.stamp.key)) return binding.view;
     if (liveDrag(project) || requiresRuleQuery(project, root)) throw stale();
@@ -1043,7 +1050,7 @@ globalThis.WaffleResolvedGeometry = (() => {
         [...known.versions].some(([doc, next]) => changedPlacement(doc, binding.stamp?.versions.get(doc), next)))
       binding.plan = pathPlan(binding);
     binding.sources = [...new Set(binding.plan.map(p => p.realDoc || p.doc))].filter(doc => doc !== root);
-    const next = stamp(project, root, binding.sources);
+    const next = stamp(project, root, binding.sources, showsFields(binding));
     if (!next) throw stale();
     const edited = advance(binding, next, binding.plan, definitionChanges);
     const previous = binding.token;
@@ -1055,7 +1062,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (binding.history.length > historyLimit) binding.history.shift();
     }
     const assertCurrent = () => {
-      const v = stamp(project, root, binding.sources);
+      const v = stamp(project, root, binding.sources, next.shown);
       if (binding.token !== token || !v || !same(next.key, v.key)) throw stale();
     };
     binding.view = makeView(binding, token, assertCurrent, since => {

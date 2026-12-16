@@ -1721,9 +1721,34 @@ globalThis.WaffleRules = (() => {
     return o;
   }
   const SILK=new Set(["Silk","Bottom silk"]);
+  // The copper Clearance measures: copper of a net, and text on a copper layer, which has none (Altium
+  // checks text on a signal layer with Clearance; other copper of no net is not checked).
+  const clearanceCopper=f=>!!f.net||f.ck==="text";
+  // A stroked path as features on base: a piece per segment (a dot for a single point).
+  function inkStroke(out,base,points,width,closed=false){
+    const r=width/2;
+    if(points.length===1)out.push(feature(base,points,r));
+    for(let n=1;n<points.length;n++)out.push(feature(base,[points[n-1],points[n]],r));
+    if(closed&&points.length>1&&!A.same(points[0],points.at(-1)))out.push(feature(base,[points.at(-1),points[0]],r));
+  }
+  // A text's plotted ink (WafflePCBText physicalInk or placedInk, as fabrication outputs plot it) as features
+  // on base: a piece per stroke segment, and each filled glyph as its outline's edges with the glyph itself
+  // (regions: pieceGap tests what lies inside it).
+  function textInk(base,ink){
+    const strokes=[],glyphs=[];
+    for(const path of ink.strokes)inkStroke(strokes,base,path.points,path.width);
+    for(const {outer,holes} of ink.polygons){
+      if(outer.length<3)continue;
+      const edges=[];
+      for(const ring of [outer,...holes])inkStroke(edges,base,ring,0,true);
+      glyphs.push({...compound(base,edges),regions:[{outer,holes}]});
+    }
+    return {strokes,glyphs,substituted:!!(ink.unsupported||ink.fallback)};
+  }
 
   // One pass over the board: copper features for clearance, tracks, vias,
   // holes, pad mask openings and overlay features. Pour clearance only needs netted copper.
+  // options.project: the project text resolves its fields in (copper text).
   function extract(doc,defs,options={}){
     const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
     const physical=options.physical===true, nettedCopperOnly=options.nettedCopperOnly===true, holesOnly=options.holesOnly===true, noSilk=nettedCopperOnly||options.silk===false;
@@ -1854,6 +1879,26 @@ globalThis.WaffleRules = (() => {
         if((circle||item.closed||item.fill)&&points.length>2&&!A.same(points[0],points.at(-1)))geo.silk.push(feature(base,[points.at(-1),points[0]],r));
       });
     }
+    // Text on a copper layer is copper of no net: its plotted ink, the pieces of one object. Which texts an
+    // object prints, on which layers, is WafflePCBText.placedTexts' (resolved geometry reads the same).
+    const onCopper=layer=>copperIndex(layer)!=null;
+    function copperTexts(item){
+      if(holesOnly)return;
+      const T=globalThis.WafflePCBText;
+      if(!T){if(item.kind==="label"&&onCopper(item.layer))geo.excluded++;return;}
+      const parent=item.kind==="part"?item:null;
+      for(const placed of T.placedTexts(item,doc,defs,onCopper)){
+        const obj=geo.objects++;
+        if(nettedCopperOnly)continue;
+        const lettered=T.placedInk(placed,doc,options.project);
+        if(!lettered)continue;
+        const {source,layer}=placed,idx=copperIndex(layer);
+        const base={...copperSubject(source,parent,"text"),obj,layer,span:[idx,idx],
+          label:"Text "+JSON.stringify(source.text)+(parent?" "+parent.ref:"")+" ("+layerLabel(layer)+")"};
+        const ink=textInk(base,lettered.ink);
+        geo.copper.push(...ink.strokes,...ink.glyphs);
+      }
+    }
     function shape(s,parent,index){
       if(s.keepout||s.cutout)return;
       const layer=WafflePCBAppearance.shapeLayer(parent,s);
@@ -1862,6 +1907,7 @@ globalThis.WaffleRules = (() => {
         silk(s,layer,parent.id,parent,"Overlay "+parent.ref+" ("+layerLabel(layer)+")");
         return;
       }
+      if(s.kind==="text"){if(!globalThis.WafflePCBText&&onCopper(layer))geo.excluded++;return;}
       if(!s.layer||copperIndex(s.layer)==null&&s.layer!=="Multi")return;
       if(s.points&&!s.fill&&s.width>0)copper({...s,kind:"track"},parent,"shape"+index);
       else if(s.fill&&(s.net||physical)&&s.points?.length>2)region(s,parent);else geo.excluded++;
@@ -1891,7 +1937,10 @@ globalThis.WaffleRules = (() => {
         if(SILK.has(item.layer))silk(item,item.layer,item.id,null,"Overlay line ("+layerLabel(item.layer)+")");
         else if(copperIndex(item.layer)!=null||item.layer==="Multi"){if(item.points&&!item.fill&&item.width>0)copper({...item,kind:"track"},null,"graphic");else if(item.fill&&item.points?.length>2)region(item,null);else geo.excluded++;}
       }
-      else if(item.kind==="label"&&SILK.has(item.layer))geo.silkText++;
+      else if(item.kind==="label"){
+        if(SILK.has(item.layer))geo.silkText++;
+        else copperTexts(item);
+      }
       else if(item.kind==="part") {
         const fp=A.placedFootprint(defs,item,doc);
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
@@ -1899,6 +1948,7 @@ globalThis.WaffleRules = (() => {
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
         const tie=globalThis.WaffleNetTies?.bridgeNet(item,defs);
         (fp?.shapes||[]).forEach((s,j)=>shape(tie&&!s.net&&s.layer?{...s,net:tie}:s,item,j));
+        copperTexts(item);
       }
     }
     return geo;
@@ -1906,7 +1956,7 @@ globalThis.WaffleRules = (() => {
   // Build physical legend ink per board primitive, keeping strokes and contours
   // together under one owner/slot. Layer and kind describe the ink, not the part.
   function legendInk(doc,defs,project,start=0,textOnly=false){
-    const PCB=globalThis.WafflePCBAppearance,T=globalThis.WafflePCBText,S=globalThis.WaffleBoardShape;
+    const PCB=globalThis.WafflePCBAppearance,S=globalThis.WaffleBoardShape;
     const {flatten,artworkInk,artworkFrame,placeEdge}=WaffleGeometryCurves;
     const features=[];
     let unavailable=0;
@@ -1917,12 +1967,7 @@ globalThis.WaffleRules = (() => {
       const place=p=>frame?A.world(p,frame):p;
       const pieces=[],regions=[];
       const add=(core,radius)=>pieces.push(feature({},core,radius));
-      function stroke(points,width,closed=false){
-        const r=width/2;
-        if(points.length===1)add(points,r);
-        for(let n=1;n<points.length;n++)add([points[n-1],points[n]],r);
-        if(closed&&points.length>1&&!A.same(points[0],points.at(-1)))add([points.at(-1),points[0]],r);
-      }
+      const stroke=(points,width,closed)=>inkStroke(pieces,{},points,width,closed);
       function fill(outer,holes=[]){
         if(outer.length<3)return;
         regions.push({outer,holes});
@@ -1933,11 +1978,12 @@ globalThis.WaffleRules = (() => {
       if(text){
         kind="text";
         if(!item.text)return;
+        const T=globalThis.WafflePCBText;
         if(!T){unavailable++;return;}
-        const ink=T.physicalInk(item,doc,project,{frame,layer});
-        if(ink.unsupported||ink.fallback)unavailable++;
-        for(const path of ink.strokes)stroke(path.points,path.width);
-        for(const shape of ink.polygons)fill(shape.outer,shape.holes);
+        const ink=textInk({},T.physicalInk(item,doc,project,{frame,layer}));
+        if(ink.substituted)unavailable++;
+        pieces.push(...ink.strokes);
+        for(const glyph of ink.glyphs){pieces.push(...glyph.pieces||[glyph]);regions.push(...glyph.regions);}
       }else if(item.dimension){
         // Dimensions aren't independent tracks or text. Retain their scope as dimensions.
         if(item.dimension.export!==false)unavailable++;
@@ -2155,7 +2201,7 @@ globalThis.WaffleRules = (() => {
     if(board?.kind!=="pcb")return [];
     const R=compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
     defs??=new Map();
-    const geo=options.geo||extract(board,defs);
+    const geo=options.geo||extract(board,defs,{project:options.project});
     const outlineInk=R.byType.boardOutlineClearance.some(r=>r.includeOverlay);
     const legend=outlineInk||R.byType.silkToMask.length?legendInk(board,defs,options.project,geo.objects,!outlineInk):noLegend();
     return emptyScopes(board,defs,R,geo,undefined,legend);
@@ -2368,7 +2414,7 @@ globalThis.WaffleRules = (() => {
     // Scope coverage (emptyScopes) reads every extracted list, overlay included: it runs on full runs.
     const coverage=!(options.scopes===false||(options.types||netSet)&&options.scopes!==true);
     const silk=coverage||ORDER.some(t=>active(t)&&readsFeature(t,"silk"));
-    const geo=options.geo??extract(extractDoc,defs,{...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
+    const geo=options.geo??extract(extractDoc,defs,{project:options.project,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -2390,7 +2436,7 @@ globalThis.WaffleRules = (() => {
     if(active("clearance")){
       const CR=R.byType.clearance;
       if(needsClearancePairs(CR)){
-        const F=geo.copper.filter(f=>f.net),found=new Map(),reach=Math.max(...CR.map(clearanceMax));
+        const F=geo.copper.filter(clearanceCopper),found=new Map(),reach=Math.max(...CR.map(clearanceMax));
         stats.candidates+=pairs(F,reach,(a,b)=>{
           if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
           const r=R.clearanceRule(a,b);if(!r)return;
@@ -2412,7 +2458,7 @@ globalThis.WaffleRules = (() => {
         }
         for(const {r,...v} of found.values())flag(r,v);
       }
-      if(CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>/(^|-)(poly|text)(-|$)/.test(k))))notes.push("Clearance matrix cells for polygons and text are kept for Altium round trips; polygon pours use their own clearance and copper text is not checked.");
+      if(CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>/(^|-)poly(-|$)/.test(k))))notes.push("Clearance matrix cells for polygons are kept for Altium round trips; polygon pours use their own clearance.");
       // Keep-outs (pcb-draw.js): copper touching a keep-out on a shared layer.
       if(globalThis.WafflePCBDraw?.keepoutViolations)for(const v of WafflePCBDraw.keepoutViolations(doc,defs,{limit:cap}))flag(R.byType.clearance[0],{...v,limit:"min"});
       // Teardrops left behind by an edit to their track, pad or via.
@@ -3914,7 +3960,7 @@ globalThis.WaffleRules = (() => {
       function paint(){
         const on=!!r.objects;
         single.setAttribute("aria-pressed",String(!on));perKind.setAttribute("aria-pressed",String(on));wrap.hidden=!on;
-        note.textContent=on?"Gap between two kinds of object, in "+unit+". Empty cells use the minimum clearance ("+formatLength(r.gap,unit)+"), except Hole cells (—), which are checked only where set. Poly and Text cells are kept for Altium: pours use their own clearance and copper text is not checked."
+        note.textContent=on?"Gap between two kinds of object, in "+unit+". Empty cells use the minimum clearance ("+formatLength(r.gap,unit)+"), except Hole cells (—), which are checked only where set. Poly cells are kept for Altium: pours use their own clearance. Text cells apply to text on copper layers, which has no net."
           :"The minimum clearance applies to every pair of objects. Choose Per object kind for a different gap between, for example, SMD pads and vias.";
         table.replaceChildren();if(!on)return;
         const thead=el("thead"),hr=el("tr"),tbody=el("tbody");
@@ -4686,7 +4732,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,clearanceCopper,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
