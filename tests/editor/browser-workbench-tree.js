@@ -326,6 +326,35 @@ async function projectMenuTargets(browser) {
     });
     await page.getByRole("button", {name:"Add to Replacement fixture", exact:true}).waitFor();
     assert.equal(await page.getByRole("dialog", {name:"Add schematic sheet", exact:true}).count(), 0);
+    // Undoing that Open brings the first project back with no Open of its own: a menu opened on the replacement
+    // stays inert all the same. (Had its command run, its dialog would cover the page before the next menu.)
+    await page.getByRole("button", {name:"Add to Replacement fixture", exact:true}).click();
+    await page.evaluate(() => {
+      const action = document.querySelector('.nav-menu:not([inert]) [data-menu-action="add-schematic"]');
+      WaffleNavHost.historyGo(-1);
+      action.click();
+    });
+    await addFirst.waitFor();
+    // Add New Schematic waits on its name dialog. A refresh of the same project meanwhile replaces the project
+    // object, and Add still adds the sheet; with another project in its place, Add adds nothing and says so.
+    const addSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
+    const askSheet = async () => {
+      await addFirst.click();
+      await page.getByRole("menuitem", {name:"Add New Schematic…", exact:true}).click();
+      await addSheet.waitFor();
+      assert.equal(await addSheet.count(), 1);
+    };
+    await askSheet();
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.clone(WaffleNavHost.project()), {workspaceMirror:true, force:true}));
+    await addSheet.getByRole("textbox").fill("After refresh");
+    await addSheet.getByRole("button", {name:"Add", exact:true}).click();
+    await page.getByRole("treeitem", {name:"After refresh", exact:true}).waitFor();
+    await askSheet();
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.project("Third fixture"), {force:true, copy:true, dirty:false}));
+    await addSheet.getByRole("textbox").fill("Not added");
+    await addSheet.getByRole("button", {name:"Add", exact:true}).click();
+    await page.waitForFunction(() => document.getElementById("status")?.textContent.includes("The project changed."));
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.project().documents.length]), ["Third fixture", 2]);
   } finally {
     await page.context().close();
   }

@@ -624,7 +624,7 @@
   function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{followJournal();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture()};
+  const snapshot=()=>{followJournal();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -648,10 +648,16 @@
     if(routeSession){if(!redo&&!tree)executeKey("route-back");return;}
     if(globalThis.WaffleCollabLock?.guard(current))return;
     if(!tree&&globalThis.WaffleCollabLive?.undo(redo))return;
-    const branch=tree?{sameProject:true,reason:"branch"}:null;
-    if(branch)navEmit("replace",branch);/* a private branch of this project */
     const source=n>0?future:history,target=n>0?history:future;
     if(!tree&&!source.length)return;
+    // A step that brings another project back (an Open undone or redone; a branch of the history across one) is a
+    // switch to it that cannot wait for answers: while a tab, note or editor holds unsaved work a switch would ask
+    // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
+    // the project is restored.
+    const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
+    if(other&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
+    const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
+    if(branch)navEmit("replace",branch);/* a private branch of this project */
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;
     if(!saved){if(tree)announceChange(SHOWN);return;}
     if(switching)rememberDocumentView();
@@ -665,6 +671,7 @@
     reports?.restore(fileSession,saved.imports);
     if(imports!==saved.imports)folder()?.markSidecarsDirty();
     project=restored;current=saved.current;folder()?.focus(current);
+    if(saved.projectEpoch!==activeEntry.projectEpoch){activeEntry.projectEpoch=saved.projectEpoch;navEmit("replace");}
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools(switching?undefined:branch);
     const needsFit=switching && !restoreDocumentView(false);
     change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
@@ -1296,10 +1303,10 @@
   const fileUI=()=>WaffleLazy.need("WaffleEditorFiles");
   const fileDialog=(method,args)=>globalThis.WaffleEditorFiles?WaffleEditorFiles[method](...args):fileUI().then(ui=>ui[method](...args));
   const report=(...args)=>fileDialog("report",args),promptValue=(...args)=>fileDialog("promptValue",args);
+  // (The name dialog checks, just before it adds, that the project is still the one it was opened for.)
   function addDocument(kind){
-    const owner=project;
-    const open=ui=>{if(project===owner)ui.addDocument(kind,navHost,added=>{
-      if(project!==owner)return;
+    const held=PS.hold(navHost);
+    const open=ui=>{if(held()===activeEntry)ui.addDocument(kind,navHost,added=>{
       checkpoint();project.documents.push(added);selectDocument(added.id,[{doc:added,items:[],fields:true}]);canvas.focus();info(added.name+" added");
     });};
     return globalThis.WaffleEditorFiles?open(WaffleEditorFiles):fileUI().then(open);
@@ -1881,7 +1888,7 @@
   // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,nextStarter=false}={}){
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
-    project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same)activeEntry.tabState={split:null};}}
+    project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same){activeEntry.tabState={split:null};activeEntry.newProjectEpoch();}}}
     if(replacement){
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
       if(oldProject&&!workspaceProjects.some(e=>e.project===oldProject))evictProjectViews(oldProject);

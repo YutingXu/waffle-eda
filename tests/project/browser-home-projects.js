@@ -283,14 +283,27 @@ module.exports = async function homeProjects(browser) {
       return [same && H.project() !== shown, acted];
     }), [true, ["erc"]], "a project menu command chosen after a refresh replaced the project object still acts");
 
-    const before = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.id));
-    const addExisting = async () => {
+    // Add Existing waits on its file chooser. Another project in the project's place meanwhile (here the undo of the
+    // Open that showed it) gets nothing, and the status line says so.
+    const addExisting = async during => {
       await rightClick(".project-tree > summary");
       await menu().waitFor();
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menu().locator(".nav-menu-item", {hasText: "Add Existing to Project…"}).click()]);
+      await during?.();
       await chooser.setFiles(path.join(ALTIUM, "PiDP11IOExpander.SchDoc"));
     };
-    await addExisting();
+    const shownBefore = await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.project().documents.length]);
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.project("Chooser control", []), {force:true, dirty:false}));
+    await page.waitForFunction(() => document.querySelector(".project-tree > summary")?.textContent.includes("Chooser control"));
+    await addExisting(() => page.evaluate(() => WaffleNavHost.historyGo(-1)));
+    await page.waitForFunction(() => /The project changed\./.test(document.getElementById("status")?.textContent || ""));
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.project().documents.length]), shownBefore,
+      "a document chosen for another project joins neither");
+
+    // A refresh of the same project while the chooser is open (a workspace window's mirror refresh; undo and redo do
+    // the same) replaces the project object: the chosen document still joins the project.
+    const before = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.id));
+    await addExisting(() => page.evaluate(() => WaffleNavHost.replaceProject(Waffle.clone(WaffleNavHost.project()), {workspaceMirror:true, force:true})));
     await page.waitForFunction(n => WaffleNavHost.project().documents.length === n + 1, before.length, {timeout: 60000}).catch(async e => {
       throw Error(e.message + " " + JSON.stringify(await page.evaluate(() => ({status: document.getElementById("status")?.textContent,
         docs: WaffleNavHost.project().documents.map(d => d.name), dialogs: [...document.querySelectorAll("dialog[open]")].map(d => d.textContent.slice(0, 160))}))));
@@ -302,6 +315,31 @@ module.exports = async function homeProjects(browser) {
     await page.waitForFunction(() => /already in the project/.test(document.getElementById("status")?.textContent || "") || !!document.querySelector("dialog[open]"), null, {timeout: 60000});
     await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
     assert.equal(await page.evaluate(() => WaffleNavHost.project().documents.length), before.length + 1, "the same document is not added twice");
+
+    // An undo that would bring another project back cannot ask the editor tabs, as Open does: while a tab holds an
+    // unsaved draft (made after the Open, so the Open's own question never saw it), the undo does not happen and
+    // the status line says so. With the draft gone, it does.
+    assert.deepEqual(await page.evaluate(async () => {
+      const H = WaffleNavHost, home = H.project().name, steps = () => H.undoSteps().history.length;
+      await WaffleLazy.need("WaffleLibrary");
+      await H.replaceProject(Waffle.project("Draft control", WaffleParts.catalogue), {force:true, dirty:false});
+      const def = H.project().library.find(d => d.symbol), tab = "symbol-editor:" + def.id, before = steps();
+      const draft = def => {
+        const editor = WaffleLibrary.openSymbolEditor({project: H.project(), info() {}}, def, {asTab: true});
+        editor.change(() => { editor.meta.description = "Unsaved across an undo"; });
+      };
+      draft(def);
+      H.historyGo(-1);
+      const held = [H.project().name, steps() === before, WaffleDocViews.isOpen(tab), document.getElementById("status").textContent];
+      WaffleDocViews.close(tab);
+      H.historyGo(-1);
+      const back = H.project().name === home, mine = H.project().library.find(d => d.symbol), redo = H.undoSteps().future.length;
+      draft(mine);
+      H.historyGo(1);
+      held.push(back, H.project().name === home && H.undoSteps().future.length === redo, WaffleDocViews.isOpen("symbol-editor:" + mine.id));
+      WaffleDocViews.close("symbol-editor:" + mine.id);
+      return held;
+    }), ["Draft control", true, true, "Kept the current project.", true, true, true], "an editor tab's draft holds an undo or redo across an Open");
 
     await page.evaluate(() => {
       const H = WaffleNavHost;
