@@ -622,7 +622,9 @@ globalThis.WafflePCB = (() => {
       if(native)raw.push(ring(+p[prefix+"VERTEXCOUNT"],"H"+h+"VX","H"+h+"VY",true));
       else rings.push(ring(+p[prefix+"COUNT"],prefix+"VX",prefix+"VY",false));
     }
-    for(const loop of raw)rings.push(loop.map(([x,y])=>[x*unit,-y*unit]));
+    // A whole tick converts as a mil length does (mm), so a hole vertex meets the contour vertex it shares exactly.
+    const at=t=>Number.isSafeInteger(t)?tickMM(t):t*unit;
+    for(const loop of raw)rings.push(loop.map(([x,y])=>[at(x),-at(y)]));
     if(rings[0].length<3||rings.some(r=>r.some(([x,y])=>!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>1e6)))throw Error("Invalid ASCII region contour.");
     return {rings,contour:o?.shape?.contour||null,nativeRings:flat?raw:null};
   }
@@ -670,7 +672,7 @@ globalThis.WafflePCB = (() => {
     if(arc>0)fields.arcApproximation=Math.max(.0005,arc);
     // Island threshold: internal units squared (1e-4 mil) in binary records, mil² in old ASCII ones.
     const area=+(p.AREATHRESHOLD??p.ISLANDAREATHRESHOLD);
-    if(yes(p.REMOVEISLANDSBYAREA)&&area>0)fields.islandAreaThreshold=binary||p.INDEXFORSAVE!=null||area>1e6?area*unit*unit:area*.0254*.0254;
+    if(yes(p.REMOVEISLANDSBYAREA)&&area>0)fields.islandAreaThreshold=binary||p.INDEXFORSAVE!=null||area>1e6?area*R.TICK_SQ:area*.0254*.0254;
     // Hatched: Altium draws tracks of TRACKWIDTH on a GRIDSIZE pitch.
     const hatch=String(p.HATCHSTYLE||"Solid").toLowerCase(),w=length(p.TRACKWIDTH),g=length(p.GRIDSIZE);
     if(w>0&&w<=100)fields.hatchWidth=w;
@@ -1613,8 +1615,9 @@ globalThis.WafflePCB = (() => {
     }
     const [x,y]=local([obj.x,obj.y],item);
     if(obj.kind==="label"){fp.shapes.push({kind:"text",x,y,text:obj.text,size:obj.size,angle:(obj.angle||0)-item.angle,layer:obj.layer,style:"silk",...styleOf(obj)});return fp.shapes.at(-1);}
+    // A via has no rotation of its own, so it takes none from its component.
     const p=obj.kind==="via"?{...obj,number:"",w:obj.diameter,h:obj.diameter,shape:obj.shape||"round"}:obj;
-    fp.pads.push({...p,x,y,angle:(p.angle||0)-item.angle});
+    fp.pads.push({...p,x,y,angle:obj.kind==="via"?0:(p.angle||0)-item.angle});
     if(p.number && p.net)item.pinNets[p.number]=p.net;
     return fp.pads.at(-1);
   }
@@ -1788,7 +1791,7 @@ globalThis.WafflePCB = (() => {
     const preserveText=appearance && nativeText && textPlacement===2;
     const drawing=appearance && !isLib && streams ? {annotations:{}} : null;
     if(drawing){if(textPlacement)drawing.textPlacement=textPlacement;if(preserveText)drawing.nativeText=true;doc.pcbDrawing=drawing;}
-    const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),zoneIds=[];
+    const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),pours=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
     // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
@@ -1858,7 +1861,7 @@ globalThis.WafflePCB = (() => {
         part.item.id=p.UNIQUEID?ids.durable("component",p.UNIQUEID):g?ids.durable("primitive",g):ids.content("part",{...part.item,def:part.def.name});
         part.item.def=part.def.id=ids.def("footprint\u0000"+part.def.name+"\u0000"+part.item.id);
         const sourceId=globalThis.WaffleAltiumIds.sourceLink(p.SOURCEUNIQUEID);
-        if(sourceId)part.item.link=part.item.altiumSourceId=sourceId;
+        if(sourceId){part.item.link=part.item.altiumSourceId=sourceId;part.item.altiumSourcePath=String(p.SOURCEUNIQUEID).trim();}
         else part.item.link=ids.link("part:"+(p.UNIQUEID||part.item.id));
       }
       if(sourceRecord)part.item.sourceRecord=sourceRecord;
@@ -1900,11 +1903,13 @@ globalThis.WafflePCB = (() => {
           }
         }
       }
-      if(net!==noOwner && net>=0)obj.net=nets.get(net)||("Net "+net);
-      else obj.net=row.pourNet||"";
       // Tracks and arcs of a converted pour (hatched pours, and solid pours of
       // old Altium versions, are drawn with them): a repour replaces them.
-      const sourcePour=row.pourId??(row.polygon!=null&&row.polygon!==noOwner?zoneIds[row.polygon]:null);
+      // Altium leaves their own net empty; they carry their pour's, in both encodings.
+      const pour=row.polygon!=null&&row.polygon!==noOwner?pours[row.polygon]:null;
+      const sourcePour=row.pourId??pour?.id;
+      if(net!==noOwner && net>=0)obj.net=nets.get(net)||("Net "+net);
+      else obj.net=row.pourNet??pour?.net??"";
       if(sourcePour&&obj.kind==="track")obj.sourcePour=sourcePour;
       const part=partOverride||parts.get(owner);
       if(part){
@@ -1934,6 +1939,8 @@ globalThis.WafflePCB = (() => {
       const indices=fidelity?new Map(data.map((p,i)=>[p,i])):null;
       const at=p=>indices?"ASCII record#"+indices.get(p):null;
       if(!data.some(p=>/^(board|component|library)$/i.test(p.RECORD)))throw Error("Unrecognised ASCII PCB file.");
+      // Altium ends every record with a line break; a file cut short ends inside its last one.
+      if(!/[\r\n][\s\0]*$/.test(ascii))notes.push("The file does not end with a line break, as a file cut short does. Its last record may be incomplete, and records after it are missing.");
       if(fidelity)ruleRefs=[];
       const ruleLines=asciiRuleRecords(ascii,fidelity && ((line,status)=>{
         const ref="line "+line;
@@ -1971,7 +1978,7 @@ globalThis.WafflePCB = (() => {
         let lost=0;
         const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;}});
         const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
-        const zone=q?{id,...q}:null;
+        const zone=q?{id,...q,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})}:null;
         if(zone){doc.items.push(zone);produced(zone,at(p));pourEvidence(at(p),zone,lost);}
         else{report("Omitted polygon");evidence?.("Polygon pour",at(p),"dropped",null,"Non-copper or invalid polygon.");}
         const key=p.ID!=null?Number(p.ID):ordinal;
@@ -2048,7 +2055,7 @@ globalThis.WafflePCB = (() => {
             }else{
               let target;
               if(kind==="board cutout")addBoardCutout(doc,g);
-              else target=put({obj:regionItem(kind,l,g,p),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED)},null,null,at(p));
+              else target=put({obj:regionItem(kind,l,g,p),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED),union:unionIndex(p)},null,null,at(p));
               evidence?.("Region",at(p),"kept",target);
             }
           }catch(error){
@@ -2161,7 +2168,7 @@ globalThis.WafflePCB = (() => {
         let item=null,lost=0;
         try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,unreadable:n=>{lost=n;}});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
-        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
+        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};pours[i]=item;doc.items.push(item);converted++;
         produced(item,src);pourEvidence(src,item,lost);
         // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
         // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
@@ -2257,7 +2264,7 @@ globalThis.WafflePCB = (() => {
           if(poly!==noOwner&&!overlay){
             if(kind==="region"&&drawing&&zones.length&&globalThis.WafflePCBPours){
               try{
-                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,zoneIds,r.extended);
+                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,pours,r.extended);
                 if(regions.length){fillSources.push(ref);for(const island of regions){island.source="altium";stored.push(island);}continue;}
               }catch(error){complete=false;report("Unreadable stored polygon fill: "+error.message);evidence?.("Stored fill region",ref,"dropped",null,error.message);continue;}
             }

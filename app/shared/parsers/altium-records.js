@@ -12,6 +12,8 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../geometry-graphics/geometry.js");
 globalThis.WaffleAltiumRecords = (() => {
   const MIL = 0.0254, DXP = 0.254, TICK = 0.00000254; // 127/50 nm per tick
+  // Square ticks (a polygon's AREATHRESHOLD) both ways through one constant, so an area keeps its value.
+  const TICK_SQ = TICK * TICK;
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder(), utf8Enc = new TextEncoder();
 
   const dict = obj => Object.freeze(Object.assign(Object.create(null), obj));
@@ -55,6 +57,8 @@ globalThis.WaffleAltiumRecords = (() => {
   const tickMM = t => t * 127 / 50000000;
   const ticks = mm => Math.max(-2147483648, Math.min(2147483647, Math.round((Number(mm) || 0) / TICK)));
   const mil = mm => n4((Number(mm) || 0) / MIL) + "mil";
+  // Delphi Round: ties go to the even integer, as Altium turns its double coordinates into ticks.
+  const roundEven = v => { const r = Math.round(v); return r - v === .5 && r % 2 ? r - 1 : r; };
   const T = b => b ? "T" : "F";
   const TRUE = b => b ? "TRUE" : "FALSE";
 
@@ -753,9 +757,9 @@ globalThis.WaffleAltiumRecords = (() => {
   }
 
   return Object.freeze({
-    MIL, DXP, TICK,
+    MIL, DXP, TICK, TICK_SQ,
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
-    mod, n4, tickMM, ticks, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
+    mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,

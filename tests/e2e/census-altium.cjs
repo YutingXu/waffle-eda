@@ -99,6 +99,7 @@ function census(files) {
     const {layerOf} = stackNames(boardRec);
     const nets = O.textRecords(s.get("nets6/data")).map(p => p.NAME || "");
     const comps = O.textRecords(s.get("components6/data")).map(p => p.SOURCEDESIGNATOR || "");
+    const pourNets = O.textRecords(s.get("polygons6/data")).map(p => p.NET == null ? "" : nets[+p.NET] ?? "");
     const push = (kind, id, fields, extra = {}) => entries.push({kind, id, fields, extra:{file:file.name, ...extra}});
     const header = g => {
       const v = dv(g), net = v.getUint16(3, true), poly = v.getUint16(5, true), comp = v.getUint16(7, true);
@@ -131,7 +132,7 @@ function census(files) {
         recs.forEach(({blocks}, i) => {
           const g = blocks[type === 2 ? 4 : 0], v = dv(g), f = header(g);
           const L = o => v.getInt32(o, true) * TICK, D = o => v.getFloat64(o, true), owner = v.getUint16(7, true);
-          const extra = {bytes:g.length, index:i, comp:owner === NONE ? null : owner};
+          const extra = {bytes:g.length, index:i, comp:owner === NONE ? null : owner, ...(f.POLYGON != null && !f.NET ? {pourNet:pourNets[f.POLYGON] || ""} : {})};
           if (UNION_AT[root] && g.length >= UNION_AT[root][1]) f.UNIONINDEX = v.getUint32(UNION_AT[root][0], true);
           if (type === 4) Object.assign(f, {X1:L(13), Y1:L(17), X2:L(21), Y2:L(25), WIDTH:L(29)});
           if (type === 1) Object.assign(f, {X:L(13), Y:L(17), RADIUS:L(21), STARTANGLE:D(25), ENDANGLE:D(33), WIDTH:L(41)});
@@ -478,7 +479,8 @@ const highMechNoted = (M, raw, name) => noted(M, "highMech", s => s.split(/, (?=
 const textLayerRule = H((v, e, o, M) => !o || (highMech(v) ? o.layer !== highMech(v) ? "layer " + highMech(v) + " ≠ " + o.layer
   : highMechNoted(M, highMech(v)) ? {reported:true} : "layer " + highMech(v) + " keeps its source name, and no import note says so"
   : M.layerKey(v) === o.layer || ("layer " + M.layerKey(v) + " ≠ " + o.layer)));
-const netRule = H((v, e, o) => !o || (v || "") === (o.net || o.obj?.net || "") || ("net " + v + " ≠ " + (o.net || o.obj?.net)));
+// Altium leaves a pour's own tracks and arcs without a net; they carry the pour's.
+const netRule = H((v, e, o) => !o || (v || e.extra.pourNet || "") === (o.net || o.obj?.net || "") || ("net " + v + " ≠ " + (o.net || o.obj?.net)));
 const compRule = H((v, e, o, M) => {
   if (!o) return false;
   if (v == null) return !o.part || "no owner in the source, owned by " + o.part.ref;
