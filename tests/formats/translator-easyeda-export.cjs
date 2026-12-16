@@ -2,7 +2,7 @@
 // Reopen the bytes from a real Task 27 import after editing the native model.
 // The checks of tilde fields and the Pro owner graph inspect the target documents directly.
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
-for(const n of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr","import-easyeda","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for(const n of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr","import-easyeda","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const enc=txt=>WaffleZip.utf8(txt), txt=b=>WaffleImportFormats.utf8(b), fixture=n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/import",n)))}),
   open=files=>WaffleTranslators.import(files.map(f=>({name:f.name,bytes:f.bytes || enc(f.text)})),{source_rules:"use"}),
   copy=v=>JSON.parse(JSON.stringify(v)), close=(a,b)=>assert.ok(Math.abs(a-b)<.0002,a+" must equal "+b);
@@ -21,6 +21,21 @@ const stdNames=["demo-easyeda-sch.json","demo-easyeda-pcb.json"],sources=stdName
 const orig=JSON.parse(txt(sources[1].bytes)),arc=orig.shape.find(s=>s.startsWith("ARC~"));assert.ok(arc);
 orig.shape.push("FUTURE_VENDOR_SHAPE~future-row");
 sources[1].bytes=enc(JSON.stringify(orig));
+// An import holds what its first save reads back (format-2-model.js quantize): EasyEDA's 10 mil units on the
+// 1 nm grid and angles in [0, 360), so nothing the project makes changes when it is first saved.
+{
+  const [imported,reopened]=require("../support/native-cad.cjs").importAndReopened(open(stdNames.map(fixture)));
+  assert.deepEqual(imported,reopened,"an EasyEDA Standard project reads back from its first save as imported");
+}
+// Half of a surrogate pair cannot be saved (format-2-codec.js quote). The import repairs it as its first save
+// would, so the import, not a save that finds nothing left to repair, reports it with the save's wording.
+{
+  const torn=JSON.parse(txt(fixture(stdNames[1]).bytes));
+  torn.shape=torn.shape.map(s=>s.startsWith("TEXT~")?s.replace("~EASYEDA~","~EASY\ud800EDA~"):s);
+  const r=open([{name:stdNames[1],text:JSON.stringify(torn)}]), note=/^1 character was half of a Unicode pair and saved as \ufffd\.$/;
+  assert.ok(board(r.model).items.some(i=>i.text==="EASY\ufffdEDA"),"the import holds the text its save writes");
+  assert.ok(r.model.importNotes.some(n=>note.test(n)) && r.provenance.notes.some(n=>note.test(n)),"the import says the text was repaired");
+}
 const standard=open(sources), b=board(standard.model), sch=sheet(standard.model), v=item(b,"via"), moved=b.items.find(i=>i.ref==="J1");
 v.x+=1.27;v.drill=.33;v.net="USB_Ω";moved.x+=2.54;moved.angle+=90;
 const stroke=item(b,"track");stroke.width=.32;stroke.points[0][1]+=.508;

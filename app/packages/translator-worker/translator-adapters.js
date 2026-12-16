@@ -9,6 +9,20 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const bytes = new Uint8Array(f.bytes);
     return {name:f.name, ...(f.path ? {path:f.path} : {}), sha256:WaffleSourceFile.sha256(bytes), bytes, documents:[], library:[]};
   }
+  // The import holds what its native file will hold (format-2-model.js quantize). The exact values the
+  // rounding drops are its precision (translator-precision.js), as a saved import's binding gives them,
+  // until its first save binds them (format-2-model.js fromEditor).
+  // Text the native file cannot hold is repaired here, so the import reports it as a save would.
+  function settle(p, provenance, fidelity) {
+    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), rows = globalThis.WaffleFormat2Model.quantize(p);
+    const repaired = F.textRepairs() - repairedBefore;
+    if (rows.length) provenance.precision = {version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows};
+    if (repaired) {
+      const note = F.textRepairNote(repaired);
+      p.importNotes = provenance.notes = [...(provenance.notes || []), note];
+      fidelity.note(note);
+    }
+  }
   function validate(p) {
     // Library-only reads deliberately contain zero documents. Validate their definitions using
     // the same project validator as a placed design without fabricating an imported sheet.
@@ -254,6 +268,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     // still be compared with the importer’s original whole-board signature.
     globalThis.WafflePolygonPour?.adoptSourceCopper(p);
     P().separate(p,provenance);
+    settle(p,provenance,fidelity);
     return {model:p,provenance};
   }
   function dbLibImport(files, options, fidelity) {
@@ -277,6 +292,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     validate(p);
     P().adoptIdentities(p, provenance, options.identityBindings);
     P().separate(p, provenance);
+    settle(p, provenance, fidelity);
     return {model: p, provenance};
   }
   const design = {import:designImport};

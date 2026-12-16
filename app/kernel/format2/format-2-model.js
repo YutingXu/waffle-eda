@@ -286,6 +286,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function modelFor(value, state, blobs, local) {
     if (value.model) return modelRef(value.model);
+    if (state?.valuesOnly) return undefined; // quantize reads numbers: it stages no model payload.
     if (typeof value.stepText === "string" && value.stepText.length) return attachedModel(state, encodeText(value.stepText));
     if (typeof value.zlib === "string" && value.zlib.length) return attachedModel(state, legacyZlib(value.zlib));
     if (value.sha256 && typeof blobs?.[value.sha256]?.stepText === "string") {
@@ -1485,6 +1486,73 @@ globalThis.WaffleFormat2Model = (() => {
       if (put.length) member.file = F.edit(member.file, {put});
     }
   }
+  // A save's members as the editor model: the project its manifest names, with every document and
+  // library member read back the way a reopened project reads it (renderAsset aside).
+  function readBack(result) {
+    const {project, members} = manifest(result.manifest), names = new Map(members.map(m => [m.id, m.name]));
+    for (const {file} of result.files.slice(1)) {
+      const {kind, id} = file.header;
+      if (kind === "library") project.library.push(library(file));
+      else if (Object.hasOwn(F.documentSuffix, kind)) project.documents.push(document(file, {name: names.get(id), nativeAssets: true}));
+    }
+    return project;
+  }
+  // The live value as the file gives it back: the reader's values in the reader's key order (rule and
+  // room digests read the order), then what the file does not hold, kept from the live value (model
+  // and image payloads, source bookkeeping). Of the fields only the file supplies, the import takes the
+  // record IDs that name pins and pads (terminalProjection) and the copper basis a save certifies.
+  const fileFields = new Set([...terminalProjection, "copperBasis"]);
+  function asRead(live, read) {
+    const composite = value => value !== null && typeof value === "object";
+    if (!composite(live) || !composite(read)) return !composite(live) && !composite(read) && typeof live === typeof read ? read : live;
+    if (Array.isArray(live) || Array.isArray(read))
+      return Array.isArray(live) && Array.isArray(read) ? live.map((value, index) => asRead(value, read[index])) : live;
+    const out = {};
+    for (const key of Object.keys(read)) {
+      if (Object.hasOwn(live, key)) out[key] = asRead(live[key], read[key]);
+      else if (fileFields.has(key)) out[key] = read[key];
+    }
+    for (const key of Object.keys(live)) if (!Object.hasOwn(out, key)) out[key] = live[key];
+    return out;
+  }
+  // An import holds what its native file will hold. The project is written as its first save writes it
+  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
+  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
+  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, which the first
+  // save binds as the import's precision residuals (fromEditor).
+  function quantize(project) {
+    assignMissingIds(project);
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true};
+    const read = readBack(writeProject(project, {}, state));
+    const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
+    project.documents = project.documents.map(doc => {
+      const back = documents.get(doc.id), items = new Map(back.items.map(item => [item.id, item]));
+      const quantised = asRead(doc, {...back, items: doc.items.map(item => items.get(item.id))});
+      if (!quantised.pcbDrawing?.pourSignatures) return quantised;
+      // The file keeps no live signatures: a verified pour is known by its copper basis.
+      const {pourSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
+      return {...quantised, pcbDrawing: drawing};
+    });
+    project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
+    for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
+    return state.residuals;
+  }
+  // A quantised import (quantize) hands its precision rows to its first save, as rows of that save's own.
+  // A value the save rounds itself has a newer exact value: its own row replaces the import's.
+  function withPrecision(residuals, precision) {
+    if (!precision?.rows?.length) return residuals;
+    const key = row => row.owner + "\0" + row.id + "\0" + row.property, own = new Set(residuals.map(key));
+    return [...precision.rows.filter(row => !own.has(key(row))).map(row => ({...row})), ...residuals];
+  }
+  // The save's writer: copper verified on the live values is certified again over the written ones.
+  function writeProject(project, options, state) {
+    // The live signature includes rule IDs. Verify it before assigning durable IDs,
+    // and certify only those contours against the canonical native records afterward.
+    const currentCopper = currentCertifiedPours(project);
+    assignRuleIds(project);
+    return buildFiles(project, options, state, currentCopper);
+  }
   function fromEditor(input, options = {}) {
     const translated = input?.format === "atrium" ? null : input?.model;
     let provenance = input?.provenance ?? options.provenance;
@@ -1506,11 +1574,12 @@ globalThis.WaffleFormat2Model = (() => {
       if (credit) definition.source = credit;
     }
     const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false};
-    // The live signature includes rule IDs. Verify it before assigning durable IDs,
-    // and certify only those contours against the canonical native records afterward.
-    const currentCopper = currentCertifiedPours(project);
-    assignRuleIds(project);
-    const result = buildFiles(project, options, state, currentCopper);
+    const result = writeProject(project, options, state);
+    if (provenance?.precision) {
+      const {precision, ...rest} = provenance;
+      if (state.trackResiduals) state.residuals = withPrecision(state.residuals, precision);
+      provenance = rest;
+    }
     const encodeModel = options.encodeModel ?? G.WaffleFormat2Models?.encode;
     const models = [...state.models.values()].map(model =>
       encodeModel ? {...model, bytes: encodeModel(model.raw)} : model);
@@ -1524,6 +1593,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
     parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

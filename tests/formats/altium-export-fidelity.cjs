@@ -510,7 +510,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const want = [["aa.step", Buffer.from(sampleStep)], ["zz.step", gb]];
   const first = X.exportProject(p);
   assert.deepEqual(sidecars(first), want, "sidecars by name, bytes as given");
-  for (const m of ["altium-ids", "translator-adapters"]) require(appFile(m + ".js"));
+  for (const m of ["altium-ids", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "translator-adapters"]) require(appFile(m + ".js"));
   const again = WaffleTranslators.import(first.files.map(f => ({name: f.name, bytes: f.bytes})), {translator: "altium", name: "Sidecars"}).model;
   assert.deepEqual(sidecars(X.exportProject(again)), want, "the re-import keeps each sidecar's bytes");
   console.log("PASS STEP sidecars keep their bytes and order through a re-import");

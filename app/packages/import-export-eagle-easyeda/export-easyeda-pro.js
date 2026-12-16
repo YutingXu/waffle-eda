@@ -7,8 +7,10 @@ globalThis.WaffleEasyEDAProWriter = (() => {
   const types={0:1,1:3,2:2,4:0,7:4}, loc=i=>[i.x,i.y];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
   const uuid=key=>WaffleSourceFile.sha256(WaffleZip.utf8(key)).slice(0,32);
-  // Library files are named by what they hold, so a reopened, unchanged project saves to the same bytes.
+  // Library files are named by what they hold, so a reopened, unchanged project saves to the same bytes:
+  // pins and pads by their geometry, without their record IDs (model.js terminalGeometry).
   const content=v=>JSON.stringify(v,(k,x)=>k==="id"?undefined:x);
+  const terminals=(owner,key)=>owner && {...owner,[key]:owner[key]?.map(Waffle.terminalGeometry)};
   const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];
   const lineStyle=["LINESTYLE","st1",null,0,"",1];
   // Line type 1 is dashed (ESCH_PrimitiveLineType).
@@ -75,7 +77,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const geo=flag?null:def?.symbol;if(!geo && !flag)return null;
       const name=flag ? "Net flag" : def.name || def.id, key=flag?"easyeda-netflag":def.id;
       if(symbolIds.has(key))return symbolIds.get(key);
-      const sid=uuid("symbol/"+(flag?key:content([name,geo]))),kind=flag?18:2;
+      const sid=uuid("symbol/"+(flag?key:content([name,terminals(geo,"pins")]))),kind=flag?18:2;
       symbolIds.set(key,sid);if(meta.symbols[sid])return sid;meta.symbols[sid]={title:name,type:kind,desc:""};
       const rows=[...header("SYMBOL","1.1",{symbolType:kind,originX:0,originY:0,version:"2"}),lineStyle,font];
       const total=Math.max(1, Waffle.unitCount(def) || 1);
@@ -135,7 +137,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const fp=Waffle.pcbMirror.placed({mirror},chosen).footprint;if(!fp)return null;
       const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+alternate+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
-      const fid=uuid("footprint/"+content([name,fp,bottom])), pads=new Map(), defaultNets=new Map();
+      const fid=uuid("footprint/"+content([name,terminals(fp,"pads"),bottom])), pads=new Map(), defaultNets=new Map();
       if(meta.footprints[fid]){const same=[...fpIds.values()].find(v=>v.fid===fid);fpIds.set(key,same);return same;}
       const rows=header("FOOTPRINT","1.8",{editorVersion:"2.2",title:name});
       const pt=p=>bottom?[p[0],-p[1]]:p, lay=name=>layerNumber(bottom?({"Bottom":"Top","Bottom silk":"Silk","Bottom mask":"Top mask","Bottom paste":"Top paste"})[name] || name:name);

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals",
   "altium-rules","altium-ids","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","pcb-import","stackup","source-file","sexpr",
-  "import-eagle","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters",
+  "import-eagle","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters",
   "translators","messages","net-ties","erc","export-eagle","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const A = Waffle, T = WaffleTranslators, E = WaffleEagleExport, S = WaffleBoardShape, encoder = new TextEncoder();
 const root = path.join(__dirname,"../fixtures/import");
@@ -649,11 +649,18 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     '<parts><part name="U1" library="L" deviceset="S" device=""/></parts><sheets><sheet><instances><instance part="U1" gate="G$1" x="50.8" y="50.8"/></instances></sheet></sheets></schematic></drawing></eagle>';
   const symbolOf = model => {
     const part = model.documents[0].items.find(i=>i.kind==="part" && i.ref==="U1"), {symbol} = model.library.find(d=>d.id===part.def);
-    return JSON.parse(JSON.stringify(symbol,(key,value)=>key === "id" ? undefined : value));
+    return JSON.parse(JSON.stringify(symbol,(key,value)=>key === "id" || key === "nativeId" || key === "nativeIdOwner" ? undefined : value));
   };
   const first = importPair([file("Pins.sch",pinSch)]).model, out = write(first,undefined,{scope:"project"}).files[0].text;
   assert.deepEqual([...out.matchAll(/<pin name="(\w)"[^>]*>/g)].map(m=>m[1]+" "+["length","rot","function","visible"].map(k=>new RegExp(k+'="(\\w+)"').exec(m[0])?.[1] || "-").join(" ")),
     ["A middle - dot pin","B long R270 clk pad","C short R180 dotclk -","D point R90 - off","E short - - -"],"each pin is written with its length, rotation, function and visible labels");
   assert.deepEqual(symbolOf(importPair([file("Pins.sch",out)]).model),symbolOf(first),"and reads back to the same symbol: pins, their lines, bubbles, wedges and names, in order");
+}
+// An import holds what its first save reads back (format-2-model.js quantize): the sampled points of a
+// curved wire on the 1 nm grid, so nothing a board makes changes when it is first saved.
+{
+  const board = data("demo-eagle.brd").replace("<plain>", '<plain><wire x1="35" y1="5" x2="38.1" y2="8.3" width="0.254" layer="21" curve="-77.3"/>');
+  const [imported, reopened] = require("../support/native-cad.cjs").importAndReopened(importPair([file("demo-eagle.brd", board)]));
+  assert.deepEqual(imported, reopened, "an EAGLE board reads back from its first save as imported");
 }
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");

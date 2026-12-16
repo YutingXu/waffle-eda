@@ -711,9 +711,45 @@ function pourState(project) {
   if(board.pcbDrawing?.sourceFill)WafflePolygonPour.adopt(board,defs,{project},false);
   return WafflePolygonPour.state(board, defs, {project});
 }
+// The import is the project its first save reopens (format-2-model.js quantize): documents, library and the
+// project's own fields deep-equal. Only payload storage differs: the import holds a 3D model or an image inline
+// (zlib, stepText, a data: URL), the reopened project a reference to its member.
+const MODEL_PAYLOAD = new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]);  // format-2-model.js modelLink
+function storedView(project) {
+  return JSON.parse(JSON.stringify(project, (key, value) => {
+    if (key === "bodyModels" && Array.isArray(value)) return value.map(m => ({
+      ...Object.fromEntries(Object.entries(m).filter(([k]) => !MODEL_PAYLOAD.has(k))), payload:Object.keys(m).some(k => MODEL_PAYLOAD.has(k))}));
+    if (value?.kind === "image" && ("src" in value || "asset" in value)) {
+      const {src, asset, ...kept} = value;
+      return {...kept, payload:Boolean(asset) || /^data:[^,]+,./.test(src || "")};
+    }
+    return value;
+  }));
+}
+// Every path where two JSON values differ, array entries named by id; examples keep the first few.
+function valueDifferences(a, b, at, out) {
+  if (a === b) return out;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) {
+    out.count++;
+    if (out.examples.length < 6) out.examples.push(at + ": " + String(JSON.stringify(a)).slice(0, 60) + " -> " + String(JSON.stringify(b)).slice(0, 60));
+    return out;
+  }
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const name = at + "/" + (Array.isArray(a) ? a[k]?.id ?? b[k]?.id ?? k : k);
+    if (k in a && k in b) { valueDifferences(a[k], b[k], name, out); continue; }
+    out.count++;
+    if (out.examples.length < 6) out.examples.push(name + (k in a ? " dropped" : " added"));
+  }
+  return out;
+}
+function importEqualsReopen(imported, reopened) {
+  const out = valueDifferences(storedView(imported), storedView(reopened), "", {count:0, examples:[]});
+  return check("roundtrip.import-equals-reopen", !out.count,
+    {compared:imported.documents.length + imported.library.length, changed:out.count}, out.examples);
+}
 function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, model) {
   const saved = nativeSave(imported.model, imported.report, imported.provenance, sources);
-  const reopened = nativeOpen(saved, gunzip);
+  const reopened = nativeOpen(saved, gunzip), equal = importEqualsReopen(imported.model, reopened);
   // Save the opened project again, unedited, the way the editor saves (folder-project-engine.js):
   // every document item and setting is put back through documentEdits, every library through
   // libraryEdits, the manifest through manifestEdits. No member may change by a byte.
@@ -744,6 +780,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   const pours = {legacy:pourState(model), imported:pourState(imported.model), reopened:pourState(reopened)};
   const outputs = compareOutputs(first, second);
   return [
+    equal,
     check("roundtrip.reopen-no-rewrite", rewritten.length === 0, {members:saved.members.size, resaved:manifest.members.length + 1, rewritten:rewritten.length}, rewritten),
     // The working copy, its legacy view and the reopened project agree on the stored copper: none
     // of them may judge it stale while another does (a background repour would replace it).
@@ -1335,6 +1372,9 @@ const SOURCE_MUTATIONS = {
   // Revert 2d00bf08: pour (and zero-width region) outlines drawn at the 0.18 mm default width in copper colour ("spaghetti").
   "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
     replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
+  // Revert the import's quantisation: the import keeps the foreign file's exact numbers, which its first save rounds.
+  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"rows = globalThis.WaffleFormat2Model.quantize(p);",
+    replace:"rows = [];"},
 };
 function applySourceMutation(name, readText) {
   const m = SOURCE_MUTATIONS[name];

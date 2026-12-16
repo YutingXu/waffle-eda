@@ -338,7 +338,8 @@ globalThis.WaffleImportSidecars = (() => {
     for (const e of entries) {
       signal?.throwIfAborted();
       if (e.adopted === false) continue;
-      const {files:provided, ...provenance} = e.provenance || {};
+      // An unsaved import's own precision (translator-adapters.js settle) is bound as its residuals.
+      const {files:provided, precision:quantized, ...provenance} = e.provenance || {};
       if (!provided?.length) continue;
       check(provided.length <= MAX_FILES,"Too many files in retained import.");
       const id = e.scopeId || e.index?.ref.id || entryRefs.get(e) || G.WaffleUUID.next();
@@ -362,7 +363,8 @@ globalThis.WaffleImportSidecars = (() => {
         } else check(old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
       }
       const meta = {kind:"projection",id:"projection",documents:e.documents,names:e.names,report:e.report,provenance,
-        ...(e.binding ? {binding:e.binding} : {}), ...(e.residuals?.length ? {residuals:e.residuals} : {}), ...(e.ruleRows?.length ? {ruleRows:e.ruleRows} : {})};
+        ...(e.binding ? {binding:e.binding} : {}), ...(e.residuals?.length || quantized?.rows.length ? {residuals:e.residuals?.length ? e.residuals : quantized.rows} : {}),
+        ...(e.ruleRows?.length ? {ruleRows:e.ruleRows} : {})};
       const compare = cachedCompare(), write = canonicalWriter(compare);
       const projection = storedProjection(meta,write,compare), ref = refFor(id,inputs);
       const index = enc.encode([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection].map(write).join("\n")+"\n");
@@ -396,9 +398,11 @@ globalThis.WaffleImportSidecars = (() => {
       report:m.report,provenance:{...m.provenance,files},...(m.binding ? {binding:m.binding} : {}),...(m.residuals ? {residuals:m.residuals} : {}),...(m.ruleRows ? {ruleRows:m.ruleRows} : {})};
   }
   function exportProvenance(entry) {
-    const rows=entry.residuals ?? entry.binding?.residuals;
+    // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
+    const {precision:quantized,...provenance}=entry.provenance||{};
+    const rows=entry.residuals ?? entry.binding?.residuals ?? quantized?.rows;
     if(!rows?.length)return entry.provenance;
-    return {...entry.provenance,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
+    return {...provenance,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
   // Manufacturing uses the verified numeric bindings. The input files and translator
   // metadata stay with the import report instead of crossing into the plot worker.
