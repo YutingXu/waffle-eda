@@ -588,7 +588,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       ? globalThis.WaffleResolvedLand.shape(rawShape, w, Math.abs(w - h) < 1e-6 ? w : h, true)
       : (rawShape === "round" || rawShape === "circle" ? (Math.abs(w - h) < 1e-6 ? "circle" : "obround") : rawShape === "oval" ? "obround" : rawShape);
     const outline = land === "custom" && Array.isArray(o.poly) && o.poly.length > 2 && o.poly.every(okPt) ? o.poly : null;
-    const native = outline && !turn ? parametricPad(outline) : null;
+    const native = outline && !turn && !o.sourceAnchor ? parametricPad(outline) : null;
 
     let shape, extra = "", size = [w, h];
     if (land === "rect") shape = "rect";

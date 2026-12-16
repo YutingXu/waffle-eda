@@ -612,7 +612,7 @@ globalThis.WaffleKiCad = (() => {
       // a capsule, which is KiCad's oval. A true ellipse and an octagon have no KiCad pad, and neither
       // has a capsule whose slot is at an angle to it: that pad turns with its slot.
       const land=WaffleResolvedLand.shape(s,w,Math.abs(w-h)<.000001?w:h,true),outline=land==="custom"&&Array.isArray(o.poly)&&o.poly.length>2?o.poly:null;
-      const native=outline&&!turn?parametricPad(outline):null;
+      const native=outline&&!turn&&!o.sourceAnchor?parametricPad(outline):null;
       let shape,extra="",size=[w,h];
       if(land==="rect")shape="rect";
       else if(land==="roundrect"){shape="roundrect";extra=" (roundrect_rratio "+n(A.padCornerRatio(o))+")";}

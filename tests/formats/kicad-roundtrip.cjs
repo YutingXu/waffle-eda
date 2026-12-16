@@ -660,6 +660,23 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.match(saved.content, /\(keepout \(tracks not_allowed\) \(vias allowed\) \(pads allowed\) \(copperpour not_allowed\) \(footprints allowed\)\)/, "restrictions are written");
   console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
 }
+// A KiCad custom pad whose copper is a plain rectangle stays a custom pad around its own anchor.
+{
+  const source = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+   (footprint "Lib:Pads" (layer "F.Cu") (uuid f201) (at 10 10)
+     (property "Reference" "Q1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (pad "1" smd custom (at 0 -.3) (size 1.5 .95) (layers "F.Cu" "F.Mask") (options (clearance outline) (anchor rect))
+       (primitives (gr_poly (pts (xy -1.1 -.475) (xy 1.1 -.475) (xy 1.1 .475) (xy -1.1 .475)) (width 0) (fill yes))))))`;
+  const pads = text => kids(kids(parse(text), "footprint")[0], "pad").map(p => p.slice(1, 4).join(" ")).sort();
+  const first = reimport({name: "pads.kicad_pcb", content: source}), saved = K.exportBoard(first.project, first.board), back = reimport(saved);
+  assert.deepEqual(pads(saved.content), ["1 smd custom"], "a custom pad is written as read");
+  assert.deepEqual(pads(K.exportBoard(back.project, back.board).content), pads(saved.content), "and read back, written the same");
+  if (!globalThis.WaffleKiCadLibraryExport) require(require("../support/app-source-paths.cjs").appFile("kicad-library-export.js"));
+  const def = defsOf(first.project).get(first.board.items.find(i => i.ref === "Q1").def);
+  const mod = WaffleKiCadLibraryExport.exportFootprint(def).content;
+  assert.deepEqual(kids(parse(mod), "pad").map(p => p.slice(1, 4).join(" ")).sort(), pads(saved.content), "a library footprint writes them the same");
+  console.log("PASS KiCad custom pads keep their pad type");
+}
 
 // ------------------------------------------------------------------ 3c2. a board KiCad 8 and later open, saved the same each time
 // A footprint text that turns with its footprint is "unlocked" inside its position, where every KiCad
