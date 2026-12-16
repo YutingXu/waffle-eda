@@ -879,13 +879,13 @@ globalThis.WaffleAltiumExport = (() => {
       }
     }
 
-    function track(points, width, layer, net, owner, extra = [], preservePointStroke = false) {
-      const singleStroke = preservePointStroke && points.length === 2;
+    function track(points, width, layer, net, owner, extra = []) {
       for (let k = 1; k < points.length; k++) {
         const a = points[k - 1], b = points[k];
-        // PCB tracks use the file's native coordinates, finer than the model's
-        // connection key. A two-point stroke can also describe a round dot.
-        if (!singleStroke && Atr.same(a, b)) continue;
+        // A two-point stroke is one track even when its ends meet: Altium draws it as a round dot. A
+        // longer path skips only a vertex that repeats the previous one in the file's own ticks, so a
+        // segment shorter than the model's connection key still reads back.
+        if (points.length > 2 && X(a[0]) === X(b[0]) && Y(a[1]) === Y(b[1])) continue;
         push([["RECORD", "Track"], ["LAYER", layer], ...ownerField(owner), ...netField(net), ...XY("X1", "Y1", a), ...XY("X2", "Y2", b), ["WIDTH", mil(width)], ...extra]);
         counts.tracks++;
       }
@@ -1073,7 +1073,8 @@ globalThis.WaffleAltiumExport = (() => {
         return;
       }
       const closed = (o.closed || o.fill) && pts.length >= 3 && !Atr.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
-      track(closed, o.width > 0 ? o.width : .1, layer, COPPER.test(raw) ? o.net : "", owner, extra);
+      // A width of zero is the source's own (Altium keeps it); only a missing width takes the default.
+      track(closed, o.width >= 0 ? o.width : .1, layer, COPPER.test(raw) ? o.net : "", owner, extra);
     }
     const testpointFields = o => o.fabTestpoint ? [["TESTPOINTTOP", TRUE(o.fabTestpoint !== "Bottom")], ["TESTPOINTBOTTOM", TRUE(o.fabTestpoint !== "Top")]] : [];
     const altiumCopperIndex = key => AR.pcbCopperStackIndex(key, planes);
@@ -1355,7 +1356,7 @@ globalThis.WaffleAltiumExport = (() => {
           const extra = [...pourParent(i), ...maskFields(i)];
           const arc = Atr.pathArc(i);
           if (arc) arcRecord(arc, layer, i.width ?? .25, i.net, null, extra);
-          else track(i.points || [], i.width || .25, layer, i.net, null, extra, i.width > 0);
+          else track(i.points || [], i.width ?? .25, layer, i.net, null, extra);
         } else if (i.kind === "graphic" || i.kind === "label") {
           if (i.kind === "label" && !i.layer) { textRecord(i, "TOPOVERLAY", null, [], i); return; }
           graphic(i, null);

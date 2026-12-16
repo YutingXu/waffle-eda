@@ -226,6 +226,26 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   }
 }
 
+// A footprint's strokes come back as they were drawn: a dot (a stroke whose ends meet, a polarity mark), a
+// stroke shorter than the connection key and a stroke of width zero, as Altium boards hold them.
+{
+  const project = A.project("Footprint strokes"), board = project.documents.find(d => d.kind === "pcb");
+  const shapes = [
+    {kind: "graphic", layer: "Silk", width: .2, points: [[1, 1], [1, 1]]},
+    {kind: "graphic", layer: "Mechanical 9", width: .0127, points: [[2, 1], [2.0000762, 1.0000508]]},
+    {kind: "graphic", layer: "Mechanical 1", width: 0, points: [[3, 1], [3.7, 1]]}];
+  project.library.push({id: "strokes", name: "Strokes", footprint: {name: "STROKES", pads: [], shapes}});
+  board.items.push({id: "u1", kind: "part", def: "strokes", ref: "U1", value: "Strokes", x: 10, y: -10, angle: 0, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const placed = back.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  const again = back.library.find(d => d.id === placed.def).footprint.shapes;
+  for (const s of shapes) {
+    const copy = again.find(t => t.layer === s.layer);
+    assert.ok(copy && near(copy.width, s.width, 3e-6) && copy.points.length === 2 &&
+      copy.points.every((p, k) => nearP(p, s.points[k], 3e-6)), s.layer + " stroke comes back with its ends and width");
+  }
+}
+
 // ------------------------------------------------------------------ 1. the example project
 {
   const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
