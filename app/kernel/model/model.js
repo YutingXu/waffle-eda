@@ -51,13 +51,23 @@ globalThis.Waffle = (() => {
     for (const [k, v] of Object.entries(params)) for (const f in FIELD_KEYS) if (!out[f] && v && FIELD_KEYS[f].test(k)) out[f] = v;
     return out;
   };
+  // Code point order, which is the key order of a saved project (format-2-codec.js).
+  const codePointOrder = (a, b) => {
+    for (let i = 0; ; i++) {
+      const x = a.codePointAt(i), y = b.codePointAt(i);
+      if (x !== y) return x === undefined ? -1 : y === undefined ? 1 : x - y;
+      if (x === undefined) return 0;
+      if (x > 0xffff) i++;
+    }
+  };
   // Keep the selected placement ahead of its library defaults, including when
-  // the two spell the same purchasing field differently.
+  // the two spell the same purchasing field differently. Within one side, the first of two spellings
+  // is taken in saved key order, so an imported part reads the same before and after its first save.
   function parameters(item, def) {
     const out = Object.create(null);
     for (const source of [item?.parameters, def?.parameters]) {
       if (!source || typeof source !== "object") continue;
-      for (const [k, v] of Object.entries(source)) {
+      for (const [k, v] of Object.entries(source).sort(([a], [b]) => codePointOrder(a, b))) {
         const key = paramKey(k);
         if (key && !(key in out) && typeof v !== "object") out[key] = clean(v);
       }

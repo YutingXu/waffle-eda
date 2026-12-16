@@ -24,12 +24,14 @@ globalThis.WaffleFolderProjectEngine = (() => {
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
   const basename = path => path.split("/").at(-1);
   const stem = path => basename(path).replace(/\.[^.]+$/, "");
+  const repairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
+  // The reader's portable path rule decides, so a name it refuses is never written.
   function filename(name, kind) {
-    if (typeof name !== "string" || name !== name.normalize("NFC") || !name || /[\\/:*?"<>|\u0000-\u001f\u007f]|[. ]$/.test(name)
-        || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name) || utf8.encode(name + DIR[kind]).length > 240) {
-      throw Error("Choose a valid Waffle document name.");
-    }
-    return name + DIR[kind];
+    const invalid = () => Error("Choose a valid Waffle document name.");
+    if (typeof name !== "string" || name !== name.normalize("NFC") || !name || name.includes("/") || /[. ]$/.test(name)
+        || utf8.encode(name + DIR[kind]).length > 240) throw invalid();
+    try { return globalThis.WaffleFormat2.portablePath(name + DIR[kind]); }
+    catch { throw invalid(); }
   }
   // Document rows contain their actual owning references. Never turn arbitrary strings or
   // provenance paths into authorised reads. A visible view requests just its geometry and images.
@@ -247,6 +249,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return {path, ids:[...ids], diagnostic:codec.unsupportedMessage?.(file)};
     }
     function plan(message) {
+      const repairedBefore = codec.textRepairs();
       if (manifest.file.readOnly) throw new codec.FormatError("read-only-format", codec.unsupportedMessage?.(manifest.file) ||
         "This project requires a newer Waffle version and is read-only.");
       const targets = [], updates = new Map(), membership = [], dropped = [], assets = new Map(), existingAssets = new Map();
@@ -405,6 +408,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         const delta = {put,remove,...(header ? {header} : {}),...(featureChange ? {featureChange} : {})};
         const {file, splices} = codec.applyDelta(manifest.file, delta);
+        // A new or renamed member must pass the reader's own path checks (portable components, and
+        // no two paths that differ only by case or Unicode form), or the saved project cannot open.
+        if (membership.length) codec.manifestMembers(file);
         const entry = write(manifest.path, manifest.sha256, file, splices);
         if (entry) { targets.push(entry); stagedBytes += file.byteLength; }
         rowsEncoded += put.length + Number(!!delta.header);
@@ -429,7 +435,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         total + (entry.data?.length || 0) + (entry.splice?.edits || []).reduce((n,row)=>n+utf8.encode(row.insert).length,0), 0);
       for (const {assetRef} of message.attachments) if (assets.has(assetRef.sha256)) stagedBytes += assetRef.byteLength;
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
-      return {token,plan,membership,dropped,upgraded,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
+      return {token,plan,membership,dropped,upgraded,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
@@ -670,10 +676,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
           if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
+          const repairedBefore = codec.textRepairs();
           conversion = model.fromEditor(source,{
             manifestPath:m.manifest,entryDocument:m.entryDocument,encodeModel:m.deferModelEncoding ? false : modelCodec.encode
           });
-          return {residuals:conversion.residuals,modelDiagnostics:conversion.modelDiagnostics};
+          // The conversion report is the first save's report; it names text saved with U+FFFD.
+          const textRepairs = codec.textRepairs() - repairedBefore;
+          return {residuals:conversion.residuals,modelDiagnostics:[...conversion.modelDiagnostics,...(textRepairs ? [repairNote(textRepairs)] : [])],textRepairs};
         }
         case "draftConversionMembers": {
           if (!conversion) throw Error("Start the native conversion before preparing the recovery draft.");
