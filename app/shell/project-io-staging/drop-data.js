@@ -67,10 +67,10 @@ globalThis.WaffleDropData = (() => {
     return {state:next, rows:input.length, columns:columns.length};
   }
 
-  function model(current,name,text) {
-    // Model bytes are accepted only after the normal STEP reader validates them.
-    const out = {file:name,stepText:text,offset:current?.offset||[0,0,0],rotation:current?.rotation||[0,0,0]};
-    return out;
+  // The STEP reader's model file (io.js read: {file, stepText} or {file, zlib}), accepted only after
+  // that reader validates its bytes.
+  function model(current,file) {
+    return {...file,offset:current?.offset||[0,0,0],rotation:current?.rotation||[0,0,0]};
   }
   return Object.freeze({table,model});
 })();

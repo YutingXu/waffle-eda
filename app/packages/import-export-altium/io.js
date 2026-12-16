@@ -19,11 +19,20 @@ globalThis.WaffleAltiumIO = (() => {
     });
     return result;
   }
+  // A model file keeps its exact bytes: UTF-8 text (no byte order mark) as stepText, other bytes
+  // (a GB2312 product name, say) as zlib, so an export writes them back unchanged.
+  function stepModel(bytes) {
+    if(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)){
+      try{return {stepText:new TextDecoder("utf-8",{fatal:true}).decode(bytes)};}catch{/* silent: probe (not UTF-8 text: kept as bytes below) */}
+    }
+    if(!globalThis.WaffleImportFormats?.stepZlib)throw Error("A STEP model that is not UTF-8 text requires WaffleImportFormats.");
+    return {zlib:globalThis.WaffleImportFormats.stepZlib(bytes)};
+  }
   function read(name,bytes,options = {}) {
     const ext=name.split(".").pop().toLowerCase();
     if(ext==="step"||ext==="stp"){
       if(bytes.length>32*1048576 || !/^\s*ISO-10303-21\s*;/i.test(new TextDecoder().decode(bytes.subarray(0,256))))throw Error("Invalid supplied STEP model.");
-      return {modelFile:{file:name,stepText:new TextDecoder().decode(bytes)},documents:[],library:[],notes:[]};
+      return {modelFile:{file:name,...stepModel(bytes)},documents:[],library:[],notes:[]};
     }
     if(ext==="prjpcb"){
       const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8";

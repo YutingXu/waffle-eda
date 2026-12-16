@@ -195,10 +195,6 @@ globalThis.WaffleSchPatch = (() => {
     }
     header.set("Weight",String(records.length));
   }
-  function hexToBgr(hex,fallback){
-    const m=/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex||"");
-    return m?(parseInt(m[1],16)|(parseInt(m[2],16)<<8)|(parseInt(m[3],16)<<16)):fallback;
-  }
   function lineWidthCode(w){
     if(!Number.isFinite(w)||w<=0)return 1;
     const pens=[.10,.254,.508,.762];
@@ -324,13 +320,12 @@ globalThis.WaffleSchPatch = (() => {
       if(refUpper&&!refUpper.endsWith("?"))usedRefs.add(refUpper);
       const mirror=!!item.mirror;
       const placed={...item,angle:q*90,mirror},world=p=>Waffle.world(p,placed);
-      const gate=sym.parts>1?(item.unit||item.part||1):1;
+      const {part:gate,partCount}=R.placedPart(sym.parts,item);
       const modes=Waffle.displayModesOf?Waffle.displayModesOf(sym):(sym.alternate?["Normal","De Morgan"]:["Normal"]);
       const activeMode=Waffle.partDisplayMode?Waffle.partDisplayMode(item):(Number.isInteger(item.displayMode)&&item.displayMode>=0?item.displayMode:(item.alt?1:0));
       const modeCount=Math.max(modes.length,activeMode+1,1);
       const hasAlt=modeCount>1,allModes=Array.from({length:modeCount},(_,m)=>m);
       const modeOf=x=>Waffle.itemDisplayMode?Waffle.itemDisplayMode(x):(Number.isInteger(x?.displayMode)&&x.displayMode>=0?x.displayMode:(x?.alt===true?1:x?.alt===false?0:null));
-      const partCount=(sym.parts>1?sym.parts:1)+1;
       const kindCode=R.COMPONENT_KIND_TO_CODE[def.componentKind]||(sym.netTie?3:0);
       const orient=mirror?q:(4-q)%4;
       const ownerIdx=pushRec([
@@ -352,7 +347,7 @@ globalThis.WaffleSchPatch = (() => {
       const inGate=x=>!(sym.parts>1)||!(x.part>0)||x.part===gate;
       const gatePins=(sym.pins||[]).filter(inGate);
       const shapes=(sym.shapes||[]).filter(inGate),used=new Set();
-      const leads=shapes.map((s,k)=>s.kind==="path"&&!s.arc&&!s.closed&&!s.fill&&s.points?.length===2&&!Waffle.same(s.points[0],s.points[1])?k:-1).filter(k=>k>=0);
+      const leadsAt=R.pinLeads(shapes);
       let pinSeq=0;
       for(const pin of gatePins){
         const hot=[pin.x,pin.y];
@@ -361,11 +356,10 @@ globalThis.WaffleSchPatch = (() => {
         const swap=pin.swapGroup??pin.pinGroup,swapId=swap==null?"":String(swap).trim();
         const swapPart=R.formatSwapIdPart?R.formatSwapIdPart(pin.partSwapGroup,pin.partSwapSeq):"";
         for(const pinMode of pinModes){
-          const cands=leads.filter(k=>{
+          const cands=leadsAt(hot).filter(k=>{
             if(used.has(pinMode+":"+k))return false;
             const shMode=modeOf(shapes[k]);
-            if(hasAlt&&shMode!=null&&shMode!==pinMode)return false;
-            return shapes[k].points.some(p=>Waffle.same(p,hot));
+            return !hasAlt||shMode==null||shMode===pinMode;
           });
           let body=hot,len=0;
           if(!pin.hidden&&cands.length>=1){
@@ -396,7 +390,7 @@ globalThis.WaffleSchPatch = (() => {
       // Emit owned symbol graphics
       let shSeq=0;
       const emitShape=(s,mode)=>{
-        const ink=hexToBgr(s.schPaint?.ink,128),fillCol=hexToBgr(s.schPaint?.fill,11599871),lw=lineWidthCode(s.schPaint?.width);
+        const ink=R.colorRef(s.schPaint?.ink,128),fillCol=R.colorRef(s.schPaint?.fill,11599871),lw=lineWidthCode(s.schPaint?.width);
         const uid=["UniqueID",uniqueID(item.id+"/sh/"+(shSeq++))];
         if(s.kind==="path"){
           const C=globalThis.WaffleSchCurves,arc=Waffle.pathArc(s),bezier=!arc&&C?.bezier?.(s);
@@ -440,7 +434,7 @@ globalThis.WaffleSchPatch = (() => {
         }else if(s.kind==="text"&&s.text&&!s.schPaint?.pinNameFallback){
           const tp=s.schPaint;
           const j=justCode(tp,mirror),o=textOrient(tp,q*90);
-          owned(ownerIdx,gate,mode,[["RECORD",4],...at("Location",world([s.x,s.y])),["Color",hexToBgr(tp?.ink,8388608)],["FontID",fontIdFor(tp)],...(j?[["Justification",j]]:[]),...(o?[["Orientation",o]]:[]),["Text",s.text],uid]);
+          owned(ownerIdx,gate,mode,[["RECORD",4],...at("Location",world([s.x,s.y])),["Color",R.colorRef(tp?.ink,8388608)],["FontID",fontIdFor(tp)],...(j?[["Justification",j]]:[]),...(o?[["Orientation",o]]:[]),["Text",s.text],uid]);
         }
       };
       shapes.forEach((s,k)=>{
@@ -455,124 +449,36 @@ globalThis.WaffleSchPatch = (() => {
       const refJ=justCode(refPaint),refO=textOrient(refPaint,q*90);
       pushRec([
         ["RECORD",34],["OwnerIndex",ownerIdx],["IndexInSheet",-1],["OwnerPartId",-1],
-        ...at("Location",refPos),["Color",hexToBgr(refPaint?.ink,8388608)],["FontID",fontIdFor(refPaint)],
+        ...at("Location",refPos),["Color",R.colorRef(refPaint?.ink,8388608)],["FontID",fontIdFor(refPaint)],
         ...(refJ?[["Justification",refJ]]:[]),...(refO?[["Orientation",refO]]:[]),
         ["Text",item.ref||""],["Name","Designator"],["ReadOnlyState",1],
         ...(item.showRef===false?[["IsHidden","T"]]:[]),
         ["UniqueID",uniqueID(item.id+"/desig")]
       ]);
-      const valPos=item.valueAt?world(item.valueAt):[item.x,item.y+5];
-      const valPaint=item.schPaint?.value;
-      const valJ=justCode(valPaint),valO=textOrient(valPaint,q*90);
-      pushRec([
-        ["RECORD",41],["OwnerIndex",ownerIdx],["IndexInSheet",-1],["OwnerPartId",-1],
-        ...at("Location",valPos),["Color",hexToBgr(valPaint?.ink,8388608)],["FontID",fontIdFor(valPaint)],
-        ...(valJ?[["Justification",valJ]]:[]),...(valO?[["Orientation",valO]]:[]),
-        ["Text",item.value||""],["Name","Comment"],
-        ...(item.showValue===false?[["IsHidden","T"]]:[]),
-        ["UniqueID",uniqueID(item.id+"/comment")]
-      ]);
-      const params={...(def.parameters||{}),...(item.parameters||{})};
+      // RECORD=41: the field that shows the value (at valueAt), then the other parameters.
       let paramSeq=0;
-      for(const [k,v] of Object.entries(params)){
-        if(/^(comment|value|designator)$/i.test(k)||v==null||v==="")continue;
-        const pPaint=item.schPaint?.parameters?.[k];
-        const pAt=pPaint?.at?world(pPaint.at):[item.x,item.y];
-        const pJ=justCode(pPaint),pO=textOrient(pPaint,q*90);
+      for(const f of R.componentParameters(def,item,item.value??"")){
+        const pPaint=f.shown?item.schPaint?.value:item.schPaint?.parameters?.[f.name];
+        const pAt=f.shown?(item.valueAt?world(item.valueAt):[item.x,item.y+5]):pPaint?.at?world(pPaint.at):[item.x,item.y];
+        const pJ=justCode(pPaint),pO=textOrient(pPaint,q*90),hidden=f.shown?item.showValue===false:!item.paramShow?.[f.name];
         pushRec([
           ["RECORD",41],["OwnerIndex",ownerIdx],["IndexInSheet",-1],["OwnerPartId",-1],
-          ...at("Location",pAt),["Color",hexToBgr(pPaint?.ink,8388608)],["FontID",fontIdFor(pPaint)],
+          ...at("Location",pAt),["Color",R.colorRef(pPaint?.ink,8388608)],["FontID",fontIdFor(pPaint)],
           ...(pJ?[["Justification",pJ]]:[]),...(pO?[["Orientation",pO]]:[]),
-          ["IsHidden",item.paramShow?.[k]?"F":"T"],...(pPaint?.caption?[["ShowName","T"]]:[]),
-          ["Text",String(v)],["Name",linkName(k)],["UniqueID",uniqueID(item.id+"/param/"+(paramSeq++))]
+          ...(hidden?[["IsHidden","T"]]:[]),...(!f.shown&&pPaint?.caption?[["ShowName","T"]]:[]),
+          ["Text",f.text],["Name",linkName(f.name)],["UniqueID",uniqueID(item.id+(f.shown?"/comment":"/param/"+(paramSeq++)))]
         ]);
       }
 
-      // Emit RECORD=44/45/46/47/48 implementation (footprint / models)
+      // The implementation list: the placed footprint first, then the definition's other models.
       const wantFp=String(item.footprintName||"").trim();
       const resolvedFp=Waffle.resolveFootprint?Waffle.resolveFootprint(def,item):def.footprint;
       const matchedFp=wantFp&&resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===wantFp.toLowerCase()?resolvedFp:null;
       const activeFpName=wantFp?(matchedFp?.name?.trim()||wantFp):String(def.footprintName||resolvedFp?.name||"").trim();
-      const fpEntries=[],fpSeen=new Set();
-      const addFp=(n,pinMap=null,desc=null)=>{
-        const s=String(n||"").trim();
-        if(!s||fpSeen.has(s.toLowerCase()))return;
-        fpSeen.add(s.toLowerCase());
-        fpEntries.push({name:s,pinMap,description:desc});
-      };
-      if(activeFpName){
-        const activeModel=(def.footprintModels||[]).find(fm=>String(fm?.name||"").trim().toLowerCase()===activeFpName.toLowerCase());
-        const activePinMap=(matchedFp?.pinMap)||(resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===activeFpName.toLowerCase()?resolvedFp.pinMap:null)||activeModel?.pinMap||def.pinMap||null;
-        addFp(activeFpName,activePinMap,activeModel?.description||null);
-      }
-      if(def.footprint?.name)addFp(def.footprint.name,def.footprint.pinMap||def.pinMap||null);
-      if(def.footprintName)addFp(def.footprintName,def.pinMap||null);
-      for(const alt of def.footprints||[])if(alt?.name)addFp(alt.name,alt.pinMap||null);
-      for(const fm of def.footprintModels||[])if(fm?.name)addFp(fm.name,fm.pinMap||null,fm.description||null);
-      const extraModels=Array.isArray(def.models)?def.models.filter(m=>m&&typeof m==="object"):[];
-      const hasSim=extraModels.length>0||!!(def.spiceModel||def.ibisModel);
-      if(fpEntries.length||hasSim){
-        const listIdx=pushRec([["RECORD",44],["OwnerIndex",ownerIdx],["OwnerPartId",-1]]);
-        const writePinMaps=(implIdx,mapObj)=>{
-          const entries=mapObj&&typeof mapObj==="object"?Object.entries(mapObj).filter(([k,v])=>k&&Array.isArray(v)&&v.length):[];
-          if(!entries.length)return;
-          const mapListIdx=pushRec([["RECORD",46],["OwnerIndex",implIdx],["OwnerPartId",-1]]);
-          for(const [schPin,pads] of entries){
-            pushRec([["RECORD",47],["OwnerIndex",mapListIdx],["OwnerPartId",-1],["DESINTF",schPin],["DESIMPCOUNT",pads.length],...pads.map((pd,pi)=>["DESIMP"+pi,pd])]);
-          }
-        };
-        const writeModelParams=(implIdx,paramObj)=>{
-          const mParams=paramObj&&typeof paramObj==="object"?Object.entries(paramObj).filter(([k,v])=>k&&v!=null&&v!==""):[];
-          if(!mParams.length)return;
-          const plIdx=pushRec([["RECORD",48],["OwnerIndex",implIdx],["OwnerPartId",-1]]);
-          for(const [pk,pv] of mParams){
-            const encoded=R.encodeParamText?R.encodeParamText(pv):String(pv);
-            pushRec([["RECORD",41],["OwnerIndex",plIdx],["OwnerPartId",-1],["Name",pk],["Text",String(encoded)]]);
-          }
-        };
-        fpEntries.forEach((fpEntry,fi)=>{
-          const implIdx=pushRec([
-            ["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],
-            ["Description",fpEntry.description||fpEntry.name],["ModelName",fpEntry.name],["ModelType","PCBLIB"],
-            ["DataFileCount",1],["ModelDataFileEntity0",fpEntry.name],["ModelDataFileKind0","PCBLib"],
-            ...(fi===0?[["IsCurrent","T"]]:[])
-          ]);
-          const pm=fpEntry.pinMap||(fi===0?def.pinMap:null);
-          if(pm)writePinMaps(implIdx,pm);
-        });
-        for(const m of extraModels){
-          const dfs=Array.isArray(m.dataFiles)?m.dataFiles:[];
-          const implIdx=pushRec([
-            ["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],
-            ...(m.description?[["Description",m.description]]:[]),
-            ["ModelName",m.name||""],["ModelType",String(m.type||"SIM").toUpperCase()],
-            ...(dfs.length?[["DataFileCount",dfs.length],...dfs.flatMap((df,di)=>[["ModelDataFileEntity"+di,df.entity||""],["ModelDataFileKind"+di,df.kind||""]])]:[]),
-            ...(m.current?[["IsCurrent","T"]]:[])
-          ]);
-          writePinMaps(implIdx,m.pinMap);
-          writeModelParams(implIdx,m.parameters);
-        }
-        if(!extraModels.some(m=>/^sim$/i.test(m.type||""))&&def.spiceModel){
-          const spObj=typeof def.spiceModel==="object"?def.spiceModel:{name:String(def.spiceModel)};
-          const sp=spObj.name||spObj.subckt||"SPICE";
-          const spFiles=spObj.file?[["DataFileCount",1],["ModelDataFileEntity0",spObj.file],["ModelDataFileKind0",spObj.kind==="subckt"?"CKT":"MDL"]]:[];
-          const implIdx=pushRec([["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],["ModelName",sp],["ModelType","SIM"],...spFiles,["IsCurrent","T"]]);
-          if(spObj.pinMap&&typeof spObj.pinMap==="object")writePinMaps(implIdx,Object.fromEntries(Object.entries(spObj.pinMap).map(([k,v])=>[k,Array.isArray(v)?v:[String(v)]])));
-          const spParams={};
-          for(const k of ["kind","subckt","file","modelText"])if(spObj[k])spParams[k]=spObj[k];
-          writeModelParams(implIdx,spParams);
-        }
-        if(!extraModels.some(m=>/^si$/i.test(m.type||""))&&def.ibisModel){
-          const ibObj=typeof def.ibisModel==="object"?def.ibisModel:{file:String(def.ibisModel)};
-          const ib=ibObj.model||ibObj.component||ibObj.file||"IBIS";
-          const ibFiles=ibObj.file?[["DataFileCount",1],["ModelDataFileEntity0",ibObj.file],["ModelDataFileKind0","IBIS"]]:[];
-          const implIdx=pushRec([["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],["ModelName",ib],["ModelType","SI"],...ibFiles,["IsCurrent","T"]]);
-          if(ibObj.pinMap&&typeof ibObj.pinMap==="object")writePinMaps(implIdx,Object.fromEntries(Object.entries(ibObj.pinMap).map(([k,v])=>[k,Array.isArray(v)?v:[String(v)]])));
-          const ibParams={};
-          for(const k of ["file","component","model","text"])if(ibObj[k])ibParams[k]=ibObj[k];
-          writeModelParams(implIdx,ibParams);
-        }
-      }
+      const activeModel=(def.footprintModels||[]).find(fm=>String(fm?.name||"").trim().toLowerCase()===activeFpName.toLowerCase());
+      const activePinMap=(matchedFp?.pinMap)||(resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===activeFpName.toLowerCase()?resolvedFp.pinMap:null)||activeModel?.pinMap||def.pinMap||null;
+      R.modelRecords((owner,fields)=>pushRec([fields[0],["OWNERINDEX",owner],["OWNERPARTID",-1],...fields.slice(1)]),ownerIdx,def,[{name:activeFpName,pinMap:activePinMap},
+        {name:def.footprint?.name,pinMap:def.footprint?.pinMap||def.pinMap},{name:def.footprintName,pinMap:def.pinMap},...(def.footprints||[]),...(def.footprintModels||[])]);
 
       if(appended.has(item.id))throw Error("Two new schematic objects share an identity.");
       appended.set(item.id,{record:ownerIdx,role:"part"});
