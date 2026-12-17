@@ -98,8 +98,8 @@
 .dv-row.is-linked{box-shadow:inset -3px 0 0 var(--accent)}
 .dv-sentence{overflow-wrap:anywhere}
 .dv-row[aria-selected="true"] small{opacity:.85}
-.dv-row-tools{display:flex;gap:var(--s-2);visibility:hidden}
-.dv-row:hover .dv-row-tools,.dv-row[aria-selected="true"] .dv-row-tools{visibility:visible}
+.dv-row-tools{display:flex;gap:var(--s-2)}
+:where(:root:not([data-pointer=touch])) .dv-row:not(:hover,[aria-selected="true"]) .dv-row-tools{visibility:hidden}
 .dv-tool{width:var(--ctl-h-sm);padding:0;display:grid;place-items:center;color:inherit;--ui-button-hover:var(--button)}
 .dv-tool .icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .dv-row[aria-selected="true"] > .dv-glyph{color:inherit}

@@ -1,33 +1,13 @@
 "use strict";
 
 // Build and focus a tool group only after its first explicit opening gesture (active-bar.js).
-// A group comes from GROUPS, from a drawing (WaffleDrawing.toolGroups) or from WaffleBars (bars.js):
+// A group comes from GROUPS (active-bar.js), from a drawing (WaffleDrawing.toolGroups) or from WaffleBars (bars.js):
 // a user's own group, the "⋯" overflow, or a provided group such as the notebook's Widgets.
 // Choosing an item runs it and makes it the button's face (sticky flyouts, bars.js).
 globalThis.WaffleActiveBarMenu = (() => {
-  // Rows in each tool group: [action, label, scope?]
-  const GROUPS = {
-    select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move Object"], ["select-all", "Select All"], ["deselect", "Deselect All"]],
-    library:[["library", "Component"], ["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / Logo from Image…", "pcb"],
-      ["via-fence", "Via Fencing…", "pcb"], ["junction", "Junction", "schematic"], ["label", "Net Label", "schematic"],
-      ["sch-power", "Power Port", "schematic"], ["sch-port", "Port", "schematic"], ["sch-text", "Text String…", "schematic"]],
-    via:[["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["via-fence", "Via Fencing…", "pcb"]],
-    polygon:[["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["pcb-region", "Solid Region", "pcb"], ["pcb-fill", "Fill", "pcb"],
-      ["pcb-keepout-region", "Keepout Region", "pcb"], ["pcb-keepout-track", "Keepout Track", "pcb"],
-      ["board-cutout-poly", "Board Cutout (Polygon)", "pcb"], ["board-cutout-rect", "Board Cutout (Rectangle)", "pcb"]],
-    route:[["route", "Interactive Routing", "pcb"], ["route-diffpair", "Interactive Differential Pair Routing", "pcb"], ["length-tune", "Interactive Length Tuning", "pcb"],
-      ["length-tune-pair", "Interactive Diff Pair Length Tuning", "pcb"], ["length-tune-skew", "Diff Pair Skew Tuning", "pcb"], ["autoroute-net", "Auto Route » Net…", "pcb"],
-      ["fanout", "Auto Route » Fanout…", "pcb"], ["route", "Wire", "schematic"], ["split-wire", "Split Wire", "schematic"]],
-    measure:[["measure", "Measure Distance"], ["goto-location", "Jump to Location…"], ["goto-object", "Jump to Object…"]]
-  };
   const G = globalThis, D = G.document;
   let fly = null, owner = null;
   const kind = () => D.body.dataset.kind || "schematic";
-  // The rows of a built-in group for a document kind: [{id, label}].
-  function rows(key, k) {
-    const group = GROUPS[key] || (k === "drawing" && G.WaffleDrawing?.toolGroups?.[key]);
-    return group ? group.filter(([, , scope]) => !scope || scope === k).map(([id, label]) => ({id, label})) : null;
-  }
   function close(refocus = true, instant = false) {
     if (!fly) return;
     const f = fly, surface = G.WaffleSurfaceMotion;
@@ -46,7 +26,7 @@ globalThis.WaffleActiveBarMenu = (() => {
     const menu = fly = D.createElement("div"), k = kind();
     menu.id = "active-bar-flyout";
     owner = button; button.setAttribute("aria-expanded", "true"); button.setAttribute("aria-controls", menu.id);
-    const list = G.WaffleBars?.flyout(button, k) ?? rows(button.dataset.toolGroup, k);
+    const list = G.WaffleBars?.flyout(button, k) ?? G.WaffleActiveBar.rows(button.dataset.toolGroup, k);
     Promise.resolve(list).then(items => {
       if (fly !== menu) return;
       if (!items?.length || !button.isConnected || !button.getClientRects().length || G.WafflePower?.visible?.() === false) {close(false); return;}
@@ -126,5 +106,5 @@ globalThis.WaffleActiveBarMenu = (() => {
   for (const t of ["pointerdown", "focusin"]) D.addEventListener(t, outside, true);
   const gone = () => {if (fly && (!owner?.isConnected || !owner.getClientRects().length)) close(false);};
   new MutationObserver(() => setTimeout(gone)).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
-  return {open, close, show, rows, GROUPS, isOpen: () => !!fly, owner: () => owner};
+  return {open, close, show, isOpen: () => !!fly, owner: () => owner};
 })();

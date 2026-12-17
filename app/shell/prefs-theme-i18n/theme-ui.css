@@ -48,8 +48,8 @@
 .thg-layers i {flex:1;border-radius:var(--r-sm)}
 .thg-name {font-size:var(--fs-12);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thg-card:has(input:checked) .thg-name {color:var(--ink)}
-.thg-remove {--ui-dismiss-size:12px;position:absolute;top:var(--s-8);right:var(--s-8);width:20px;height:20px;min-width:20px;min-height:20px;opacity:0}
-.thg-card:hover .thg-remove,.thg-remove:focus-visible {opacity:1}
+.thg-remove {--ui-dismiss-size:12px;position:absolute;top:var(--s-8);right:var(--s-8);width:20px;height:20px;min-width:20px;min-height:20px}
+:where(:root:not([data-pointer=touch])) .thg-card:not(:hover) .thg-remove:not(:focus-visible) {opacity:0;pointer-events:none}
 
 /* Theme editor. */
 .the-dialog {width:min(980px,calc(100vw - 32px));height:min(86vh,820px);padding:0;display:none;flex-direction:column;overflow:hidden}
