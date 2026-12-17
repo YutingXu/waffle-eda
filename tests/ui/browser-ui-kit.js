@@ -49,7 +49,8 @@ module.exports = async function uiKit(browser) {
       const field = dlg.getByRole("textbox", {name:"Project name"});
       const foot = dlg.locator(".ui-dialog-actions");
       assert.ok(await focused(field));
-      assert.deepEqual(await labels(foot), platform === "Win32" ? ["Save", "Delete", "Cancel"] : ["Delete", "Cancel", "Save"]);
+      // The primary action ends the row on every platform.
+      assert.deepEqual(await labels(foot), ["Delete", "Cancel", "Save"]);
       const presentation = await dlg.evaluate(root => {
         const reference = document.createElement("i");
         root.append(reference);
@@ -79,7 +80,7 @@ module.exports = async function uiKit(browser) {
         sizes:{Delete:touch ? 44 : 20, Cancel:touch ? 44 : 24, Save:touch ? 44 : 28}
       });
       await field.press("Shift+Tab");
-      assert.ok(await focused(dlg.getByRole("button", {name:platform === "Win32" ? "Cancel" : "Save"})));
+      assert.ok(await focused(dlg.getByRole("button", {name:"Save"})));
       await page.keyboard.press("Tab");
       assert.ok(await focused(field));
       await field.press("Enter");
@@ -258,7 +259,7 @@ module.exports = async function uiKit(browser) {
     assert.deepEqual(await page.evaluate(() => [window.kit.returnValue,window.formDisposed]), ["submitted",true]);
   } finally { await page.close(); }
   await ownerDialog(browser);
-  console.log("PASS shared UI kit in Chromium · button themes and sizes, platform order, safe defaults, forms, keyboard selection and nested modal focus");
+  console.log("PASS shared UI kit in Chromium · button themes and sizes, primary-last order, safe defaults, forms, keyboard selection and nested modal focus");
 };
 
 // WaffleShell.dialog's action row: status line, declared initial focus, disabled and busy actions, value results,
