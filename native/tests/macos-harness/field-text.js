@@ -192,7 +192,7 @@ globalThis.__uiProbes = (() => {
     } finally { WafflePrefs.close(); }
 
     host().act("find-replace");
-    const find = await live(".fr-dialog[open]");
+    const find = await live('[data-tool-surface="find-replace"]');
     try {
       await check(scene, "Find and Replace text field", async () => {
         const field = await live(".fr-find", find);
@@ -201,14 +201,10 @@ globalThis.__uiProbes = (() => {
         return compare(field, field.closest("label").querySelector("span"));
       });
       await check(scene, "Find and Replace Scope select", async () => {
-        const field = await live('select[aria-label="Scope"]', find);
+        const field = await live("select", find);
         return compare(field, field.closest("label").querySelector("span"));
       });
-    } finally {
-      const close = find.querySelector(".fr-close");
-      if (close && box(close).height > 0) await click(close);
-      else { find.close(); find.remove(); }
-    }
+    } finally { WaffleToolSurface.get("find-replace")?.close(); }
 
     host().act("footprint-wizard");
     const wizard = await live(".fw-dialog[open]");

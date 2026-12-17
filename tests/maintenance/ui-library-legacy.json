@@ -16,7 +16,6 @@
   "dialog | app/packages/drc/testpoint-manager.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/eco-netlist/eco.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/command-bar.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/editor-tools/find-replace.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/find-similar-dialog.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/logo-creator.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/paste-special.js |  | hand-built <dialog>": 1,
