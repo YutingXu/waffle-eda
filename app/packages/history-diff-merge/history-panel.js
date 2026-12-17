@@ -401,8 +401,10 @@ globalThis.WaffleHistoryPanel = (() => {
   }
   // A small modal confirmation (no hover pop-ups; Escape or Cancel keeps things as they are).
   function confirmDialog(title, text, action, run) {
-    return G.WaffleShell.dialog({title, label: title, body: [paragraph(text)],
+    const d = G.WaffleShell.dialog({title, label: title, body: [paragraph(text)],
       actions: [{label: "Cancel", focus: true}, {label: action, primary: true, default: false, run: d => { d.close(); run(); }}]});
+    d.dataset.noCutTooltip = "";
+    return d;
   }
   function paragraph(text) { const body = el("div"); body.append(el("p", null, text)); return body; }
   // An alternate branch is a private whole-project state: leave the live session first, after asking.

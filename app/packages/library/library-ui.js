@@ -88,6 +88,7 @@ globalThis.WaffleLibraryRows = (() => {
       role: o.role || "treeitem"
     });
     row.classList.add("lib-row");
+    row.dataset.cutTooltipHold = ""; // a hold shows a cut name and package (tooltip.js)
     row.dataset.lifecycle = life.state;
     if (row.getAttribute("role") === "treeitem") treeLevel(row, o.depth);
     if (o.extraClass) row.classList.add(o.extraClass);
@@ -97,7 +98,6 @@ globalThis.WaffleLibraryRows = (() => {
       row.dataset.packageChoice = "";
       row.querySelector(".ui-row-text")?.append(k.el("span", "visually-hidden", o.variant.context));
     }
-    row.title = o.variant ? [title, detail].filter(Boolean).join(" · ") : (def.name || "");
     if (o.onSelect) row.addEventListener("click", () => o.onSelect(def, row));
     if (o.onActivate) row.addEventListener("dblclick", () => o.onActivate(def, row));
     if (o.onPointerDown) row.addEventListener("pointerdown", e => o.onPointerDown(e, def, row));

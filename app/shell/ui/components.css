@@ -234,8 +234,8 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 }
 :is(.ui-prop-row) > :where(:first-child) {min-inline-size:0;overflow-wrap:anywhere;color:var(--muted);font-size:var(--fs-12)}
 /* One value column: every control and read-only value starts on it. Read-only text is inset to line up with
-   the text inside fields. It wraps; a row of short values sets data-clip to keep it on one line (the row
-   carries the full text as a tooltip). */
+   the text inside fields. It wraps; a row of short values sets data-clip to keep it on one line (cut short,
+   its full text is the tooltip, tooltip.js). */
 :is(.ui-prop-row) > :is(.ui-prop-value) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 :is(.ui-prop-row):not([data-stacked]) > :is(.ui-prop-value) {padding-inline-start:calc(var(--s-8) + 1px)}
 :is(.ui-prop-row)[data-clip] > :is(.ui-prop-value) {white-space:nowrap}

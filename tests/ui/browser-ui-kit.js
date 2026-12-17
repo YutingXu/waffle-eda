@@ -157,7 +157,7 @@ module.exports = async function uiKit(browser) {
     const status = form.locator(".ui-dialog-status"), tip = page.getByRole("tooltip");
     const longStatus = "Checking project files. ".repeat(25).trim();
     await status.hover();
-    assert.equal(await status.getAttribute("data-tooltip"), null, "short status needs no tooltip");
+    assert.equal(await status.evaluate(node => WaffleLazy.need("WaffleTooltip").then(owner => owner.text(node))), "", "short status needs no tooltip");
     await status.evaluate((node, text) => { node.textContent = text; }, longStatus);
     await field.hover();
     await status.hover();
@@ -397,7 +397,7 @@ async function ownerDialog(browser) {
         window.kit.style.inlineSize = "360px";
       }, kind);
       await page.hover("dialog[open] .ui-dialog-status");
-      assert.ok(await page.evaluate(() => !!window.kit.querySelector(".ui-dialog-status").dataset.tooltip), kind + " status line shows its full text");
+      await page.waitForFunction(() => { const tip = document.getElementById("waffle-tooltip"); return tip && !tip.hidden && tip.textContent === window.kit.querySelector(".ui-dialog-status").textContent; });
       await page.evaluate(() => window.kit.close());
     }
     // WaffleShell.confirm reports through the action values.

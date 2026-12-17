@@ -11,7 +11,7 @@
 //            connect style, fill mode (Solid, Hatched, None (Outlines Only)), Remove Dead Copper,
 //            Remove Islands Less Than (area), Remove Necks Less Than (width), arc approximation,
 //            minimum primitive length, Locked; Repour, Shelve / Restore, pour order up and down.
-// No hover pop-ups: every control says what it does in its label.
+// No hover pop-ups: every control says what it does in its label (the panel opts out of cut-text tooltips).
 //
 // DOM-free API (tests, MCP headless.js):
 //   WafflePourManager.rows(doc, defs)               -> [{id, name, net, layer, priority, ..., area, islands, dead, state, reason, refill}]
@@ -260,7 +260,7 @@ globalThis.WafflePourManager = (() => {
   function build() {
     const dock = document.getElementById("properties");
     if (!dock) return false;
-    panel = el("section", null, "panel panel-pours", {"aria-label": t("pours.title")}); panel.hidden = true;
+    panel = el("section", null, "panel panel-pours", {"aria-label": t("pours.title"), "data-no-cut-tooltip": ""}); panel.hidden = true;
     const count = el("p", "", "pm-count");
     const bulk = el("div", null, "pm-bulk", {role: "toolbar", "aria-label": t("pours.list")});
     const all = btn(t("pours.repour_all"), () => doRepour(null)), stale = btn(t("pours.repour_stale"), () => doRepour(rowsNow.filter(r => r.state === "stale" || r.state === "unpoured" || r.state === "failed").map(r => r.id)));

@@ -635,7 +635,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 }
 /* An action row never shrinks in a column dialog: the body scrolls instead. */
 :where(.ui-dialog) > :where(.ui-dialog-actions,.work-actions) {flex:none}
-/* A status line leading the action row: one line, cut with an ellipsis, full text on hover. */
+/* A status line leading the action row: one line, cut with an ellipsis, full text as the tooltip (tooltip.js). */
 :where(.ui-dialog-status) {
   flex:1 1 0;
   min-inline-size:min(12em,100%);

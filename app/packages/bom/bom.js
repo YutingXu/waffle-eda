@@ -1657,6 +1657,7 @@ globalThis.WaffleBOM = (() => {
     }
     function hintStrip(row, span) {
       const tr = el("tr", null, "bom-hint-strip"), td = el("td");
+      tr.dataset.noCutTooltip = ""; // click and keyboard only, no hover pop-ups (bom.css)
       td.colSpan = span;
       // Animates once when it opens, not on the repaints that scrolling makes.
       const box = el("div", null, "bom-hint-box" + (stripFresh ? " entering" : ""));
@@ -1914,7 +1915,7 @@ globalThis.WaffleBOM = (() => {
           b.disabled = delta < 0 ? i === 0 : i === state.order.length - 1;
           return b;
         };
-        const name = el("span", c.label, "bom-column-name"); name.title = (c.param ? "Parameter " + c.param + " · " : "") + "Drag to reorder";
+        const name = el("span", c.label, "bom-column-name"); name.title = [c.label, c.param && "Parameter " + c.param, "Drag to reorder"].filter(Boolean).join(" · ");
         row.append(name, show, group, move(-1, "Move " + c.label + " up"), move(1, "Move " + c.label + " down"));
         list.append(row);
       });

@@ -2656,7 +2656,7 @@ globalThis.WaffleSchChannels = (() => {
             }, null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push})
           ]
         });
-        row.title = title + ": " + detail;
+        row.dataset.cutTooltipHold = ""; // a hold shows a cut override (tooltip.js)
         return row;
       });
       sections.push(K.section("Overrides", {}, K.list(rows, {label: "Channel overrides"})));
@@ -2893,12 +2893,8 @@ globalThis.WaffleSchChannels = (() => {
   }
   const nameList = names => names.length <= 3 ? names.join(", ") : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " more";
   const sentences = text => String(text || "").replace(/\.\s+/g, ".\n").split("\n").filter(Boolean);
-  // A card's warning: one note to a line, its full text in the tooltip when the card is too narrow for it.
-  function warningLine(K, text) {
-    const line = K.statusLine(text, {tone: "warning"});
-    line.title = text;
-    return line;
-  }
+  // A card's warning: one note to a line, its full text in the tooltip when the card is too narrow for it (tooltip.js).
+  function warningLine(K, text) { return K.statusLine(text, {tone: "warning"}); }
 
   // The free part of the canvas beside the repeater card, in canvas pixels.
   function freeArea() {
@@ -3108,7 +3104,6 @@ globalThis.WaffleSchChannels = (() => {
 
     function showSummary(text, tone) {
       summary.querySelector(".ui-status-text").textContent = text;
-      summary.title = text;
       if (tone) summary.dataset.tone = tone;
       else delete summary.dataset.tone;
     }

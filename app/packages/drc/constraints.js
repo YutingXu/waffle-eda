@@ -1121,7 +1121,8 @@ globalThis.WaffleConstraints = (() => {
         if (c.edit) th.classList.add("editable"); if (c.actual) th.classList.add("actual");
         th.setAttribute("aria-sort", p.sort.key === c.key ? (p.sort.dir < 0 ? "descending" : "ascending") : "none");
         const b = el("button", c.label + unitLabel(c), "ui-sheet-sort"); b.type = "button"; b.dataset.key = c.key; b.tabIndex = -1;
-        b.title = (c.edit ? "Constraint (" + R().types[c.edit[0]].title + "). Double-click a cell to edit. " : c.actual ? "Actual value from the board. " : "") + "Click to sort · drag to move";
+        // The tooltip shows while the name is cut short: the name first, then what the column holds.
+        b.title = c.label + unitLabel(c) + ". " + (c.edit ? "Constraint (" + R().types[c.edit[0]].title + "). Double-click a cell to edit. " : c.actual ? "Actual value from the board. " : "") + "Click to sort · drag to move";
         if (p.sort.key === c.key) b.dataset.dir = p.sort.dir < 0 ? "▼" : "▲";
         const rs = el("span", null, "ui-sheet-resize"); rs.dataset.key = c.key;
         th.append(b, rs); tr.append(th);
@@ -1216,7 +1217,7 @@ globalThis.WaffleConstraints = (() => {
       tr.dataset.key = row.key; tr.className = (i % 2 ? "odd" : "") + (state.sel.has(row.key) ? " sel" : "");
       cols.forEach((c, cIdx) => {
         const v = value(row, m, c), td = el("td");
-        td.dataset.c = c.key;
+        td.dataset.c = c.key; td.dataset.cutTooltipHold = ""; // a hold shows a cut value (tooltip.js)
         if (c.key === "status") { const s = el("span", m.status === "fail" ? "Fail" : m.status === "pass" ? "Pass" : "—", "ui-badge cm-badge"); if (m.status === "fail" || m.status === "pass") s.dataset.tone = m.status === "fail" ? "danger" : "success"; td.append(s); }
         else td.textContent = fmt(c, v);
         if (isNumCol(c)) td.classList.add("num");
@@ -1225,7 +1226,6 @@ globalThis.WaffleConstraints = (() => {
         if (c.actual && m.status === "pass" && !m.fails.has(c.key) && v != null && v !== "") td.classList.add("ok");
         if (inCellRange(i, cIdx)) td.classList.add("cell-sel");
         if (state.cell && state.cell.r === i && state.cell.c === cIdx) td.classList.add("cell-active");
-        if (td.textContent.length > 14) td.title = td.textContent;
         tr.append(td);
       });
     }

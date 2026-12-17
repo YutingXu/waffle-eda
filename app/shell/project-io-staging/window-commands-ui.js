@@ -231,7 +231,6 @@ globalThis.WaffleWindowsUI = (() => {
       status.replaceChildren();
       if (busy) status.append(K.spinner({size:"sm", label:text}), " ");
       status.append(text);
-      status.title = text;
       if (tone) status.dataset.tone = tone; else delete status.dataset.tone;
     };
     const state = open = {K, source, body, dialog, say, busy:false, expanded:new Set(), all:new Set(), draft:null, data:null};
