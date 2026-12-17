@@ -167,6 +167,11 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   assert.deepEqual(findings(six([...planes, poly("i3", "VCC", "Inner 3", 10, 0, 16, 10), sig]).n), [], "an island under a fifth of the track");
   const under = six([...planes, poly("i3", "VCC", "Inner 3", 0, 0, 25, 10), sig]).n;
   assert.deepEqual([findings(under), [...under.results.values()].flat()[0].refs], [[["void", "Inner 3", 10]], ["Inner 1", "Inner 3"]], "an island under two thirds of it");
+  // The share is the net's whole run on the layer: however the track is cut into segments or tracks.
+  const two = onStack(S.build(["Signal", "Signal"]).layers), pour = poly("a", "GND", "Bottom", 0, 0, 14, 20);
+  for (const run of [[track("t", "SIG", "Top", .3, [[2, 5], [22, 5]])], [track("t", "SIG", "Top", .3, [[2, 5], [12, 5], [22, 5]])],
+    [track("t", "SIG", "Top", .3, [[2, 5], [12, 5]]), track("u", "SIG", "Top", .3, [[12, 5], [22, 5]])]])
+    assert.deepEqual(findings(two([pour, ...run]).n), [["void", "Bottom", 8]], run.length + " tracks, " + run[0].points.length + " points");
 }
 
 // ---- 3. return-path vias ------------------------------------------------------------------

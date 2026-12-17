@@ -36,18 +36,18 @@ globalThis.WaffleCommandsHeadless = (() => {
   function layersOf(doc, defs) {
     const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), copper = need("WaffleStackup", "packages/pcb-stackup/stackup.js").copperLayers(doc, defs);
     let carried = null;
-    return {key: name => (carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : PA.canonicalLayer(name, copper), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
+    return {key: name => PA.canonicalLayer(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
   }
   // A part's designator where the board draws it now, in the frame part.designator keeps (designator-place.js): the reference
   // WafflePCBAppearance.partText draws while it shows (an imported label, refAt or the default anchor), centred on the ink
-  // WafflePCBText measures. -> {x, y, angle} or null when the part draws none.
+  // WafflePCBText measures. A reference the board hides (an imported hidden label) is found too and comes back
+  // hidden, so resizing it does not show it. -> {x, y, angle, hidden?} or null when the part has none.
   function drawnDesignator(doc, part, def) {
     const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), T = need("WafflePCBText", "packages/pcb-editing/pcb-text.js");
-    const shown = {...part, showRef: true, designator: undefined};
-    for (const t of PA.partText(doc, shown, def)) {
+    for (const hidden of [false, true]) for (const t of PA.partText(doc, {...part, designator: undefined, ...(hidden ? {showRef: true} : {})}, def)) {
       if (t.field !== "ref") continue;
       const b = T.hitBox(t.text, {layer: t.text.layer}), q = A().rotate([(b[0] + b[2]) / 2 - part.x, (b[1] + b[3]) / 2 - part.y], -(part.angle || 0));
-      return {x: round(part.mirror ? -q[0] : q[0]), y: round(q[1]), angle: (((t.text.angle || 0) - (part.angle || 0)) % 360 + 360) % 360};
+      return {x: round(part.mirror ? -q[0] : q[0]), y: round(q[1]), angle: (((t.text.angle || 0) - (part.angle || 0)) % 360 + 360) % 360, ...(hidden ? {hidden} : {})};
     }
     return null;
   }
@@ -546,9 +546,10 @@ globalThis.WaffleCommandsHeadless = (() => {
           // A part with no placed designator gets one where the board draws its reference now, so it stays drawn at the new height.
           if (c.designator_height != null) {
             if (targetDoc.kind !== "pcb") fail("changes[" + idx + "].designator_height sets a PCB designator's text height; " + (item.ref || item.id) + " is on schematic sheet " + targetDoc.name + ". Pass a PCB layout's document_id.");
-            const placed = Number.isFinite(item.designator?.x) && Number.isFinite(item.designator?.y) ? item.designator :
+            const {hidden, ...placed} = Number.isFinite(item.designator?.x) && Number.isFinite(item.designator?.y) ? item.designator :
               drawnDesignator(targetDoc, item, defs.get(item.def)) || fail("changes[" + idx + "].designator_height: the board draws no designator for " + (item.ref || item.id) + " to resize. Run place_designators first.");
             item.designator = {...placed, height: c.designator_height};
+            if (hidden) item.showRef = false;
           }
           if (c.show_ref != null) { if (c.show_ref) delete item.showRef; else item.showRef = false; }
           if (Object.hasOwn(c, "parameters")) {

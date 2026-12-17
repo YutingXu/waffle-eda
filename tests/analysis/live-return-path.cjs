@@ -404,6 +404,10 @@ function make4LayerBoard(items = []) {
     items: [poly("la", "Bottom", "GND", 0, 0, 15, 20), poly("lb", "Bottom", "GND", 15.5, 0, 30, 20)]};
   const localRep = RP.evaluateLive(localDoc, defs, liveSeg("CLK", [[2, 5], [28, 5]]), {revision: 1});
   assert.deepStrictEqual(localRep.issues.map(i => [i.kind, i.ref]), [["void", "Bottom"]]);
+  // ... over the net's whole run on the layer, however it is cut into segments: a last segment mostly past the
+  // pour is over a void of it, not without a reference.
+  const splitRep = RP.evaluateLive(localDoc, defs, liveSeg("CLK", [[2, 5], [28, 5], [40, 5]]), {revision: 1});
+  assert.deepStrictEqual(splitRep.issues.map(i => [i.kind, i.ref, i.len]), [["void", "Bottom", .5], ["void", "Bottom", 10]]);
 
   // 9d. Unassigned-plane warning & "(plane)" never leaked into missing-via detail when alongside a blocked shared net.
   const unassDoc = {
@@ -904,9 +908,8 @@ require("../support/async-suite.cjs")(async () => {
       stackup: St.build(["Signal", "Plane", "Signal", "Plane", "Signal"]),
       items: [poly("p1", "Inner 1", "GND", 0, 0, 60, 40), poly("p3", "Inner 3", "GND", 0, 0, 60, 40), {id: "gv", kind: "via", net: "GND", x: 25.4, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"}]
     };
-    // (Inner 2 near Inner 1 and far from Inner 3, so it returns in Inner 1 alone, as Top does: SI.nominalRefs)
+    // (Inner 2 midway between the planes, so both carry its return: SI.nominalRefs)
     sharedDoc.stackup.layers.find(l => l.name === "Dielectric 2").thickness = .12;
-    sharedDoc.stackup.layers.find(l => l.name === "Dielectric 3").thickness = .59;
     const sharedCtx = RP.liveContext(sharedDoc, defs, {revision: 1});
     assert.strictEqual("holesByNet" in sharedCtx, false, "liveContext must not expose dead holesByNet");
     assert.strictEqual("layerIdx" in sharedCtx, false, "liveContext must not expose dead layerIdx");
@@ -916,16 +919,12 @@ require("../support/async-suite.cjs")(async () => {
     try {
       const cls = SI.classifyReturn(sharedCtx, [25, 20],
         [{layer: "Inner 1", net: "GND"}],
-        [{layer: "Inner 1", net: "GND"}],
+        [{layer: "Inner 1", net: "GND"}, {layer: "Inner 2", net: "GND"}],
         {returnRadius: 1, capRadius: 5});
       assert.strictEqual(cls.status, "ok");
       assert.strictEqual(cls.kind, "shared");
       assert.strictEqual(cls.shared.layer, "Inner 1");
       assert.strictEqual(holesNearCalls, 0, "classifyReturn must short-circuit shared planes before holesNear");
-      // A side that also returns in a plane the other side does not read needs a via for that share.
-      assert.strictEqual(SI.classifyReturn(sharedCtx, [25, 20], [{layer: "Inner 1", net: "GND"}], [{layer: "Inner 1", net: "GND"}, {layer: "Inner 3", net: "GND"}],
-        {returnRadius: 1, capRadius: 5}).kind, "via");
-      holesNearCalls = 0;
 
       const sharedRep = RP.evaluateLive(sharedDoc, defs, liveHop("CLK", 10, 25, 35, {to: "Inner 2", viaExtra: {fromLayer: "Top", toLayer: "Inner 2"}}), {revision: 1});
       assert.strictEqual(sharedRep.status, "ok");

@@ -576,6 +576,13 @@ close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0
     assert.deepEqual(run([own],base,{types,defs:lib}).notes.filter(n=>/without a net/.test(n)),[NETLESS(1)]);
     const [near,nearLib]=part({kind:"track",layer:"Top",width:.2,points:[[0,0],[0,-1.25],[6,-1.25]]});
     assert.deepEqual(gaps([near],base,nearLib),[["u","u",.15]],"a feed passing the part's GND pad");
+    // Copper drawn as separate segments takes the net from segment to segment.
+    const seg=(a,b)=>({kind:"track",layer:"Top",width:.5,points:[a,b]}),thin=(a,b)=>({...seg(a,b),width:.2});
+    const [chained,chainLib]=part(seg([0,0],[0,4]),seg([0,4],[3,4]),seg([3,4],[3,8]));
+    assert.deepEqual(gaps([chained],base,chainLib),[],"an antenna of three segments");
+    assert.deepEqual(R.kit.extract(board([chained]),chainLib).copper.filter(f=>f.kind==="track").map(f=>f.net),["ANT","ANT","ANT"]);
+    const [ending,endLib]=part(thin([0,0],[0,-2]),thin([0,-2],[3.75,-2]),thin([3.75,-2],[3.75,-.5]));
+    assert.deepEqual(gaps([ending],base,endLib),[["u","u",.15]],"a chain ending beside the GND pad");
   }
   // A drill keeps the hole cell from copper of no net: a via's drill beside an unassigned ball.
   const drilled=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"smd-hole":.4};});

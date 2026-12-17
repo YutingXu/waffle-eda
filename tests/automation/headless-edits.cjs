@@ -314,6 +314,9 @@ async function sheetSyncRegression() {
   for (const [given, layer] of [["MECHANICAL26", "MECHANICAL26"], ["Top Overlay", "Silk"], ["Mechanical 17", "Mechanical 17"], ["mechanical17", "Mechanical 17"]])
     assert.equal(stored(add(given)), layer, given);
   assert.throws(() => add("MECHANICAL33"), /items\[0\]\.layer "MECHANICAL33" is no layer of /);
+  // A display name already stored on the board by an older build still maps to its key for a new item.
+  board().items.push({id: "old-paste", kind: "graphic", layer: "Top Paste", points: [[0, 0], [5, 0]], width: .2});
+  assert.equal(stored(add("Top Paste")), "Top paste", "a carried display name maps to its key");
 }
 
 // designator_height on a part with no placed designator places one where the board draws its reference now (the default
@@ -343,6 +346,12 @@ async function sheetSyncRegression() {
   const untouched = JSON.stringify(project);
   assert.throws(() => height("J1"), {message: "changes[0].designator_height: the board draws no designator for J1 to resize. Run place_designators first."});
   assert.equal(JSON.stringify(project), untouched);
+  // A reference the import keeps hidden is resized where it sits and stays hidden.
+  part("J1").hiddenBoardLabels = [{field: "ref", at: [-2, -3], angle: 0, size: 1, layer: "Silk", mirrored: false}];
+  const drawn = () => [...WafflePCBAppearance.partText(pcb, part("J1"), defs.get(part("J1").def))].filter(t => t.field === "ref").length;
+  assert.equal(drawn(), 0);
+  height("J1");
+  assert.deepEqual([part("J1").designator.height, part("J1").showRef, drawn()], [1.2, false, 0], "a hidden designator stays hidden at its new height");
 }
 
 require("../support/async-suite.cjs")(async () => {

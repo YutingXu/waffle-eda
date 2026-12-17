@@ -357,10 +357,10 @@ globalThis.WaffleReturnPath = (() => {
       return c;
     }
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, cache,
-      vias, holes, caps, tracksByNet, near, holesNear, obstaclesNear, layer, segCache,
+      vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
-    // The references of a net on a layer (SI.nominalRefs), for a piece of track a→b when given.
-    function nominalFor(net, key, stackId = null, a = null, b = null) {
+    // The references of a net on a layer (SI.nominalRefs), for a run of its track when given (SI.run).
+    function nominalFor(net, key, stackId = null, along = null) {
       const ck = net + "\u0001" + key + "\u0001" + (stackId || ""), pair = pairOf.get(net);
       let prof = profileOf.get(ck);
       if (prof === undefined) {
@@ -371,7 +371,7 @@ globalThis.WaffleReturnPath = (() => {
         } catch { /* fallback to stack geometry */ }
         profileOf.set(ck, prof);
       }
-      const nr = SI.nominalRefs(ctx, key, stackId, prof, a, b);
+      const nr = SI.nominalRefs(ctx, key, stackId, prof, along);
       return {refs: nr.refs, checks: nr.checks, geom: nr.geom, isDiff: !!pair};
     }
     const solveZ = (key, up, down, w, gap, nominal = null, stackId = null) =>
@@ -498,7 +498,9 @@ globalThis.WaffleReturnPath = (() => {
       if (!opts.includePower && isPower(s.net)) continue;
       const ro = ctx.ruleOptsFor(s.net);
       const isHeadTip = s.head && lastHeadByNet.get(s.net) === si;
-      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig].join("\u0001") : null;
+      // (its references read the net's run on the layer: the board's tracks and the preview's, SI.runOf)
+      const preview = pendingSegs.filter(p => p.net === s.net && p.layer === s.layer);
+      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig, preview.map(p => p.a + "," + p.b).join(";")].join("\u0001") : null;
       if (segKey && ctx.segCache.has(segKey)) {
         const cachedIssues = ctx.segCache.get(segKey);
         if (cachedIssues.length) issues.push(...cachedIssues);
@@ -506,10 +508,11 @@ globalThis.WaffleReturnPath = (() => {
       }
       const SI = globalThis.WaffleSI;
       const segIssues = [], regPieces = SI.regionPieces(ctx, s);
+      let along = null;
       for (let ri = 0; ri < regPieces.length; ri++) {
         const rp = regPieces[ri], rpLen = dist(rp.a, rp.b);
         if (rpLen <= EPS) continue;
-        const nom = ctx.nominalFor(s.net, s.layer, rp.stack, rp.a, rp.b), [up, down] = nom.refs;
+        const nom = ctx.nominalFor(s.net, s.layer, rp.stack, along ??= SI.run(ctx, preview, SI.runOf(ctx, s.net, s.layer))), [up, down] = nom.refs;
         if (!up && !down) {
           segIssues.push({kind: "no-reference", severity: "warn", net: s.net, layer: s.layer, a: rp.a, b: rp.b, at: lerp(rp.a, rp.b, .5), len: r3(rpLen), ref: null,
             detail: "No reference plane adjacent to " + s.layer});

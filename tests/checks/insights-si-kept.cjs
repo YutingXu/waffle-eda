@@ -301,6 +301,21 @@ test("a via's rows read again after the copper under its track changed read the 
   s.ed.edit(() => { g1.points = all; }, s.on([g1])); s.check("the plane put back");
   s.ed.edit(() => { s1.x = 20.2; }, s.on([s1])); s.check("the stitching via moved once more");
 });
+test("copper changed under one track of a net reads the net's other tracks on its layer again (a local pour is a reference by the whole run)", () => {
+  // Two CLK1 tracks on Top, 10 mm each, the first over a GND fill on Bottom: half the run, so the fill is the
+  // run's reference and the second track is over a void. The fill cut back leaves the run with no reference.
+  const s = session(() => {
+    const p = plainBoard([track("t1", "CLK1", "Top", [[2, 5], [12, 5]]), track("t2", "CLK1", "Top", [[16, 5], [26, 5]]),
+      {id: "f", kind: "graphic", fill: true, net: "GND", layer: "Bottom", points: rect(0, 0, 14, 10)}]), d = p.documents[0];
+    d.stackup = {version: 1, layers: S.build(["Signal", "Signal"]).layers};
+    d.items = d.items.filter(i => i.kind !== "polygon");
+    return p;
+  });
+  s.check("open");
+  const f = s.doc.items.find(i => i.id === "f");
+  s.ed.edit(() => { f.points = rect(0, 0, 7, 10); }, s.on([f])); s.check("the fill cut back under the first track");
+  s.ed.edit(() => { f.points = rect(0, 0, 14, 10); }, s.on([f])); s.check("the fill put back");
+});
 test("partial vias in a chain are read as one layer change, as the chain gains and loses a via", () => {
   // CLK2 goes Top → Inner 2 through a blind via and on to Bottom through a buried one 1 mm away,
   // joined on Inner 2: one layer change Top → Bottom, read at the chain's first via.
