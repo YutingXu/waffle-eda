@@ -166,9 +166,9 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/fab-outputs/release-odb.js | shell | 1 | ODB++ fidelity report (butter.odb) |
 | app/packages/spice/sim-menu.js | shell | 1 | Simulate |
 | app/shell/workbench/start-page.js | shell | 1 | Offline Getting started guide |
-| app/shell/workbench/update-check.js | shell | 1 | Check for Updates |
+| app/shell/workbench/update-check.js | shell | 1 | Check for updates |
 | app/packages/onboarding-compat/welcome.js | shell | 1 | Customise Waffle |
-| app/shell/workbench/whats-new.js | shell | 1 | What’s New |
+| app/shell/workbench/whats-new.js | shell | 1 | What’s new |
 | app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
 | app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
 | app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |

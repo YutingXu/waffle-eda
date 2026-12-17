@@ -306,13 +306,13 @@ function cases(page) {
       },
     },
     {
-      name:"What’s New with live keyboard hints",
+      name:"What’s new with live keyboard hints",
       async open() {
         await page.evaluate(async () => {
           await WaffleLazy.need("WaffleWhatsNew");
           WaffleNavHost.act("whats-new");
         });
-        await dialog("What’s New").getByRole("button", {name:"Close", exact:true}).waitFor();
+        await dialog("What’s new").getByRole("button", {name:"Close", exact:true}).waitFor();
       },
     },
     {
