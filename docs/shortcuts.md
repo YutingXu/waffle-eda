@@ -139,8 +139,8 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Deselect all | `X` `A` | Not on schematics or not placing, not dragging |
 | Delete selection | `Backspace` | Not placing, something selected |
 |  | `Delete` | Not placing, something selected |
-| Mirror horizontally (X) | `X` | On schematics, while placing or while dragging |
-| Mirror vertically (Y) | `Y` | On schematics, while placing or while dragging |
+| Mirror horizontally (X) | `X` | On schematics, either while placing or while dragging |
+| Mirror vertically (Y) | `Y` | On schematics, either while placing or while dragging |
 | Find in project… | `Mod+F` | Always |
 | Find and replace text… | `Ctrl+H` | On schematics |
 |  | `Mod+Shift+F` | Always |
@@ -177,8 +177,8 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `E` `G` `G` | Always |
 | Lasso select | `S` `L` | Not placing |
 |  | `E` `S` `L` | Not placing |
-| Flip component to other side | `L` | On boards, while moving or with the Place tool or while dragging or in 3D view and something selected |
-| Find similar objects… | `Shift+F` | On boards or on schematics, something selected, not placing |
+| Flip component to other side | `L` | On boards, either while moving or with the Place tool or while dragging or in 3D view and something selected |
+| Find similar objects… | `Shift+F` | Either on boards or on schematics, something selected, not placing |
 | Cancel / end current stage | `Escape` | Always |
 | Swap selected components | `T` `W` `S` | Always |
 |  | `Mod+Alt+S` | Always |
@@ -216,8 +216,8 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `E` `S` `P` | On boards, not placing |
 | Align objects… | `E` `G` `A` | Always |
 |  | `A` `A` | On schematics |
-| Corner mode while moving | `Shift+Space` | While dragging or while objects follow the pointer, not routing, nothing to rotate |
-| Properties of the moving object | `Tab` | Canvas focused, while dragging or while objects follow the pointer, tool has no properties, not tuning |
+| Corner mode while moving | `Shift+Space` | Either while dragging or while objects follow the pointer, not routing, nothing to rotate |
+| Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer, tool has no properties, not tuning |
 | Store selection in memory 1 | `Mod+1` | Always |
 | Add selection to memory 1 | `Mod+Shift+1` | Always |
 | Recall selection memory 1 (twice: fly to it) | `Alt+1` | Always |
@@ -369,14 +369,14 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | --- | --- | --- |
 | Place at cursor | `Enter` | Canvas focused, while placing |
 | Select at cursor | `Enter` | Canvas focused, not placing, keyboard cursor shown, with the Select tool |
-| Step cursor left | `Left` | Canvas focused, something selected or while placing |
-| Step cursor right | `Right` | Canvas focused, something selected or while placing |
-| Step cursor up | `Up` | Canvas focused, something selected or while placing |
-| Step cursor down | `Down` | Canvas focused, something selected or while placing |
-| Step cursor left ×10 | `Shift+Left` | Canvas focused, something selected or while placing |
-| Step cursor right ×10 | `Shift+Right` | Canvas focused, something selected or while placing |
-| Step cursor up ×10 | `Shift+Up` | Canvas focused, something selected or while placing |
-| Step cursor down ×10 | `Shift+Down` | Canvas focused, something selected or while placing |
+| Step cursor left | `Left` | Canvas focused, either something selected or while placing |
+| Step cursor right | `Right` | Canvas focused, either something selected or while placing |
+| Step cursor up | `Up` | Canvas focused, either something selected or while placing |
+| Step cursor down | `Down` | Canvas focused, either something selected or while placing |
+| Step cursor left ×10 | `Shift+Left` | Canvas focused, either something selected or while placing |
+| Step cursor right ×10 | `Shift+Right` | Canvas focused, either something selected or while placing |
+| Step cursor up ×10 | `Shift+Up` | Canvas focused, either something selected or while placing |
+| Step cursor down ×10 | `Shift+Down` | Canvas focused, either something selected or while placing |
 
 ### View
 
@@ -1245,14 +1245,14 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | --- | --- | --- |
 | Select all | `Mod+A` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Mirror horizontally (X) | `Shift+H` | On schematics, something selected or while placing or while dragging |
-| Mirror vertically (Y) | `Shift+V` | On schematics, something selected or while placing or while dragging |
+| Mirror horizontally (X) | `Shift+H` | On schematics, either something selected or while placing or while dragging |
+| Mirror vertically (Y) | `Shift+V` | On schematics, either something selected or while placing or while dragging |
 | Find and replace text… | `Mod+Shift+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
 | Rubber stamp (paste until Escape) | — | |
-| Rotate counterclockwise | `R` | Selection can rotate, not routing, while placing or while dragging |
+| Rotate counterclockwise | `R` | Selection can rotate, not routing, either while placing or while dragging |
 |  | `Mod+R` | Selection can rotate, not routing |
-| Rotate clockwise | `Shift+R` | Selection can rotate, not routing, while placing or while dragging |
+| Rotate clockwise | `Shift+R` | Selection can rotate, not routing, either while placing or while dragging |
 |  | `Mod+Shift+R` | Selection can rotate, not routing |
 | Move object | — | |
 | Align left | `Alt+A` | Something selected |
@@ -1265,8 +1265,8 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Distribute vertically | `Alt+Shift+V` | Something selected |
 | Align to grid | `Alt+G` | Something selected |
 | Lasso select | `Shift+L` | Not placing |
-| Flip component to other side | `F` | On boards, outside 3D view, something selected or while placing or while dragging |
-| Find similar objects… | `Mod+E` | On boards or on schematics, something selected, not placing |
+| Flip component to other side | `F` | On boards, outside 3D view, either something selected or while placing or while dragging |
+| Find similar objects… | `Mod+E` | Either on boards or on schematics, something selected, not placing |
 | Lock selection | `Mod+Shift+L` | On boards, something selected |
 | Unlock selection | `Mod+Alt+Shift+L` | On boards, something selected |
 | Create union from selection | `Mod+G` | On boards, something selected |

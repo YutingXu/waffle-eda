@@ -189,7 +189,8 @@ globalThis.WaffleKeymap = (() => {
     if(e.and)return group(1,e.and.map(x=>whenText(x,1)).join(" && "));
     if(e.not)return "!"+whenText(e.not,2);
     if(e.cmp)return whenText(e.left,3)+" "+e.cmp+" "+(e.right.str!==undefined&&(e.cmp==="=="||e.cmp==="!=")&&/^[A-Za-z_][\w.-]*$/.test(e.right.str)?e.right.str:whenText(e.right,3));
-    return e.name??(e.num!==undefined?String(e.num):JSON.stringify(e.str));
+    // A string has no escapes: quote it with the mark it does not hold.
+    return e.name??(e.num!==undefined?String(e.num):e.str.includes("'")?'"'+e.str+'"':"'"+e.str+"'");
   }
   // A binding's whole context: the command's scope, then each clause of the binding's own context it
   // does not already hold. "pcb" and "pcb && !placing" give "pcb && !placing".
@@ -210,28 +211,29 @@ globalThis.WaffleKeymap = (() => {
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
   // Lists that run their own keymap commands (registerCommand `focus`).
   const FOCUS_WORDS={library:"in the Library list",views:"in the Saved views list",slides:"in the Slides strip"};
-  const COUNT_WORDS={">":"more than ","<":"fewer than ",">=":"at least ","<=":"at most ","==":"exactly "};
+  const COUNT_WORDS={">":"more than ","<":"fewer than ",">=":"at least ","<=":"at most ","==":"exactly ","!=":"not exactly "};
   const isKind=t=>/^(pcb|schematic)$/.test((t.not||t).name);
   // One clause in words. Inside a group (`nested`), && reads "and"; a negated group reads "unless …".
-  function clauseWords(e,nested){
-    if(e.or)return e.or.map(x=>clauseWords(x,true)).join(" or ");
-    if(e.and)return e.and.map(x=>clauseWords(x,true)).join(nested?" and ":", ");
-    if(e.not)return e.not.name!==undefined?WHEN_WORDS["!"+e.not.name]||"not "+clauseWords(e.not,true):"unless "+clauseWords(e.not,true);
+  // An || group `beside` other clauses reads "either … or …", so its grouping stays visible.
+  function clauseWords(e,nested,beside){
+    if(e.or)return (beside?"either ":"")+e.or.map(x=>clauseWords(x,true,false)).join(" or ");
+    if(e.and)return e.and.map(x=>clauseWords(x,true,true)).join(nested?" and ":", ");
+    if(e.not)return e.not.name!==undefined?WHEN_WORDS["!"+e.not.name]||"not "+clauseWords(e.not,true,false):"unless "+clauseWords(e.not,true,false);
     if(e.cmp){
       const name=e.left.name,right=e.right.str??e.right.num??e.right.name,eq=e.cmp==="=="||e.cmp==="!=";
       if(name==="tool"&&eq)return (e.cmp==="=="?"with the ":"not with the ")+(TOOL_WORDS[right]||right)+" tool";
       if(name==="focus"&&e.cmp==="==")return FOCUS_WORDS[right]||"in the "+right+" list";
       if(name==="selection.count"&&e.right.num!==undefined)return COUNT_WORDS[e.cmp]+right+" selected";
-      return clauseWords(e.left,true)+({"==":" is ","!=":" is not ",">":" above ","<":" below ",">=":" at least ","<=":" at most "})[e.cmp]+right;
+      return clauseWords(e.left,true,false)+({"==":" is ","!=":" is not ",">":" above ","<":" below ",">=":" at least ","<=":" at most "})[e.cmp]+right;
     }
     return e.name!==undefined?WHEN_WORDS[e.name]||e.name:String(e.num??e.str);
   }
-  // "pcb && !placing" → "On boards, not placing"; "(placing || dragging)" → "while placing or while dragging".
+  // "pcb && !placing" → "On boards, not placing"; "pcb && (placing || dragging)" → "On boards, either while placing or while dragging".
   function describeWhen(src){
     let e;try{e=parseWhen(src);}catch{return String(src??"").trim();}
     if(!e)return "";
     const text=(e.or||[e]).map(alt=>{const terms=alt.and||[alt];
-      return [...terms.filter(isKind),...terms.filter(t=>!isKind(t))].map(t=>clauseWords(t,false)).join(", ");}).join(" or ");
+      return [...terms.filter(isKind),...terms.filter(t=>!isKind(t))].map(t=>clauseWords(t,false,terms.length>1)).join(", ");}).join(" or ");
     return text.charAt(0).toUpperCase()+text.slice(1);
   }
 
@@ -439,7 +441,7 @@ globalThis.WaffleKeymap = (() => {
   let commandOrder=0;
   function addCommand(spec,builtin){
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
-    const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
+    const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
