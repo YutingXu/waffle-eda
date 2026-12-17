@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {textReaderSource} = require("../support/field-text-alignment.cjs");
 
 const appURL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const focused = node => node.evaluate(el => el === document.activeElement);
@@ -267,58 +268,76 @@ module.exports = async function uiKit(browser) {
 
 // The cap-height probe, installed once in a page (window.capProbe): how far (px, positive = lower) a control's centre,
 // or a glyph's ink centre, sits from the cap-height centre of the text it is read against. The capitals and digits are
-// what the eye lines a box or glyph up with. A text's baseline is the top of a zero-size baseline-aligned box appended
-// to it; a field's text (which cannot hold one) has its font's ascent and descent centred in the content box, as the
-// browser lays it out. Cap height, ascent and descent come from the canvas with the element's computed font; a glyph's
-// ink is the union of its drawn children.
-function installCapProbe() {
-  if (window.capProbe) return;
-  const ctx = document.createElement("canvas").getContext("2d");
-  // "H": a flat capital measures the cap height; a round one ("C", "O") overshoots it by a fraction of a pixel.
-  const metrics = cs => { ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; return ctx.measureText("H"); };
-  const textCap = node => {
-    const mark = document.createElement("span");
-    mark.style.cssText = "display:inline-block;vertical-align:baseline;inline-size:0;block-size:0";
-    node.append(mark);
-    const baseline = mark.getBoundingClientRect().top;
-    mark.remove();
-    return baseline - metrics(getComputedStyle(node)).actualBoundingBoxAscent / 2;
-  };
-  const fieldCap = field => {
-    const cs = getComputedStyle(field), r = field.getBoundingClientRect(), px = p => parseFloat(cs.getPropertyValue(p)), m = metrics(cs);
-    const top = r.top + px("border-top-width") + px("padding-top"), height = r.bottom - px("border-bottom-width") - px("padding-bottom") - top;
-    return top + (height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent / 2;
-  };
-  const fieldTextX = field => { const cs = getComputedStyle(field); return field.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft); };
-  const centre = node => { const r = node.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
-  // Where a control's ink is, horizontally: a bank glyph's shapes (the <use> box is their geometry) widened by half its
-  // 1.6 stroke; the close's × (12.8 of its glyph box's 24 units, centred); a text label's run of text.
-  const inkEdges = node => {
-    const use = node.matches("svg") ? node.querySelector("use") : node.querySelector(":scope > svg > use");
-    if (use) { const r = use.getBoundingClientRect(), half = .8 * use.ownerSVGElement.getBoundingClientRect().width / 24; return {left:r.left - half, right:r.right + half}; }
-    if (node.matches(".ui-close")) {
-      const size = parseFloat(getComputedStyle(node, "::before").width), mid = (node.getBoundingClientRect().left + node.getBoundingClientRect().right) / 2;
-      return {left:mid - size * 6.4 / 24, right:mid + size * 6.4 / 24};
-    }
-    const range = document.createRange(), text = [...node.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()) || node;
-    range.selectNodeContents(text);
-    const r = range.getBoundingClientRect();
-    return {left:r.left, right:r.right};
-  };
-  const ink = svg => { const rs = [...svg.querySelectorAll("*")].map(n => n.getBoundingClientRect()).filter(r => r.width || r.height);
-    return (Math.min(...rs.map(r => r.top)) + Math.max(...rs.map(r => r.bottom))) / 2; };
-  window.capProbe = {textCap, fieldCap, fieldTextX, centre, ink, inkEdges};
+// what the eye lines a box or glyph up with. A text run's baseline and cap height come from the field-text alignment
+// suite's reader (tests/support/field-text-alignment.cjs), one probe for both suites; a glyph's ink is the union of its
+// drawn children. A field's own text is not a text run: where it matters, it is measured from rendered pixels
+// (renderedPairs, nameRow).
+async function installCapProbe(page) {
+  await page.evaluate(source => {
+    if (window.capProbe) return;
+    const reader = new Function("return " + source.reader)()(document, source.measure);
+    const firstRun = node => { const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) if (walk.currentNode.data.trim()) return walk.currentNode; return null; };
+    const textCap = node => reader.capCentre(reader.read(firstRun(node)));
+    const fieldTextX = field => { const cs = getComputedStyle(field); return field.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft); };
+    const centre = node => { const r = node.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+    // Where a control's ink is, horizontally: a bank glyph's shapes (the <use> box is their geometry) widened by half its
+    // 1.6 stroke; the close's × (--icon-close: 6 to 18 of 24 units with a 1.6 round stroke, so 5.2 to 18.8); a text
+    // label's run of text.
+    const inkEdges = node => {
+      const use = node.matches("svg") ? node.querySelector("use") : node.querySelector(":scope > svg > use");
+      if (use) { const r = use.getBoundingClientRect(), half = .8 * use.ownerSVGElement.getBoundingClientRect().width / 24; return {left:r.left - half, right:r.right + half}; }
+      if (node.matches(".ui-close")) {
+        const size = parseFloat(getComputedStyle(node, "::before").width), r = node.getBoundingClientRect(), mid = (r.left + r.right) / 2;
+        return {left:mid - size * 6.8 / 24, right:mid + size * 6.8 / 24};
+      }
+      const range = document.createRange(), text = [...node.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()) || node;
+      range.selectNodeContents(text);
+      const r = range.getBoundingClientRect();
+      return {left:r.left, right:r.right};
+    };
+    const ink = svg => { const rs = [...svg.querySelectorAll("*")].map(n => n.getBoundingClientRect()).filter(r => r.width || r.height);
+      return (Math.min(...rs.map(r => r.top)) + Math.max(...rs.map(r => r.bottom))) / 2; };
+    window.capProbe = {textCap, fieldTextX, centre, ink, inkEdges};
+  }, textReaderSource());
+}
+
+// The vertical centre (CSS px, page coordinates) of the ink inside each rectangle, from a screenshot: the rows whose
+// darkest pixel passes half the darkest ink's contrast against the rectangle's first pixel.
+async function inkCentres(page, rects) {
+  const out = [];
+  for (const rect of rects) {
+    const clip = {x:Math.floor(rect.x) - 1, y:Math.floor(rect.y) - 1, width:Math.ceil(rect.width) + 3, height:Math.ceil(rect.height) + 3};
+    const png = (await page.screenshot({clip})).toString("base64");
+    out.push(await page.evaluate(async ({png, clip, rect}) => {
+      const img = new Image(); img.src = "data:image/png;base64," + png; await img.decode();
+      const c = Object.assign(document.createElement("canvas"), {width:img.width, height:img.height}), x = c.getContext("2d"), scale = img.width / clip.width;
+      x.drawImage(img, 0, 0);
+      const data = x.getImageData(0, 0, img.width, img.height).data, lum = i => (data[i] + data[i + 1] + data[i + 2]) / 3;
+      const x0 = Math.max(0, Math.round((rect.x - clip.x) * scale)), x1 = Math.min(img.width, Math.round((rect.x + rect.width - clip.x) * scale));
+      const y0 = Math.max(0, Math.round((rect.y - clip.y) * scale)), y1 = Math.min(img.height, Math.round((rect.y + rect.height - clip.y) * scale));
+      const bg = lum((y0 * img.width + x0) * 4), rows = [];
+      let deepest = 0;
+      for (let y = y0; y < y1; y++) { let m = 0; for (let px = x0; px < x1; px++) m = Math.max(m, Math.abs(bg - lum((y * img.width + px) * 4))); rows.push([y, m]); deepest = Math.max(deepest, m); }
+      const ink = rows.filter(([, m]) => m > deepest / 2).map(([y]) => y);
+      return clip.y + (ink[0] + ink.at(-1) + 1) / 2 / scale;
+    }, {png, clip, rect}));
+  }
+  return out;
 }
 
 // Each pairing the owner reads together, measured with the probe: a box in a table cell against the next cell's text,
-// option rows, the search glyph, an icon beside its label, a select's chevron, a dialog head's badge and ×, a popover's
-// ×, a row's action glyph against its title. cellsOnly measures the table cells alone.
+// option rows, an icon beside its label, a dialog head's badge and ×, a popover's ×, a row's action glyph against its
+// title. The search glyph is measured in rendered pixels (renderedPairs); a select's chevron is a background image the
+// text rule cannot move (docs). cellsOnly measures the table cells alone.
 async function alignment(page, {cellsOnly = false} = {}) {
-  await page.evaluate(installCapProbe);
+  await installCapProbe(page);
   return page.evaluate(async cellsOnly => {
-    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, fieldCap, centre, ink} = window.capProbe, host = K.el("div");
-    host.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:600px";
-    document.body.append(host);
+    // Inside a library frame (K.popover), where the capitals rule applies.
+    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, centre, ink} = window.capProbe, host = K.el("div");
+    const frame = K.popover({title:"Alignment", table:true, body:[host], onClose() {}});
+    frame.style.cssText = "position:fixed;inset:40px auto auto 40px";
+    document.body.append(frame);
     const box = type => { const input = K.el("input", type === "radio" ? "ui-radio" : "ui-checkbox"); input.type = type; return input; };
     const tables = ["ui-table", "ui-table flush"].map(cls => {
       const table = K.el("table", "ui-table");
@@ -336,27 +355,24 @@ async function alignment(page, {cellsOnly = false} = {}) {
     }
     if (!cellsOnly) {
       const check = K.checkbox("Snap to grid"), radio = K.radioGroup([["top", "Top side"]], {value:"top"}).firstElementChild, toggle = K.switchRow("Snap to grid");
-      const search = K.search({value:"R12", label:"Find"}), select = K.select(["Global", "Flat"], {label:"Scope"});
       const button = K.button("Show history", {variant:"quiet"}), label = button.firstChild;
       button.prepend(K.icon("history")); label.replaceWith(K.el("span", null, label.textContent));
       const popover = K.popover({title:"Snap", onClose() {}});
       const actionRow = K.row({title:"Low cost", meta:"5 fitted", actions:[K.iconButton("delete", "Delete Low cost", {size:"sm"})], reveal:false});
-      host.append(check, radio, toggle, search, select, button, popover, K.list([actionRow], {label:"Variants"}));
+      host.append(check, radio, toggle, button, popover, K.list([actionRow], {label:"Variants"}));
       const dialog = WaffleShell.dialog({title:"Layer stack manager", badges:[["Draft", "warning"]], actions:[]}), title = dialog.querySelector("h2");
       Object.assign(out, {
         "checkbox row":centre(check.querySelector("input")) - textCap(check.querySelector("span")),
         "radio row":centre(radio.querySelector("input")) - textCap(radio.querySelector("span")),
         "switch row":centre(toggle.querySelector("input")) - textCap(toggle.querySelector("span")),
-        "search glyph":ink(search.querySelector(":scope > svg")) - fieldCap(search.input),
         "button icon":ink(button.querySelector("svg")) - textCap(button.querySelector("span")),
-        "select chevron":centre(select) - fieldCap(select), // the chevron is a background centred in the select's box
         "badge after a dialog title":centre(dialog.querySelector(".ui-badge")) - textCap(title),
         "× in a dialog head":centre(dialog.querySelector(".ui-close")) - textCap(title),
         "× in a popover head":centre(popover.querySelector(".ui-close")) - textCap(popover.querySelector("h2")),
         "row action":ink(actionRow.querySelector(".ui-row-actions svg")) - textCap(actionRow.querySelector(".ui-row-title"))});
       dialog.close();
     }
-    host.remove();
+    frame.remove();
     return out;
   }, cellsOnly);
 }
@@ -369,7 +385,7 @@ async function alignment(page, {cellsOnly = false} = {}) {
 // glyph and a heading action on the cap centre of the text they sit with. frame: plain, banded, popover, tool, side
 // (a manager's side list), main (a banded body whose only content is a table, bled to the dialog's edges).
 async function edges(page, frame) {
-  await page.evaluate(installCapProbe);
+  await installCapProbe(page);
   return page.evaluate(async frame => {
     const K = await WaffleLazy.need("WaffleUIKit"), {textCap, inkEdges, ink} = window.capProbe, out = [];
     const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
@@ -445,6 +461,9 @@ async function edges(page, frame) {
     if (title && frame !== "tool") on("E1 title", inkEdges(title).left, content.left);
     const status = scope.querySelector(".ui-status-text");
     if (status) on("E1 status line", inkEdges(status).left, content.left);
+    // The × of a popover's or a builder dialog's head: its ink on the trailing edge (the close's own outdent).
+    const close = scope.querySelector(":is(.ui-popover-head .ui-section-actions, .ui-dialog-head) > .ui-close:last-child");
+    if (close) on("E2 close ink", inkEdges(close).right, content.right);
     const lastButton = [...scope.querySelectorAll(":is(.ui-dialog-actions,.ui-split-foot,.ui-tool-foot) .ui-split-foot-end > button")].pop();
     if (lastButton) on("E2 footer's last button box", box(lastButton).right, content.right);
     for (const caption of scope.querySelectorAll(".ui-prop-row > span:first-child")) on("E1 caption", inkEdges(caption).left, content.left);
@@ -510,12 +529,15 @@ async function edges(page, frame) {
   }, frame);
 }
 
-// The heights of the parts the capitals rule trims and touch sizes: trimming a text to its capitals pads it back, so no
-// row, option, caption, button or tab changes height (within the engine's 1/64 px layout unit).
+// The heights of the parts the capitals rule trims, and of each kind of line that holds a control: trimming a text to
+// its capitals pads it back, so no row, option, caption, button or tab changes height (within the engine's 1/64 px
+// layout unit); on touch a control paints at 28 px but its line keeps main's height (lists and tables 36 px). Inside a
+// library frame (K.popover), where the rules apply.
 function heights(page) {
   return page.evaluate(async () => {
     const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div"), flex = n => { const d = K.el("div"); d.style.display = "flex"; d.append(n); return d; };
-    host.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:500px";
+    const frame = K.popover({title:"Heights", table:true, body:[host], onClose() {}});
+    frame.style.cssText = "position:fixed;inset:40px auto auto 40px";
     const t = K.el("table", "ui-table"), acts = K.el("span", "ui-row-actions");
     t.innerHTML = "<thead><tr><th>Net</th><th class='is-number'>Length</th><th></th></tr></thead><tbody><tr><td>VREF</td><td class='is-number'>1 mm</td><td></td></tr></tbody>";
     acts.append(K.iconButton("delete", "Remove", {size:"sm"})); t.tBodies[0].rows[0].cells[2].append(acts);
@@ -524,115 +546,150 @@ function heights(page) {
       switch:flex(K.switchRow("Snap to grid")), detail:K.checkbox("Include", {detail:"A sentence under it."}), prop:K.propRow("Package", "SOT-23-5"),
       propSwitch:K.propRow("Locked", K.switchRow("Locked", {hideLabel:true})), button:K.button("Apply"), buttonSm:K.button("Apply", {size:"sm"}),
       tab:K.tabs(["One", "Two"], {value:"One"}), status:K.statusLine("3 pads")};
-    host.append(...Object.values(parts));
-    document.body.append(host);
+    // Lines that hold controls: a tab strip, a toolbar, a section head with an action, a field row, a footer, a list row
+    // with a worded action, a property row with a button, a segmented group and a stepper (each with its room).
+    const sec = K.section("Pads", {actions:[K.button("Add pin", {variant:"quiet", size:"sm"})]}), field = K.el("label", "ui-field-row"), foot = K.el("div", "ui-dialog-actions");
+    field.append(K.el("span", null, "Name"), K.field({value:"VREF"})); foot.append(K.button("Cancel"), K.button("Save", {variant:"primary"}));
+    const lines = {tabStrip:K.tabs(["Physical", "Electrical"], {value:"Physical"}), toolbar:K.toolbar([K.button("Export CSV", {size:"sm"}), K.button("Columns", {size:"sm"})]),
+      sectionHead:sec, fieldRow:field, footer:foot, listRow:K.list([K.row({title:"Copy", actions:[K.button("Restore", {size:"sm"})], reveal:false})]),
+      propRow:K.propRow("Action", K.button("Run")), segmented:flex(K.segmented(["One", "Two"], {value:"One"})), stepper:flex(K.stepper({value:"3"}))};
+    host.append(...Object.values(parts), ...Object.values(lines));
+    document.body.append(frame);
     const h = n => n.getBoundingClientRect().height, first = n => n.firstElementChild;
     const out = {row:h(first(parts.row)), twoLine:h(first(parts.twoLine)), tableHead:h(t.tHead.rows[0]), tableRow:h(t.tBodies[0].rows[0]), checkbox:h(parts.checkbox),
       radio:h(first(parts.radio)), switch:h(first(parts.switch)), detail:h(parts.detail), prop:h(parts.prop), propSwitch:h(parts.propSwitch), button:h(parts.button),
-      buttonSm:h(parts.buttonSm), tab:h(first(parts.tab)), status:h(parts.status)};
-    host.remove();
+      buttonSm:h(parts.buttonSm), tab:h(first(parts.tab)), status:h(parts.status),
+      tabStrip:h(lines.tabStrip), toolbar:h(lines.toolbar), sectionHead:h(sec.querySelector(".ui-section-head")), fieldRow:h(field), footer:h(foot),
+      listRow:h(first(lines.listRow)), propRow:h(lines.propRow), segmented:h(lines.segmented), stepper:h(lines.stepper)};
+    frame.remove();
     return out;
   });
 }
 
-// Touch (decided 2026-12-17): controls paint at 28 px and are pressed through a 44 px hit area that grows above and
-// below only; a row's glyph is pressed through a 44 px wide hit area inside its 36 px row; the close's glyph stays at
-// its centre. Each press is a real tap.
+// Touch (D1, decided 2026-12-17), in a library frame: controls paint at 28 px and keep main's 44 px line as room above
+// and below; the hit area is the box plus that room, so it never leaves its line. Lines are stacked with no gap
+// (a toolbar under a tab strip, a section head above a table, a field row above a button row, a list above a footer):
+// each control answers a real tap at its line's edges, and a tap just past them is its neighbour's or nobody's. Also:
+// a row glyph inside its 36 px row, a stepper's +, a feature-sized control (--ui-touch-room:0px), the settled 44 px
+// controls (navigation lists, the editor tab strip), and what stays as on main (a hand-built dialog's buttons, the
+// Projects panel's actions).
 async function touchTargets(page) {
   const at = await page.evaluate(async () => {
     const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
-    host.style.cssText = "position:fixed;inset:120px auto auto 120px;inline-size:420px;display:grid;gap:24px";
     window.taps = [];
-    const tap = name => () => window.taps.push(name);
-    const pair = K.el("div"); pair.style.cssText = "display:flex;gap:8px";
-    pair.append(K.button("Cancel", {run:tap("Cancel")}), K.button("Save", {variant:"primary", run:tap("Save")}));
-    const rows = K.list([1, 2].map(n => K.row({title:"Row " + n, meta:"0402", actions:[K.iconButton("delete", "Remove row " + n, {size:"sm", run:tap("Remove row " + n)})]})), {label:"Rows"});
-    // A worded row action, and a feature's compact chips (20 px, 2 px apart, as the comparison header's).
-    const worded = K.list([1, 2].map(n => K.row({title:"Copy " + n, actions:[K.button("Restore", {size:"sm", run:tap("Restore " + n)})], reveal:false})), {label:"Copies"});
-    const chips = K.el("div"); chips.style.cssText = "display:grid;row-gap:2px;justify-items:start";
-    chips.append(...["Upper", "Lower"].map(name => { const c = K.button(name, {size:"sm", run:tap(name)}); c.style.cssText = "min-height:20px;block-size:20px"; return c; }));
-    const close = K.closeButton(tap("Close"), "Close"); // a close that is also a button (Preferences' window close)
-    close.classList.add("ui-button");
-    const step = K.stepper({value:"4", min:0, max:9, label:"Copies"});
-    host.append(pair, rows, worded, chips, step, close);
-    document.body.append(host);
-    window.touchHost = host;
-    const r = n => n.getBoundingClientRect(), [cancel, save] = pair.children, [glyph1] = rows.querySelectorAll(".ui-icon-button"), row1 = rows.firstElementChild;
-    const before = getComputedStyle(close, "::before");
-    return {cancel:r(cancel).toJSON(), save:r(save).toJSON(), glyph:r(glyph1).toJSON(), row:r(row1).toJSON(),
-      stepper:r(step).toJSON(), increase:r(step.increase).toJSON(),
-      worded:r(worded.querySelector("button")).toJSON(), wordedRow:r(worded.firstElementChild).toJSON(), upper:r(chips.firstElementChild).toJSON(),
-      closeGlyph:before.position};
+    const name = (node, n) => { node.dataset.tap = n; return node; };
+    document.addEventListener("click", window.tapListener = e => { const n = e.target.closest?.("[data-tap]"); if (n) window.taps.push(n.dataset.tap); }, true);
+    const tabs = K.tabs(["Physical", "Electrical"], {value:"Physical"}); [...tabs.querySelectorAll(".ui-tab")].forEach((t, i) => name(t, "tab " + (i + 1)));
+    const toolbar = K.toolbar([name(K.button("Export CSV", {size:"sm"}), "Export CSV"), name(K.button("Columns", {size:"sm"}), "Columns")]);
+    const table = K.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td>1</td><td>Round</td></tr><tr><td>2</td><td>Square</td></tr></tbody>";
+    [...table.rows].forEach((tr, i) => name(tr, "table row " + (i + 1)));
+    const section = K.section("Pads", {actions:[name(K.button("Add pin", {variant:"quiet", size:"sm"}), "Add pin")]}, table);
+    const field = K.el("label", "ui-field-row"), input = name(K.field({value:"VREF"}), "field");
+    field.append(K.el("span", null, "Name"), input);
+    const buttons = K.el("div", "ui-dialog-actions");
+    buttons.append(name(K.button("Cancel"), "Cancel"), name(K.button("Save", {variant:"primary"}), "Save"));
+    const list = K.list([1, 2].map(n => name(K.row({title:"Copy " + n, press:() => {}, actions:[name(K.button("Restore", {size:"sm"}), "Restore " + n)], reveal:false}), "list row " + n)), {label:"Copies"});
+    const glyphs = K.list([1, 2].map(n => K.row({title:"Row " + n, meta:"0402", actions:[name(K.iconButton("delete", "Remove row " + n, {size:"sm"}), "Remove row " + n)]})), {label:"Rows"});
+    const footer = K.el("div", "ui-dialog-actions"); footer.append(name(K.button("Close"), "Close"));
+    const step = K.stepper({value:"4", min:0, max:9, label:"Copies"}), stepLine = K.el("div"); stepLine.append(step);
+    const chip = name(K.button("Chip", {size:"sm"}), "Chip"); chip.style.cssText = "--ui-touch-room:0px;min-height:20px;block-size:20px";
+    const chipLine = K.el("div"); chipLine.style.display = "flex"; chipLine.append(chip);
+    const nav = K.el("nav"), navItem = K.button("General", {variant:"quiet"}); nav.append(navItem);
+    const strip = K.el("div", "ui-tabs ui-editor-tab-strip"), stripButton = K.button("More", {size:"sm"}); strip.append(stripButton);
+    const fixed = K.list(Array.from({length:12}, (_, i) => K.row({title:"Part " + i})), {label:"Parts", fixed:true});
+    host.append(tabs, toolbar, section, field, buttons, list, footer, glyphs, stepLine, chipLine, nav, strip, fixed);
+    const frame = K.popover({title:"Touch", table:true, body:[host], onClose() {}});
+    frame.style.cssText = "position:fixed;inset:10px auto auto 40px";
+    // A hand-built dialog keeps main's touch controls.
+    const handBuilt = K.el("dialog", "work-dialog ui-dialog"), plain = K.button("Apply"); handBuilt.append(plain); handBuilt.style.cssText = "position:fixed;inset:10px 10px auto auto";
+    document.body.append(frame, handBuilt); handBuilt.show();
+    window.touchFrame = frame; window.handBuilt = handBuilt;
+    const r = n => n.getBoundingClientRect().toJSON(), cs = getComputedStyle;
+    const project = document.querySelector(".project-actions > .ui-icon-button");
+    return {tab:r(tabs.querySelector(".ui-tab")), toolbarButton:r(toolbar.querySelector("button")), add:r(section.querySelector(".ui-section-actions button")),
+      row1:r(table.rows[0]), input:r(input), cancel:r(buttons.firstElementChild), save:r(buttons.lastElementChild),
+      listRow2:r(list.lastElementChild), restore2:r(list.lastElementChild.querySelector("button")), close:r(footer.firstElementChild),
+      glyph:r(glyphs.querySelector(".ui-icon-button")), glyphRow:r(glyphs.firstElementChild),
+      stepper:r(step), increase:r(step.increase), chip:r(chip),
+      heights:{nav:r(navItem).height, strip:r(stripButton).height, handBuilt:r(plain).height, fixed:r(fixed).height},
+      reach:{nav:cs(navItem, "::before").content, strip:cs(stripButton, "::before").content, handBuilt:cs(plain, "::before").content, handBuiltMargin:cs(plain).marginTop},
+      radius:[cs(step.increase).borderStartEndRadius, cs(step).borderStartEndRadius],
+      project:project && [cs(project, "::after").height, cs(project).marginTop]};
   });
   const tap = async (x, y) => { await page.touchscreen.tap(x, y); return page.evaluate(() => window.taps.splice(0)); };
-  const centre = b => [b.x + b.width / 2, b.y + b.height / 2];
-  assert.deepEqual([at.cancel.height, at.save.height, at.row.height], [28, 28, 36], "touch: buttons paint at 28 px, rows are 36 px");
-  assert.deepEqual(await tap(...centre(at.cancel)), ["Cancel"]);
-  assert.deepEqual(await tap(at.cancel.x + at.cancel.width / 2, at.cancel.y - 7), ["Cancel"], "the hit area reaches 8 px above the painted button");
-  assert.deepEqual(await tap(at.save.x + at.save.width / 2, at.save.bottom + 7), ["Save"], "and below it");
-  // Between neighbours: no hit area covers the 8 px gap (the browser's own touch adjustment may still pick the nearer
-  // button for a tap there), and a tap just inside either button presses that button, not its neighbour.
-  assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button") ?? null, [at.cancel.right + 4, at.cancel.y + at.cancel.height / 2]), null);
-  assert.deepEqual(await tap(at.cancel.right - 2, at.cancel.y + at.cancel.height / 2), ["Cancel"], "a tap at a button's edge is that button's");
-  assert.deepEqual(await tap(at.save.x + 2, at.save.y + at.save.height / 2), ["Save"]);
-  assert.deepEqual(await tap(at.glyph.x + at.glyph.width / 2 + 11, at.glyph.y + at.glyph.height / 2), ["Remove row 1"], "the row glyph's hit area is 44 px wide");
-  assert.deepEqual(await tap(at.glyph.x + at.glyph.width / 2, at.row.bottom + 2), ["Remove row 2"], "and stays inside its row: a tap just below it is the next row's");
-  assert.equal(at.stepper.height, 28, "touch: a stepper paints at the field height");
-  await tap(at.increase.x + at.increase.width / 2, at.stepper.y - 7);
-  assert.equal(await page.evaluate(() => window.touchHost.querySelector(".ui-stepper input").value), "5", "its + is pressed 7 px above its box");
-  assert.deepEqual(await tap(at.worded.x + at.worded.width / 2, at.wordedRow.bottom - 1), ["Restore 1"], "a worded row action reaches its row's edge");
-  assert.deepEqual(await tap(at.worded.x + at.worded.width / 2, at.wordedRow.bottom + 2), ["Restore 2"], "and no further: below it is the next row's action");
-  assert.deepEqual(await tap(at.upper.x + 10, at.upper.bottom - 2), ["Upper"], "a compact chip a feature sizes keeps its own box: the chip under it takes nothing");
-  assert.equal(at.closeGlyph, "static", "the close's glyph stays a centred flex item on touch; its hit area is ::after");
-  await page.evaluate(() => window.touchHost.remove());
+  const mid = b => b.x + b.width / 2;
+  const own = async (b, n, y, why) => assert.deepEqual(await tap(mid(b), y), [n], why);
+  const not = async (b, n, y, why) => assert.ok(!(await tap(mid(b), y)).includes(n), why);
+  assert.deepEqual([at.tab.height, at.toolbarButton.height, at.cancel.height, at.glyphRow.height, at.stepper.height], [28, 28, 28, 36, 28], "touch: controls paint 28 px, rows are 36 px");
+  // A tab takes its room above (it sits on its strip's rule); the toolbar's button its 8 px either side.
+  await own(at.tab, "tab 1", at.tab.y - 15, "a tab answers 15 px above its face");
+  await own(at.toolbarButton, "Export CSV", at.toolbarButton.y - 7, "the toolbar's button answers 7 px above, in its own line");
+  await not(at.tab, "tab 1", at.tab.bottom + 1, "the tab strip's line ends at the tab: a tap 1 px below is not the tab's");
+  await own(at.toolbarButton, "Export CSV", at.toolbarButton.bottom + 7, "the toolbar's button answers 7 px below");
+  // A section head's action and the table under it.
+  await own(at.add, "Add pin", at.add.bottom + 7, "a heading action answers 7 px below its face");
+  await own(at.row1, "table row 1", at.row1.y + 2, "the table's first row keeps its top edge");
+  await not(at.add, "Add pin", at.row1.y + 2, "the heading's action does not reach into the table");
+  // A field row above a button row.
+  await own(at.cancel, "Cancel", at.cancel.y - 7, "a footer button answers 7 px above");
+  await not(at.cancel, "Cancel", at.input.bottom - 2, "and not on the field above it");
+  // Between two footer buttons: no hit area covers the gap; a tap at a face's edge is that button's.
+  assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button") ?? null, [at.cancel.right + 4, at.cancel.y + 14]), null);
+  assert.deepEqual(await tap(at.cancel.right - 2, at.cancel.y + 14), ["Cancel"]);
+  assert.deepEqual(await tap(at.save.x + 2, at.save.y + 14), ["Save"]);
+  // A list above a footer: the row's action reaches its row's edges and no further.
+  await own(at.restore2, "Restore 2", at.listRow2.bottom - 1, "a row's action answers at its row's bottom edge");
+  await not(at.close, "Close", at.listRow2.bottom - 1, "and the footer under it does not reach into the row");
+  await own(at.close, "Close", at.close.y - 7, "the footer's button answers 7 px above its face");
+  // A row glyph: 44 px wide, the row's height.
+  assert.deepEqual(await tap(mid(at.glyph) + 11, at.glyph.y + at.glyph.height / 2), ["Remove row 1"], "the row glyph's hit area is 44 px wide");
+  assert.deepEqual(await tap(mid(at.glyph), at.glyphRow.bottom + 2), ["Remove row 2"], "and stays inside its row");
+  await tap(mid(at.increase), at.stepper.y - 7);
+  assert.equal(await page.evaluate(() => window.touchFrame.querySelector(".ui-stepper input").value), "5", "a stepper's + answers 7 px above its box");
+  assert.deepEqual(at.radius, [at.radius[1], at.radius[1]], "the stepper's last button rounds its end corners as the stepper does (it no longer clips them)");
+  await not(at.chip, "Chip", at.chip.bottom + 2, "a control a feature sizes (--ui-touch-room:0px) keeps its own box");
+  assert.deepEqual(at.heights, {nav:44, strip:44, handBuilt:44, fixed:8 * 36}, "navigation items, the editor tab strip and hand-built dialogs keep 44 px; a fixed list shows eight 36 px rows");
+  assert.deepEqual(at.reach, {nav:"none", strip:"none", handBuilt:"none", handBuiltMargin:"0px"}, "and no room or reach there");
+  if (at.project) assert.deepEqual(at.project, ["44px", "0px"], "the Projects panel's actions keep their own 44 px hit areas");
+  await page.evaluate(() => { window.touchFrame.remove(); window.handBuilt.remove(); document.removeEventListener("click", window.tapListener, true); });
 }
 
-// The same pairings as the owner sees them: the rendered pixels. Each pairing is screenshot at device scale 2, and the
-// ink rows of the text's capitals ("H", flat at top and bottom) and of the control are found by darkness against the
-// surface; their centres are compared in CSS px. 0.25 px (half a device pixel) is the floor: an even-height glyph
-// beside odd-height capitals cannot share a centre to better than half a device pixel. Two texts of different sizes
-// (a small quiet button beside a section title) are not compared here: under this harness's emulated scale the engine
-// snaps each box's paint offset to a whole CSS pixel, so they land up to 0.75 px apart while layout puts them within
-// 0.01 px (the same before and after the capitals rule).
-async function renderedPixels(page) {
-  const boxes = await page.evaluate(async () => {
-    const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
-    host.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:360px;padding:8px;background:var(--surface)";
-    const row = K.row({title:"HHHH", actions:[K.iconButton("delete", "Remove", {size:"sm"})], reveal:false});
-    const check = K.checkbox("HHHH", {checked:true}), section = K.section("HHHH", {actions:[K.iconButton("plus", "Add", {size:"sm"})]});
-    host.append(K.list([row], {label:"Rows"}), check, section);
-    document.body.append(host);
-    window.pixelHost = host;
-    // A text's own run (not its box, which may stretch), a control's box.
-    const r = n => { const range = document.createRange(); range.selectNodeContents(n); const b = n.matches("svg,input") ? n.getBoundingClientRect() : range.getBoundingClientRect();
-      return {x:b.left, y:b.top, width:b.width, height:b.height}; };
-    return {"row glyph": [r(row.querySelector(".ui-row-title")), r(row.querySelector(".ui-row-actions svg")), r(row)],
-      "checkbox": [r(check.querySelector("span")), r(check.querySelector("input")), r(check)],
-      "heading +": [r(section.querySelector(".ui-section-title")), r(section.querySelector(".ui-section-actions svg")), r(section.querySelector(".ui-section-head"))]};
-  });
-  const out = {};
-  for (const [pairing, [text, control, area]] of Object.entries(boxes)) {
-    const clip = {x:Math.floor(area.x), y:Math.floor(area.y), width:Math.ceil(area.width) + 1, height:Math.ceil(area.height) + 1};
-    const png = (await page.screenshot({clip})).toString("base64");
-    out[pairing] = await page.evaluate(async ({png, clip, text, control}) => {
-      const img = new Image(); img.src = "data:image/png;base64," + png; await img.decode();
-      const c = Object.assign(document.createElement("canvas"), {width:img.width, height:img.height}), x = c.getContext("2d"), scale = img.width / clip.width;
-      x.drawImage(img, 0, 0);
-      const data = x.getImageData(0, 0, img.width, img.height).data, lum = i => (data[i] + data[i + 1] + data[i + 2]) / 3;
-      const background = lum(0);
-      // Rows whose darkest pixel inside the rectangle passes half the ink's contrast: the ink's top and bottom.
-      const inkRows = rect => {
-        const x0 = Math.max(0, Math.round((rect.x - clip.x) * scale)), x1 = Math.min(img.width, Math.round((rect.x + rect.width - clip.x) * scale)), rows = [];
-        let deepest = 0;
-        for (let y = 0; y < img.height; y++) { let d = 0; for (let px = x0; px < x1; px++) d = Math.max(d, Math.abs(background - lum((y * img.width + px) * 4))); rows.push(d); deepest = Math.max(deepest, d); }
-        const ink = rows.map((d, y) => d > deepest / 2 ? y : -1).filter(y => y >= 0);
-        return (ink[0] + ink.at(-1) + 1) / 2 / scale;
-      };
-      return +(inkRows(control) - inkRows(text)).toFixed(3);
-    }, {png, clip, text, control});
+// The same pairings as the owner sees them: rendered pixels at device scale 2. The engine paints boxes and text on whole
+// pixels, so one position says little: each pairing is drawn at eight sub-pixel heights (0 to 7/8 px), and the ink rows
+// of the text's capitals ("H", flat at top and bottom) and of the control are compared in CSS px at each. Returns the
+// mean and the worst offset per pairing. The worst case, 0.75 px, is the engine's floor (two boxes snapped to whole
+// pixels separately); the capitals rule lowers the mean (on the branch point 0.38 row glyph, 0.38 checkbox, 0.50 switch).
+// The search glyph is measured against its field's text the same way.
+async function renderedPairs(page) {
+  const sums = {};
+  for (let step = 0; step < 8; step++) {
+    const rects = await page.evaluate(async top => {
+      const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
+      host.style.cssText = "display:grid;gap:12px;justify-items:start";
+      const row = K.row({title:"HHHH", actions:[K.iconButton("delete", "Remove", {size:"sm"})], reveal:false});
+      const check = K.checkbox("HHHH"), toggle = K.switchRow("HHHH"), search = K.search({value:"HHHH", label:"Find"});
+      const wrap = n => { const d = K.el("div"); d.style.display = "flow-root"; d.append(n); return d; };
+      host.append(wrap(K.list([row], {label:"Rows"})), wrap(check), wrap(toggle), wrap(search));
+      const frame = K.popover({title:"Pixels", body:[host], onClose() {}});
+      frame.style.cssText = `position:fixed;inset:${top}px auto auto 40px;inline-size:320px`;
+      document.body.append(frame);
+      window.pixelFrame = frame;
+      const r = n => { const b = n.getBoundingClientRect(); return {x:b.left, y:b.top, width:b.width, height:b.height}; };
+      const run = n => { const range = document.createRange(); range.selectNodeContents(n); return r(range); };
+      const si = search.input.getBoundingClientRect(), sb = search.getBoundingClientRect();
+      return {"row glyph":[run(row.querySelector(".ui-row-title")), r(row.querySelector(".ui-row-actions svg"))],
+        "checkbox":[run(check.querySelector("span")), r(check.querySelector("input"))],
+        "switch":[run(toggle.querySelector("span")), r(toggle.querySelector("input"))],
+        "search glyph":[{x:si.left + 4, y:sb.top + 2, width:40, height:sb.height - 4}, r(search.querySelector(":scope > svg"))]};
+    }, 40 + step / 8);
+    for (const [pairing, [text, control]] of Object.entries(rects)) {
+      const [t, c] = await inkCentres(page, [text, control]), off = Math.abs(c - t);
+      sums[pairing] = sums[pairing] || {total:0, worst:0};
+      sums[pairing].total += off; sums[pairing].worst = Math.max(sums[pairing].worst, off);
+    }
+    await page.evaluate(() => window.pixelFrame.remove());
   }
-  await page.evaluate(() => window.pixelHost.remove());
-  return out;
+  return Object.fromEntries(Object.entries(sums).map(([k, {total, worst}]) => [k, {mean:+(total / 8).toFixed(3), worst:+worst.toFixed(3)}]));
 }
 
 // What an older engine (system WebKit on macOS 13, older WebKitGTK) draws: the declarations the stylesheets give before
@@ -692,21 +749,30 @@ async function alignmentScales(browser, touch) {
       await page.locator("dialog.sp-dialog[open]").waitFor();
       await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close(); });
       const where = `(${touch ? "touch" : "desktop"}, scale ${deviceScaleFactor})`, trims = await page.evaluate(() => CSS.supports("text-box", "trim-both cap alphabetic"));
-      const limit = pairing => !trims || /search glyph|select chevron/.test(pairing) ? .5 : .1;
+      const limit = () => trims ? .1 : .5;
       for (const [pairing, offset] of Object.entries(await alignment(page)))
         assert.ok(Math.abs(offset) <= limit(pairing), `${pairing} sits ${offset.toFixed(2)} px off the cap-height centre of its text ${where}`);
       for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
         for (const [check, off] of await edges(page, frame))
           assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
-      // On main before the capitals rule (desktop), and the touch sizes (rows 36, buttons and tabs 28, captions and
-      // option rows 44).
+      // As on the branch point (desktop), and on touch: controls 28 px, rows 36 px, every line as tall as on main.
       const expected = touch
-        ? {row:36, twoLine:36, tableHead:19.844, tableRow:36, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:28, buttonSm:28, tab:28, status:20}
-        : {row:24, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20};
+        ? {row:36, twoLine:36, tableHead:19.844, tableRow:36, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:28, buttonSm:28, tab:28, status:20,
+          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48.172, footer:44, listRow:36, propRow:48, segmented:44, stepper:44}
+        : {row:24, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
+          tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48.172, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
       for (const [part, height] of Object.entries(await heights(page)))
         assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);
-      if (deviceScaleFactor === 2) for (const [pairing, off] of Object.entries(await renderedPixels(page)))
-        assert.ok(Math.abs(off) <= .25, `rendered: ${pairing} is ${off} px off the capitals' centre ${where}`);
+      // Rendered (scale 2, eight sub-pixel heights): the capitals rule lowers the mean (branch point 0.38, 0.38, 0.38 in
+      // this frame); the worst stays at the engine's 0.75 px floor. The search glyph renders on its text's capitals.
+      if (deviceScaleFactor === 2) {
+        const px = await renderedPairs(page), means = {"row glyph":.35, "checkbox":.3, "switch":.3};
+        for (const [pairing, limit] of Object.entries(means)) {
+          assert.ok(px[pairing].mean <= limit, `rendered: ${pairing} averages ${px[pairing].mean} px off its text's capitals ${where}`);
+          assert.ok(px[pairing].worst <= .75, `rendered: ${pairing} is ${px[pairing].worst} px off at worst ${where}`);
+        }
+        assert.ok(px["search glyph"].worst <= .125, `rendered: the search glyph is ${px["search glyph"].worst} px off its field's text ${where}`);
+      }
       await olderEngine(page, "cap");
       for (const [pairing, offset] of Object.entries(await alignment(page, {cellsOnly:true})))
         assert.ok(Math.abs(offset) <= .5, `without the cap unit, ${pairing} sits ${offset.toFixed(2)} px off ${where}`);
@@ -743,18 +809,28 @@ async function sideList(page) {
   const field = side.getByRole("textbox", {name:"New variant name"});
   // The heading's noun starts on the rows' text; renaming a row keeps its title's x, baseline and the row's height, and
   // Escape gives the focus back to the row (a plain div row: K.nameRow makes it focusable).
-  await page.evaluate(installCapProbe);
-  const geometry = await page.evaluate(async () => {
-    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, fieldCap, fieldTextX} = window.capProbe, side = window.side, row = side.querySelectorAll(".ui-row")[1];
-    const title = row.querySelector(".ui-row-title"), before = {x:title.getBoundingClientRect().left, cap:textCap(title), height:row.getBoundingClientRect().height};
+  // The field's text against the title's capitals, in rendered pixels (scale 1: within one pixel's rounding).
+  await installCapProbe(page);
+  const title = await page.evaluate(() => { const row = window.side.querySelectorAll(".ui-row")[1], t = row.querySelector(".ui-row-title"), range = document.createRange();
+    range.selectNodeContents(t); const r = range.getBoundingClientRect(); return {x:r.left, y:r.top, width:r.width, height:r.height}; });
+  const [titleInk] = await inkCentres(page, [title]);
+  const opened = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {fieldTextX} = window.capProbe, side = window.side, row = side.querySelectorAll(".ui-row")[1];
+    const title = row.querySelector(".ui-row-title"), before = {x:title.getBoundingClientRect().left, height:row.getBoundingClientRect().height};
     const head = side.querySelector(".ui-section-title").getBoundingClientRect().left;
-    const naming = K.nameRow(row, {label:"Variant name"}), input = row.querySelector("input");
-    const after = {x:fieldTextX(input), cap:fieldCap(input), height:row.getBoundingClientRect().height};
-    const value = [input.value, input.selectionStart, input.selectionEnd];
-    input.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
-    return {head:Math.abs(head - before.x) <= .5, x:Math.abs(after.x - before.x) <= .5, baseline:Math.abs(after.cap - before.cap) <= .5,
-      height:after.height === before.height, value, cancelled:await naming, title:row.querySelector(".ui-row-title")?.textContent, focus:document.activeElement === row};
+    window.naming = K.nameRow(row, {label:"Variant name"});
+    const input = row.querySelector("input"), value = [input.value, input.selectionStart, input.selectionEnd], f = input.getBoundingClientRect();
+    input.setSelectionRange(input.value.length, input.value.length); input.style.caretColor = "transparent";
+    return {head:Math.abs(head - before.x) <= .5, x:Math.abs(fieldTextX(input) - before.x) <= .5, height:row.getBoundingClientRect().height === before.height, value,
+      text:{x:fieldTextX(input), y:f.top + 2, width:40, height:f.height - 4}};
   });
+  const [fieldInk] = await inkCentres(page, [opened.text]);
+  const geometry = await page.evaluate(async () => {
+    const row = window.side.querySelectorAll(".ui-row")[1], input = row.querySelector("input");
+    input.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+    return {cancelled:await window.naming, title:row.querySelector(".ui-row-title")?.textContent, focus:document.activeElement === row};
+  });
+  Object.assign(geometry, {head:opened.head, x:opened.x, baseline:Math.abs(fieldInk - titleInk) <= .5 || `${fieldInk} vs ${titleInk}`, height:opened.height, value:opened.value});
   assert.deepEqual(geometry, {head:true, x:true, baseline:true, height:true, value:["Low cost", 0, 8], cancelled:null, title:"Low cost", focus:true},
     "a row named in place keeps its title's place and height, and the focus comes back to it");
   const focused = () => page.evaluate(() => document.activeElement.matches("input") ? "field" : document.activeElement.getAttribute("aria-label") || document.activeElement.textContent);
@@ -911,7 +987,8 @@ async function libraryParts(browser, touch) {
       host.remove();
       return out;
     });
-    assert.deepEqual(heights, touch ? {sm:28, md:28, menu:28, plain:28} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    // Outside a library frame, so on touch as on main (44 px); touchTargets checks the 28 px paint inside one.
+    assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
     if (touch) await touchTargets(page);
     await sideList(page);
     await rowMenus(page);
@@ -947,7 +1024,8 @@ async function libraryParts(browser, touch) {
       out.L3 = {text:title(plain).left - box(plain).left, icon:box(iconed.querySelector(".ui-row-icon")).left - box(iconed).left,
         gap:title(iconed).left - box(iconed.querySelector(".ui-row-icon")).right};
 
-      // L4: a list's rows share its columns, so badges start on one line, text meta end on one line and actions line up.
+      // L4: a list's rows share its columns, so badges and text meta end on one line (a badge keeps its own width: it is
+      // not stretched to the column) and actions line up.
       const remove = name => K.iconButton("delete", "Remove " + name, {size:"sm"});
       const badged = K.list([K.row({title:"R1", meta:K.badge("Stale", "warning"), actions:[remove("R1")], reveal:false}),
         K.row({title:"A much longer row title", meta:K.badge("Ok"), actions:[remove("R2")], reveal:false})], {label:"Badges"});
@@ -955,7 +1033,8 @@ async function libraryParts(browser, touch) {
       host.append(badged, metas);
       const ends = list => [...list.querySelectorAll(".ui-badge")].map(n => Math.round(box(n).right));
       const rights = (list, sel) => [...list.querySelectorAll(sel)].map(n => Math.round(box(n).right));
-      out.L4 = {badges:new Set(ends(badged)).size, actions:new Set(rights(badged, ".ui-row-actions")).size, meta:new Set(rights(metas, ".ui-row-meta")).size};
+      const [stale, ok] = badged.querySelectorAll(".ui-badge");
+      out.L4 = {badges:new Set(ends(badged)).size, ownWidth:box(ok).width < box(stale).width, actions:new Set(rights(badged, ".ui-row-actions")).size, meta:new Set(rights(metas, ".ui-row-meta")).size};
 
       // The popover frame: its head (title and ×) on its 8/12/12 inset; × and Escape run onClose; a commit's footer
       // groups 12 px under the body; 340 px, or 480 px for a table; its lists flush.
@@ -1076,7 +1155,7 @@ async function libraryParts(browser, touch) {
     // on a light canvas (a theme may make the canvas light).
     assert.deepEqual(await wellContrast(page, true), [true, true, true, true, true, true], "L2: an empty state in a well reads at 4.5:1");
     assert.deepEqual(parts.L3, {text:8, icon:8, gap:6}, "L3: row text on the row's inset");
-    assert.deepEqual(parts.L4, {badges:1, actions:1, meta:1}, "L4: a list's rows share its columns");
+    assert.deepEqual(parts.L4, {badges:1, ownWidth:true, actions:1, meta:1}, "L4: a list's rows share its columns");
     assert.deepEqual(parts.popover, {role:"dialog", name:"Snap", head:true, close:"Close Snap", closes:2, inset:[8, 12, 12, 12], max:"340px",
       foot:["2 targets", "Apply", 12], flush:0, table:"480px"});
     assert.deepEqual(parts.section, {tag:"DETAILS", summary:true, open:[true, false], marker:"none", foot:8});

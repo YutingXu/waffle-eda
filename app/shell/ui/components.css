@@ -20,16 +20,22 @@
 :is(.ui-icon-button):is([aria-pressed=true],[aria-expanded=true]) {background:var(--selection);color:var(--selection-ink)}
 :is(.ui-icon-button):disabled {opacity:.45}
 :is(.ui-icon-button):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
-/* The trailing edge (settled 2026-12-17): a control with no fill at rest ends a row with its ink, not its box. Each such
-   control names how far its ink sits inside its box (--ui-edge-outdent): an icon button, the space around its 16 px
-   icon plus the 2.4 px the bank's glyphs keep inside their box (2.1 to 2.8 by the keyline); a quiet button, its inline
-   padding; the close, around its 12-unit glyph. The last control of a heading row, a row's actions, a dialog head or a
-   popover head is outdented by that much, so its ink is on the content edge and its hover fill reaches into the inset.
-   Only in a dialog, a popover, a tool and a manager's side list: a panel's rows keep their own layout.
-   A control with a fill at rest (secondary, primary) keeps its box on the edge. */
-:is(.ui-icon-button) {--ui-edge-outdent:calc((var(--ui-control-height,var(--ctl-h)) - var(--s-16)) / 2 + 2.4px)}
-:is(.ui-dialog,.work-dialog,.ui-popover,.ui-tool-surface,.ui-manager-side) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions) > :last-child,
-:is(.ui-dialog-head) > .ui-close:last-child {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
+/* The edges (settled 2026-12-17) apply to structure the library builds: a builder dialog (.shell-dialog), K.popover, a
+   tool surface, and a manager's side list made of a K.list. A hand-built surface keeps its layout until it migrates;
+   a builder dialog's split panes keep their own insets, as its lists' overhang does.
+   The trailing edge: a control with no fill at rest ends a row with its ink, not its box. Each such control names how
+   far its ink sits inside its box (--ui-edge-outdent): an icon button, the space around its 16 px icon plus the
+   keyline inset of the bank's glyphs (--ui-glyph-inset); a quiet button, its padding and border; the close, the room
+   around its × (--ui-close-ink-inset). The last control of a heading row, a row's actions or a builder dialog's head
+   is outdented by that much, so its ink is on the content edge and its hover fill reaches into the inset. A control
+   with a fill at rest (secondary, primary) keeps its box on the edge. */
+:root {
+  --ui-glyph-inset:2.4px; /* the bank's 24-unit glyphs keep 3.2 to 4.2 units (2.1 to 2.8 px at 16 px) inside their box; one value for all */
+}
+:is(.ui-icon-button) {--ui-edge-outdent:calc((var(--ui-control-height,var(--ctl-h)) - var(--s-16)) / 2 + var(--ui-glyph-inset))}
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :last-child,
+.ui-manager-side:has(> .ui-section > .ui-list[data-columns]) :is(.ui-section-actions,.ui-row-actions) > :last-child,
+.shell-dialog :is(.ui-dialog-head) > .ui-close:last-child {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
 
 /* Menu choices share the highlighted row; a trigger may supply its own indicator. */
 .action-menu-button:where(:not([data-menu-indicator=custom]))::after {content:"";display:inline-block;margin-inline-start:var(--s-6);vertical-align:middle;border-inline:3px solid transparent;border-top:4px solid currentColor}
@@ -53,13 +59,9 @@
    over a feature's own close class, which keeps only placement and hit size. */
 .ui-close:is(button,a) {
   display:inline-flex;align-items:center;justify-content:center;min-width:var(--ctl-h);min-height:var(--ctl-h);padding:0;font-size:0!important;line-height:0;color:var(--icon-ink);border-radius:var(--r-sm);
-  /* the × spans 12 of the glyph's 24 units, so its ink keeps 5.2 / 24 of the glyph box inside (the trailing edge) */
-  --ui-edge-outdent:calc((var(--ctl-h) - var(--ui-dismiss-size,16px)) / 2 + var(--ui-dismiss-size,16px) * 5.2 / 24)}
-/* Touch: the close reaches 44 px through ::after; its ::before is the glyph, which stays centred. */
-@media (any-pointer:coarse) {
-  :where(.ui-close:is(button,a)) {position:relative}
-  .ui-close:is(button,a)::after {content:"";position:absolute;inset:min(0px, calc((100% - var(--ctl-h-touch)) / 2))}
-}
+  /* the × (--icon-close) draws from 5.2 to 18.8 of its glyph's 24 units: its ink sits that far inside the glyph box */
+  --ui-close-ink-inset:calc(var(--ui-dismiss-size,16px) * 5.2 / 24);
+  --ui-edge-outdent:calc((var(--ctl-h) - var(--ui-dismiss-size,16px)) / 2 + var(--ui-close-ink-inset))}
 :is(.ui-close:is(button,a),.ui-dismiss-glyph)::before {
   content:"";width:var(--ui-dismiss-size,16px);height:var(--ui-dismiss-size,16px);background:currentColor;
   -webkit-mask:var(--icon-close) center/contain no-repeat;mask:var(--icon-close) center/contain no-repeat}
@@ -245,10 +247,10 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
      which the line's own height as the floor restores (a feature that zeroes that floor keeps 12 px text exact). A
      switch row is trimmed itself: its knob and track centre on the row's box. A meta that holds badges or other boxes is not text and keeps its line. A field's
      own text cannot be trimmed: a search glyph or a select's chevron stays 0.2 to 0.3 px off its capitals. */
-  :is(.ui-row-title,.ui-row-detail,.ui-row-meta:not(:has(> :is(.ui-badge,.ui-dot,.ui-count,.ui-chip,.icon,img))),.ui-status-text,.ui-prop-value,
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-row-title,.ui-row-detail,.ui-row-meta:not(:has(> :is(.ui-badge,.ui-dot,.ui-count,.ui-chip,.icon,img))),.ui-status-text,.ui-prop-value,
     :is(.ui-checkbox-row,.ui-radio-row) > span:not(.ui-option-text),.ui-option-text > span,.ui-switch-row:has(> span)) {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64);min-block-size:1lh}
   /* In a table, the text cells of a row that holds row actions (a cell with a field or button keeps its own line). */
-  :is(.ui-table) tr:has(> td > .ui-row-actions) > td:not(:has(input,select,textarea,button)) {text-box:trim-both cap alphabetic;padding-block:calc(var(--s-2) + round(up,calc((1lh - 1cap) / 2),1px / 64)) calc(var(--s-2) + round(down,calc((1lh - 1cap) / 2),1px / 64))}
+  :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-table) tr:has(> td > .ui-row-actions) > td:not(:has(input,select,textarea,button)) {text-box:trim-both cap alphabetic;padding-block:calc(var(--s-2) + round(up,calc((1lh - 1cap) / 2),1px / 64)) calc(var(--s-2) + round(down,calc((1lh - 1cap) / 2),1px / 64))}
 }
 
 /* ---- Section header: a heading with its actions on the same row and a hairline under it ---------- */
@@ -426,11 +428,14 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 .ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > * {grid-column:1 / -1}
 .ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) {grid-template-columns:subgrid}
 .ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > .ui-row-text:first-child {grid-column:1 / 3}
-.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > :is(.ui-row-meta,.ui-badge,.ui-count,.ui-dot) {justify-self:end}
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > :is(.ui-row-meta,.ui-badge,.ui-count,.ui-dot,.ui-row-actions) {justify-self:end}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. Its rows keep their own height: a two-line row never shrinks to fit. */
 .ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:auto;grid-auto-rows:max-content}
-@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--row-h-touch))}}
+@media (any-pointer:coarse) {
+  .ui-list[data-fixed] {block-size:calc(8 * var(--ctl-h-lg))}
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) .ui-list[data-fixed] {block-size:calc(8 * var(--row-h-touch))}
+}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
 .ui-list[data-layout=flush][tabindex="0"] {outline:none}
@@ -461,7 +466,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row-title,.ui-row-detail) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.ui-row-detail,.ui-row-subtitle) {color:var(--muted);font-size:var(--fs-11)}
 :is(.ui-row) > :is(.ui-row-meta) {grid-column:3;color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
-:is(.ui-row) > :is(.ui-row-actions) {grid-column:4;justify-self:end;display:flex;gap:var(--s-2);--ui-control-height:var(--ctl-h-sm)}
+:is(.ui-row) > :is(.ui-row-actions) {grid-column:4;display:flex;gap:var(--s-2);--ui-control-height:var(--ctl-h-sm)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current=true],[aria-checked=true]) > :is(.ui-row-actions[data-reveal]),
 :where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current=true]) > td > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
@@ -491,6 +496,16 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row)[data-editing] > :is(.ui-row-text):last-child {grid-column-end:-1}
 :is(.ui-row)[data-editing] > :is(.ui-row-text) > :is(.ui-field) {box-sizing:border-box;inline-size:calc(100% + 2 * (var(--s-8) + 1px));max-inline-size:none;block-size:auto;min-block-size:0;
   margin-inline:calc(-1 * (var(--s-8) + 1px))}
+/* Where the title sits on its capitals (the edges' scope, below), the field's text sits on the title's baseline by
+   construction: the row's text box takes the title's trim and padding, and the field stands inline on that line's
+   baseline, reaching above and below it without growing the row. */
+@supports (text-box: trim-both cap alphabetic) {
+  :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-row)[data-editing] > :is(.ui-row-text) {
+    display:block;align-self:center;margin-block:0;text-box:trim-both cap alphabetic;
+    padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64);min-block-size:1lh}
+  :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-row)[data-editing] > :is(.ui-row-text) > :is(.ui-field) {
+    display:inline-block;vertical-align:baseline}
+}
 :is(.ui-row)[data-state=broken] :is(.ui-row-title) {color:var(--error);text-decoration:line-through var(--error)}
 :is(.ui-row)[data-state=pending] {color:var(--muted)}
 :is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
@@ -511,16 +526,20 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(-90deg)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
-/* Touch (decided 2026-12-17): list and table rows are 36 px, a two-line row as tall as it needs. A row's glyph keeps a
-   44 px wide hit area that stays inside its row, so it never takes a press meant for the row above or below; a glyph
-   beside another control keeps its own width, so neither takes the other's press. */
+/* Touch in what the library builds (a builder dialog, K.popover, a tool surface; decided 2026-12-17): list and table
+   rows are 36 px, a two-line row as tall as it needs; hand-built surfaces and the workbench keep main's rows. A control in a row takes the row's height as its hit area (--ui-hit-height,
+   controls.css). A glyph in a row's actions (a K.row, or a table cell) is pressed through the row's height and 44 px
+   across when it is alone, so it never takes a press meant for the row above or below; a glyph beside another control
+   keeps its own width. Hand-built action groups (the Projects panel's) keep their own hit areas. */
 @media (any-pointer:coarse) {
-  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--row-h-touch)}
-  :is(.ui-table) :where(tbody > tr) {block-size:var(--row-h-touch)}
-  :where(.ui-row,.ui-table td) {--ui-hit-height:var(--row-h-touch)}
-  :where(.ui-row-actions > .ui-icon-button) {position:relative}
-  :is(.ui-row-actions) > :is(.ui-icon-button)::after {content:"";position:absolute;inset:calc((var(--ui-control-height) - var(--row-h-touch)) / 2) 0}
-  :is(.ui-row-actions) > :is(.ui-icon-button):only-child::after {inset-inline:calc((var(--ui-control-height) - var(--ctl-h-touch)) / 2)}
+  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ctl-h-lg)}
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--row-h-touch)}
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-table) :where(tbody > tr) {block-size:var(--row-h-touch)}
+  /* A control in a row lives in the row's content (36 px less its 2 px padding); its hit area also takes the padding. */
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-row,.ui-table td) {--ui-hit-height:calc(var(--row-h-touch) - 2 * var(--s-2));--ui-hit-pad:var(--s-2)}
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(:is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button) {position:relative}
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button::after {content:"";position:absolute;inset:calc((var(--ui-control-height) - var(--row-h-touch)) / 2) 0}
+  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button:only-child::after {inset-inline:calc((var(--ui-control-height) - var(--ctl-h-touch)) / 2)}
 }
 
 button.ui-choice {--ui-checked-line:var(--accent);border:1px solid transparent;border-radius:var(--r-sm);background:var(--surface)}
@@ -546,7 +565,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 /* A table row's actions follow the list row's rule (above): small, shown on the selected row, on hover and on focus.
    Their cell is as narrow as they are and ends them on the cell's end, so a glyph has one x in every row. */
 :is(.ui-table) td > :is(.ui-row-actions) {display:inline-flex;gap:var(--s-2);vertical-align:middle;--ui-control-height:var(--ctl-h-sm)}
-:is(.ui-table) td:has(> .ui-row-actions) {inline-size:1%;text-align:end;white-space:nowrap}
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-table) td:has(> .ui-row-actions) {inline-size:1%;text-align:end;white-space:nowrap}
 
 /* ---- Matrix: a grid of value cells under column heads with row heads (clearance by object kind) -- */
 :is(.ui-matrix) {border-collapse:separate;border-spacing:var(--s-8) var(--s-6);margin:0 calc(-1 * var(--s-8)) var(--s-6);font-size:var(--fs-12)}
@@ -719,7 +738,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 /* The side list under its heading (K.section(noun, {quiet, actions:[+]}) around the list): the noun, muted as a sidebar's
    group label, starts on the rows' text and the + sits at the end; the list scrolls under the heading. */
 .ui-manager-side > .ui-section {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0}
-.ui-manager-side > .ui-section > .ui-section-head {margin:0;padding:var(--s-8) calc(var(--s-6) + var(--s-8)) 0}
+.ui-manager-side > .ui-section > .ui-section-head {margin:0;padding:var(--s-8) var(--s-6) 0 calc(var(--s-6) + var(--s-8))}
+/* A side list made of a K.list ends its heading's + on the rows' text edge too. */
+.ui-manager-side:has(> .ui-section > .ui-list[data-columns]) > .ui-section > .ui-section-head {padding-inline-end:calc(var(--s-6) + var(--s-8))}
 .ui-manager-side > .ui-section > .ui-section-head > .ui-section-title {color:var(--muted)}
 :is(.ui-manager-side-foot) {
   display:flex;align-items:center;gap:var(--s-6);flex:none;padding:var(--s-8);
