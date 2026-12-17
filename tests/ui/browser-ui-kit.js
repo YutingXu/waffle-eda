@@ -301,7 +301,8 @@ function alignment(page) {
     const button = K.button("Show history", {variant:"quiet"}), label = button.firstChild;
     button.prepend(K.icon("history")); label.replaceWith(K.el("span", null, label.textContent));
     const popover = K.popover({title:"Snap", onClose() {}});
-    host.append(table, check, radio, toggle, search, select, button, popover);
+    const actionRow = K.row({title:"Low cost", meta:"5 fitted", actions:[K.iconButton("delete", "Delete Low cost", {size:"sm"})], reveal:false});
+    host.append(table, check, radio, toggle, search, select, button, popover, K.list([actionRow], {label:"Variants"}));
     const dialog = WaffleShell.dialog({title:"Layer stack manager", badges:[["Draft", "warning"]], actions:[]}), title = dialog.querySelector("h2");
     const row = (cell, text) => centre(cell.firstChild) - textCap(text);
     const out = {
@@ -315,7 +316,8 @@ function alignment(page) {
       "select chevron":centre(select) - fieldCap(select), // the chevron is a background centred in the select's box
       "badge after a dialog title":centre(dialog.querySelector(".ui-badge")) - textCap(title),
       "× in a dialog head":centre(dialog.querySelector(".ui-close")) - textCap(title),
-      "× in a popover head":centre(popover.querySelector(".ui-close")) - textCap(popover.querySelector("h2"))};
+      "× in a popover head":centre(popover.querySelector(".ui-close")) - textCap(popover.querySelector("h2")),
+      "row action":ink(actionRow.querySelector(".ui-row-actions svg")) - textCap(actionRow.querySelector(".ui-row-title"))};
     dialog.close();
     host.remove();
     return out;
@@ -390,6 +392,46 @@ async function sideList(page) {
   await page.evaluate(() => window.side.remove());
 }
 
+// A side list's rows in a dialog: removing, renaming and duplicating live in each row's context menu (K.row({menu})),
+// which opens on a right-click and on Shift+F10, and paints as it does outside a dialog: idle items have no fill, the
+// active one takes the menu highlight. A row that has actions beside rows that do not keeps the meta column in line,
+// whether its actions show or not.
+async function rowMenus(page) {
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.menuRuns = [];
+    const entries = name => [{label:"Rename", run:() => window.menuRuns.push("Rename " + name)}, {label:"Delete", run:() => window.menuRuns.push("Delete " + name)}];
+    const rows = [["Base design", "7 fitted", false], ["Low cost", "5 fitted", true], ["Evaluation kit", "12 fitted", false]].map(([title, meta, removable]) =>
+      Object.assign(K.row({title, meta, menu:() => entries(title), actions:removable ? [K.iconButton("delete", "Delete " + title, {size:"sm"})] : []}), {tabIndex:-1}));
+    window.menuDialog = WaffleShell.dialog({title:"Variants", body:[K.list(rows, {label:"Variants"})], actions:[{label:"Close", role:"primary"}]});
+  });
+  const dialog = page.getByRole("dialog", {name:"Variants"}), rows = dialog.locator(".ui-row");
+  const metaEnds = () => rows.evaluateAll(all => all.map(r => Math.round(r.querySelector(".ui-row-meta").getBoundingClientRect().right)));
+  const atRest = await metaEnds();
+  await rows.nth(1).hover();
+  assert.equal(await rows.nth(1).locator(".ui-row-actions").evaluate(n => getComputedStyle(n).visibility), "visible");
+  assert.deepEqual([new Set(atRest).size, await metaEnds()], [1, atRest], "every row's meta ends on one line, actions shown or not");
+  const faces = async menu => menu.locator(".nav-menu-item").evaluateAll(items => {
+    const probe = document.createElement("i"); items[0].closest(".nav-menu").append(probe);
+    probe.style.color = "var(--selection)";
+    const selection = getComputedStyle(probe).color;
+    probe.remove();
+    return items.map(item => item === document.activeElement ? getComputedStyle(item).backgroundColor === selection : getComputedStyle(item).backgroundColor);
+  });
+  await rows.nth(2).click({button:"right"});
+  const menu = page.getByRole("menu", {name:"Evaluation kit"});
+  await menu.waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.deepEqual((await faces(menu)).sort(), ["rgba(0, 0, 0, 0)", true], "a context menu in a dialog: an idle item has no fill, the active one the highlight");
+  await menu.getByRole("menuitem", {name:"Delete"}).click();
+  await rows.nth(1).focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menu", {name:"Low cost"}).getByRole("menuitem", {name:"Rename"}).click();
+  assert.deepEqual(await page.evaluate(() => window.menuRuns), ["Delete Evaluation kit", "Rename Low cost"]);
+  assert.ok(await dialog.isVisible(), "a context menu's Escape and commands leave the dialog open");
+  await page.evaluate(() => window.menuDialog.close());
+}
+
 // The parts the dialog standard adds to the library (docs/ui-library.md) and its library defects L1 to L7, measured in
 // the real stylesheets: each builder's markup, the geometry that makes it one shape everywhere, and each defect's fix.
 async function libraryParts(browser, touch) {
@@ -416,6 +458,7 @@ async function libraryParts(browser, touch) {
     for (const [pairing, offset] of Object.entries(await alignment(page)))
       assert.ok(Math.abs(offset) <= .5, `${pairing} sits ${offset.toFixed(2)} px off the cap-height centre of its text`);
     await sideList(page);
+    await rowMenus(page);
     if (touch) { assert.deepEqual(errors, []); return; }
 
     const parts = await page.evaluate(async () => {

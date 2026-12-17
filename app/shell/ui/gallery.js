@@ -345,6 +345,8 @@ globalThis.WaffleUIGallery = (() => {
           k.row({title: "Power", icon: "schematic", detail: "Sheet 2", selected: true, actions: [k.iconButton("delete", "Remove", {size: "sm"})], reveal: false}),
           k.row({title: "Removed view", icon: "dview", state: "broken", detail: "Target deleted"}),
           k.row({title: "Loading revision…", icon: "open", state: "pending", meta: k.spinner({size: "sm", label: "Loading"})})], {label: "Documents"})),
+        specimen("Context menu", k.list([k.row({title: "Low cost", meta: "5 fitted", menu: () => [{label: "Rename…", run: () => {}}, {label: "Duplicate", run: () => {}}, "-", {label: "Delete", run: () => {}}]}),
+          k.row({title: "Evaluation kit", meta: "12 fitted"})], {label: "Variants"})),
         specimen("Pressable rows", k.list([k.row({title: "Open the board", icon: "board", press: true, run: () => {}}), k.row({title: "Board.PcbDoc", detail: "Opened 2 min ago", icon: "board"})], {label: "Start"})),
         specimen("Fixed height", fixedList),
         specimen("Flush list", flushList),

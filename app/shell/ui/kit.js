@@ -546,14 +546,30 @@ globalThis.WaffleUIKit = (() => {
     }
     return row;
   }
+  // A row's context menu: a right-click or a touch hold (the contextmenu event) opens it at the pointer, the menu key or
+  // Shift+F10 under the row, through WaffleContextMenu.popup, which hands the focus back to the row.
+  function rowMenu(r, menu, heading) {
+    const open = (event, pointer) => {
+      event.preventDefault();
+      const box = r.getBoundingClientRect(), x = pointer ? event.clientX : box.left + 8, y = pointer ? event.clientY : box.bottom;
+      G.WaffleLazy.need("WaffleContextMenu").then(m => m.popup({host: G.WaffleNavHost}, typeof menu === "function" ? menu() : menu, heading, x, y, r, {pointer}),
+        error => G.WaffleNavHost.info(error.message));
+    };
+    r.addEventListener("contextmenu", event => open(event, true));
+    r.addEventListener("keydown", event => {
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) open(event, false);
+    });
+  }
   /** A list row. Pass selected for the selection fill, checked for a radio-like choice (role "radio",
    *  aria-checked), depth/expanded for a tree row. press marks a row whose run is a command (its title in the
-   *  accent ink), not a choice. */
-  function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press} = {}) {
+   *  accent ink), not a choice. menu gives the row a context menu (the entries of WaffleContextMenu.dropdown, or a
+   *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. */
+  function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
     const tree = depth != null || expanded != null;
     const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
     if (press) r.dataset.press = "";
+    if (menu) rowMenu(r, menu, title);
     else if (role) r.setAttribute("role", tree ? "treeitem" : role);
     if (depth) r.style.setProperty("--ui-depth", String(depth));
     if (expanded != null) r.setAttribute("aria-expanded", String(!!expanded));

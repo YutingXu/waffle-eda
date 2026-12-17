@@ -38,4 +38,4 @@
 .work-dialog .whats-new-list .whats-new-go {min-height:0;height:auto;padding:0;border:0;background:none;color:var(--focus);font-size:inherit;text-decoration:underline;text-underline-offset:2px;cursor:default}
 .work-dialog .whats-new-list .whats-new-go:hover {color:var(--ink)}
 
-.action-menu .nav-menu-item {border:0;background:transparent;justify-content:flex-start}
+.action-menu .nav-menu-item {justify-content:flex-start}
