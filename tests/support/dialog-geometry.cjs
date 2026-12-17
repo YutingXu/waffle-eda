@@ -413,7 +413,8 @@ async function dialogSections(scope) {
 // host rule such as `.work-dialog h3` cannot restyle it: the same font size and no margins as a title outside any
 // dialog. The title's optical centre, halfway between its cap line and its baseline, lies on the centre line of
 // every action on its head: the action's box, its icon and its own text. 0.25 CSS px, because a title centred
-// by its line box instead of its cap height is about 0.3 px off.
+// by its line box instead of its cap height is about 0.3 px off. A head that adds a top inset (a rule line and
+// padding) keeps the library head's full height below it, so its title still clears the hairline.
 const SECTION_HEAD_TOLERANCE = 0.25;
 
 function measureSectionHeads(root, {reader, measure, tolerance}) {
@@ -425,6 +426,11 @@ function measureSectionHeads(root, {reader, measure, tolerance}) {
   library.append(doc.createElement("h3"));
   library.firstChild.className = "ui-section-title"; library.firstChild.textContent = "Section";
   doc.body.append(library);
+  // The part of a head below its top border and padding.
+  const body = node => {
+    const style = getComputedStyle(node);
+    return node.getBoundingClientRect().height - parseFloat(style.borderTopWidth) - parseFloat(style.paddingTop);
+  };
   const face = node => {
     const style = getComputedStyle(node);
     return {fontSize:parseFloat(style.fontSize), marginTop:parseFloat(style.marginTop), marginBottom:parseFloat(style.marginBottom)};
@@ -441,7 +447,7 @@ function measureSectionHeads(root, {reader, measure, tolerance}) {
     return null;
   };
   try {
-    const expected = face(library.firstChild), result = [];
+    const expected = face(library.firstChild), height = body(library), result = [];
     for (const head of root.querySelectorAll(".ui-section-head")) {
       const title = head.querySelector(":scope > .ui-section-title");
       if (!visible(head) || !visible(title)) continue;
@@ -449,7 +455,8 @@ function measureSectionHeads(root, {reader, measure, tolerance}) {
       const metric = (kind, value, target, extra = {}) => ({kind:`section ${kind}`, label, actual:value, expected:target, ...extra});
       result.push(metric("title font size", actual.fontSize, expected.fontSize),
         metric("title margin top", actual.marginTop, expected.marginTop),
-        metric("title margin bottom", actual.marginBottom, expected.marginBottom));
+        metric("title margin bottom", actual.marginBottom, expected.marginBottom),
+        metric("head height lost under its top inset", Math.max(0, height - body(head)), 0));
       if (!titleText) continue;
       const titleCentre = texts.capCentre(titleText);
       const wrapper = head.querySelector(":scope > .ui-section-actions");

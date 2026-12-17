@@ -29,7 +29,8 @@
 .cm-dialog .ui-sheet-grid tbody tr.sel td {background:color-mix(in srgb,var(--selection) 70%,var(--paper));color:var(--selection-ink)}
 .cm-dialog .ui-sheet-grid tbody tr.sel td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
 .cm-dialog .ui-sheet-grid td.cell-active {outline:2px solid var(--focus);outline-offset:-2px}
-.cm-spacing-sec {margin-top:var(--s-12);padding-top:var(--s-8);border-top:1px solid var(--line)}
+/* The rule and its 8 px sit above the library head's 24 px, which counts its content box. */
+.cm-spacing-sec {box-sizing:content-box;margin-top:var(--s-12);padding-top:var(--s-8);border-top:1px solid var(--line)}
 .cm-dialog .ui-sheet-grid td.editable {cursor:text}
 .cm-dialog .ui-sheet-grid td.inherited {color:var(--faint)}
 .cm-dialog .ui-sheet-grid td.bad {color:var(--error-ink);font-weight:600;background:color-mix(in srgb,var(--err-mark) 14%,var(--paper))}

@@ -506,6 +506,15 @@ function cases(page) {
         await button(dialog("Clear all learned data?"), "Clear All Learned Data").waitFor();
       },
     },
+    {
+      // The Spacing tab's hand-built per-net section head sits under its own rule line (#528).
+      name:"Per-net spacing rules on the Constraint Manager's Spacing tab",
+      async open() {
+        const manager = await openFor("pcb", null, "constraints", "Constraint Manager");
+        await manager.getByRole("tab", {name:"Spacing", exact:true}).first().click();
+        await manager.locator(".cm-spacing-sec .ui-section-title").waitFor();
+      },
+    },
   ];
 }
 
