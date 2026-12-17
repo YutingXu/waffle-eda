@@ -69,7 +69,7 @@ async function run(browser) {
       WaffleNavHost.act("query-panel");
     });
     await page.locator(".query-input").fill("IsTrack");
-    await page.locator(".query-apply").click();
+    await page.locator(".panel-query").getByRole("button", {name: "Apply", exact: true}).click();
     const {result:selection, selectedCount} = await stopRecording(1, 4000);
     assert(selectedCount > 1);
     assert.equal(selection.steps.length, 1);

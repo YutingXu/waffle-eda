@@ -328,7 +328,7 @@ module.exports = async function shortcutLabels(browser) {
 
       await page.evaluate(() => WaffleNavHost.act("query-panel"));
       const filter = page.locator(".panel-query:visible"), clear = filter.getByRole("button", {name:"Clear", exact:true});
-      assert.equal(await filter.locator('.query-apply').getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
+      assert.equal(await filter.getByRole("button", {name:"Apply", exact:true}).getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
       await assertTitle(clear, "Clear the filter", "query-clear");
       await page.evaluate(() => WaffleKeymap.setBindings("query-clear", []));
       await assertTitle(clear, "Clear the filter", "query-clear");
