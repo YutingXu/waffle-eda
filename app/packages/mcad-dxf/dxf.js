@@ -394,6 +394,8 @@ globalThis.WaffleDXF = (() => {
       if (t.code === 0 && t.value === "ENDSEC") t.next();
     }
     if (!sawSection) throw Error("This file is not an ASCII DXF drawing.");
+    // The text ran out before the EOF group: whatever followed the last complete entity is missing.
+    if (t.done) warn("The DXF file ends without its EOF marker: it is incomplete");
     const code = header.$INSUNITS;
     const detected = INSUNITS[code] ? {code, name: UNIT_NAMES[code], mm: INSUNITS[code], assumed: false}
       : header.$MEASUREMENT === 0 ? {code: 0, name: "in", mm: 25.4, assumed: true} : {code: code || 0, name: "mm", mm: 1, assumed: true};
@@ -419,14 +421,16 @@ globalThis.WaffleDXF = (() => {
     for (const e of entities) if (!layers || layers.has(e.layer)) S.contourBounds(e.segs, b);
     return b[0] === Infinity ? null : b;
   }
-  // Segments of the chosen layers in millimetres: model = file * mm + offset.
+  // Segments of the chosen layers in millimetres: model = file * mm + offset. Line ends are rounded
+  // to the micrometre; an arc keeps its exact centre and radius, so its ends (which the board shape
+  // welds its lines to) stay the file's own points and a write/read cycle cannot creep.
   function segments(result, opt = {}) {
     const k = opt.mm ?? result.units.mm, off = opt.offset || [0, 0], layers = opt.layers ? new Set(opt.layers) : null;
     const r6 = v => Math.round(v * 1e6) / 1e6 + 0, P = p => [r6(p[0] * k + off[0]), r6(p[1] * k + off[1])];
     const out = [];
     result.entities.forEach((e, i) => {
       if (layers && !layers.has(e.layer)) return;
-      for (const g of e.segs) out.push({seg: g.kind === "line" ? {kind: "line", a: P(g.a), b: P(g.b)} : {kind: "arc", c: P(g.c), r: r6(g.r * k), start: g.start, end: g.end, ccw: g.ccw}, id: null, entity: i});
+      for (const g of e.segs) out.push({seg: g.kind === "line" ? {kind: "line", a: P(g.a), b: P(g.b)} : {kind: "arc", c: [g.c[0] * k + off[0], g.c[1] * k + off[1]], r: g.r * k, start: g.start, end: g.end, ccw: g.ccw}, id: null, entity: i});
     });
     return out;
   }
@@ -525,6 +529,10 @@ globalThis.WaffleDXF = (() => {
         while (j < segs.length) { const a = S.ends(segs[j - 1])[1], b = S.ends(segs[j])[0]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-6) break; j++; }
         const run = segs.slice(i, j), first = S.ends(run[0])[0], last = S.ends(run[run.length - 1])[1];
         const closed = e.closed && i === 0 && j === segs.length && Math.hypot(first[0] - last[0], first[1] - last[1]) < 1e-6;
+        i = j;
+        // A run shorter than the written precision would be a polyline of one point, which readers drop.
+        const at = p => fx(p[0]) + "," + fy(p[1]);
+        if (run.every(g => g.kind === "line" && at(g.a) === at(g.b))) continue;
         push(0, "POLYLINE", 8, L8, 66, "1", 10, "0", 20, "0", 30, "0", 70, closed ? "1" : "0");
         for (const g of run) {
           const a = S.ends(g)[0], bl = S.bulgeOf(g);
@@ -533,7 +541,6 @@ globalThis.WaffleDXF = (() => {
         }
         if (!closed) push(0, "VERTEX", 8, L8, 10, fx(last[0]), 20, fy(last[1]), 30, "0");
         push(0, "SEQEND", 8, L8);
-        i = j;
       }
     }
     const head = [];

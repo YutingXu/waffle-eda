@@ -135,19 +135,20 @@ globalThis.WaffleKiCadImport = (() => {
     F().spend(points.length);
     points[0] = P(a);
     points[points.length - 1] = P(b);
-    return {points, arc};
+    return {points, arc: A.fileArc(arc)};
   }
-  // A drawn arc keeps the importer's sampled points and gains the exact arc they follow (model.js pathArc).
+  // A drawn arc keeps the importer's sampled points and gains the exact arc they follow (model.js pathArc),
+  // as the saved project holds it (model.js fileArc).
   // An arc given by its centre and angle (KiCad 5) brings the exact arc; three points are fitted.
   const drawnArc = through => {
     const arc = through && (through.exact || G().arcFrom3(through.a, through.m, through.b));
-    return arc ? {arc} : {};
+    return arc ? {arc: A.fileArc(arc)} : {};
   };
   // A symbol arc as the symbol editor holds it (sch-curves.js arc): screen degrees, clockwise from start to end.
   function symbolArc(points, g) {
     if (!g) return {points};
-    const start = -(g.ccw ? g.end : g.start);
-    return {points, arc: {x: g.c[0], y: g.c[1], r: g.r, start, end: start + Math.abs(A.arcSweep(g))}};
+    const f = A.fileArc(g), start = -(f.ccw ? f.end : f.start);
+    return {points, arc: {x: f.c[0], y: f.c[1], r: f.r, start, end: start + Math.abs(A.arcSweep(f))}};
   }
   // ------------------------------------------------------------ shared geometry
   // A cubic Bézier as 16 even steps beside its control points relative to the first, sampled by
@@ -386,7 +387,10 @@ globalThis.WaffleKiCadImport = (() => {
         continue;
       }
       const [x, y] = position, ka = num(at?.[3]);
-      const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -ka || 0;
+      // KiCad's -90 and 270 are one turn: read in [-180, 180) as KiCad writes it, a board written back
+      // reads the same (a turn added or taken off is rounded back to the source's digits).
+      const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
+      const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
       if (lockedOf(fp, 2)) item.locked = true;
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version);
@@ -447,7 +451,8 @@ globalThis.WaffleKiCadImport = (() => {
         } else if (head === "fp_text" && k[1] === "user" || head === "property" && !["Reference", "Value"].includes(k[1]) && !hidden(k) && one(k, "at") && k[2]) {
           const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
           if (!l || !p || hidden(k)) return;
-          const original = String(k[2] || "");
+          // KiCad 5 wrote a footprint's own fields as %R and %V; KiCad reads them as ${REFERENCE} and ${VALUE}.
+          const original = ({"%R": "${REFERENCE}", "%V": "${VALUE}"})[k[2]] || String(k[2] || "");
           // Text that names the footprint's fields (${REFERENCE}, ${VALUE}, ${MPN}) stays as written and shows
           // the part's values as they change (Waffle.partText). Other text variables (${LAYER}) have no
           // value here: a lone one is omitted, and ${REFERENCE} inside other text reads the designator.
@@ -586,14 +591,14 @@ globalThis.WaffleKiCadImport = (() => {
         const width = strokeWidth(k), net = netOf(one(k, "net"));
         const points = prim.circle ? G().circlePoints(prim.circle.c, prim.circle.r) : prim.points.map(P);
         const closed = !!prim.closed || !!prim.circle;
-        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)});
-        else doc.items.push({id: A.id(), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
+        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points, ...drawnArc(prim.arc), layer: l, width: width || .2, net, ...lockFields(k)});
+        else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points, ...drawnArc(prim.arc),
           layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)});
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
         // A knockout text is cut out of a filled box (pcb-text.js inverted).
-        doc.items.push({id: A.id(), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
           ...shapeStyle(k), ...(one(k, "layer")?.includes("knockout") ? {inverted: true} : {}), ...lockFields(k, 2)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
@@ -813,7 +818,8 @@ globalThis.WaffleKiCadImport = (() => {
       pad.layer = "Multi";
       if (!(pad.drill > 0)) pad.drill = r4(Math.min(w, h) / 2);
       if (type === "np_thru_hole") { pad.plated = false; pad.number = ""; }
-      else if (pad.slotLength) pad.plated = true;
+      // A slot, and an unnumbered hole the writers would otherwise take for a mechanical one, say they are plated.
+      else if (pad.slotLength || !pad.number) pad.plated = true;
     } else if (copper) {
       const cu = layers.find(l => /\.Cu$/.test(l) && !l.startsWith("*"));
       pad.layer = cu === "B.Cu" ? "Bottom" : /^In(\d+)\.Cu$/.test(cu || "") ? "Inner " + /\d+/.exec(cu)[0] : "Top";
@@ -863,7 +869,7 @@ globalThis.WaffleKiCadImport = (() => {
       // editor's keep-out mask (model.js keepoutBits); all five blocked is the unmasked keep-out.
       const cu = [...new Set(layers.map(L.layer).filter(isCopper))], every = L.copperNames.map(L.layer).every(l => cu.includes(l));
       const mask = Object.entries(KEEPOUT_KINDS).reduce((m, [name, kinds]) => val(keep, name) === "not_allowed" ? kinds.reduce((b, kind) => b | A.keepoutBits[kind], m) : m, 0);
-      const area = {kind: "graphic", points: [...points, points[0]], width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
+      const area = {...sourceIdentity(k), kind: "graphic", points: [...points, points[0]], width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
       if (cu.length > 1 && every) doc.items.push({id: A.id(), ...area, layer: "Keepout"});
       else for (const l of cu) doc.items.push({id: A.id(), ...area, layer: l, keepout: true});
       notes.add("Rule areas (keepouts) import as keep-out areas");
@@ -887,6 +893,7 @@ globalThis.WaffleKiCadImport = (() => {
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: style === "none" ? "none" : "direct", pourOverSameNet: true,
         removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
+      Object.assign(item, sourceIdentity(k));
       if (lockedOf(k)) item.locked = true;
       if (clearance >= 0) item.clearance = clearance;
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
@@ -991,7 +998,7 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "pin") {
         const at = one(k, "at"), len = num(val(k, "length"), 2.54), ang = num(at?.[3]) * Math.PI / 180;
         const c = [num(at?.[1]), num(at?.[2])], body = [c[0] + len * Math.cos(ang), c[1] + len * Math.sin(ang)];
-        const number = String(val(k, "number") ?? ""), pinName = plain(val(k, "name") ?? ""), isHidden = flag(k, "hide");
+        const number = String(val(k, "number") ?? ""), pinName = unescape(val(k, "name") ?? ""), isHidden = flag(k, "hide");
         const [hx, hy] = map(c), inner = map(body);
         // Pins drawn in both De Morgan styles are one electrical pin: keep the normal one.
         if (tag.alt === true && sections.some(x => x.style === 1)) {
@@ -1016,8 +1023,8 @@ globalThis.WaffleKiCadImport = (() => {
         if (len > 0) shapes.push({kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...pinTag});
         const dx = Math.sign(r4(inner[0] - hx));
         if (!namesHidden && pinName && pinName !== "~" && dx) {
-          const size = textSize(one(k, "name")), w = pinName.length * size * .6, gap = offset > 0 ? offset : .4;
-          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: pinName, size, style: "body", kicadPinName: true, ...pinTag});
+          const shown = KR.stripOverbar(pinName), size = textSize(one(k, "name")), w = shown.length * size * .6, gap = offset > 0 ? offset : .4;
+          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: shown, size, style: "body", kicadPinName: true, ...pinTag});
         }
       }
       if (audit && head !== "pin") {
@@ -1127,7 +1134,7 @@ globalThis.WaffleKiCadImport = (() => {
           const pstyle = powerStyle(libId, value), base = pstyle === "bar" ? 1 : 3;
           // Rotate the symbol's direction, then mirror it (x: up and down swap, y: left and right).
           const turned = ((base + Math.round(ka / 90)) % 4 + 4) % 4;
-          doc.items.push({id: A.id(), kind: "power", x: P(pin)[0], y: P(pin)[1], text: plain(value), style: pstyle,
+          doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "power", x: P(pin)[0], y: P(pin)[1], text: unescape(value), style: pstyle,
             direction: my < 0 ? (4 - turned) % 4 : mirror === "y" ? (6 - turned) % 4 : turned, showName: !hidden(fields.Value || [])});
           return;
         }
@@ -1173,27 +1180,27 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "wire" || head === "bus") {
         const p = pts(k).map(P);
         if (p.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: head, points: p});
-      } else if (head === "junction") { const p = xy(k, "at"); doc.items.push({id: A.id(), kind: "junction", x: p[0], y: p[1]}); }
-      else if (head === "no_connect") { const p = xy(k, "at"); doc.items.push({id: A.id(), kind: "noerc", x: p[0], y: p[1]}); }
+      } else if (head === "junction") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "junction", x: p[0], y: p[1]}); }
+      else if (head === "no_connect") { const p = xy(k, "at"); doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "noerc", x: p[0], y: p[1]}); }
       else if (head === "bus_entry") {
         const p = xy(k, "at"), s = xy(k, "size") || [2.54, 2.54], size = Math.hypot(s[0], s[1]) / Math.SQRT2;
-        if (size > 0) doc.items.push({id: A.id(), kind: "busentry", x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
+        if (size > 0) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "busentry", x: p[0], y: p[1], size: r4(size), angle: r4(Math.atan2(s[1], s[0]) * 180 / Math.PI + 45)});
       } else if (head === "label" || head === "global_label" || head === "hierarchical_label") {
-        const at = one(k, "at"), x = num(at?.[1]), y = num(at?.[2]), angle = r4(norm(-num(at?.[3]))), textV = plain(k[1]);
+        const at = one(k, "at"), x = num(at?.[1]), y = num(at?.[2]), angle = r4(norm(-num(at?.[3]))), textV = unescape(k[1]);
         if (!textV) return;
-        if (head === "label") doc.items.push({id: A.id(), kind: "netlabel", x, y, text: textV, angle});
+        if (head === "label") doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "netlabel", x, y, text: textV, angle});
         else {
           const shape = val(k, "shape"), io = Object.hasOwn(LABEL_IO, shape) ? LABEL_IO[shape] : "unspecified";
           if (head === "global_label") {
-            doc.items.push({id: A.id(), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io})});
+            doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "offsheet", x, y, text: textV, angle, ...(io === "unspecified" ? {} : {io})});
             const loss = globalShapeLoss(shape);
             if (loss) notes.add(loss);
-          } else doc.items.push({id: A.id(), kind: "port", x, y, text: textV, io, angle});
+          } else doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "port", x, y, text: textV, io, angle});
         }
       } else if (head === "text") {
         const at = one(k, "at");
         if (!at || !k[1]) return;
-        doc.items.push({id: A.id(), kind: "label", x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: num(at[1]), y: num(at[2]), text: plain(k[1]), angle: -num(at[3]) || 0, size: textSize(k)});
       } else if (head === "text_box") {
         const at = xy(k, "at") || xy(k, "start"), size = xy(k, "size");
         if (at && size && size[0] > 0 && size[1] > 0) doc.items.push({id: A.id(), kind: "textframe", x: at[0], y: at[1], w: size[0], h: size[1], text: plain(k[1])});
@@ -1204,7 +1211,7 @@ globalThis.WaffleKiCadImport = (() => {
         else if (head === "rectangle") { const a = xy(k, "start"), b = xy(k, "end"); p = [a, [b[0], a[1]], b, [a[0], b[1]], a]; }
         else if (head === "circle") p = G().circlePoints(xy(k, "center"), num(val(k, "radius"), 1));
         else { const through = {a: xy(k, "start"), m: xy(k, "mid"), b: xy(k, "end")}; p = G().arc3(through.a, through.m, through.b); exact = drawnArc(through); }
-        if (p?.length >= 2) doc.items.push({id: A.id(), kind: "graphic", points: p.map(P), ...exact, width: strokeWidth(k)});
+        if (p?.length >= 2) doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "graphic", points: p.map(P), ...exact, width: strokeWidth(k)});
       } else if (head === "sheet") {
         const at = xy(k, "at"), size = xy(k, "size");
         if (!at || !size) return;
@@ -1217,13 +1224,13 @@ globalThis.WaffleKiCadImport = (() => {
           const q = xy(p, "at"), e = 0.01;
           if (!q) { audit?.record("sheet-entry", "dropped", p, null, malformed); continue; }
           const side = Math.abs(q[0] - at[0]) < e ? "left" : Math.abs(q[0] - at[0] - size[0]) < e ? "right" : Math.abs(q[1] - at[1]) < e ? "top" : "bottom";
-          entries.push({id: A.id(), name: plain(p[1]), side, offset: r4(side === "left" || side === "right" ? q[1] - at[1] : q[0] - at[0]), io: Object.hasOwn(LABEL_IO, p[2]) ? LABEL_IO[p[2]] : "unspecified"});
+          entries.push({id: A.id(), name: unescape(p[1]), side, offset: r4(side === "left" || side === "right" ? q[1] - at[1] : q[0] - at[0]), io: Object.hasOwn(LABEL_IO, p[2]) ? LABEL_IO[p[2]] : "unspecified"});
           if (audit) {
             const reason = ioApprox(p[2]) ? "The source I/O type is mapped to a native direction." : undefined;
             audit.record("sheet-entry", reason ? "approximated" : "kept", p, entries.at(-1), reason);
           }
         }
-        doc.items.push({id: A.id(), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || "")});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "sheetsymbol", x: at[0], y: at[1], w: size[0], h: size[1], name: sheetName, sheet: "", ...(file ? {file} : {}), entries, kicadUuid: String(val(k, "uuid") || "")});
       } else if (head === "image") {
         const data=one(k,"data"),center=xy(k,"at"),scale=num(val(k,"scale"),1);
         const encoded=data?.slice(1).join("")||"";
@@ -1254,9 +1261,9 @@ globalThis.WaffleKiCadImport = (() => {
           else if (head === "hierarchical_label" && ioApprox(val(k, "shape"))) reason = "The source label's electrical shape is simplified.";
           else if (head === "symbol" && doc.items.length > first + 1) reason = "Hidden power pins use generated named wires to retain their connectivity.";
         } else if (!reason) {
-          reason = head === "bus_alias" ? "Named bus aliases are not expanded." : ["part", "wire", "bus", "busentry", "sheetsymbol", "junction", "graphic", "label", "netlabel"].includes(kind) ? malformed : unsupported;
+          reason = head === "bus_alias" ? aliasReason : ["part", "wire", "bus", "busentry", "sheetsymbol", "junction", "graphic", "label", "netlabel"].includes(kind) ? malformed : unsupported;
         }
-        audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
+        audit.record(kind, !item && head !== "bus_alias" ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
         if (item?.kind === "sheetsymbol" && item.file) {
           let links = sheetLinks.get(doc);
           if (!links) sheetLinks.set(doc, links = []);
@@ -1278,13 +1285,14 @@ globalThis.WaffleKiCadImport = (() => {
     // expand to their members (sch-objects.js), and differently named buses drawn as one bus
     // alias their members (hierarchy.js), as in KiCad.
     doc.netScope = "hierarchical";
-    const aliasCount = all(t, "bus_alias").length;
-    if (aliasCount) notes.add("Bus aliases (" + aliasCount + ") are not expanded: buses that use one connect only through their member labels");
+    const aliases = all(t, "bus_alias").map(a => [unescape(a[1]), (one(a, "members") || []).slice(1).map(unescape)]);
+    if (aliases.length) notes.add("Bus aliases (" + aliases.length + ") " + (aliasReady() ? "are written out as their members in the bus names that use them" : "are not expanded: buses that use one connect only through their member labels"));
     doc.notes = notes.list();
     if (audit) for (const n of doc.notes) audit.note(n);
     const result = {documents: [doc], library: defs.list, notes: doc.notes.slice()};
     if (instances.size) result.kicadInstances = instances;
     if (instanceList.length) result.kicadInstanceList = instanceList;
+    if (aliases.length) result.kicadBusAliases = aliases;
     doc.kicadUuid = sheetUuid;
     return result;
   }
@@ -1432,7 +1440,13 @@ globalThis.WaffleKiCadImport = (() => {
   function applyCustomRules(board,source,minimumDiameter) {
     const R=globalThis.WaffleRules, set=board&&R.migrate(board.rules), list=[], notes=F().notebook();
     let priority=1;
+    // A constraint the project file already sets (a net class's via sizes, the board's via minimum) is
+    // read once: a rules file KiCad or Waffle wrote may repeat it, and reading it twice grew the rule book.
+    const Q=globalThis.WaffleDesignQueryRecord, where=s=>s?.source??Q.fromSelector(s).source;
+    const project=board?[...set.list,...(minimumDiameter!=null?[{type:"viaStyle",scope:{kind:"all"},diameterMin:minimumDiameter}]:[])]:[];
+    const known=(type,scope,fields)=>project.some(r=>r.type===type&&where(r.scope)===where(scope)&&Object.entries(fields).every(([k,v])=>v==null||r[k]===v));
     function add(type,scope,fields){
+      if(known(type,scope,fields))return;
       const id="KiCadConstraint-"+priority;
       list.push(makeRule(id,"KiCad custom constraint "+priority,type,priority++,scope,fields));
     }
@@ -1464,7 +1478,6 @@ globalThis.WaffleKiCadImport = (() => {
               if(floor!=null||max!=null)add("viaStyle",scope.scope,{diameterMin:floor,diameterMax:max});
               if(opt>0)add("viaStyle",scope.scope,{diameterPreferred:opt});
             }else{
-              const Q=globalThis.WaffleDesignQueryRecord;
               const holes=scope.via?Q.create(Q.fromSelector(scope.scope).source.replace(/^object/,"via")):scope.scope;
               if(min!=null||max!=null)add("holeSize",holes,{min:min??0,max:max??null});
               if(opt>0)add("viaStyle",scope.scope,{holePreferred:opt});
@@ -1578,6 +1591,24 @@ globalThis.WaffleKiCadImport = (() => {
     for (const d of docs) d.notes.push(note);
   }
   // Cross-file fixes once every file of a selection is read.
+  // KiCad looks a bus alias up on every sheet of the project; Waffle has no alias, so a bus group that
+  // names one (PHY{ULPI}) lists its members instead (PHY{DATA[0..7] CLK ~{RESET}}), connected as in KiCad.
+  const aliasReady = () => !!globalThis.WaffleSchObjects?.busGroup;
+  const aliasReason = "The alias is written out as its members in the bus names that use it.";
+  function expandAliases(docs, results) {
+    const aliases = new Map(results.flatMap(r => r.kicadBusAliases || [])), group = globalThis.WaffleSchObjects?.busGroup;
+    for (const r of results) delete r.kicadBusAliases;
+    if (!aliases.size || !group) return;
+    const expand = text => {
+      const g = group(text);
+      if (!g || !g.members.some(m => aliases.has(m))) return text;
+      return g.prefix + "{" + g.members.flatMap(m => aliases.get(m) || [m]).join(" ") + "}";
+    };
+    for (const doc of docs) if (doc.kind === "schematic") for (const i of doc.items) {
+      if (i.kind === "sheetsymbol") for (const e of i.entries || []) e.name = expand(e.name);
+      else if (["netlabel", "port", "offsheet"].includes(i.kind)) i.text = expand(i.text);
+    }
+  }
   function link(results, files = []) {
     const project = results.find(r => r.kicadProject)?.kicadProject;
     const evidence = project && projectReports.get(project);
@@ -1604,6 +1635,7 @@ globalThis.WaffleKiCadImport = (() => {
     }
     const tree = sheetGraph(docs);
     projectReferences(tree, project?.name);
+    expandAliases(docs, results);
     for (const doc of tree.sch) {
       const links = sheetLinks.get(doc);
       if (!links) continue;

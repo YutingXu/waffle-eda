@@ -25,10 +25,10 @@ globalThis.WafflePCBPours=(()=>{
     }
     if(cursor!==bytes.length)throw Error("Unrecognized Regions6 contour trailer.");
   }
-  // ids[i]: the Waffle polygon item made from Polygons6 record i, if any. Its
-  // stored islands are tagged with it (region.polygon), so they become that
+  // pours[i]: the Waffle polygon item made from Polygons6 record i, if any. Its
+  // stored islands are tagged with its id (region.polygon), so they become that
   // pour's current copper until it is repoured.
-  function read(bytes,zones,nets,toLayer,properties,ids,extended=false){
+  function read(bytes,zones,nets,toLayer,properties,pours,extended=false){
     const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),regions=[];
     let pos=0,total=0;
     while(pos<bytes.length){
@@ -58,7 +58,7 @@ globalThis.WafflePCBPours=(()=>{
         island={layer,net:nets.get(net)||"",bounds,count,data:encode(contours)};
       }
       // links:[] until WafflePolygonPour.adopt() finds the copper the island touches.
-      if(ids?.[poly]){island.polygon=ids[poly];island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
+      if(pours?.[poly]){island.polygon=pours[poly].id;island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
       regions.push(island);
     }
     return {regions,total};

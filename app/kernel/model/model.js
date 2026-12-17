@@ -51,13 +51,23 @@ globalThis.Waffle = (() => {
     for (const [k, v] of Object.entries(params)) for (const f in FIELD_KEYS) if (!out[f] && v && FIELD_KEYS[f].test(k)) out[f] = v;
     return out;
   };
+  // Code point order, which is the key order of a saved project (format-2-codec.js).
+  const codePointOrder = (a, b) => {
+    for (let i = 0; ; i++) {
+      const x = a.codePointAt(i), y = b.codePointAt(i);
+      if (x !== y) return x === undefined ? -1 : y === undefined ? 1 : x - y;
+      if (x === undefined) return 0;
+      if (x > 0xffff) i++;
+    }
+  };
   // Keep the selected placement ahead of its library defaults, including when
-  // the two spell the same purchasing field differently.
+  // the two spell the same purchasing field differently. Within one side, the first of two spellings
+  // is taken in saved key order, so an imported part reads the same before and after its first save.
   function parameters(item, def) {
     const out = Object.create(null);
     for (const source of [item?.parameters, def?.parameters]) {
       if (!source || typeof source !== "object") continue;
-      for (const [k, v] of Object.entries(source)) {
+      for (const [k, v] of Object.entries(source).sort(([a], [b]) => codePointOrder(a, b))) {
         const key = paramKey(k);
         if (key && !(key in out) && typeof v !== "object") out[key] = clean(v);
       }
@@ -196,6 +206,14 @@ globalThis.Waffle = (() => {
   function arcProjection(s, step = 6) {
     const sweep = arcSweep(s), n = Math.max(2, Math.ceil(Math.abs(sweep) / step));
     return Array.from({length: n + 1}, (_, i) => arcPoint(s, s.start + sweep * i / n));
+  }
+  // The arc a native project file holds (format-2-values.js): centre and radius on the 1 nm grid, start
+  // and sweep on the nanodegree, start in [0, 360). An importer that builds its arc this way gets the
+  // same record back when the saved project is opened, so its outputs do not move after the first save.
+  function fileArc(s) {
+    const nm = v => Math.round(v * 1e6) / 1e6 + 0, turn = 360e9, wrap = n => (n % turn + turn) % turn;
+    const start = wrap(Math.round(s.start * 1e9)), sweep = Math.round(arcSweep(s) * 1e9);
+    return {...s, c: s.c.map(nm), r: nm(s.r), start: start / 1e9, end: wrap(start + sweep) / 1e9, ccw: sweep > 0};
   }
   function transformArc(s, place, rotation = 0, mirrorX = false) {
     const angle = a => (mirrorX ? 180 - a : a) - rotation;
@@ -563,16 +581,18 @@ globalThis.Waffle = (() => {
     if (!source?.footprint || source.stub || source.mirrorOf) return def.footprint;
     const innerBefore = +legacy[2] || 0;
     const inner = Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l => /^Inner \d+$/.test(l?.key)).length : innerBefore;
-    // One read per definition, inner-layer count and mirror inputs, with or without an undo store (workers have none), so
-    // the same inputs give the same object everywhere. The library version, where known, also catches an
-    // edit in place; a changed version that gives the same correction keeps the earlier object.
+    // One read per definition, inner-layer count and mirror inputs, with or without an undo store (workers have
+    // none), so the same inputs give the same object everywhere. An edit in place moves the board's library
+    // version where one is known; without one, the two definitions' content is compared with the read's.
+    // A changed read that gives the same correction keeps the earlier object.
     const version = doc && globalThis.WaffleUndoStore?.documentVersions?.(doc)?.library;
+    const content = version == null ? JSON.stringify([def, source]) : undefined;
     let reads = mirrorReads.get(def);
     if (!reads) mirrorReads.set(def, reads = new Map());
     const prior = reads.get(inner);
     const same = prior?.source === source && prior.sourceFootprint === source.footprint && prior.sig === def.mirrorSig &&
       prior.stored === def.footprint;
-    if (same && (version === undefined || prior.version === version)) return prior.value;
+    if (same && prior.version === version && prior.content === content) return prior.value;
     const pads = def.footprint.pads || [];
     const fixArtwork = !legacy[1] && pads.some(padArtwork) &&
       (inner || !pads.some(p => Object.keys(p.padStack || {}).some(k => /^Inner \d+$/.test(k))));
@@ -590,7 +610,7 @@ globalThis.Waffle = (() => {
       }
     }
     if (same && value !== def.footprint && sameGeometry(prior.value, value)) value = prior.value;
-    reads.set(inner, {source, sourceFootprint: source.footprint, sig: def.mirrorSig, version, stored: def.footprint, value});
+    reads.set(inner, {source, sourceFootprint: source.footprint, sig: def.mirrorSig, version, content, stored: def.footprint, value});
     return value;
   }
   // Multi-gate symbols (symbol.parts > 1) and alternate display modes (symbol.displayModes /
@@ -2218,5 +2238,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
 })();

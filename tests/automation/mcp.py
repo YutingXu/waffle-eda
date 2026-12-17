@@ -2611,6 +2611,23 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         self.assertIn("together with", self.tool("import_design", {"paths": ["demo.kicad_pro"]}, error=True))
         self.assertEqual(revision(self.path), self.digest)
 
+    def test_drc_pours_an_imported_eagle_board(self):
+        """An Eagle board stores its signal polygons unpoured: the first DRC pours them, opened or saved as Waffle.
+        run_drc and check each pour first in a server of their own."""
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "import"
+        for name in ("demo-eagle.sch", "demo-eagle.brd"):
+            (self.dir / name).write_bytes((fixtures / name).read_bytes())
+        self.start()
+        saved = Path(self.tool("import_design", {"paths": ["demo-eagle.sch", "demo-eagle.brd"], "name": "Eagle", "mode": "save-as"}, timeout=20)["path"])
+        for project in (self.dir / "demo-eagle.brd", saved):
+            self.path = project
+            self.start()
+            self.assertGreater(self.tool("run_drc", {}, timeout=30)["total"], 0, project.name)
+            self.start()
+            check = self.tool("check", {"domains": ["layout"]}, timeout=30)
+            self.assertEqual(check["notes"], [], project.name)
+            self.assertIn("layout.unrouted", check["by_check"], project.name)
+
     def test_outputs_cannot_overwrite_the_project_or_git(self):
         """Output jobs cannot overwrite Design.waffle or .git/HEAD."""
         git = self.dir / ".git"
@@ -2677,12 +2694,11 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         part = next(i for d in design["documents"] for i in d["items"] if i.get("kind") == "part")
         before = authored_files(self.dir)
         part["value"] = "10k\ud800X"
-        with self.assertRaises((ValueError, subprocess.CalledProcessError)) as rejected:
-            write_design(self.path, design)
-        error = rejected.exception
-        message = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
-        self.assertIn("Unpaired Unicode surrogate", message)
-        self.assertEqual(authored_files(self.dir), before)
+        # Half of a surrogate pair cannot be written as UTF-8: the save keeps the project and writes U+FFFD.
+        write_design(self.path, design)
+        reread = next(i for d in read_design(self.path)["documents"] for i in d["items"] if i.get("id") == part["id"])
+        self.assertEqual(reread["value"], "10k\N{REPLACEMENT CHARACTER}X")
+        self.assertNotEqual(authored_files(self.dir), before)
         part["value"] = "10k Ω\N{REPLACEMENT CHARACTER}X"
         write_design(self.path, design)
         self.start("--allow-write")

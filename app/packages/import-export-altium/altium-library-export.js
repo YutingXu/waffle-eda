@@ -433,7 +433,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       // Detect 2-point pin leads per (part, mode) so Altium draws the pin stem properly.
       const shapes = sym.shapes || [];
       const usedLeads = new Set(); // "mode:shapeIdx"
-      const leadIndices = shapes.map((s, k) => s.kind === "path" && !s.arc && !s.closed && !s.fill && s.points?.length === 2 && !Atr.same(s.points[0], s.points[1]) ? k : -1).filter(k => k >= 0);
+      const leadsAt = AR.pinLeads(shapes);
 
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));
@@ -455,16 +455,14 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           let body = hot, len = 0;
           if (!pin.hidden) {
             const cands = [];
-            for (const k of leadIndices) {
+            for (const k of leadsAt(hot)) {
               if (usedLeads.has(pinMode + ":" + k)) continue;
               const sh = shapes[k];
               const shPart = sym.parts > 1 ? (sh.part > 0 ? sh.part : 0) : 1;
               const shMode = modeOf(sh);
               const shMatchesMode = !hasAlt || shMode == null || shMode === pinMode;
               if (shPart !== pinPart || !shMatchesMode) continue;
-              const match0 = Atr.same(sh.points[0], hot), match1 = Atr.same(sh.points[1], hot);
-              if (!match0 && !match1) continue;
-              const other = match0 ? sh.points[1] : sh.points[0];
+              const other = Atr.same(sh.points[0], hot) ? sh.points[1] : sh.points[0];
               if (Math.abs(other[0] - hot[0]) >= 1e-6 && Math.abs(other[1] - hot[1]) >= 1e-6) continue;
               const dist = Math.hypot(hot[0] - other[0], hot[1] - other[1]);
               const isPinPaint = sh.schPaint?.ink === "#000000" && Math.abs((sh.schPaint.width || 0) - 0.254) < 1e-4;
@@ -519,106 +517,22 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const box = Atr.bounds(Atr.symbolPoints(sym)) || [-5.08, -5.08, 5.08, 5.08];
       pushText([["RECORD", 34], ["OWNERINDEX", 0], ["OWNERPARTID", -1], ...at("LOCATION", [box[0], box[1] - 2.54]), ["COLOR", 8388608], ["FONTID", 1],
         ["TEXT", prefix.endsWith("?") ? prefix : prefix + "?"], ["NAME", "Designator"], ["READONLYSTATE", 1]]);
-      const commentVal = def.value || def.parameters?.Comment || def.parameters?.Value || "*";
-      pushText([["RECORD", 41], ["OWNERINDEX", 0], ["OWNERPARTID", -1], ...at("LOCATION", [box[0], box[3] + 2.54]), ["COLOR", 8388608], ["FONTID", 1],
-        ["TEXT", clean(commentVal)], ["NAME", "Comment"]]);
-      for (const [pk, pv] of Object.entries(def.parameters || {})) {
-        if (/^(comment|value|designator)$/i.test(pk) || pv == null || pv === "") continue;
-        pushText([["RECORD", 41], ["OWNERINDEX", 0], ["OWNERPARTID", -1], ...at("LOCATION", [box[0], box[3] + 5.08]), ["COLOR", 8388608], ["FONTID", 1],
-          ["ISHIDDEN", "T"], ["TEXT", clean(pv)], ["NAME", clean(linkName(pk))]]);
-        counts.parameters++;
+      for (const f of AR.componentParameters(def, null, def.value || undefined)) {
+        pushText([["RECORD", 41], ["OWNERINDEX", 0], ["OWNERPARTID", -1], ...at("LOCATION", [box[0], box[3] + (f.shown ? 2.54 : 5.08)]), ["COLOR", 8388608], ["FONTID", 1],
+          ...(f.shown ? [] : [["ISHIDDEN", "T"]]), ["TEXT", f.text], ["NAME", linkName(f.name)]]);
+        if (!f.shown) counts.parameters++;
       }
 
-      // Footprint / SPICE / IBIS model links (RECORD=44 container + RECORD=45/46/47/48 entries).
-      const fpEntries = [], fpSeen = new Set();
-      const addFp = (n, pinMap = null) => {
-        const s = clean(n || "").trim();
-        if (!s || fpSeen.has(s.toLowerCase())) return;
-        fpSeen.add(s.toLowerCase());
-        fpEntries.push({name: s, pinMap});
-      };
+      // Footprint / SPICE / IBIS model links (RECORD=44 container + RECORD=45/46/47/48 entries),
+      // under the footprint names the PcbLib written with this library uses.
       const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
-      const origFpBase = clean(def.footprint?.name || def.name || "").trim();
-      if (mappedFp) addFp(mappedFp, def.footprint?.pinMap || def.pinMap || null);
-      else if (def.footprint?.name) addFp(def.footprint.name, def.footprint.pinMap || def.pinMap || null);
-      if (def.footprintName && (!mappedFp || clean(def.footprintName).trim().toLowerCase() !== origFpBase.toLowerCase())) addFp(def.footprintName, def.pinMap || null);
-      for (const alt of def.footprints || []) {
-        if (!alt?.name) continue;
-        const altBase = clean(alt.name).trim();
-        const mappedAlt = patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + altBase.toLowerCase()) : null) || altBase;
-        addFp(mappedAlt, alt.pinMap || null);
-      }
-      for (const fm of def.footprintModels || []) {
-        if (fm?.name) addFp(fm.name, fm.pinMap || null);
-      }
-      const extraModels = Array.isArray(def.models) ? def.models.filter(m => m && typeof m === "object") : [];
-      const hasSim = extraModels.length > 0 || !!(def.spiceModel || def.ibisModel);
-      if (fpEntries.length || hasSim) {
-        const listIdx = pushText([["RECORD", 44], ["OWNERINDEX", 0], ["OWNERPARTID", -1]]);
-        const writePinMaps = (implIdx, mapObj) => {
-          const entriesMap = mapObj && typeof mapObj === "object" ? Object.entries(mapObj).filter(([k, v]) => k && Array.isArray(v) && v.length) : [];
-          if (!entriesMap.length) return;
-          const mapListIdx = pushText([["RECORD", 46], ["OWNERINDEX", implIdx], ["OWNERPARTID", -1]]);
-          for (const [schPin, pads] of entriesMap) {
-            pushText([
-              ["RECORD", 47], ["OWNERINDEX", mapListIdx], ["OWNERPARTID", -1],
-              ["DESINTF", clean(schPin)], ["DESIMPCOUNT", pads.length],
-              ...pads.map((pd, pi) => ["DESIMP" + pi, clean(pd)])
-            ]);
-          }
-        };
-        const writeModelParams = (implIdx, paramObj) => {
-          const entriesParam = paramObj && typeof paramObj === "object" ? Object.entries(paramObj).filter(([k, v]) => k && v != null && v !== "") : [];
-          if (!entriesParam.length) return;
-          const paramListIdx = pushText([["RECORD", 48], ["OWNERINDEX", implIdx], ["OWNERPARTID", -1]]);
-          for (const [pk, pv] of entriesParam) {
-            const encoded = AR.encodeParamText ? AR.encodeParamText(pv) : pv;
-            pushText([["RECORD", 41], ["OWNERINDEX", paramListIdx], ["OWNERPARTID", -1], ["NAME", clean(pk)], ["TEXT", clean(encoded)]]);
-          }
-        };
-        fpEntries.forEach(({name: fpName, pinMap}, fi) => {
-          const implIdx = pushText([
-            ["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1],
-            ["DESCRIPTION", fpName], ["MODELNAME", fpName], ["MODELTYPE", "PCBLIB"],
-            ["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", fpName], ["MODELDATAFILEKIND0", "PCBLib"],
-            ...(fi === 0 ? [["ISCURRENT", "T"]] : [])
-          ]);
-          const pm = pinMap || (fi === 0 ? def.pinMap : null);
-          if (pm) writePinMaps(implIdx, pm);
-        });
-        for (const m of extraModels) {
-          const dfs = Array.isArray(m.dataFiles) ? m.dataFiles : [];
-          const implIdx = pushText([
-            ["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1],
-            ...(m.description ? [["DESCRIPTION", clean(m.description)]] : []),
-            ["MODELNAME", clean(m.name || "")], ["MODELTYPE", clean(m.type || "SIM").toUpperCase()],
-            ...(dfs.length ? [["DATAFILECOUNT", dfs.length], ...dfs.flatMap((df, di) => [["MODELDATAFILEENTITY" + di, clean(df.entity || "")], ["MODELDATAFILEKIND" + di, clean(df.kind || "")]])] : []),
-            ...(m.current ? [["ISCURRENT", "T"]] : [])
-          ]);
-          writePinMaps(implIdx, m.pinMap);
-          writeModelParams(implIdx, m.parameters);
-        }
-        if (!extraModels.some(m => /^sim$/i.test(m.type || "")) && def.spiceModel) {
-          const spObj = typeof def.spiceModel === "object" ? def.spiceModel : {name: String(def.spiceModel)};
-          const sp = spObj.name || spObj.subckt || "SPICE";
-          const spFiles = spObj.file ? [["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", clean(spObj.file)], ["MODELDATAFILEKIND0", spObj.kind === "subckt" ? "CKT" : "MDL"]] : [];
-          const implIdx = pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(sp)], ["MODELTYPE", "SIM"], ...spFiles, ["ISCURRENT", "T"]]);
-          if (spObj.pinMap && typeof spObj.pinMap === "object") writePinMaps(implIdx, Object.fromEntries(Object.entries(spObj.pinMap).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]])));
-          const spParams = {};
-          for (const k of ["kind", "subckt", "file", "modelText"]) if (spObj[k]) spParams[k] = spObj[k];
-          writeModelParams(implIdx, spParams);
-        }
-        if (!extraModels.some(m => /^si$/i.test(m.type || "")) && def.ibisModel) {
-          const ibObj = typeof def.ibisModel === "object" ? def.ibisModel : {file: String(def.ibisModel)};
-          const ib = ibObj.model || ibObj.component || ibObj.file || "IBIS";
-          const ibFiles = ibObj.file ? [["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", clean(ibObj.file)], ["MODELDATAFILEKIND0", "IBIS"]] : [];
-          const implIdx = pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(ib)], ["MODELTYPE", "SI"], ...ibFiles, ["ISCURRENT", "T"]]);
-          if (ibObj.pinMap && typeof ibObj.pinMap === "object") writePinMaps(implIdx, Object.fromEntries(Object.entries(ibObj.pinMap).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]])));
-          const ibParams = {};
-          for (const k of ["file", "component", "model", "text"]) if (ibObj[k]) ibParams[k] = ibObj[k];
-          writeModelParams(implIdx, ibParams);
-        }
-      }
+      const origFpBase = String(def.footprint?.name || def.name || "").trim();
+      const renamedFootprintName = mappedFp && String(def.footprintName || "").trim().toLowerCase() === origFpBase.toLowerCase();
+      AR.modelRecords((owner, fields) => pushText([fields[0], ["OWNERINDEX", owner], ["OWNERPARTID", -1], ...fields.slice(1)]), 0, def, [
+        {name: mappedFp || def.footprint?.name, pinMap: def.footprint?.pinMap || def.pinMap},
+        ...(renamedFootprintName ? [] : [{name: def.footprintName, pinMap: def.pinMap}]),
+        ...(def.footprints || []).map(alt => alt?.name ? {name: patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + String(alt.name).trim().toLowerCase()) : null) || alt.name, pinMap: alt.pinMap} : null),
+        ...(def.footprintModels || [])]);
 
       totalWeight += frames.length;
       streams.push([key + "/Data", concatBytes(frames)]);
@@ -825,8 +739,9 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           continue;
         }
         const closed = (s.closed || s.fill) && pts.length >= 3 && !Atr.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
+        // A two-point stroke on one spot is a dot (a zero-length track, as Altium draws one).
         for (let k = 1; k < closed.length; k++) {
-          if (Atr.same(closed[k - 1], closed[k])) continue;
+          if (closed.length > 2 && Atr.same(closed[k - 1], closed[k])) continue;
           primitives.push(AR.trackRecord(closed[k - 1], closed[k], layerByte, s.width > 0 ? s.width : .1, keepOpts));
           counts.tracks++;
         }

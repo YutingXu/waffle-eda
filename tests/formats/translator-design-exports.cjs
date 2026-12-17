@@ -333,7 +333,9 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
     // The pins each unit of the KiCad library symbol a reference is written with: {unit: [pin numbers]}.
     const kicadUnits = (project, ref) => {
       const text = run("kicad", "export", project, {scope: "project"}).files.filter(f => /\.kicad_sch$/.test(f.name)).map(f => f.text).join("\n");
-      const id = new RegExp('\\(lib_id "([^"]+)"\\)(?:(?!\\(lib_id )[^])*?\\(property "Reference" "' + ref + '"').exec(text)?.[1], name = id.split(":")[1], out = {};
+      // A variant drawn differently from its definition is placed by lib_name, the name of its lib_symbols entry.
+      const m = new RegExp('(?:\\(lib_name "([^"]+)"\\) )?\\(lib_id "([^"]+)"\\)(?:(?!\\(lib_id )[^])*?\\(property "Reference" "' + ref + '"').exec(text);
+      const id = m[1] ?? m[2], name = m[1] ?? m[2].split(":")[1], out = {};
       const lib = text.slice(text.indexOf('(symbol "' + id + '"'));
       for (const m of lib.matchAll(new RegExp('\\(symbol "' + name + '_(\\d+)_\\d+"([^]*?)(?=\\(symbol "|$)', "g"))) {
         const pins = [...m[2].matchAll(/\(number "([^"]+)"/g)].map(x => x[1]).sort();

@@ -221,9 +221,13 @@ globalThis.WaffleSourceCopy = (() => {
         ...(Array.isArray(item.boardLabels) && {boardLabels: mirrorTextRows(item.boardLabels)}),
         ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
       })};
-    const cleanTarget = withoutRepours(target, repoured);
-    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repoured)),
-      mirLabels(withoutRepours(resolved(stored.documents[0], target), repoured)), cleanTarget);
+    // The editor's own repours (repouredOwners, as verifyDocument finds them) leave the alignment too: a
+    // project whose numbers are the native file's (a reopened save) restores its other
+    // source islands from the original only once those line up.
+    const repours = target.kind === "pcb" ? new Set([...repoured, ...repouredOwners(original, target)]) : repoured;
+    const cleanTarget = withoutRepours(target, repours);
+    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repours)),
+      mirLabels(withoutRepours(resolved(stored.documents[0], target), repours)), cleanTarget);
     const doc = fromNative(cleanOriginal, cleanStored, cleanTarget);
     if (review) {
       delete doc.sourceSha256;
@@ -263,6 +267,8 @@ globalThis.WaffleSourceCopy = (() => {
         else if(out.net!==peer.net)mut().net=peer.net;
       }else if(out.net===""&&!Object.hasOwn(peer,"net"))delete mut().net;
       if(out.angle===0&&!Object.hasOwn(peer,"angle"))delete mut().angle;
+      // Earlier imports gave a footprint via its component's angle; a via has no rotation.
+      if(out.kind==="via"&&peer.kind==="via"&&out.angle===0&&peer.angle!==undefined)mut().angle=peer.angle;
       if(out.shape==="custom"&&peer.shape==="custom"&&Array.isArray(out.poly)&&Array.isArray(peer.poly)){
         const b=Waffle.bounds(peer.poly);
         if(b){
@@ -304,6 +310,8 @@ globalThis.WaffleSourceCopy = (() => {
       else if(out.mirror===false&&!Object.hasOwn(saved,"mirror"))out=without(out,new Set(["mirror"]));
       return out;
     }
+    // Earlier imports left a pour's own tracks without the pour's net.
+    if(original.kind==="track"&&original.sourcePour!=null&&saved?.sourcePour===original.sourcePour&&saved.net===""&&original.net)return {...original,net:""};
     if(original.kind!=="polygon")return original;
     const optional=["sourcePourOver"];
     if(original.fillMode!=="hatched")optional.push("hatchPitch");
@@ -1021,7 +1029,7 @@ globalThis.WaffleSourceCopy = (() => {
         }
       }
       if (newRecord && i.kind === "part" && doc.kind === "pcb") {
-        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("footprintName");
+        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("altiumSourcePath"); ignored.add("footprintName");
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
       }
       let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;

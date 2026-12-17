@@ -80,10 +80,11 @@
     if (doc.kind !== "pcb" || !def?.footprint) fail("unsupported_target", "Choose a board component with a footprint.");
     const {name,bytes} = authorizedFile(context,"step");
     const read = G.WaffleIO.read(name,bytes).modelFile;
-    const mesh = G.WaffleSTEPImport.ensure(read.stepText);
+    // The mesh reads geometry only; a file that is not UTF-8 text is still stored as its bytes.
+    const mesh = G.WaffleSTEPImport.ensure(read.stepText ?? new TextDecoder().decode(bytes));
     if (mesh.error) fail("invalid_payload",mesh.error);
     const previous = def.footprint.model3d;
-    const model = G.WaffleDropData.model(previous,name,read.stepText);
+    const model = G.WaffleDropData.model(previous,read);
     const result = {documentId:doc.id,partId:part.id,definitionId:def.id,source:name};
     return {result, ops:[{op:"set",target:"library",id:def.id,path:["footprint","model3d"],
       ...(previous && {before:copy(previous)}),after:model}]};

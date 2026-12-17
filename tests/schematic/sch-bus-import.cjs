@@ -246,6 +246,31 @@ function altiumAscii() {
   assert.ok(!r.notes.some(n => /bus groups/.test(n)));
 }
 
+// 8b. KiCad bus aliases: Waffle has none, so a group that names one (PHY{ULPI}) lists the alias's
+//     members, defined on another sheet as KiCad allows, and the members join across the sheets as in
+//     KiCad. A brace after ~ is an overbar, part of a name: ~{RST} is no bus.
+{
+  const res = '(symbol "Device:R" (symbol "R_1_1" (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1")) (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2"))))';
+  const u = k => "c0000000-0000-4000-8000-0000000000" + String(k).padStart(2, "0");
+  const part = (ref, k) => `(symbol (lib_id "Device:R") (at 50.8 50.8 0) (unit 1) (uuid ${u(k)}) (property "Reference" "${ref}" (at 0 0 0)) (property "Value" "10k" (at 0 0 0)))`;
+  const pins = (pre, k) => `${part("R" + k, k)} (label "${pre}.~{RST}" (at 50.8 46.99 0)) (label "${pre}.D1" (at 50.8 54.61 0))`;
+  const root = `(kicad_sch (version 20231120) (uuid ${u(10)}) (lib_symbols ${res}) ${pins("BUS", 1)}
+    (sheet (at 101.6 38.1) (size 25.4 25.4) (uuid ${u(11)}) (property "Sheetname" "phy") (property "Sheetfile" "phy.kicad_sch") (pin "PHY{ULPI}" bidirectional (at 101.6 50.8 180)))
+    (bus (pts (xy 76.2 50.8) (xy 101.6 50.8))) (label "BUS{ULPI}" (at 76.2 50.8 0)))`;
+  const phy = `(kicad_sch (version 20231120) (uuid ${u(12)}) (lib_symbols ${res}) (bus_alias "ULPI" (members "D[0..1]" "~{RST}")) ${pins("PHY", 2)}
+    (hierarchical_label "PHY{ULPI}" (shape bidirectional) (at 25.4 50.8 180)))`;
+  const read = WaffleImportFormats.readSet([{name: "root.kicad_sch", bytes: enc.encode(root)}, {name: "phy.kicad_sch", bytes: enc.encode(phy)}]);
+  const p = A.project("alias"); p.documents = read.flatMap(r => r.documents); p.library = read.flatMap(r => r.library);
+  WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+  const [top, child] = p.documents, c = H.compile(p, {defs: new Map(p.library.map(d => [d.id, d]))});
+  const net = (doc, n) => c.netOf(doc.id, doc.items.find(i => i.kind === "part").id, n);
+  assert.equal(child.items.find(i => i.kind === "port").text, "PHY{D[0..1] ~{RST}}", "the alias written out as its members");
+  assert.ok(net(top, "1") && net(top, "2") && net(top, "1") !== net(top, "2"));
+  assert.deepEqual([net(top, "1"), net(top, "2")], [net(child, "1"), net(child, "2")], "BUS.~{RST} meets PHY.~{RST} and BUS.D1 PHY.D1 through the alias");
+  assert.ok(!S.isBus("~{RST}") && !S.isBus("PHY.~{RST}") && !S.isBus("${TITLE}"), "markup braces are no bus group");
+  assert.deepEqual(S.busMembers("P{A ~{B}}"), ["P.A", "P.~{B}"]);
+}
+
 // 9. Snapshots on real designs (when the importer validation's downloads are present).
 const DL = process.env.ATRIUM_TEST_FIXTURES;
 const SETS = {

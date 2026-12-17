@@ -163,7 +163,7 @@ assert(F.install());
 {
   const fs = require("node:fs"), vm = require("node:vm"), {appFile} = require("../support/app-source-paths.cjs");
   const table = {};
-  vm.runInNewContext(fs.readFileSync(appFile("translator-worker-modules.js"), "utf8"), {globalThis: table});
+  vm.runInContext(fs.readFileSync(appFile("translator-worker-modules.js"), "utf8"), vm.createContext({globalThis: table}));
   const bundles = Object.entries(table.WaffleTranslatorWorkerModules).filter(([, files]) => files.includes("shared/pdf-fonts/pdf-fonts.js"));
   assert(bundles.length > 1, "the Altium readers and PDF outputs carry pdf-fonts.js");
   const bytes = font.subset([font.gid(65)]);

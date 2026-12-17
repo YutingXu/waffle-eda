@@ -177,6 +177,27 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   assert.deepEqual(imported(name,copy.bytes).documents[0].origin,[0,0]);
 }
 
+// The tracks of a hatched pour carry no net of their own in the binary file; they read with their pour's,
+// as the ASCII file writes them. A project saved by an earlier import kept them without a net and still saves.
+{
+  const props=text=>{const p=Buffer.from("|"+text+"\0","latin1"),b=Buffer.alloc(4);b.writeUInt32LE(p.length);return Buffer.concat([b,p]);};
+  const track=(poly,net,y)=>{const t=Buffer.alloc(49,0);t[0]=1;t[1]=12;t.writeUInt16LE(net,3);t.writeUInt16LE(poly,5);t.writeUInt16LE(0xffff,7);
+    t.writeInt32LE(100000,13);t.writeInt32LE(y,17);t.writeInt32LE(900000,21);t.writeInt32LE(y,25);t.writeInt32LE(8000,29);t.writeUInt32LE(0x01000001,41);
+    return Buffer.concat([Buffer.from([4,49,0,0,0]),t]);};
+  const ole=CFB.utils.cfb_new(),add=(k,v)=>CFB.utils.cfb_add(ole,k,v);
+  add("Board6/Data",props("ORIGINX=0mil|ORIGINY=0mil"));
+  add("Nets6/Data",Buffer.concat([props("NAME=GND"),props("NAME=SIG")]));
+  add("Polygons6/Data",props("LAYER=TOP|NET=0|POLYGONTYPE=Polygon|HATCHSTYLE=90Degree|POUROVER=FALSE|REMOVEDEAD=FALSE|GRIDSIZE=20mil|TRACKWIDTH=8mil|"+
+    [[0,0],[100,0],[100,100],[0,100],[0,0]].map(([x,y],i)=>"KIND"+i+"=0|VX"+i+"="+x+"mil|VY"+i+"="+y+"mil").join("|")));
+  add("Tracks6/Data",Buffer.concat([track(0,0xffff,200000),track(0xffff,1,2000000)]));
+  const bytes=Buffer.from(CFB.write(ole,{type:"buffer"})),p=imported("Hatch.PcbDoc",bytes),doc=p.documents[0];
+  const hatch=doc.items.find(i=>i.sourcePour);
+  assert.equal(hatch.net,"GND");
+  hatch.net="";
+  doc.items.find(i=>i.kind==="track"&&!i.sourcePour).width+=.0254;
+  assert.deepEqual(prepare(p,bytes).records,["tracks6/data#1"]);
+}
+
 // A retained foreign import can omit fields the current Altium reader understands.
 // A supported track edit keeps the compound file's original rules, islands and models.
 {
@@ -675,5 +696,18 @@ if(process.argv.includes("--fixtures")){
     assert.ok(Math.abs(partialReopen.items.find(i=>i.sourceRecord===mTrack.sourceRecord).width-mTrack.width)<.00000131);
     assert.equal(partialReopen.items.find(i=>i.sourceRecord===mPart.sourceRecord).layer,"Top");
   }
+}
+// A project whose numbers are the native file's (a reopened save) is edited
+// and the editor repours the polygon around the edit itself. The other source islands still take their exact values
+// from the original: the copy writes the track and that polygon's fill.
+{
+  const name="PiDP11IOExpander.PcbDoc";
+  const bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name));
+  const p=persisted(imported(name,bytes)),doc=p.documents[0],defs=new Map(p.library.map(d=>[d.id,d]));
+  const track=doc.items.find(i=>i.kind==="track"&&i.layer==="Top"&&i.sourceRecord?.startsWith("tracks6/data#")&&!i.sourcePour);
+  track.width+=.0254;
+  globalThis.WaffleSignals?.attach?.(p);
+  WafflePolygonPour.apply(doc,defs,{project:p,only:[...WafflePolygonPour.affected(doc,[track.id],defs,{project:p})]});
+  editAndFill(prepare(p,bytes).records,track.sourceRecord);
 }
 console.log("High-level source copy, persistence, atomic rejection and legacy binding passed. "+external+" external document(s); "+linkedBoards+" verified board binding(s).");

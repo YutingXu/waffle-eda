@@ -118,6 +118,39 @@ async function main() {
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
+  // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or
+  // writer is busy"): Save right after History's log prefetch failed. A write in progress refuses a Git snapshot
+  // in turn (and on Windows the two race for the folder). A write waits for the page's Git requests in flight,
+  // and a Git request waits until every write is answered.
+  const settle=()=>new Promise(resolve=>setImmediate(resolve)), receive=(id,result,error=null)=>window.__waffleReceive(id,result,error);
+  const prefetch=host.gitQuery("projectLog",{limit:200}),prefetchId=calls.at(-1).id;
+  const saving=host.folderCommit({grant:"selected-A",projectId:"project",manifest:"A.waffle",plan});
+  const branch=host.gitQuery("refs");await settle();
+  assert.equal(calls.at(-1).id,prefetchId,"a folder commit waits for a Git request in flight, and a new Git request for the commit");
+  receive(prefetchId,{commits:[]});await settle();
+  assert.equal(calls.at(-1).action,"folderCommit","the commit is sent once the Git request is answered");
+  const savingId=calls.at(-1).id;
+  receive(savingId,{saved:true});await settle();
+  assert.equal(calls.at(-1).op,"refs","the waiting Git request is sent once the commit is answered");
+  receive(calls.at(-1).id,{refs:[]});
+  assert.deepEqual(await prefetch,{commits:[]});assert.equal((await saving).saved,true);assert.deepEqual(await branch,{refs:[]});
+  const refused=host.folderCommit({grant:"selected-A",projectId:"project",manifest:"A.waffle",plan}),refusedId=calls.at(-1).id;
+  assert.equal(calls.at(-1).action,"folderCommit","with no Git request in flight a write is sent at once");
+  const afterRefusal=host.gitQuery("refs");await settle();
+  assert.equal(calls.at(-1).id,refusedId,"a Git request is not sent while a commit is unanswered");
+  receive(refusedId,null,"changed on disk");await assert.rejects(refused,/changed on disk/);await settle();
+  assert.equal(calls.at(-1).op,"refs","a Git request is sent after a rejected commit");
+  receive(calls.at(-1).id,{refs:[]});assert.deepEqual(await afterRefusal,{refs:[]});
+  const first=host.folderCommit({grant:"selected-A",projectId:"project",manifest:"A.waffle",plan}),firstId=calls.at(-1).id;
+  const between=host.gitQuery("refs");
+  const second=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}}),secondId=calls.at(-1).id;
+  await settle();assert.equal(calls.at(-1).id,secondId,"a second write goes out while the Git request waits");
+  receive(firstId,{saved:true});await settle();
+  assert.equal(calls.at(-1).id,secondId,"a Git request between two writes waits for the second write too");
+  receive(secondId,{activeDocument:"owner"});await settle();
+  assert.equal(calls.at(-1).op,"refs","the Git request is sent once both writes are answered");
+  receive(calls.at(-1).id,{refs:[]});
+  assert.equal((await first).saved,true);assert.equal((await second).activeDocument,"owner");assert.deepEqual(await between,{refs:[]});
   const draft=host.folderRestoreDraftAsset({grant:"selected-A",ownerId:"owner",proof:"expired",data:"eA=="});
   assert.ok(!("path" in calls.at(-1)));reply(null,"The private draft proof expired.");await assert.rejects(draft,/proof expired/);
   const listed=host.refreshRecentFiles();assert.equal(calls.at(-1).action,"recentFiles");

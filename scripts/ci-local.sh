@@ -40,8 +40,9 @@
 #   windows  cross-build the Windows host: its shared-core tests, then the portable zip
 #            (scripts/build-windows.sh), with a pinned .NET 8 SDK installed in user space
 #            (scripts/ci/install-dotnet.sh; DOTNET=/path/to/dotnet to use another)
-#   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session)
-#   click    scripts/click-through.sh pcb, then schematic (warm + cold passes)
+#   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session; runs in the background unless
+#            HARNESS_FOREGROUND=1, see run.sh)
+#   click    tests/support/click-through-cold-test.py, then scripts/click-through.sh pcb and schematic (warm + cold passes)
 #   perf     scripts/perf-canvas.sh, scripts/perf-pour.sh (tiled live repour budgets), scripts/perf-view-feel.sh (no blank zoom
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
 #            (30-sheet schematic budgets) and scripts/perf-sch.sh --board (idle on the 25.6k-object board, Efficiency
@@ -206,6 +207,7 @@ for step in $steps; do
              run "UI library lint" python3 -B tests/maintenance/ui-library-lint.py
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
              run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+             run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
              run "module closure and silent fallbacks (tests/support/ratchet.cjs)" app_script_checks
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
@@ -238,10 +240,11 @@ for step in $steps; do
     windows) run "Windows host: core tests + cross-built package" windows_build
              run "host conformance: Windows host" windows_conformance ;;
     harness) run "macos-harness" harness
-             run "macOS component move, Edit menu Undo/Redo and durable reopen" env HARNESS_BACKGROUND=1 native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
+             run "macOS component move, Edit menu Undo/Redo and durable reopen" native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
              run "macOS saves and recovery without Git" python3 native/tests/folder-transaction/git-independent-desktop.py
              run "Slides second native WKWebView" python3 tests/notebook/slides-presenter-native.py ;;
-    click)   run "click-through pcb" scripts/click-through.sh pcb
+    click)   run "click-through cold pass with a worker started as a frame reports" python3 -B tests/support/click-through-cold-test.py
+             run "click-through pcb" scripts/click-through.sh pcb
              run "click-through schematic" scripts/click-through.sh schematic ;;
     perf)    run "perf-canvas" scripts/perf-canvas.sh
              run "perf-pour" scripts/perf-pour.sh

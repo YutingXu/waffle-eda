@@ -254,6 +254,8 @@ interface WaffleModelAPI {
   arcPoint(arc: {c:readonly number[]; r:number}, angle: number): Point;
   arcSweep(arc: {start:number; end:number; ccw:boolean}): number;
   arcProjection(arc: Omit<CircularArc, "kind"|"c"> & {c:readonly number[]}, step?: number): Point[];
+  /** The arc as a native project file holds it: centre and radius to 1 nm, start and sweep to the nanodegree. */
+  fileArc<T extends CircularArc>(arc: T): T;
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
   boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
@@ -456,7 +458,7 @@ interface WaffleIOAPI {
   /** The streams of an OLE compound file (Altium binary documents), by lower-case path. */
   streams(bytes: Uint8Array, lazyModels?: boolean): AltiumStreams;
   modelLinks<F extends {name: string}>(all: ImportResult[], designs: F[], files: F[], pathOf?: (file: F) => string):
-    IterableIterator<{asset: {id: string; file: string; stepText?: string}, f: F, parsed: ImportResult}>;
+    IterableIterator<{asset: {id: string; file: string; stepText?: string; zlib?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
   pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;

@@ -31,7 +31,7 @@ globalThis.WaffleFormat2Model = (() => {
     panel: DOCUMENT_RECORDS, library: LIBRARY_RECORDS, block: BLOCK_RECORDS, snapshot: SNAPSHOT_RECORDS};
   const SOURCE_DOCUMENT = new Set(["sourceName", "sourceEncoding", "sourceSha256", "sourceProject", "sourceRules",
     "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList", "importPlaceholder"]);
-  const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "kicadSourceId", "kicadPath",
+  const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath",
     "kicadPaths", "kicadUuid", "sourceDrillTool"]);
   const LOCAL = new Set(["ui", "view", "history", "activeVariant", "variantApplied", "atriumCompat"]);
   const MEDIA = Object.freeze({snapshot: "application/vnd.waffle.snapshot+jsonl", text: "application/vnd.waffle.records+jsonl",
@@ -180,9 +180,25 @@ globalThis.WaffleFormat2Model = (() => {
   function legacyIds(document, id) {
     return [id, ...document.items.map(item => item.id).filter(Boolean)];
   }
+  // A path component the portable path check accepts: unsafe characters become "-" and the
+  // 64-character cut can end in a dot or space, which Windows drops, so trim after cutting too.
+  // The cut never separates a mark, joiner, variation selector or skin tone from its character, nor the two
+  // letters of a flag, so the shortened name does not read as a different one.
+  const joins = /^[\p{M}‌‍︀-️\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]$/u, flagLetter = /^[\u{1f1e6}-\u{1f1ff}]$/u;
+  function cut(text, limit) {
+    const points = Array.from(text);
+    if (points.length <= limit) return text;
+    let end = limit;
+    while (end > 0 && (joins.test(points[end]) || points[end - 1] === "‍")) end--;
+    let flags = 0;
+    while (flags < end && flagLetter.test(points[end - 1 - flags])) flags++;
+    if (flags % 2 && flagLetter.test(points[end] || "")) end--;
+    return points.slice(0, end).join("");
+  }
   function namePart(name, fallback) {
-    const s = String(name || "").normalize("NFC").replace(/[\\/< >:"|?*\u0000-\u001f]/g, ch => ch === " " ? " " : "-").trim().replace(/[. ]+$/, "");
-    let candidate = s ? Array.from(s).slice(0, 64).join("") : fallback;
+    const trim = text => text.trim().replace(/[. ]+$/, "");
+    const safe = trim(String(name || "").normalize("NFC").replace(/[\\/<>:"|?*\u0000-\u001f\u007f-\u009f\ud800-\udfff]/gu, "-"));
+    const candidate = trim(cut(safe, 64)) || fallback;
     try { return F.portablePath(candidate); }
     catch { return F.portablePath("_" + candidate); }
   }
@@ -638,6 +654,7 @@ globalThis.WaffleFormat2Model = (() => {
       }
     }
   }
+  const emptyShell = value => Array.isArray(value) ? !value.length : object(value) && Object.values(value).every(emptyShell);
   function metadataEdits(base, doc, before) {
     const nextSettings = documentSettings(doc), beforeSettings = before && documentSettings(before);
     if (beforeSettings && sameNativeValue(beforeSettings,nextSettings)) return {rows:[],removed:[]};
@@ -674,7 +691,8 @@ globalThis.WaffleFormat2Model = (() => {
       const id = current.id;
       rows.push(retainedValue(current, {kind:"documentSettings",id,value:V.encode(V.decode(projected.value))},
         {kind:"documentSettings",id,value}));
-    } else if (Object.keys(value).length) {
+    } else if (!emptyShell(value)) {
+      // An owner without a settings row stays without one while its settings hold only member lists.
       rows.push({kind:"documentSettings",id:allocate(),value});
     }
     return {rows:rows.filter(row => !sameNativeValue(base.get(row.id),row)),

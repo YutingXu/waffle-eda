@@ -226,6 +226,53 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   }
 }
 
+// A footprint's strokes come back as they were drawn: a dot (a stroke whose ends meet, a polarity mark), a
+// stroke shorter than the connection key and a stroke of width zero, as Altium boards hold them.
+{
+  const project = A.project("Footprint strokes"), board = project.documents.find(d => d.kind === "pcb");
+  const shapes = [
+    {kind: "graphic", layer: "Silk", width: .2, points: [[1, 1], [1, 1]]},
+    {kind: "graphic", layer: "Mechanical 9", width: .0127, points: [[2, 1], [2.0000762, 1.0000508]]},
+    {kind: "graphic", layer: "Mechanical 1", width: 0, points: [[3, 1], [3.7, 1]]}];
+  project.library.push({id: "strokes", name: "Strokes", footprint: {name: "STROKES", pads: [], shapes}});
+  board.items.push({id: "u1", kind: "part", def: "strokes", ref: "U1", value: "Strokes", x: 10, y: -10, angle: 0, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const placed = back.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  const again = back.library.find(d => d.id === placed.def).footprint.shapes;
+  for (const s of shapes) {
+    const copy = again.find(t => t.layer === s.layer);
+    assert.ok(copy && near(copy.width, s.width, 3e-6) && copy.points.length === 2 &&
+      copy.points.every((p, k) => nearP(p, s.points[k], 3e-6)), s.layer + " stroke comes back with its ends and width");
+  }
+  // A last vertex a few nanometres from the first is a vertex of its own in the file: a region keeps it, and a closed
+  // outline keeps the short edge that closes it.
+  const fill = {kind: "graphic", layer: "Bottom paste", fill: true, width: 0, points: [[4, 1], [5, 1], [5, 2], [4, 2], [4.000005, 1.000005]]};
+  const outline = {kind: "graphic", layer: "Mechanical 2", closed: true, width: .1, points: [[6, 1], [7, 1], [7, 2], [6.000005, 1.000005]]};
+  shapes.push(fill, outline);
+  const out2 = X.exportBoard(project, board), back2 = WaffleIO.read(out2.name, out2.bytes);
+  const placed2 = back2.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  const shapes2 = back2.library.find(d => d.id === placed2.def).footprint.shapes;
+  const region = shapes2.find(t => t.layer === "Bottom paste");
+  assert.ok(region?.points.length === 5 && region.points.every((p, k) => nearP(p, fill.points[k], 3e-6)), "the region keeps its last vertex");
+  const edges = shapes2.filter(t => t.layer === "Mechanical 2");
+  assert.equal(edges.length, 4, "the outline keeps its closing edge");
+}
+
+// An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
+// that has only a board, are left out; a project with nothing drawn has nothing to export.
+{
+  const project = A.project("Empty sheet"), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  project.documents.push(A.sheet("schematic", "Block diagram"));
+  project.documents.push(A.sheet("pcb", "Spare board"));
+  assert.throws(() => X.exportProject(project), /no schematic or board to export/);
+  board.items.push({id: "t1", kind: "track", layer: "Top", net: "", width: .25, points: [[1, 1], [5, 1]]});
+  assert.deepEqual(X.exportProject(project).files.map(f => f.name).filter(n => /\.(SchDoc|PcbDoc)$/.test(n)), [board.name + ".PcbDoc"], "a board-only project writes no empty sheet");
+  sheet.items.push({id: "w1", kind: "wire", points: [[0, 0], [10, 0]]});
+  const out = X.exportProject(project), {project: back, manifest} = reimport(out);
+  assert.ok(manifest.paths.includes("Block diagram.SchDoc") && !manifest.paths.some(p => /Spare board/.test(p)), manifest.paths.join(", "));
+  assert.ok(back.documents.some(d => d.kind === "schematic" && d.name === "Block diagram" && !d.items.length));
+}
+
 // ------------------------------------------------------------------ 1. the example project
 {
   const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
@@ -272,6 +319,33 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(near(clr.gap, R.effective(board, project).list.find(r => r.type === "clearance").gap, 3e-6), "clearance gap");
   console.log("PASS Altium ASCII example: sheet " + s.parts + " parts, " + s.pins + " pins, " + s.nets + " nets; board " + b.parts + " parts, " + b.pads + " pads, " +
     b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours; " + converted.length + " of " + b2.sourceRules.length + " rules convert back");
+}
+
+// A footprint's own special-string text (an assembly .Designator) travels as a free text of its component, and a
+// pour's island area threshold, written in square ticks, comes back as the same number.
+{
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), part = board.items.find(i => i.kind === "part");
+  const def = project.library.find(d => d.id === part.def);
+  def.footprint.shapes = [...(def.footprint.shapes || []), {kind: "text", x: 0, y: 0, text: ".Designator", size: .8, layer: "Mechanical 13"}];
+  board.items.push(WafflePolygonPour.make(board.outline.map(p => [...p]), {net: "GND", layer: "Bottom", islandAreaThreshold: .03}));
+  // A pour whose arc starts 3.3 nm from the end of the line before it (the source's shared vertex is the line's),
+  // in a union with a track.
+  const B = WaffleBoardShape, end = [30.0000033, 2];
+  const contour = [{kind: "line", a: [20, 2], b: end}, B.arc([30, 7], 5, 90, -90, false), {kind: "line", a: [30, 12], b: [20, 12]}, {kind: "line", a: [20, 12], b: [20, 2]}];
+  const arcPour = WafflePolygonPour.make(B.flattenContour(contour).map(p => [...p]), {net: "GND", layer: "Top", name: "Arc pour"});
+  arcPour.regionShape = {version: 1, contour}; arcPour.unionId = "union:mine";
+  board.items.push(arcPour, {id: "union-track", kind: "track", layer: "Top", net: "GND", width: .25, points: [[21, 3], [24, 3]], unionId: "union:mine"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);
+  const again = back.documents[0].items.find(i => i.kind === "polygon" && i.name === "Arc pour");
+  assert.ok(Math.hypot(again.regionShape.contour[0].b[0] - end[0] - out.offset[0], again.regionShape.contour[0].b[1] - end[1] - out.offset[1]) < 1.3e-6, "the arc starts where the line ends");
+  assert.ok(again.unionId && back.documents[0].items.find(i => i.kind === "track" && i.unionId)?.unionId === again.unionId, "the pour and the track stay in one union");
+  assert.ok(out.content.split(/\r?\n/).some(l => /\|TEXT=\.Designator\|/.test(l) && /\|COMPONENT=\d+\|/.test(l)), "the footprint text is written for its component");
+  const placed = back.documents[0].items.find(i => i.kind === "part" && i.ref === part.ref);
+  assert.ok(back.library.find(d => d.id === placed.def).footprint.shapes.some(t => t.kind === "text" && t.text === ".Designator"), "and read back into its footprint");
+  assert.equal(back.documents[0].items.find(i => i.kind === "polygon").islandAreaThreshold, .03);
+  // Every record ends with a line break: a file cut short inside its last record says so.
+  const cutNote = r => (r.notes || []).some(n => /does not end with a line break/.test(n));
+  assert.ok(!cutNote(back) && cutNote(WaffleIO.read(out.name, out.bytes.subarray(0, out.bytes.length - 9))), "a truncated ASCII board is noted");
 }
 
 // Sheet grids (#379): the snap grid, its on/off switch and the visible grid travel in the sheet
@@ -454,6 +528,51 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.match(imported.scope.source,/DATA/);
 }
 
+// A retained source rule counts mid layers as its source board did. Here the source's MID1 is the board's second
+// copper layer under a plane: the board is written in stack order, so the rule's per-layer fields follow their
+// layers to the numbers they are written as, and a field for a layer the board does not have is not moved onto one.
+{
+  const p=A.project("Renumbered mids"),board=p.documents.find(d=>d.kind==="pcb");
+  const dielectric={type:"Dielectric",name:"Core",material:"FR-4",thickness:.4,dielectric:"Core",dk:4.6};
+  board.stackup={version:1,source:"Altium",drillPairs:[],layers:[["Top","Signal"],["Inner 1","Plane"],["Inner 2","Signal"],["Bottom","Signal"]]
+    .flatMap(([key,type],k)=>[...k?[dielectric]:[],{key,type,name:key,material:"Copper",thickness:.035}])};
+  board.sourceRuleLayers={"Inner 1":"Inner 2","Inner 2":null};
+  board.sourceRules=["RULEKIND=Width|NAME=Layered|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
+    "MINLIMIT=5mil|PREFEREDWIDTH=6mil|MAXLIMIT=20mil|TOPLAYER_MINWIDTH=5mil|MIDLAYER1_MINWIDTH=4mil|MIDLAYER2_MINWIDTH=9mil|MIDLAYER3_MINWIDTH=15mil",
+    "RULEKIND=RoutingLayers|NAME=Layers|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
+    "TOP LAYER_V5=TRUE|MID LAYER 1_V5=FALSE|MID LAYER 2_V5=TRUE|BOTTOM LAYER_V5=TRUE"];
+  const before=board.sourceRules.map(line=>WaffleRules.fromAltium(line,board).rule);
+  assert.deepEqual(before.map(r=>r.layers||r.excluded),[{Top:{widthMin:.127},"Inner 2":{widthMin:.1016}},["Inner 1","Inner 2"]]);
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const [width,layers]=["Width","RoutingLayers"].map(kind=>decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind===kind));
+  assert.match(width,/\|MIDLAYER2_MINWIDTH=4mil\|MIDLAYER3_MINWIDTH=15mil/,"MID1 moves to MID2, the dropped MID2 frees no number, MID3 stays");
+  assert.doesNotMatch(width,/MIDLAYER1_|9mil/);
+  assert.match(layers,/\|MID LAYER 2_V5=FALSE\|BOTTOM/);
+  assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleRules.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
+}
+
+// Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
+{
+  const p=A.project("Kept classes"),board=p.documents.find(d=>d.kind==="pcb");
+  board.sourceClasses=["RECORD=Class|NAME=Outer GND|KIND=7|SUPERCLASS=FALSE|M0=GND_L01_P000|M1=GND_L04_P001|UNIQUEID=ABCDEFGH",
+    "RECORD=Class|NAME=Test pads|KIND=3|SUPERCLASS=FALSE|M0=U1-1|UNIQUEID=BCDEFGHI","RECORD=Class|NAME=Signal Layers|KIND=4|SUPERCLASS=TRUE|UNIQUEID=CDEFGHIJ",
+    "RECORD=Class|NAME=Power|KIND=0|SUPERCLASS=FALSE|M0=GND|UNIQUEID=DEFGHIJK"];
+  board.sourceRules=["RULEKIND=PolygonConnect|NAME=Outer connect|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InPolygonClass('Outer GND')|SCOPE2EXPRESSION=All|"+
+    "NETSCOPE=AnyNet|LAYERKIND=SameLayer|CONNECTSTYLE=Direct|AIRGAPWIDTH=10mil|RELIEFCONDUCTORWIDTH=10mil|RELIEFENTRIES=4|POLYGONRELIEFANGLE=90 Degree"];
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const kept=line=>(decoded.sourceClasses||[]).filter(l=>l.includes("|NAME="+line+"|"));
+  assert.match(kept("Outer GND")[0]||"",/\|KIND=7\|SUPERCLASS=FALSE\|M0=GND_L01_P000\|M1=GND_L04_P001\|UNIQUEID=ABCDEFGH/);
+  assert.match(kept("Test pads")[0]||"",/\|KIND=3\|.*\|M0=U1-1\|/);
+  assert.equal(kept("Signal Layers").length,1);
+  assert.ok(kept("Power").length<=1,"a net class is written once");
+  const report=b=>WaffleRules.sourceReport(b.sourceRules,b).map(r=>[r.name,r.status,r.reason]);
+  assert.deepEqual(report(decoded),report(board));
+  // Component classes are written in name order with their members in designator order, wherever they came from.
+  board.componentClasses={Zeta:["U10","U2"],Alpha:["R1"]};
+  const kinds=[...X.exportBoard(p,board).content.matchAll(/\|RECORD=Class\|NAME=([^|]*)\|KIND=1\|[^\r\n]*/g)];
+  assert.deepEqual(kinds.map(m=>[m[1],...[...m[0].matchAll(/\|M\d+=([^|]*)/g)].map(x=>x[1])]),[["Alpha","R1"],["Zeta","U2","U10"]]);
+}
+
 // Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
 {
   const p = A.project("Pin swap groups"), sheet = p.documents.find(d => d.kind === "schematic");
@@ -615,4 +734,111 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(qfn.documents[0].items.some(i => i.powerPlane && i.boardClearance === undefined));
   assert.doesNotMatch(X.exportBoard(qp, qfn.documents[0]).content, /PULLBACK/, "no pullback field without an edge clearance");
   console.log("PASS Altium export of plane pours: plane numbers, pullback and notes");
+}
+
+// With stable ids (altium-ids.js), as the app imports: the PiDP-11 board file is a fixed point, exporting the
+// re-import writes it again byte for byte. Its parts keep the source's SOURCEUNIQUEID, which names their symbols'
+// UNIQUEID in the sheet; the 18 silkscreen regions of union 8 keep their union; a silkscreen fill's hole meets its
+// contour where it did, so no vertex is added.
+{
+  require(require("../support/app-source-paths.cjs").appFile("altium-ids"));
+  const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), field = (line, k) => new RegExp("\\|" + k + "=([^|]*)").exec(line)?.[1];
+  const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
+  for (const name of ["PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
+    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    p.documents.push(...r.documents); p.library.push(...(r.library || []));
+  }
+  A.validate(p);
+  const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
+  const out = X.exportBoard(p, pcb), {project: p2} = reimport({files: [out, X.exportSchematic(p, sch)]}), back = p2.documents.find(d => d.kind === "pcb");
+  assert.equal(X.exportBoard(p2, back).content, out.content, "a re-export of the re-import is the same board file");
+  const sourceIds = out.content.split("\r\n").filter(l => l.startsWith("|RECORD=Component|")).map(l => field(l, "SOURCEUNIQUEID")).sort();
+  assert.deepEqual(sourceIds, pcb.items.filter(i => i.kind === "part").map(i => i.altiumSourcePath).sort(), "the source's own SOURCEUNIQUEIDs");
+  const symbols = X.exportSchematic(p, sch).content.split("\r\n").filter(l => /^\|RECORD=1\|/.test(l)).map(l => field(l, "UNIQUEID")).sort();
+  assert.deepEqual(symbols, sourceIds.map(id => id.split("\\").pop()).sort(), "each symbol's UNIQUEID is its part's SOURCEUNIQUEID");
+  const unions = d => d.items.filter(i => i.unionId).map(i => i.kind + " " + i.unionId).sort();
+  assert.equal(unions(pcb).length, 18);
+  assert.deepEqual(unions(back), unions(pcb), "union members and their union come back");
+  const fills = d => d.items.filter(i => i.kind === "graphic" && i.fill && i.regionShape?.cutouts?.length).map(i => i.points.length).sort();
+  assert.ok(fills(pcb).length > 0);
+  assert.deepEqual(fills(back), fills(pcb), "filled shapes with holes keep their vertices");
+  // A project saved before parts kept altiumSourcePath (0.8.5), or a part that has a source path but now has another link:
+  // the board and sheet ids are made from the part's link again, so each board part still names its symbol.
+  const old = JSON.parse(JSON.stringify(p)), oldParts = old.documents.find(d => d.kind === "pcb").items.filter(i => i.kind === "part");
+  oldParts.forEach((i, n) => { if (n) delete i.altiumSourcePath; else i.link = "relinked"; });
+  const oldIds = X.exportBoard(old, old.documents.find(d => d.kind === "pcb")).content.split("\r\n").filter(l => l.startsWith("|RECORD=Component|")).map(l => field(l, "SOURCEUNIQUEID"));
+  const oldSymbols = new Set(X.exportSchematic(old, old.documents.find(d => d.kind === "schematic")).content.split("\r\n").filter(l => /^\|RECORD=1\|/.test(l)).map(l => field(l, "UNIQUEID")));
+  assert.equal(oldIds.length, oldParts.length);
+  for (const id of oldIds) {
+    assert.match(id, /^\\[A-Z]{8}$/, "a part without its source path gets an id made from its link");
+    assert.ok(!sourceIds.includes(id), "no source path is written for it");
+  }
+  assert.equal(oldIds.filter(id => oldSymbols.has(id.slice(1))).length, oldParts.length - 1, "each such part names its symbol; the relinked part's symbol is gone");
+  console.log("PASS Altium ASCII board fixed point of the PiDP-11 fixture with stable ids: source ids, unions, fill holes; older saves fall back");
+}
+
+// ------------------------------------------------------------------ schematic records read back
+// What Waffle reads from an Altium sheet comes back when the sheet is exported and read again: a
+// component's Comment, Value and empty parameter, its type, its simulation model with its pin map,
+// the part a gate of a multi-part component shows, a shown pin whose end a hidden pin shares, the
+// harness types of a port and a sheet entry, a No ERC marker's symbol and a note.
+{
+  const source = [
+    "|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|SystemFont=1",
+    "|RECORD=1|LibReference=MEZZ|Location.X=100|Location.Y=100|PartCount=3|CurrentPartId=2|ComponentKind=4",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=2|PinConglomerate=28|PinLength=0|Location.X=320|Location.Y=300|Name=VCC|Designator=9",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=2|PinConglomerate=24|PinLength=20|Location.X=300|Location.Y=300|Name=A|Designator=1",
+    "|RECORD=34|OwnerIndex=1|Location.X=100|Location.Y=120|Text=HA|Name=Designator",
+    "|RECORD=41|OwnerIndex=1|Location.X=100|Location.Y=90|Text=100P MEZZ|Name=Comment|IsHidden=T",
+    "|RECORD=41|OwnerIndex=1|Location.X=100|Location.Y=80|Text=*|Name=Value",
+    "|RECORD=41|OwnerIndex=1|Location.X=100|Location.Y=80|Name=Tolerance|IsHidden=T",
+    "|RECORD=44|OwnerIndex=1",
+    "|RECORD=45|OwnerIndex=8|ModelName=RES|ModelType=SIM|IsCurrent=T|DataFileCount=1|ModelDataFileEntity0=RES|ModelDataFileKind0=MDL",
+    "|RECORD=46|OwnerIndex=9",
+    "|RECORD=47|OwnerIndex=10|DesIntf=1|DesImpCount=1|DesImp0=2",
+    "|RECORD=48|OwnerIndex=9",
+    "|RECORD=41|OwnerIndex=12|Name=Value|Text=1k",
+    "|RECORD=18|Name=USB|HarnessType=USB|Location.X=500|Location.Y=300|Width=40|Style=3",
+    "|RECORD=15|Location.X=600|Location.Y=500|XSize=100|YSize=100",
+    "|RECORD=16|OwnerIndex=15|Side=0|DistanceFromTop=2|Name=USB|HarnessType=USB",
+    "|RECORD=32|OwnerIndex=15|Location.X=600|Location.Y=510|Text=Child",
+    "|RECORD=33|OwnerIndex=15|Location.X=600|Location.Y=390|Text=Child.SchDoc",
+    "|RECORD=22|Location.X=700|Location.Y=300|Color=255|Symbol=Thin Cross|IsActive=T|SuppressAll=F|ConnectionPairsToSuppress=PNI_UNC",
+    "|RECORD=209|Location.X=100|Location.Y=600|Corner.X=300|Corner.Y=500|Text=Check the mezzanine height"].join("\n");
+  const rows = [], add = (kind, status, src, reason) => rows.push({status, object: src.object, reason});
+  const read = WaffleSCH.read("Records.SchDoc", null, source, {fidelity: {add, track: (kind, status, src, object, reason) => add(kind, status, src, reason), produced() {}, note() {}}});
+  assert.deepEqual(rows.find(r => r.object === "ASCII record#19"), {status: "approximated", object: "ASCII record#19", reason: "No ERC limited to PNI_UNC suppresses every check."},
+    "a No ERC limited to some connections is reported");
+  const project = A.project("Records");
+  project.documents = read.documents; project.library = read.library;
+  const out = X.exportSchematic(project, read.documents[0]), back = WaffleIO.read("Records.SchDoc", out.bytes);
+  assert.match(out.content, /\|RECORD=2\|[^\r\n]*\|PINLENGTH=20\|[^\r\n]*\|DESIGNATOR=1\r\n/, "the hidden pin leaves the shown pin its lead");
+  for (const [label, d] of [["read", read], ["read again", back]]) {
+    const part = d.documents[0].items.find(i => i.kind === "part"), def = d.library.find(x => x.id === part.def), items = d.documents[0].items;
+    assert.equal(part.value, "*", label);
+    assert.deepEqual({...def.parameters}, {Comment: "100P MEZZ", Value: "*", Tolerance: ""}, label + ": Comment, Value and the empty parameter");
+    assert.equal(part.schPaint.designatorUnit, 2, label + ": the gate shows part B");
+    assert.equal(def.componentKind, "netTieNoBom", label);
+    assert.deepEqual(def.models, [{type: "SIM", name: "RES", current: true, dataFiles: [{entity: "RES", kind: "MDL"}], pinMap: {"1": ["2"]}, parameters: {Value: "1k"}}], label);
+    assert.deepEqual(def.symbol.pins.map(p => [p.number, p.hidden]), [["9", true], ["1", false]], label);
+    assert.equal(items.find(i => i.kind === "netlabel").harnessType, "USB", label + ": port");
+    assert.equal(items.find(i => i.kind === "sheetsymbol").entries[0].harnessType, "USB", label + ": sheet entry");
+    assert.equal(items.find(i => i.kind === "noerc").symbol, "thinCross", label);
+    assert.equal(items.find(i => i.kind === "textframe").note, true, label);
+  }
+  console.log("PASS Altium schematic export writes back parameters, component type, models, gates, harness types, No ERC symbols and notes");
+
+  // The board footprint names the current model, except the designator a board component without
+  // a PATTERN is given on import: the schematic's footprint stays current then.
+  const part = project.documents[0].items.find(i => i.kind === "part"), def = project.library.find(x => x.id === part.def);
+  def.footprintName = "DF40";
+  const board = {id: "board", kind: "pcb", name: "Records", items: [{id: "b1", kind: "part", def: "on-board", ref: part.ref, link: part.link, x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}}]};
+  project.documents.push(board);
+  const current = name => {
+    project.library = [...project.library.filter(d => d.id !== "on-board"), {id: "on-board", name, footprint: {name, pads: [], shapes: []}}];
+    return [...X.exportSchematic(project, project.documents[0]).content.matchAll(/\|RECORD=45\|[^\r\n]*MODELTYPE=PCBLIB[^\r\n]*/g)].map(m => [/MODELNAME=([^|]*)/.exec(m[0])[1], /ISCURRENT=T/.test(m[0])]);
+  };
+  assert.deepEqual(current(part.ref), [["DF40", true]], "a board footprint named after the designator is not a footprint");
+  assert.deepEqual(current("DF40_L"), [["DF40_L", true], ["DF40", false]], "the board footprint is current");
+  assert.deepEqual(current("df40"), [["DF40", true]], "a board footprint spelled in another case is the schematic's footprint");
 }

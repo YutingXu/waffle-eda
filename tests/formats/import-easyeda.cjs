@@ -250,7 +250,18 @@ const pinAt = (doc, defs, ref, n, kind) => {
   const spad = badSlot.documents[0].items.find(i => i.kind === "pad");
   assert.ok(spad && spad.slotLength > spad.drill);
   assert.ok(minorNote(badSlot) && !skippedNote(badSlot));
-  console.log("PASS EasyEDA records parse in full before they are added; malformed minor fields read as defaults");
+  // A closed path or polygon that already ends on its start is not closed a second time, and a pin line of no
+  // length draws nothing: before, each Standard save and reopen added a point to every closed shape and a
+  // zero-length path per pin.
+  assert.deepEqual(WaffleEasyEDAImport.svgPath("M 0 0 L 10 0 L 10 10 L 0 0 Z"), [[[0, 0], [10, 0], [10, 10], [0, 0]]]);
+  assert.deepEqual(WaffleEasyEDAImport.svgPath("M 0 0 L 10 0 L 10 10 Z"), [[[0, 0], [10, 0], [10, 10], [0, 0]]]);
+  const flat = n => "P~show~0~" + n + "~" + (370 + 10 * n) + "~300~180~g" + n + "~0^^" + (370 + 10 * n) + "~300^^M " + (370 + 10 * n) + " 300 h 0~#880000^^0~300~0~P" + n + "~start~~~#0000FF^^1~380~300~0~" + n + "~end~~~#0000FF";
+  const closed = std("closed.json", {head: {docType: "1"}, shape: ["LIB~400~300~package`R0603`pre`R?`~0~0~gge1~0#@$PG~380 290 420 290 420 310 380 310 380 290~#880000~1~0~none~gge2~0#@$" +
+    "PG~380 295 390 295 390 305~#880000~1~0~none~gge3~0#@$" + flat(1) + "#@$" + flat(2)]});
+  const drawn = closed.library.find(d => d.symbol).symbol;
+  assert.deepEqual(drawn.shapes.map(s => [s.kind, s.points.length]), [["path", 5], ["path", 4]], "one closing point each, and no pin line of no length");
+  assert.equal(drawn.pins.length, 2);
+  console.log("PASS EasyEDA records parse in full before they are added; malformed minor fields read as defaults; closed shapes close once");
 }
 
 assert.throws(() => I.read("x.json", enc.encode('{"head":{"docType":"2"}}')), /library/);

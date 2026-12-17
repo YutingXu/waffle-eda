@@ -1,30 +1,32 @@
 "use strict";
 globalThis.WaffleEasyEDAStandardWriter = (() => {
-  const layers={"Top":1,"Bottom":2,"Silk":3,"Bottom silk":4,"Top paste":5,"Bottom paste":6,"Top mask":7,"Bottom mask":8,"Outline":10,"Multi":11,"Mechanical":12,"Mechanical 13":13,"Mechanical 14":14};
+  // Layer numbers and the 10-mil unit are the importer's (import-easyeda.js), read when a file is written.
+  const tables=()=>WaffleEasyEDAImport.tables;
   const layerNames={1:"TopLayer",2:"BottomLayer",3:"TopSilkLayer",4:"BottomSilkLayer",5:"TopPasteMaskLayer",6:"BottomPasteMaskLayer",7:"TopSolderMaskLayer",8:"BottomSolderMaskLayer",10:"BoardOutLine",11:"Multi-Layer",12:"Document",13:"Mechanical 13",14:"Mechanical 14"};
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
-  const U=.254, electric={0:1,1:3,2:2,4:0,7:4};
+  const electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
   // maskPlan: the export's compile-mask plan (WaffleSchObjects.maskedExport).
   function documentFile(c,d,maskPlan) {
     const pcb=d.kind==="pcb", source=c.source(d), old=source?.data;
     const canvas=old?.canvas || (pcb ? "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mil~1~45~visible~0.5~0~0~0~yes" : "CA~1000~1000~#FFFFFF~yes~#CCCCCC~10~1000~1000~line~10~pixel~5~0~0");
     const fields=canvas.split("~"),ox=pcb ? Number(fields[16])||0 : 0,oy=pcb ? Number(fields[17])||0 : 0;
-    const n=x=>c.round(x/U), pt=p=>[c.round(p[0]/U+ox),c.round(p[1]/U+oy)];
+    const U=tables().U, n=x=>c.round(x/U), pt=p=>[c.round(p[0]/U+ox),c.round(p[1]/U+oy)];
     const points=ps=>ps.map(p=>pt(p).join(" ")).join(" "), path=ps=>ps.map((p,i)=>(i?"L ":"M ")+pt(p).join(" ")).join(" ");
-    const out=[], usedLayers=new Set(), ids=new Set();
-    for (const value of old?.shape || []) if (typeof value==="string") for (const m of value.matchAll(/(?:^|[~^])(gge[\w-]+)/g)) ids.add(m[1]);
+    const out=[], usedLayers=new Set(), kept=new Set();
+    // A new shape takes a placeholder id. Once the original primitives kept verbatim are known, placeholders
+    // become gge1, gge2… past the ids those hold, so a save does not depend on the ids the source used.
     let seq=0, owner=null;
-    const id=()=>{let v;do {v="gge"+(++seq);} while(ids.has(v));ids.add(v);return v;};
+    const id=()=>"\u0001"+(++seq)+"\u0002";
     const add=(kind,status,reason,count)=>c.add(kind,status,d,owner,reason,count);
     const clean=value=>{
-      const v=String(value??""),s=v.replace(/#@\$|\^\^|[~`\r\n]/g," ");
+      const v=String(value??""),s=v.replace(/#@\$|\^\^|[~`\r\n\u0001\u0002]/g," ");
       if(v!==s)add("Text delimiter","approximated","EasyEDA Standard reserves the original delimiter inside primitive fields.");
       return s;
     };
     const row=(...args)=>args.join("~");
     function layer(name) {
-      const m=/^Inner (\d+)$/.exec(name || ""), l=layers[name] || (m && +m[1]>=1 && +m[1]<=32 ? 20 + +m[1] : 0);
+      const l=tables().standardLayer(name);
       if(l)usedLayers.add(l);
       return l;
     }
@@ -151,7 +153,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       }
       const raw=source?.record(item);
       if (raw) {
-        out.push(raw);add(item.kind,"kept","Verified unchanged native object. Original EasyEDA primitive retained.");
+        kept.add(out.push(raw)-1);add(item.kind,"kept","Verified unchanged native object. Original EasyEDA primitive retained.");
         if(item.layer)layer(item.layer);
       } else {
         const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,c.defs.get(item.def));
@@ -174,6 +176,9 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
         add("Board outline",curved?"approximated":"kept",curved?"Curved outline exported as a closed polyline.":undefined);
       }
     }
+    const taken=new Set([...kept].flatMap(k=>[...String(out[k]).matchAll(/(?:^|[~^])(gge[\w-]+)/g)].map(m=>m[1]))), named=[];
+    for(let k=1,n=0;k<=seq;k++){let v;do v="gge"+(++n);while(taken.has(v));named[k]=v;}
+    for(let k=0;k<out.length;k++)if(!kept.has(k) && typeof out[k]==="string")out[k]=out[k].replace(/\u0001(\d+)\u0002/g,(_,j)=>named[j]);
     const data={head:{...old?.head,docType:pcb?"3":"1",editorVersion:old?.head?.editorVersion || "6.5.22",newgId:true},canvas,shape:out,title:d.name};
     if(pcb){
       const oldLayers=new Map((old?.layers || []).map(v=>[Number(String(v).split("~")[0]),v]));

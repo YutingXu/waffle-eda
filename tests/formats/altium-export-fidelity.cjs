@@ -476,6 +476,46 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   console.log("PASS PcbLib primitive records use Altium's layouts and read back identically through the independent reader");
 }
 
+// ------------------------------------------------------------------ 2c. Library parameters, footprint descriptions and dots
+// A symbol keeps its Comment, its Value and an empty parameter, and each footprint link its
+// description; a footprint keeps a dot (a stroke that starts and ends on one spot, a zero-length
+// track in Altium).
+{
+  const def = {id: "mezz", name: "MEZZ", prefix: "J", value: "*", parameters: {Comment: "100P MEZZ", Value: "*", Tolerance: ""},
+    footprintName: "DF40", footprintModels: [{name: "DF40", description: "Mezzanine, 100 contacts"}, {name: "DF40_L", description: "Mezzanine, least"}],
+    symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: [{kind: "path", points: [[0, 0], [2.54, 0]]}]},
+    footprint: {name: "DF40", pads: [{number: "1", x: 0, y: 0, w: 1, h: .8, shape: "rect", layer: "Top"}],
+      shapes: [{kind: "path", layer: "Top", width: .125, points: [[1, 1], [1, 1]]}, {kind: "path", layer: "Silk", width: .1, points: [[2, 2], [2.000035, 2]]}]}};
+  const sym = WaffleIO.read("Mezz.SchLib", X.exportSchLib([def], {name: "Mezz"}).bytes).library[0];
+  assert.equal(sym.value, "*");
+  assert.deepEqual({...sym.parameters}, {Comment: "100P MEZZ", Value: "*", Tolerance: ""}, "Comment, Value and the empty parameter");
+  assert.deepEqual(sym.footprintModels.map(m => [m.name, m.description]), [["DF40", "Mezzanine, 100 contacts"], ["DF40_L", "Mezzanine, least"]]);
+  const fp = WaffleIO.read("Mezz.PcbLib", X.exportPcbLib([def], {name: "Mezz"}).bytes).library[0].footprint;
+  assert.deepEqual(fp.shapes.filter(q => q.kind === "path").map(q => [q.layer, q.points.length, +q.width.toFixed(3)]), [["Top", 2, .125], ["Silk", 2, .1]], "both dots are written");
+  console.log("PASS library export keeps Comment, Value, empty parameters, footprint descriptions and dots");
+}
+
+// ------------------------------------------------------------------ 2d. STEP sidecars through a re-import
+// A sidecar is copied byte for byte, also when its bytes are not UTF-8 (a GB2312 product name),
+// and the project lists the sidecars in one order whichever part first used each.
+{
+  const [head, tail] = sampleStep.split("FILE_NAME('");
+  const gb = Buffer.concat([Buffer.from(head + "FILE_NAME('"), Buffer.from([0xb5, 0xe7, 0xd7, 0xe8]), Buffer.from(tail)]);
+  const p = A.project("Sidecars"), b = p.documents.find(d => d.kind === "pcb");
+  b.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  p.library = [{id: "r", name: "R0402", prefix: "R", value: "R", footprint: {name: "R0402", pads: [{number: "1", x: 0, y: 0, w: .5, h: .5, shape: "rect", layer: "Top"}], shapes: []}}];
+  const part = (id, x, model3d) => ({id, kind: "part", def: "r", ref: id.toUpperCase(), value: "1k", x, y: 10, angle: 0, layer: "Top", pinNets: {}, model3d});
+  b.items = [part("r2", 10, {file: "zz.step", zlib: require("node:zlib").deflateSync(gb).toString("base64")}), part("r1", 20, {file: "aa.step", stepText: sampleStep})];
+  const sidecars = exp => exp.files.filter(f => /\.step$/i.test(f.name)).map(f => [f.name, Buffer.from(f.bytes)]);
+  const want = [["aa.step", Buffer.from(sampleStep)], ["zz.step", gb]];
+  const first = X.exportProject(p);
+  assert.deepEqual(sidecars(first), want, "sidecars by name, bytes as given");
+  for (const m of ["altium-ids", "translator-adapters"]) require(appFile(m + ".js"));
+  const again = WaffleTranslators.import(first.files.map(f => ({name: f.name, bytes: f.bytes})), {translator: "altium", name: "Sidecars"}).model;
+  assert.deepEqual(sidecars(X.exportProject(again)), want, "the re-import keeps each sidecar's bytes");
+  console.log("PASS STEP sidecars keep their bytes and order through a re-import");
+}
+
 // ------------------------------------------------------------------ 3. Deep regressions: 3D transforms, arcs, WideStrings, binary SectionKeys, PlanesQfn & PiDP-11
 {
   // 3a. Bottom-side model3d (flip x & flip y) and mirror=true 3D placement equivalence via WaffleSTEP.model

@@ -60,7 +60,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   const text = fixture("demo-eagle.brd")
     .replace('<wire x1="-1.5" y1="0.7" x2="1.5" y2="0.7" width="0.127" layer="21"/>', '$&<wire x1="-1" y1="0" x2="1" y2="0" width="0.127" layer="21" curve="-180"/>')
     .replace('<wire x1="-1.27" y1="1.27" x2="3.81" y2="1.27" width="0.127" layer="21"/>', '$&<wire x1="0" y1="2" x2="2" y2="0" width="0.127" layer="21" curve="90"/>')
-    .replace("<plain>", '<plain><wire x1="20" y1="20" x2="30" y2="20" width="0.2" layer="21" curve="180"/>');
+    .replace("<plain>", '<plain><wire x1="20" y1="20" x2="30" y2="20" width="0.2" layer="21" curve="180"/>')
+    .replace('<wire x1="20" y1="5" x2="35" y2="5" width="0.254" layer="16"/>', '$&<wire x1="35" y1="5" x2="38.1" y2="8.3" width="0.254" layer="16" curve="-77.3"/>');
   const [r] = I.readSet([{name: "curves.brd", bytes: enc.encode(text)}]);
   const mid = s => { const g = A.pathArc(s); return g && A.arcPoint(g, g.start + A.arcSweep(g) / 2); };
   const shapeOf = name => r.library.find(d => d.footprint?.name === name).footprint.shapes.find(s => s.arc);
@@ -70,6 +71,23 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   // J1 is mirrored (MR0), so its package is drawn reflected in X.
   assert.ok(nearP(H.points[0], [0, -2]) && nearP(H.points.at(-1), [-2, 0]) && nearP(mid(H), [Math.SQRT2 - 2, Math.SQRT2 - 2]), "mirrored package arc " + JSON.stringify(mid(H)));
   assert.ok(nearP(plain.points[0], [20, -20]) && nearP(plain.points.at(-1), [30, -20]) && nearP(mid(plain), [25, -15]), "board arc " + JSON.stringify(mid(plain)));
+  // Each arc is the one a saved project reads back (format-2-values.js), so outputs do not move after the first save.
+  for (const f of ["format-2-units", "format-2-values"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const track = r.documents[0].items.find(i => i.kind === "track" && i.arc), V = WaffleFormat2Values;
+  assert.ok(track && A.pathArc(track), "a curved copper wire keeps its arc");
+  for (const item of [R, H, plain, track]) assert.deepEqual(V.decode(V.encode(item.arc)), item.arc, "a saved " + item.kind + " arc reads back as imported");
+}
+// A small curved wire turns exactly its curve: the arc is its chord's own, not the arc through a middle
+// rounded to the file grid, which turned a 20 degree arc of 0.6 mm radius by 20.009 degrees (and an EAGLE
+// round trip, writing that sweep back, a little further each time). Also in a mirrored element's package.
+{
+  const small = '<wire x1="-1.69" y1="0.1" x2="-1.9" y2="0.14" width="0.1" layer="21" curve="-20"/>';
+  const text = fixture("demo-eagle.brd").replace("<plain>", "<plain>" + small)
+    .replace('<wire x1="-1.27" y1="1.27" x2="3.81" y2="1.27" width="0.127" layer="21"/>', "$&" + small);
+  const [r] = I.readSet([{name: "small.brd", bytes: enc.encode(text)}]);
+  const arcs = [r.documents[0].items.find(i => i.kind === "graphic" && i.arc), r.library.find(d => d.footprint?.name === "HDR2").footprint.shapes.find(s => s.arc)];
+  assert.deepEqual(arcs.map(s => +A.arcSweep(A.pathArc(s)).toFixed(6)), [-20, 20], "the board arc and the mirrored package arc turn 20 degrees");
+  assert.ok(nearP(arcs[0].points[0], [-1.69, -0.1], 1e-9) && nearP(arcs[0].points.at(-1), [-1.9, -0.14], 1e-9) && nearP(arcs[1].points[0], [1.69, -0.1], 1e-9), "from the wire's own ends");
 }
 // A curved drawn wire is sampled once, so it spends its points from the 2,000,000-point import budget
 // (sexpr.js BUDGET) once: wires worth 1.2 M points import.
@@ -89,6 +107,77 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.throws(() => WaffleEagleImport.parseXML("<a><b></a>"), /Malformed/);
 }
 
+// ------------------------------------------------------------------ the encoding the XML declaration names
+// A file declared windows-1252 reads µ (byte B5) as µ, not as U+FFFD; a UTF-8 byte order mark wins over the
+// declaration, and an encoding nobody can decode is refused by name.
+{
+  const latin = fixture("demo-eagle.brd").replace('encoding="utf-8"', 'encoding="windows-1252"').replace('value="10k"', 'value="10µ"');
+  assert.match(latin, /encoding="windows-1252"/);
+  const bytes = Uint8Array.from(latin, ch => ch.charCodeAt(0));
+  const [r] = I.readSet([{name: "latin.brd", bytes}]);
+  assert.equal(r.documents[0].items.find(i => i.ref === "R1").value, "10µ", "a windows-1252 file decodes as declared");
+  const E = WaffleEagleImport;
+  assert.equal(E.decodeXML(Uint8Array.from([0xef, 0xbb, 0xbf, ...enc.encode('<?xml version="1.0" encoding="windows-1252"?><a b="µ"/>')])), '<?xml version="1.0" encoding="windows-1252"?><a b="µ"/>');
+  assert.throws(() => E.decodeXML(enc.encode('<?xml version="1.0" encoding="x-none"?><a/>')), /encoding that cannot be read: x-none/);
+  // The refusal is the reader's, not the runtime's: a decoder that takes any label (as a test shell's did) changes nothing.
+  const host = globalThis.TextDecoder;
+  globalThis.TextDecoder = class { constructor(label) { this.encoding = String(label); } decode() { return "mojibake"; } };
+  try { assert.throws(() => E.decodeXML(enc.encode('<?xml version="1.0" encoding="x-none"?><a/>')), /encoding that cannot be read: x-none/, "a lax decoder is not trusted"); }
+  finally { globalThis.TextDecoder = host; }
+}
+
+// ------------------------------------------------------------------ the file's nets, not what touches
+// Eagle connects by net segment (pinrefs and the segment's own wires); Waffle joins whatever lies on a wire.
+// A pin on the interior of another net's wire, two nets' wires crossing at shared bends with no junction,
+// and two nets' wires overlapping on one line each stayed one merged net before.
+{
+  const schematic = (parts, nets) => '<?xml version="1.0" encoding="utf-8"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="t"><symbols>' +
+    '<symbol name="R"><pin name="1" x="-5.08" y="0" length="short" direction="pas"/><pin name="2" x="5.08" y="0" length="short" direction="pas" rot="R180"/></symbol></symbols>' +
+    '<devicesets><deviceset name="R" prefix="R"><gates><gate name="G$1" symbol="R" x="0" y="0"/></gates><devices><device name=""><technologies><technology name=""/></technologies></device></devices></deviceset></devicesets></library></libraries>' +
+    "<parts>" + parts.map(([n]) => '<part name="' + n + '" library="t" deviceset="R" device=""/>').join("") + "</parts><sheets><sheet><instances>" +
+    parts.map(([n, x, y]) => '<instance part="' + n + '" gate="G$1" x="' + x + '" y="' + y + '"/>').join("") + "</instances><nets>" +
+    nets.map(([name, pins, wires]) => '<net name="' + name + '"><segment>' + pins.map(p => '<pinref part="' + p.split(".")[0] + '" gate="G$1" pin="' + p.split(".")[1] + '"/>').join("") +
+      wires.map(w => '<wire x1="' + w[0] + '" y1="' + w[1] + '" x2="' + w[2] + '" y2="' + w[3] + '" width="0.1524" layer="91"/>').join("") + "</segment></net>").join("") +
+    "</nets></sheet></sheets></schematic></drawing></eagle>";
+  const netsOf = text => {
+    const [r] = I.readSet([{name: "apart.sch", bytes: enc.encode(text)}]), p = A.project("Apart");
+    p.documents = r.documents; p.library = r.library;
+    const nets = WaffleHierarchy.compile(p, {defs: new Map(r.library.map(d => [d.id, d]))}).nets.filter(n => n.pins.length > 1);
+    return {notes: r.documents[0].notes, nets: Object.fromEntries(nets.map(n => [n.name, n.pins.map(q => q.ref + "." + q.pin.name).sort().join(" ")]))};
+  };
+  const cases = {
+    // R1.2 and R4.1 (net B, joined pin to pin) lie on the middle of net A's wire.
+    "a pin on another net's wire": schematic([["R1", 0, 0], ["R2", 10.16, -5.08], ["R3", 10.16, 5.08], ["R4", 10.16, 0]],
+      [["A", ["R2.1", "R3.1"], [[5.08, -5.08, 5.08, 5.08]]], ["B", ["R1.2", "R4.1"], []]]),
+    // Net A runs along y = 0 and net B up x = 10.16; both bend at (10.16, 0), with no junction.
+    "wires crossing at shared bends": schematic([["R1", 0, 0], ["R2", 20.32, 0], ["R3", 0, -10.16], ["R4", 20.32, 10.16]],
+      [["A", ["R1.2", "R2.1"], [[5.08, 0, 10.16, 0], [10.16, 0, 15.24, 0]]],
+       ["B", ["R3.2", "R4.1"], [[5.08, -10.16, 10.16, -10.16], [10.16, -10.16, 10.16, 0], [10.16, 0, 10.16, 10.16], [10.16, 10.16, 15.24, 10.16]]]]),
+    // Net B's middle wire lies on net A's wire from x = 10.16 to 12.7.
+    "overlapping wires of two nets": schematic([["R1", 0, 0], ["R2", 20.32, 0], ["R3", 15.24, -5.08], ["R4", 7.62, 5.08]],
+      [["A", ["R1.2", "R2.1"], [[5.08, 0, 15.24, 0]]], ["B", ["R3.1", "R4.2"], [[10.16, -5.08, 10.16, 0], [10.16, 0, 12.7, 0], [12.7, 0, 12.7, 5.08]]]])
+  };
+  const expected = {"a pin on another net's wire": {A: "R2.1 R3.1", B: "R1.2 R4.1"}, "wires crossing at shared bends": {A: "R1.2 R2.1", B: "R3.2 R4.1"},
+    "overlapping wires of two nets": {A: "R1.2 R2.1", B: "R3.1 R4.2"}};
+  for (const [name, text] of Object.entries(cases)) {
+    const got = netsOf(text);
+    assert.deepEqual(got.nets, expected[name], name + ": the nets are the file's");
+    assert.ok(got.notes.some(n => /cut open/.test(n)), name + ": the import report says the drawing changed");
+  }
+}
+
+// ------------------------------------------------------------------ a smashed label on a layer Waffle lacks
+// A smashed element draws its NAME attribute, not its package's >NAME text. On a layer with no Waffle
+// counterpart (33, tFinish) the part shows no name, and the import says so: it used to keep the package
+// text's label on silk, where EAGLE draws nothing, with the attribute's place as the part's refAt.
+{
+  const text = fixture("demo-eagle.brd").replace('<element name="R1" library="atrium-test" package="R0603" value="10k" x="20" y="10" rot="R90"/>',
+    '<element name="R1" library="atrium-test" package="R0603" value="10k" x="20" y="10" rot="R90" smashed="yes"><attribute name="NAME" x="23" y="12" size="1" layer="33"/></element>');
+  const [r] = I.readSet([{name: "finish.brd", bytes: enc.encode(text)}]), R1 = r.documents[0].items.find(i => i.ref === "R1");
+  assert.deepEqual([R1.refAt, R1.showRef, R1.boardLabels, R1.hiddenBoardLabels], [undefined, undefined, [], undefined], "no name label, shown or hidden");
+  assert.ok(r.documents[0].notes.includes("Part labels on unsupported Eagle layers omitted"), r.documents[0].notes.join("; "));
+}
+
 // ------------------------------------------------------------------ board
 {
   const [r] = I.readSet([{name: "demo-eagle.brd", bytes: enc.encode(fixture("demo-eagle.brd"))}]);
@@ -101,6 +190,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.equal(pad(R1, "1").shape, "roundrect");
   assert.equal(J1.layer, "Bottom");
   assert.ok(nearP(pad(J1, "1").at, [35, -10]) && nearP(pad(J1, "2").at, [32.46, -10]), "mirrored element");
+  // HDR2 draws no >NAME or >VALUE and J1 has no smashed attributes: EAGLE shows no label, nor does Waffle.
+  assert.deepEqual(J1.boardLabels, [], "an element with no name or value text draws none");
   assert.deepEqual([pad(J1, "1").shape, pad(J1, "1").w, pad(J1, "1").drill, pad(J1, "1").layer], ["rect", 1.508, 1, "Multi"]);
   assert.deepEqual(R1.pinNets, {1: "SIG", 2: "GND"});
   assert.deepEqual(J1.pinNets, {1: "SIG", 2: "GND"});
@@ -368,24 +459,26 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   const p = A.project("Eagle"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const [s] = r.documents, defs = new Map(r.library.map(d => [d.id, d])), c = A.connectivity(s, defs);
   const part = (ref, unit) => s.items.find(i => i.ref === ref && (unit == null || i.unit === unit)), U5 = part("U5"), R2 = part("R2");
-  // U5 GND (no pin reference) lies on the end of SIG's wire: no join, so SIG stays apart from GND.
+  // U5 GND (no pin reference) lies on the end of SIG's wire. Eagle joins it to GND and keeps SIG apart, so the
+  // wire is cut back from the pin and the pin joins GND.
   assert.equal(c.byPin.get(U5.id + "/1"), "VDD", "the untouched power pin is joined");
-  assert.ok(!s.items.some(i => i.implicitNet && i.net === "GND" && nearP(i.points[0], A.world([-7.62, 2.54], U5))), "the touched power pin gets no join");
+  assert.equal(c.byPin.get(U5.id + "/2"), "GND", "the touched power pin is joined too");
+  assert.ok(s.items.some(i => i.implicitNet && i.net === "GND" && nearP(i.points[0], A.world([-7.62, 2.54], U5))), "through a zero-length named wire");
   assert.ok(!c.nets.some(n => n.conflict), "no net carries two names");
   const nets = WaffleHierarchy.compile(p, {defs});
   assert.notEqual(nets.netOf(s.id, R2.id, "2"), nets.netOf(s.id, part("IC1", 1).id, "7"), "SIG is not merged into GND");
-  const touched = rows.filter(x => x.kind === "instance" && /touches/.test(x.reason || ""));
-  assert.equal(touched.length, 1);
-  assert.equal(touched[0].status, "approximated");
-  assert.match(touched[0].reason, /Power pin GND is on no net, so Eagle joins it to GND, but net SIG touches it there; .*review the connection\./);
-  assert.ok(r.notes.some(n => n.startsWith("Unwired power pins that another net touches are not joined")));
+  const cutRows = rows.filter(x => x.kind === "wire" && /Cut open where net GND touches it/.test(x.reason || ""));
+  assert.equal(cutRows.length, 1, "the report names the cut wire");
+  assert.equal(cutRows[0].status, "approximated");
+  assert.ok(!rows.some(x => x.kind === "instance" && /touches/.test(x.reason || "")), "nothing is left for review");
+  assert.ok(r.notes.some(n => n.startsWith("Wires that another net touched without an Eagle connection were cut open")));
   // The shared power pins VCC (14) and GND (7) join on gate A and on gate B (turned), once each.
   for (const unit of [1, 2]) assert.deepEqual(["14", "7"].map(n => c.byPin.get(part("IC1", unit).id + "/" + n)), ["VCC", "GND"], "shared power pins join on unit " + unit);
   const joins = s.items.filter(i => i.implicitNet).map(i => i.net + " " + A.pointKey(i.points[0]));
-  assert.equal(joins.length, 5, "VCC and GND on each gate, and U5 VDD");
+  assert.equal(joins.length, 6, "VCC and GND on each gate, and U5 VDD and GND");
   assert.equal(new Set(joins).size, joins.length, "no place is joined twice");
   assert.ok(!rows.some(x => /not placed/.test(x.reason || "")), "the shared power gate is placed with its part");
-  console.log("PASS Eagle power pins: a pin touched by another net's wire is not joined and is reported; shared power pins join on every gate");
+  console.log("PASS Eagle power pins: a pin touched by another net's wire joins its own net and the wire is cut back; shared power pins join on every gate");
 }
 
 // An overlapped shared power pin (where power gate P sits on gate A) produces a single review row, not one per instance.
@@ -410,14 +503,14 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   const rows = [];
   const [r] = I.readSet([{name: "shared-power-overlap.sch", bytes: enc.encode(sch)}], {fidelity: {add: (kind, status, source, reason) => rows.push({kind, status, source, reason})}});
   const [s] = r.documents, defs = new Map(r.library.map(d => [d.id, d])), c = A.connectivity(s, defs);
-  const touched = rows.filter(x => x.kind === "instance" && /touches/.test(x.reason || ""));
-  assert.equal(touched.length, 1, "an overlapped shared power pin emits one review row, not one for gate A and one for gate P");
-  assert.match(touched[0].reason, /Power pin VCC is on no net, so Eagle joins it to VCC, but net BUS_A touches it there/);
-  assert.ok(!s.items.some(i => i.implicitNet && i.net === "VCC" && nearP(i.points[0], [50.8, -58.42])), "overlapped shared VCC pin gets no implicit join");
+  // BUS_A's wire ends on the shared VCC pin (gate P sits on gate A): the wire is cut back once and VCC joins once.
+  const cutRows = rows.filter(x => x.kind === "wire" && /Cut open/.test(x.reason || ""));
+  assert.deepEqual(cutRows.map(x => x.reason), ["Cut open where net VCC touches it: Eagle keeps them apart, and Waffle joins what touches a wire."], "one row for the wire, not one for gate A and one for gate P");
+  assert.equal(s.items.filter(i => i.implicitNet && i.net === "VCC" && nearP(i.points[0], [50.8, -58.42])).length, 1, "the shared VCC pin joins once");
   const joins = s.items.filter(i => i.implicitNet);
-  assert.equal(joins.length, 3, "gate A GND and gate B VCC/GND still join");
+  assert.equal(joins.length, 4, "gate A VCC and GND, and gate B VCC and GND");
   assert.ok(!c.nets.some(n => n.conflict), "BUS_A is not merged into VCC");
-  console.log("PASS Eagle shared power pin overlap: single review row emitted");
+  console.log("PASS Eagle shared power pin overlap: the touching wire is cut back once");
 }
 
 // Case-insensitive Eagle unwired power pins:

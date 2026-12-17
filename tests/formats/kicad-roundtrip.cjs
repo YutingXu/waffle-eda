@@ -10,7 +10,7 @@
 //      export and compares. Prints one line per board.
 // Runs under Node and under the JSC shim (scripts/test-jsc.sh).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, PP = WafflePolygonPour, R = WaffleRules, D = WafflePCBDraw, enc = new TextEncoder();
@@ -99,6 +99,25 @@ const summary = doc => ({
     return net.classes.map(r=>[r.name,r.via_diameter,r.via_drill]);
   };
   assert.deepEqual(classRows(native),[["Default",.54,.28],["Power Class",1.1,.45],["Signal Class",.54,.28]]);
+  {
+    // A KiCad import writes a class's width and clearance as rules on each of its nets.
+    const p=A.project("Class widths"), b=A.sheet("pcb","W");p.documents=[b];b.outline=[[0,0],[10,0],[10,10],[0,10]];
+    b.items=["VBUS","VSYS"].map((net,i)=>({id:"t"+i,kind:"track",layer:"Top",net,width:.5,points:[[1,1+2*i],[4,1+2*i]]}));
+    const own=(type,net,i,f)=>({id:type+i,name:net+" "+type,type,enabled:true,priority:i+1,scope:{kind:"net",value:net},...f});
+    const list=["VBUS","VSYS"].flatMap((net,i)=>[own("width",net,i,{min:.2,preferred:.5,max:1}),own("clearance",net,i+2,{gap:.3,scope2:{kind:"all"}})]);
+    R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS"]}}));
+    const {net_settings:net}=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content), power=net.classes.find(c=>c.name==="Power");
+    assert.deepEqual([power.track_width,power.clearance],[.5,.3],"a class takes the width and clearance its nets' rules share");
+    // A schematic net class directive can name a net the board does not have: it has no rule of its own.
+    R.store(b,p,R.normalize({list,netClasses:{Power:["VBUS","VSYS","VAUX"]}}));
+    const wider=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
+    assert.deepEqual([wider.track_width,wider.clearance,wider.nets],[.5,.3,["VAUX","VBUS","VSYS"]],"a class member not on the board does not reset the class's sizes");
+    // A KiCad import puts the board clearance above a smaller class clearance (rules.js migrate): the
+    // class still writes its nets' own clearance, not the pair clearance the board rule raises.
+    R.store(b,p,R.normalize({list:[own("clearance","Board",9,{priority:1,scope:{kind:"all"},scope2:{kind:"all"},gap:.4}),...list.map(r=>({...r,priority:r.priority+1}))],netClasses:{Power:["VBUS","VSYS"]}}));
+    const thin=JSON.parse(K.exportBoard(p,b).files.find(f=>f.name.endsWith(".kicad_pro")).content).net_settings.classes.find(c=>c.name==="Power");
+    assert.equal(thin.clearance,.3,"a class clearance below the board's is the class's own");
+  }
   const imported=reimport(out);
   // Use the real selected-file link path with the custom rules companion included.
   const linked=I.readSet(inputs), p=A.project("Imported Via classes");
@@ -172,6 +191,12 @@ const zones = kids(tree, "zone"), keepZones = zones.filter(z => kids(z, "keepout
 const nonCutPours = [gnd, vdd, hatch];
 assert.equal(copperZones.length, nonCutPours.length + teardrops.length + 1, "zones: pours + teardrops + net fill");
 assert.equal(keepZones.length, 4, "keep-out zones: the cut-out, two keep-out regions and the keep-out track band");
+// KiCad 6 and later read a copper zone without (filled_areas_thickness no) as KiCad 5's, its fill stroked
+// min_thickness wide, and refuse a zone on "*.Cu" (a pad's wildcard) as on an undefined layer.
+assert.deepEqual(copperZones.map(z => kids(z, "filled_areas_thickness")[0]?.[1]), copperZones.map(() => "no"), "every copper zone's fill is its outline");
+assert.deepEqual(keepZones.map(z => kids(z, "filled_areas_thickness").length), keepZones.map(() => 0), "a rule area has no fill");
+assert.ok(zones.every(z => [...kids(z, "layer"), ...kids(z, "layers")].every(l => l.slice(1).every(n => /^(F|B|In\d+)\.Cu$/.test(n)))), "zones name their copper layers");
+assert.deepEqual(kids(keepZones.find(z => kids(z, "layers").length), "layers")[0].slice(1), ["F.Cu", "B.Cu"], "an all-layer keep-out lists the board's copper");
 const zoneOf = name => copperZones.find(z => kids(z, "name")[0]?.[1] === name);
 const gz = zoneOf("GND plane");
 assert.equal(kids(gz, "net_name")[0][1], "GND"); assert.equal(kids(gz, "layer")[0][1], "B.Cu");
@@ -417,6 +442,101 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad project export: " + names.join(", ") + "; " + linked + " linked parts");
 }
 
+// ------------------------------------------------------------------ 3a. a sheet placed twice
+// A root sheet places child.kicad_sch twice; its resistor is R1 in one placement and R2 in the other,
+// and its power symbol is #PWR02 and #PWR03. Saved as a KiCad project, every placement keeps its own
+// designator (KiCad reported annotation errors and merged R1 and R2 in the netlist), every power symbol
+// has its own reference across the sheets (the sheets numbered theirs from #PWR001 each), the board's
+// footprints name their symbol through its sheet (a path without it links nothing), a part marked do
+// not populate says so, the library symbol keeps its name, and the objects read from KiCad keep their UUIDs.
+// Net and pin names keep KiCad's overbar markup (~{OUT} is a net of its own, not OUT). Two resistors with
+// different footprints share one library symbol, as in the source.
+{
+  const u = (g, k) => g + "0000000-0000-4000-8000-0000000000" + String(k).padStart(2, "0"), ROOT = u(1, 1), SA = u(2, 1), SB = u(2, 2), R1 = u(4, 1);
+  const font = "(effects (font (size 1.27 1.27)))", hidden = "(effects (font (size 1.27 1.27)) hide)";
+  const gnd = `(symbol "power:GND" (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
+      (property "Reference" "#PWR" (at 0 -6.35 0) ${hidden}) (property "Value" "GND" (at 0 -3.81 0) ${font})
+      (symbol "GND_0_1" (polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)) (stroke (width 0) (type default)) (fill (type none))))
+      (symbol "GND_1_1" (pin power_in line (at 0 0 270) (length 0) hide (name "GND" ${font}) (number "1" ${font}))))`;
+  const res = `(symbol "Device:R" (pin_numbers hide) (pin_names (offset 0)) (in_bom yes) (on_board yes)
+      (property "Reference" "R" (at 2.032 0 90) ${font}) (property "Value" "R" (at 0 0 90) ${font}) (property "Footprint" "" (at 0 0 0) ${hidden})
+      (symbol "R_0_1" (rectangle (start -1.016 -2.54) (end 1.016 2.54) (stroke (width 0.254) (type default)) (fill (type none))))
+      (symbol "R_1_1" (pin passive line (at 0 3.81 270) (length 1.27) (name "~" ${font}) (number "1" ${font}))
+        (pin passive line (at 0 -3.81 90) (length 1.27) (name "~{CS}" ${font}) (number "2" ${font}))))`;
+  const placed = refs => `(instances (project "p" ${refs.map(([path, ref]) => `(path "${path}" (reference "${ref}") (unit 1))`).join(" ")}))`;
+  const sheet = (id, x, name, page) => `(sheet (at ${x} 25.4) (size 25.4 12.7) (stroke (width 0.1524) (type solid)) (fill (color 0 0 0 0.0000)) (uuid ${id})
+    (property "Sheetname" "${name}" (at ${x} 24.6884 0) ${font}) (property "Sheetfile" "child.kicad_sch" (at ${x} 38.6846 0) ${font})
+    (instances (project "p" (path "/${ROOT}" (page "${page}")))))`;
+  const rootSheet = `(kicad_sch (version 20230121) (generator test) (uuid ${ROOT}) (paper "A4")
+  (lib_symbols ${gnd})
+  (symbol (lib_id "power:GND") (at 50.8 76.2 0) (unit 1) (in_bom yes) (on_board yes) (uuid ${u(1, 2)})
+    (property "Reference" "#PWR01" (at 50.8 82.55 0) ${hidden}) (property "Value" "GND" (at 50.8 80.01 0) ${font})
+    (pin "1" (uuid ${u(1, 3)})) ${placed([["/" + ROOT, "#PWR01"]])})
+  (no_connect (at 101.6 76.2) (uuid ${u(1, 4)}))
+  ${sheet(SA, 25.4, "A", 2)} ${sheet(SB, 76.2, "B", 3)}
+  (sheet_instances (path "/" (page "1"))))`;
+  const childSheet = `(kicad_sch (version 20230121) (generator test) (uuid ${u(3, 1)}) (paper "A4")
+  (lib_symbols ${res} ${gnd})
+  (symbol (lib_id "Device:R") (at 101.6 101.6 90) (mirror y) (unit 1) (in_bom yes) (on_board yes) (dnp yes) (uuid ${R1})
+    (property "Reference" "R1" (at 104.14 101.6 0) ${font}) (property "Value" "10k" (at 99.06 101.6 90) ${font}) (property "Footprint" "X:R" (at 101.6 101.6 0) ${hidden}) (property "MPN" "RC0402" (at 101.6 101.6 0) ${hidden})
+    (pin "1" (uuid ${u(4, 2)})) (pin "2" (uuid ${u(4, 3)})) ${placed([["/" + ROOT + "/" + SA, "R1"], ["/" + ROOT + "/" + SB, "R2"]])})
+  (symbol (lib_id "power:GND") (at 101.6 111.76 0) (unit 1) (in_bom yes) (on_board yes) (uuid ${u(4, 4)})
+    (property "Reference" "#PWR02" (at 101.6 118.11 0) ${hidden}) (property "Value" "GND" (at 101.6 115.57 0) ${font})
+    (pin "1" (uuid ${u(4, 5)})) ${placed([["/" + ROOT + "/" + SA, "#PWR02"], ["/" + ROOT + "/" + SB, "#PWR03"]])})
+  (symbol (lib_id "Device:R") (at 127 101.6 0) (unit 1) (in_bom yes) (on_board yes) (uuid ${u(4, 9)})
+    (property "Reference" "R3" (at 129.54 101.6 0) ${font}) (property "Value" "1k" (at 124.46 101.6 90) ${font}) (property "Footprint" "X:R0603" (at 127 101.6 0) ${hidden})
+    (pin "1" (uuid ${u(4, 10)})) (pin "2" (uuid ${u(4, 11)})) ${placed([["/" + ROOT + "/" + SA, "R3"], ["/" + ROOT + "/" + SB, "R4"]])})
+  (wire (pts (xy 101.6 105.41) (xy 101.6 111.76)) (stroke (width 0) (type default)) (uuid ${u(4, 6)}))
+  (wire (pts (xy 101.6 97.79) (xy 101.6 91.44)) (stroke (width 0) (type default)) (uuid ${u(4, 7)}))
+  (global_label "~{OUT}" (shape output) (at 101.6 91.44 90) (effects (font (size 1.27 1.27)) (justify left)) (uuid ${u(4, 8)})))`;
+  const footprint = (ref, k, sheetId) => `(footprint "X:R" (layer "F.Cu") (uuid ${u(5, k)}) (at ${20 + k * 10} 30)
+    (property "Reference" "${ref}" (at 0 -2 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15)))) (path "/${sheetId}/${R1}")
+    (pad "1" smd rect (at -0.8 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "GND")) (pad "2" smd rect (at 0.8 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 2 "~{OUT}")))`;
+  const boardText = `(kicad_pcb (version 20221018) (generator test)
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user))
+  (net 0 "") (net 1 "GND") (net 2 "~{OUT}") ${footprint("R1", 1, SA)} ${footprint("R2", 2, SB)}
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.05) (type solid)) (layer "Edge.Cuts")))`;
+  const open = files => {
+    const read = I.readSet(files.map(([name, text]) => file(name, text)));
+    const p = A.project("p"); p.documents = read.flatMap(r => r.documents); p.library = read.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    return p;
+  };
+  const save = files => { const p = open(files); return K.exportProject(p, p.documents.find(d => d.kind === "pcb")).files.filter(f => /\.kicad_(sch|pcb)$/.test(f.name)).map(f => [f.name, f.content]); };
+  const source = [["p.kicad_sch", rootSheet], ["child.kicad_sch", childSheet], ["p.kicad_pcb", boardText], ["p.kicad_pro", "{}"]];
+  const first = save(source), second = save(first);
+  // The mirrored resistor's pins around it, as read and as its saved sheet puts them (the sheet may move on its page).
+  const pinsOf = files => { const p = open(files), d = p.documents.find(x => x.name === "child"), r = d.items.find(i => i.kind === "part"); return [r.mirror, A.pins(r, p.library.find(x => x.id === r.def), "schematic").map(q => [+(q.at[0] - r.x).toFixed(4), +(q.at[1] - r.y).toFixed(4)])]; };
+  assert.deepEqual(pinsOf(first), pinsOf(source), "a mirrored part is mirrored, its pins where they were");
+  const names = files => { const p = open(files), d = p.documents.find(x => x.name === "child"), r = d.items.find(i => i.kind === "part");
+    return [d.items.find(i => i.kind === "offsheet").text, p.library.find(x => x.id === r.def).symbol.pins.find(q => q.number === "2").name,
+      ...new Set(p.documents.find(x => x.kind === "pcb").items.flatMap(i => Object.values(i.pinNets || {})))].sort(); };
+  assert.deepEqual(names(source), ["GND", "~{CS}", "~{OUT}", "~{OUT}"], "a net, label and pin name keep their overbar markup");
+  assert.deepEqual(names(first), names(source), "and read back the same");
+  assert.equal(WaffleKiCadRecords.q("a\rb\nc"), '"a\\rb\\nc"', "a carriage return is written escaped");
+  assert.equal(WaffleSexpr.parse("(t " + WaffleKiCadRecords.q("a\rb") + ")")[1], "a\rb", "and read back");
+  const text = Object.fromEntries(first), child = parse(text["child.kicad_sch"]), pcbOut = parse(text["p.kicad_pcb"]);
+  const symbols = [...kids(child, "symbol"), ...kids(parse(text["p.kicad_sch"]), "symbol")];
+  const paths = s => kids(kids(kids(s, "instances")[0], "project")[0], "path").map(p => [p[1], kids(p, "reference")[0][1]]);
+  const resistor = symbols.find(s => kids(s, "property").some(f => f[1] === "Reference" && /^R\d$/.test(f[2])));
+  const byRef = Object.fromEntries(paths(resistor).map(([path, ref]) => [ref, path]));
+  assert.deepEqual(Object.keys(byRef).sort(), ["R1", "R2"], "each placement keeps its designator");
+  const powerRefs = symbols.filter(s => /GND/.test(kids(s, "lib_id")[0][1])).flatMap(s => paths(s).map(p => p[1]));
+  assert.equal(powerRefs.length, 3, "the root's power symbol and the child's, once per placement");
+  assert.equal(new Set(powerRefs).size, powerRefs.length, "power symbol references are unique across the sheets");
+  assert.equal(kids(resistor, "lib_id")[0][1], "Waffle:R", "the library symbol keeps its name");
+  assert.deepEqual(kids(kids(child, "lib_symbols")[0], "symbol").map(x => x[1]).filter(n => /^Waffle:R/.test(n)), ["Waffle:R"], "parts drawn the same share one library symbol");
+  assert.deepEqual(kids(resistor, "mirror")[0], ["mirror", "y"], "KiCad mirrors it");
+  assert.equal(kids(resistor, "dnp")[0]?.[1], "yes", "do not populate");
+  assert.equal(kids(resistor, "property").find(f => f[1] === "MPN")?.[2], "RC0402", "the part's own fields");
+  const uuidOf = v => kids(v, "uuid")[0]?.[1];
+  assert.deepEqual([uuidOf(resistor), ...kids(child, "wire").map(uuidOf), uuidOf(kids(child, "global_label")[0])], [R1, u(4, 6), u(4, 7), u(4, 8)], "symbols, wires and labels keep their UUIDs");
+  const fpPath = ref => kids(kids(pcbOut, "footprint").find(f => kids(f, "property").some(p => p[1] === "Reference" && p[2] === ref) || kids(f, "fp_text").some(p => p[2] === ref)), "path")[0]?.[1];
+  for (const ref of ["R1", "R2"]) assert.equal(fpPath(ref), "/" + byRef[ref].split("/")[2] + "/" + R1, ref + "'s footprint names its symbol through its sheet");
+  assert.deepEqual(second, first, "saved again, the same files");
+  console.log("PASS KiCad sheet placed twice: per-placement designators, unique power references, footprint sheet paths, kept names and UUIDs");
+}
+
 // ------------------------------------------------------------------ 3b. locks
 // A lock set in Waffle (or kept from the source) is written as KiCad 6's bare word and read back on
 // the same object; an unlock made in Waffle leaves no lock in the file. A footprint's pads and
@@ -539,6 +659,105 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.match(saved.content, /\(footprint "Lib:Part_A"/, "the library identity is written");
   assert.match(saved.content, /\(keepout \(tracks not_allowed\) \(vias allowed\) \(pads allowed\) \(copperpour not_allowed\) \(footprints allowed\)\)/, "restrictions are written");
   console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
+}
+// A KiCad custom pad whose copper is a plain rectangle stays a custom pad around its own anchor, and an
+// unnumbered plated hole with no ring stays plated (the writers take an unnumbered netless hole for a
+// mechanical one only when the model does not say it is plated).
+{
+  const source = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+   (footprint "Lib:Pads" (layer "F.Cu") (uuid f201) (at 10 10)
+     (property "Reference" "Q1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (pad "" thru_hole circle (at -1.5 1) (size .9 .9) (drill .9) (layers "*.Cu" "*.Mask"))
+     (pad "1" smd custom (at 0 -.3) (size 1.5 .95) (layers "F.Cu" "F.Mask") (options (clearance outline) (anchor rect))
+       (primitives (gr_poly (pts (xy -1.1 -.475) (xy 1.1 -.475) (xy 1.1 .475) (xy -1.1 .475)) (width 0) (fill yes))))))`;
+  const pads = text => kids(kids(parse(text), "footprint")[0], "pad").map(p => p.slice(1, 4).join(" ")).sort();
+  const first = reimport({name: "pads.kicad_pcb", content: source}), saved = K.exportBoard(first.project, first.board), back = reimport(saved);
+  assert.deepEqual(pads(saved.content), [" thru_hole circle", "1 smd custom"], "a plated hole and a custom pad are written as read");
+  assert.deepEqual(pads(K.exportBoard(back.project, back.board).content), pads(saved.content), "and read back, written the same");
+  if (!globalThis.WaffleKiCadLibraryExport) require(require("../support/app-source-paths.cjs").appFile("kicad-library-export.js"));
+  const def = defsOf(first.project).get(first.board.items.find(i => i.ref === "Q1").def);
+  const mod = WaffleKiCadLibraryExport.exportFootprint(def).content;
+  assert.deepEqual(kids(parse(mod), "pad").map(p => p.slice(1, 4).join(" ")).sort(), pads(saved.content), "a library footprint writes them the same");
+  console.log("PASS KiCad custom pads and unnumbered plated holes keep their pad type");
+}
+
+// ------------------------------------------------------------------ 3c2. a board KiCad 8 and later open, saved the same each time
+// A footprint text that turns with its footprint is "unlocked" inside its position, where every KiCad
+// from 6 on reads it (KiCad 8 refuses a bare word after it). A footprint, its pads and drawings, a
+// track, an arc and a via keep the UUIDs they were read with. Saved, read and saved again, the file
+// is the same: an arc's middle is one a reader fits back to itself (these three arcs moved by the
+// last digit on every round trip), and the rules file does not repeat what the project file sets.
+// A part's own fields and do not populate, a hole's own mask margin and a silk dot are written; board
+// drawings, texts and zones keep their UUIDs, and a rule area its outline as read. Text in a TrueType face
+// is text in that face (it was written as stroke segments, which the fab outputs drew differently).
+{
+  const id = k => "b0000000-0000-4000-8000-0000000000" + String(k).padStart(2, "0");
+  const source = `(kicad_pcb (version 20221018) (generator test)
+ (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (38 "B.Mask" user) (39 "F.Mask" user) (44 "Edge.Cuts" user) (49 "F.Fab" user))
+ (setup (pad_to_mask_clearance 0.05))
+ (net 0 "") (net 1 "N")
+ (footprint "X:H" (layer "F.Cu") (uuid ${id(12)}) (at 60 60 -90) (attr smd dnp) (property "MFR" "ERJ-2RKF22R0X") (property "ki_fp_filters" "R_*")
+  (fp_text reference "H1" (at 0 -3) (layer "F.SilkS") (uuid ${id(13)}) (effects (font (size 1 1) (thickness 0.15))))
+  (fp_text value "Hole" (at 0 3) (layer "F.Fab") (uuid ${id(14)}) (effects (font (size 1 1) (thickness 0.15))))
+  (fp_line (start -1.6 -0.3) (end -1.6 -0.3) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid ${id(15)}))
+  (fp_poly (pts (xy -1 1) (xy 1 1) (xy 1 2) (xy -1 1)) (stroke (width 0.1) (type solid)) (fill solid) (layer "F.SilkS") (uuid ${id(22)}))
+  (pad "" np_thru_hole circle (at 0 0) (size 2.2 2.2) (drill 2.2) (layers "*.Cu" "*.Mask") (solder_mask_margin 1.2) (uuid ${id(16)})))
+ (gr_line (start 50 50) (end 55 50) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid ${id(17)}))
+ (gr_text "TOP" (at 50 55) (layer "F.SilkS") (uuid ${id(18)}) (effects (font (size 1 1) (thickness 0.15))))
+ (gr_text "nanoComp" (at 86 100.5) (layer "F.SilkS") (uuid ${id(21)}) (effects (font (face "Arimo") (size 3 3) (thickness 0.5) bold) (justify left bottom)))
+ (zone (net 1) (net_name "N") (layer "F.Cu") (uuid ${id(19)}) (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (filled_areas_thickness no)
+  (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 100 100) (xy 150 100) (xy 150 150) (xy 100 150))))
+ (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid ${id(20)}) (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+  (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints allowed))
+  (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 160 160) (xy 170 160) (xy 170 170) (xy 160 170))))
+ (footprint "X:R" (layer "F.Cu") (uuid ${id(1)}) (at 30 30 90)
+  (fp_text reference "R1" (at 0 -1.5 90 unlocked) (layer "F.SilkS") (uuid ${id(2)}) (effects (font (size 1 1) (thickness 0.15))))
+  (fp_text value "10k" (at 0 1.5 90 unlocked) (layer "F.Fab") (uuid ${id(3)}) (effects (font (size 1 1) (thickness 0.15))))
+  (fp_line (start -1 -0.5) (end 1 -0.5) (stroke (width 0.12) (type solid)) (layer "F.SilkS") (uuid ${id(4)}))
+  (pad "1" smd rect (at -0.8 0 90) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "N") (uuid ${id(5)}))
+  (pad "2" smd rect (at 0.8 0 90) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "N") (uuid ${id(6)})))
+ (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1) (uuid ${id(7)}))
+ (arc (start 118.584655 116.238383) (mid 117.026845 115.826283) (end 115.995682 114.588018) (width 0.2) (layer "F.Cu") (net 1) (uuid ${id(8)}))
+ (arc (start 126.115275 77.773604) (mid 126.059050 77.767294) (end 126.006036 77.747533) (width 0.2) (layer "F.Cu") (net 1) (uuid ${id(9)}))
+ (arc (start 146.645406 108.754561) (mid 145.740998 108.458437) (end 145.041380 107.813317) (width 0.2) (layer "F.Cu") (net 1) (uuid ${id(10)}))
+ (via (at 20 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid ${id(11)}))
+ (gr_rect (start 0 0) (end 200 200) (stroke (width 0.05) (type solid)) (layer "Edge.Cuts")))`;
+  const pro = JSON.stringify({board: {design_settings: {rules: {min_via_diameter: 0.5}}},
+    net_settings: {classes: [{name: "Default", clearance: 0.2, track_width: 0.25, via_diameter: 0.6, via_drill: 0.3}]}});
+  const save = (pcb, kicadPro, dru) => {
+    const res = I.readSet([file("ids.kicad_pcb", pcb), file("ids.kicad_pro", kicadPro), ...(dru ? [file("ids.kicad_dru", dru)] : [])]);
+    const p = A.project("ids"); p.documents = res.flatMap(r => r.documents); p.library = res.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    const out = K.exportProject(p, p.documents.find(d => d.kind === "pcb"));
+    return Object.fromEntries(out.files.map(f => [f.name.replace(/^.*\./, ""), f.content]));
+  };
+  const first = save(source, pro), second = save(first.kicad_pcb, first.kicad_pro, first.kicad_dru), third = save(second.kicad_pcb, second.kicad_pro, second.kicad_dru);
+  const t = parse(first.kicad_pcb), uuidOf = v => (kids(v, "tstamp")[0] || kids(v, "uuid")[0])?.[1], fp = kids(t, "footprint").find(f => uuidOf(f) === id(1));
+  const ref = kids(fp, "fp_text").find(x => x[1] === "reference");
+  assert.deepEqual(kids(ref, "at")[0].slice(1), ["0", "-1.5", "90", "unlocked"], "unlocked inside the position");
+  assert.doesNotMatch(first.kicad_pcb, /\) unlocked/, "never a bare word after the position");
+  assert.deepEqual([uuidOf(fp), uuidOf(kids(t, "segment")[0]), ...kids(t, "arc").map(uuidOf), uuidOf(kids(t, "via")[0])],
+    [id(1), id(7), id(8), id(9), id(10), id(11)], "the footprint, track, arcs and via keep their UUIDs");
+  // A pair rule for every net binds pair members only: KiCad's track_width binds every track it matches.
+  const pairRules = kids(parse("(rules " + first.kicad_dru + ")"), "rule").filter(r => kids(r, "constraint").some(c => c[1] === "diff_pair_gap"));
+  assert.ok(pairRules.length && pairRules.every(r => /A\.inDiffPair\('\*'\)/.test(kids(r, "condition")[0]?.[1] || "")), "a board-wide pair rule binds pair members");
+  const hole = kids(t, "footprint").find(f => uuidOf(f) === id(12));
+  assert.deepEqual(kids(hole, "attr")[0].slice(1), ["dnp"], "do not populate");
+  assert.deepEqual(kids(hole, "property").map(p => p.slice(1, 3)), [["MFR", "ERJ-2RKF22R0X"], ["ki_fp_filters", "R_*"]], "the part's own fields");
+  assert.deepEqual(kids(kids(hole, "pad")[0], "solder_mask_margin")[0]?.[1], "1.2", "the hole's own mask margin");
+  assert.equal(kids(kids(t, "footprint").find(f => uuidOf(f) === id(1)), "pad").filter(p => kids(p, "solder_mask_margin").length).length, 0, "pads with the board's margin write none");
+  assert.deepEqual(kids(hole, "fp_line").map(l => [kids(l, "start")[0].slice(1), kids(l, "end")[0].slice(1)]), [[["-1.6", "-0.3"], ["-1.6", "-0.3"]]], "a silk dot");
+  assert.equal(kids(kids(kids(hole, "fp_poly")[0], "pts")[0], "xy").length, 4, "a polygon keeps the points it was read with");
+  assert.deepEqual([...kids(t, "gr_line").filter(l => kids(l, "layer")[0][1] !== "Edge.Cuts"), ...kids(t, "gr_text"), ...kids(t, "zone")].map(uuidOf).sort(), [id(17), id(18), id(19), id(20), id(21)], "drawings, texts and zones keep their UUIDs");
+  const face = kids(t, "gr_text").find(x => x[1] === "nanoComp");
+  assert.deepEqual(kids(kids(kids(face, "effects")[0], "font")[0], "face")[0]?.[1], "Arimo", "TrueType text is text in its face");
+  assert.equal(kids(t, "gr_poly").length + kids(t, "gr_line").filter(l => kids(l, "layer")[0][1] === "F.SilkS").length, 1, "not polygons or strokes");
+  assert.equal(kids(kids(kids(t, "zone").find(z => kids(z, "keepout").length), "polygon")[0], "pts")[0].length - 1, 4, "a rule area's outline as read");
+  const angleOf = text => I.readSet([file("a.kicad_pcb", text)])[0].documents[0].items.find(i => i.kind === "part" && i.ref === "H1").angle;
+  assert.equal(angleOf(first.kicad_pcb), angleOf(source), "a footprint written at 270 reads back at the angle it was read at");
+  for (const ext of ["kicad_pcb", "kicad_dru"]) assert.equal(third[ext], second[ext], "." + ext + " saved again is the same");
+  assert.equal(second.kicad_pcb, first.kicad_pcb, "the board is the same from its first save");
+  console.log("PASS KiCad board for KiCad 8 and later: unlocked text in its position, kept UUIDs, settled arcs and rules, the same file each save");
 }
 
 // Altium-imported rule bounds exceeding KiCad's +-2147.483647 mm range (e.g. 2540 mm = 100,000 mil)

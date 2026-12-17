@@ -1063,7 +1063,7 @@ def main():
             shared.ports = [free_port(), free_port()]
             servers = [serve(shared, p) for p in shared.ports]
             profile = tmp / ("profile-" + demo)
-            proc = subprocess.Popen([chrome(), "--headless=new", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
+            proc = subprocess.Popen([chrome(), "--headless=new", "--no-first-run", "--use-mock-keychain", "--no-default-browser-check", "--remote-debugging-port=0",
                                      "--user-data-dir=" + str(profile), "--window-size=2560,900", "--hide-scrollbars", "--force-device-scale-factor=1",
                                      "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
