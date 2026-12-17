@@ -1366,7 +1366,7 @@ extension Desktop {
             const chips = tone => [...dialog.querySelectorAll(`.gp-row .gp-chip.ui-badge[data-tone="${tone}"]`)].map(chip => chip.textContent).sort();
             return {rows: dialog.querySelectorAll('.gp-row').length,
                 lanes: [0, 1].filter(lane => dialog.querySelector(`.gp-graph path.gp-lane-${lane}`)).length,
-                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.gp-status')?.textContent};
+                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.ui-dialog-status')?.textContent};
             """) as? [String:Any] ?? [:]
         log(graph["rows"] as? Int == 7 && graph["lanes"] as? Int == 2 &&
             graph["branches"] as? [String] == ["feature/connector", "main"] && graph["tags"] as? [String] == ["v0.1"],

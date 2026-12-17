@@ -303,7 +303,7 @@ function cases(page) {
     }},
     {name:"Git history branch comparison with refs",async open() {
       await setGit(); await run("compare-branches");
-      await modal("Compare branches").getByRole("searchbox",{name:"Search revisions"}).waitFor();
+      await modal("Compare branches").getByRole("searchbox",{name:"Filter commits"}).waitFor();
     }},
     {name:"Create a branch from Git history",async open() {
       await page.evaluate(async () => {

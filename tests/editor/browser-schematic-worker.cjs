@@ -477,7 +477,7 @@ async function busyGitSearch(page) {
     });
     assert.equal(proof.jobs.some(job => job.operation === "git-graph"), false);
   } catch (error) {
-    const debug = await page.evaluate(() => ({...window.waffleDebug(), status:document.querySelector(".gp-status")?.textContent,
+    const debug = await page.evaluate(() => ({...window.waffleDebug(), status:document.querySelector(".gp-dialog .ui-dialog-status")?.textContent,
       source:document.querySelector(".gp-search")?.value}));
     throw new Error(error.message + "\nGit evidence: " + JSON.stringify(debug), {cause:error});
   } finally {

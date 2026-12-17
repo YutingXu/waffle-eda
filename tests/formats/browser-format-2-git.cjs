@@ -135,10 +135,10 @@ async function run() {
     await page.route(viewerScript, route => route.abort(), {times: 1});
     await row(info.merge).click();
     await details.getByRole("button", {name:"Compare", exact:true}).click();
-    const retry = page.getByRole("dialog", {name: "Could not open comparison"});
+    const retry = page.getByRole("dialog", {name: "Comparison could not open"});
     await retry.waitFor();
     assert.equal(await page.locator(".dv-close").count(), 0, "a failed viewer load leaves the comparison pending");
-    await retry.getByRole("button", {name: "Retry", exact: true}).click();
+    await retry.getByRole("button", {name: "Try again", exact: true}).click();
     await retry.waitFor({state: "detached"});
     const close = page.locator(".dv-close");
     await close.waitFor();

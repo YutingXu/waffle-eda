@@ -136,10 +136,11 @@ globalThis.__uiProbes = {async run() {
       await check(nodes(".dv-row").length === 1 && query(".dv-row").textContent.includes("C1"), "After Undo only the disk edit remains", nodes(".dv-row").map(r => r.textContent));
       query(".dv-close").click();
       action("git-merge-driver");
-      const setup = await until(() => nodes(".gp-confirm button").find(b => b.textContent === "Set Up" && !b.disabled), "Read the merge driver setup plan");
+      const driver = () => nodes("dialog[open]").find(d => d.querySelector("h2")?.textContent === "Set up the Waffle merge driver");
+      const setup = await until(() => [...driver()?.querySelectorAll("button") || []].find(b => b.textContent === "Set up" && !b.disabled), "Read the merge driver setup plan");
       setup.click();
-      await until(() => query(".gp-confirm .gp-status")?.textContent.startsWith("Done."), "Install the merge driver in this clone");
-      query(".gp-confirm").close();
+      await until(() => driver()?.querySelector(".ui-dialog-status")?.textContent.startsWith("Done."), "Install the merge driver in this clone");
+      driver().close();
       const shared = h.doc().id;
       const files = await WaffleHost.openRecent({path: expected.sibling});
       const opened = h.openFiles(files);
