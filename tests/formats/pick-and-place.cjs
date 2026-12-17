@@ -378,7 +378,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.equal(cplFile.stats.rotationAdjusted, 2, "U1 (JLC SOIC-8) and U2 (project override) rotated");
 
   const rows = parseCsv(cplFile.content);
-  assert.deepEqual(rows[0], ["Designator", "Mid X", "Mid Y", "Layer", "Rotation", "Centroid Source", "Centroid dX(mm)", "Centroid dY(mm)", "Base Rotation", "Rotation Offset", "Rotation Rule"]);
+  assert.deepEqual(rows[0], ["Designator", "Mid X", "Mid Y", "Layer", "Rotation", "Centroid Source", "Centroid dX(mm)", "Centroid dY(mm)", "Base Rotation", "Rotation Offset", "Rotation Rule", "Centroid Mode"]);
   assert.equal(rows.length, 3, "header + U1 + U2 (U3 omitted by variant)");
 
   const u1 = rows.find(r => r[0] === "U1");
@@ -466,16 +466,199 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     const refs = parseCsv(file.content).map(r => r[0]).filter(r => /^[A-Z]+\d+$/.test(r));
     assert.deepEqual(refs, ["R1"], pnpStyle + ": only the Standard, fitted part is placed");
     assert.equal(file.stats.components, 1);
+    assert.equal(file.stats.dnp, 1, pnpStyle + ": dnp counts the do-not-populate part only");
+    assert.equal(file.stats.notInBOM, 3, pnpStyle + ": notInBOM counts the parts the BOM leaves out");
     assert.deepEqual(notes(built.model), ["Do-not-populate components are left out of the pick and place file: R4.",
       "Components not in the BOM are left out of the pick and place file: J2, M1, TP1."]);
     assert.deepEqual([...built.model.dnp].map(i => i.ref), ["R4"], "the do-not-populate set is unchanged");
   }
   // The Fabrication Outputs dialog preview and panels read the same rows.
   assert.deepEqual(P.computePlacements(F.analyse(proj, doc), {}).placements.map(r => r.ref), ["R1"]);
+  // An Output Job run on this thread and the order notes count the same placed rows as the file.
+  const job = J.run(proj, {name: "Scope", folder: "", outputs: [{kind: "pnp", id: "p", folder: "", options: {style: "jlc", name: "CPL.csv"}}]}, {date: DATE});
+  assert.equal(job.report.outputs[0].summary, "1 placements");
+  assert.match(WafflePanel.orderNotes(proj, doc.id, {date: DATE}).text, /Assembly sides: +top, 1 placements/);
   const panelDoc = WafflePanel.create(proj, {board: doc.id, rows: 1, cols: 2, spacing: 2});
   proj.documents.push(panelDoc);
   const panelPnp = WafflePanel.build(proj, panelDoc, {date: DATE, pnpStyle: "jlc"}).files.find(f => f.kind === "pnp");
   assert.deepEqual(parseCsv(panelPnp.content).slice(1).map(r => r[0]), ["R1_1", "R1_2"]);
+}
+
+// ---- 7c. Per-part centroid overrides: a rule's centroid beats the export's mode for the parts it matches ----
+{
+  const proj = A.project("PnPCentroidRules", []), doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [60, 0], [60, 30], [0, 30]];
+  proj.library.push(
+    // Asymmetric pad field: the pad extents centre is (1.75, 0.75) from the origin.
+    {id: "asym", name: "Asym", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "QFN-ASYM-3", shapes: [], pads: [
+      {number: "1", x: 0, y: 0, w: 2, h: 2, shape: "rect", layer: "Top"},
+      {number: "2", x: 4, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"},
+      {number: "3", x: 0, y: 2, w: 1, h: 1, shape: "rect", layer: "Top"}]}},
+    // Symmetric connector with pin 1 at the origin: pad extents centre (3.81, 0).
+    {id: "conn", name: "Conn", prefix: "J", symbol: {pins: [], shapes: []}, footprint: {name: "CONN-4", shapes: [],
+      pads: [0, 1, 2, 3].map(i => ({number: String(i + 1), x: i * 2.54, y: 0, w: 1.4, h: 1.4, shape: "rect", layer: "Top"}))}});
+  doc.items.push(
+    {id: "u1", kind: "part", def: "asym", ref: "U1", value: "IC", x: 20, y: 10, angle: 0, layer: "Top", pinNets: {}},
+    {id: "j1", kind: "part", def: "conn", ref: "J1", value: "HDR", x: 30, y: 20, angle: 0, layer: "Top", pinNets: {}});
+  const rowsOf = (options, pnpStyle) => {
+    const file = F.build(proj, doc, {date: DATE, pnpStyle, ...options}).files.find(f => f.kind === "pnp");
+    return Object.fromEntries(parseCsv(file.content).filter(r => r[0] === "U1" || r[0] === "J1").map(r => [r[0], r]));
+  };
+  for (const pnpStyle of ["altium", "jlc", "macrofab", "eurocircuits"]) {
+    const bbox = rowsOf({}, pnpStyle), origin = rowsOf({pnpCentroid: "origin"}, pnpStyle);
+    assert.notDeepEqual(bbox.U1, origin.U1, pnpStyle + ": the fixture's U1 moves between pad extents and origin");
+    assert.notDeepEqual(bbox.J1, origin.J1, pnpStyle + ": the fixture's J1 moves between pad extents and origin");
+    for (const rules of [[{ref: "U1", centroid: "origin"}], [{footprint: "QFN-ASYM*", centroid: "origin"}], "U1:centroid=origin", "fp:QFN-*:centroid=origin"]) {
+      const ruled = rowsOf({pnpRotationOverrides: rules}, pnpStyle);
+      assert.deepEqual(ruled.U1, origin.U1, pnpStyle + " " + JSON.stringify(rules) + ": U1 is placed at its origin");
+      assert.deepEqual(ruled.J1, bbox.J1, pnpStyle + " " + JSON.stringify(rules) + ": J1 keeps the export's pad extents centre");
+    }
+  }
+
+  // A centroid-only rule takes no part in rotation: the assembler's QFN +270° stays, and a footprint rotation rule still wins.
+  const placed = options => P.computePlacements(F.analyse(proj, doc), {pnpAssembler: "jlcpcb", ...options}).placements.find(r => r.ref === "U1");
+  const jlc = placed({pnpRotationOverrides: "U1:centroid=origin"});
+  assert.equal(jlc.rotation, 270, "centroid-only rule leaves the JLCPCB QFN rotation");
+  assert.match(jlc.rotationRule.note, /JLCPCB QFN/);
+  assert.equal(jlc.centroidInfo.mode, "origin");
+  const both = placed({pnpRotationOverrides: [{ref: "U1", centroid: "origin"}, {footprint: "QFN-*", offset: 90}]});
+  assert.equal(both.rotation, 90, "the footprint rotation rule applies though a centroid-only ref rule is more specific");
+  assert.equal(both.centroidInfo.mode, "origin");
+  const combined = placed({pnpRotationOverrides: "U1:+90:centroid=pad-mean"});
+  assert.equal(combined.rotation, 90);
+  assert.equal(combined.centroidInfo.mode, "pad-mean");
+  // Specificity within a tier picks the centroid too: ref beats footprint.
+  assert.equal(placed({pnpRotationOverrides: "fp:QFN-*:centroid=origin, U1:centroid=pad-area"}).centroidInfo.mode, "pad-area");
+
+  // The string form parses, formats and round-trips; unknown modes are rejected with the valid list.
+  const parsed = P.parseOverrides("U803:centroid=origin, fp:QFN-*:+90:centroid=pad-mean, U1+=45:centroid=Pad-Area, SOT-23*:+180, val:\"100\":centroid=origin");
+  assert.deepEqual(parsed, [
+    {match: "ref", pattern: "U803", centroid: "origin"},
+    {match: "footprint", pattern: "QFN-*", offset: 90, mode: "replace", centroid: "pad-mean"},
+    {match: "ref", pattern: "U1", offset: 45, mode: "add", centroid: "pad-area"},
+    {match: "footprint", pattern: "SOT-23*", offset: 180, mode: "replace"},
+    {match: "value", pattern: "100", centroid: "origin"}
+  ]);
+  assert.equal(P.formatOverrides(parsed), "U803:centroid=origin, QFN-*:+90:centroid=pad-mean, U1+=+45:centroid=pad-area, SOT-23*:+180, val:\"100\":centroid=origin");
+  assert.deepEqual(P.parseOverrides(P.formatOverrides(parsed)), parsed, "centroid rules round-trip through the string form");
+  for (const bad of ["U803:centroid=body", "R1:+90:centroid=", "R1:centroid= "]) {
+    assert.throws(() => P.parseOverrides(bad), /Unknown centroid mode ".*".*pad-bbox, pad-mean, pad-area, origin/, bad);
+  }
+  for (const bad of ["body", "", true]) assert.throws(() => P.cleanRule({ref: "U803", centroid: bad}), /pad-bbox, pad-mean, pad-area, origin/);
+  assert.equal(P.cleanRule({ref: "U803", centroid: "ORIGIN"}).centroid, "origin", "modes are matched case-insensitively");
+  assert.equal(P.cleanRule({ref: "U803"}), null, "a rule needs a rotation or a centroid");
+  // A bare field tag before the centroid is a footprint name, as `fp:+90` has always been.
+  assert.deepEqual(P.parseOverrides("fp:centroid=origin"), [{match: "footprint", pattern: "fp", centroid: "origin"}]);
+
+  // Project, board and fab-profile settings keep the field, and exports read it from there.
+  P.setProjectSettings(proj, {overrides: [{ref: "U1", centroid: "origin", note: "Body centre"}]});
+  assert.deepEqual(P.getProjectSettings(proj).overrides, [{match: "ref", pattern: "U1", centroid: "origin", note: "Body centre"}]);
+  assert.ok(A.validate(JSON.parse(JSON.stringify(proj))), "project with a centroid rule stays valid");
+  assert.deepEqual(rowsOf({}, "jlc").U1, rowsOf({pnpCentroid: "origin"}, "jlc").U1, "the project rule applies to an export");
+  assert.equal(placed({pnpRotationOverrides: "fp:QFN-*:centroid=pad-mean"}).centroidInfo.mode, "pad-mean", "a job rule beats a more specific project rule");
+  delete proj.pickAndPlace;
+  doc.pickAndPlace = {overrides: [{footprint: "QFN-*", centroid: "pad-mean"}]};
+  assert.equal(P.resolveProjectSettings({project: proj, doc}, {}).projectOverrides[0].centroid, "pad-mean");
+  delete doc.pickAndPlace;
+  const prof = WaffleFabProfiles.cleanProfile({name: "CM", vendor: "CM", track: 0.12, space: 0.12, viaDrill: 0.25, viaDiameter: 0.5, annularRing: 0.12,
+    pickAndPlace: {overrides: [{ref: "U1", centroid: "origin"}]}});
+  assert.deepEqual(prof.pickAndPlace.overrides, [{match: "ref", pattern: "U1", centroid: "origin"}]);
+  assert.equal(P.computePlacements(F.analyse(proj, doc), {fabProfile: prof}).placements.find(r => r.ref === "U1").centroidInfo.mode, "origin");
+
+  // Provenance names the mode each part used and the rule that chose it.
+  const prov = parseCsv(F.build(proj, doc, {date: DATE, pnpStyle: "jlc", pnpProvenance: true, pnpRotationOverrides: "U1:centroid=origin"})
+    .files.find(f => f.kind === "pnp").content);
+  assert.equal(prov[0].at(-1), "Centroid Mode");
+  assert.equal(prov.find(r => r[0] === "U1").at(-1), "origin (job-override:ref=U1)");
+  assert.equal(prov.find(r => r[0] === "J1").at(-1), "pad-bbox");
+}
+
+// ---- 7d. Override strings: legacy strings parse as on main, rules round-trip, stored bad modes are notes ----
+{
+  // Frozen from the parser on origin/main (before centroid rules): [input, [[match, pattern, offset, mode], ...]].
+  const LEGACY = [
+    ["val:100", [["footprint", "val", 100, "replace"]]],
+    ["ref:90", [["footprint", "ref", 90, "replace"]]],
+    ["fp : -45", [["footprint", "fp", -45, "replace"]]],
+    ["value:10deg", [["footprint", "value", 10, "replace"]]],
+    ["mpn:5", [["footprint", "mpn", 5, "replace"]]],
+    ["val=100", [["footprint", "val", 100, "replace"]]],
+    ["val:100:5", [["value", "100", 5, "replace"]]],
+    ["U1:90", [["ref", "U1", 90, "replace"]]],
+    ["fp:+90", [["footprint", "fp", 90, "replace"]]],
+    ["fp:SOT-23:+180", [["footprint", "SOT-23", 180, "replace"]]],
+    ["pkg:QFN*+=90", [["footprint", "QFN*", 90, "add"]]],
+    ["R1, R2:90", [["ref", "R1, R2", 90, "replace"]]],
+    ["val:100, R1:90", [["value", "100, R1", 90, "replace"]]],
+    ["/U\\d+:A/:+90", [["footprint", "/U\\d+:A/", 90, "replace"]]],
+    ["centroid:90", [["footprint", "centroid", 90, "replace"]]],
+    ["Centroid=5", [["footprint", "Centroid", 5, "replace"]]],
+    ["a:b:90", [["footprint", "a:b", 90, "replace"]]],
+    ["X:centroid=origin:90", [["footprint", "X:centroid=origin", 90, "replace"]]],
+    ["X:centroid=5", [["footprint", "X:centroid", 5, "replace"]]],
+    ["U1+=45", [["ref", "U1", 45, "add"]]],
+    ["designator: J1 = 180deg", [["ref", "J1", 180, "replace"]]],
+    ["footprint:Package_SO:SOIC-8:+270", [["footprint", "Package_SO:SOIC-8", 270, "replace"]]],
+    ["Package_SO:SOIC-8_3.9x4.9mm:+270", [["footprint", "Package_SO:SOIC-8_3.9x4.9mm", 270, "replace"]]],
+    ["val:10k, 1%:+180, U1:+90", [["value", "10k, 1%", 180, "replace"], ["ref", "U1", 90, "replace"]]],
+    [{val: 100}, [["footprint", "val", 100, "replace"]]],
+    [{"SOT-23": 90}, [["footprint", "SOT-23", 90, "replace"]]],
+    [{"ref:U1": -90}, [["ref", "U1", -90, "replace"]]]
+  ];
+  for (const [input, want] of LEGACY) {
+    assert.deepEqual(P.parseOverrides(input).map(r => [r.match, r.pattern, r.offset, r.mode]), want, "legacy " + JSON.stringify(input));
+  }
+
+  // format then parse gives the same rule, for every field, with and without rotation and centroid.
+  const patterns = {ref: ["U803", "J1_2", "U1,U2", "/U\\d+:A/"], footprint: ["QFN-*", "CONN:5", "Package_SO:SOIC-8", "ref:U1", "val", "centroid", "/QFN-.*/", "SOT:23:+5"],
+    value: ["100", "10k, 1%", "LED:RED", "100nF/50V"], mpn: ["C12345", "LMV358*", "X:9"]};
+  const shapes = [{offset: 90, mode: "replace"}, {offset: -45.5, mode: "add"}, {centroid: "origin"}, {offset: 180, mode: "replace", centroid: "pad-mean"}, {offset: 0, mode: "add", centroid: "pad-area"}];
+  for (const [match, list] of Object.entries(patterns)) for (const pattern of list) for (const shape of shapes) {
+    const rule = {match, pattern, ...shape};
+    const text = P.formatOverrides([rule]);
+    assert.deepEqual(P.parseOverrides(text), [rule], JSON.stringify(rule) + " -> " + text);
+  }
+  const many = Object.entries(patterns).flatMap(([match, list]) => list.map((pattern, i) => ({match, pattern, ...shapes[i % shapes.length]})));
+  assert.deepEqual(P.parseOverrides(P.formatOverrides(many)), many, "a list of mixed rules round-trips");
+
+  // A bad mode stored in a project, a board or a fab profile drops only that centroid and leaves a note;
+  // other outputs still build. Explicit job input still throws.
+  const proj = A.project("PnPStoredModes", []), doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  proj.library.push({id: "ic", name: "IC", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "SOIC-8", shapes: [], pads: [
+    {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 4, y: 2, w: 1, h: 1, shape: "rect", layer: "Top"}]}});
+  for (const [i, ref] of ["U1", "U2", "U3", "U4"].entries()) doc.items.push({id: ref.toLowerCase(), kind: "part", def: "ic", ref, value: "IC", x: 5 + i * 5, y: 10, angle: 0, layer: "Top", pinNets: {}});
+  proj.pickAndPlace = {overrides: [{ref: "U1", offset: 90, centroid: "body"}, {ref: "U2", centroid: "Origin"}, {ref: "U3", offset: 10, centroid: true}, {ref: "U4", centroid: "future-mode"}]};
+  const notes = [], cleaned = P.cleanSettings(proj.pickAndPlace, notes);
+  assert.deepEqual(cleaned.overrides, [{match: "ref", pattern: "U1", offset: 90, mode: "replace"}, {match: "ref", pattern: "U2", centroid: "origin"},
+    {match: "ref", pattern: "U3", offset: 10, mode: "replace"}]);
+  assert.deepEqual(notes, [
+    "Pick and place rule ref U1: centroid \"body\" is not a centroid mode (pad-bbox, pad-mean, pad-area, origin) and is ignored.",
+    "Pick and place rule ref U3: centroid true is not a centroid mode (pad-bbox, pad-mean, pad-area, origin) and is ignored.",
+    "Pick and place rule ref U4: centroid \"future-mode\" is not a centroid mode (pad-bbox, pad-mean, pad-area, origin) and is ignored."]);
+  const built = F.build(proj, doc, {date: DATE, pnpStyle: "jlc"});
+  assert.ok(built.files.some(f => f.kind === "gerber") && built.files.some(f => f.kind === "pnp"), "every output builds");
+  for (const n of notes) assert.ok(built.warnings.includes(n), "the build warns: " + n);
+  assert.ok(notes.every(n => built.files.find(f => f.kind === "readme").content.includes(n)), "the readme names the ignored modes");
+  const rows = parseCsv(built.files.find(f => f.kind === "pnp").content);
+  assert.equal(rows.find(r => r[0] === "U1")[4], "90", "U1 keeps its rotation");
+  assert.deepEqual(rows.find(r => r[0] === "U2").slice(1, 3), ["10.0000mm", "10.0000mm"], "U2's \"Origin\" is read as origin");
+  assert.throws(() => F.build(proj, doc, {date: DATE, pnpRotationOverrides: [{ref: "U1", centroid: "body"}]}), /Unknown centroid mode "body"/, "job input still throws");
+  // A fab profile holding such a rule survives a save and a reload with the rule kept.
+  const prevStorage = globalThis.localStorage, store = new Map();
+  globalThis.localStorage = {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)};
+  try {
+    const base = {name: "CM", vendor: "CM", track: 0.12, space: 0.12, viaDrill: 0.25, viaDiameter: 0.5, annularRing: 0.12};
+    const saved = WaffleFabProfiles.saveUser({...base, id: "user-cm-a"});
+    const key = [...store.keys()].find(k => store.get(k).includes("user-cm-a"));
+    store.set(key, JSON.stringify([{...saved, pickAndPlace: {overrides: [{ref: "U1", offset: 90, centroid: "Body"}]}}]));
+    WaffleFabProfiles.saveUser({...base, id: "user-cm-b", name: "CM 2"});
+    const kept = WaffleFabProfiles.list().find(p => p.id === "user-cm-a");
+    assert.ok(kept, "a profile with a bad stored mode is not dropped");
+    assert.deepEqual(kept.pickAndPlace.overrides, [{match: "ref", pattern: "U1", offset: 90, mode: "replace"}]);
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevStorage;
+  }
 }
 
 // ---- 8. Regression tests: exact pad geometry, padStack offsets & holeOnly -----
@@ -961,7 +1144,7 @@ require("../support/async-suite.cjs")(async () => {
       bottomOffsetSign: -1,
       direction: "cw",
       angleRange: "(-180,180]",
-      overrides: [{ref: "R1", offset: 90}]
+      overrides: [{ref: "R1", offset: 90}, {ref: "R2", centroid: "origin"}]
     });
     const model = F.analyse(proj, pcbDoc);
 
@@ -981,6 +1164,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(dialogArgs.actions.every(a => typeof a.label === "string" && !a.kind), "actions are descriptor objects, not DOM buttons");
     assert.ok(iconCalls.length > 0 && iconCalls.every(c => c.name === "delete"), "uses #i-delete icon, never trash");
     assert.ok(toolbarCalls.length > 0 && toolbarCalls.every(c => c.opts?.wrap === true), "rule toolbar sets wrap: true");
+    // Each rule row has one centroid select; a centroid-only rule set headlessly shows its mode and an empty offset.
+    const rowControl = (bar, kind, label) => bar.items.find(c => c.kind === kind && c.opts?.label === label);
+    const [r1Bar, r2Bar] = toolbarCalls;
+    assert.deepEqual(rowControl(r1Bar, "select", "Rule centroid").options.map(o => o[0]), ["", "pad-bbox", "pad-mean", "pad-area", "origin"]);
+    assert.equal(rowControl(r1Bar, "select", "Rule centroid").value, "", "a rotation-only rule follows the export's centroid");
+    assert.equal(rowControl(r2Bar, "select", "Rule centroid").value, "origin");
+    assert.equal(rowControl(r2Bar, "field", "Rotation offset").opts.value, "", "a centroid-only rule shows no offset");
+    rowControl(r1Bar, "select", "Rule centroid").opts.onChange("pad-mean");
 
     const lastTable = tableCalls.at(-1);
     assert.equal(lastTable.opts.tableClass, "ui-table", "analysisTable passes tableClass: ui-table");
@@ -1002,6 +1193,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(proj.pickAndPlace.direction, "cw", "Save to project preserves direction");
     assert.equal(proj.pickAndPlace.angleRange, "(-180,180]", "Save to project preserves angleRange");
     assert.equal(proj.pickAndPlace.bottomOffsetSign, -1, "Save to project preserves bottomOffsetSign when bottomConvention unchanged");
+    assert.deepEqual(proj.pickAndPlace.overrides, [
+      {match: "ref", pattern: "R1", offset: 90, mode: "replace", centroid: "pad-mean"},
+      {match: "ref", pattern: "R2", centroid: "origin"}
+    ], "Save to project keeps the headless centroid rule and the centroid chosen in the row");
 
     // Changing assembler (which changes bottomConvention) drops stale bottomOffsetSign on Save to project while keeping direction/angleRange
     const settingsSection = dialogArgs.body[0].children[0].children[0];
@@ -1014,8 +1209,9 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(proj.pickAndPlace.angleRange, "(-180,180]", "Save to project still preserves angleRange");
     assert.equal(proj.pickAndPlace.bottomOffsetSign, undefined, "Save to project clears stale bottomOffsetSign when bottomConvention changes");
 
-    // Delete the rule and click Apply: must NOT silently fall back to project overrides!
+    // Delete the rules and click Apply: must NOT silently fall back to project overrides!
     iconCalls[0].opts.run();
+    iconCalls.at(-1).opts.run();
     const applyAct = dialogArgs.actions.find(a => a.label === "Apply");
     assert.equal(applyAct.primary, true, "Apply action is primary");
     applyAct.run();

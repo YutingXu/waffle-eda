@@ -414,7 +414,7 @@ globalThis.WaffleOutputJobs = (() => {
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
     const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
     const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:model.parts.length - (model.dnp?.size || 0)});
+    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";

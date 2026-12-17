@@ -620,7 +620,8 @@ const FOOTPRINT = {
     "attr.through_hole":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.some(p => p.layer === "Multi" && p.plated !== false); }, reason:/footprint type \(\w+\) is not kept/i},
     "attr.dnp":{held:(v, t) => t.dnp === true},
     "attr.exclude_from_bom":{held:(v, t) => t.excludeFromBOM === true},
-    "attr.exclude_from_pos_files":{reason:/exclusion from position files is not kept/i},
+    // Held when the part is also excluded from the BOM: parts the BOM leaves out are not placed.
+    "attr.exclude_from_pos_files":{held:(v, t) => t.excludeFromBOM === true, reason:/exclusion from position files is not kept/i},
     // Not in the schematic: the part's "Board only" parameter, as the KiCad footprint library import keeps it.
     "attr.board_only":{held:(v, t) => t.parameters?.["Board only"] === "yes"},
     "attr.allow_missing_courtyard":{reason:/DRC exemptions are not kept \([^)]*allow_missing_courtyard/i},

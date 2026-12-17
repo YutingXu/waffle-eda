@@ -531,7 +531,7 @@ globalThis.WaffleKiCadImport = (() => {
           const why = reasons(
             attrs.includes("smd") && throughHole || attrs.includes("through_hole") && !throughHole ? "The footprint type (" + (throughHole ? "smd" : "through_hole") +
               ") is not kept: Waffle takes it from the pads." : "",
-            attrs.includes("exclude_from_pos_files") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
+            attrs.includes("exclude_from_pos_files") && !attrs.includes("exclude_from_bom") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
             exemptions.length ? "KiCad DRC exemptions are not kept (" + exemptions.join(", ") + ")." : "",
             flag(fp, "placed") ? "KiCad's placed mark is not kept." : "");
           audit.record("part", why ? "approximated" : "kept", fp, item, why);

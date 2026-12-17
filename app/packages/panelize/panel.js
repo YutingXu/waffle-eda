@@ -1426,7 +1426,7 @@ globalThis.WafflePanel = (() => {
     } catch { imp = false; }
     f.impedance = imp; f.impedanceProfiles = profiles;
     f.bottomParts = model.parts.some(p => p.side === "Bottom");
-    f.parts = model.parts.length;
+    f.parts = WafflePickAndPlace.fittedPlacements(model).length;
     return f;
   }
   function orderNotes(project, ref, options = {}) {
