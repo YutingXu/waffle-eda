@@ -593,7 +593,7 @@ globalThis.WaffleCanvas = (() => {
       for(const [name,paint] of Object.entries(i.schPaint?.parameters||{})){
         if(i.paramShow?.[name])b=union(b,expand(paintedTextBox((paint.caption?paint.caption+": ":"")+(i.parameters?.[name]??paint.text),paint.size,paint.align,A.world(paint.at,i),(paint.angle||0)+(i.angle||0)),paint.size));
       }
-      if(!pcb&&SCH&&!def?.sourceSymbolShapes)for(const pin of def?.schDrawing?.pins||[]){
+      if(!pcb&&SCH)for(const pin of A.shownPinText(def)){
         if(pin.part>0&&pin.part!==(i.unit||i.part||1))continue;
         const pm=A.itemDisplayMode?A.itemDisplayMode(pin):(Number.isInteger(pin.displayMode)&&pin.displayMode>=0?pin.displayMode:(pin.alt==null?null:pin.alt?1:0));
         const im=A.partDisplayMode?A.partDisplayMode(i):(Number.isInteger(i.displayMode)&&i.displayMode>=0?i.displayMode:(i.alt?1:0));

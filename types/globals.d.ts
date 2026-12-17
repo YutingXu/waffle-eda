@@ -196,6 +196,8 @@ interface WaffleModelAPI {
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
   /** A symbol pin's line, inversion bubble and clock wedge, each marked pinArt. */
   pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
+  /** The pin names and numbers a definition shows on the sheet (its stored pin text), or none. */
+  shownPinText(def: any): any[];
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */

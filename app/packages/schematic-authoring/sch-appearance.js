@@ -561,10 +561,11 @@ globalThis.WaffleSchAppearance = (() => {
   }
   // Pin names sit inside the body and pin numbers above the pin line, outside it.
   function pinText(ctx,part,def,scale,selected){
-    if(def?.sourceSymbolShapes || !def?.schDrawing?.pins)return;
+    const shown=A.shownPinText(def);
+    if(!shown.length)return;
     const ink=selected?select:null,sourceFont=def.schDrawing.pinFont;
     const unit=part.unit||part.part||1,mode=Number.isInteger(part.displayMode)&&part.displayMode>=0?part.displayMode:(part.alt?1:0); // pin text of a multi-part or alternate-mode symbol carries its gate/view
-    for(const p of def.schDrawing.pins){
+    for(const p of shown){
       if(p.part>0&&p.part!==unit)continue;
       const pm=Number.isInteger(p.displayMode)&&p.displayMode>=0?p.displayMode:(p.alt==null?null:p.alt?1:0);
       if(pm!=null&&pm!==mode)continue;
